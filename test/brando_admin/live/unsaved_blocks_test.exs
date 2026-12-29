@@ -1,0 +1,192 @@
+defmodule BrandoAdmin.UnsavedBlocksTest do
+  # What an editor hasn't saved in an entry's blocks is theirs again when their
+  # page is back, unasked: from the session when it is still there, from their
+  # draft when it isn't. Each block is there once, whole and in its place, also
+  # when the page sends what the session has had.
+  use Brando.LiveCase, async: true
+
+  import Brando.EditSessionEditors
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+
+  alias Brando.Content.Seed
+  alias Brando.EditSession
+  alias Brando.ProposalFixtures, as: Fixtures
+  alias BrandoAdmin.Components.Form.BlockField
+
+  @blocks "page_form-blocks-blocks"
+  @child_text ["child_block", "refs", "0", "data", "data", "text"]
+
+  setup %{current_user: user} do
+    text = &Fixtures.ref(&1, %{type: "text", data: %{text: "<p>#{&1}</p>"}})
+    body = Fixtures.module!(user, "Body", "{% ref refs.body %}", refs: [text.("body")])
+
+    aside =
+      Fixtures.module!(user, "Aside", "{% ref refs.body %}{% if refs.body %}{% ref refs.aside %}{% endif %}",
+        refs: [text.("body"), text.("aside")]
+      )
+
+    {:ok, body: body, aside: aside}
+  end
+
+  for back <- [:reconnect, :restart] do
+    describe "after a #{back}" do
+      @describetag back: back
+
+      test "a block added after 21 others is there once, last, with its text", c do
+        page = page_of(c.current_user, c.body, 21)
+        saved = uids(view = open(c.conn, page))
+        new = insert(view, c.body, 21)
+        type(view, new, "<p>Twenty-second</p>")
+        html = leave(view, page, c.back)
+
+        view = open(c.conn, page)
+        typed = [typed_in_block(html, new, "blocks", text_path(), "<p>Twenty-second, on</p>")]
+        page_returns(view, html, "page_form", typed)
+        await(fn -> uids(view) == saved ++ [new] end)
+        assert shown_text(view, new) == "<p>Twenty-second, on</p>"
+
+        # The page never heard that it was stored, and sends it once more
+        hand_typing(view, "page_form", typed)
+        settle(view)
+        assert uids(view) == saved ++ [new]
+        refute has_element?(view, "[data-testid=draft-notice]")
+
+        save(view)
+        assert [{^new, "<p>Twenty-second, on</p>"} | rest] = page |> saved() |> Enum.reverse()
+        assert length(rest) == 21
+        await(fn -> flush_all() == :ok and stored_edits(c.current_user) == %{} end)
+      end
+
+      test "a new block has the ref its template shows by a condition", c do
+        page = page_of(c.current_user, c.body, 1)
+        view = open(c.conn, page)
+        new = insert(view, c.aside, 1)
+        type(view, new, "<p>Typed</p>")
+        html = leave(view, page, c.back)
+
+        view = open(c.conn, page)
+        page_returns(view, html, "page_form")
+        await(fn -> new in uids(view) end)
+
+        save(view)
+        block = Enum.find(rows(page), &(&1.block.uid == new)).block
+
+        assert Map.new(block.refs, &{&1.name, &1.data.data.text}) == %{
+                 "body" => "<p>Typed</p>",
+                 "aside" => "<p>aside</p>"
+               }
+      end
+
+      # Typing in all 41 of them is in e2e/playwright/tests/blocks/offline-typing.spec.js
+      test "what was typed offline in an entry of 41 blocks is in each block it was typed in, one a new one in a row",
+           c do
+        # a text, and three projects in a row
+        %{work: page, multi_uid: multi, child_uids: [child | _] = saved} = Fixtures.multi_context(Fixtures.context())
+        with_bodies(page, c.body, c.current_user, 36)
+        view = open(c.conn, page)
+        view |> element("#block-#{child}-dropdown button[phx-click=duplicate_block]") |> render_click()
+        await(fn -> length(child_uids(view)) == 4 end)
+        [new] = child_uids(view) -- saved
+        html = leave(view, page, c.back)
+
+        roots = uids_in(html)
+        children = child_uids_in(html)
+        assert length(roots) + length(children) == 42
+        document = Floki.parse_document!(html)
+        before = Map.merge(texts(document, roots, text_path()), texts(document, children, @child_text))
+
+        typed =
+          for uid <- [List.last(roots), Enum.at(roots, 20), new, List.last(children)], do: {uid, "<p>Offline #{uid}</p>"}
+
+        inputs =
+          for {uid, text} <- typed do
+            path = if uid in roots, do: text_path(), else: @child_text
+            typed_in_block(document, uid, "blocks", path, text)
+          end
+
+        view = open(c.conn, page)
+        page_returns(view, html, "page_form", inputs)
+        await(fn -> child_uids(view) == children end)
+        save(view)
+
+        assert Enum.map(saved(page), &elem(&1, 0)) == roots
+        row = Enum.find(rows(page), &(&1.block.uid == multi)).block
+        assert Enum.map(row.children, & &1.uid) == children
+
+        assert Map.new(saved(page) ++ Enum.map(row.children, &{&1.uid, hd(&1.refs).data.data.text})) ==
+                 Map.merge(before, Map.new(typed))
+      end
+    end
+  end
+
+  # The page of an editor who loses the connection, as it was. A colleague's
+  # page keeps the session, or it dies when it has stored the work.
+  defp leave(view, page, back) do
+    html = render(view)
+    session = page |> EditSession.ref_for() |> EditSession.whereis()
+    flush_all()
+    if back == :reconnect, do: {:ok, _, _, _} = EditSession.join_text(EditSession.ref_for(page), read_only: true)
+    kill_live(view)
+
+    if back == :restart do
+      monitor = Process.monitor(session)
+      Process.exit(session, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+    end
+
+    html
+  end
+
+  defp open(conn, page) do
+    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
+    await_selector(view, "[data-block-uid]")
+    view
+  end
+
+  defp insert(view, module, at) do
+    before = uids(view)
+    message = [id: @blocks, event: "insert_block", sequence: at, module_id: module.id]
+    Phoenix.LiveView.send_update(view.pid, BlockField, message)
+    await(fn -> length(uids(view)) > length(before) end)
+    [uid] = uids(view) -- before
+    uid
+  end
+
+  defp save(view) do
+    push_save(view, "page_form", %{"stay" => true})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    push_save(view, "page_form", %{"token" => token})
+    settle(view)
+  end
+
+  defp uids(view), do: view |> render() |> uids_in()
+  defp uids_in(html), do: ids(html, "entry_block_form-")
+  defp child_uids(view), do: view |> render() |> child_uids_in()
+  defp child_uids_in(html), do: ids(html, "child_block_form-")
+
+  defp ids(html, prefix) do
+    html
+    |> Floki.parse_document!()
+    |> Floki.attribute("form[id^=#{prefix}]", "id")
+    |> Enum.map(&String.replace_prefix(&1, prefix, ""))
+  end
+
+  defp texts(document, uids, path) do
+    for uid <- uids, into: %{} do
+      form = if path == @child_text, do: "#child_block_form-#{uid}", else: "#entry_block_form-#{uid}"
+      {uid, document |> form_params(form) |> get_in(path)}
+    end
+  end
+
+  defp saved(page) do
+    for %{block: block} <- rows(page), do: {block.uid, block.refs |> List.first() |> then(&(&1 && &1.data.data.text))}
+  end
+
+  defp page_of(user, module, count), do: with_bodies(Factory.insert(:page, creator: user), module, user, count)
+
+  defp with_bodies(page, module, user, count) do
+    blocks = for n <- 1..count, do: Seed.block(module, user, refs: %{"body" => %{text: "<p>#{n}</p>"}})
+    {:ok, page} = Seed.add_blocks(page, blocks, user)
+    page
+  end
+end

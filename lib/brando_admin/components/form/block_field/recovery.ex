@@ -33,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias BrandoAdmin.Components.Form.TypedInput
 
   @type saved :: %{optional(Ops.uid()) => %{module: map(), parts: %{optional([Authors.step()]) => map()}}}
 
@@ -285,7 +286,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # What a page can name, but nobody types: a block's identity, its kind and
   # whose it is
   @not_typed ~w(type module_id module_origin module_version container_id palette_id fragment_id parent_id
-                multi creator_id source slot_kind slot_name block_module) ++ Ops.not_input()
+                multi creator_id source slot_kind slot_name block_module)
 
   @doc """
   Where the input of a page is in a block: `path` from its name, whose indexes
@@ -295,6 +296,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec input_path([String.t()], [map()], Ops.params()) :: {:ok, [Authors.step()], Ops.field_path()} | :error
   def input_path(path, rows, params) do
     with [first | _] = path when first not in @not_typed <- block_path(path),
+         false <- first in Ops.not_input(),
          address when address != :error <- named(path, List.wrap(rows), params, []),
          {:ok, op_path} <- Settlement.path(address, params) do
       {:ok, address, op_path}
@@ -328,6 +330,35 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp step(%{} = params, key) when not is_struct(params), do: params[key]
   defp step(_params, _key), do: nil
 
+  @doc """
+  What a page did to the rows of a block's table, as an edit of a draft
+  (`TypedInput.rows_left/1`): it took some out, or put them in another order.
+  `params` is the block as it is now.
+  """
+  @spec rows_left({String.t(), [String.t()], [String.t()]}, Ops.params()) :: map()
+  def rows_left({list, left, drawn}, params) do
+    names = Map.new(drawn, &{&1, row_name(&1, List.wrap(params[list]), list)})
+    %{"at" => [list], "value" => Enum.map(left, &names[&1]), "was" => Enum.map(drawn, &names[&1]), "base" => nil}
+  end
+
+  @doc "The same as the value of an op, on the rows the block has now: what others did to them stays."
+  @spec rows_change(map(), Ops.params()) :: {:list, [map()], [map()]}
+  def rows_change(%{"at" => [list], "value" => left, "was" => drawn}, params) do
+    now = for row <- List.wrap(params[list]), do: Ops.identity_only(row, list)
+
+    case drawn -- left do
+      [] -> {:list, now, Ops.merge_list(drawn, left, now, list)}
+      taken -> {:list, now, Enum.reject(now, fn row -> Enum.any?(taken, &Ops.same_row?(&1, row)) end)}
+    end
+  end
+
+  # A row's key (`TableRows.keys/1`), and its names if it is still there
+  defp row_name(key, rows, list) do
+    {name, value} = with "row-" <> uid <- key, do: {"sync_uid", uid}, else: ("id-" <> id -> {"id", id})
+    row = Enum.find(rows, &Ops.same_item?(&1, {name, value}))
+    if row, do: Ops.identity_only(row, list), else: %{name => value}
+  end
+
   @doc "The same input as an edit of a draft, for a value that can't go into the live block: `{address, value, streams}`."
   def apart(field, uid, address, input, params) do
     part = %{
@@ -341,6 +372,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   @doc "The same for an input of a block that isn't there, by the names the page has for its rows."
+  def apart(field, uid, %{list: {list, _drawn}} = input) do
+    value = %{"fields" => [input |> TypedInput.rows_left() |> rows_left(%{})], "module" => %{}}
+    {["blocks", to_string(field), uid], value, %{stream(input.stamp.stream, [list]) => input.stamp.sequence}}
+  end
+
   def apart(field, uid, input) do
     apart(field, uid, page_address(block_path(input.path), List.wrap(input.rows)), input, %{})
   end
@@ -435,18 +471,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     values
     |> Enum.sort_by(fn {uid, value} -> {rank(value), depth(values, value), value["at"], uid} end)
-    |> Enum.reduce({[], [], now}, fn {uid, value}, {ops, refused, now} ->
-      case ops(value, uid, now, ctx) do
-        {:ok, more, complete?} ->
-          {now, applied} = apply_ops(now, more, ctx.saved[uid])
-          refused = if complete? and length(applied) == length(more), do: refused, else: [uid | refused]
-          {ops ++ Enum.map(applied, &{uid, &1}), refused, now}
-
-        :refused ->
-          {ops, [uid | refused], now}
-      end
-    end)
+    |> Enum.reduce({[], [], now}, &restore_block(&1, &2, ctx))
     |> then(fn {ops, refused, _now} -> {ops, Enum.reverse(refused)} end)
+  end
+
+  defp restore_block({uid, value}, {ops, refused, now}, ctx) do
+    case ops(value, uid, now, ctx) do
+      {:ok, more, complete?} ->
+        {now, applied} = apply_ops(now, more, ctx.saved[uid])
+        refused = if complete? and length(applied) == length(more), do: refused, else: [uid | refused]
+        {ops ++ Enum.map(applied, &{uid, &1}), refused, now}
+
+      :refused ->
+        {ops, [uid | refused], now}
+    end
   end
 
   defp apply_ops(now, ops, saved) do
@@ -572,17 +610,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
          {:ok, saved} <- Ops.fetch_part(stored, address) do
       saved = Params.snapshot(saved)
 
-      for {key, value} <- Map.drop(row, Ops.not_input()), value != saved[key] do
-        in_row = %{"at" => address ++ [key], "value" => value, "base" => checksum(address ++ [key], saved[key])}
-
-        case {row_names(value, address ++ [key]), row_names(saved[key], address ++ [key])} do
-          {nil, _} -> [in_row]
-          {names, was} -> [Map.merge(in_row, %{"value" => names, "was" => was || []}) | rows_in(in_row, names, stored)]
-        end
-      end
-      |> List.flatten()
+      for {key, value} <- Map.drop(row, Ops.not_input()),
+          value != saved[key],
+          field <- in_saved_column(address ++ [key], value, saved[key], stored),
+          do: field
     else
       _ -> [field]
+    end
+  end
+
+  defp in_saved_column(address, value, saved, stored) do
+    in_row = %{"at" => address, "value" => value, "base" => checksum(address, saved)}
+
+    case row_names(value, address) do
+      nil ->
+        [in_row]
+
+      names ->
+        order = Map.merge(in_row, %{"value" => names, "was" => row_names(saved, address) || []})
+        [order | rows_in(in_row, names, stored)]
     end
   end
 

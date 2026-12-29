@@ -150,9 +150,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          opts = opts ++ recovery(socket, member, old),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
-      member = Map.put(member, :superseded, superseded(member, old, socket.assigns.form.source))
-      member = Map.put(member, :local_sequences, if(old && old.ref == member.ref, do: old.local_sequences, else: %{}))
-      member = Map.put(member, :draft, if(opts[:recovery], do: EditSession.draft(pid)))
+      member = member |> after_member(old, socket) |> Map.put(:draft, if(opts[:recovery], do: EditSession.draft(pid)))
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}
@@ -160,6 +158,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def join(socket), do: {socket, []}
+
+  defp after_member(member, old, socket) do
+    sequences = if old && old.ref == member.ref, do: old.local_sequences, else: %{}
+    Map.merge(member, %{superseded: superseded(member, old, socket.assigns.form.source), local_sequences: sequences})
+  end
 
   # Where the session stores its editors' unsaved work. An entry whose key
   # isn't a number, or a site without an environment, has nowhere.
@@ -187,16 +190,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   @doc "What this form's drafts have in common with the others' (`Brando.Drafts.RecoveryDraft`), nil when nothing can be stored."
   def header(%{assigns: %{entry: %schema{id: id}} = assigns}) when is_nil(id) or is_integer(id) do
-    with {:ok, content_id} <- content() do
-      %{
-        scope: Brando.Drafts.scope(),
-        entry_type: to_string(schema),
-        entry_id: id,
-        creation_id: if(is_nil(id), do: assigns[:creation_id]),
-        content_id: content_id
-      }
-    else
-      _ -> nil
+    case content() do
+      {:ok, content_id} ->
+        %{
+          scope: Brando.Drafts.scope(),
+          entry_type: to_string(schema),
+          entry_id: id,
+          creation_id: if(is_nil(id), do: assigns[:creation_id]),
+          content_id: content_id
+        }
+
+      _ ->
+        nil
     end
   end
 
@@ -217,7 +222,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   @doc "This editor's draft in the form's session: `%{id: _, writer: _}`, nil when the session stores nothing."
   def draft(socket) do
-    with %{draft: %{} = draft} <- membership(socket), do: draft, else: (_ -> nil)
+    case membership(socket) do
+      %{draft: draft} -> draft
+      _ -> nil
+    end
   end
 
   @doc "Whether the form's session stores its editors' work."
@@ -234,9 +242,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   @doc "What this form's save has collected: the entry's `keys`, and the blocks (`Brando.EditSession.collected/3`)."
   def collected(socket, keys) do
-    with %{draft: %{}} = member <- membership(socket),
-         do: EditSession.collected(member.pid, keys, Enum.map(member.form.blocks, & &1.name)),
-         else: (_ -> [])
+    case membership(socket) do
+      %{draft: %{}} = member -> EditSession.collected(member.pid, keys, Enum.map(member.form.blocks, & &1.name))
+      _ -> []
+    end
   end
 
   @doc "The edits at `addresses` were made again from the draft `source`."
@@ -1173,18 +1182,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # What somebody has in a field this form doesn't show isn't replaced unseen
       hidden = if actions == [], do: %{}, else: session_operations(member.pid)
 
-      source = fn key, field ->
-        cond do
-          Map.has_key?(member.visible, key) -> :restore
-          field in actions and not another?(hidden[key], member) -> :action
-          true -> nil
-        end
-      end
-
       edits =
         for {address, field, language, value} <- fields,
             key = entry_key(member, field, language),
-            source = source.(key, field),
+            source = source(member, key, field in actions and not another?(hidden[key], member)),
             do: {address, %{key: key, value: value, initial: initial(member, key), source: source, identity: nil}}
 
       member = submit(member, Enum.map(edits, &elem(&1, 1)))
@@ -1202,6 +1203,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  defp source(member, key, action?) do
+    cond do
+      Map.has_key?(member.visible, key) -> :restore
+      action? -> :action
+      true -> nil
+    end
+  end
+
   @doc "Whether the entry's field at `address` holds `value` now, unsaved or saved: this editor's page need not keep it."
   def holds?(socket, [field | language], value) do
     with %{} = member <- membership(socket),
@@ -1216,9 +1225,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc "Whether somebody else has unsaved work in the field at `address`."
-  def changed_by_another?(socket, [field | language]) when length(language) < 2 do
+  def changed_by_another?(socket, [field]), do: changed_by_another?(socket, [field, nil])
+
+  def changed_by_another?(socket, [field, language]) do
     with %{} = member <- membership(socket),
-         key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
+         key when not is_nil(key) <- entry_key(member, field, language) do
       another?(member.operations[key], member)
     else
       _ -> false

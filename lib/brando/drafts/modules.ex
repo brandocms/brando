@@ -26,7 +26,7 @@ defmodule Brando.Drafts.Modules do
   def key(%{"module_id" => id} = block) when id not in [nil, ""], do: "#{block["module_origin"] || "local"}:#{id}"
   def key(_block), do: nil
 
-  @doc "The modules called `keys` as they are defined now, as `manifest/1` has them."
+  @doc "What `manifest/1` would say now of each of `keys` (`key/1`), to compare a draft's with."
   def definitions(keys) do
     Map.new(keys, fn key ->
       [origin, id] = String.split(key, ":", parts: 2)

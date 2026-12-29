@@ -10,6 +10,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
   alias Brando.Authorization.Boundary
   alias Brando.Authorization.Membership
   alias Brando.Authorization.Migration
+  alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.EditSession.Rows
   alias Brando.SelectCreateTest.Category
@@ -1365,10 +1366,10 @@ defmodule BrandoAdmin.OrderedEntryTest do
     main = Form.Drafts.main_params(Article, blueprint, form.source)
     payload = %{"main" => main, "blocks" => %{}, "transformers" => %{}, "modules" => %{}}
     payload = Map.put(payload, "working_copy", %{"revision" => 1})
-    identity = Brando.Drafts.identity(Article, entry.id, user.id, blueprint.name)
-    fingerprint = Brando.Drafts.fingerprint(form.source.data)
+    identity = Drafts.identity(Article, entry.id, user.id, blueprint.name)
+    fingerprint = Drafts.fingerprint(form.source.data)
     version = Brando.Blueprint.Snapshot.get_current_version(Article)
-    {:ok, copy} = Brando.Drafts.write(identity, Ecto.UUID.generate(), 1, payload, fingerprint, version)
+    {:ok, copy} = Drafts.write(identity, Ecto.UUID.generate(), 1, payload, fingerprint, version)
     reopen_copy(a, entry, user, copy.id)
   end
 

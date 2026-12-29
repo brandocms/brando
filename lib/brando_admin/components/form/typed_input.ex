@@ -115,12 +115,12 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   @doc "What it did, `{address, value}` each, as a draft keeps it. Empty for one that has no address."
   def edits(%{list: {_field, keys}, value: positions} = input) do
-    chosen = for position <- List.wrap(positions), key = position(keys, position), do: key
     ["rows", "order" | list] = order = address(input)
 
-    if String.starts_with?(List.last(input.path), "sort_"),
-      do: [{order, %{"moves" => for({row, anchor} <- Registers.moves(keys, chosen), do: [row, anchor])}}],
-      else: for(row <- chosen, do: {["rows", "member" | list] ++ [row], %{"op" => "remove"}})
+    case list_change(keys, positions, input) do
+      {:order, rows} -> [{order, %{"moves" => for({row, anchor} <- Registers.moves(keys, rows), do: [row, anchor])}}]
+      {:without, rows} -> for(row <- rows, do: {["rows", "member" | list] ++ [row], %{"op" => "remove"}})
+    end
   end
 
   def edits(input) do
@@ -130,8 +130,25 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     end
   end
 
+  @doc "The rows a change of a list leaves, by their keys: `{list, the rows it leaves, the rows it was drawn with}`."
+  @spec rows_left(map()) :: {String.t(), [String.t()], [String.t()]}
+  def rows_left(%{list: {field, keys}, value: positions} = input) do
+    case list_change(keys, positions, input) do
+      {:order, rows} -> {field, rows, keys}
+      {:without, rows} -> {field, keys -- rows, keys}
+    end
+  end
+
+  defp list_change(keys, positions, input) do
+    chosen = for position <- List.wrap(positions), key = position(keys, position), do: key
+    {if(String.starts_with?(List.last(input.path), "sort_"), do: :order, else: :without), chosen}
+  end
+
   defp position(keys, position) do
-    with {index, ""} <- Integer.parse(to_string(position)), do: Enum.at(keys, index), else: (_ -> nil)
+    case Integer.parse(to_string(position)) do
+      {index, ""} -> Enum.at(keys, index)
+      _ -> nil
+    end
   end
 
   defp stored_value(%{path: path, value: value}) do

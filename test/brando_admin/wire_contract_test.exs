@@ -25,7 +25,10 @@ defmodule BrandoAdmin.WireContractTest do
 
   # Server-pushed events consumed by something other than a hook handleEvent
   # (window listeners, JS.exec targets) or pushed only for optional hooks.
-  @server_push_allowlist []
+  @server_push_allowlist [
+    # answers `draft_capture` in a page opened before 0.55 (`Form.OldPages`)
+    "b:draft-saved"
+  ]
 
   test "every literal client pushEvent has a server handler" do
     client_events = collect_client_pushes()

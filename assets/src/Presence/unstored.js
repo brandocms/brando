@@ -52,26 +52,30 @@ function blockItems(input) {
   return items
 }
 
-// The order of a list's rows, and the ones taken out, are positions in the
+// The order of a list's rows, and each one taken out, are positions in the
 // list as it was drawn. Which rows those are goes along.
-const LIST_CHANGE = /^(.+)\[(?:sort|drop)_[^\]]+\]\[\]$/
+const LIST_CHANGE = /^(.+)\[(sort|drop)_[^\]]+\]\[\]$/
 
-function listChange(input) {
-  const prefix = input.name.match(LIST_CHANGE)?.[1]
-  const row = prefix && input.closest('[data-row-key]')
+// `named`: how a row says its key, `row` in the entry's form and `tableRow` in
+// a block's table
+function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }) {
+  const [, prefix, change] = input.name.match(LIST_CHANGE) || []
+  const row = prefix && input.closest(named.selector)
   if (!row) return null
   const drawn = []
   let list = null
   for (const el of input.form.elements) {
     if (!el.name?.startsWith(`${prefix}[`)) continue
     const [, field, index] = el.name.slice(prefix.length).match(/^\[([^\]]+)\]\[(\d+)\]\[[^\]]+\]$/) || []
-    const its = field && el.closest('[data-row-key]')
+    const its = field && el.closest(named.selector)
     if (its?.parentElement !== row.parentElement) continue
     list = field
-    drawn[Number(index)] = its.dataset.rowKey
+    drawn[Number(index)] = its.dataset[named.key]
   }
-  return list && { list, drawn, rows: rowKeys(input, undefined, 1) }
+  return list && { list, drawn, taken: change === 'drop' ? row.dataset[named.key] : null }
 }
+
+const TABLE_ROW = { selector: '[data-table-row-key]', key: 'tableRowKey' }
 
 const isBlock = form => form.getAttribute('phx-change') === 'validate_block'
 
@@ -83,7 +87,10 @@ function place(input, main) {
 
   if (form === main) {
     const change = listChange(input)
-    if (change) return { form: 'main', ...change, key: ['main', change.rows, name.replace(/\[\d+\]/g, '[]')] }
+    if (change) {
+      const rows = rowKeys(input, undefined, 1)
+      return { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), change.taken] }
+    }
     const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
     return { form: 'main', rows: rowKeys(input), key: ['main', names, name.replace(/\[\d+\]/g, '[]')] }
   }
@@ -91,6 +98,8 @@ function place(input, main) {
   const uid = isBlock(form) && input.closest('[data-block-uid]')?.dataset.blockUid
   if (!uid) return null
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
+  const change = listChange(input, TABLE_ROW)
+  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.taken] }
   const rows = blockItems(input)
   const names = rows.map((item, i) => item.uid ?? item.key ?? item.sync_uid ?? item.id ?? i)
   return { form: uid, field, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
@@ -101,7 +110,7 @@ function valueOf(input) {
   if (input.type === 'select-multiple') return Array.from(input.selectedOptions, option => option.value)
   if (input.name.endsWith('[]')) {
     return Array.from(input.form.elements)
-      .filter(el => el.name === input.name && !el.disabled && (el.type !== 'checkbox' || el.checked))
+      .filter(el => el.name === input.name && !el.disabled && el.type !== 'button' && (el.type !== 'checkbox' || el.checked))
       .map(el => el.value)
   }
   if (input.type !== 'checkbox') return input.value
@@ -137,9 +146,11 @@ export default function unstored(main) {
     typed(input, stamp) {
       const at = placeOf(input)
       if (!at) return
-      const { form, field, rows, key, list, drawn } = at
+      const { form, field, rows, key, list, drawn, taken } = at
+      // A row is taken out by a button or a checkbox of its own
+      const value = !taken ? valueOf(input) : input.type === 'checkbox' && !input.checked ? [] : [input.value]
       entries.delete(key)
-      entries.set(key, { form, field, rows, list, drawn, name: input.name, value: valueOf(input), stamp, sent: null })
+      entries.set(key, { form, field, rows, list, drawn, name: input.name, value, stamp, sent: null })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`

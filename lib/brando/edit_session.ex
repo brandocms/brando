@@ -668,8 +668,6 @@ defmodule Brando.EditSession do
 
     {:ok,
      %{
-       # names this process to a form that outlives it, over a restart too
-       id: Brando.Utils.generate_uid(),
        key: key,
        topic: topic,
        data: Data.new(System.unique_integer([:positive, :monotonic])),
@@ -819,13 +817,12 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_cast({:op, pid, field, op, seq, stamp}, session) do
-    op =
-      case op do
-        {:set_fields, _, _, :validate} -> Text.validate(session.text, field, op, Data.rev(session.data, field))
-        _ -> op
-      end
+  def handle_cast({:op, pid, field, {:set_fields, _, _, :validate} = op, seq, stamp}, session) do
+    op = Text.validate(session.text, field, op, Data.rev(session.data, field))
+    handle_cast({:op, pid, field, op, seq, stamp}, session)
+  end
 
+  def handle_cast({:op, pid, field, op, seq, stamp}, session) do
     client = by(session, field, pid)
     by = if client, do: operation(client, seq)
 
@@ -1298,7 +1295,6 @@ defmodule Brando.EditSession do
   defp info(session, field, pid, seeded?) do
     %{
       session: self(),
-      id: session.id,
       epoch: session.data.epoch,
       rev: Data.rev(session.data, field),
       state: Data.state(session.data, field),

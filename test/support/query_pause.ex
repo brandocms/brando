@@ -67,7 +67,7 @@ defmodule Brando.Test.QueryPause do
     :ok
   end
 
-  @doc false
+  @doc "The handler `pause/2` attaches."
   def pause_worker(_event, _measurements, %{source: source}, {id, test, source}) do
     if test in Process.get(:"$callers", []) and is_nil(Process.get(id)) do
       Process.put(id, true)
@@ -85,7 +85,7 @@ defmodule Brando.Test.QueryPause do
 
   def pause_worker(_event, _measurements, _metadata, _config), do: :ok
 
-  @doc false
+  @doc "The handler `attach/3` attaches."
   def pause_at(_event, _measurements, metadata, {id, pause_point}) do
     with {test_pid, point} <- Process.get(id),
          ^point <- pause_point.(metadata),

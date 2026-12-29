@@ -90,18 +90,18 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
     with name when not is_nil(name) <- known(Map.keys(member.rows.lists), field) do
       nested
       |> Enum.chunk_every(2)
-      |> Enum.reduce_while([name], fn
-        [row, field], list ->
-          fields = Grants.spec(member.rows.lists, list).schema.__schema__(:embeds)
-          if name = known(fields, field), do: {:cont, list ++ [row, name]}, else: {:halt, nil}
-
-        _, _ ->
-          {:halt, nil}
-      end)
+      |> Enum.reduce([name], &nested_list(member, &2, &1))
     end
   end
 
   defp list_address(_member, _list), do: nil
+
+  defp nested_list(member, [_ | _] = list, [row, field]) do
+    fields = Grants.spec(member.rows.lists, list).schema.__schema__(:embeds)
+    if name = known(fields, field), do: list ++ [row, name]
+  end
+
+  defp nested_list(_member, _list, _step), do: nil
 
   defp known(names, name), do: Enum.find(names, &(to_string(&1) == name))
 
@@ -130,26 +130,28 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
     refused = MapSet.new(Inputs.omitted(member) ++ member.locked ++ member.access.protected, &to_string/1)
     visible = MapSet.new(Map.keys(member.visible), &hd(address(&1)))
 
-    main
-    |> Enum.flat_map(fn {name, value} ->
-      cond do
-        Sensitive.field?(schema, name) ->
-          []
+    for {name, value} <- main,
+        not Sensitive.field?(schema, name),
+        kept <-
+          if(MapSet.member?(refused, name),
+            do: action(member, name, value, actions),
+            else: shown(member, name, value, visible)
+          ),
+        into: %{},
+        do: kept
+  end
 
-        MapSet.member?(refused, name) ->
-          if name in actions and Inputs.settable?(member, name, value), do: [{name, value}], else: []
+  defp action(member, name, value, actions),
+    do: if(name in actions and Inputs.settable?(member, name, value), do: [{name, value}], else: [])
 
-        list = known(Map.keys(member.rows.lists), name) ->
-          [{name, rows(member, [list], value)}]
+  defp shown(member, name, value, visible) do
+    list = known(Map.keys(member.rows.lists), name)
 
-        MapSet.member?(visible, name) ->
-          field(member, name, value)
-
-        true ->
-          [{name, value}]
-      end
-    end)
-    |> Map.new()
+    cond do
+      list -> [{name, rows(member, [list], value)}]
+      MapSet.member?(visible, name) -> field(member, name, value)
+      true -> [{name, value}]
+    end
   end
 
   defp field(member, name, value) do
@@ -179,19 +181,11 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
       %{schema: schema, columns: columns} ->
         embeds = schema.__schema__(:embeds)
 
-        for {name, value} <- row, column = known(columns ++ embeds, name) || :other, into: %{} do
-          cond do
-            column in embeds ->
-              {name, rows(member, list ++ [nil, column], value)}
-
-            column == :other or Grants.access(member.rows, Rows.leaf(list, nil, column)) in [:write, :server] ->
-              {name, value}
-
-            true ->
-              {nil, nil}
-          end
-        end
-        |> Map.delete(nil)
+        for {name, value} <- row,
+            column = known(columns ++ embeds, name) || :other,
+            in_row?(member, list, column, embeds),
+            into: %{},
+            do: {name, if(column in embeds, do: rows(member, list ++ [nil, column], value), else: value)}
 
       _ ->
         row
@@ -199,4 +193,9 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   end
 
   defp rows(_member, _list, value), do: value
+
+  defp in_row?(member, list, column, embeds) do
+    column == :other or column in embeds or
+      Grants.access(member.rows, Rows.leaf(list, nil, column)) in [:write, :server]
+  end
 end

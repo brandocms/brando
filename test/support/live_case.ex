@@ -477,9 +477,12 @@ defmodule Brando.LiveCase do
   Follows the browser rules that matter here: skips disabled inputs, unchecked
   checkboxes and radios, and file inputs (a browser never sends their value).
   """
-  def form_params(html, form_selector) do
-    html
-    |> Floki.parse_document!()
+  def form_params(html, form_selector) when is_binary(html),
+    do: html |> Floki.parse_document!() |> form_params(form_selector)
+
+  # Already parsed, to read many forms of a long page
+  def form_params(document, form_selector) do
+    document
     |> Floki.find(form_selector)
     |> Floki.find("input, select, textarea")
     |> Enum.flat_map(&serialize_field/1)
@@ -596,12 +599,12 @@ defmodule Brando.LiveCase do
   @doc """
   The page that had the form `id` as in `html` is back, in `view`: LiveView
   sends its form, which names the draft and the new entry it had, and the
-  hook sends what it was typing (`typed_input/3`).
+  hook sends what it was typing (`typed_input/3`), if anything.
   """
   def page_returns(view, html, id, typed \\ []) do
     form = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{id}-el"))
     Phoenix.LiveViewTest.render_hook(form, "recover_form", recovery_params(html, "##{id}_form"))
-    if typed != [], do: hand_typing(view, id, typed)
+    hand_typing(view, id, typed)
     settle(view)
   end
 

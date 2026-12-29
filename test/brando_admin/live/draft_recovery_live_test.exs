@@ -224,6 +224,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
 
       user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "page_form", event: "recheck_reads")
+      settle(view)
       refute has_element?(view, "[data-testid=draft-panel]")
     end
 
@@ -240,6 +241,67 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       refute notice?(view)
       open_panel(view)
       assert length(rows(view)) == 1
+    end
+  end
+
+  describe "a page that is back after its connection was lost" do
+    test "keeps what it typed since its draft was discarded, and only that", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      html = type(view, %{"title" => "Discarded"})
+      view = come_back(conn, view, path(page))
+      open_notice(view)
+      press(view, "draft_discard")
+
+      view = come_back(conn, view, path(page))
+      page_returns(view, html, "page_form", [typed_input("page[uri]", "typed-since")])
+      assert {field(view, "title"), field(view, "uri")} == {"Saved", "typed-since"}
+      flush_all()
+      assert stored_edits(user) == %{["uri"] => %{"uri" => "typed-since"}}
+      refute notice?(view)
+    end
+
+    # The answer to its last keystroke never came
+    test "and sends it again leaves the value a colleague has given the field since", %{conn: conn, current_user: user} do
+      page = page(user)
+      stamp = "#{Ecto.UUID.generate()}:1"
+      bob = Phoenix.ConnTest.build_conn() |> log_in_user(Users.insert_user(role: :superuser)) |> mount(path(page))
+
+      view = mount(conn, path(page))
+      params = %{"page" => %{"title" => "Mine"}, "_target" => ["page", "title"], "__entry_operation" => stamp}
+      view |> element("#page_form_form") |> render_change(params)
+      flush_all()
+      html = render(view)
+      kill_live(view)
+      type(bob, %{"title" => "Theirs"})
+
+      view = mount(conn, path(page))
+      page_returns(view, html, "page_form", [typed_input("page[title]", "Mine", stamp: stamp)])
+      assert {field(view, "title"), field(bob, "title")} == {"Theirs", "Theirs"}
+      flush_all()
+      assert stored_edits(user) == %{}
+    end
+
+    test "finds the entry its first save made, though it never heard so", %{conn: conn, current_user: user} do
+      view = mount(conn)
+      html = type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+      save(view)
+      assert_redirect(view, 5_000)
+      saved = Repo.get_by!(Page, uri: "autumn-campaign")
+
+      view = mount(conn)
+      form = with_target(view, cid_of(view, "#page_form-el"))
+      render_hook(form, "recover_form", recovery_params(html, "#page_form_form"))
+      hand_typing(view, "page_form", [typed_input("page[title]", "Autumn campaign, on")])
+      assert_redirect(view, path(saved))
+      assert [%{title: "Autumn campaign"}] = Repo.all(from(p in Page, where: p.uri == "autumn-campaign"))
+
+      # What was typed since is in the entry, on offer
+      flush_all()
+      assert %{["title"] => %{"title" => "Autumn campaign, on"}} = stored_edits(user)
+      view = mount(conn, path(saved))
+      restore(view)
+      assert field(view, "title") == "Autumn campaign, on"
     end
   end
 

@@ -48,16 +48,14 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     else
       ctx = EntryRows.context(socket, opts)
       alone = alone(socket, ctx, work)
-
-      own =
-        Enum.map(work["own"], fn operation ->
-          if operation["op"] == "type" and not in_a_row?(alone, operation),
-            do: Map.put(operation, "loose", true),
-            else: operation
-        end)
-
-      %{work | "own" => own}
+      %{work | "own" => Enum.map(work["own"], &mark(&1, alone))}
     end
+  end
+
+  defp mark(operation, alone) do
+    if operation["op"] == "type" and not in_a_row?(alone, operation),
+      do: Map.put(operation, "loose", true),
+      else: operation
   end
 
   defp in_a_row?(ctx, operation) do

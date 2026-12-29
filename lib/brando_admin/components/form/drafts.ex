@@ -504,6 +504,32 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   ## Saving
 
+  @doc """
+  `changeset` with what its save collected, the entry's `keys` and the blocks,
+  marked in the editors' drafts in the same transaction: if the save ends before
+  it has told, they are offered as possibly saved. The first save of a new entry
+  leaves a receipt there, so that one that is repeated finds the entry.
+  """
+  def collect(%{assigns: %{current_user: user}} = socket, changeset, mutation_type, keys) do
+    case SharedText.collected(socket, keys) do
+      [] -> changeset
+      flushes when mutation_type != :create -> Drafts.collect(changeset, flushes)
+      flushes -> Drafts.first_save(changeset, Enum.find(flushes, &(&1.draft.owner_id == user.id)))
+    end
+  end
+
+  @doc "Why the save of `refused` didn't go through: what its drafts say, or the changeset."
+  def refusal(refused, mutation_type) do
+    saved_id = Drafts.saved_entry(refused)
+
+    cond do
+      Drafts.content_replaced?(refused) -> :content_replaced
+      saved_id -> {:already_saved, saved_id}
+      mutation_type == :create -> Drafts.clear_reserved_id(refused)
+      true -> refused
+    end
+  end
+
   @doc "Whether the modules of an old copy that was restored are still what they were."
   def check_save(%{assigns: %{draft: %{restored: %{payload: payload}} = draft, all_blocks_received?: true}} = socket) do
     blocks =

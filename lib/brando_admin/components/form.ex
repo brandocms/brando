@@ -8948,13 +8948,11 @@ defmodule BrandoAdmin.Components.Form do
     assets = Map.new(build_asset_fk_map(schema), fn {key, asset} -> {to_string(key), asset} end)
 
     Enum.reduce(fields, {[], []}, fn {_address, field, _language, value} = edit, {kept, unavailable} ->
-      case assets[field] do
-        {name, asset} ->
-          if available_asset?(asset, value), do: {[edit | kept], unavailable}, else: {kept, [name | unavailable]}
+      {name, asset} = assets[field] || {nil, nil}
 
-        nil ->
-          {[edit | kept], unavailable}
-      end
+      if is_nil(asset) or available_asset?(asset, value),
+        do: {[edit | kept], unavailable},
+        else: {kept, [name | unavailable]}
     end)
   end
 
@@ -9040,21 +9038,22 @@ defmodule BrandoAdmin.Components.Form do
   defp take_waiting(%{assigns: assigns} = socket) do
     token = assigns[:returned]
     typed = assigns[:typed_waiting]
-
-    if token || typed,
-      do: socket |> assign(returned: nil, typed_waiting: nil) |> take_waiting(Drafts.returned(socket, token), typed),
-      else: socket
+    if token || typed, do: take_waiting(socket, Drafts.returned(socket, token), typed), else: socket
   end
 
-  # The new entry it was for is saved, and the reply was lost
+  # The new entry it was for is saved, and the reply was lost. What the page
+  # holds goes with it: it is asked for that first.
+  defp take_waiting(socket, %{created: id}, nil) when not is_nil(id),
+    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
+
   defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id}, typed) when not is_nil(id) do
-    if typed, do: Drafts.keep_apart(socket, Enum.flat_map(typed.inputs, &typed_edit/1), id)
+    Drafts.keep_apart(socket, Enum.flat_map(typed.inputs, &typed_edit/1), id)
     push_navigate(socket, to: schema.__admin_route__(:update, [id]))
   end
 
   defp take_waiting(socket, returned, typed) do
     streams = if returned, do: returned.streams, else: socket.assigns[:stored_streams] || %{}
-    socket = assign(socket, :stored_streams, streams)
+    socket = assign(socket, returned: nil, typed_waiting: nil, stored_streams: streams)
 
     socket =
       with %{draft: %{} = draft} <- returned,
@@ -9393,35 +9392,13 @@ defmodule BrandoAdmin.Components.Form do
         else: reraise(error, __STACKTRACE__)
   end
 
-  # In the transaction that writes the entry, the edits this save collected are
-  # marked in their editors' drafts: if it ends before it has told, they are
-  # offered as possibly saved. The first save of a new entry leaves a receipt
-  # there, so that one that is repeated finds the entry.
   defp write_entry(socket, context, mutation_type, singular, changeset, snapshot) do
     user = socket.assigns.current_user
-    flushes = SharedText.collected(socket, Map.keys(snapshot[:versions] || %{}))
-    own = Enum.find(flushes, &(&1.draft.owner_id == user.id))
-
-    changeset =
-      cond do
-        flushes == [] -> changeset
-        mutation_type == :create -> Brando.Drafts.first_save(changeset, own)
-        true -> Brando.Drafts.collect(changeset, flushes)
-      end
+    changeset = Drafts.collect(socket, changeset, mutation_type, Map.keys(snapshot[:versions] || %{}))
 
     case apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)]) do
-      {:error, %Changeset{} = refused} = error ->
-        saved_id = Brando.Drafts.saved_entry(refused)
-
-        cond do
-          Brando.Drafts.content_replaced?(refused) -> {:error, :content_replaced}
-          saved_id -> {:error, {:already_saved, saved_id}}
-          mutation_type == :create -> {:error, Brando.Drafts.clear_reserved_id(refused)}
-          true -> error
-        end
-
-      result ->
-        result
+      {:error, %Changeset{} = refused} -> {:error, Drafts.refusal(refused, mutation_type)}
+      result -> result
     end
   end
 

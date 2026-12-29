@@ -43,7 +43,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
     test "opens complete in its first render, at the limit too", c do
       add_blocks(c.page, c.module, c.current_user, Form.light_block_limit())
 
-      {:ok, view, html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
+      {:ok, _view, html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
 
       assert title_value(html) == ["Stored title"]
       assert present?(html, ~s([phx-hook="Brando.BlockField"]))

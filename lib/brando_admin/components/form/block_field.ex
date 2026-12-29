@@ -122,6 +122,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.BlockField.TextFill
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias Ecto.Changeset
   alias Phoenix.PubSub
 
@@ -1038,15 +1039,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         held_rows = assign(socket, :entry_blocks, loaded)
         payloads = rescue_payloads(held_rows, rescues, info.state, MapSet.new(Ops.edited(socket.assigns.block_ops)))
 
-        # roots whose rows the join read again: their forms show the old ones
-        old_rows = rows_by_uid(loaded)
-
-        reread =
-          for {uid, row} <- rows_by_uid(socket.assigns.entry_blocks),
-              Map.has_key?(old_rows, uid),
-              old_rows[uid] != row,
-              do: uid
-
         # The rows an editor's unsaved work was made on, for a session that
         # begins with it
         if held != base,
@@ -1054,7 +1046,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
         socket
         |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
-        |> adopt_session(ref, info, Keyword.put(opts, :also, reread))
+        |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
         |> rescue_own(rescues, payloads)
         |> announce_join()
 
@@ -1062,6 +1054,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         Logger.warning("BlockField (#{field}) could not join its edit session: #{inspect(reason)}")
         assign(socket, :edit_session, :failed)
     end
+  end
+
+  # The roots whose rows the join read again: their forms show the old ones
+  defp reread_roots(socket, loaded) do
+    old_rows = rows_by_uid(loaded)
+
+    for {uid, row} <- rows_by_uid(socket.assigns.entry_blocks),
+        Map.has_key?(old_rows, uid),
+        old_rows[uid] != row,
+        do: uid
   end
 
   defp join_options(%{assigns: %{current_user: user} = assigns} = socket),
@@ -1111,7 +1113,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
     Process.put({:brando_edit_session_monitor, monitor}, socket.assigns.id)
-    Block.TableRows.put_session(socket.assigns.form_id, info.id)
 
     # What this editor held, its unconfirmed ops included, went to the
     # session with the join: nothing is cast again.
@@ -1217,7 +1218,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           into: %{},
           do: {uid, new}
 
-    if session = changed != %{} && session(socket) do
+    session = session(socket)
+
+    if session && changed != %{} do
       parts = Recovery.saved_parts(socket.assigns.entry_blocks || [], changed)
       EditSession.saved_parts(session, socket.assigns.block_field, parts)
     end
@@ -2369,12 +2372,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> tap(fn socket -> send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty") end)
   end
 
+  # The rows a page took out of a block's table, or moved
+  defp take_input(socket, %{uid: uid, list: {list, _drawn}} = input) do
+    with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
+         {:ok, params} <- block_params(socket, uid) do
+      change = input |> TypedInput.rows_left() |> Recovery.rows_left(params)
+      {:ok, put_input(socket, uid, [list], Recovery.rows_change(change, params), input)}
+    else
+      true -> {:ok, socket}
+      _ -> :gone
+    end
+  end
+
   # An input of a page that is back: the field it names, and its value there
-  defp take_input(%{assigns: %{block_ops: ops}} = socket, %{uid: uid} = input) do
-    with true <- Ops.known?(ops, uid),
-         {:ok, _materialized, root_block} <- read_root(socket, ops, Ops.root_of(ops, uid)),
-         %{} = block <- TextFill.find_block(root_block, uid),
-         params = Ops.block_params(block),
+  defp take_input(socket, %{uid: uid} = input) do
+    with {:ok, params} <- block_params(socket, uid),
          {:ok, address, path} <- Recovery.input_path(input.path, input.rows, params) do
       cond do
         Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
@@ -2387,7 +2399,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           {:apart, Recovery.apart(socket.assigns.block_field, uid, address, input, params)}
 
         true ->
-          {:ok, put_input(socket, uid, path, input)}
+          {:ok, put_input(socket, uid, path, input.value, input)}
       end
     else
       _ -> :gone
@@ -2403,13 +2415,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     SharedText.shared_block_text?(socket, uid, if(root?, do: ["block" | path], else: path))
   end
 
-  defp put_input(socket, uid, path, input) do
+  defp block_params(%{assigns: %{block_ops: ops}} = socket, uid) do
+    with true <- Ops.known?(ops, uid),
+         {:ok, _materialized, root_block} <- read_root(socket, ops, Ops.root_of(ops, uid)),
+         %{} = block <- TextFill.find_block(root_block, uid),
+         do: {:ok, Ops.block_params(block)},
+         else: (_ -> :error)
+  end
+
+  defp put_input(socket, uid, path, value, input) do
     path = if uid in socket.assigns.block_ops.order, do: ["block" | path], else: path
     root = Ops.root_of(socket.assigns.block_ops, uid)
 
     socket
     |> assign(:input_stamp, input.stamp)
-    |> apply_block_op({:set_field, uid, path, input.value, nil}, :replay)
+    |> apply_block_op({:set_field, uid, path, value, nil}, :replay)
     |> assign(:input_stamp, nil)
     |> refresh_roots([root], :force)
   end
@@ -3850,7 +3870,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       class={["blocks-wrapper is-frontend-focus", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}
-      data-entry-id={@entry.id}
       data-paste-allow={Block.Render.paste_allow(@clipboard_meta)}
       data-undo-at={undo_at(@undo_stack)}
       data-undo={JS.push("undo_structure", target: @myself)}
@@ -3938,7 +3957,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       class={["blocks-wrapper", @note_collection? && "footnote-storage", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}
-      data-entry-id={@entry.id}
       data-paste-allow={Block.Render.paste_allow(@clipboard_meta)}
       data-undo-at={undo_at(@undo_stack)}
       data-undo={JS.push("undo_structure", target: @myself)}

@@ -88,26 +88,23 @@ defmodule Brando.EditSession.Recovery do
       draft = draft(recovery, account)
       kept = Map.filter(draft.held, fn {address, held} -> is_map_key(edits, address) or written?(held) end)
 
-      {held, next} =
-        edits
-        |> Enum.sort_by(&elem(&1, 0))
-        |> Enum.reduce({kept, recovery.next}, fn {address, %{mark: mark}}, {held, next} ->
-          case held do
-            %{^address => %{mark: ^mark}} ->
-              {held, next}
-
-            _ ->
-              previous = held[address] || %{written: nil}
-
-              held_now = %{operation: next, mark: mark, written: previous.written, refused?: false, unread: nil}
-              {Map.put(held, address, held_now), next + 1}
-          end
-        end)
+      {held, next} = edits |> Enum.sort_by(&elem(&1, 0)) |> Enum.reduce({kept, recovery.next}, &number_edit/2)
 
       if held == %{} and not is_map_key(recovery.drafts, account),
         do: recovery,
         else: %{recovery | next: next, drafts: Map.put(recovery.drafts, account, %{draft | held: held})}
     end)
+  end
+
+  defp number_edit({address, %{mark: mark}}, {held, next}) do
+    case held do
+      %{^address => %{mark: ^mark}} ->
+        {held, next}
+
+      _ ->
+        written = get_in(held, [address, :written])
+        {Map.put(held, address, %{operation: next, mark: mark, written: written, refused?: false, unread: nil}), next + 1}
+    end
   end
 
   # Stored, or on its way: what it holds has to be emptied when the edit goes
@@ -530,7 +527,8 @@ defmodule Brando.EditSession.Recovery do
 
   defp kind(["rows", _, _ | _]), do: :rows
   defp kind(["blocks", _, _]), do: :block
-  defp kind(address) when length(address) in [1, 2], do: :field
+  defp kind([_]), do: :field
+  defp kind([_, _]), do: :field
   defp kind(_address), do: :unknown
 
   defp field(%{address: [field], value: value} = edit), do: {edit.address, field, nil, value[field]}

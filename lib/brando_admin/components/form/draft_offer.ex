@@ -26,22 +26,22 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   @doc "`original` as an offer, in a list: empty when nothing of it is for this editor."
   @spec new(Phoenix.LiveView.Socket.t(), struct()) :: [t()]
   def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft) do
-    with {:ok, [_ | _] = allowed} <- permitted_edits(socket, edits, payload) do
-      blocks = Enum.count(allowed, &match?(["blocks" | _], &1.address))
+    case permitted_edits(socket, edits, payload) do
+      {:ok, [_ | _] = allowed} ->
+        [
+          offer(draft, %{
+            kind: :draft,
+            edits: allowed,
+            payload: %{"edits" => Enum.map(allowed, &download/1)},
+            updated_at: allowed |> Enum.map(& &1.updated_at) |> Enum.max(DateTime),
+            attempted_at: nil,
+            title: title(for(%{address: ["title"], value: %{"title" => title}} <- allowed, do: title), socket),
+            blocks: Enum.count(allowed, &match?(["blocks" | _], &1.address))
+          })
+        ]
 
-      [
-        offer(draft, %{
-          kind: :draft,
-          edits: allowed,
-          payload: %{"edits" => Enum.map(allowed, &download/1)},
-          updated_at: allowed |> Enum.map(& &1.updated_at) |> Enum.max(DateTime),
-          attempted_at: nil,
-          title: title(for(%{address: ["title"], value: %{"title" => title}} <- allowed, do: title), socket),
-          blocks: blocks
-        })
-      ]
-    else
-      _ -> []
+      _ ->
+        []
     end
   end
 
@@ -107,7 +107,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   @doc "Whether a save has stored the edit: it left its mark, ended before it could say so, and the entry has the value."
   @spec saved_already?(Phoenix.LiveView.Socket.t(), struct()) :: boolean()
   def saved_already?(%{assigns: %{entry: %{id: id} = entry}}, %{possibly_saved: true, address: address} = edit)
-      when not is_nil(id) and length(address) < 3 do
+      when not is_nil(id) do
     case saved_value(entry, address) do
       {:ok, saved} -> Recovery.checksum(saved) == Recovery.checksum(edited_value(edit))
       :error -> false
@@ -119,24 +119,26 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   defp edited_value(%{address: [field], value: value}), do: value[field]
   defp edited_value(%{address: [field, language], value: value}), do: (value[field] || %{})[language]
 
-  defp saved_value(%schema{} = entry, [name | language]) do
-    case Enum.find(schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields), &(to_string(&1) == name)) do
-      nil -> :error
-      field when language == [] -> {:ok, Text.stored(entry, field)}
-      field -> {:ok, Text.stored(entry, {field, hd(language)})}
+  # An error for the address of a row or a block: they are compared elsewhere
+  defp saved_value(%schema{} = entry, address) do
+    fields = schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields)
+
+    case {Enum.find(fields, &(to_string(&1) == hd(address))), address} do
+      {nil, _} -> :error
+      {field, [_]} -> {:ok, Text.stored(entry, field)}
+      {field, [_, language]} -> {:ok, Text.stored(entry, {field, language})}
+      _ -> :error
     end
   end
 
   @doc "Whether the field at the address of `edit` is saved with another value than the edit was made over."
   @spec saved_since?(struct(), struct()) :: boolean()
-  def saved_since?(entry, %{address: address, base: base}) when length(address) < 3 do
+  def saved_since?(entry, %{address: address, base: base}) do
     case saved_value(entry, address) do
       {:ok, saved} -> base != nil and Recovery.checksum(saved) != base
       :error -> false
     end
   end
-
-  def saved_since?(_entry, _edit), do: false
 
   ## Beside the saved entry
 

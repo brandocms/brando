@@ -219,29 +219,53 @@ test('what the server stores nowhere stays here until it is saved or corrected',
   assert.equal(buffer.waiting, false)
 })
 
+// Three rows of one list, that share a parent, and an input in a row of it
+function rowsOf(owner, name, selector) {
+  const list = { closest: () => null }
+  const keys = ['id-1', 'id-2', 'new-3']
+  const drawn = keys.map(key => ({ dataset: { [name]: key }, parentElement: list }))
+  return (index, ...args) => {
+    const el = input(owner, ...args)
+    const { closest } = el
+    el.closest = asked => (asked === selector ? drawn[index] : asked === '[data-row-key]' ? null : closest(asked))
+    return el
+  }
+}
+
 test("a list's order and the rows taken out say which rows their positions are of", () => {
   const main = form()
   const buffer = unstored(() => main)
-  // The rows of one list share a parent, and each input of a row its row
-  const list = {}
-  const drawn = ['id-1', 'id-2', 'new-3'].map(rowKey => ({ dataset: { rowKey }, parentElement: list }))
-  list.closest = () => null
-  const of = (index, name, value, options) => {
-    const el = input(main, name, value, options)
-    el.closest = selector => (selector === '[data-row-key]' ? drawn[index] : null)
-    return el
-  }
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
   // Dragged: the last row is the first in the page, with the position it was drawn at
   const sorts = [2, 0, 1].map(index => {
     of(index, `page[links][${index}][label]`, 'x')
     return of(index, 'page[sort_links_ids][]', String(index), { type: 'hidden' })
   })
-  const drop = of(1, 'page[drop_links_ids][]', '1', { type: 'checkbox' })
+  // A list has a button in each row, or a checkbox
+  const drops = [0, 1, 2].map(index => of(index, 'page[drop_links_ids][]', String(index), { type: 'button' }))
   buffer.typed(sorts[0], 's:1')
-  buffer.typed(drop, 's:2')
+  buffer.typed(drops[1], 's:2')
+  buffer.typed(drops[0], 's:3')
+  buffer.typed(of(2, 'page[drop_links_ids][]', '2', { type: 'checkbox', checked: false }), 's:4')
   const sent = buffer.again().inputs.map(({ list, drawn, rows, value }) => ({ list, drawn, rows, value }))
   const rows = { list: 'links', drawn: ['id-1', 'id-2', 'new-3'], rows: [] }
-  assert.deepEqual(sent, [{ ...rows, value: ['2', '0', '1'] }, { ...rows, value: ['1'] }])
+  assert.deepEqual(sent, [['2', '0', '1'], ['1'], ['0'], []].map(value => ({ ...rows, value })))
+})
+
+test("the rows of a block's table are moved and taken out the same way", () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const of = rowsOf(block, 'tableRowKey', '[data-table-row-key]')
+  const name = 'entry_block[block]'
+  const [sort] = [1, 0, 2].map(index => {
+    of(index, `${name}[table_rows][${index}][id]`, 'x', { type: 'hidden' })
+    return of(index, `${name}[sort_table_row_ids][]`, String(index), { type: 'hidden' })
+  })
+  buffer.typed(sort, 's:1')
+  buffer.typed(of(2, `${name}[drop_table_row_ids][]`, '2', { type: 'button' }), 's:2')
+  const sent = buffer.again().inputs.map(({ form, field, list, drawn, value }) => ({ form, field, list, drawn, value }))
+  const rows = { form: 'b1', field: 'blocks', list: 'table_rows', drawn: ['id-1', 'id-2', 'new-3'] }
+  assert.deepEqual(sent, [{ ...rows, value: ['1', '0', '2'] }, { ...rows, value: ['2'] }])
 })
 
 test('a slug that follows its source goes with it, until the source is stored', () => {

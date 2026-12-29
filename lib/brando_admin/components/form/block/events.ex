@@ -560,8 +560,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     applied_block = Changeset.apply_changes(changeset)
 
     # Keep the persisted table_rows, a removed one included - cast_assoc needs them to match against
-    # params, and the form names them (`TableRows.known/1`). Unsaved rows (nil IDs) come from the
-    # params: here they would give duplicate primary key warnings
+    # params. Unsaved rows (nil IDs) come from the params: here they would give duplicate primary key warnings
     # For block_identifiers, use the ORIGINAL data from socket assigns so cast_assoc can match records
     # Clear vars/refs only for new blocks
     # See: https://github.com/elixir-ecto/ecto/issues/3514
@@ -934,7 +933,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp settle_rows(params, target, socket) do
     params
     |> keep_unseen(socket)
-    |> TableRows.settle(target, current_rows(socket), TableRows.session(socket.assigns.form_id))
+    |> TableRows.settle(target, current_rows(socket))
   end
 
   # A ref or a variable that was added after the browser drew the form isn't
@@ -942,19 +941,27 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp keep_unseen(params, %{assigns: assigns}) do
     block = assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> Changeset.apply_changes()
 
-    for {key, name} <- [{"refs", :uid}, {"vars", :key}], %{} = posted <- [params[key]], reduce: params do
-      params ->
+    params
+    |> keep_unseen("refs", List.wrap(block.refs), :uid)
+    |> keep_unseen("vars", List.wrap(block.vars), :key)
+  end
+
+  defp keep_unseen(params, key, rows, name) do
+    case params do
+      %{^key => %{} = posted} ->
         names = for {_index, %{} = row} <- posted, into: MapSet.new(), do: row[to_string(name)]
+        ids = for {_index, %{} = row} <- posted, into: MapSet.new(), do: row["id"]
+        unseen = Enum.reject(rows, &(Map.get(&1, name) in names or (&1.id && to_string(&1.id) in ids)))
 
-        unseen =
-          for row <- List.wrap(Map.get(block, String.to_existing_atom(key))),
-              not MapSet.member?(names, Map.get(row, name)),
-              row.id == nil or
-                not Enum.any?(posted, fn {_, posted} -> is_map(posted) and posted["id"] == to_string(row.id) end),
-              do: BlockField.Ops.row_params(row)
+        added =
+          for {row, index} <- Enum.with_index(unseen, map_size(posted)),
+              into: %{},
+              do: {"unseen-#{index}", BlockField.Ops.row_params(row)}
 
-        added = for {row, index} <- Enum.with_index(unseen, map_size(posted)), into: %{}, do: {"unseen-#{index}", row}
-        Map.put(params, key, Map.merge(posted, added))
+        %{params | key => Map.merge(posted, added)}
+
+      _ ->
+        params
     end
   end
 

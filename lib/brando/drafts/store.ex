@@ -513,13 +513,14 @@ defmodule Brando.Drafts.Store do
         select: {e.address, e.streams}
       )
       |> Repo.all(@no_log)
-      |> Enum.reduce(%{}, fn {address, streams}, taken ->
-        Map.update(taken, address, streams, &Map.merge(&1, streams, fn _page, a, b -> max(a, b) end))
-      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {address, streams} -> {address, Enum.reduce(streams, &latest/2)} end)
     else
       %{}
     end
   end
+
+  defp latest(streams, taken), do: Map.merge(taken, streams, fn _page, a, b -> max(a, b) end)
 
   defp chain(_id, ids, 0), do: ids
 
