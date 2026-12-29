@@ -11,6 +11,7 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
+  alias Brando.SyncTest.Article
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -267,6 +268,45 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       save(c.b)
       assert stored_rows(c.article) == [{"left", [@y]}, {"right", [@z]}, {row, [@x]}]
       assert state(c.article).authors == %{}
+    end
+
+    # Ann's order was stored. What came after it is no answer to it
+    test "keeps an order, one that a callback sets afterwards does not settle it", c do
+      target = with_target(c.a, cid_of(c.a, "#article_form-blocks-blocks-wrapper"))
+      render_hook(target, "reposition", %{"uid" => "three", "old" => 2, "new" => 0})
+      await(fn -> hd(state(c.article).order) == "three" end)
+
+      after_save(c.a, fn article, _user ->
+        for {uid, n} <- Enum.with_index(~w(two one three left right)) do
+          block = Repo.get_by!(Block, uid: uid)
+
+          Repo.get_by!(Article.Blocks, entry_id: article.id, block_id: block.id)
+          |> Changeset.change(sequence: n)
+          |> Repo.update!()
+        end
+      end)
+
+      save(c.a)
+      assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(two one three left right)
+      assert who(c.article, "three", :place) == [c.ann.id]
+      assert state(c.article).order == ~w(three two one left right)
+    end
+
+    test "keeps a drag, one that a callback makes afterwards does not settle it", c do
+      row = add_row(c.a, c)
+      drag(c.a, "x", {"left", 0}, {"right", 1})
+
+      after_save(c.a, fn _article, _user ->
+        elsewhere = Repo.get_by!(Block, uid: row)
+        Block |> Repo.get_by!(uid: "x") |> Changeset.change(parent_id: elsewhere.id) |> Repo.update!()
+      end)
+
+      save(c.a)
+      assert List.last(stored_rows(c.article)) == {row, [@x]}
+      assert who(c.article, "x", :place) == [c.ann.id]
+      await_rows([c.a, c.b], [@y], [@z, @x])
+      save(c.b)
+      assert stored_rows(c.article) == [{"left", [@y]}, {"right", [@z, @x]}, {row, []}]
     end
   end
 end

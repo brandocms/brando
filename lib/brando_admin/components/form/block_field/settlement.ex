@@ -45,7 +45,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     * `:before` — the entry blocks the save was made on;
     * `:changesets` — the ones that went to the context;
     * `:returned` — the ones it returned. A context can return the entry
-      without them: then the rows say what it wrote;
+      without them, which says nothing of what it did. What the write asked for
+      stands in for them then: another value that is stored leaves the change
+      pending;
     * `:unguarded` — the changesets as they are for an account no guard holds
       back, when the one that saved is not one.
   """
@@ -55,24 +57,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   def after_save(%Ops{} = collected, save, rows) do
     saved = if loaded?(save.before), do: save.before, else: []
     written = Enum.reject(save.changesets, &(&1.action in [:replace, :delete]))
+    returned = if loaded?(save.returned), do: in_sequence(save.returned)
     uids = MapSet.new(Map.keys(collected.authors))
-    stored = blocks(rows, uids)
+    asked = blocks(written, uids)
 
     trees = %{
       before: blocks(saved, uids),
-      asked: blocks(written, uids),
+      asked: asked,
       meant: save[:unguarded] && blocks(save.unguarded, uids),
-      returned: if(loaded?(save.returned), do: blocks(save.returned, uids), else: stored),
-      stored: stored
+      returned: if(returned, do: blocks(returned, uids), else: asked),
+      stored: blocks(rows, uids)
     }
 
     before = Ops.from_entry_blocks(saved)
     now = Ops.from_entry_blocks(rows)
+    places = {before, collected, if(returned, do: Ops.from_entry_blocks(returned), else: collected), now}
 
     left(collected, before, rows, trees, fn
       uid, :inserted, _operations -> Ops.known?(now, uid)
       uid, :removed, _operations -> not Ops.known?(now, uid)
-      uid, :place, _operations -> place_stored?(collected, before, now, uid)
+      uid, :place, _operations -> place_stored?(places, uid)
       uid, address, _operations -> stored?(trees, uid, address)
     end)
   end
@@ -92,7 +96,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     left(state, base, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
   end
 
-  defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
+  defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &loaded_block?(&1.block))
+
+  defp loaded_block?(%{children: children} = block) do
+    Enum.all?([block.refs, block.vars, block.table_rows, children], &is_list/1) and Enum.all?(children, &loaded_block?/1)
+  end
+
+  defp loaded_block?(_not_loaded), do: false
+
+  # A context gives the blocks back in the order they were written in, whatever
+  # places it gave them
+  defp in_sequence(entry_blocks) do
+    for entry_block <- by_sequence(entry_blocks), do: %{entry_block | block: children_in_sequence(entry_block.block)}
+  end
+
+  defp children_in_sequence(block),
+    do: %{block | children: block.children |> by_sequence() |> Enum.map(&children_in_sequence/1)}
+
+  defp by_sequence(rows), do: Enum.sort_by(rows, &Map.get(&1, :sequence))
 
   # Each op is made on what the ones before it leave: new blocks and moved ones
   # come first, so that one moved out of a removed block does not go with it.
@@ -304,23 +325,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end)
   end
 
-  # Where a block is, is where it was put, or where the context put it: its
-  # order wins when it is neither the one written nor the one from before. The
-  # blocks under one parent are compared together, those that all have.
-  defp place_stored?(asked, before, stored, uid) do
-    parent = asked.parents[uid]
+  # The place of a block is proven as a value is (`stored?/3`)
+  defp place_stored?({before, asked, returned, stored}, uid) do
+    (same_place?(asked, before, uid) or not same_place?(returned, before, uid)) and same_place?(stored, returned, uid)
+  end
 
-    cond do
-      not Ops.known?(stored, uid) -> true
-      stored.parents[uid] != parent -> stored.parents[uid] != before.parents[uid]
-      true -> order_stored?(siblings(asked, parent), siblings(before, parent), siblings(stored, parent))
+  # Under one parent, in one order with the blocks both have there
+  defp same_place?(one, other, uid) do
+    case {Ops.known?(one, uid), Ops.known?(other, uid)} do
+      {true, true} -> one.parents[uid] == other.parents[uid] and same_order?(one, other, one.parents[uid])
+      {one?, other?} -> one? == other?
     end
   end
 
-  defp order_stored?(asked, before, stored) do
-    common = asked |> MapSet.new() |> MapSet.intersection(MapSet.new(stored))
-    [asked, was, stored] = for uids <- [asked, before, stored], do: Enum.filter(uids, &(&1 in common))
-    stored == asked or stored != was
+  defp same_order?(one, other, parent) do
+    [one, other] = for state <- [one, other], do: siblings(state, parent)
+    Enum.filter(one, &(&1 in other)) == Enum.filter(other, &(&1 in one))
   end
 
   defp siblings(state, nil), do: state.order

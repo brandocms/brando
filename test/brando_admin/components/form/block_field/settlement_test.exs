@@ -183,6 +183,47 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {state.parents["x"], state.child_order["a"]} == {"b", ["y"]}
       assert who(state, "x") == [:bob]
     end
+
+    test "is what the context gave back, not what a callback made of it since" do
+      root = &Enum.map(&1, fn uid -> entry_block(uid, String.to_charlist(uid) |> hd()) end)
+      returned = root.(~w(c a b))
+      stored = root.(~w(b a c))
+      {left, state} = after_save([{{:move, "c", 0}, by(:ann)}], root.(~w(a b c)), returned, returned, stored)
+      assert [{{:reorder, ~w(c b a)}, _}] = left
+      assert {state.order, who(state, "c")} == {~w(c b a), [:ann]}
+      # stored as it was given back, it is settled
+      assert {[], _state} = after_save([{{:move, "c", 0}, by(:ann)}], root.(~w(a b c)), returned, returned, returned)
+
+      before = two(~w(x y), []) ++ [entry_block("c", 3)]
+      asked = two(~w(y), ~w(x)) ++ [entry_block("c", 3)]
+      stored = two(~w(y), []) ++ [entry_block("c", 3, children: [block("x", 50, [])])]
+      {_left, state} = after_save([{drag(before, "x", "b"), by(:ann)}], before, asked, asked, stored)
+      assert state.parents["x"] == "b"
+    end
+
+    test "is not proven by the blocks others added beside it" do
+      root = &Enum.map(&1, fn uid -> entry_block(uid, String.to_charlist(uid) |> hd()) end)
+      ops = [{{:move, "b", 0}, by(:ann)}, {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob)}]
+      stored = root.(~w(a b n))
+      {_left, state} = after_save(ops, root.(~w(a b)), root.(~w(b a n)), stored, stored)
+      assert {state.order, who(state, "b")} == {~w(b a n), [:ann]}
+    end
+
+    # A context gives back the entry it wrote with its blocks in the order they
+    # were sent in
+    test "is where the context's own sequence puts it" do
+      in_places = &[entry_block("a", 1, children: for({uid, n} <- &1, do: block(to_string(uid), 50, sequence: n)))]
+      returned = in_places.(y: 1, x: 0)
+      ops = [{{:reorder_children, "a", ~w(y x)}, by(:ann)}]
+      before = in_places.(x: 0, y: 1)
+      assert {[_], _} = after_save(ops, before, in_places.(y: 0, x: 1), returned, before)
+      # its own order, when it is another one than before
+      three = in_places.(x: 0, y: 1, z: 2)
+      own = in_places.(y: 1, z: 0, x: 2)
+      stored = in_places.(z: 0, y: 1, x: 2)
+      ops = [{{:reorder_children, "a", ~w(y z x)}, by(:ann)}]
+      assert {[], _} = after_save(ops, three, in_places.(y: 0, z: 1, x: 2), own, stored)
+    end
   end
 
   # The blocks `a` and `b` with these under them
@@ -346,6 +387,40 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       ops = [{drag(rows, "x", "b"), by(:bob)}]
       assert {%{parents: %{"x" => "a"}}, ["x"]} = rebased(ops, [], rows, two(~w(x), []) |> List.delete_at(1))
       assert {_state, ["x"]} = rebased(ops, [], rows, two([], []))
+    end
+  end
+
+  describe "a context that gives the entry back without its blocks" do
+    @described {:set_field, "a", ["block", "description"], "Y", nil}
+
+    test "proves what is stored as it was asked for" do
+      before = [entry_block("a", 1, description: "X"), entry_block("b", 2)]
+      asked = [entry_block("a", 1, description: "Y"), entry_block("b", 2)]
+
+      for returned <- [%Ecto.Association.NotLoaded{}, Enum.map(asked, &%{&1 | block: %Ecto.Association.NotLoaded{}})] do
+        assert {[], _state} = after_save([{@described, by(:ann)}], before, asked, returned, asked)
+        # a callback's own value is no answer to hers
+        stored = [entry_block("a", 1, description: "Z"), entry_block("b", 2)]
+        {_left, state} = after_save([{@described, by(:ann)}], before, asked, returned, stored)
+        assert {state.diffs["a"]["block"]["description"], who(state, "a")} == {"Y", [:ann]}
+      end
+    end
+
+    test "nor with some of what is in them" do
+      ref = &%Ref{id: 5, uid: "r", name: "body", data: %TextBlock{type: "text", data: %TextBlock.Data{text: &1}}}
+      rows = &[entry_block("a", 1, refs: [ref.(&1)])]
+      path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, "data", "data", "text"]
+      returned = [entry_block("a", 1, refs: %Ecto.Association.NotLoaded{})]
+      change = {:set_field, "a", path, "Y", nil}
+      assert {[], _state} = after_save([{change, by(:ann)}], rows.("X"), rows.("Y"), returned, rows.("Y"))
+    end
+
+    test "proves the place of a block too" do
+      before = tree(~w(x y z))
+      asked = tree(~w(y z x))
+      ops = [{{:reorder_children, "a", ~w(y z x)}, by(:ann)}]
+      assert {[], _state} = after_save(ops, before, asked, nil, asked)
+      assert {[_], _state} = after_save(ops, before, asked, nil, tree(~w(z y x)))
     end
   end
 

@@ -86,6 +86,36 @@ defmodule BrandoAdmin.BlockSettlementTest do
     for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "DESCRIBED BY ANN" end)
   end
 
+  # A new block comes back with what it has not got left out
+  test "a value the site's code makes another settles it beside a new block too", c do
+    row = add_row!(c)
+    describe(c.a, "one", "described by ann")
+
+    in_context(
+      c.a,
+      &in_block(&1, "one", fn block -> Changeset.update_change(block, :description, fn d -> String.upcase(d) end) end)
+    )
+
+    save(c.a)
+    assert {"one", "DESCRIBED BY ANN", _} = hd(stored(c.article))
+    assert [_, _, _, {^row, _, _}] = stored(c.article)
+    assert state(c.article).authors == %{}
+  end
+
+  # Of a module with one block that comes with it
+  defp add_row!(c) do
+    row = Fixtures.module!(c.user, "Row", "<section>{{ content }}</section>", multi: true)
+    item = Fixtures.module!(c.user, "Item", "<p></p>", parent_id: row.id)
+    blocks(c.a, event: "insert_block", sequence: 3, module_id: row.id)
+    await(fn -> length(state(c.article).order) == 4 end)
+    [_, _, _, uid] = state(c.article).order
+    await(fn -> has_element?(c.a, "#entry_block_form-#{uid}") end)
+    message = [event: "insert_block", module_id: item.id, type: :module_entry, sequence: 0]
+    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form.Block, [{:id, "block-#{uid}"} | message])
+    await(fn -> match?([_], state(c.article).child_order[uid]) end)
+    uid
+  end
+
   test "a value a callback replaces after the write is unsaved again", c do
     describe(c.a, "one", "Described by Ann")
 
@@ -225,5 +255,31 @@ defmodule BrandoAdmin.BlockSettlementTest do
     describe(c.b, "one", "Over it")
     await(fn -> description(c.a, "one") == "Over it" end)
     assert unsaved(c.article, "one") == [c.bob.id]
+  end
+
+  describe "a context that gives the entry back without its blocks" do
+    setup c do
+      giving_back(c.a, &Repo.get!(Article, &1.id))
+      describe(c.a, "one", "Described by Ann")
+      :ok
+    end
+
+    test "leaves nothing of a save that stored everything", c do
+      type(c.b, "two", "<p>Two by Bob</p>")
+      await(fn -> shown_text(c.a, "two") == "<p>Two by Bob</p>" end)
+      save(c.a)
+      assert [{"one", "Described by Ann", _}, {"two", _, "<p>Two by Bob</p>"}, _] = stored(c.article)
+      assert state(c.article).authors == %{}
+    end
+
+    test "says nothing of a value a callback stores instead", c do
+      after_save(c.a, fn _article, _user ->
+        Block |> Repo.get_by!(uid: "one") |> Changeset.change(description: "Replaced") |> Repo.update!()
+      end)
+
+      save(c.a)
+      assert unsaved(c.article, "one") == [c.ann.id]
+      for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Ann" end)
+    end
   end
 end

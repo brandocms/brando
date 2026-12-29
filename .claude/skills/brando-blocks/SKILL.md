@@ -811,7 +811,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   context returned it, and the rows still have it once the callbacks have run. What a guard
   put back for this account, a context dropped or a callback replaced stays pending, with its
   authors, in the session and in the saver's own recovery copy when the form closes. Another
-  value than the one asked for is the context's own, and settles it. What stays pending is made
+  value than the one asked for is the context's own, and settles it. Places are told as values
+  are. A context that gives the entry back without its blocks says nothing: what the write asked
+  for stands in for them. What stays pending is made
   again as the ops an editor sends: a saved block put under another parent is a new row there
   (`Ops.moved_params/2`), so it goes whole, never as a bare `{:move_to_parent, ...}`. Work whose
   block, or the parent it was put in, is gone from the rows is a conflict of the rebase, and
