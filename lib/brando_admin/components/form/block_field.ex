@@ -432,8 +432,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # blocks (any level) emit their content/structural ops directly — see
   # Block.emit_block_op/2. Forms never travel up; seed forms are only read
   # at first mount.
+  #
+  # A parent shows its reorder before it sends it. A block put in meanwhile is
+  # not in it and keeps a place in the store, so the parent hears where.
   def update(%{event: "block_op", op: {:reorder_children, parent_uid, uids}}, socket) do
-    {:ok, recorded_reorder(socket, parent_uid, uids)}
+    socket = recorded_reorder(socket, parent_uid, uids)
+    if siblings(socket, parent_uid) != uids, do: show_order(socket, parent_uid)
+    {:ok, socket}
   end
 
   def update(%{event: "block_op", op: op}, socket) do
@@ -3045,12 +3050,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     if uid in order do
       socket = recorded_reorder(socket, parent_uid, order |> List.delete(uid) |> List.insert_at(to, uid))
-      parent = component_id(socket.assigns.block_ops, parent_uid)
-      send_update(Block, id: parent, event: "reorder_children", uids: siblings(socket, parent_uid))
+      show_order(socket, parent_uid)
       refresh_live_preview(socket)
     else
       socket
     end
+  end
+
+  defp show_order(socket, parent_uid) do
+    parent = component_id(socket.assigns.block_ops, parent_uid)
+    send_update(Block, id: parent, event: "reorder_children", uids: siblings(socket, parent_uid))
   end
 
   # Undoes or redoes a move or reorder from the stacks: the entry is the op

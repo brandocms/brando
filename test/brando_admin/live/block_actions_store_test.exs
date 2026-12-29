@@ -470,6 +470,42 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert patched(key, row.uid) == "<section><h2>New</h2><h3>Cid typed</h3></section>"
   end
 
+  # Two events the view had before it handled the first: what the first one
+  # sent on is still on its way when the second is handled.
+  describe "right after another event" do
+    for order <- [[:copy, :drag], [:drag, :copy]] do
+      @tag order: order
+      test "a #{Enum.join(order, " and then a ")} are shown as the store has them", c do
+        view = open(c)
+        [ann, team] = for uid <- [c.uids.ann, c.uids.team], do: block_cid(view, uid)
+
+        queue_events(view, fn push ->
+          for event <- c.order do
+            if event == :copy,
+              do: push.(ann, "click", "duplicate_block", %{}),
+              else: push.(team, "hook", "reposition", drag(c.uids.bob, c.uids.team, 1, 0))
+          end
+        end)
+
+        assert_shown_as_saved(c, view, ["Bob", "Ann", "Ann"])
+      end
+    end
+
+    test "a new block and then a drag are shown as the store has them", c do
+      view = open(c)
+      view |> element("#base-block-#{c.uids.bob} > .block-plus-wrapper .block-plus") |> render_click()
+      [picker, team] = [cid_of(view, choice(c.member)), block_cid(view, c.uids.team)]
+      [module] = attributes(view, choice(c.member), "phx-value-module-id")
+
+      queue_events(view, fn push ->
+        push.(picker, "click", "insert_module", %{"module-id" => module})
+        push.(team, "hook", "reposition", drag(c.uids.bob, c.uids.team, 1, 0))
+      end)
+
+      assert_shown_as_saved(c, view, ["Bob", "Ann", "Member"])
+    end
+  end
+
   for level <- [:root, :entry] do
     @tag level: level
     test "a #{level} collapsed with its own button and expanded from the menu stays expanded", c do
@@ -597,6 +633,20 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     update = doc |> Yex.encode_state_as_update!(vector) |> Base.encode64()
     view |> with_target(target) |> render_hook("shared_text", %{path: path, name: name, update: update})
     assert_reply(view, %{ok: true})
+  end
+
+  defp block_cid(view, uid), do: cid_of(view, ~s(form[id$="_block_form-#{uid}"]))
+  defp choice(module), do: ~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])
+
+  defp drag(uid, parent, old, new), do: %{"id" => nil, "uid" => uid, "old" => old, "new" => new, "parent_uid" => parent}
+
+  defp assert_shown_as_saved(c, view, names) do
+    settle(view)
+    shown = shown_children(view, c.uids.team)
+    save(view)
+    assert [%{children: [_text, team, _table]}, _other] = saved(c.page)
+    assert Enum.map(team.children, & &1.uid) == shown
+    assert Enum.map(team.children, &name/1) == names
   end
 
   defp click(view, uid, event) do
