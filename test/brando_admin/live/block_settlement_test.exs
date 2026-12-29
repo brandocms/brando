@@ -245,10 +245,13 @@ defmodule BrandoAdmin.BlockSettlementTest do
     describe(c.a, "one", "First")
     test = self()
 
-    in_context(c.a, fn blocks ->
+    in_context(c.a, &without(&1, "one", [:description]))
+
+    # The transaction is done by then: while it runs, no other page can read
+    giving_back(c.a, fn article ->
       describe(c.b, "two", "By Bob meanwhile")
       send(test, :written)
-      without(blocks, "one", [:description])
+      article
     end)
 
     save(c.a)
