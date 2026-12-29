@@ -111,7 +111,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   defp build(schema, entry, state, previous, user) do
     %{member: member, source: source, pending: current} = state
     entry_id = entry.id
-    {decided?, held, pending} = held(previous, current, member)
+    {decided?, held, pending} = held(previous, current, schema, member)
     payload = pending && Translations.pending_content(pending, entry)
 
     %{
@@ -148,26 +148,19 @@ defmodule BrandoAdmin.Components.Form.Translation do
     }
   end
 
-  # Whether the form decided, the version id it holds, and that version.
-  defp held(%{decided?: true, applied_version_id: held}, current, member),
-    do: {true, held, held_version(current, held, member)}
+  # Whether the form decided, the version id it holds, and that version: the
+  # current one, or one superseded since (they stay in the table), or none.
+  # `Translations.held_version/3` may answer with another for one that cannot
+  # be read, which the form then holds.
+  defp held(%{decided?: true, applied_version_id: held}, %PendingVersion{id: held} = current, _schema, _member),
+    do: {true, held, current}
 
-  defp held(_previous, current, _member), do: {false, nil, current}
-
-  # The version the form holds: the current one, or one superseded since
-  # (they stay in the table), or none.
-  defp held_version(_current, nil, _member), do: nil
-  defp held_version(%PendingVersion{id: id} = current, id, _member), do: current
-
-  defp held_version(_current, id, member) do
-    case Brando.Repo.get(PendingVersion, id) do
-      %PendingVersion{member_id: member_id} = version when member_id == member.id ->
-        Brando.Repo.preload(version, :work_items)
-
-      _ ->
-        nil
-    end
+  defp held(%{decided?: true, applied_version_id: held}, _current, schema, member) do
+    version = Translations.held_version(schema, member, held)
+    {true, if(version, do: version.id, else: held), version}
   end
+
+  defp held(_previous, current, _schema, _member), do: {false, nil, current}
 
   # The source changed again since the version the form holds: its changes
   # load after the save. A version recomputed from the same source save

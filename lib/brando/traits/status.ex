@@ -31,19 +31,29 @@ defmodule Brando.Trait.Status do
     end
   end
 
+  # In one transaction, holding the entry from before it is read, as the
+  # context's update does: a save at the same moment waits, or is waited for,
+  # and the identifier takes the entry as that one left it.
   defp legacy_update_status(schema, id, status, actor) do
     Boundary.run(actor, :update, schema, fn user ->
-      with %{} = entry <- Brando.Repo.one(from q in schema, where: q.id == ^id),
-           changeset = Ecto.Changeset.cast(entry, %{status: status}, [:status]),
-           :ok <- Boundary.change(user, :update, changeset),
-           {:ok, updated_entry} <- Brando.Repo.update(changeset) do
-        Brando.Activity.saved(changeset, updated_entry, actor)
-        update_status_side_effects(schema, id, updated_entry, Map.has_key?(changeset.changes, :status))
-      else
-        nil -> {:error, :not_found}
-        error -> error
-      end
+      Brando.Repo.transaction(fn -> schema |> set_status(id, status, actor, user) |> commit_or_rollback() end)
     end)
+  end
+
+  defp commit_or_rollback({:ok, updated}), do: updated
+  defp commit_or_rollback({:error, reason}), do: Brando.Repo.rollback(reason)
+
+  defp set_status(schema, id, status, actor, user) do
+    with %{} = entry <- Brando.Repo.one(from q in schema, where: q.id == ^id, lock: "FOR NO KEY UPDATE"),
+         changeset = Ecto.Changeset.cast(entry, %{status: status}, [:status]),
+         :ok <- Boundary.change(user, :update, changeset),
+         {:ok, updated_entry} <- Brando.Repo.update(changeset) do
+      Brando.Activity.saved(changeset, updated_entry, actor)
+      update_status_side_effects(schema, id, updated_entry, Map.has_key?(changeset.changes, :status))
+    else
+      nil -> {:error, :not_found}
+      error -> error
+    end
   end
 
   defp update_status_side_effects(schema, id, updated_entry, changed?) do

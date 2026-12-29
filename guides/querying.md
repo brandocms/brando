@@ -628,6 +628,13 @@ mutation :update, Project do
 end
 ```
 
+An update and its callback run in one transaction, with the entry's revision,
+identifier and Activity: a callback that returns `{:error, reason}` or raises
+undoes the update. Work that must wait until the update is committed, such as
+telling another process to read the entry, goes in `Brando.Repo.after_commit/1`.
+Called inside a transaction of your own, the update is part of that one, and
+what an error undoes is yours to decide.
+
 ## Composing queries directly
 
 The public helpers can be used without a generated context function when a

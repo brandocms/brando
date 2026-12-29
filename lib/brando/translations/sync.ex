@@ -188,6 +188,24 @@ defmodule Brando.Translations.Sync do
     fingerprint(flatten(entry, spec(schema, schema.__translatable_config__(), module_uids)))
   end
 
+  @doc """
+  The keys of an entry a pending version decides: what is compared, with the
+  source and with the translation the version was computed for
+  (`base_fingerprint/3`). The rest is the translation's own as it is saved,
+  since a change to it makes no pending version stale: its status and dates,
+  its place in a listing, who wrote it, and a relation or an asset the source
+  does not control.
+  """
+  def pending_keys(schema) do
+    spec = spec(schema, schema.__translatable_config__(), %{})
+    relations = spec.belongs_to ++ spec.tree
+
+    Enum.map(spec.fields, &elem(&1, 0)) ++
+      relations ++
+      Enum.map(relations, &:"#{&1}_id") ++
+      spec.blocks_fields ++ for(%{key: key, name: name} <- spec.subforms, not is_nil(key), do: name)
+  end
+
   @doc "The baseline digests for `entry` as a source: one per text and shared path."
   def baseline_for(entry, schema, config \\ nil, module_uids \\ %{}) do
     config = config || schema.__translatable_config__()

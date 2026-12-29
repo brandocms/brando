@@ -108,8 +108,9 @@ Deleting a job clears the date it was for, so that nothing publishes the entry
 later: a publishing job clears `publish_at` and sets a pending entry back to
 draft, and an expiry job clears `unpublish_at`. The entry is saved through its
 context as `user` (`:system` when left out), so Activity records it. A date
-that has moved since the job was made is left alone. The Scheduled Publishing
-screen asks before it deletes.
+that has moved since the job was made is left alone, and so is a revision that
+another job is waiting to publish. The Scheduled Publishing screen asks before
+it deletes.
 
 Or save the entry with its intended status and date: any change to
 `publish_at`, clearing it or moving it into the past included, removes the
@@ -118,9 +119,9 @@ queues a new one. For example, set `status: :draft, publish_at: nil` to keep it
 private. Clearing the date on a pending entry changes its status to published
 unless you explicitly choose another status.
 
-A job that was already running when the date changed checks the entry when it
-runs and does nothing unless the entry is still pending and its `publish_at`
-has come. Cancelling a job that has already executed cannot undo its
+A job that was already running when the date changed checks the entry as it
+publishes it, once a save still being written is done, and does nothing unless
+the entry is still pending and its `publish_at` has come. Cancelling a job that has already executed cannot undo its
 publication.
 
 ## Let an entry expire
@@ -217,7 +218,8 @@ The caller needs both **schedule** and **publish** permission for the record.
 Scheduling a revision again, from the revisions drawer or the calendar,
 cancels its job and queues another. A job that is no longer the revision's one
 waiting job, or whose time has not come, does nothing when it runs, so a stale
-job cannot publish the revision early.
+job cannot publish the revision early. A job that is starting while its schedule
+is moved or cancelled does nothing either.
 
 At execution, Brando restores the snapshot transactionally, forces published
 status and the current publication timestamp, makes the revision active, and
