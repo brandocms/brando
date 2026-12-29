@@ -20,6 +20,7 @@ defmodule BrandoAdmin.BlockWindowTest do
   @root_text ~w(entry_block block refs 0 data data text)
   @text ~w(child_block refs 0 data data text)
   @name ~w(child_block vars 0 value)
+  @root_name ~w(entry_block block vars 0 value)
   @drawn ~s|[phx-hook="Brando.Block"]:not(.ref_block)|
 
   setup %{current_user: user} = c do
@@ -428,26 +429,16 @@ defmodule BrandoAdmin.BlockWindowTest do
   end
 
   describe "a refused save" do
-    test "names the first block it refused, which shows its error when it is drawn", c do
-      sized =
-        Fixtures.module!(c.current_user, "Sized", "{{ size }}",
-          vars: [
-            %{
-              type: "select",
-              key: "size",
-              label: "Size",
-              value: "half",
-              options: [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
-            }
-          ]
-        )
+    setup c do
+      options = [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
+      size = %{type: "select", key: "size", label: "Size", value: "half", options: options}
+      {:ok, sized: Fixtures.module!(c.current_user, "Sized", "{{ size }}", vars: [size])}
+    end
 
-      size = %{"type" => "select", "key" => "size", "label" => "Size", "value" => "half"}
-      options = [%{"label" => "Half", "value" => "half"}, %{"label" => "Full", "value" => "full"}]
-      sizes = fn uid -> %{"uid" => uid, "module_id" => sized.id, "vars" => [Map.put(size, "options", options)]} end
+    test "names the first block it refused, which shows its error when it is drawn", c do
       texts!(c, 20)
       [box, one, two] = uids(3)
-      roots!(c, [container(box, [sizes.(one), sizes.(two)])])
+      roots!(c, [container(box, [sized(c, one), sized(c, two)])])
 
       view = open(c)
       colleague = c |> colleague() |> open()
@@ -455,15 +446,43 @@ defmodule BrandoAdmin.BlockWindowTest do
       set(colleague, two, @name, "gone")
       await(fn -> Enum.any?(session(c).diffs, fn {uid, _diff} -> uid == two end) end)
 
-      view |> element("#page_form_form") |> render_submit()
-      assert_push_event(view, "b:submit", %{}, 5_000)
-      view |> element("#page_form_form") |> render_submit()
-      assert_push_event(view, "b:scroll_to_first_error", %{block: ^two}, 5_000)
-
+      assert refused(view) == two
       show(view, [two])
-      assert attributes(view, "#block-#{two} .field-error", "class") == ["field-error"]
-      assert attributes(view, "#block-#{one} .field-error", "class") == []
+      assert errors(view) == [two]
       assert typed(view, two, @name) == "gone"
+    end
+
+    test "shows what a colleague changed in a block that is drawn", c do
+      [root, box, one, two] = uids(4)
+      roots!(c, [sized(c, root), container(box, [sized(c, one), sized(c, two)])])
+      view = open(c)
+      colleague = c |> colleague() |> open()
+
+      # This editor is in the block next to it.
+      render_hook(view, "block_focused", %{"uid" => one, "field" => "f", "label" => "L"})
+      set(colleague, two, @name, "gone")
+      await(fn -> typed(view, two, @name) == "gone" end)
+      assert errors(view) == []
+      assert refused(view) == two
+      assert errors(view) == [two]
+
+      # The container is shown from the store once more when they leave it.
+      render_hook(view, "block_focused", %{"uid" => root, "field" => "f", "label" => "L"})
+      settle(view)
+      assert errors(view) == [two]
+
+      set(colleague, two, @name, "full")
+      set(colleague, root, @root_name, "gone")
+      await(fn -> typed(view, root, @root_name) == "gone" end)
+      assert errors(view) == []
+      assert refused(view) == root
+      assert errors(view) == [root]
+
+      set(colleague, root, @root_name, "full")
+      await(fn -> typed(view, root, @root_name) == "full" end)
+      assert errors(view) == []
+      save(view)
+      assert [%{vars: [%{value: "full"}]}, %{children: [_, %{vars: [%{value: "full"}]}]}] = saved(c.page)
     end
   end
 
@@ -757,6 +776,21 @@ defmodule BrandoAdmin.BlockWindowTest do
     assert_redirect(view)
   end
 
+  # The block a save that is refused goes to
+  defp refused(view) do
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:scroll_to_first_error", %{block: uid}, 5_000)
+    uid
+  end
+
+  # The blocks that show an error
+  defp errors(view) do
+    page = view |> render() |> Floki.parse_document!()
+    for uid <- drawn(view), Floki.find(page, "form[id$='_form-#{uid}'] .field-error") != [], do: uid
+  end
+
   defp save_and_stay(view) do
     draft = &put_in(&1, ["page", "status"], "draft")
     push_save(view, "page_form", %{"stay" => true}, draft)
@@ -789,6 +823,12 @@ defmodule BrandoAdmin.BlockWindowTest do
     text = if String.starts_with?(text, "<"), do: text, else: "<p>#{text}</p>"
     data = %{"text" => text, "footnotes" => true, "footnote_module_set" => "all"}
     %{"uid" => uid, "module_id" => c.text.id, "refs" => [ref(data)]}
+  end
+
+  defp sized(c, uid) do
+    options = [%{"label" => "Half", "value" => "half"}, %{"label" => "Full", "value" => "full"}]
+    size = %{"type" => "select", "key" => "size", "label" => "Size", "value" => "half", "options" => options}
+    %{"uid" => uid, "module_id" => c.sized.id, "vars" => [size]}
   end
 
   defp ref(data), do: %{"uid" => uid(), "name" => "body", "data" => %{"type" => "text", "data" => data}}

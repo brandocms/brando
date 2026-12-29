@@ -10169,16 +10169,25 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:active_tab, tab_with_first_error)
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
     |> push_event("b:alert", %{title: error_title, html: error_msg, type: "error"})
-    # The page goes to the first error it shows in an entry field, else to this
-    # block, which it may have to bring first (`BlockField.Window`).
-    |> push_event("b:scroll_to_first_error", %{block: first_invalid_block(changeset, form)})
+    |> go_to_first_error(first_invalid_block(changeset, form))
   end
 
-  # The uid of the first block with an error of its own, in the order the page
-  # shows them
+  # The page goes to the first error it shows in an entry field, else to this
+  # block, which it may have to bring first (`BlockField.Window`). One that is
+  # there shows its errors before the page goes to it (`BlockField`).
+  defp go_to_first_error(socket, nil), do: push_event(socket, "b:scroll_to_first_error", %{block: nil})
+
+  defp go_to_first_error(socket, {field, uid}) do
+    send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "show_refused", uid: uid)
+    socket
+  end
+
+  # The first block with an error of its own, in the order the page shows them:
+  # its block field and its uid
   defp first_invalid_block(changeset, form) do
     Enum.find_value(form.blocks, fn %{name: name} ->
-      changeset |> get_change(:"entry_#{name}") |> List.wrap() |> Enum.find_value(&invalid_block/1)
+      uid = changeset |> get_change(:"entry_#{name}") |> List.wrap() |> Enum.find_value(&invalid_block/1)
+      uid && {name, uid}
     end)
   end
 

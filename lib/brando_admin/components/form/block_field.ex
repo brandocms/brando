@@ -189,6 +189,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   def update(%{event: "blocks_shown", request: request}, socket),
     do: {:ok, push_event(socket, "b:blocks_shown", %{request: request})}
 
+  # The first block a save refused. One that is on the page shows only the errors
+  # of what this editor typed there, and a colleague can have made the change. So
+  # it is shown from the store with its errors, from now on whenever it is, and
+  # then the page goes to it.
+  def update(%{event: "show_refused", uid: uid}, socket) do
+    socket = assign(socket, :refused, uid)
+    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown", uid: uid)
+    {:ok, if(Ops.known?(socket.assigns.block_ops, uid), do: refresh_block(socket, uid), else: socket)}
+  end
+
+  def update(%{event: "refused_shown", uid: uid}, socket),
+    do: {:ok, push_event(socket, "b:scroll_to_first_error", %{block: uid})}
+
   # A root block's "Move up" / "Move down" (`Block.Events`, "move_block"):
   # the `reposition` a drag sends, so a locked source refuses it the same way.
   def update(%{event: "move_block", uid: uid, by: by}, socket) do
@@ -1971,6 +1984,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> redescribe(waiting)
   end
 
+  # One block shown from the store, and not the blocks in it
+  defp refresh_block(socket, uid) do
+    root = Ops.root_of(socket.assigns.block_ops, uid)
+    remount = if socket.assigns.local_focus == root, do: :skip_focused, else: true
+    refresh_roots(socket, [root], remount, %{root => [{:field, uid}]})
+  end
+
   # A keystroke sent while another editor's change to the same root was on
   # its way to the browser carries that root's other inputs as they were.
   # The op is the one field and the store is right, but the block's own form
@@ -2950,7 +2970,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # is only read when it mounts, and writing `@seed_forms` would re-render every
   # root's shell (AGENTS.md: derived assigns), so it is left alone.
   defp replace_root_from_store(socket, root_uid, remount \\ true, targets \\ []) do
-    form = materialized_form(socket, socket.assigns.block_ops, root_uid)
+    form = materialized_form(socket, socket.assigns.block_ops, root_uid, errors: refused_in?(socket, root_uid))
 
     # A structural refresh in the same batch subsumes all field updates.
     # Materialize once, through the same row-identity pass as a root refresh.
@@ -2971,14 +2991,25 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     # A deferred refresh can outlive a move or removal.
     for {:field, uid} <- targets, child = find_in(root, uid) do
-      child_form = Block.to_change_form(child, %{}, socket.assigns.current_user.id)
-      replace_block(socket, uid, child_form, remount, false)
+      replace_block(socket, uid, child_form(socket, form, root.uid, child), remount, false)
     end
 
     if partly_drawn?(socket, root.uid),
       do: redescribe_children(socket, root.uid, for({:field, uid} <- targets, do: uid), root)
 
     :ok
+  end
+
+  # The refused block's has its errors, which are in its changes.
+  defp child_form(%{assigns: %{current_user: user}} = socket, form, root, %{uid: uid} = child) do
+    if uid == socket.assigns[:refused],
+      do: form.source |> block_changeset(root, uid) |> Block.child_seed(user.id),
+      else: Block.to_change_form(child, %{}, user.id)
+  end
+
+  defp refused_in?(%{assigns: %{block_ops: ops}} = socket, root) do
+    refused = socket.assigns[:refused]
+    refused != nil and Ops.known?(ops, refused) and Ops.root_of(ops, refused) == root
   end
 
   defp replace_block(socket, uid, form, remount, cascade?) do
