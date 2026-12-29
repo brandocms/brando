@@ -170,6 +170,16 @@ defmodule Brando.EditSession.RowsTest do
       assert Rows.moves(~w(a x b), ~w(a b y)) == []
     end
 
+    test "the moves of one event are one operation, taken whole and once" do
+      seen = ["id-1", "id-2", "id-3"]
+      entry = entry([{"1", "One"}, {"2", "Two"}, {"3", "Three"}])
+      moves = move("id-3", nil, seen) ++ move("id-2", "id-3", seen)
+      moves = Enum.map(moves, &%{&1 | identity: %{stream: "browser", sequence: 4}})
+      text = edit(nil, moves)
+      assert shown(text, entry) == [{"id-3", "Three"}, {"id-2", "Two"}, {"id-1", "One"}]
+      assert {%{}, [], ^text} = Entry.edit(text, moves, @alice, 1)
+    end
+
     test "remembers who moved which row until it is saved" do
       seen = ["id-1", "id-2", "id-3"]
       text = nil |> edit(move("id-3", nil, seen)) |> edit(move("id-1", "id-2", seen), @bob)

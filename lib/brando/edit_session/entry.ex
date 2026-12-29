@@ -104,10 +104,13 @@ defmodule Brando.EditSession.Entry do
 
   def bound(text, _, _, _, _), do: {nil, text}
 
-  def edit(text, edits, client, epoch) do
-    names = if text && Enum.any?(edits, &is_row_key(&1.key)), do: text.fields |> Rows.registers() |> Rows.names()
+  # The edits of one event have one identity between them, also when several
+  # are to one register (the moves of a drag). Whether it was delivered before
+  # is told from what the registers held when it came.
+  def edit(before, edits, client, epoch) do
+    names = if before && Enum.any?(edits, &is_row_key(&1.key)), do: before.fields |> Rows.registers() |> Rows.names()
 
-    Enum.reduce(edits, {%{}, [], text}, fn edit, {changes, resets, text} = acc ->
+    Enum.reduce(edits, {%{}, [], before}, fn edit, {changes, resets, text} = acc ->
       edit = named(edit, names)
       id = {:entry, edit.key}
       previous = text && text.fields[id]
@@ -116,7 +119,7 @@ defmodule Brando.EditSession.Entry do
       edit = placed(edit, previous)
 
       with true <- current?(previous, edit, client),
-           true <- fresh?(retired || previous, op),
+           true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
         field = next.fields[id] |> moved(edit, previous, op) |> accept(op, epoch, retired) |> mark_discarded(edit.source)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}

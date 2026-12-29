@@ -37,7 +37,7 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
   defp event(view, path, value, html \\ nil) do
     path = ["palette" | path]
     params = (html || render(view)) |> params() |> put_in(path, value) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", params)
+    view |> target() |> render_hook("validate", with_operation(params, view))
   end
 
   defp rename(view, index, name, html \\ nil), do: event(view, ["colors", to_string(index), "name"], name, html)
@@ -46,7 +46,7 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
 
   defp save(view) do
     view |> target() |> render_hook("save_redirect_target", %{})
-    view |> element("#palette_form_form") |> render_submit(params(view))
+    view |> element("#palette_form_form") |> render_submit(view |> params() |> with_operation(view))
   end
 
   defp stored(palette), do: Enum.map(Repo.reload!(palette).colors, & &1.name)

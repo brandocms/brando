@@ -72,7 +72,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp change(view, path, value, html \\ nil) do
     path = ["brochure" | path]
     event = (html || render(view)) |> params() |> put_in(path, value) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", event)
+    view |> target() |> render_hook("validate", with_operation(event, view))
   end
 
   defp heading(index), do: ["sections", to_string(index), "heading"]
@@ -114,18 +114,18 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp remove(view, index, html \\ nil) do
     path = ["brochure", "drop_sections_ids"]
     event = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""]) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", event)
+    view |> target() |> render_hook("validate", with_operation(event, view))
   end
 
   defp move(view, order, html \\ nil) do
     path = ["brochure", "sort_sections_ids"]
     event = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1)) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", event)
+    view |> target() |> render_hook("validate", with_operation(event, view))
   end
 
   defp save(view, html \\ nil) do
     view |> target() |> render_hook("save_redirect_target", %{})
-    view |> element(@form) |> render_submit((html || render(view)) |> params())
+    view |> element(@form) |> render_submit((html || render(view)) |> params() |> with_operation(view))
     render(view)
   end
 
@@ -278,6 +278,12 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert Enum.map(stored(c.entry), & &1.id) |> List.last() == first.id
       refute second.id in Enum.map(stored(c.entry), & &1.id)
     end
+  end
+
+  test "a drag that moves several rows moves them all", c do
+    {a, b} = editors(c)
+    move(a, [2, 1, 0])
+    ends_with(c, [a, b], ["Three", "Two", "One"])
   end
 
   describe "an image for a row" do
