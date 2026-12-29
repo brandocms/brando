@@ -271,8 +271,8 @@ importers:
         specifier: ^2.7.8
         version: 2.7.8
       phoenix:
-        specifier: 1.8.18
-        version: 1.8.18
+        specifier: 1.8.19
+        version: 1.8.19
       phoenix_live_view:
         specifier: 1.2.16
         version: 1.2.16
@@ -1009,8 +1009,8 @@ packages:
   parse-headers@2.0.6:
     resolution: {integrity: sha512-Tz11t3uKztEW5FEVZnj1ox8GKblWn+PvHY9TmJV5Mll2uHEwRdR/5Li1OlXoECjLYkApdhWy44ocONwXLiKO5A==}
 
-  phoenix@1.8.18:
-    resolution: {integrity: sha512-/6ytANQFgtKGlJk4xPPNd4f8vk8Er8lCyXi3HGCNARn8gi59oSNY+VjKBX0urmPUxPuImPX2b0ShkAcM+DK90A==}
+  phoenix@1.8.19:
+    resolution: {integrity: sha512-sHm1ecGxB5nLTPWy4/zpuN/HIhr5cgRpclPLhw2FARqaH1elLMpG5zzb897zVaSqik5jMeMfsXy/qxu7OHQf+A==}
 
   phoenix_live_view@1.2.16:
     resolution: {integrity: sha512-EwHFvUpQ9c2Q8XfuvTBdQFST86DCXlZvV4wtOkRyIO86zrSZmj58mFZDyLZCG9G+hSeVU19FloyKG7cicpYA3w==}
@@ -1867,7 +1867,7 @@ snapshots:
 
   parse-headers@2.0.6: {}
 
-  phoenix@1.8.18: {}
+  phoenix@1.8.19: {}
 
   phoenix_live_view@1.2.16: {}
 
