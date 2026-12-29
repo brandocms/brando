@@ -5,12 +5,15 @@ import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
-import visitBlock from './visitBlock'
+import visitBlock, { expectVisit } from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import notes from '../../Notes'
 import trackColleagues, { getPresenceColor } from '../../Presence/fieldPresence'
+
+// The server answers these with the block they added, moved or put back.
+const NAMES_A_BLOCK = /^(insert_|paste_|duplicate_block|undo_structure|redo_structure|restore_block|start_from_template)/
 
 export default (app) => ({
   mounted() {
@@ -55,10 +58,14 @@ export default (app) => ({
     this.tabs = formTabs(this)
     this.stopLocatingBlock = locateBlock(this)
     // The outline asks here, and the server for a block it has just added,
-    // moved or put back.
+    // moved or put back. Its answer can come after a later move of this editor.
     this.onVisitBlock = ({ detail }) => visitBlock(detail.uid)
     this.el.addEventListener('brando:visit-block', this.onVisitBlock)
-    this.handleEvent('b:visit_block', ({ uid }) => visitBlock(uid))
+    this.onPush = ({ detail }) => {
+      if (NAMES_A_BLOCK.test(detail.event)) this.visitAnswer = expectVisit()
+    }
+    this.el.addEventListener('phx:push', this.onPush, true)
+    this.handleEvent('b:visit_block', ({ uid }) => this.visitAnswer?.(uid))
     this.dirtyFields = dirtyFields(this)
     this.presence = trackColleagues(this)
     this.follow = follow(this)
@@ -314,6 +321,7 @@ export default (app) => ({
     this.follow?.destroy()
     this.presence?.destroy()
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
+    this.el.removeEventListener('phx:push', this.onPush, true)
     delete this.$form.brandoDecorateField
     this.notes?.destroy()
     this.el.removeEventListener('mouseover', this.onBlockNameHover)

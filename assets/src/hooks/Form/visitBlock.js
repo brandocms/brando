@@ -34,6 +34,16 @@ const OWN_INPUT = ['wheel', 'touchmove', 'pointerdown', 'keydown']
 const SLOT = '[data-block-slot]'
 
 let current = null
+// Counts the visits and this editor's own moves: what came last wins.
+let moves = 0
+
+// A key held since before the visit is no new move. Nor is the answer to the
+// alert a refused save opens over the form.
+OWN_INPUT.forEach(type => window.addEventListener(type, ({ repeat, target }) => {
+  if (repeat || target.closest?.('dialog[open]')) return
+  moves++
+  current?.abort()
+}, { capture: true, passive: true }))
 
 // The text being composed (an input method, a dead key): losing the focus
 // would end the composition halfway.
@@ -72,6 +82,19 @@ export function visitField(field, then) {
   })
 }
 
+// For an action whose reply names the block to go to (an insert, an undo): it
+// has its place in the order from the start. What this returns goes there,
+// unless something has come since. Of two undos in a row, both answers count.
+export function expectVisit() {
+  current?.abort()
+  let place = moves
+  return uid => {
+    if (place !== moves) return
+    visitBlock(uid)
+    place = moves
+  }
+}
+
 // Resolves once the block is drawn. Its hook is called in the middle of the
 // patch that draws it: what awaits this goes on when the whole patch is in.
 export function blockMounted(uid, signal) {
@@ -80,16 +103,11 @@ export function blockMounted(uid, signal) {
 
 function startVisit(run) {
   current?.abort()
+  moves++
   const visit = new AbortController()
   const { signal } = visit
   const end = () => visit.abort()
   current = visit
-  // A key held since before the visit is no new move. Nor is the answer to
-  // the alert a refused save opens over the form.
-  const ownInput = ({ repeat, target }) => {
-    if (!repeat && !target.closest?.('dialog[open]')) end()
-  }
-  OWN_INPUT.forEach(type => window.addEventListener(type, ownInput, { capture: true, passive: true, signal }))
   // The form asks as it mounts, before the hooks inside it have: begin once
   // the whole patch is in.
   Promise.resolve().then(() => signal.aborted || run(signal)).finally(end)

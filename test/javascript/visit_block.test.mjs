@@ -56,6 +56,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
 
 let visitBlock
 let visitField
+let expectVisit
 
 beforeEach(async () => {
   log = []
@@ -70,6 +71,7 @@ beforeEach(async () => {
   const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}#${Math.random()}`)
   visitBlock = module.default
   visitField = module.visitField
+  expectVisit = module.expectVisit
 })
 
 test('a block is marked, brought into view and then focused where the caller says', async () => {
@@ -123,6 +125,39 @@ test('the next visit ends the one before it, whatever that waits for', async () 
   reply()
   await settle()
   assert.deepEqual(log, ['scroll title center'], 'nor does a late reply go back')
+})
+
+test('a reply that names the block goes there unless something came since the action', async () => {
+  add('a')
+  add('b')
+  let answer = expectVisit()
+  visitBlock('b')
+  await settle()
+  answer('a')
+  await settle()
+  assert.deepEqual(log, ['scroll b start'], 'another visit')
+
+  for (const type of ['wheel', 'pointerdown', 'keydown']) {
+    answer = expectVisit()
+    input(type)
+    answer('a')
+    await settle()
+    assert.deepEqual(log, ['scroll b start'], type)
+  }
+
+  // Two undos: the first answer comes when the second has been asked for.
+  log = []
+  expectVisit()
+  answer = expectVisit()
+  answer('a')
+  await settle()
+  answer('b')
+  await settle()
+  assert.deepEqual(log, ['scroll a start', 'scroll b start'])
+  input('keydown')
+  answer('a')
+  await settle()
+  assert.deepEqual(log, ['scroll a start', 'scroll b start'])
 })
 
 test("this editor's own wheel, touch, pointer or key ends a visit, and so does its caller", async () => {

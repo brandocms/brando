@@ -320,4 +320,40 @@ test.describe('Going to a block', () => {
     await togglerOf(holder).click()
     await expect(member(page)).toBeHidden()
   })
+
+  // Undo answers with the block it put back.
+  for (const later of ['another block in the outline', 'the page']) {
+    test(`a late answer to undo leaves the page at ${later}`, async ({ page }) => {
+      const socket = await replies(page)
+      await openEditor(page)
+      const uid = await member(page).getAttribute('data-block-uid')
+      await chooseInMenu(member(page), 'Slett')
+      await expect(member(page)).toHaveCount(0)
+      if (later !== 'the page') await openOutline(page)
+      await page.evaluate(() => {
+        window.scrollTo(0, 0)
+        document.activeElement?.blur()
+      })
+
+      const undo = socket.sent(message => message.includes('"undo_structure"'))
+      socket.hold()
+      await page.keyboard.press('ControlOrMeta+z')
+      await undo
+      const scrollY = () => page.evaluate(() => window.scrollY)
+      if (later === 'the page') {
+        await page.mouse.move(600, 200)
+        await page.mouse.wheel(0, 40)
+        await expect.poll(scrollY).toBe(40)
+      } else {
+        await chooseInOutline(page, container(page))
+        await expect.poll(() => frameOf(container(page)).evaluate(el => Math.round(el.getBoundingClientRect().top))).toBe(50)
+      }
+      const place = await scrollY()
+      socket.release()
+
+      await expect(page.locator(`#block-${uid}`)).toBeVisible()
+      await syncLV(page)
+      expect(await scrollY()).toBe(place)
+    })
+  }
 })

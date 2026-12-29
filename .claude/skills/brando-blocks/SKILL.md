@@ -582,6 +582,9 @@ A decoded revision holds blocks, vars and table rows as they were stored: fields
   Anything asynchronous on the way (a drawer, a reply, a text that binds) checks its signal
 - The server sends `b:visit_block` (`{uid}`) for a block it added, moved or put back; markup
   dispatches `brando:visit-block`. `b:scroll_to` is for entry fields
+- A visit that answers a push takes its place in the order when the push leaves (`expectVisit`),
+  and its answer is dropped if the editor has moved on since. The Form hook knows those pushes by
+  name (`NAMES_A_BLOCK`): add a new event that ends in `b:visit_block` there
 
 ### `Brando.SortableBlocks` (`assets/src/hooks/SortableBlocks/index.js`)
 - **Purpose**: Drag-and-drop reordering via SortableJS
