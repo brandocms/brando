@@ -419,14 +419,10 @@ defmodule Brando.Revisions do
     :ok
   end
 
-  @doc """
-  Delete all revision history for a permanently deleted entry, and the copies
-  proposals keep of it for undo.
-  """
+  @doc "Delete all revision history for a permanently deleted entry."
   def delete_entry_revisions(entry_type, entry_id) do
     entry_id = normalize_entry_id(entry_id)
     Brando.Publisher.cancel_revision_jobs(entry_type, entry_id)
-    Brando.Content.Proposals.Baseline.forget(entry_type, entry_id)
     entry_type_binary = to_string(entry_type)
 
     from(r in Revision, where: r.entry_type == ^entry_type_binary and r.entry_id == ^entry_id)

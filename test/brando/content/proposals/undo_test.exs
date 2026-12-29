@@ -34,6 +34,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
   alias Brando.Repo
+  alias Brando.RestoreTest.Project
   alias Brando.Revisions
   alias Brando.Revisions.Revision
   alias Brando.SyncTest
@@ -589,6 +590,33 @@ defmodule Brando.Content.Proposals.UndoTest do
     refute kept?.(proposal)
     assert kept?.(other)
     assert {:error, _} = Proposals.undo(proposal.id, c.user)
+  end
+
+  # Neither type keeps revisions
+  test "and with one of a type without revisions, deleted at once or from the trash", c do
+    alias Brando.SyncLockedTest
+
+    {:ok, article} = SyncLockedTest.create_article(article_params("Article"), c.user)
+    proposal = apply!([%SetFields{target: {SyncLockedTest.Article, article.id}, fields: %{title: "Renamed"}}], c.user)
+    kept? = fn id -> Repo.one!(from(r in Receipt, where: r.id == ^id, select: not is_nil(r.undo))) end
+    assert kept?.(proposal.id)
+    {:ok, _} = SyncLockedTest.delete_article(article.id, c.user)
+    refute kept?.(proposal.id)
+
+    receipts =
+      for name <- ["Purged", "Kept"] do
+        project = Repo.insert!(%Project{title: name, slug: name, deleted_at: DateTime.utc_now(:second)})
+        entry = %{"schema" => to_string(Project), "id" => project.id, "fingerprint" => ""}
+        base = Map.take(Repo.get!(Receipt, proposal.id), [:actor_id, :scope, :before, :version, :mappings])
+        after_apply = %{Proposal.key({Project, project.id}) => entry}
+        receipt = struct!(Receipt, Map.merge(base, %{id: Ecto.UUID.generate(), after: after_apply, undo: "kept"}))
+        {project.id, Repo.insert!(receipt).id}
+      end
+
+    [{purged, gone}, {_, kept}] = receipts
+    {:ok, :ok} = Repo.transaction(fn -> Brando.SoftDelete.Query.purge_entries(Project, [purged], c.user) end)
+    refute kept?.(gone)
+    assert kept?.(kept)
   end
 
   describe "several entries" do

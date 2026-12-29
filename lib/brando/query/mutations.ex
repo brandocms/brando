@@ -840,7 +840,10 @@ defmodule Brando.Query.Mutations do
         Revisions.delete_entry_revisions(module, entry.id)
       end
 
-      if !soft_deletable?, do: Brando.Translations.entries_deleted(module, [entry.id])
+      if !soft_deletable? do
+        Brando.Content.Proposals.Baseline.forget(module, [entry.id])
+        Brando.Translations.entries_deleted(module, [entry.id])
+      end
 
       Activity.deleted(entry, user, soft_deletable?)
       Brando.Notes.entry_deleted(module, entry, soft_deletable?)

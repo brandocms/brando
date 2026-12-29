@@ -37,7 +37,7 @@ defmodule Brando.Content.Proposals.Baseline do
 
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.Identifier
-  alias Brando.Content.Proposals.{Receipt, SetFields, SyncTranslation, Translate}
+  alias Brando.Content.Proposals.{Proposal, Receipt, SetFields, SyncTranslation, Translate}
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Drafts.Params
@@ -98,16 +98,18 @@ defmodule Brando.Content.Proposals.Baseline do
   end
 
   @doc """
-  Clears what receipts keep for undo of the entry `id` of `schema`, deleted for
-  good, as its revisions are deleted: a proposal that changed it has no undo.
+  Clears what receipts keep for undo of the entries `ids` of `schema`, deleted
+  for good: a proposal that changed one has no undo.
   """
-  @spec forget(module() | String.t(), integer()) :: :ok
-  def forget(schema, id) do
-    key = "#{schema |> to_string() |> String.replace_prefix("Elixir.", "")}:#{id}"
+  @spec forget(module(), [integer()]) :: :ok
+  def forget(schema, ids) do
+    keys = Enum.map(ids, &Proposal.key({schema, &1}))
 
     Repo.update_all(
       from(r in Receipt,
-        where: r.scope == ^Transfer.scope() and not is_nil(r.undo) and fragment("jsonb_exists(?, ?)", r.after, ^key)
+        where:
+          r.scope == ^Transfer.scope() and not is_nil(r.undo) and
+            fragment("jsonb_exists_any(?, ?)", r.after, type(^keys, {:array, :string}))
       ),
       set: [undo: nil]
     )
