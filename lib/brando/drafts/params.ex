@@ -108,8 +108,9 @@ defmodule Brando.Drafts.Params do
 
   def preserve_invalid_tree(params, %Changeset{} = cs) do
     Enum.reduce(cs.changes, params, fn
+      # What the snapshot leaves out (an image, for its id) stays out
       {field, %Changeset{} = child}, acc ->
-        Map.update(acc, to_string(field), %{}, &preserve_invalid_tree(&1, child))
+        Map.replace_lazy(acc, to_string(field), &preserve_invalid_tree(&1, child))
 
       {field, children}, acc when is_list(children) ->
         children = Enum.reject(children, &match?(%Changeset{action: action} when action in [:delete, :replace], &1))

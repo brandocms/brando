@@ -2532,7 +2532,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Items are the same row when their first identity (of `id`, `uid`, `key`
   and `sync_uid`, in that order) is the same. In a list under `key`
   `"options"` (a select var's) an item without those is named by its
-  `value`, and under `"gallery_objects"` by its `image_id` or `video_id`.
+  `value`, and under `"gallery_objects"` by its `image_id` or `video_id`. A
+  gallery object with an id in one of the lists and without one in another is
+  the same object when both are the nth use of an image or video.
 
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
@@ -2550,10 +2552,67 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
+    {before, after_list} = name_as_held(before, after_list, current, key)
+
     if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
       do: merge_list_alike(before, after_list, current, key),
       else: merge_list_keyed(before, after_list, current, key)
   end
+
+  # The form of a moved block has the objects of a saved gallery without their
+  # ids (`moved_params/2`). When the gallery is changed on both sides of the
+  # move, by one editor or by two, the op and the list as it is now can name one
+  # object differently: by its id, and by its image or video. The op's objects
+  # are named as the list has them, the nth use of an image as the nth there.
+  defp name_as_held(before, after_list, current, "gallery_objects" = key) do
+    held = Map.new(with_uses(current), fn {object, use} -> {use, object} end)
+    [in_current, in_op] = Enum.map([current, before ++ after_list], &row_ids/1)
+
+    rename = fn {object, use} ->
+      case {row_id(object), held[use]} do
+        {nil, %{"id" => id}} when id not in [nil, ""] ->
+          if to_string(id) in in_op, do: object, else: Map.put(object, "id", id)
+
+        {id, %{} = same} when not is_nil(id) ->
+          if id in in_current or row_id(same), do: object, else: Map.delete(object, "id")
+
+        _ ->
+          object
+      end
+    end
+
+    renamed = before |> with_uses() |> Enum.map(rename)
+    names = before |> Enum.map(&row_key(&1, key)) |> Enum.zip(renamed) |> Map.new()
+
+    after_list =
+      Enum.map(with_uses(after_list), fn {object, _use} = added ->
+        case names[row_key(object, key)] do
+          nil -> rename.(added)
+          %{"id" => id} -> Map.put(object, "id", id)
+          _without -> Map.delete(object, "id")
+        end
+      end)
+
+    {renamed, after_list}
+  end
+
+  defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
+
+  # Each gallery object with the image or video it shows, and which use of it in
+  # the list it is.
+  defp with_uses(objects) do
+    {objects, _seen} =
+      Enum.map_reduce(objects, %{}, fn object, seen ->
+        media = for name <- @content_identities["gallery_objects"], id = object[name], id != "", do: {name, to_string(id)}
+        {{object, {media, seen[media]}}, Map.update(seen, media, 1, &(&1 + 1))}
+      end)
+
+    objects
+  end
+
+  defp row_ids(rows), do: rows |> Enum.map(&row_id/1) |> MapSet.new()
+  defp row_id(%{"id" => id}) when id not in [nil, ""], do: to_string(id)
+  defp row_id(_row), do: nil
 
   # Identities once per item: a list of 200 rows is 40,000 comparisons
   # otherwise, in the session and again in every editor.

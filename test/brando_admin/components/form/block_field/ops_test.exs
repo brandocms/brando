@@ -732,6 +732,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
     # Two items named alike in the list as it is could make the merge
     # anchor one on itself, forever.
+    # A moved block's form has a saved gallery's objects without their ids
+    for {name, before, now, current, merged} <- [
+          {"the current list has the ids", [101, 102, 103], [102, 103], [{1, 101}, {2, 102}, 103], [{2, 102}, 103]},
+          {"the editor has the ids", [{1, 101}, {2, 102}], [{2, 102}], [101, 102, 103], [102, 103]},
+          {"the editor reorders and adds", [101, 102], [102, 101, 103], [{1, 101}, {2, 102}], [{2, 102}, {1, 101}, 103]},
+          {"another editor removed one", [101, 102], [101, 102, 103], [{2, 102}], [{2, 102}, 103]},
+          {"an image is used twice", [{1, 101}, {2, 101}], [{2, 101}], [101, 101, 102], [101, 102]},
+          {"a second use of an image is new", [{1, 101}], [{1, 101}, 101], [{1, 101}], [{1, 101}, 101]},
+          {"both have the ids", [{1, 101}, {2, 101}], [{2, 101}, {1, 101}], [{1, 101}, {2, 101}], [{2, 101}, {1, 101}]}
+        ] do
+      @tag lists: [before, now, current, merged]
+      test "merge_list knows a gallery object with and without its id: #{name}", %{lists: lists} do
+        [before, now, current, merged] =
+          for list <- lists do
+            for object <- list do
+              case object do
+                {id, image} -> %{"id" => id, "image_id" => image}
+                image -> %{"id" => nil, "image_id" => image}
+              end
+            end
+          end
+
+        names = fn list -> Enum.map(list, &{&1["id"], &1["image_id"]}) end
+        assert names.(Ops.merge_list(before, now, current, "gallery_objects")) == names.(merged)
+      end
+    end
+
     test "merge_list keeps items named alike in the list as it is, in order" do
       x1 = %{"value" => "x", "label" => "1"}
       x2 = %{"value" => "x", "label" => "2"}
