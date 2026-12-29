@@ -65,11 +65,16 @@ export default (app) => ({
     this.block.addEventListener('dragover', this.onDragOver)
     this.block.addEventListener('dragleave', this.onDragLeave)
     this.block.addEventListener('drop', this.onDrop)
+    // Files whose child is not drawn yet, by its uid
+    this.waits = new Map()
+    this.handleEvent('b:media_drop_gone', ({ uids }) => uids.forEach(uid => this.waits.get(uid)?.abort()))
     this.onClick = () => this.openPicker()
     this.el.addEventListener('click', this.onClick)
   },
 
   destroyed() {
+    this.gone = true
+    this.waits.forEach(wait => wait.abort())
     this.picker.close()
     this.el.removeEventListener('click', this.onClick)
     clearTimeout(this.dragTimer)
@@ -127,9 +132,15 @@ export default (app) => ({
   },
 
   // The reply comes once its render is patched in, so the children are
-  // normally there. One held back by a patch still settling follows.
+  // normally there. One held back by a patch still settling follows, unless
+  // the server says it is gone, or this block leaves the page first.
   async handOver(file, { uid, field, token, blockField }) {
-    if (!document.getElementById(`block-${uid}`)) await blockMounted(uid)
+    if (!document.getElementById(`block-${uid}`) && !this.gone) {
+      const wait = new AbortController()
+      this.waits.set(uid, wait)
+      await blockMounted(uid, wait.signal)
+      this.waits.delete(uid)
+    }
     const trigger = document.getElementById(field)
 
     if (!trigger) {

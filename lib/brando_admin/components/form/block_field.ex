@@ -2785,10 +2785,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # dirty `root_order` and typing never re-evaluates the shell comprehension.
   defp assign_ops(socket, ops_state) do
     socket
+    |> tell_gone_media_drops(ops_state)
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
+  end
+
+  # A dropped file waits in the browser for the child made for it to be drawn
+  # (`Brando.MediaDrop`). One that is gone never is.
+  defp tell_gone_media_drops(socket, ops_state) do
+    gone =
+      for {uid, _} <- socket.assigns[:media_drop_pending] || %{},
+          Ops.known?(socket.assigns.block_ops, uid) and not Ops.known?(ops_state, uid),
+          do: uid
+
+    if gone == [], do: socket, else: push_event(socket, "b:media_drop_gone", %{uids: gone})
   end
 
   # The modules an empty field offers to start with (see
