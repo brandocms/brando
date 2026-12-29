@@ -29,6 +29,7 @@ defmodule Brando.Translations do
   alias Brando.Blueprint.Unique
   alias Brando.Content.Blocks
   alias Brando.Content.Identifier
+  alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.RichText.IdentifierLinks
@@ -2509,24 +2510,41 @@ defmodule Brando.Translations do
          do: if(complete?(payload), do: :ok, else: {:error, :invalid_snapshot})
   end
 
-  # Whether every record in a payload has every relation of its own
-  # (`EntryDocument.relations/1`; the records it refers to are not in it). One
-  # that lacks a relation (stored before the schema got it, or damaged) is
-  # not one whose relation is empty: read so, its save would delete the
-  # translation's rows. A field it lacks is no reason to compute it again:
-  # the save leaves that as the translation has it.
-  defp complete?(records) when is_list(records), do: Enum.all?(records, &complete?/1)
+  # Whether a payload says something (`EntryDocument.held?/2`) of every relation a
+  # version is read for: the entry's own (`EntryDocument.relations/1`; the records
+  # it refers to are not in it), and those in its blocks and galleries. One it
+  # lacks (stored before the schema got it, or damaged), or that wasn't loaded, is
+  # not one that is empty: read so, its save would delete the translation's rows. A
+  # field it lacks is no reason to compute it again: the save leaves that as the
+  # translation has it.
+  #
+  # The rows of a row are read by no comparison, and `load_entry/3` doesn't load
+  # all of them, so a version just computed lacks those too. A save leaves them as
+  # the translation has them. A relation that follows the source is named by its id.
+  defp complete?(%schema{} = payload) do
+    rows = for {name, _related, _key} <- EntryCodec.owned(schema), do: name
+    {rows, read} = payload |> Map.from_struct() |> Map.split(rows)
+    by_id = Sync.tree_relations(schema)
 
-  defp complete?(%schema{} = record) do
+    says?(payload, &(&2 in by_id or EntryDocument.held?(&1, &2))) and
+      complete?(Map.values(read), &EntryDocument.held?/2) and complete?(Map.values(rows), &is_map_key/2)
+  end
+
+  defp complete?(records, said?) when is_list(records), do: Enum.all?(records, &complete?(&1, said?))
+
+  defp complete?(%_{} = record, said?),
+    do: says?(record, said?) and record |> Map.from_struct() |> Map.values() |> complete?(said?)
+
+  defp complete?(_value, _said?), do: true
+
+  defp says?(%schema{} = record, said?) do
     relations =
       if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1),
         do: EntryDocument.relations(schema) ++ schema.__schema__(:embeds),
         else: []
 
-    Enum.all?(relations, &is_map_key(record, &1)) and record |> Map.from_struct() |> Map.values() |> complete?()
+    Enum.all?(relations, &said?.(record, &1))
   end
-
-  defp complete?(_value), do: true
 
   @doc """
   Whether pending version `version_id` of the translation `entry_id` was

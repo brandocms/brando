@@ -320,6 +320,48 @@ defmodule Brando.Translations.PendingPayloadTest do
                Translations.check_target_save(Article, article.id, emptied, c.version.id)
     end
 
+    # A relation that wasn't loaded says no more than a missing one
+    defp unload(%schema{} = record, relation), do: Map.put(record, relation, Map.get(struct(schema), relation))
+
+    for {name, relation} <- [{"its blocks", :entry_blocks}, {"its subform rows", :items}] do
+      test "#{name}, which weren't loaded, is computed again, and keeps them", c do
+        store(c.version, &unload(&1, unquote(relation)))
+        assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+        assert id != c.version.id
+        assert %{entry_blocks: [_, _], items: [%{label: "Punkt"}]} = save_article(c)
+      end
+    end
+
+    for relation <- [:refs, :vars, :table_rows, :children, :block_identifiers] do
+      test "the #{relation} of its blocks, which weren't loaded, is computed again", c do
+        store(c.version, &in_blocks(&1, fn block -> unload(block, unquote(relation)) end))
+        assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+        assert id != c.version.id
+      end
+    end
+
+    test "a ref's gallery, which wasn't loaded, is computed again, unless the ref has none", c do
+      in_refs = fn fun -> &in_blocks(&1, fn block -> %{block | refs: Enum.map(block.refs, fun)} end) end
+
+      store(c.version, in_refs.(&unload(&1, :gallery)))
+      assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+      assert id == c.version.id
+
+      store(c.version, in_refs.(&unload(%{&1 | gallery_id: 1}, :gallery)))
+      assert %{pending: %{id: id}} = Translations.editor_state(Article, c.article.id)
+      assert id != c.version.id
+    end
+
+    # Read as an empty list, they were what the source is taken to have now
+    test "its blocks, which weren't loaded, lets no form empty them", c do
+      store(c.version, &unload(&1, :entry_blocks))
+      {:ok, article} = Translations.load_entry(Article, c.article.id)
+      emptied = article |> Article.changeset(%{year: 2026}, c.user) |> Ecto.Changeset.put_assoc(:entry_blocks, [])
+
+      assert {:error, {:source_controlled, ["entry_blocks" <> _ | _]}} =
+               Translations.check_target_save(Article, article.id, emptied, c.version.id)
+    end
+
     # Added to the schema since: the translation has its value
     test "a field is as it was stored, and leaves the field as it is saved", c do
       {:ok, _} = manual(fn -> SyncTest.update_article(c.article.id, %{featured: true}, c.user) end)
