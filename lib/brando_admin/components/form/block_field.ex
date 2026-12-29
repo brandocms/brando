@@ -742,6 +742,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       event: "provide_root_blocks",
       root_changesets: root_changesets,
       block_field: socket.assigns.block_field,
+      collected: if(save_tag?(tag), do: collected(socket, ops, identities)),
       tag: tag
     )
 
@@ -774,7 +775,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   def update(%{event: "reload_all_blocks"} = msg, socket) do
-    {:ok, reload_all_blocks(socket, Map.get(msg, :scope, :all))}
+    {:ok, reload_all_blocks(socket, Map.get(msg, :scope, :all), msg[:left] || [])}
   end
 
   # === Edit session ===
@@ -1686,6 +1687,23 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp session_ops(socket), do: socket.assigns.block_ops
 
+  # What a save collects, for the Form to tell what it stored of it
+  # (`Settlement.after_save/3`). A guard puts back what this account may not
+  # write (`Brando.Content.RefGuard`), and somebody else may have changed it.
+  defp collected(socket, %Ops{} = ops, identities) do
+    changed =
+      ops.authors |> Map.keys() |> Enum.filter(&Ops.known?(ops, &1)) |> Enum.map(&Ops.root_of(ops, &1)) |> Enum.uniq()
+
+    unguarded =
+      if changed != [] and not Brando.Authorization.Boundary.superuser?(socket.assigns.current_user),
+        do: Enum.map(changed, &root_changeset(socket, ops, &1, identities, :system))
+
+    %{ops: ops, unguarded: unguarded}
+  end
+
+  defp save_tag?({:save, _}), do: true
+  defp save_tag?(tag), do: tag == :save
+
   defp session_ops_for(socket, {:save, _}), do: session_ops_for(socket, :save)
 
   defp session_ops_for(%{assigns: %{edit_session: %Replica{session: session}}} = socket, :save) do
@@ -1709,10 +1727,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # After a save: hand the session the saved rows. It replays the ops that
   # arrived while the save ran and tells the other replicas.
-  defp rebase_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, base) do
+  # `left` is what the save did not store (`Settlement`).
+  defp rebase_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, base, left) do
     mode = if socket.assigns[:save_rev], do: :own_save, else: :carry
 
-    case EditSession.rebase(session, socket.assigns.block_field, base, mode, replica: true) do
+    case EditSession.rebase(session, socket.assigns.block_field, base, mode, replica: true, left: left) do
       {:ok, info} ->
         {replica, displayed} = Replica.reset(replica, info)
         {:ok, socket |> assign(:edit_session, replica) |> assign(:save_rev, nil), displayed}
@@ -1724,7 +1743,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # A previewed revision that was saved, or a field whose join failed: the
   # saved rows are the newest, so join and carry the others' work onto them.
-  defp rebase_session(%{assigns: %{edit_session: status, entry: %{id: id}}} = socket, _base)
+  defp rebase_session(%{assigns: %{edit_session: status, entry: %{id: id}}} = socket, _base, _left)
        when status in [:detached, :failed] and not is_nil(id) do
     if connected?(socket) and !socket.assigns[:session_detached?] do
       socket = socket |> assign(:edit_session, nil) |> join_session(rebase: true, mounted?: false)
@@ -1738,7 +1757,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  defp rebase_session(_socket, _base), do: :detached
+  defp rebase_session(_socket, _base, _left), do: :detached
 
   # Show `new` where the editor showed `socket.assigns.block_ops`: seed forms
   # for roots that appeared, none for roots that went, and a refresh for
@@ -2397,12 +2416,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A materialization failure must fail loudly — dropping a block silently is
   # worse than any crash. recursive?: true is load-bearing — the default block
   # cast drops "children" params entirely.
-  defp root_changeset(socket, ops, uid, identities) do
+  defp root_changeset(socket, ops, uid, identities, user \\ nil) do
     {:ok, params} = Ops.materialize_root(ops, uid)
 
     socket
     |> materialize_base_struct(uid)
-    |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
+    |> socket.assigns.block_module.changeset(params, user || socket.assigns.current_user.id, true)
     |> BlockIdentity.keep_entry_block(identities, socket.assigns[:restored_blocks] || %{})
   end
 
@@ -2964,7 +2983,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # rows already. Re-seeding one re-sends its whole form (~8 KB, one frame
   # per root) even when nothing in it changed — 1.1 MB for a save at 115
   # roots. See `holds_persisted?/2` for what "provably" means.
-  defp reload_all_blocks(socket, scope) do
+  defp reload_all_blocks(socket, scope, left) do
     socket = assign(socket, :restored_blocks, %{})
     user_id = socket.assigns.current_user.id
     block_module = socket.assigns.block_module
@@ -2973,7 +2992,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
     base = Ops.from_entry_blocks(entry_blocks)
 
-    case reload_state(assign(socket, :session_base, base), base, scope) do
+    case reload_state(assign(socket, :session_base, base), base, scope, left) do
       {:ok, socket, state} -> reseed_from_state(socket, entry_blocks_forms, state, base, scope)
       :detached -> reseed_from_rows(socket, entry_blocks_forms, base, scope)
     end
@@ -2982,13 +3001,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # An update moves the session onto the saved rows. A create joined on
   # those rows with the ops since collection already replayed in order.
   # Carrying that state again could delete a parent before moving its child.
-  defp reload_state(socket, base, :changed), do: rebase_session(socket, base)
+  defp reload_state(socket, base, :changed, left), do: rebase_session(socket, base, left)
 
-  defp reload_state(%{assigns: %{edit_session: %Replica{}}} = socket, _base, _scope),
+  defp reload_state(%{assigns: %{edit_session: %Replica{}}} = socket, _base, _scope, _left),
     do: {:ok, socket, socket.assigns.block_ops}
 
-  defp reload_state(socket, base, :created), do: rebase_session(socket, base)
-  defp reload_state(_socket, _base, _scope), do: :detached
+  defp reload_state(socket, base, :created, left), do: rebase_session(socket, base, left)
+  defp reload_state(_socket, _base, _scope, _left), do: :detached
 
   # Ops of other editors that are not saved yet sit on top of the rows: the
   # roots they touch show the session's state, not the rows.

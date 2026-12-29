@@ -42,8 +42,11 @@ defmodule Brando.EditSession do
   stored rows once it has it.
   A save reads the state (`fetch/3` with `purpose: :save`), goes through the
   entry's normal changeset and form pipeline, and then hands the session the
-  rows it wrote (`rebase/4`): the session replays only the ops that arrived
-  after the save read the state, and every replica refreshes its rows.
+  rows it wrote, with what they lack of what it read
+  (`BlockField.Settlement`). The session (`rebase/5`) keeps that pending, with
+  the ops that arrived after the save read the state, and every replica
+  refreshes its rows. Nothing is saved because its value is equal to a stored
+  one: a save settles what it asked for, was given back and finds stored.
   Writes from outside the editor (an applied Assistant proposal, an
   activated revision) arrive through `sync_saved/1`, which carries everyone's
   unsaved work onto the new rows as ordinary ops (`Ops.carry/3`), like
@@ -79,6 +82,7 @@ defmodule Brando.EditSession do
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Phoenix.PubSub
 
   require Logger
@@ -309,6 +313,9 @@ defmodule Brando.EditSession do
   for a given revision, and `:carry` when the rows were written outside the
   session.
 
+  `left` is what an own save read and did not store
+  (`BlockField.Settlement.after_save/3`): it stays pending.
+
   `replica: true` when the caller is the field's replica, which moves on
   with the reply and never sees the broadcast: it is not asked to bring
   back removed work then (any other caller, `sync_saved/1` from the
@@ -365,7 +372,8 @@ defmodule Brando.EditSession do
   @doc """
   This process saved the entry from the state it fetched with `purpose:
   :save`. The session moves onto the saved rows and keeps only the ops that
-  arrived after the save read the state. For a save that leaves the editor
+  arrived after the save read the state, and what the save did not store
+  (`left`, by block field: see `rebase/5`). For a save that leaves the editor
   (save and close, save and create new): the block fields that would
   otherwise do it are going away.
 
@@ -373,9 +381,9 @@ defmodule Brando.EditSession do
   without loading what its save left pending, and the next form to decide
   loads it.
   """
-  @spec saved(struct()) :: :ok
-  def saved(%_{} = entry) do
-    rebase_all(entry, :own_save)
+  @spec saved(struct(), %{optional(atom()) => Settlement.left()}) :: :ok
+  def saved(%_{} = entry, left \\ %{}) do
+    rebase_all(entry, :own_save, left)
 
     case whereis(ref_for(entry)) do
       pid when is_pid(pid) -> GenServer.cast(pid, {:reset_version, self()})
@@ -441,10 +449,10 @@ defmodule Brando.EditSession do
 
   def save_failed(_entry), do: :ok
 
-  defp rebase_all(%schema{id: id} = entry, mode) do
+  defp rebase_all(%schema{id: id} = entry, mode, left \\ %{}) do
     if pid = whereis(ref_for(entry)) do
       if mode == :carry, do: sync_outside_text(pid, entry)
-      if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode)
+      if schema.has_trait(Brando.Trait.Blocks), do: rebase_fields(pid, schema, id, mode, left)
     end
 
     :ok
@@ -476,19 +484,21 @@ defmodule Brando.EditSession do
   end
 
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)
-  defp rebase_fields(pid, schema, id, mode) do
-    for {field, base} <- saved_bases(schema, id), do: rebase(pid, field, base, mode)
+  defp rebase_fields(pid, schema, id, mode, left) do
+    for {field, rows} <- saved_rows(schema, id),
+        do: rebase(pid, field, Ops.from_entry_blocks(rows), mode, left: left[field])
   end
 
-  @doc "Each block field's rows as they are in the database, as `Ops` bases."
-  @spec saved_bases(module(), term()) :: [{atom(), Ops.t()}]
-  def saved_bases(schema, id) do
+  @doc "The entry blocks of each block field, or of `fields`, as they are in the database."
+  @spec saved_rows(module(), term(), [atom()] | :all) :: %{optional(atom()) => [struct()]}
+  def saved_rows(schema, id, fields \\ :all) do
     import Ecto.Query, only: [from: 2]
 
-    for {assoc, query} <- Brando.Content.BlockPreloads.for_schema(schema) do
-      field = assoc |> to_string() |> String.replace_prefix("entry_", "") |> String.to_existing_atom()
-      {field, Ops.from_entry_blocks(Brando.Repo.all(from(j in query, where: j.entry_id == ^id)))}
-    end
+    for {assoc, query} <- Brando.Content.BlockPreloads.for_schema(schema),
+        field = assoc |> to_string() |> String.replace_prefix("entry_", "") |> String.to_existing_atom(),
+        fields == :all or field in fields,
+        into: %{},
+        do: {field, Brando.Repo.all(from(j in query, where: j.entry_id == ^id))}
   end
 
   ## Server
@@ -602,7 +612,7 @@ defmodule Brando.EditSession do
 
     reason = if mode == :carry, do: :external, else: :saved
     exclude = if opts[:replica], do: pid
-    session = do_rebase(session, field, base, mode, pid, reason, exclude)
+    session = do_rebase(session, field, base, mode, pid, reason, exclude, opts[:left] || [])
     {:reply, {:ok, info(session, field, pid, false)}, session}
   end
 
@@ -854,9 +864,9 @@ defmodule Brando.EditSession do
   # `exclude`: an editor whose replica moves on with the reply of the call
   # that caused this rebase (a join, the replica's own rebase), and never
   # sees the broadcast.
-  defp do_rebase(session, field, base, mode, origin, reason, exclude) do
+  defp do_rebase(session, field, base, mode, origin, reason, exclude, left \\ []) do
     old = Data.state(session.data, field)
-    {:ok, data, conflicts} = Data.rebase(session.data, field, base, mode, now())
+    {:ok, data, conflicts} = Data.rebase(session.data, field, base, mode, now(), left)
     session = %{session | data: data}
 
     if conflicts != [] do

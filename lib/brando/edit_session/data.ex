@@ -44,6 +44,7 @@ defmodule Brando.EditSession.Data do
 
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
 
   require Logger
 
@@ -319,8 +320,10 @@ defmodule Brando.EditSession.Data do
   Move `field` onto `new_base`, rows that were just written.
 
   * `{:after, rev, client}` — `client` saved the state it read at `rev`. The
-    ops after `rev` are replayed onto the saved rows; everything before is in
-    them now.
+    ops after `rev` are replayed onto the saved rows. What was there before is
+    in them now, but for `left`: what the save did not store
+    (`BlockField.Settlement`). Of that, what is still pending is made again on
+    the rows first.
   * `{:client, client}` — the same, at the revision `client` marked when it
     fetched the state to save (`mark_save/4`).
   * `:carry` — someone wrote the rows outside the session. All unsaved work
@@ -329,16 +332,22 @@ defmodule Brando.EditSession.Data do
   The rebase counts as one revision. Returns the data and the blocks whose
   unsaved work could not be carried (`Ops.carry/3`).
   """
-  @spec rebase(t(), field(), Ops.t(), {:after, non_neg_integer(), term()} | {:client, term()} | :carry, integer()) ::
-          {:ok, t(), [String.t()]} | {:error, term()}
-  def rebase(%__MODULE__{} = data, field, %Ops{} = new_base, mode, now \\ 0) do
+  @spec rebase(
+          t(),
+          field(),
+          Ops.t(),
+          {:after, non_neg_integer(), term()} | {:client, term()} | :carry,
+          integer(),
+          Settlement.left()
+        ) :: {:ok, t(), [String.t()]} | {:error, term()}
+  def rebase(%__MODULE__{} = data, field, %Ops{} = new_base, mode, now \\ 0, left \\ []) do
     case Map.get(data.fields, field) do
       nil ->
         new_base = Ops.keep_rel_ids(new_base, [], rows: :all)
         {:ok, put_field(data, field, %{new_field(new_base, new_base) | rev: 1}), []}
 
       entry ->
-        {state, conflicts, marks} = rebased_state(entry, new_base, mode, now)
+        {state, conflicts, marks} = rebased_state(entry, new_base, mode, now, left)
         # the rows' ids stay for blocks that had unsaved work when the save
         # read them: ops made then name new rows by uid, for blocks whose rows
         # it changed: ops made before name the rows there were, and for the
@@ -351,35 +360,50 @@ defmodule Brando.EditSession.Data do
     end
   end
 
-  defp rebased_state(entry, new_base, {:client, client}, now) do
+  defp rebased_state(entry, new_base, {:client, client}, now, left) do
     case Map.get(entry.marks, client) do
-      {rev, _at} -> rebased_state(entry, new_base, {:after, rev, client}, now)
-      nil -> rebased_state(entry, new_base, {:after, nil, client}, now)
+      {rev, _at} -> rebased_state(entry, new_base, {:after, rev, client}, now, left)
+      nil -> rebased_state(entry, new_base, {:after, nil, client}, now, left)
     end
   end
 
-  defp rebased_state(entry, new_base, {:after, rev, client}, now) do
+  defp rebased_state(entry, new_base, {:after, rev, client}, now, left) do
     case Map.get(entry.marks, client) do
       {^rev, _at} ->
+        {state, conflicts} =
+          left
+          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors, new_base) end)
+          |> Enum.reduce({saved_state(new_base, entry), []}, &make_again/2)
+
         state =
           entry.log
           |> Enum.filter(fn {op_rev, _op, _by} -> op_rev > rev end)
           |> Enum.reverse()
-          |> Enum.reduce(saved_state(new_base, entry), &replay/2)
+          |> Enum.reduce(state, &replay/2)
 
-        {state, [], entry.marks |> Map.delete(client) |> expire_marks(now)}
+        {state, Enum.uniq(conflicts), entry.marks |> Map.delete(client) |> expire_marks(now)}
 
       _ ->
         # No record of what the save read (it took longer than the mark
         # lives): treat the rows as written by someone else.
-        {state, conflicts, marks} = rebased_state(entry, new_base, :carry, now)
+        {state, conflicts, marks} = rebased_state(entry, new_base, :carry, now, left)
         {state, conflicts, Map.delete(marks, client)}
     end
   end
 
-  defp rebased_state(entry, new_base, :carry, now) do
+  defp rebased_state(entry, new_base, :carry, now, _left) do
     {state, conflicts} = Ops.carry(entry.state, entry.base, new_base)
     {state, conflicts, expire_marks(entry.marks, now)}
+  end
+
+  # Work in a block the save removed has nowhere to go: it is a conflict, as
+  # when another writer removed it
+  defp make_again({op, authors}, {state, conflicts}) do
+    case safe_apply(state, op, nil) do
+      {:ok, state} -> {Ops.put_authors(state, authors), conflicts}
+      {:error, {:unknown_uid, _}} when elem(op, 0) != :delete -> {state, Map.keys(authors) ++ conflicts}
+      {:error, _} -> {state, conflicts}
+    end
   end
 
   # The rows a save wrote, with what the state knows and they do not say

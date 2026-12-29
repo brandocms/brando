@@ -1051,6 +1051,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     Brando.Drafts.Params.preserve_invalid_tree(params, changeset)
   end
 
+  @doc "The params of `block` alone, saved or applied, without the blocks under it."
+  @spec block_params(struct()) :: params()
+  def block_params(%Brando.Content.Block{} = block), do: block |> data_without_children() |> struct_to_params()
+
   # Schema fields (embeds included) + the owned assoc trees. Media belongs_to
   # associations stay out — `image_id`/`video_id`/`file_id` cover them, because
   # those rows exist in the library before a ref ever points at one.
@@ -1312,7 +1316,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # The top of every subtree an editor added: an inserted block whose parent
   # (if any) is not itself inserted. Its descendants travel inside it.
-  defp inserted_tops(state) do
+  @doc false
+  def inserted_tops(state) do
     roots = Enum.filter(state.order, &(state.statuses[&1] == :inserted))
 
     children =
@@ -1696,7 +1701,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  defp identity_only(row, key) do
+  @doc false
+  def identity_only(row, key) do
     {name, _value} = identity(row, key)
     Map.take(row, Enum.uniq([name | @row_identities]))
   end
@@ -2235,7 +2241,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # first, so two objects showing one image stay two; a list in which two
   # items are named alike is set whole (`repeated?/1`). Nothing is stored.
 
-  defp identity(%{} = item, key) when not is_struct(item) do
+  @doc false
+  def identity(item, key)
+
+  def identity(%{} = item, key) when not is_struct(item) do
     Enum.find_value(@row_identities ++ Map.get(@content_identities, key, []), :none, fn name ->
       case Map.get(item, name) do
         value when value not in [nil, ""] -> {name, value}
@@ -2244,7 +2253,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
-  defp identity(_item, _key), do: :none
+  def identity(_item, _key), do: :none
+
+  # What names a row through a save: a name it has before it has an id
+  @doc false
+  def lasting_name(%{} = row, key) do
+    fields =
+      case List.keyfind(@rel_identities, key, 0) do
+        {_key, field} -> [to_string(field)]
+        nil -> Map.get(@content_identities, key, [])
+      end
+
+    case Enum.find_value(fields, &(row[&1] not in [nil, ""] && {&1, to_string(row[&1])})) do
+      nil -> row_key(row, key)
+      name -> name
+    end
+  end
+
+  def lasting_name(_row, _key), do: :none
+
+  # One row by any name both have it under
+  @doc false
+  def same_row?(row, other),
+    do: Enum.any?(@row_identities, &(row[&1] not in [nil, ""] and same_item?(other, {&1, row[&1]})))
 
   defp identity_map({key, value}), do: %{key => value}
 
@@ -2412,6 +2443,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
+  @doc """
+  Whether `state` still holds a change by one of the operations in `authors`,
+  whose rows are named as in `rows`: nobody has saved it since, nor replaced it.
+  """
+  @spec pending?(t(), authors(), t()) :: boolean()
+  def pending?(%__MODULE__{} = state, authors, %__MODULE__{} = rows) do
+    Enum.any?(authors, fn {uid, marks} ->
+      here = state |> marks(uid) |> name_by_ids(Map.get(rows.rel_ids, uid, %{}))
+      Enum.any?(marks, fn {part, [%{id: id} | _]} -> Enum.any?(Authors.operations(here, part), &(&1.id == id)) end)
+    end)
+  end
+
   # A change to a list says which rows it added, and what it changed in the
   # ones it had. Rows it took out take what was changed in them along.
   defp mark_field(marks, _path, _value, _was, _diff, nil), do: marks
@@ -2502,6 +2545,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # what the save makes of it
   @not_input ~w(id uid sync_uid sequence children entry_id block_id parent_id table_row_id creator_id source
                 module_version) ++ @render_artifacts ++ @edit_stamps ++ ~w(inserted_at updated_at)
+
+  @doc false
+  def not_input, do: @not_input
 
   defp mark_changed(marks, before, now, at, ignored \\ @not_input) do
     now
@@ -3065,14 +3111,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   # An item's identity as a map key: `{name, value}`, or `:none`.
-  defp row_key(%{} = item, key) when not is_struct(item) do
+  @doc false
+  def row_key(%{} = item, key) when not is_struct(item) do
     case identity(item, key) do
       {name, value} -> {name, to_string(value)}
       :none -> :none
     end
   end
 
-  defp row_key(_item, _key), do: :none
+  def row_key(_item, _key), do: :none
 
   defp first_by_key(items, key) do
     Enum.reduce(items, %{}, fn item, acc ->
@@ -3089,8 +3136,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp as_map(%{} = map), do: map
   defp as_map(_), do: %{}
 
-  defp same_item?(%{} = item, {key, value}), do: to_string(Map.get(item, key)) == to_string(value)
-  defp same_item?(_item, _identity), do: false
+  @doc false
+  def same_item?(%{} = item, {key, value}), do: to_string(Map.get(item, key)) == to_string(value)
+  def same_item?(_item, _identity), do: false
 
   ## State plumbing
 
