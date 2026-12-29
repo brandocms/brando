@@ -976,6 +976,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       user_id: user.id,
       read_only: read_only?(socket),
       changed: Keyword.get(opts, :changed, []),
+      unconfirmed: opts[:unconfirmed],
       wrote: if(created, do: Ops.edited(created.confirmed), else: [])
     ]
 
@@ -1631,7 +1632,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     socket
     |> assign(:edit_session, nil)
-    |> join_session(held: socket.assigns.block_ops, changed: changed)
+    |> join_session(
+      held: socket.assigns.block_ops,
+      changed: changed,
+      unconfirmed: {replica.confirmed, Enum.map(replica.pending, &elem(&1, 1))}
+    )
   end
 
   defp rejoin_session(socket), do: socket

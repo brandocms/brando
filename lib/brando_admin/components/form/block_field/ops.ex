@@ -1156,7 +1156,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   additions, removals and changes (`carry_list/4`); a list below them keeps
   the carried side's items, with `lists: :merge` (a rejoin,
   `Brando.EditSession.Data`) merged so too. With `lists: :whole` the carried
-  side's lists are the ones there are (a recovery copy).
+  side's lists are the ones there are (a recovery copy). A rejoin gives what
+  its last session had confirmed of `state`, and the ops it had not, as
+  `:unconfirmed` (`table_changes/6`).
 
   Returns `{state, conflicts}`. A conflict is unsaved work on a block the
   other writer deleted; it cannot be replayed onto rows that no longer
@@ -1171,7 +1173,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     # brings back the ones it holds.
     {removed_here, removed_there} = if lists == :merge, do: {state.removed_rows, new_base.removed_rows}, else: {%{}, %{}}
     new_base = drop_table_rows(new_base, removed_here)
-    state = state |> drop_table_rows(removed_there) |> drop_table_rows(rows_gone(old_base, rows))
+    without_gone = &(&1 |> drop_table_rows(removed_there) |> drop_table_rows(rows_gone(old_base, rows)))
+    state = without_gone.(state)
+    unconfirmed = with {%__MODULE__{} = confirmed, ops} <- opts[:unconfirmed], do: {without_gone.(confirmed), ops}
     acc = {adopt_keys(new_base, state), []}
     acc = Enum.reduce(state.deleted, acc, &carry_delete/2)
     acc = state |> inserted_tops() |> Enum.reduce(acc, &carry_insert(&1, &2, state))
@@ -1180,7 +1184,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       state.diffs
       |> Enum.filter(fn {uid, diff} -> diff != %{} and state.statuses[uid] == :persisted end)
       |> Enum.sort_by(fn {uid, _} -> depth(state, uid) end)
-      |> Enum.reduce(acc, &carry_update(&1, &2, state, {lists, old_base, rows}))
+      |> Enum.reduce(acc, &carry_update(&1, &2, state, {lists, old_base, rows, unconfirmed}))
 
     acc = state |> moved_children(old_base) |> Enum.reduce(acc, &carry_move(&1, &2, state))
 
@@ -1292,7 +1296,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  defp carry_update({uid, diff}, {acc, conflicts}, state, {lists, old_base, rows}) do
+  defp carry_update({uid, diff}, {acc, conflicts}, state, {lists, old_base, rows, unconfirmed}) do
     if known?(acc, uid) do
       # Rows just loaded hold no diff, but live session state can (a
       # rejoin, a recovery copy), so the diff is merged with the one held
@@ -1307,6 +1311,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       now = acc.diffs |> Map.get(uid, %{}) |> fill_diff_ids(root?, ids)
       diff = fill_diff_ids(diff, root?, ids)
+      {diff, changes} = table_changes(diff, now, uid, root?, ids, unconfirmed)
       at = {:block, base_row_ids(old_base, uid)}
 
       diff =
@@ -1322,9 +1327,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         end
 
       # the block keeps the names it was merged by: a save's replay of the
-      # merge (`rejoin_log/2`) and its materialization name its rows so
+      # merge (`rejoin_log/3`) and its materialization name its rows so
       acc = if ids == %{}, do: acc, else: %{acc | rel_ids: Map.put(acc.rel_ids, uid, ids)}
-      {carry_apply(acc, {:update, uid, diff}), conflicts}
+      acc = carry_apply(acc, {:update, uid, diff})
+      {if(changes == [], do: acc, else: carry_apply(acc, {:set_fields, uid, changes, nil})), conflicts}
     else
       {acc, [uid | conflicts]}
     end
@@ -1339,6 +1345,55 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       if current && carried, do: put_row_list(diff, key, root?, carry_list(key, current, carried, at)), else: diff
     end)
   end
+
+  # A list op leaves every row of a table whole, so the rows a rejoiner
+  # holds do not say which cell it changed, or whether it moved one. Its
+  # unconfirmed ops do: the rows it had confirmed go under the session's
+  # (`now`), and the ops' changes, returned with the diff, are made again on
+  # the result.
+  defp table_changes(diff, _now, _uid, _root?, _ids, nil), do: {diff, []}
+
+  defp table_changes(diff, now, uid, root?, ids, {confirmed, ops}) do
+    if Enum.any?(ops, &sets_rows?(&1, uid)) do
+      {diff, []}
+    else
+      now = table_rows(now, root?)
+      was = confirmed.diffs |> Map.get(uid, %{}) |> fill_diff_ids(root?, ids) |> table_rows(root?)
+
+      diff = if was, do: put_rows(diff, root?, put_under(was, now || [])), else: drop_rows(diff, root?)
+      changes = Enum.flat_map(ops, &field_changes(&1, uid))
+      {diff, Enum.filter(changes, fn {path, value} -> table_rows_change(path, value) end)}
+    end
+  end
+
+  # Whether an op can set a block's rows other than by a change to them
+  defp sets_rows?(op, uid) do
+    elem(op, 0) in [:carry, :replace_state, :restore] or
+      (elem(op, 0) in [:update, :insert, :insert_child, :remap_slot] and uid in op_uids(op))
+  end
+
+  defp field_changes({:set_field, uid, path, value, _rev}, uid), do: [{path, value}]
+  defp field_changes({:set_fields, uid, changes, _rev}, uid), do: changes
+  defp field_changes(_op, _uid), do: []
+
+  # The rows of `now` in their order, with what only `was` has
+  defp put_under(was, now) do
+    was_by = first_by_key(was, "table_rows")
+
+    []
+    |> merge_list(now, was, "table_rows")
+    |> Enum.map(&fill(&1, lookup(was_by, row_key(&1, "table_rows")), "table_rows"))
+  end
+
+  defp fill(%{} = now, %{} = was, _key) when not is_struct(now) and not is_struct(was),
+    do: Map.merge(was, now, fn key, was, now -> fill(now, was, key) end)
+
+  defp fill(now, was, "vars") when is_list(now) and is_list(was) do
+    was_by = first_by_key(was, "vars")
+    Enum.map(now, &fill(&1, lookup(was_by, row_key(&1, "vars")), "vars"))
+  end
+
+  defp fill(now, _was, _key), do: now
 
   # A rejoiner's diff onto the diff the session holds for the block. The
   # fields the rejoiner's diff has win; the session's other fields stay.
@@ -1457,16 +1512,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   What `Brando.EditSession.Data` logs of a rejoin (`carried`) to replay
-  onto rows a save in flight writes, given `merged`, what the rejoin made
-  of the session's state.
+  onto rows a save in flight writes, given the session's state before the
+  rejoin (`now`) and what the rejoin made of it (`merged`).
 
   Replayed as it was, a list in `carried` would leave out rows the merge
   kept; the save writes them, and the next save would delete them. So each
   list holds the merged rows in the merged order: the rejoiner's rows as
   it had them, the others by their identity alone, which carries no change.
+  A table row the session had as well holds what the merge changed in it:
+  the save read the rest.
   """
-  @spec rejoin_log(t(), t()) :: t()
-  def rejoin_log(%__MODULE__{} = carried, %__MODULE__{} = merged) do
+  @spec rejoin_log(t(), t(), t()) :: t()
+  def rejoin_log(%__MODULE__{} = carried, %__MODULE__{} = now, %__MODULE__{} = merged) do
     diffs =
       Map.new(carried.diffs, fn {uid, diff} ->
         merged_diff = Map.get(merged.diffs, uid, %{})
@@ -1475,10 +1532,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         # a row with an id by now
         ids = Map.merge(Map.get(carried.rel_ids, uid, %{}), Map.get(merged.rel_ids, uid, %{}))
         diff = fill_diff_ids(diff, root?, ids)
+        now_diff = now.diffs |> Map.get(uid, %{}) |> fill_diff_ids(root?, ids)
 
-        if root?,
-          do: {uid, Map.update(diff, "block", %{}, &log_lists(&1, Map.get(merged_diff, "block", %{})))},
-          else: {uid, log_lists(diff, merged_diff)}
+        logged =
+          if root?,
+            do: Map.update(diff, "block", %{}, &log_lists(&1, Map.get(merged_diff, "block", %{}))),
+            else: log_lists(diff, merged_diff)
+
+        {uid, log_changed_rows(logged, table_rows(now_diff, root?), table_rows(merged_diff, root?), root?)}
       end)
 
     %{carried | diffs: diffs}
@@ -1509,6 +1570,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp log_row({:ok, mine}, row, _key), do: log_lists(mine, row)
   defp log_row(:error, row, key), do: identity_only(row, key)
+
+  defp log_changed_rows(logged, now, merged, root?) when is_list(now) and is_list(merged) do
+    [now, merged] = Enum.map([now, merged], &first_by_key(&1, "table_rows"))
+
+    case table_rows(logged, root?) do
+      nil -> logged
+      rows -> put_rows(logged, root?, Enum.map(rows, &log_changed_row(&1, now, merged)))
+    end
+  end
+
+  defp log_changed_rows(logged, _now, _merged, _root?), do: logged
+
+  defp log_changed_row(row, now, merged) do
+    case {lookup(now, row_key(row, "table_rows")), lookup(merged, row_key(row, "table_rows"))} do
+      {%{} = now, %{} = merged} -> row |> identity_only("table_rows") |> changed_row(now, merged)
+      _ -> row
+    end
+  end
 
   defp identity_only(row, key) do
     {name, _value} = identity(row, key)
@@ -2223,6 +2302,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     do: Map.put(diff, "block", diff |> Map.get("block") |> as_map() |> put_row_list(key, false, rows))
 
   defp put_row_list(diff, key, false, rows), do: Map.put(diff, key, rows)
+
+  defp drop_rows(%{"block" => %{} = block} = diff, true), do: %{diff | "block" => drop_rows(block, false)}
+  defp drop_rows(diff, _root?), do: Map.delete(diff, "table_rows")
 
   defp removed_row?(row, removed), do: not MapSet.disjoint?(row_names([row]), removed)
 

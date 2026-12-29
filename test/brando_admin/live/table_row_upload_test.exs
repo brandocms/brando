@@ -507,6 +507,36 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carol", nil}]
   end
 
+  for first <- [:typist, :picker], row <- [:new, :saved] do
+    test "a name, a move and a portrait set as the session died are all kept (#{row} row, #{first} back first)", c do
+      {a, b} = two_editors(c)
+      {index, others} = if unquote(row) == :new, do: {2, ~w(0 1)}, else: {0, ~w(1)}
+
+      if unquote(row) == :new do
+        add_row(a, c, 2, "Carol")
+        shows(b, c, ~w(Alice Bob Carol))
+      end
+
+      hold_session(c.page)
+      set(a, c.uid, name_path(index), "Renamed")
+      move_rows(a, c, if(index == 0, do: others ++ ["0"], else: ["2" | others]))
+      pick(b, c, portrait(b, index))
+      {first, second} = if unquote(first) == :typist, do: {a, b}, else: {b, a}
+      hold(second)
+      kill_session(c.page)
+      await_joined(first, c.page)
+      release(second)
+      await_joined(second, c.page)
+
+      renamed = {"Renamed", c.image.id}
+      expected = if index == 0, do: [{"Bob", nil}, renamed], else: [renamed, {"Alice", nil}, {"Bob", nil}]
+      shown = for {name, id} <- expected, do: {name, to_string(id)}
+      for view <- [a, b], do: await(fn -> shown_rows(view, c) == shown end)
+      save_and_stay(b)
+      assert saved_portraits(c) == expected
+    end
+  end
+
   test "a row stored without a sync uid gets one, and an upload started before finds it", c do
     Repo.update_all(Brando.Content.TableRow, set: [sync_uid: nil])
     view = open(c)

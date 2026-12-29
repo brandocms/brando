@@ -169,6 +169,9 @@ defmodule Brando.EditSession do
       block the caller holds in another version than the session's comes
       back to it as a copy (`rescues` with `copy?: true`) only if it is
       among them.
+    * `:unconfirmed` — `{confirmed, ops}`: the state the last session had
+      confirmed to the caller, and the ops of the caller it had not. They
+      say what `state` changes in a table (`Ops.carry/4`).
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """

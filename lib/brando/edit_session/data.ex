@@ -123,7 +123,7 @@ defmodule Brando.EditSession.Data do
   * Otherwise `:mismatch`: the editor's rows are older or newer than the
     session's, and the caller decides (see `Brando.EditSession.join/4`).
 
-  `opts` may have that function's `:wrote`.
+  `opts` are that function's `:unconfirmed` and `:wrote`.
   """
   @spec join(t(), field(), Ops.t(), Ops.t(), Ops.t() | nil, keyword()) ::
           {:seeded | :joined | {:merged, [String.t()]} | :mismatch, t()}
@@ -164,13 +164,15 @@ defmodule Brando.EditSession.Data do
       # The session's rows, not the joiner's: a joiner whose blocks are the
       # session's may have loaded them before a save added rows to them.
       # The base keeps every block's row order for this (`keep_rel_ids/3`).
-      {state, conflicts} = Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base)
+      {state, conflicts} =
+        Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base, unconfirmed: opts[:unconfirmed])
+
       state = state |> Ops.keep_rel_ids(Map.keys(entry.state.rel_ids)) |> Ops.take_rel_ids(entry.base, wrote)
       rev = entry.rev + 1
       # A save in flight read the state before this merge: its rebase
       # replays the merge, or the work would be lost. Its lists hold the
-      # rows the merge kept, which that save may write (`Ops.rejoin_log/2`).
-      log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, state), held_base} end)
+      # rows the merge kept, which that save may write (`Ops.rejoin_log/3`).
+      log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, entry.state, state), held_base} end)
       {{:merged, conflicts}, put_field(data, field, %{entry | state: state, rev: rev, log: log})}
     end
   end
