@@ -193,7 +193,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       `upload_key/1` names never comes;
     * `{:deliver, key, ref, values}`: what the upload `ref` puts in the row
       `key`, unless its card is gone;
-    * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back;
+    * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back. One
+      made just now, which the form hasn't drawn, goes by `pick_key/1`;
     * `{:toggle, row}`: a picture that a picker shows as chosen, or not, was
       clicked;
     * `{:upload, ref, entry}`: the upload `ref` puts `entry`, a struct, in last.
@@ -335,6 +336,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp field_at(ctx, field), do: if(is_map_key(ctx.grants.lists, field), do: [field])
 
   defdelegate upload_key(ref), to: Changes
+  defdelegate pick_key(value), to: Changes
 
   @doc "One row's change, by the row's key (`Changes`)."
   def submit(socket, []), do: socket

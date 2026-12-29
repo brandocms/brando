@@ -80,7 +80,15 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
           slugs(ctx, list, spec, {row, params}, column, opts)
 
       is_map_key(unknown(spec, params), name) ->
-        changed_leaves(ctx, list, spec, row, derived_leaves(spec, params), opts[:shown] || %{}, opts)
+        changed_leaves(
+          ctx,
+          list,
+          spec,
+          row,
+          derived_leaves(ctx, list, row, params, opts[:shown]),
+          opts[:shown] || %{},
+          opts
+        )
 
       true ->
         inside(ctx, list ++ [row], spec, params, path, opts)
@@ -277,7 +285,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   # the site's own made up. It is a new row, where the browser has it.
   defp compare_row(ctx, list, spec, {row, above}, params, shown, opts) do
     edits =
-      changed_leaves(ctx, list, spec, row, posted_leaves(spec, params), shown, opts) ++
+      changed_leaves(ctx, list, spec, row, posted_leaves(ctx, list, row, params, shown), shown, opts) ++
         compare_nested(ctx, list, spec, row, params, opts)
 
     drawn? = row in (shown[Registers.order(list)] || []) or known?(ctx, list, row)
@@ -309,28 +317,34 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp nested_value({_, key}, value), do: %{key => value}
   defp nested_value(_, value), do: value
 
-  defp posted_leaves(spec, params) do
+  defp posted_leaves(ctx, list, row, params, shown \\ nil) do
+    spec = Rows.spec(ctx, list)
+
     own =
       for {name, value} <- params,
           column = column(spec, name),
           leaf <- column_leaves(spec.schema, column, value),
           do: leaf
 
-    own ++ derived_leaves(spec, params)
+    own ++ derived_leaves(ctx, list, row, params, shown)
   end
 
   # A component of the site's own can have inputs that only the row's
-  # changeset knows. They stand for the columns it makes of them.
-  defp derived_leaves(spec, params) do
-    unknown = unknown(spec, params)
+  # changeset knows. They stand for the columns it makes of them, told by what
+  # the row showed: an emptied one can be what a new row starts with.
+  defp derived_leaves(ctx, list, row, params, shown) do
+    spec = Rows.spec(ctx, list)
 
-    if unknown == %{},
-      do: [],
-      else: cast_leaves(spec, params) -- cast_leaves(spec, Map.drop(params, Map.keys(unknown)))
+    case Map.keys(unknown(spec, params)) do
+      [] ->
+        []
+
+      unknown ->
+        before = Rows.row_struct(ctx, list, row, shown)
+        cast = fn params -> before |> spec.schema.changeset(params) |> Rows.values(spec.columns) end
+        cast.(params) -- cast.(Map.drop(params, unknown))
+    end
   end
-
-  defp cast_leaves(%{schema: schema, columns: columns}, params),
-    do: schema |> struct() |> schema.changeset(params) |> Rows.values(columns)
 
   defp unknown(%{any?: true, schema: schema} = spec, params) when is_map(params) do
     nested =
@@ -366,7 +380,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   end
 
   defp posted_values(ctx, list, spec, key, row) do
-    own = for {name, value} <- posted_leaves(spec, row), do: {Registers.leaf(list, key, name), value}
+    own = for {name, value} <- posted_leaves(ctx, list, key, row), do: {Registers.leaf(list, key, name), value}
 
     Enum.reduce(Grants.nested(spec), own, fn field, own ->
       address = list ++ [key, field]
@@ -605,9 +619,12 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
       value = to_string(value)
       stored = with rows when is_atom(rows) <- Registers.stored_rows(ctx.entry, list, ctx.names), do: []
       points? = fn {_, row} -> to_string(Registers.input(row, spec.pick)) == value end
-      with nil <- Enum.find_value(stored, &(points?.(&1) && elem(&1, 0))), do: "new-pick-#{value}"
+      with nil <- Enum.find_value(stored, &(points?.(&1) && elem(&1, 0))), do: pick_key(value)
     end
   end
+
+  @doc "The key of the row a pick of `value` adds."
+  def pick_key(value), do: "new-pick-#{value}"
 
   ## A component's own edits
 
@@ -671,11 +688,10 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   end
 
   defp put(ctx, list, row, values, opts) do
-    spec = Rows.spec(ctx, list)
     opts = Keyword.put(opts, :source, :input)
 
     for {name, value} <- values,
-        {column, value} <- posted_leaves(spec, %{to_string(name) => value}),
+        {column, value} <- posted_leaves(ctx, list, row, %{to_string(name) => value}),
         edit <- leaf(ctx, list, row, column, nested_value(column, value), opts),
         do: edit
   end

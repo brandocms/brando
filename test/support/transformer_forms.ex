@@ -6,9 +6,11 @@ defmodule Brando.TransformerForms do
   """
 
   import Ecto.Query, only: [from: 2]
-  import ExUnit.Assertions, only: [flunk: 1]
+  import ExUnit.Assertions, only: [assert_receive: 2, flunk: 1]
   import Phoenix.ConnTest, only: [get: 2]
-  import Phoenix.LiveViewTest, only: [put_connect_params: 2, render: 1, render_hook: 3, with_target: 2]
+
+  import Phoenix.LiveViewTest,
+    only: [assert_push_event: 4, put_connect_params: 2, render: 1, render_hook: 3, with_target: 2]
 
   require Brando.LiveCase
 
@@ -95,6 +97,18 @@ defmodule Brando.TransformerForms do
     |> LiveCase.form_params("##{id}_form")
     |> then(&Enum.reduce(changes, &1, fn {path, value}, acc -> put_in(acc, path, value) end))
     |> Plug.Conn.Query.encode()
+  end
+
+  @doc """
+  "Save and continue editing" with `changes` in the form's params: the first
+  `save_form` collects the rows; the second, with the token from `b:submit`,
+  writes.
+  """
+  def save(form, changes \\ []) do
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "stay" => true})
+    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "token" => token})
+    LiveCase.settle(form.view)
   end
 
   @doc "The title the form holds."

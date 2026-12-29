@@ -173,7 +173,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(browse_file open_file remove_file select_file)
     ],
     "BrandoAdmin.Components.Form.Input.FormFields" => [
-      read: ~w(add_field add_option close_field duplicate_field remove_option reposition_vars set_width toggle_required)
+      read: ~w(add_field add_option close_field duplicate_field remove_option reposition_vars set_required set_width)
     ],
     "BrandoAdmin.Components.Form.Input.Gallery" => [
       read:

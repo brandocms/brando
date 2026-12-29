@@ -152,8 +152,9 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp stored_rows(ctx, list), do: with(rows when is_atom(rows) <- Rows.stored_rows(ctx.entry, list, ctx.names), do: [])
 
   # Ecto cannot take a row out of a relation that raises on a replace, unless
-  # the row itself says that it goes (`marked/4`), nor a has_one out of one
-  # that updates its row in place
+  # the row itself says that it goes (`marked/4`). Out of a has_one that updates
+  # its row in place it takes it by clearing the row's foreign key, and leaves
+  # a row nobody owns in its table.
   defp fixed?(%{on_replace: :raise} = spec), do: not marks?(spec)
   defp fixed?(spec), do: spec.kind == :assoc and spec.cardinality == :one and spec.on_replace == :update
 
@@ -249,16 +250,28 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   @doc "One row by itself, as a form its inputs' conditions can read (`Visibility.hidden?/2`)."
-  def row_form(%Context{} = ctx, list, row) do
-    %{schema: schema, columns: columns} = spec(ctx, list)
-    {_, stored} = List.keyfind(rows(ctx, list), row, 0)
+  def row_form(%Context{} = ctx, list, row), do: ctx |> row_changeset(list, row) |> Phoenix.Component.to_form(as: "row")
 
-    params =
-      ctx
-      |> leaves(list, {row, stored})
-      |> Enum.reduce(%{}, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
+  @doc """
+  One row by itself, as the browser had drawn it: `shown` (`shown/2`), or when
+  that isn't known, as the form has it now.
+  """
+  def row_struct(ctx, list, row, %{} = shown) do
+    values = for {{:leaf, ^list, ^row, name}, value} <- shown, do: {name, value}
+    ctx |> spec(list) |> cast_values(nil, values) |> Changeset.apply_changes()
+  end
 
-    (stored || struct(schema)) |> Changeset.cast(params, columns) |> Phoenix.Component.to_form(as: "row")
+  def row_struct(ctx, list, row, _), do: ctx |> row_changeset(list, row) |> Changeset.apply_changes()
+
+  defp row_changeset(ctx, list, row) do
+    {_, stored} = List.keyfind(rows(ctx, list), row, 0, {row, nil})
+    values = for {name, held} <- leaves(ctx, list, {row, stored}), do: {name, held.value}
+    ctx |> spec(list) |> cast_values(stored, values)
+  end
+
+  defp cast_values(%{schema: schema, columns: columns}, stored, values) do
+    params = Enum.reduce(values, %{}, fn {name, value}, params -> put_leaf(params, stored, name, value) end)
+    Changeset.cast(stored || struct(schema), params, columns)
   end
 
   ## Projection
@@ -510,16 +523,23 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   @doc """
   `changeset`, cast from a projection, with the lists that the Blueprint's own
-  changeset leaves alone: a relation a form draws without `cast: true`.
+  changeset leaves alone: a relation a form draws without `cast: true`. One
+  that a trait or the site's own code has cast or put there is theirs.
   """
   def cast_rest(%Changeset{data: %schema{}} = changeset, %Context{} = ctx, projected, user) do
-    for {field, _} <- projected, not ctx.grants.lists[field].casts?, reduce: changeset do
+    for {field, _} <- projected,
+        not ctx.grants.lists[field].casts? and not cast?(changeset, field),
+        reduce: changeset do
       changeset ->
         relation = Relations.__relation__(schema, field)
         relation = %{relation | opts: relation.opts |> Map.new() |> Map.put(:cast, true)}
         Relations.run_cast_relation(relation, %{changeset | params: params_of(changeset, projected)}, user)
     end
   end
+
+  # A cast that finds nothing to change leaves its callback alone behind
+  defp cast?(%Changeset{changes: changes, types: types}, field),
+    do: is_map_key(changes, field) or not match?({:assoc, %{on_cast: nil}}, types[field])
 
   defp params_of(changeset, projected),
     do: Map.merge(changeset.params || %{}, Map.new(projected, fn {field, rows} -> {to_string(field), rows} end))

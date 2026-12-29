@@ -114,6 +114,7 @@ defmodule Brando.RowsTest.Tour do
 
             input :label, :text
             input :minutes, :number
+            input :note, :i18n_text
             input :photos, :gallery
           end
         end

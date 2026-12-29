@@ -220,10 +220,11 @@ test('saving before a transformer multi-select reply includes the new tag', asyn
   expect(await tags.evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual(['red', 'green'])
 })
 
-for (const reselect of [true, false]) {
-  test(`a save between two multi-select replies keeps ${reselect ? 'Red selected again' : 'both tags removed'}`, async ({ page }) => {
+// The row of a tag that was just taken out is still there to be clicked
+for (const twice of [true, false]) {
+  test(`a save between two multi-select replies keeps ${twice ? 'a tag removed twice' : 'both tags'} removed`, async ({ page }) => {
     const socket = await replies(page)
-    const url = await createClient(page, { tags: reselect ? ['red'] : ['red', 'green'] })
+    const url = await createClient(page, { tags: twice ? ['red'] : ['red', 'green'] })
     const first = rows(page).first()
     await first.locator('[data-component=":multi_select"]').getByRole('button', { name: 'Velg', exact: true }).click()
     await syncLV(page)
@@ -234,11 +235,11 @@ for (const reselect of [true, false]) {
     const { edits, saved } = editsUntilSave(socket)
     socket.hold()
     const one = socket.received(selection)
-    if (reselect) await dialog.getByRole('checkbox', { name: 'Red', exact: true }).click()
+    if (twice) await dialog.getByRole('checkbox', { name: 'Red', exact: true }).click()
     else await remove('Red').click()
     await one
-    const two = socket.received(selection)
-    await remove(reselect ? 'Red' : 'Green').click()
+    const two = socket.received(socket.replyTo('select_option'))
+    await remove(twice ? 'Red' : 'Green').click()
     await two
 
     // The first patch can remove the button that sent the second click.
@@ -248,13 +249,13 @@ for (const reselect of [true, false]) {
     socket.release()
     await saved
     const values = edits.map(edit => new URLSearchParams(edit.params).getAll('transformer_item[tags][]'))
-    expect(values).toEqual(reselect ? [[''], ['red']] : [['green'], ['']])
+    expect(values).toEqual(twice ? [['']] : [['green'], ['']])
     await expect(page).toHaveURL(/\/admin\/projects\/clients$/)
     await page.goto(url)
     await syncLV(page)
     await expect(rows(page)).toHaveCount(2)
     const tags = first.locator('input[name="transformer_item[tags][]"]')
-    expect(await tags.evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual(reselect ? ['red'] : [])
+    expect(await tags.evaluateAll(inputs => inputs.map(input => input.value).filter(Boolean))).toEqual([])
   })
 }
 

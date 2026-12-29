@@ -263,6 +263,7 @@ export default (app) => ({
           detail: {
             files: videos.map((entry) => entry.file),
             refs: videos.map((entry) => entry.ref),
+            rowKeys: videos.map((entry) => entry.rowKey),
           },
         })
       )
