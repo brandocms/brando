@@ -52,8 +52,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     unavailable: [],
     # an old copy that was restored, until a save has stored it
     restored: nil,
-    # drafts whose edits are on their way to this session's own
-    taken: [],
+    # drafts whose edits are on their way to this session's own, by the answers
+    # still to come from it (`taken/3`)
+    taken: %{},
     # `:ready`, `:saving`, `:saved`, `:error` or `:refused`
     status: :ready,
     unsaved?: false,
@@ -133,20 +134,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     kept = SharedText.kept_inputs(socket)
 
     socket
-    |> assign(:kept_inputs?, kept != [])
     |> push_event("b:recovery", %{id: socket.assigns.id, stored: number, keep: kept})
     |> stored(%{event | number: nil})
   end
 
   def stored(%{assigns: %{draft: %{} = draft}} = socket, event) do
     case event do
-      %{status: :stored, unsaved?: unsaved?} ->
+      %{status: :stored, unsaved?: unsaved?, moving: moving} ->
         status = if unsaved?, do: :saved, else: :ready
         saved_at = if unsaved?, do: DateTime.utc_now()
-        taken = draft.taken
-        socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at, taken: []})
-        # What was restored has left the draft it came from
-        if taken == [], do: socket, else: refresh(socket)
+        socket |> put_draft(%{draft | status: status, unsaved?: unsaved?, saved_at: saved_at}) |> moved(moving)
+
+      %{status: :restored, source: source, moving: moving} ->
+        restored(socket, source, moving)
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
@@ -158,6 +158,24 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   def stored(socket, _event), do: socket
+
+  @doc "A part of what was made again from the draft `source` is this session's (`taken/3`)."
+  def restored(%{assigns: %{draft: %{taken: taken} = draft}} = socket, source, moving) do
+    case taken do
+      %{^source => left} -> socket |> put_draft(%{draft | taken: %{taken | source => left - 1}}) |> moved(moving)
+      _ -> socket
+    end
+  end
+
+  def restored(socket, _source, _moving), do: socket
+
+  # What a draft still has once the restored edits have left it is offered again
+  defp moved(%{assigns: %{draft: draft}} = socket, moving) do
+    case Map.filter(draft.taken, fn {source, left} -> left > 0 or source in moving end) do
+      taken when taken == draft.taken -> socket
+      taken -> socket |> put_draft(%{draft | taken: taken}) |> refresh()
+    end
+  end
 
   ## A page that is back
 
@@ -250,7 +268,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
     (Enum.map(drafts, &settle_saved(socket, &1)) ++ copies)
-    |> Enum.reject(&(&1.id in draft.taken))
+    |> Enum.reject(&is_map_key(draft.taken, &1.id))
     |> Enum.flat_map(&DraftOffer.new(socket, &1))
     |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
   rescue
@@ -400,11 +418,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  @doc "The edits of `source` are this session's from here on. What is left of it is offered again once they are stored."
-  def taken(%{assigns: %{draft: %{} = draft}} = socket, source),
-    do: put_draft(socket, %{draft | taken: [source | draft.taken], offers: Enum.reject(draft.offers, &(&1.id == source))})
+  @doc """
+  The edits of `source` go to this session in `parts`, the entry's and each block
+  field's, which it answers (`restored/3`). The draft isn't offered until they
+  have left it.
+  """
+  def taken(%{assigns: %{draft: %{} = draft}} = socket, source, parts) do
+    offers = Enum.reject(draft.offers, &(&1.id == source))
+    put_draft(socket, %{draft | taken: Map.put(draft.taken, source, parts), offers: offers})
+  end
 
-  def taken(socket, _source), do: socket
+  def taken(socket, _source, _parts), do: socket
 
   defp no_longer_available(%{assigns: %{draft: draft}} = socket) do
     put_draft(socket, %{
@@ -557,17 +581,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc """
   The form was saved, and `entry` read back, nil when it couldn't be. The
-  session settles what was stored. An old copy closes only when all of it was
-  restored.
+  session settles what was stored, and the page lets go of what it kept beside
+  that. An old copy closes only when all of it was restored.
   """
-  def saved(%{assigns: %{kept_inputs?: true}} = socket, entry) when not is_nil(entry) do
-    socket
-    |> assign(:kept_inputs?, false)
-    |> push_event("b:recovery", %{id: socket.assigns.id, keep: []})
-    |> saved(entry)
-  end
+  def saved(socket, nil), do: socket
 
-  def saved(%{assigns: %{draft: %{restored: %{} = restored} = draft}} = socket, entry) when not is_nil(entry) do
+  def saved(socket, entry),
+    do: socket |> push_event("b:recovery", %{id: socket.assigns.id, saved: true}) |> close_restored(entry)
+
+  defp close_restored(%{assigns: %{draft: %{restored: %{} = restored} = draft}} = socket, entry) do
     if draft.issues == [],
       do: Drafts.resolve_equivalent(identity(socket), restored.original, compact: true),
       else: Drafts.rebind_entry(identity(socket), restored.id, entry.id)
@@ -575,7 +597,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     put_draft(socket, %{draft | restored: nil, issues: [], unavailable: [], selected: nil, open?: false})
   end
 
-  def saved(socket, _entry), do: socket
+  defp close_restored(socket, _entry), do: socket
 
   @doc "Another editor has saved the entry: what is on offer can differ from it otherwise now."
   def saved_elsewhere(%{assigns: %{draft: %{offers: [_ | _]}}} = socket), do: refresh(socket)

@@ -558,7 +558,8 @@ defmodule Brando.Drafts.Store do
   moves the edits it has as it stores them.
 
   Only the server knows a token, so no account is asked. Returns each draft's
-  `:id`, `:owner_id` and `:form_name`, and the `:addresses` it has edits at.
+  `:id`, `:owner_id` and `:form_name`, the `:addresses` it has edits at, and
+  which of them a save has `:taken`: all of it was in a save that went through.
   """
   @spec take_over(Ecto.UUID.t(), Ecto.UUID.t()) :: {:ok, [map()]} | {:error, :failed}
   def take_over(from, to) do
@@ -567,11 +568,15 @@ defmodule Brando.Drafts.Store do
       headers = for {_id, %{status: :open, writer: ^from} = header} <- lock_headers(ids), do: header
       ids = Enum.map(headers, & &1.id)
       Repo.update_all(from(d in RecoveryDraft, where: d.id in ^ids), [set: [writer: to]], @no_log)
-      held = from(e in RecoveryEdit, where: e.draft_id in ^ids and not is_nil(e.value), select: {e.draft_id, e.address})
-      addresses = held |> Repo.all(@no_log) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      held = from(e in RecoveryEdit, where: e.draft_id in ^ids and not is_nil(e.value))
+      edits = held |> Repo.all(@no_log) |> Enum.group_by(& &1.draft_id)
 
-      for %{id: id} = header <- headers,
-          do: %{id: id, owner_id: header.owner_id, form_name: header.form_name, addresses: Map.get(addresses, id, [])}
+      for %{id: id} = header <- headers do
+        edits = Map.get(edits, id, [])
+        taken = for %{collected: collected} = edit <- edits, collected != nil and collected >= edit.operation, do: edit
+        draft = %{id: id, owner_id: header.owner_id, form_name: header.form_name}
+        Map.merge(draft, %{addresses: Enum.map(edits, & &1.address), taken: Enum.map(taken, & &1.address)})
+      end
     end)
   end
 

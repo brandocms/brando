@@ -43,8 +43,10 @@ defmodule Brando.EditSession.Flush do
             forms: %{},
             # the revision a working copy is of, and what it replaced
             copy: nil,
-            # the tokens of sessions this one goes on from
+            # the tokens of sessions this one goes on from, and the accounts
+            # whose forms were in one, and brought what they had there
             before: [],
+            came: MapSet.new(),
             # the last push of each page that was taken, and that was stored
             received: %{},
             covered: %{},
@@ -59,6 +61,20 @@ defmodule Brando.EditSession.Flush do
             waiting: []
 
   @type t :: %__MODULE__{}
+
+  @typedoc """
+  What a form hears, in `{:edit_text, session, {:recovery, event}}`:
+
+    * `%{status: :stored, number: n, unsaved?: _, moving: ids}`: everything its
+      account had is stored, up to push `n` of the page, and whether it is
+      unsaved work at all. `moving` names the drafts whose restored edits are
+      still to be emptied there;
+    * `%{status: :restored, source: id, moving: ids}`: the answer to
+      `Brando.EditSession.restored/3`;
+    * `%{status: :failed}`, to be tried again, and `%{status: :refused, reason: _}`,
+      which can never be stored.
+  """
+  @type event :: map()
 
   @doc "The supervisor of the writes. It starts before the sessions, and stops after them."
   @spec child_spec(term()) :: Supervisor.child_spec()
@@ -81,7 +97,8 @@ defmodule Brando.EditSession.Flush do
       | header: recovery.header || header,
         forms: Map.put(recovery.forms, client.user_id, client.form),
         copy: opts[:copy] || recovery.copy,
-        before: Enum.uniq(recovery.before ++ before)
+        before: Enum.uniq(recovery.before ++ before),
+        came: if(before == [], do: recovery.came, else: MapSet.put(recovery.came, account(client)))
     })
   end
 
@@ -139,7 +156,7 @@ defmodule Brando.EditSession.Flush do
 
     enabled?(session) and
       (recovery.job != nil or recovery.before != [] or
-         match?({[_ | _], _}, Recovery.plan(recovery.state, work(session), recovery.header, payloads(session))))
+         match?({[_ | _], _}, plan(session)))
   end
 
   ## What a client says
@@ -203,10 +220,17 @@ defmodule Brando.EditSession.Flush do
   def taken?(_session, _field, _op, _client, _stamp), do: false
 
   @doc "The edits at `addresses` of a client's account were restored from the draft `source`."
-  def restored(session, client, source, addresses) do
-    state = Recovery.moved(session.recovery.state, account(client), source, addresses)
-    session |> put(%{session.recovery | state: state}) |> changed()
+  def restored(session, pid, client, source, addresses) do
+    account = account(client)
+
+    session =
+      put(session, %{session.recovery | state: Recovery.moved(session.recovery.state, account, source, addresses)})
+
+    tell(session, pid, %{status: :restored, source: source, moving: moving(session, account)})
+    changed(session)
   end
+
+  defp moving(session, account), do: Recovery.moving(session.recovery.state, account, fn -> work(session) end)
 
   @doc "The operations a save collected, for `Brando.Drafts.collect/2`: `written?` tells its addresses."
   def collected(session, user_id, form, written?) do
@@ -271,7 +295,17 @@ defmodule Brando.EditSession.Flush do
 
   defp plan(session) do
     recovery = session.recovery
-    Recovery.plan(recovery.state, work(session), recovery.header, payloads(session))
+    Recovery.plan(recovery.state, work(session), recovery.header, payloads(session), &saved?(session, &1, &2))
+  end
+
+  # What an account has no work at now, and had before this session. A form that
+  # was there brought what is left of it, so what a save went through with is
+  # saved.
+  defp saved?(session, account, address) do
+    %{state: state, came: came} = session.recovery
+
+    Recovery.saved?(session.text, account, address) or
+      (MapSet.member?(came, account) and Recovery.taken?(state, account, address))
   end
 
   defp run(session, work, covers) do
@@ -311,7 +345,7 @@ defmodule Brando.EditSession.Flush do
     if is_list(results) and Enum.all?(results, &match?({:ok, _}, &1)) do
       state =
         for {:ok, drafts} <- results, draft <- drafts, reduce: session.recovery.state do
-          state -> Recovery.moved(state, {draft.owner_id, draft.form_name}, draft.id, draft.addresses)
+          state -> Recovery.moved(state, {draft.owner_id, draft.form_name}, draft.id, draft.addresses, draft.taken)
         end
 
       session |> put(%{session.recovery | state: state, before: session.recovery.before -- writers}) |> start()
@@ -431,8 +465,8 @@ defmodule Brando.EditSession.Flush do
 
     for {pid, account} <- told do
       {_count, number} = Map.get(covers, pid, {0, nil})
-      event = %{status: :stored, number: number, unsaved?: Recovery.held?(session.recovery.state, account)}
-      send(pid, {:edit_text, self(), {:recovery, event}})
+      unsaved? = Recovery.held?(session.recovery.state, account)
+      tell(session, pid, %{status: :stored, number: number, unsaved?: unsaved?, moving: moving(session, account)})
     end
 
     covered = Map.take(covers, Enum.map(told, &elem(&1, 0)))
@@ -453,11 +487,10 @@ defmodule Brando.EditSession.Flush do
 
   defp account(%{user_id: user_id} = client), do: {user_id, to_string(client[:form] || :default)}
 
-  defp tell(session, account, event) do
-    for {pid, client} <- session.clients,
-        account(client) == account,
-        do: send(pid, {:edit_text, self(), {:recovery, event}})
+  defp tell(_session, pid, event) when is_pid(pid), do: send(pid, {:edit_text, self(), {:recovery, event}})
 
+  defp tell(session, account, event) do
+    for {pid, client} <- session.clients, account(client) == account, do: tell(session, pid, event)
     :ok
   end
 

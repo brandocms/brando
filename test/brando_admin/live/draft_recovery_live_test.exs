@@ -218,7 +218,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       page = page(user)
       view = mount(conn, path(page))
       type(view, %{"title" => "Mine"})
-      view = come_back(conn, view, path(page))
+      view = conn |> come_back(view, path(page)) |> deaf_to_permissions()
       open_notice(view)
       assert panel(view) =~ "Mine"
 

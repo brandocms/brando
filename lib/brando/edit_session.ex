@@ -377,10 +377,10 @@ defmodule Brando.EditSession do
   @doc """
   The caller made the edits at `addresses` again from the draft `source`, which
   it took for this session (`Brando.Drafts.take/2`). They are emptied there as
-  they are stored here. Sent after the edits.
+  they are stored here. Sent after the edits, and answered (`:restored` in
+  `t:Brando.EditSession.Flush.event/0`), also for none.
   """
   @spec restored(pid(), Ecto.UUID.t(), [[String.t()]]) :: :ok
-  def restored(_session, _source, []), do: :ok
   def restored(session, source, addresses), do: GenServer.cast(session, {:restored, self(), source, addresses})
 
   @doc "Stores what the session holds now. `:ok` when it is stored, `:error` when it can't be, or takes longer."
@@ -812,7 +812,7 @@ defmodule Brando.EditSession do
 
   def handle_cast({:restored, pid, source, addresses}, session) do
     case session.clients do
-      %{^pid => client} -> {:noreply, Flush.restored(session, client, source, addresses)}
+      %{^pid => client} -> {:noreply, Flush.restored(session, pid, client, source, addresses)}
       _ -> {:noreply, session}
     end
   end

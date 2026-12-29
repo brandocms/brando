@@ -352,6 +352,20 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Takes `view` off the topic every permission change is told on. Another test's
+  at the same time would have it check its own rights, and a view that has lost
+  them ends, before the test has seen what it tests of losing them.
+  """
+  def deaf_to_permissions(view) do
+    :sys.replace_state(view.pid, fn state ->
+      :ok = Phoenix.PubSub.unsubscribe(Brando.pubsub(), "brando:authorization")
+      state
+    end)
+
+    view
+  end
+
+  @doc """
   Waits until the LiveView has handled the events in its mailbox and the
   updates they sent itself, and the client proxy has their diffs; returns the
   rendered view.

@@ -692,13 +692,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {ops, refused} = Recovery.restore(values, rows, socket.assigns.block_ops, opts)
     socket = if read_only?(socket), do: socket, else: make_again(socket, Enum.map(ops, &elem(&1, 1)))
 
-    if session = session(socket),
+    session = session(socket)
+
+    if session,
       do: EditSession.restored(session, source, for(uid <- Map.keys(values) -- refused, do: ["blocks", field, uid]))
 
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
       event: "edits_restored",
       source: source,
+      session?: session != nil,
       issues: issues,
       left: refused != [] or issues != [],
       unavailable: Enum.map(missing, &missing_location(socket, &1))

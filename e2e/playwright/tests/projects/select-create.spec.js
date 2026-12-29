@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { entrySaved, syncLV } from '../../utils'
 
 // Issue #4179: a select with `form:` creates an entry from its picker and
 // selects it. The project form's client select creates clients with the
@@ -109,12 +109,9 @@ test('a select without update_relation keeps the created client through other ed
   await expect(value).toHaveValue(created)
   await expect(label).toHaveText('Plain new client')
 
-  await page.evaluate(() => {
-    window.rowSaved = false
-    window.addEventListener('phx:b:draft-reset', () => { window.rowSaved = true }, { once: true })
-  })
+  const saved = entrySaved(page)
   await page.keyboard.press('ControlOrMeta+s')
-  await page.waitForFunction(() => window.rowSaved)
+  await saved
 
   await page.reload()
   await syncLV(page)

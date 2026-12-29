@@ -51,7 +51,7 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 ### LiveView Components
 | File | Description |
 |------|-------------|
-| `lib/brando_admin/components/form/block_field.ex` | BlockField component: manages root entry_blocks, builds blocks/containers/fragments, handles recovery, reposition, save cascade |
+| `lib/brando_admin/components/form/block_field.ex` | BlockField component: manages root entry_blocks, builds blocks/containers/fragments, takes restored edits and a returning page's typing, reposition, save cascade |
 | `lib/brando_admin/components/form/block.ex` | Block component: renders individual blocks, manages children, validate_block, refs, live preview |
 | `lib/brando_admin/components/form/block/events.ex` | Event handlers: validate_block, duplicate, delete, reposition, table_row, identifier events |
 | `lib/brando_admin/components/form/block/render.ex` | `Block.Render`: block markup, `block/1` with its `carried_config` |
@@ -106,7 +106,7 @@ ref type posts with its config closed and open; add new ref types there.
 ### JS Hooks
 | File | Description |
 |------|-------------|
-| `assets/src/hooks/BlockField/index.js` | Recovery: captures forms to sessionStorage on disconnect, restores missing blocks on reconnect; renumbers footnotes on update |
+| `assets/src/hooks/BlockField/index.js` | Reports settled uploads of dropped files; renumbers footnotes on update |
 | `assets/src/hooks/Block/index.js` | Autosize textareas via `autosize` library; block-level field presence; `brando:block-mounted` |
 | `assets/src/hooks/Form/visitBlock.js` | The one way to a block: opens what hides it, scrolls, moves the focus |
 | `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event |
@@ -263,18 +263,12 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   gives the row an id. Read the rows with `entries/1`, never as
   `form[:table_rows].value`: with no change in any row that is what the browser
   posted, a map by index.
-- `TableRows.settle/4` runs on `validate_block` params before the cast. The browser
+- `TableRows.settle/3` runs on `validate_block` params before the cast. The browser
   posts every row it shows, so what differs from the form's rows happened since it
   was rendered: a row it leaves out is put back, a saved row that is gone is
   dropped, the rows keep the order they have now. An editor's own change has a
   mark: the drop param for a removal, indexes out of order for a drag. The rows
   and the event's `_target` get new indexes.
-- A form LiveView recovers after a restart, or after the session's grace, shows
-  another session than the one there is (`table_rows_session`). That session never
-  heard of its unsaved removals and moves, so the form also posts the rows it knew
-  (`known_table_rows`, `TableRows.known/1`), the removed saved ones included: one
-  it knew and does not post is removed. This needs the saved rows as the block's
-  data, in a child block too.
 - In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
   every name of a removed row, so a cell edit, a move or a browser's old list
   that still has it changes nothing, in either arrival order, after a save and
@@ -417,45 +411,35 @@ block's own inputs, since its children's inputs inside its element have the same
 
 ---
 
-## 9. Recovery Mechanism
+## 9. Recovery
 
-### Scope — what this mechanism is *for*
+The edit session stores each account's unsaved blocks with the rest of its unsaved
+work, and nothing else does: see "Unsaved work" in
+[brando-admin-forms](../brando-admin-forms/SKILL.md) for the whole path. For blocks:
 
-Bespoke recovery exists for the one case LiveView's own form recovery structurally
-cannot reach: **brand-new root blocks that were never persisted.** Everything else
-is already covered — the main entry form and every block form carry a stable `id`
-plus `phx-change`, so LiveView replays their DOM params through `validate` /
-`validate_block` on reconnect, rebased on a freshly DB-loaded changeset. (Absence
-of `phx-auto-recover` means *default* recovery, not none.)
+- `BlockField.Recovery` is pure. `work/4` gives an account's edits, one per block at
+  `["blocks", field, uid]`: a new block whole (its children are edits of their own, with
+  `parent`, `after` and `at`), else the fields, the place and the removal that are the
+  account's, each field with the checksum of what was saved. `restore/4` turns them into
+  ops on what the field holds now, and says which blocks have no place any more. What of
+  a block is whose is `BlockField.OwnWork.of/3`'s to say.
+- The session has no rows. A block field tells it what was saved where a block is first
+  changed (`EditSession.saved_parts/3`), before the op that changes it.
+- Block forms carry `phx-auto-recover="ignore"`: a block's form is never posted again
+  after a reconnect. The page sends the inputs it holds by address (the block's uid, the
+  names of the rows around the input, its name), and `"take_inputs"` in BlockField puts
+  each into the store. No Block component is asked, so a block needn't be mounted. A new
+  kind of input in a block needs nothing here if its name says where it is; a list in a
+  block that is sorted or dropped by position does (`TypedInput.rows_left/1` for table
+  rows).
+- A restored edit is an op like any other. Don't put a block back by building a
+  changeset from params, and don't send a Block component its text.
+- One block whose copy can't be made is left out and logged by the kind of error
+  (`EditSession.Recovery.unread/1`). The others are stored.
 
-The corollary is the thing to remember: **recovery replays the DOM.** State held
-only in changeset `changes` or in component assigns, with no input backing it, is
-not recoverable here — and is usually already lost by the next keystroke,
-disconnect or not.
-
-### JS Hook (`BlockField/index.js`)
-1. **`disconnected()`**: Captures all block form data from DOM (`FormData` → nested params), root UIDs, and `childOrder` (parent uid → ordered child uids, read off the `data-parent_uid` wrappers) to `sessionStorage`, with a `savedAt` stamp, and again on every edit until it is connected again
-2. **`reconnected()`**: Reads from sessionStorage, compares stored UIDs vs current DOM UIDs, sends `recover_blocks` with the missing roots **and their whole child subtree**. `mounted()` does no recovery — recovery is a reconnect concern, not a mount concern (it only registers the handed-upload listener for `MediaDrop`)
-3. Storage key is `brando:block-recovery:{entry-id}:{element-id}`; snapshots older than the TTL are discarded unread
-4. The snapshot is removed **only** after the server replies, never before the push — it is the sole copy of blocks that exist nowhere else
-5. A new entry's blocks are in its creation's session, which outlives the LiveView by the session's grace. The page's own `validate` names the creation (`__entry_creation`), and the blocks come back with the join, after LiveView has replayed the forms the page had. What was typed while the connection was down is therefore sent again from the snapshot, as `validate_block`, to the blocks that are back (`replayBlockForms`)
-
-### Server Handler (`block_field.ex: handle_event("recover_blocks")`)
-1. Receives `rootUids`, `missingUids`, `forms` (params keyed by form ID), `childOrder`.
-   Missing UIDs the store or the seed forms already know are dropped (`recoverable_uids/2`),
-   and params are whitelisted and scrubbed of server-owned fields (`sanitize_recovered_params/4`)
-2. For each missing UID:
-   - Creates base struct with empty associations (vars, refs, table_rows, children, block_identifiers)
-   - Grafts the captured child subtree onto the block params from `childOrder`, preserving order (sequence is derived from list position)
-   - Runs `block_module.changeset(base_struct, params_with_entry, user_id, true)` — the **recursive** cast. The 3-arity variant has no `cast_assoc(:children)` and drops the subtree silently
-   - Sets `action: :insert`
-3. Merges recovered seed forms, applies an `:insert` op per recovered root, then one
-   `{:reorder, uids}` to the pre-disconnect root order (`apply_recovered_block_ops/3`)
-4. Replies `%{recovered: uids}` so the client can drop its snapshot
-
-Form field values — vars, refs, table_rows — are preserved because the recovered
-params go through the same changeset pipeline as normal validation. What is *not*
-preserved is anything that had no DOM input to capture in the first place.
+Tests: `unsaved_blocks_test.exs` and `table_row_upload_test.exs` under
+`test/brando_admin/live`, `block_field/recovery_test.exs`, and
+`e2e/playwright/tests/blocks/offline-typing.spec.js`.
 
 ---
 
@@ -556,11 +540,9 @@ Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending transl
 ## 13. JS Hooks
 
 ### `Brando.BlockField` (`assets/src/hooks/BlockField/index.js`)
-- **Purpose**: Recovery of never-persisted root blocks after the LiveView process dies (see §9 for what this does *not* cover)
-- **`disconnected()`**: Serializes all block forms' `FormData`, root UID order and `childOrder` to `sessionStorage`
-- **`reconnected()`**: Compares stored UIDs vs current DOM, sends `recover_blocks` with the missing roots and their descendants. `mounted()` does no recovery
-- Storage key: `brando:block-recovery:{entry-id}:{wrapper-element-id}`, TTL-stamped
-- The snapshot is cleared on the server's reply, not before the push
+- Tells the field when an upload into a block made for a dropped file has settled
+  (`MediaDrop`), and renumbers footnotes on update. What the page holds of unsaved typing is in
+  `assets/src/Presence/unstored.js` (§9)
 
 ### `Brando.Block` (`assets/src/hooks/Block/index.js`)
 - **Purpose**: Auto-resize textareas, and block-level field presence for root blocks
@@ -738,13 +720,13 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `restore_draft/4` (blocks the entry lost come back with fresh uids). The Form and its
   BlockFields leave the entry's session for the copy's (`SharedText.open_copy/2`,
   `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
-  the ids of those operations (`:replaced`, their checksums in a recovery copy), never with
+  the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
   same boundary. A server restart does not for the blocks: a colleague's page sends its
   changes again as new operations, which count as made since. When the copy is saved, or its revision activated,
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both
-  sessions from the one write: what it left goes in a recovery copy of its own. A synchronized translation's pending
+  sessions from the one write: what it left stays in the copy's own drafts. A synchronized translation's pending
   version arrives as `restore_draft` with `source: :translation` and is carried onto the
   field (`{:carry, ...}`) whatever it holds: only the form that took the version for the
   session sends it (`EditSession.take_version/3` → `{:load, id}`); a form joining a session
@@ -796,7 +778,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   goes back under its nearest ancestor that is still there (`{:insert_child, ...}`); removed
   ancestors in between come back as `-kept` shells holding only the path to it, and with no
   surviving ancestor the top shell is a root — a child is never brought back as a root on
-  its own. Applying a recovery copy is a `{:carry, carried, base}` op (two `Ops` states) over the
+  its own. Restoring a whole copy from an earlier release is a `{:carry, carried, base}` op (two `Ops` states) over the
   session state, not a state replacement. Editors without `:update` on the entry (`:create`
   on the type while it is new, `Boundary.may_edit?/2`) join read-only: the session refuses
   their ops, the blocks go back to what it holds, and they are told. Ops must stay pure: the
@@ -813,7 +795,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
 - **A save settles a change by proof** (`BlockField.Settlement`): the write asked for it, the
   context returned it, and the rows still have it once the callbacks have run. What a guard
   put back for this account, a context dropped or a callback replaced stays pending, with its
-  authors, in the session and in the saver's own recovery copy when the form closes. Another
+  authors, in the session and in each author's draft. Another
   value than the one asked for is the context's own, and settles it. Places are told as values
   are. A context that gives the entry back without its blocks says nothing: what the write asked
   for stands in for them. What stays pending is made

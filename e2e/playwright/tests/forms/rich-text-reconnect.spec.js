@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { entrySaved, syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 import { quoteRows, editorOf, inputOf, expectTexts, expectInputs, retype, append } from '../../test-support/richTextRows'
 
 // An entry's rich text with unsaved typing comes back from a lost connection
@@ -180,8 +180,7 @@ test('a row’s rich text typed in offline while another editor changed it shows
   await retype(secondUserPage, quoteRows(secondUserPage).nth(1), 'Endret')
   await restoreConnection(page)
 
-  // The recovery takes this editor's offline typing (`__offline_edits`)
-  // over the other editor's change, which its clock is newer than
+  // What the page held is newer than the other editor's change
   await expectTexts(page, quoteRows, ['Første', 'Andre frakoblet'])
   await expectInputs(page, quoteRows, ['Første', 'Andre frakoblet'])
   expect(errors).toEqual([])
@@ -214,12 +213,9 @@ test('a row’s rich text disconnected without a rejoin follows the next change 
 
 // Saves with the keyboard and waits for the write's reply
 async function save(page) {
-  await page.evaluate(() => {
-    window.richTextSaved = false
-    window.addEventListener('phx:b:draft-reset', () => { window.richTextSaved = true }, { once: true })
-  })
+  const saved = entrySaved(page)
   await page.keyboard.press('ControlOrMeta+s')
-  await page.waitForFunction(() => window.richTextSaved)
+  await saved
   await syncLV(page)
 }
 

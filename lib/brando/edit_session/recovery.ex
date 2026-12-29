@@ -53,6 +53,7 @@ defmodule Brando.EditSession.Recovery do
   """
   @type edit :: %{mark: term(), streams: map(), read: (-> {map(), String.t() | nil, String.t() | nil})}
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
+  @type payload :: (account(), %{optional(address()) => edit()} -> map())
   @type t :: %__MODULE__{writer: Ecto.UUID.t(), next: pos_integer(), drafts: %{optional(account()) => map()}}
 
   @doc "Nothing is stored yet by the session with the token `writer`."
@@ -73,7 +74,7 @@ defmodule Brando.EditSession.Recovery do
   defp draft(recovery, account), do: Map.get_lazy(recovery.drafts, account, fn -> new_draft(nil) end)
 
   defp new_draft(continues),
-    do: %{id: Ecto.UUID.generate(), continues: continues, held: %{}, payload: %{}, moves: %{}}
+    do: %{id: Ecto.UUID.generate(), continues: continues, held: %{}, payload: %{}, moves: %{}, taken: []}
 
   @doc """
   Gives every edit of `work` that has changed the next operation number, and
@@ -116,16 +117,23 @@ defmodule Brando.EditSession.Recovery do
   in common, `payload` gives what an account's draft says beside its edits.
 
   An edit whose value can't be made is left out, and the rest is written
-  (`unread/1`).
+  (`unread/1`). `saved?` tells whether an account's work at an address it has
+  none at now was saved (`saved?/3`).
   """
-  @spec plan(t(), work(), map(), (account(), %{optional(address()) => edit()} -> map())) :: {[map()], t()}
-  def plan(%__MODULE__{} = recovery, work, header, payload \\ fn _account, _edits -> %{} end) do
+  @spec plan(t(), work(), map(), payload(), (account(), address() -> boolean())) :: {[map()], t()}
+  def plan(
+        %__MODULE__{} = recovery,
+        work,
+        header,
+        payload \\ fn _account, _edits -> %{} end,
+        saved? \\ fn _account, _address -> false end
+      ) do
     recovery = number(recovery, work)
 
     Enum.flat_map_reduce(recovery.drafts, recovery, fn {account, draft}, recovery ->
       now = Map.get(work, account, %{})
       {edits, draft} = edits(draft, now)
-      moves = moves(draft)
+      moves = moves(draft, &saved?.(account, &1))
 
       if edits == [] and moves == %{} do
         {[], put_in(recovery.drafts[account], draft)}
@@ -194,13 +202,31 @@ defmodule Brando.EditSession.Recovery do
     [%RecoveryEdit{address: address, operation: operation, value: value, base: base, label: label, streams: streams}]
   end
 
-  # Of the drafts this one goes on from, only what the session holds
-  defp moves(draft) do
+  # Of the drafts this one goes on from, only what the session holds, or knows
+  # to be saved
+  defp moves(draft, saved?) do
     for {source, addresses} <- draft.moves,
-        held = Enum.filter(addresses, &match?(%{^&1 => %{refused?: false, unread: nil}}, draft.held)),
-        held != [],
+        done = Enum.filter(addresses, &done?(draft.held[&1], &1, saved?)),
+        done != [],
         into: %{},
-        do: {source, held}
+        do: {source, done}
+  end
+
+  defp done?(nil, address, saved?), do: saved?.(address)
+  defp done?(held, _address, _saved?), do: not held.refused? and held.unread == nil
+
+  @doc """
+  Whether the registers say that a save has what the account typed at `address`:
+  in a text of several authors it can be saved while another's isn't.
+  """
+  @spec saved?(Text.t() | nil, account(), address()) :: boolean()
+  def saved?(nil, _account, _address), do: false
+
+  def saved?(%Text{fields: fields}, {author, _form}, address) do
+    Enum.any?(fields, fn
+      {{:entry, key}, %{settled: %{^author => _}}} -> address(key) == address
+      _ -> false
+    end)
   end
 
   @doc """
@@ -306,13 +332,35 @@ defmodule Brando.EditSession.Recovery do
   @doc """
   The edits at `addresses` came from the draft `source`, which this session
   has taken (`Brando.Drafts.take/2`): the flush that stores them empties them
-  there.
+  there. A save has `taken` what they were by then (`taken?/3`).
   """
-  @spec moved(t(), account(), Ecto.UUID.t(), [address()]) :: t()
-  def moved(%__MODULE__{} = recovery, account, source, addresses) do
+  @spec moved(t(), account(), Ecto.UUID.t(), [address()], [address()]) :: t()
+  def moved(%__MODULE__{} = recovery, account, source, addresses, taken \\ []) do
     draft = draft(recovery, account)
-    draft = %{draft | moves: Map.update(draft.moves, source, addresses, &Enum.uniq(&1 ++ addresses))}
-    put_in(recovery.drafts[account], draft)
+    moves = Map.update(draft.moves, source, addresses, &Enum.uniq(&1 ++ addresses))
+    put_in(recovery.drafts[account], %{draft | moves: moves, taken: Enum.uniq(draft.taken ++ taken)})
+  end
+
+  @doc "The drafts `account` has edits from that aren't emptied there yet. `work` gives what the session has now."
+  @spec moving(t(), account(), (-> work())) :: [Ecto.UUID.t()]
+  def moving(%__MODULE__{drafts: drafts}, account, work) do
+    case drafts do
+      %{^account => %{moves: moves}} when moves != %{} ->
+        now = work.()[account] || %{}
+        for {source, addresses} <- moves, Enum.any?(addresses, &is_map_key(now, &1)), do: source
+
+      _ ->
+        []
+    end
+  end
+
+  @doc "Whether a save went through with all that `account` had at `address` before this session."
+  @spec taken?(t(), account(), address()) :: boolean()
+  def taken?(%__MODULE__{drafts: drafts}, account, address) do
+    case drafts do
+      %{^account => %{taken: taken}} -> address in taken
+      _ -> false
+    end
   end
 
   @doc "Whether `account` has unsaved work, stored or not."

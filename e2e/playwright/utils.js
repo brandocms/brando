@@ -77,6 +77,17 @@ const syncLV = async (page, timeout = 15000) => {
   throw new Error(`${message}: ${unsettled.join('; ') || 'settled just after the timeout'}`)
 }
 
+// Resolves when the form's next save is done: written, and the entry read back.
+// Call it before the save, and not for one that leaves the page.
+const entrySaved = page => page.evaluate(() => new Promise(resolve => {
+  const listen = ({ detail }) => {
+    if (!detail.saved) return
+    window.removeEventListener('phx:b:recovery', listen)
+    resolve()
+  }
+  window.addEventListener('phx:b:recovery', listen)
+}))
+
 const INPUT_DEBOUNCE_MS = 120 // BrandoAdmin.Utils.input_debounce/1
 const BLOCK_SHIP_SETTLE_MS = 400 // SETTLE_MS in the Block hook — focusout settles
 
@@ -119,6 +130,8 @@ const routeLiveSocket = async page => {
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
   })
+  // `deafen`: what the server sends no longer reaches the page, which goes on sending
+  return { deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})) }
 }
 
 const dropConnection = async page => {
@@ -384,6 +397,7 @@ module.exports = {
   awaitFieldDebounce,
   awaitBlockDebounce: awaitFieldDebounce,
   awaitBlockShip,
+  entrySaved,
   routeLiveSocket,
   dropConnection,
   restoreConnection,

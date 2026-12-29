@@ -284,6 +284,58 @@ defmodule Brando.EditSession.FlushTest do
              Drafts.offers(Drafts.identity(Page, page.id, alice.id), held: held).drafts
   end
 
+  test "what a save went through with as the session died is let go when its editor's form is back", ctx do
+    %{page: page, ref: ref, alice: alice, bob: bob} = ctx
+    {ann, session} = editor(page, alice)
+    {ben, ^session} = editor(page, bob)
+    run(ann, fn -> type(session, :title, "Alice") end)
+    run(ben, fn -> type(session, :uri, "bob") end)
+    stored(ref, alice)
+    writer = run(ann, fn -> EditSession.draft(session) end).writer
+    flushes = run(ann, fn -> EditSession.collected(session, [:title, :uri], []) end)
+    changeset = page |> Ecto.Changeset.change(title: "Alice", uri: "bob") |> Drafts.collect(flushes)
+    page = Repo.update!(changeset)
+
+    monitor = Process.monitor(session)
+    Process.exit(session, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+
+    # Alice's form has nothing left. Bob's isn't back, and might have
+    {:ok, pid, _, _} =
+      EditSession.join_text(ref, user_id: alice.id, form: :default, recovery: %{header: header(page), before: writer})
+
+    :ok = EditSession.flush(pid)
+    assert stored(ref, alice) == %{}
+    assert stored(ref, bob) == %{["uri"] => %{"uri" => "bob"}}
+  end
+
+  test "a form hears when the edits it restored have left the draft they came from", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    run(ann, fn -> for {key, value} <- [title: "Alice", uri: "alice"], do: type(session, key, value) end)
+    stored(ref, alice)
+    monitor = Process.monitor(session)
+    send(ann, :leave)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+
+    [draft] = Drafts.offers(Drafts.identity(Page, page.id, alice.id)).drafts
+    {again, session} = editor(page, alice)
+    run(again, fn -> {:ok, _} = Drafts.take(draft, EditSession.draft(session).writer) end)
+
+    # The write under way began before the session heard of it
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    run(again, fn -> type(session, :title, "Alice") end)
+    writing = QueryPause.await(pause)
+    run(again, fn -> EditSession.restored(session, draft.id, [["title"]]) end)
+    source = draft.id
+    assert_receive {:told, ^again, %{status: :restored, source: ^source, moving: [^source]}}
+    QueryPause.resume(pause, writing)
+    assert_receive {:told, ^again, %{status: :stored, moving: []}}, 5_000
+    held = run(again, fn -> EditSession.draft(session).id end)
+    offers = Drafts.offers(Drafts.identity(Page, page.id, alice.id), held: held)
+    assert [%{edits: [%{address: ["uri"]}]}] = offers.drafts
+  end
+
   test "a save marks what it collected, also what is not written yet", %{page: page, alice: alice, bob: bob} do
     {ann, session} = editor(page, alice)
     {ben, ^session} = editor(page, bob)

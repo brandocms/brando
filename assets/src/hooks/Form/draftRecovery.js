@@ -120,7 +120,7 @@ export default function draftRecovery(hook) {
   window.addEventListener('phx:page-loading-start', onLoading)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
-    if (event.stored || event.keep) buffer.stored(event.stored, event.keep)
+    if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget)
     showPending()
     // Another of the editor's tabs takes over editing, and gets what this one

@@ -321,6 +321,17 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[], _} = recovery |> store([flush]) |> plan(text)
     end
 
+    test "is emptied of what was saved since, which the session has as the work of others alone" do
+      source = Ecto.UUID.generate()
+      recovery = Recovery.moved(Recovery.new(), @a, source, [["title"], ["uri"]])
+      saved? = fn account, address -> {account, address} == {@a, ["title"]} end
+      plan = &Recovery.plan(&1, %{}, @header, fn _, _ -> %{} end, saved?)
+
+      assert {[%{account: @a, edits: [], moved: %{^source => [["title"]]}} = flush], recovery} = plan.(recovery)
+      {:stored, recovery} = Recovery.done(recovery, flush, {:ok, :settled})
+      assert {[], _} = plan.(recovery)
+    end
+
     test "that another session has is left to it, and the edits are stored all the same" do
       source = Ecto.UUID.generate()
       text = edit(nil, type(:title, "A"), @alice)

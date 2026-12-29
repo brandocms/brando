@@ -21,6 +21,7 @@ defmodule Brando.EditSession.Text do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Yex.Doc
 
+  @type t :: %__MODULE__{}
   defstruct [:doc, fields: %{}, clients: %{}, retired: %{}]
 
   def new, do: %__MODULE__{doc: document()}

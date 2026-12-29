@@ -317,7 +317,9 @@ defmodule BrandoAdmin.Components.Form do
 
   # A block field has made a draft's edits again (`restore_draft_edits/4`)
   def update(%{event: "edits_restored"} = message, socket) do
-    socket = socket |> Drafts.taken(message.source) |> Drafts.unavailable_assets(message.unavailable)
+    # Without a session nobody else answers
+    socket = if message.session?, do: socket, else: Drafts.restored(socket, message.source, [])
+    socket = Drafts.unavailable_assets(socket, message.unavailable)
 
     case socket.assigns.draft do
       %{} = draft when message.issues != [] ->
@@ -8903,9 +8905,10 @@ defmodule BrandoAdmin.Components.Form do
         {addresses, changes} = SharedText.make_again(socket, fields, List.wrap(payload["actions"]))
         {socket, rows, row_changes} = restore_rows(socket, given.rows)
 
-        for {field, edits} <- given.blocks,
-            %{name: name} <- socket.assigns.form_blueprint.blocks,
-            to_string(name) == field do
+        fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
+        blocks = Map.take(given.blocks, fields)
+
+        for {field, edits} <- blocks do
           send_update(BlockField,
             id: "#{socket.assigns.id}-blocks-#{field}",
             event: "restore_edits",
@@ -8921,7 +8924,7 @@ defmodule BrandoAdmin.Components.Form do
 
         socket
         |> apply_remote(changes ++ row_changes, :edit)
-        |> Drafts.taken(source)
+        |> Drafts.taken(source, 1 + map_size(blocks))
         |> Drafts.unavailable_assets(unavailable)
         |> force_svelte_remounts(:all)
         |> Drafts.dirty()

@@ -175,8 +175,7 @@ export default function unstored(main) {
 
     // What was sent up to `number` is stored, but for the inputs in `keep`,
     // whose value the server stores nowhere: a secret, or markup it refuses.
-    // Without a number those of the pushes before have been saved or
-    // corrected, except the ones in `keep`.
+    // Without a number the entry has been saved, and none is kept.
     stored(number, keep = []) {
       last = number ?? last
       const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
