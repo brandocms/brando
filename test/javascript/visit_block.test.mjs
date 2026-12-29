@@ -300,6 +300,15 @@ test('what hides a block is opened, blocks from the inside out and then the draw
   assert.deepEqual(log.at(-1), 'scroll inside start')
 })
 
+test('a ref that holds what is gone to is opened with its block', async () => {
+  const block = add('a', null, 'collapsed')
+  const ref = add('ref', block, 'collapsed')
+  for (const el of [block, ref]) el.addEventListener('brando:block-open', () => { log.push(`expand ${el.name}`) })
+  visitBlock('a', null, { inside: true, ref: 'ref' })
+  await settle()
+  assert.deepEqual(log, ['expand ref', 'expand a', 'scroll a start'])
+})
+
 test('a visit given up closes the drawer it asked for before the next one asks', async () => {
   const { answers } = collection()
   visitBlock('inside')

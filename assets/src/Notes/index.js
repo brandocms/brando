@@ -244,6 +244,8 @@ export default function notes(hook) {
     return { to, align: 'center' }
   }
 
+  const refOf = path => path?.startsWith('ref:') ? path.slice(4) : null
+
   // The marked text, the variable or the ref the note is on, in its block
   function revealIn(block, path, noteId) {
     const mark = noteId ? block.querySelector(`[data-brando-note="${CSS.escape(noteId)}"]`) : null
@@ -252,13 +254,12 @@ export default function notes(hook) {
       const field = variable?.closest('.field-wrapper')
       return reveal(field || block, mark || field || variable || block)
     }
-    const ref = path?.startsWith('ref:') ? document.getElementById(`base-block-${path.slice(4)}`) : null
-    return reveal(block, mark || ref || block)
+    return reveal(block, mark || document.getElementById(`base-block-${refOf(path)}`) || block)
   }
 
   function locate({ blockUid, fieldPath: path, noteId }) {
     if (blockUid) {
-      visitBlock(blockUid, block => block && revealIn(block, path, noteId), { inside: !!path })
+      visitBlock(blockUid, block => block && revealIn(block, path, noteId), { inside: !!path, ref: refOf(path) })
     } else if (path) {
       const wrapper = fieldLabels().get(path)?.closest('.field-wrapper')
       if (wrapper) visitField(wrapper, () => reveal(wrapper))

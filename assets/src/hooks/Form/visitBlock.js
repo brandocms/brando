@@ -23,6 +23,7 @@
 // (`brando:block-mounted`, which the Block and BlockSlot hooks send).
 //
 //   inside   open the block itself too, for something in it
+//   ref      the uid of the ref in the block that holds it, to open as well
 //   drawers  false leaves a closed drawer closed, and goes to its owner
 //   focus    true when `then` gives a control the focus
 //
@@ -62,7 +63,7 @@ let composing = null
 document.addEventListener('compositionstart', ({ target }) => { composing = target }, true)
 document.addEventListener('compositionend', () => { composing = null }, true)
 
-export default function visitBlock(uid, then, { inside = false, drawers = true, focus = false } = {}) {
+export default function visitBlock(uid, then, { inside = false, ref, drawers = true, focus = false } = {}) {
   return startVisit(async signal => {
     let block = findBlock(uid)
     if (!block) {
@@ -76,7 +77,8 @@ export default function visitBlock(uid, then, { inside = false, drawers = true, 
       then?.(null)
       return
     }
-    let shown = await open(block, inside, drawers, signal)
+    const within = (ref && findBlock(ref)) || (inside && block) || around(block)
+    let shown = await open(block, within, drawers, signal)
     if (signal.aborted) return
     // A patch can have drawn it anew meanwhile.
     if (shown && !shown.isConnected) shown = findBlock(uid)
@@ -161,12 +163,13 @@ function showTab(el) {
     ?.dispatchEvent(new CustomEvent('b:form-tab', { bubbles: true }))
 }
 
-async function open(block, inside, drawers, signal) {
+// Opens `within` and what is around it, for `block`.
+async function open(block, within, drawers, signal) {
   showTab(block)
   let shown = block
   let blocks = []
   let slots = []
-  for (let el = inside ? block : around(block); el; el = around(el)) {
+  for (let el = within; el; el = around(el)) {
     if (el.matches(SLOT)) {
       const { drawer, opening } = slotControls(el)
       if (drawer.matches('.visible')) continue

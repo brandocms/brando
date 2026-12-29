@@ -449,6 +449,29 @@ test.describe('Going to a block', () => {
     await second.close()
   })
 
+  test('a note on text in a collapsed part of a block opens that too', async ({ page }) => {
+    await openEditor(page)
+    const text = article(page).locator('.ref_block')
+    await text.locator('.tiptap-preview-content').click()
+    const editor = text.locator('.tiptap[contenteditable=true]')
+    await expect(editor).toBeFocused()
+    await editor.evaluate(el => window.getSelection().selectAllChildren(el.querySelector('p')))
+    await text.locator('.tiptap-note-bubble').getByRole('button').click()
+    const notes = page.locator('.notes-panel')
+    await notes.locator('.note-composer').getByRole('textbox').fill('Hvilket innhold?')
+    await notes.locator('.note-composer').getByRole('button', { name: 'Legg til notat' }).click()
+    const mark = editor.locator('[data-brando-note]')
+    await expect(mark).toBeVisible()
+    await syncLV(page)
+
+    await text.locator('.block-toolbar label.toggler').click()
+    await syncLV(page)
+    await expect(mark).toBeHidden()
+    await notes.locator('.note-thread', { hasText: 'Hvilket innhold?' }).locator('.note-anchor-link').click()
+    await expect(frameOf(article(page))).toHaveClass(/is-note-located/)
+    await expect(mark).toBeInViewport()
+  })
+
   test('a link to a block in a footnote of an entry field opens its drawer', async ({ page }) => {
     const factory = async (schema, attributes) => {
       const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
