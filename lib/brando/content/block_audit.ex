@@ -33,8 +33,12 @@ defmodule Brando.Content.BlockAudit do
 
   alias Brando.Authorization.Boundary
   alias Brando.Content.BlockArchive
+  alias Brando.Drafts.EntryDraft
+  alias Brando.Drafts.RecoveryDraft
+  alias Brando.Drafts.RecoveryEdit
   alias Brando.Repo
   alias Brando.Revisions
+  alias Brando.Tenant.Registry
   alias Brando.Type.I18nString
 
   # A block's own records: they point at the block because they belong to it.
@@ -340,14 +344,30 @@ defmodule Brando.Content.BlockAudit do
 
   defp tree_ids(id, children), do: [id | Enum.flat_map(Map.get(children, id, []), &tree_ids(&1.id, children))]
 
-  # Unsaved work, as text to look block uids up in: whole copies, and edits,
-  # which name the block in their address.
+  # Unsaved work on this content, as text to look block uids up in: whole
+  # copies, and edits, which name the block in their address. An emptied row
+  # has been saved or discarded.
   defp draft_texts do
-    copies = Repo.all(from(d in Brando.Drafts.EntryDraft, select: d.payload))
-    drafts = Repo.all(from(d in Brando.Drafts.RecoveryDraft, where: d.status == :open, preload: :edits))
+    scope = Brando.Drafts.scope()
+    copies = Repo.all(from(d in EntryDraft, where: d.scope == ^scope, select: d.payload))
+    unsaved = from(e in RecoveryEdit, where: not is_nil(e.value))
+
+    drafts =
+      Repo.all(
+        from(d in RecoveryDraft,
+          where: d.status == :open and d.scope == ^scope,
+          where: ^on_content(Registry.content_id(scope)),
+          preload: [edits: ^unsaved]
+        )
+      )
+
     drafts = for draft <- drafts, do: [draft.payload | Enum.map(draft.edits, &[&1.address, &1.value])]
     Enum.map(copies ++ drafts, &Jason.encode!/1)
   end
+
+  defp on_content({:ok, nil}), do: dynamic([d], is_nil(d.content_id))
+  defp on_content({:ok, id}), do: dynamic([d], d.content_id == ^id)
+  defp on_content(:error), do: false
 
   # What a loose block showed: its first text, and its images.
   defp evidence([]), do: %{excerpts: %{}, images: %{}}
