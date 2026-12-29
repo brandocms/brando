@@ -219,14 +219,14 @@ defmodule Brando.RowsTest.Brochure do
       end
     end
 
-    # Colours that start with one
+    # Every form of a schema checks the inputs of all of them, so no other
+    # form writes text in this one
     form :colors do
       redirect_on_save fn _socket, _entry, _type -> "/admin" end
 
       tab "Content" do
         fieldset do
           input :title, :text
-          input :subtitle, :color, default: "#ff0000"
 
           inputs_for :sections do
             cardinality :many
@@ -234,7 +234,7 @@ defmodule Brando.RowsTest.Brochure do
             default %{}
 
             input :heading, :text
-            input :target, :color, default: "#00ff00"
+            input :color, :color, default: "#00ff00"
           end
         end
       end
@@ -286,6 +286,7 @@ defmodule Brando.RowsTest.Section do
     attribute :note, :i18n_string
     attribute :kind, :string
     attribute :target, :string
+    attribute :color, :string
   end
 
   assets do
