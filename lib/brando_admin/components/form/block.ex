@@ -79,6 +79,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:live_preview_active?, false)
     |> assign(:live_preview_cache_key, nil)
     |> assign(:open_slot_uid, nil)
+    # A note asked for, which the block field is still to find
+    |> assign(:pending_slot_uid, nil)
     |> assign(:slot_open, false)
     |> assign(:slot_title, nil)
     |> assign(:unused_collections, [])
@@ -162,8 +164,12 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> then(&{:ok, &1})
   end
 
-  def update(%{event: "open_slot", uid: uid, title: title}, socket),
-    do: {:ok, assign(socket, open_slot_uid: uid, slot_title: title)}
+  # The note this block asked for (`open_footnote/2`), unless the editor has
+  # closed it or opened another one since
+  def update(%{event: "open_slot", uid: uid, title: title}, %{assigns: %{pending_slot_uid: uid}} = socket),
+    do: {:ok, open_slot(socket, uid, title)}
+
+  def update(%{event: "open_slot"}, socket), do: {:ok, socket}
 
   # event sent from RenderVar for :file, :image, :link vars
   def update(%{event: "update_block_var"} = params, socket) do
@@ -243,9 +249,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> then(&{:ok, &1})
   end
 
-  def update(%{event: "close_slot"}, socket) do
-    {:ok, assign(socket, :open_slot_uid, nil)}
-  end
+  def update(%{event: "close_slot"}, socket), do: {:ok, close_slot(socket)}
 
   def update(%{event: "region_remap_targets", uid: uid, targets: targets}, socket) do
     {:ok, assign(socket, remap_slot_uid: uid, remap_targets: targets, remap_error: nil)}
@@ -1838,10 +1842,10 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp apply_unused_collection_action(socket, action, slot, uid, params) do
     case action do
       "open_unused_collection" ->
-        assign(socket, open_slot_uid: uid, slot_title: slot.name)
+        open_slot(socket, uid, slot.name)
 
       "delete_unused_collection" ->
-        socket |> send_to_block_field(%{event: "delete_block", uid: uid}) |> assign(open_slot_uid: nil)
+        socket |> send_to_block_field(%{event: "delete_block", uid: uid}) |> close_slot()
 
       "restore_note_reference" when slot.restore? ->
         restore_note_reference(socket, slot, uid)
@@ -1942,7 +1946,9 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   # The block field finds the note in its store and answers with "open_slot"
   def open_footnote(socket, %{"uid" => uid} = params) do
-    send_to_block_field(socket, %{
+    socket
+    |> assign(:pending_slot_uid, uid)
+    |> send_to_block_field(%{
       event: "open_footnote",
       owner_uid: socket.assigns.uid,
       uid: uid,
@@ -1950,6 +1956,10 @@ defmodule BrandoAdmin.Components.Form.Block do
       title: gettext("Footnote") <> footnote_number(params)
     })
   end
+
+  defp open_slot(socket, uid, title), do: assign(socket, open_slot_uid: uid, slot_title: title, pending_slot_uid: nil)
+
+  defp close_slot(socket), do: assign(socket, open_slot_uid: nil, pending_slot_uid: nil)
 
   defp footnote_number(params) do
     case Integer.parse(to_string(params["number"] || "")) do
@@ -1978,7 +1988,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     existing = if kind == :region, do: existing_region_uid(socket, name)
 
     if existing do
-      assign(socket, open_slot_uid: existing, slot_title: title)
+      open_slot(socket, existing, title)
     else
       add_collection(socket, kind, name, module_set, initial, title)
     end
@@ -2003,8 +2013,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
     socket
     |> put_child(uid, form, sequence)
-    |> assign(:open_slot_uid, uid)
-    |> assign(:slot_title, title)
+    |> open_slot(uid, title)
     |> assign_unused_collections()
     |> emit_block_op({:insert_child, socket.assigns.uid, uid, sequence, Ops.block_diff_params(slot)})
   end

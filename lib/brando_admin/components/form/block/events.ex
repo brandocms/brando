@@ -80,11 +80,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # Preview cancels an in-flight open on the owner itself. Forwarding
   # through the slot's send_update could close a later selection.
   def handle_block_event("close_block_slot", %{"slot_uid" => uid}, socket) when is_binary(uid) do
-    if socket.assigns.open_slot_uid == uid do
-      {:halt, assign(socket, :open_slot_uid, nil)}
-    else
-      {:halt, socket}
-    end
+    %{open_slot_uid: open, pending_slot_uid: pending} = socket.assigns
+    {:halt, assign(socket, open_slot_uid: if(open != uid, do: open), pending_slot_uid: if(pending != uid, do: pending))}
   end
 
   def handle_block_event("close_block_slot", _, socket) do

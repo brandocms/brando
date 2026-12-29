@@ -506,6 +506,43 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  describe "a note or a region" do
+    setup c do
+      refs = [
+        Fixtures.ref("body", %{type: "text", data: %{text: "", footnotes: true, footnote_module_set: "all"}}),
+        Fixtures.ref("side", %{type: "blocks", data: %{module_set: "all"}})
+      ]
+
+      module = Fixtures.module!(c.current_user, "Aside", "{% ref refs.body %}{% ref refs.side %}", refs: refs)
+      side = %{"uid" => uid(), "name" => "side", "data" => %{"type" => "blocks", "data" => %{"module_set" => "all"}}}
+      note = uid()
+      params = %{"uid" => uid(), "module_id" => module.id, "refs" => [noted(note), side], "children" => [note(c, note)]}
+      row = insert_root!(c.current_user, c.page, 2, params)
+      view = open(c)
+      {:ok, row: row.uid, note: note, view: view, cid: block_cid(view, row.uid)}
+    end
+
+    test "closed before it opened stays closed", c do
+      queue_events(c.view, fn push ->
+        push.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"})
+        push.(c.cid, "click", "close_block_slot", %{"slot_uid" => c.note})
+      end)
+
+      assert opened(c.view) == []
+      queue_events(c.view, & &1.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"}))
+      assert opened(c.view) == [{"footnote", c.note}]
+    end
+
+    test "opened after another one is the one that is open", c do
+      queue_events(c.view, fn push ->
+        push.(c.cid, "hook", "open_footnote", %{"uid" => c.note, "ref_name" => "body"})
+        push.(c.cid, "click", "open_block_slot", %{"ref_name" => "side"})
+      end)
+
+      assert [{"region", _side}] = opened(c.view)
+    end
+  end
+
   for level <- [:root, :entry] do
     @tag level: level
     test "a #{level} collapsed with its own button and expanded from the menu stays expanded", c do
@@ -649,6 +686,17 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert Enum.map(team.children, &name/1) == names
   end
 
+  # The notes and regions open in the page: their kind and uid
+  defp opened(view) do
+    html = view |> settle() |> Floki.parse_document!()
+
+    for {_, attrs, _} = slot <- Floki.find(html, "[data-block-slot]"),
+        {_, uid} = List.keyfind(attrs, "data-block-slot", 0),
+        Floki.find(slot, "#block-slot-drawer-#{uid}.visible") != [] do
+      {attrs |> List.keyfind("data-slot-kind", 0) |> elem(1), uid}
+    end
+  end
+
   defp click(view, uid, event) do
     view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
     settle(view)
@@ -725,6 +773,25 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         for {name, uid} <- entries do
           %{"uid" => uid, "type" => "module_entry", "module_id" => c.member.id, "vars" => [string_var("name", name)]}
         end
+    }
+  end
+
+  defp noted_text(note, text), do: ~s(<p>#{text}<sup data-footnote-uid="#{note}">1</sup></p>)
+
+  # A text that takes notes, with a marker for the note `uid`, or none
+  defp noted(uid) do
+    text = if uid, do: noted_text(uid, "Body"), else: "<p>Body</p>"
+    text_params(text, %{"footnotes" => true, "footnote_module_set" => "all"})
+  end
+
+  defp note(c, uid) do
+    %{
+      "uid" => uid,
+      "type" => "slot",
+      "slot_kind" => "footnote",
+      "slot_name" => "body",
+      "slot_module_set" => "all",
+      "children" => [%{"uid" => uid(), "module_id" => c.plain.id, "refs" => [text_params("<p>Note</p>")]}]
     }
   end
 
