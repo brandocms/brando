@@ -715,7 +715,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   rollback — never sync from uncommitted rows. A rebase that reloads the Form's rows while a
   save has collected its blocks but not written them makes the Form collect again
   (`recollect_blocks/2`): blocks collected from the old rows would delete what the other
-  write added. If the session
+  write added. A block's lists of rows (refs, vars, table rows) merge by row in such a
+  carry, and a field op made before it takes the saved rows as its list, not the names its
+  editor saw: either way a row the write added stays. If the session
   dies, each replica rejoins with what it holds and the session CARRIES that onto its
   state (`Data.join/5` → `{:merged, conflicts}`) — never resend only pending ops. The
   session tracks the last op seq it handled per client and returns it with every

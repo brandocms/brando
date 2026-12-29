@@ -1033,6 +1033,57 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     assert length(rows(c.identity)) == 4
   end
 
+  for timing <- [:before, :during] do
+    test "a ref and a variable an outside write adds to a block stay when an edit in it was made #{timing} it", c do
+      module =
+        Brando.ProposalFixtures.module!(c.me, "Quote", "{% ref refs.body %}{{ name }}",
+          refs: [Brando.ProposalFixtures.ref("body", %{type: "text", data: %{text: "Body"}})],
+          vars: [%{type: "string", key: "name", label: "Name", value: "Name"}]
+        )
+
+      page = Factory.insert(:page, creator: c.me, title: "Quoted", uri: "quoted")
+      block = Brando.Test.insert_block(page, module, user: c.me)
+      a = open(c.conn, page)
+      name = ~w(entry_block block vars 0 value)
+
+      write = fn ->
+        [%{block: %{refs: [ref], vars: [var]}}] = rows(page)
+        extra = [id: nil, uid: Brando.Utils.generate_uid(), name: "extra", sequence: 1]
+        Repo.insert!(ref |> struct!(extra) |> Ecto.put_meta(state: :built))
+        Repo.insert!(var |> struct!(id: nil, key: "extra", sequence: 1) |> Ecto.put_meta(state: :built))
+        EditSession.sync_saved(page)
+      end
+
+      if unquote(timing) == :before do
+        type(a, block.uid, "<p>A's body</p>")
+        set(a, block.uid, name, "A's name")
+        write.()
+      else
+        params = a |> render() |> form_params("#entry_block_form-#{block.uid}")
+        cid = cid_of(a, "#entry_block_form-#{block.uid}")
+
+        queue_events(a, fn push ->
+          Enum.reduce([{text_path(), "<p>A's body</p>"}, {name, "A's name"}], params, fn {path, value}, params ->
+            params = put_in(params, path, value)
+            push.(cid, "form", "validate_block", Plug.Conn.Query.encode(Map.put(params, "_target", path)))
+            params
+          end)
+
+          write.()
+        end)
+      end
+
+      await(fn -> a |> shown_rows(block.uid, "refs") |> length() == 2 end)
+      stay(a)
+      save_read(a)
+      save_write(a)
+
+      assert [%{block: %{refs: refs, vars: vars}}] = rows(page)
+      assert Enum.map(refs, &{&1.name, &1.data.data.text}) == [{"body", "<p>A's body</p>"}, {"extra", "Body"}]
+      assert Enum.map(vars, &{&1.key, &1.value}) == [{"name", "A's name"}, {"extra", "Name"}]
+    end
+  end
+
   # Undoing a proposal restores a revision inside a transaction. Syncing the
   # open editors at once would send them rows that were not committed and,
   # rolled back, never existed.

@@ -1141,12 +1141,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   changed fields win, fields they did not touch take the new values.
 
   When `new_base` is live state rather than rows, a block's diff merges
-  with the one held there: the target's other fields stay. A list in it
-  keeps the carried side's rows, apart from the block's table rows, which
-  merge by row, keeping each side's additions, removals and changes
-  (`carry_list/4`). `lists: :merge` merges its other row lists so too (a
-  rejoin, `Brando.EditSession.Data`); with `lists: :whole` the carried side's
-  lists are the ones there are (a recovery copy).
+  with the one held there: the target's other fields stay. The block's
+  lists of rows (refs, vars, table rows) merge by row, keeping each side's
+  additions, removals and changes (`carry_list/4`); a list below them keeps
+  the carried side's items, with `lists: :merge` (a rejoin,
+  `Brando.EditSession.Data`) merged so too. With `lists: :whole` the carried
+  side's lists are the ones there are (a recovery copy).
 
   Returns `{state, conflicts}`. A conflict is unsaved work on a block the
   other writer deleted; it cannot be replayed onto rows that no longer
@@ -1297,14 +1297,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       now = acc.diffs |> Map.get(uid, %{}) |> fill_diff_ids(root?, ids)
       diff = fill_diff_ids(diff, root?, ids)
+      at = {:block, base_row_ids(old_base, uid)}
 
       diff =
         case lists do
           :merge ->
-            now |> with_saved_rows(diff, root?, rows, uid) |> carry_merge(diff, {:block, base_row_ids(old_base, uid)})
+            now |> with_saved_rows(diff, root?, rows, uid) |> carry_merge(diff, at)
 
           :carried ->
-            deep_merge_params(now, merge_table_rows(now, diff, root?, saved_table_rows(rows, uid), old_base, uid))
+            deep_merge_params(now, now |> with_saved_rows(diff, root?, rows, uid) |> merge_row_lists(diff, root?, at))
 
           :whole ->
             deep_merge_params(now, diff)
@@ -1319,15 +1320,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  # `diff` with its table rows merged with the ones there are: a row the
+  # `diff` with its lists of rows merged with the ones there are: a row the
   # write added stays, one it removed goes.
-  defp merge_table_rows(now, diff, root?, saved, old_base, uid) do
-    current = table_rows(now, root?) || saved
-    carried = table_rows(diff, root?)
-
-    if current && carried,
-      do: put_rows(diff, root?, carry_list("table_rows", current, carried, {:block, base_row_ids(old_base, uid)})),
-      else: diff
+  defp merge_row_lists(now, diff, root?, at) do
+    Enum.reduce(@rel_identities, diff, fn {key, _field}, diff ->
+      current = row_list(now, key, root?)
+      carried = row_list(diff, key, root?)
+      if current && carried, do: put_row_list(diff, key, root?, carry_list(key, current, carried, at)), else: diff
+    end)
   end
 
   # A rejoiner's diff onto the diff the session holds for the block. The
@@ -1363,16 +1363,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {now_block, diff_block} = if root?, do: {Map.get(now, "block", %{}), Map.get(diff, "block", %{})}, else: {now, diff}
 
     filled =
-      Enum.reduce(saved, now_block, fn {key, ids}, block ->
-        if is_list(diff_block[key]) and not Map.has_key?(block, key),
-          do: Map.put(block, key, Enum.map(ids, &%{"id" => &1})),
-          else: block
+      Enum.reduce(saved, now_block, fn {key, rows}, block ->
+        if is_list(diff_block[key]) and not Map.has_key?(block, key), do: Map.put(block, key, rows), else: block
       end)
 
     if root?, do: Map.put(now, "block", filled), else: filled
   end
 
-  defp saved_row_lists(%__MODULE__{} = rows, uid), do: Map.get(rows.row_order, uid, %{})
+  # The block's saved rows by id, by relation, when the state has them
+  # (`keep_rel_ids/3`).
+  defp saved_row_lists(%__MODULE__{} = rows, uid),
+    do: rows.row_order |> Map.get(uid, %{}) |> Map.new(fn {key, ids} -> {key, Enum.map(ids, &%{"id" => &1})} end)
 
   # The ids of the rows the rejoiner's rows had, by relation
   # (`row_order`): a saved row it lacks that is not among them was saved
@@ -2130,7 +2131,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       root? = uid in state.order
       diff = state.diffs |> Map.get(uid, %{}) |> fill_diff_ids(root?, ids)
       removed = Map.get(state.removed_rows, uid, MapSet.new())
-      saved = saved_table_rows(state, uid)
+      saved = saved_row_lists(state, uid)
 
       {diff, removed} =
         Enum.reduce(changes, {diff, removed}, fn {path, value}, acc ->
@@ -2145,20 +2146,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp put_field({diff, removed}, path, value, root?, saved) do
-    case table_rows_change(path, value) do
-      nil -> {put_path(diff, path, value), removed}
-      change -> put_table_rows(diff, root?, change, {saved, removed})
+    case {table_rows_change(path, value), row_change(path)} do
+      {nil, nil} -> {put_path(diff, path, value), removed}
+      {nil, {key, identity}} -> {put_row_change(diff, root?, {key, identity}, saved[key], path, value), removed}
+      {change, _} -> put_table_rows(diff, root?, change, {saved["table_rows"], removed})
+    end
+  end
+
+  # A leaf of a list of rows the diff lacks brings the list along, as the
+  # names its editor saw. After another write changed the block's rows the
+  # state has their names (`keep_rel_ids/3`): those are the rows there are.
+  # The write took a row that is not among them, and the change goes with it.
+  defp row_change(["block" | path]), do: row_change(path)
+  defp row_change([{:at, key, identity, _names} | _path]) when key in ~w(refs vars), do: {key, identity}
+  defp row_change([key]) when key in ~w(refs vars), do: {key, nil}
+  defp row_change(_path), do: nil
+
+  defp put_row_change(diff, _root?, _row, nil, path, value), do: put_path(diff, path, value)
+
+  defp put_row_change(diff, root?, {key, identity}, saved, path, value) do
+    cond do
+      match?({"id", _}, identity) and not Enum.any?(saved, &same_item?(&1, identity)) -> diff
+      row_list(diff, key, root?) -> put_path(diff, path, value)
+      true -> diff |> put_row_list(key, root?, saved) |> put_path(path, value)
     end
   end
 
   ## Table rows
   #
-  # A leaf of a list the diff lacks brings the list along, as the names its
-  # editor saw. Table rows are added, removed and saved while others type in
-  # them, so theirs are the rows there are: the diff's, else the saved ones.
-  # A change to a row that is not among them, removed by someone else, is
-  # dropped. An editor's list is merged with them (`merge_list/4`), without
-  # the rows someone removed and the editor's browser still showed.
+  # Table rows are added, removed and saved while others type in them, so
+  # the rows of a change are always the ones there are: the diff's, else the
+  # saved ones. A change to a row that is not among them, removed by someone
+  # else, is dropped. An editor's list is merged with them (`merge_list/4`),
+  # without the rows someone removed and the editor's browser still showed.
 
   defp table_rows_change(["block" | path], value), do: table_rows_change(path, value)
   defp table_rows_change([{:at, "table_rows", identity, names} | path], value), do: {:row, identity, names, path, value}
@@ -2181,22 +2201,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {put_rows(diff, root?, merge_list(before, kept, rows, "table_rows")), MapSet.union(removed, removed_now)}
   end
 
-  defp table_rows(diff, true), do: diff |> Map.get("block") |> table_rows(false)
-  defp table_rows(%{"table_rows" => rows}, false) when is_list(rows), do: rows
-  defp table_rows(_diff, false), do: nil
+  defp table_rows(diff, root?), do: row_list(diff, "table_rows", root?)
+  defp put_rows(diff, root?, rows), do: put_row_list(diff, "table_rows", root?, rows)
 
-  defp put_rows(diff, true, rows),
-    do: Map.put(diff, "block", diff |> Map.get("block") |> as_map() |> put_rows(false, rows))
-
-  defp put_rows(diff, false, rows), do: Map.put(diff, "table_rows", rows)
-
-  # The block's saved rows by id, when the state has them (`keep_rel_ids/3`).
-  defp saved_table_rows(state, uid) do
-    case state.row_order do
-      %{^uid => %{"table_rows" => ids}} -> Enum.map(ids, &%{"id" => &1})
-      _ -> nil
-    end
+  defp row_list(diff, key, root?) do
+    rows = if root?, do: diff |> Map.get("block") |> as_map() |> Map.get(key), else: Map.get(diff, key)
+    if is_list(rows), do: rows
   end
+
+  defp put_row_list(diff, key, true, rows),
+    do: Map.put(diff, "block", diff |> Map.get("block") |> as_map() |> put_row_list(key, false, rows))
+
+  defp put_row_list(diff, key, false, rows), do: Map.put(diff, key, rows)
 
   defp removed_row?(row, removed), do: not MapSet.disjoint?(row_names([row]), removed)
 
@@ -2268,7 +2284,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp saved_row_names(state, uid),
-    do: state |> saved_table_rows(uid) |> List.wrap() |> every_row_name(state, uid)
+    do: state |> saved_row_lists(uid) |> Map.get("table_rows", []) |> every_row_name(state, uid)
 
   # A saved row can be there by its id alone
   defp every_row_name(rows, state, uid) do
