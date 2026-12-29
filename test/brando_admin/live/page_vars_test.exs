@@ -71,7 +71,7 @@ defmodule BrandoAdmin.PageVarsTest do
     end
 
     test "a field edited offline keeps its text, whatever it is", %{view: view, html: html} = c do
-      assert recover(view, html, [typed("page[vars][0][value]", "<p>Before</p>", rows: [c.key])]) == "<p>Before</p>"
+      assert recover(view, html, [typed_input("page[vars][0][value]", "<p>Before</p>", rows: [c.key])]) == "<p>Before</p>"
 
       # It is this editor's own from here, also after the next disconnect
       {view, text} = reconnect(view, c)
@@ -83,7 +83,7 @@ defmodule BrandoAdmin.PageVarsTest do
     test "an option translated offline stays beside what was saved", %{view: view, html: html} = c do
       path = ["page", "vars", "1", "options", "0", "label", "no"]
       # The option has no key of its own in the page
-      typed = %{typed("page[vars][1][options][0][label][no]", "Rutenett") | "rows" => nil}
+      typed = %{typed_input("page[vars][1][options][0][label][no]", "Rutenett") | "rows" => nil}
 
       assert recover(view, html, [typed]) == "<p>Saved</p>"
       assert view |> render() |> form_params("#page_form_form") |> get_in(path) == "Rutenett"

@@ -236,7 +236,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       form = view |> with_target(cid_of(view, "#page_form_form"))
 
       render_hook(form, "recover_form", recovery_params(html, "#page_form_form"))
-      hand_typing(view, "page_form", [typed("page[title]", "Typed offline")])
+      hand_typing(view, "page_form", [typed_input("page[title]", "Typed offline")])
       flush_all()
       assert title_value(render(view)) == ["Stored title"]
       assert stored_edits(c.current_user) == %{}
@@ -288,7 +288,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       |> render_hook("recover_live_preview_state", %{"live_preview" => %{"cache_key" => key}})
 
       view |> with_target(cid_of(view, "#page_form_form")) |> render_hook("recover_form", captured)
-      hand_typing(view, "page_form", [typed("page[title]", "Recovered title")])
+      hand_typing(view, "page_form", [typed_input("page[title]", "Recovered title")])
       {view, task}
     end
 
@@ -334,7 +334,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       form = view |> with_target(cid_of(view, "#page_form_form"))
 
       render_hook(form, "recover_form", recovery_params(html, "#page_form_form"))
-      hand_typing(view, "page_form", [typed("page[title]", "Unsaved title")])
+      hand_typing(view, "page_form", [typed_input("page[title]", "Unsaved title")])
       send(view.pid, {:asset_ready, %{"kind" => "entry_field", "field" => "meta_image"}, image})
       render(view)
 

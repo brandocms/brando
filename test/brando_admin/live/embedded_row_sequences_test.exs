@@ -169,10 +169,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       for input <- typed do
         case input do
           {index, column, value} ->
-            typed("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
+            typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
 
           {change, positions} when change in [:sort, :drop] ->
-            typed("brochure[#{change}_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", keys})
+            typed_input("brochure[#{change}_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", keys})
         end
       end
 
@@ -991,7 +991,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
     b = open(c.conns.b, c.entry, "custom")
     # Nothing in the page tells the row
-    typed = put_in(typed("brochure[sections][1][heading]", "New by B, offline")["rows"], nil)
+    typed = put_in(typed_input("brochure[sections][1][heading]", "New by B, offline")["rows"], nil)
     page_returns(b, page, "brochure_form", [typed])
     assert headings(b) == ["One", "New by B, offline", "Two", "Three"]
     save(b)
@@ -1082,7 +1082,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       second = tab(c, "second")
       move(colleague, [2, 0, 1])
       await(fn -> headings(first) == ["Three", "One by A", "Two"] end)
-      typed = typed("brochure[sections][2][heading]", "Two, not sent", rows: [first |> posted() |> Enum.at(2) |> key()])
+
+      typed =
+        typed_input("brochure[sections][2][heading]", "Two, not sent", rows: [first |> posted() |> Enum.at(2) |> key()])
+
       second |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
       assert_push_event(first, "b:recovery", %{release: true}, 5_000)
       hand_typing(first, "brochure_form", [typed])
@@ -1277,7 +1280,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       kill_live(a)
       a = open(c.conns.a, c.entry, "slugs")
       slug = %{"brochure[sections][0][slug]" => "one-by-a"}
-      typed = typed("brochure[sections][0][heading]", "One by A", rows: [key], follows: slug)
+      typed = typed_input("brochure[sections][0][heading]", "One by A", rows: [key], follows: slug)
       page_returns(a, page, "brochure_form", [typed])
       for view <- [a, b], do: await(fn -> slugs(view) == ["one-by-a", "two"] end)
       save(a)

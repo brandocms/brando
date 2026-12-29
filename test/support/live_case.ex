@@ -557,7 +557,7 @@ defmodule Brando.LiveCase do
     * `:follows` — the slugs the page made from it, by name;
     * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
   """
-  def typed(name, value, opts \\ []) do
+  def typed_input(name, value, opts \\ []) do
     {form, field} = opts[:in] || {"main", nil}
     {list, drawn} = opts[:list] || {nil, nil}
 
@@ -577,7 +577,7 @@ defmodule Brando.LiveCase do
 
   @block_row_names ~w(id uid key sync_uid image_id video_id)
 
-  @doc "`typed/3` in the form of the block `uid`, as `html` has it: `path` is that of its params."
+  @doc "`typed_input/3` in the form of the block `uid`, as `html` has it: `path` is that of its params."
   def typed_in_block(html, uid, field, [root | _] = path, value, opts \\ []) do
     form = if root == "entry_block", do: "#entry_block_form-#{uid}", else: "#child_block_form-#{uid}"
     params = form_params(html, form)
@@ -590,13 +590,13 @@ defmodule Brando.LiveCase do
         |> Map.reject(fn {_, name} -> name == "" end)
       end
 
-    typed(root <> Enum.map_join(tl(path), &"[#{&1}]"), value, [in: {uid, field}, rows: rows] ++ opts)
+    typed_input(root <> Enum.map_join(tl(path), &"[#{&1}]"), value, [in: {uid, field}, rows: rows] ++ opts)
   end
 
   @doc """
   The page that had the form `id` as in `html` is back, in `view`: LiveView
   sends its form, which names the draft and the new entry it had, and the
-  hook sends what it was typing (`typed/3`).
+  hook sends what it was typing (`typed_input/3`).
   """
   def page_returns(view, html, id, typed \\ []) do
     form = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{id}-el"))

@@ -475,7 +475,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     b = open(c.other_conn, c.page)
     await_shown(b, "title", "Om oss, B")
 
-    page_returns(b, page, "page_form", [typed("page[title]", "Om oss, typed offline")])
+    page_returns(b, page, "page_form", [typed_input("page[title]", "Om oss, typed offline")])
 
     assert_both(%{a: c.a, b: b}, %{"title" => "Om oss, typed offline"})
   end
@@ -489,7 +489,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
 
     :sys.suspend(c.a.pid)
     b = open(c.other_conn, c.page)
-    page_returns(b, page, "page_form", [typed("page[title]", "Om oss, typed offline")])
+    page_returns(b, page, "page_form", [typed_input("page[title]", "Om oss, typed offline")])
     :sys.resume(c.a.pid)
 
     assert_both(%{a: c.a, b: b}, %{"title" => "Om oss, typed offline"})

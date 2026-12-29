@@ -867,7 +867,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       send_form(view,
         event: "tab_access",
         access: form_assigns(view).tab_access,
-        handover: %{inputs: Form.TypedInput.read(typed("article[title]", "")), copy: nil}
+        handover: %{inputs: Form.TypedInput.read(typed_input("article[title]", "")), copy: nil}
       )
 
       assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)

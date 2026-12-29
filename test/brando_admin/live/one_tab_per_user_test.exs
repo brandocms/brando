@@ -124,7 +124,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     claim(b)
     assert_released(c.a)
     # typed as B took over: A applies nothing any more, B does
-    answer(c.a, [typed("page[css_classes]", "wide")])
+    answer(c.a, [typed_input("page[css_classes]", "wide")])
 
     await_mode(b, :editing)
     await_mode(c.a, :released)
@@ -161,7 +161,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     type(view, "title", "")
     assert field(b, :title) == "Om oss"
 
-    take_over(b, c.a, [typed("page[title]", "")])
+    take_over(b, c.a, [typed_input("page[title]", "")])
 
     await(fn -> b |> render() |> form_params("#page_form_form") |> get_in(["page", "title"]) == "" end)
     assert Keyword.has_key?(form_assigns(b).form.source.errors, :title)
@@ -253,7 +253,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     # its old process is gone: it opens as a tab beside the one that edits
     assert mode(a) == :waiting
 
-    page_returns(a, html, "page_form", [typed("page[title]", "Typed offline")])
+    page_returns(a, html, "page_form", [typed_input("page[title]", "Typed offline")])
     assert_push_event(a, "b:recovery", %{forget: [_]})
     assert field(a, :title) == "Om oss"
 

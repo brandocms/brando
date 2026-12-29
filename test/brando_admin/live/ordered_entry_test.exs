@@ -268,7 +268,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   # The page that had `html` is back, with typing the server hadn't stored
   defp returns(e, html, typed, opts \\ []) do
-    page_returns(e.view, html, e.root <> "_form", for({name, value} <- typed, do: typed(name, value, opts)))
+    page_returns(e.view, html, e.root <> "_form", for({name, value} <- typed, do: typed_input(name, value, opts)))
   end
 
   defp after_save(e, callback) do

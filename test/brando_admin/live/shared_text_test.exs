@@ -2853,7 +2853,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
       await(fn -> is_nil(get_in(article_params(b), path)) end)
 
-      page_returns(b, page, "article_form", [typed("article[quotes][2][text]", "Other", rows: [key])])
+      page_returns(b, page, "article_form", [typed_input("article[quotes][2][text]", "Other", rows: [key])])
       assert is_nil(get_in(article_params(b), path))
       b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
       assert b |> element("[data-testid=draft-panel]") |> render() =~ "Other"
@@ -2889,7 +2889,7 @@ defmodule BrandoAdmin.SharedTextTest do
       params = Map.put(params, "_target", ~w(article quotes 3 text))
 
       if c.event == "unstored",
-        do: hand_typing(b, "article_form", [typed("article[quotes][3][text]", "Other", rows: [key])]),
+        do: hand_typing(b, "article_form", [typed_input("article[quotes][3][text]", "Other", rows: [key])]),
         else: render_hook(with_target(b, cid_of(b, "#article_form-el")), c.event, params)
 
       for view <- [a, b] do
