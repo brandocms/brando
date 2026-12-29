@@ -42,6 +42,10 @@ export default app => {
         this.pushEventTo(to, event, value).then(answered)
       }
       this.el.addEventListener('brando:slot:push', this.slotPush)
+      // A collection is gone to like a block, and so heard of when it is drawn.
+      this.el.dispatchEvent(new CustomEvent('brando:block-mounted', {
+        bubbles: true, detail: { uid: this.el.parentElement.dataset.blockSlot },
+      }))
     },
     disconnected() {
       this.slotAnswered?.()

@@ -20,7 +20,7 @@
 //
 // `then(null)` says the page has nothing to show for the uid. For a block that
 // is not there, the visit stands, and goes on once it is drawn
-// (`brando:block-mounted`, which the Block hook sends).
+// (`brando:block-mounted`, which the Block and BlockSlot hooks send).
 //
 //   inside   open the block itself too, for something in it
 //   drawers  false leaves a closed drawer closed, and goes to its owner

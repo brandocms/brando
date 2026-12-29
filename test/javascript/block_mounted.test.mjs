@@ -4,12 +4,13 @@ import { readFile } from 'node:fs/promises'
 
 // What marks a block draws it when the block is (`brando:block-mounted`):
 // the word of who is in it, or what its translation needs, can be there first.
-const load = async path => {
-  const source = await readFile(new URL(`../../assets/src/${path}`, import.meta.url), 'utf8')
+const load = async (path, stubs = '') => {
+  const source = stubs + (await readFile(new URL(`../../assets/src/${path}`, import.meta.url), 'utf8')).replace(/^import .*$/gm, '')
   return (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default
 }
 const fieldPresence = await load('Presence/fieldPresence.js')
 const translationWork = await load('hooks/TranslationWork/index.js')
+const blockSlot = await load('hooks/BlockSlot/index.js', 'const Modal = () => ({ mounted() {} });')
 
 let blocks
 
@@ -67,6 +68,15 @@ test('a colleague shows in a block drawn after the word of them, and drawn again
 
   presence.gone(7)
   assert.equal(presence.place(7), undefined)
+})
+
+test('a collection says when it is drawn, as a block does', () => {
+  const el = Object.assign(new EventTarget(), { parentElement: { dataset: { blockSlot: 'notes' } } })
+  const heard = []
+  el.addEventListener('brando:block-mounted', ({ bubbles, detail }) => heard.push([bubbles, detail.uid]))
+  const hook = { ...blockSlot({}), el }
+  hook.mounted()
+  assert.deepEqual(heard, [[true, 'notes']])
 })
 
 test('a block with open translation work is marked when it is drawn', () => {

@@ -565,7 +565,8 @@ A decoded revision holds blocks, vars and table rows as they were stored: fields
 - Re-runs on `mounted()` and `updated()`
 - Pushes `block_focused` (`{uid, field, label}`) on focusin/pointerdown and `block_blurred`
   (`{uid, still_inside}`) once focus settles; `.ref_block` elements skip both
-- Sends `brando:block-mounted` (`{uid}`, bubbles) whenever a block is drawn. Whatever marks a
+- Sends `brando:block-mounted` (`{uid}`, bubbles) whenever a block is drawn, as the BlockSlot hook
+  does for a collection. Whatever marks a
   block (presence in `fieldPresence.js`, note counts, translation work) or waits for one listens
   for it, never a timer or a scan. It comes in the middle of the patch, before the hooks inside
   the block have mounted
