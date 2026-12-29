@@ -4310,7 +4310,7 @@ defmodule Brando.Content.Proposals do
     entries = Map.new(saved, fn {key, schema, entry_id} -> {key, load!({schema, entry_id}, actor)} end)
     undo = Baseline.undo(receipt)
     ensure_unchanged_since_apply!(entries, receipt, undo)
-    sources = undo_sources!(entries, record, receipt, undo)
+    sources = undo_sources!(entries, record, receipt, undo, user)
 
     Enum.each(saved, &undo_entry!(&1, sources, receipt, user))
     delete_emptied_groups!(receipt)
@@ -4397,13 +4397,17 @@ defmodule Brando.Content.Proposals do
   end
 
   # How each entry the proposal changed was before, found for all of them
-  # before any is written.
-  defp undo_sources!(entries, record, receipt, undo) do
+  # before any is written. A locked field it set takes the role that set it.
+  defp undo_sources!(entries, record, receipt, undo, user) do
     operations =
       case Codec.decode_all(record.operations) do
         {:ok, operations} -> operations
         {:error, message} -> Error.fail!(message)
       end
+
+    for %SetFields{target: {schema, _id}, fields: fields} <- operations,
+        locked_fields(fields, schema, user) != [],
+        do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
 
     sources =
       for {key, entry} <- entries, not String.starts_with?(key, "new:"), into: %{} do

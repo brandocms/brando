@@ -492,6 +492,8 @@ defmodule Brando.Revisions do
     * a block whose row is gone comes back as a new row, under its uid;
     * its blocks keep the module version they had, instead of being synced to
       their modules;
+    * the fields a form locks are restored for anyone: the caller checks that
+      `user` may change them. A superuser's own fields refuse anyone else;
     * the history gets a new, active revision of the restored entry, when its
       schema uses `Brando.Trait.Revisioned`.
 
@@ -540,7 +542,9 @@ defmodule Brando.Revisions do
             do: load_for_restore(entry_schema, entry_id),
             else: current_entry
 
-        restore_params = prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form])
+        # A snapshot is put back whole; the caller answers for who may
+        holder = if revision, do: user, else: :system
+        restore_params = prepare_restore_params(target_entry, current_entry, publish?, holder, opts[:form])
 
         changeset =
           current_entry

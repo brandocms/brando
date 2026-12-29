@@ -56,6 +56,33 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
          do: Proposals.apply(proposal.id, proposal.version, user)
   end
 
+  test "undoing a change of a locked field takes the role that made it" do
+    %{superuser: superuser} = put_mode(:legacy)
+    note = note()
+    ops = [%SetFields{target: {Note, note.id}, fields: %{subtitle: "Proposed", title: "Proposed"}}]
+    {:ok, proposal} = Proposals.propose(ops, superuser)
+    {:ok, _} = approve_and_apply(proposal, superuser)
+
+    editor = superuser |> Ecto.Changeset.change(role: :editor) |> Repo.update!()
+    assert {:error, message} = Proposals.undo(proposal.id, editor)
+    assert message =~ "permission"
+    assert %{subtitle: "Proposed", title: "Proposed"} = Repo.get!(Note, note.id)
+
+    superuser = editor |> Ecto.Changeset.change(role: :superuser) |> Repo.update!()
+    assert {:ok, _} = Proposals.undo(proposal.id, superuser)
+    assert %{subtitle: "Stored", title: "Saved"} = Repo.get!(Note, note.id)
+  end
+
+  # A translation takes a locked field its source controls, whoever takes it
+  test "a locked field the proposal took from the source is put back for its author" do
+    put_mode(:legacy)
+    note = note()
+    Repo.update!(Ecto.Changeset.change(note, year: 2030))
+
+    assert {:ok, _} = Brando.Revisions.set_entry_to_snapshot(Note, note.id, note, editor(:legacy))
+    assert Repo.get!(Note, note.id).year == 2020
+  end
+
   for mode <- [:legacy, :groups] do
     describe "#{mode}:" do
       setup do
