@@ -234,7 +234,11 @@ export default (app) => {
     const input = event.target
     if (!input.matches?.(BLOCK_TOGGLER)) return
     const block = input.closest('.base-block')
-    if (!block?.hasAttribute(VISIT_OPEN)) return
+    if (!block) return
+    // Whatever this editor had open so, they have now said what it shall be. A
+    // colleague can have opened it for everyone since, and the attribute be gone.
+    openedIn(block).delete(block.dataset.blockUid)
+    if (!block.hasAttribute(VISIT_OPEN)) return
     endOwnView(block)
     // The click has turned the checkbox already, until it is prevented.
     if (input.checked) return

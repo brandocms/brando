@@ -318,6 +318,7 @@ export default app => ({
     // LiveView drops outstanding refs on rejoin without resolving their
     // promises. The recovered form takes over from the interrupted change.
     pending.releaseRichChange(this._input)
+    this._committed?.()
     clearTimeout(this._holdTimer)
     if (!this._held) { this._heldValue = null; this._heldPatches = 0 }
     this._held = true
@@ -436,7 +437,11 @@ export default app => ({
       // A restored note stays closed. A new one is open: on to its own text,
       // once the server has this one with its marker.
       if (restore) { this.commitInput(); return }
-      const committed = new Promise(resolve => { this.commitInput(resolve) })
+      // A connection lost on the way brings no reply: go on without it.
+      const committed = new Promise(resolve => {
+        this._committed = resolve
+        this.commitInput(resolve)
+      })
       visitBlock(uid, note => note && committed.then(() => {
         const text = note.querySelector('[data-name="TipTap"]')
         return { to: text || note.querySelector('.block-slot-drawer'), focus: text }
