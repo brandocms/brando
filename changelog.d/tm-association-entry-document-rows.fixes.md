@@ -8,6 +8,8 @@
 
 - A video uploaded to a provider from a transformer is in its row once it has arrived, and not before: one that fails or is cancelled leaves the card with the video it had.
 
+- A video that finishes uploading to a provider while the connection to the admin is down is added once it is back, in every field, block and card that takes one.
+
 - Videos waiting to be sent to a provider no longer stop when the one before them is cancelled.
 
 - A file dropped on a transformer's card no longer replaces an image or video that was picked for the card, or brings one back that was removed, while the file uploaded: it stays in the library, and the editor is told.

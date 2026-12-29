@@ -47,6 +47,7 @@ export default function providerVideoUploader({ label, startTransfer }) {
     mounted() {
       this.pendingRequests = new Map()
       this.activeUploads = new Map()
+      this.unanswered = new Map()
       this.queue = []
       this.transferring = false
 
@@ -75,6 +76,12 @@ export default function providerVideoUploader({ label, startTransfer }) {
         console.error('Video upload URL error:', payload)
         this.pendingRequests.get(payload.request_ref)?.resolve(payload)
       })
+    },
+
+    // A push made while the connection is down is lost, and so is the answer to
+    // one it went down on. The file is with the provider by then.
+    reconnected() {
+      this.unanswered.forEach((payload) => this.complete(payload))
     },
 
     destroyed() {
@@ -200,13 +207,23 @@ export default function providerVideoUploader({ label, startTransfer }) {
     },
 
     // The server signed `uploadToken` for this request when it created the
-    // video; it, not a video id, says which upload finished. `done` is
-    // announced once the server has answered, and its patch shows what the
-    // owning component took, with the answer's `error` if it took nothing.
+    // video; it, not a video id, says which upload finished.
     reportSuccess(requestRef, uploadToken, rowKey) {
       this.activeUploads.delete(requestRef)
       const payload = { request_ref: requestRef, upload_token: uploadToken, ...(rowKey && { row_key: rowKey }) }
+      this.unanswered.set(requestRef, payload)
+      this.complete(payload)
+    },
+
+    // `done` is announced once the server has answered, and its patch shows
+    // what the owning component took, with the answer's `error` if it took
+    // nothing. The server can be told twice (`reconnected`): the token, the ref
+    // and the row say that it is the same upload.
+    complete(payload) {
+      const requestRef = payload.request_ref
+
       this.pushVideoEvent('video_upload_complete', payload, (reply) => {
+        this.unanswered.delete(requestRef)
         if (reply?.error) {
           window.BrandoUploads?.externalError?.(requestRef, reply.error)
         } else {
