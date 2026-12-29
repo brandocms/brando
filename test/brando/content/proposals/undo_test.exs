@@ -265,13 +265,15 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert stored(Page, c.work.id, c.user) == before
     end
 
-    # As a proposal leaves them, with no `sync_uid`, and as a script can: a save
-    # gives a row one, and stores an empty text as none
+    # As an earlier version or a script leaves them: a save gives a row without a
+    # `sync_uid` one, and stores an empty text as none
     test "in rows a save completes", c do
       table = Brando.Utils.generate_uid()
       rows = &%SetBlockTable{target: c.target, block_uid: table, rows: for(day <- &1, do: %{day: day})}
       insert = %InsertBlock{target: c.target, module: kinds!(c.user).table.id, uid: table}
       apply!([insert, rows.(["Monday", "Sunday"])], c.user)
+      %{id: hours} = Repo.get_by!(Brando.Content.Block, uid: table)
+      {2, _} = Repo.update_all(from(r in TableRow, where: r.block_id == ^hours), set: [sync_uid: nil])
       %{id: second} = Repo.get_by!(Brando.Content.Block, uid: c.second)
       Repo.update_all(from(v in Var, where: v.block_id == ^second), set: [value: ""])
 
