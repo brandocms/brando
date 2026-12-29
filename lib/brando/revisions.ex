@@ -807,16 +807,21 @@ defmodule Brando.Revisions do
     do: prepare_restore_params(revision_entry, current_entry, false, user, form)
 
   # As a revision's, except that the caller answers for who may restore a field,
-  # and the entry's expiry comes back. Only what differs is written: a save
-  # settles every value it is given (an empty text becomes none, a gallery
-  # override stored before it had a type is refused), and one the entry still has
-  # as it was is not to change.
+  # and that the entry's expiry comes back, and an attribute named as rendered
+  # HTML is (what a block field is rendered to is no attribute, and not cast).
+  # Only what differs is written: a save settles every value it is given (an empty
+  # text becomes none, a gallery override stored before it had a type is refused),
+  # and one the entry still has as it was is not to change.
   defp prepare_snapshot_params(snapshot, current_entry) do
+    kept = Map.filter(Map.from_struct(snapshot), fn {key, _value} -> key == :unpublish_at or rendered?(key) end)
+
     snapshot
     |> prepare_restore_params(current_entry, false, :system, nil)
-    |> Map.merge(Map.take(snapshot, [:unpublish_at]))
+    |> Map.merge(kept)
     |> differing_params(Utils.map_from_struct(current_entry))
   end
+
+  defp rendered?(key), do: key |> to_string() |> String.starts_with?("rendered_")
 
   defp differing_params(params, current) do
     for {key, value} <- Map.drop(params, [:__meta__, :inserted_at, :updated_at]),
@@ -866,7 +871,7 @@ defmodule Brando.Revisions do
     params =
       target_entry
       |> Utils.map_from_struct()
-      |> Enum.reject(fn {key, _value} -> key |> to_string() |> String.starts_with?("rendered_") end)
+      |> Enum.reject(fn {key, _value} -> rendered?(key) end)
       |> Map.new()
       |> Map.drop([:unpublish_at, :deleted_at])
       |> drop_obfuscated_if_trashed(target_entry)

@@ -350,6 +350,8 @@ defmodule Brando.Content.Proposals.BaselineTest do
 
     attributes do
       attribute :title, :string
+      # Named as what a block field is rendered to, and no such thing
+      attribute :rendered_note, :string
     end
 
     relations do
@@ -357,31 +359,70 @@ defmodule Brando.Content.Proposals.BaselineTest do
     end
   end
 
-  test "a title is put back beside a row with a list of its own that is not cast", c do
-    alias Brando.Content.Proposals.Receipt
+  describe "a studio" do
+    alias Brando.Content.Proposals.{Receipt, SetFields}
 
-    Repo.query!("CREATE TABLE undo_studios (id bigserial PRIMARY KEY, title text)")
-    Repo.query!("CREATE TABLE undo_clients (id bigserial PRIMARY KEY, name text, studio_id bigint)")
-    Repo.query!("CREATE TABLE undo_offices (id bigserial PRIMARY KEY, city text, client_id bigint)")
+    setup do
+      Repo.query!("CREATE TABLE undo_studios (id bigserial PRIMARY KEY, title text, rendered_note text)")
+      Repo.query!("CREATE TABLE undo_clients (id bigserial PRIMARY KEY, name text, studio_id bigint)")
+      Repo.query!("CREATE TABLE undo_offices (id bigserial PRIMARY KEY, city text, client_id bigint)")
+      :ok
+    end
 
-    for cities <- [[], ["Bergen", "Oslo"]] do
-      studio = Repo.insert!(%Studio{title: "Before", clients: [%Client{name: "Harbour"}]})
-      [client] = studio.clients
-      for city <- cities, do: Repo.insert!(%Office{city: city, client_id: client.id})
+    # The studio with `changes`, and what a proposal that made them put away
+    defp changed_studio(studio, changes) do
+      documents = %{"studio" => Baseline.document(Repo.get!(Studio, studio.id))}
+      studio = studio |> Ecto.Changeset.change(changes) |> Repo.update!()
+      undo = documents |> Baseline.encode(%{"studio" => studio}) |> :erlang.binary_to_term()
+      fields = Map.new(changes, fn {name, value} -> {to_string(name), value} end)
+      {Repo.get!(Studio, studio.id), undo, [%SetFields{target: {Studio, studio.id}, fields: fields}]}
+    end
 
-      load = fn -> Repo.get!(Studio, studio.id) end
-      documents = %{"studio" => Baseline.document(load.())}
-      Repo.update!(Ecto.Changeset.change(load.(), title: "Renamed"))
-      undo = documents |> Baseline.encode(%{"studio" => load.()}) |> :erlang.binary_to_term()
-      assert {:ok, source} = Baseline.source(undo, %Receipt{before: %{}, after: %{}}, "studio", load.(), [])
-
-      # The studios have no context to render them
+    # The studios have no context to render them
+    defp put_back(%{id: id}, source, user) do
       Oban.Testing.with_testing_mode(:manual, fn ->
-        assert {:ok, _} = Brando.Revisions.set_entry_to_snapshot(Studio, studio.id, source, c.user)
+        with {:ok, _} <- Brando.Revisions.set_entry_to_snapshot(Studio, id, source, user), do: Repo.get!(Studio, id)
       end)
+    end
 
-      assert %{title: "Before", clients: [%{id: id, offices: offices}]} = Repo.preload(load.(), clients: :offices)
-      assert {id, offices |> Enum.map(& &1.city) |> Enum.sort()} == {client.id, cities}
+    test "gets its title back beside a client with a list that is not cast", c do
+      for cities <- [[], ["Bergen", "Oslo"]] do
+        studio = Repo.insert!(%Studio{title: "Before", clients: [%Client{name: "Harbour"}]})
+        [client] = studio.clients
+        for city <- cities, do: Repo.insert!(%Office{city: city, client_id: client.id})
+
+        {renamed, undo, operations} = changed_studio(studio, title: "Renamed")
+        assert {:ok, source} = Baseline.source(undo, %Receipt{before: %{}, after: %{}}, "studio", renamed, operations)
+        assert %{title: "Before"} = studio = put_back(studio, source, c.user)
+        assert %{clients: [%{id: id, offices: offices}]} = Repo.preload(studio, clients: :offices)
+        assert {id, offices |> Enum.map(& &1.city) |> Enum.sort()} == {client.id, cities}
+      end
+    end
+
+    test "gets a field of its own back whose name is that of a rendered one", c do
+      studio = Repo.insert!(%Studio{title: "Before", rendered_note: "Sunny"})
+      {changed, undo, operations} = changed_studio(studio, title: "Renamed", rendered_note: "Rainy")
+      assert {:ok, source} = Baseline.source(undo, %Receipt{before: %{}, after: %{}}, "studio", changed, operations)
+      assert %{title: "Before", rendered_note: "Sunny"} = put_back(studio, source, c.user)
+    end
+
+    # The receipt's fingerprint does not cover the field
+    test "keeps that field when an older receipt has only a revision older than it", c do
+      studio = Repo.insert!(%Studio{title: "Before", rendered_note: "Old"})
+      {:ok, %{revision: revision}} = Brando.Revisions.create_revision(studio, c.user)
+      studio = Repo.update!(Ecto.Changeset.change(studio, rendered_note: "Sunny"))
+      entry = Repo.get!(Studio, studio.id)
+
+      before = %{
+        "entry" => Params.snapshot(entry),
+        "fingerprint" => Transfer.entry_fingerprint(entry),
+        "revision" => revision
+      }
+
+      {renamed, _undo, operations} = changed_studio(studio, title: "Renamed")
+      receipt = %Receipt{before: %{"studio" => before}, after: %{}}
+      assert {:ok, source} = Baseline.source(%{documents: %{}, saved: %{}}, receipt, "studio", renamed, operations)
+      assert %{title: "Before", rendered_note: "Sunny"} = put_back(studio, source, c.user)
     end
   end
 
