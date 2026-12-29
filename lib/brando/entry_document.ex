@@ -487,10 +487,9 @@ defmodule Brando.EntryDocument do
   fields and rows by name, tagged `:row`.
   """
   # It decides what undo puts back, whether that worked, and whether the entry was
-  # changed since. A
-  # difference in what is left out is never told to anyone, and a value read more
-  # strictly than a save writes it refuses an undo for nothing. Everything stored
-  # counts, except:
+  # changed since. A difference in what is left out is never told to anyone, and a
+  # value read more strictly than a save writes it refuses an undo for nothing.
+  # Everything stored counts, except:
   #
   #   * the id of a row and its key to the record that holds it: a row put back
   #     is a new one, in a record that can be new.

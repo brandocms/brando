@@ -653,9 +653,10 @@ defmodule Brando.Translations.Sync do
   @doc """
   `payload`, a pending version's content, with the settings its blocks have in
   `entry`, the translation as it is saved now: the anchor and description of a
-  block with the same uid, and the settings, not the texts, of its text,
-  picture, video and gallery refs. They are the translation's own, and the
-  version holds them as they were when it was computed.
+  block with the same uid, whether it is collapsed, and the settings, not the
+  texts, of its text, picture, video and gallery refs. They are the
+  translation's own, and the version holds them as they were when it was
+  computed.
   """
   def keep_block_settings(payload, %schema{} = entry) do
     saved =
