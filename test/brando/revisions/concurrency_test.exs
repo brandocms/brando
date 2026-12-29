@@ -339,16 +339,88 @@ defmodule Brando.Revisions.ConcurrencyTest do
     form = c.page.id |> untimed_page() |> untimed_changeset(fn [note] -> [%{id: note.id, value: "New"}] end)
     title = c.page.id |> untimed_page() |> Ecto.Changeset.change(title: "Third")
 
-    first = start_paused(:row_written, fn -> update_untimed(form) end)
+    # Past the read its identifier is taken from
+    first = start_paused(:page_written, fn -> update_untimed(form) end)
     second = Task.async(fn -> update_untimed(title) end)
     settle(second)
-    resume(first, :row_written)
+    resume(first, :page_written)
 
     assert {:ok, _} = Task.await(first, 10_000)
     assert {:ok, _} = Task.await(second, 10_000)
     assert %{title: "Third", vars: [%{value: "New"}]} = untimed_page(c.page.id)
 
     assert {:ok, %{title: "Third"}} = Brando.Content.get_identifier(UntimedPage, c.page)
+  end
+
+  for mode <- [:legacy, :groups], save <- [:params, :changeset] do
+    # The delete holds the page tree and writes the trail of the page below.
+    # Holding that page while it waits for the tree, the move would deadlock.
+    @tag mode: mode
+    test "a page moved from under one being deleted waits without holding it (#{mode}, #{save})", c do
+      {:ok, child} = Pages.create_page(page_params("Child", c.page.id), c.user)
+      {:ok, other} = Pages.create_page(page_params("Other", nil), c.user)
+
+      update =
+        case unquote(save) do
+          :params -> fn -> Pages.update_page(child.id, %{parent_id: other.id}, c.user) end
+          :changeset -> fn -> child |> Page.changeset(%{parent_id: other.id}, c.user) |> Pages.update_page(c.user) end
+        end
+
+      delete = start_paused(:page_read, fn -> Pages.delete_page(c.page.id, c.user) end)
+      move = Task.async(update)
+      settle(move)
+      resume(delete, :page_read)
+
+      assert {:ok, _} = Task.await(delete, 10_000)
+      assert {:ok, %{parent_id: parent_id}} = Task.await(move, 10_000)
+      assert parent_id == other.id
+      assert Repo.get!(Page, c.page.id).deleted_at
+    end
+  end
+
+  for mode <- [:legacy, :groups] do
+    describe "the sweep, when a page changes after it found it due (#{mode})" do
+      @describetag mode: mode
+
+      setup c do
+        {1, _} =
+          Repo.update_all(from(p in Page, where: p.id == ^c.page.id), set: [status: :pending, publish_at: at(-3600)])
+
+        :ok
+      end
+
+      test "leaves one moved to later", c do
+        sweep = start_paused(:page_read, fn -> Publisher.sweep() end)
+        later = at(7 * 86_400)
+        {:ok, _} = manual(fn -> Pages.update_page(c.page.id, %{publish_at: later}, c.user) end)
+        resume(sweep, :page_read)
+
+        assert Task.await(sweep, 10_000) == []
+        assert %{status: :pending, publish_at: ^later} = Repo.get!(Page, c.page.id)
+      end
+
+      test "leaves one set back to draft", c do
+        sweep = start_paused(:page_read, fn -> Publisher.sweep() end)
+        {:ok, _} = manual(fn -> Pages.update_page(c.page.id, %{status: :draft, publish_at: nil}, c.user) end)
+        resume(sweep, :page_read)
+
+        assert Task.await(sweep, 10_000) == []
+        assert %{status: :draft} = Repo.get!(Page, c.page.id)
+      end
+
+      test "publishes one that stands", c do
+        sweep = start_paused(:page_read, fn -> Publisher.sweep() end)
+        resume(sweep, :page_read)
+
+        assert [%{action: :publish, result: :ok}] = Task.await(sweep, 10_000)
+        assert %{status: :published} = Repo.get!(Page, c.page.id)
+      end
+    end
+  end
+
+  defp page_params(title, parent_id) do
+    uri = String.downcase(title)
+    Factory.params_for(:page, title: title, uri: uri, parent_id: parent_id, vars: [], status: :draft)
   end
 
   defp untimed_page(id), do: UntimedPage |> Repo.get!(id) |> Repo.preload(:vars)
@@ -473,7 +545,6 @@ defmodule Brando.Revisions.ConcurrencyTest do
   # The entry's identifier is read right after the entry is written
   defp pause_point(%{source: "content_identifiers", query: "SELECT" <> _}), do: :page_written
   defp pause_point(%{source: "pages", query: "SELECT" <> _}), do: :page_read
-  defp pause_point(%{source: "content_vars", query: "UPDATE" <> _}), do: :row_written
   defp pause_point(_metadata), do: nil
 
   # `fun` in a task of its own, stopped at `point`
