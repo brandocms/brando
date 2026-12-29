@@ -697,6 +697,48 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     assert stored_labels(c.entry) == ["Three", "Between", "One", "Two"]
   end
 
+  # A card sends a text with all its languages, as its browser shows them
+  test "a text's languages on a card are each their own editor's", c do
+    [a, b] = for conn <- [c.conns.a, c.conns.b], do: open(conn, c.entry, "cards")
+    note = fn view -> for %{"en" => en, "no" => no} <- notes(view), do: {en, no} end
+    type_note(a, 0, %{"en" => "", "no" => ""}, %{"en" => "By A"})
+    type_note(b, 0, %{"en" => "", "no" => ""}, %{"no" => "Av B"})
+    for view <- [a, b], do: await(fn -> hd(note.(view)) == {"By A", "Av B"} end)
+
+    # Typed in two languages before the first was sent, and one of them cleared
+    type_note(b, 1, %{"en" => "", "no" => ""}, %{"en" => "Both", "no" => "Begge"})
+    type_note(a, 0, %{"en" => "By A", "no" => ""}, %{"en" => ""})
+    for view <- [a, b], do: await(fn -> note.(view) == [{"", "Av B"}, {"Both", "Begge"}, {"", ""}] end)
+
+    save(open(c.conns.third, c.entry))
+    assert [%{"no" => "Av B"}, %{"en" => "Both", "no" => "Begge"}, nil] = Enum.map(stored(c.entry).stops, & &1.note)
+    assert note.(open(c.conns.third, c.entry, "cards")) == [{"", "Av B"}, {"Both", "Begge"}, {"", ""}]
+  end
+
+  # `shown` is what the card showed when `typed` was typed in it
+  defp type_note(view, index, shown, typed) do
+    fields = view |> render() |> Floki.parse_document!() |> Floki.find("[phx-hook='Brando.TransformerFields']")
+    [dom_id] = fields |> Enum.at(index) |> Floki.attribute("data-dom-id")
+
+    event = %{
+      "dom_id" => dom_id,
+      "field" => "note",
+      "params" => Plug.Conn.Query.encode(%{"transformer_item" => %{"note" => Map.merge(shown, typed)}}),
+      "edited" => for({language, _} <- typed, do: "transformer_item[note][#{language}]")
+    }
+
+    view |> with_target(cid_of(view, "##{dom_id}-fields")) |> render_hook("update_field", event)
+  end
+
+  defp notes(view) do
+    for card <- view |> render() |> Floki.parse_document!() |> Floki.find("[phx-hook='Brando.TransformerFields']") do
+      for language <- ~w(en no), into: %{} do
+        value = card |> Floki.find("input[name='transformer_item[note][#{language}]']") |> Floki.attribute("value")
+        {language, List.first(value) || ""}
+      end
+    end
+  end
+
   describe "a page that comes back when the session is gone" do
     defp reconnect(view, c, captured) do
       kill_live(view)

@@ -1122,6 +1122,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       when is_binary(params) do
     case Plug.Conn.Query.decode(params) do
       %{"transformer_item" => %{^field => value}} ->
+        value = edited_languages(socket, field, value, event["edited"])
         handle_event("update_field", event |> Map.delete("params") |> Map.put("value", value), socket)
 
       _ ->
@@ -1470,6 +1471,26 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     Enum.find(assigns.subform.sub_fields, fn input ->
       to_string(input.name) == field and input.name not in skip and input.type not in [:image, :video]
     end)
+  end
+
+  # A field in several languages is sent with all of them. Those that nobody
+  # typed in (`names` are the inputs someone did) can be a colleague's by now.
+  defp edited_languages(%{assigns: assigns}, field, %{} = values, [_ | _] = names) do
+    with %{name: name} <- editable_field(assigns, field),
+         Brando.Type.I18nString <- Registers.type(assigns.relation_module, name) do
+      Map.take(values, for(input <- names, is_binary(input), language <- input_language(input, field), do: language))
+    else
+      _ -> values
+    end
+  end
+
+  defp edited_languages(_, _, value, _), do: value
+
+  defp input_language(input, field) do
+    case Plug.Conn.Query.decode(input) do
+      %{"transformer_item" => %{^field => %{} = languages}} -> Map.keys(languages)
+      _ -> []
+    end
   end
 
   defp maybe_warn_about_pending(socket, []), do: socket

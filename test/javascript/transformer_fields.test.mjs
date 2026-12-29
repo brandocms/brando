@@ -166,6 +166,21 @@ test('translation edits send the whole field once on save, scoped to their own r
   assert.equal(calls.length, 2)
 })
 
+// The languages nobody typed in are echoes of what the row showed
+test('an edit says which inputs were typed in since the last one', t => {
+  const { calls, row, tick } = setup(t)
+  const en = input('label][en', 'English')
+  const no = input('label][no', 'Norsk')
+  const de = input('label][de', 'Deutsch')
+  const hook = row('first', [en, no, de])
+  change(hook, en)
+  change(hook, no)
+  change(hook, en)
+  tick(300)
+  change(hook, de, 'change')
+  assert.deepEqual(calls.map(call => call.edited), [[en.name, no.name], [de.name]])
+})
+
 test('textarea translations debounce and keep sibling values, including an explicitly cleared language', t => {
   const { calls, row, tick } = setup(t)
   const en = input('description][en', '', { tagName: 'TEXTAREA', type: 'textarea' })
