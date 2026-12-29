@@ -9,10 +9,15 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
   import Brando.Test.Support, only: [put_test_env: 2]
 
+  alias Brando.Content.Block
+  alias Brando.Content.Var
   alias Brando.Environments.SchemaCloner.Postgres, as: SchemaCloner
   alias Brando.Environments.StructureCloner.Postgres, as: StructureCloner
+  alias Brando.Galleries.GalleryObject
   alias Brando.IntegrationRepo
+  alias Brando.Revisions
   alias Brando.Sites.Lockdown
+  alias Brando.StoredVersions, as: Stored
   alias Brando.Tenant.Migration
   alias Brando.Tenant.Registry
   alias Brando.Tenant.SchemaImport
@@ -46,6 +51,7 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
       field :title, :string
       field :author_id, :integer
       field :creator_id, :integer
+      many_to_many :readers, Brando.Users.User, join_through: "import_article_readers"
     end
   end
 
@@ -315,17 +321,28 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
       query!(~s|INSERT INTO "#{context.source}".import_articles (id, title, author_id, creator_id) VALUES (1, 'A', 1, 1)|)
 
-      snapshot = Brando.Utils.term_to_binary(%Article{id: 1, title: "A", author_id: 1, creator_id: 1})
+      # A list of users is in a term as the records, and in a document as their ids
+      article = %Article{id: 1, title: "A", author_id: 1, creator_id: 1}
+      readers = for id <- [1, 2, 3], do: %Brando.Users.User{id: id, email: "reader-#{id}@elsewhere.example"}
+      # A term, a document, one of a newer release, and one with a name no release here has
+      named = %{article | readers: Enum.map(readers, &%{id: &1.id})}
+      document = Brando.Tenant.with_public(fn -> Brando.EntryDocument.encode(named) end)
+      <<"brando:entry", 1, rest::binary>> = document
+      newer = <<"brando:entry", 2, rest::binary>>
+      unknown = <<131, 119, 20, "gone_from_every_site">>
+      stored = [Brando.Utils.term_to_binary(%{article | readers: readers}), document, newer, unknown]
 
-      query!(
-        """
-        INSERT INTO "#{context.source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, creator_id, inserted_at, updated_at)
-        VALUES ($1, 1, 1, $2, '{}', 1, now(), now())
-        """,
-        [to_string(Article), snapshot]
-      )
+      for {bytes, n} <- Enum.with_index(stored, 1) do
+        query!(
+          """
+          INSERT INTO "#{context.source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, creator_id, inserted_at, updated_at)
+          VALUES ($1, 1, $2, $3, '{}', 1, now(), now())
+          """,
+          [to_string(Article), n, bytes]
+        )
+      end
 
-      assert {:ok, site, _report} =
+      assert {:ok, site, report} =
                Migration.import_schema(site_attrs(context.site_key), context.creator,
                  source_schema: context.source,
                  source_media: context.source_media
@@ -333,11 +350,107 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
       production = "tenant_#{site.key}_production"
 
-      %{rows: [[encoded]]} =
-        query!(~s|SELECT encoded_entry FROM "#{production}".revisions WHERE entry_type = $1|, [to_string(Article)])
+      %{rows: rows} =
+        query!(~s|SELECT encoded_entry FROM "#{production}".revisions WHERE entry_type = $1 ORDER BY revision|, [
+          to_string(Article)
+        ])
 
-      assert %Article{author_id: 1, creator_id: creator_id} = Brando.Utils.binary_to_term(encoded)
-      assert creator_id == context.local.id
+      # Each in the format it was written in. What cannot be read here is not left as
+      # it was: a later release would read it with the source's users in it.
+      assert [[<<131, _::binary>> = term], [<<"brando:entry", 1, _::binary>> = document], [later], [gone]] = rows
+      refute later == newer or gone == unknown
+      for bytes <- [later, gone], do: assert(Brando.EntryDocument.read(bytes) == {:error, :foreign})
+
+      for bytes <- [term, document] do
+        assert {:ok, %Article{author_id: 1} = article} = Brando.EntryDocument.decode(bytes, Article, 1)
+        assert article.creator_id == context.local.id
+        assert Enum.map(article.readers, & &1.id) == [context.local.id, context.creator.id]
+        refute inspect(article) =~ "elsewhere.example"
+      end
+
+      assert %{count: 2} = Enum.find(report, &(&1.key == :undecoded_snapshots))
+      assert_raise ArgumentError, fn -> String.to_existing_atom("gone_from_every" <> "_site") end
+    end
+
+    # What the import could not go through still names the source's users: were it
+    # taken for a version stored here, restoring it would write one of them, and
+    # reading it would create a name for every one it holds
+    test "leaves no version it could not remap to be opened, compared, restored or audited", context do
+      alias Brando.SyncTest.Article
+      alias BrandoAdmin.Components.Activity.Comparison
+
+      name = "gone_from_the_source_#{context.unique}"
+      known = "a" <> String.slice(name, 1..-1//1)
+      stored = Map.put(:erlang.binary_to_term(Stored.read("plain.etf")), String.to_atom(known), "Coast")
+      lacking = stored |> :erlang.term_to_binary() |> String.replace(known, name)
+
+      query!(~s|UPDATE "#{context.source}".users SET id = $1 WHERE id = 1|, [stored.creator_id])
+
+      query!(
+        """
+        INSERT INTO "#{context.source}".synctest_articles (id, title, slug, language, status, creator_id, inserted_at, updated_at)
+        VALUES ($1, 'Now', 'now', 'en', 0, $2, now(), now())
+        """,
+        [stored.id, stored.creator_id]
+      )
+
+      # A value can be of a type from any library. Its names are known here once its
+      # modules are loaded, which nothing has done to this one.
+      library = Mix.Tasks.Ecto.Dump
+      :code.delete(library)
+      :code.purge(library)
+
+      for {bytes, n} <- Enum.with_index([Stored.read("plain.etf"), lacking]) do
+        query!(
+          """
+          INSERT INTO "#{context.source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, inserted_at, updated_at)
+          VALUES ($1, $2, $3, $4, '{}', now(), now())
+          """,
+          [to_string(Article), stored.id, n, bytes]
+        )
+      end
+
+      assert {:ok, site, report} =
+               Migration.import_schema(site_attrs(context.site_key), context.creator,
+                 source_schema: context.source,
+                 source_media: context.source_media
+               )
+
+      assert %{count: 1} = Enum.find(report, &(&1.key == :undecoded_snapshots))
+
+      assert :code.is_loaded(library)
+
+      Brando.Tenant.with_prefix("tenant_#{site.key}_production", fn ->
+        assert Revisions.get_revision(Article, stored.id, 1) == {:error, {:revision, :foreign}}
+        assert Comparison.build(Article, stored.id, 0, 1, context.creator) == {:error, :foreign}
+        assert Revisions.unreadable_message(:foreign) =~ "another installation"
+
+        assert Revisions.set_entry_to_revision(Article, stored.id, 1, context.creator) ==
+                 {:error, {:revision, :foreign}}
+
+        # It can hold nothing up either
+        assert %{checked: %{undecodable_revisions: 0}} = Brando.Content.BlockAudit.scan()
+        assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+        assert %{title: "Now"} = Brando.Repo.get!(Article, stored.id)
+
+        # The one it could remap names no user of the source, at any depth
+        assert {:ok, {_, {0, article}}} = Revisions.get_revision(Article, stored.id, 0)
+
+        %{rows: [[bytes]]} =
+          query!(
+            ~s|SELECT encoded_entry FROM "tenant_#{site.key}_production".revisions WHERE entry_id = $1 AND revision = 0|,
+            [stored.id]
+          )
+
+        {:ok, 0, term} = Brando.EntryDocument.read(bytes)
+
+        for version <- [article, term] do
+          users = users(version)
+          for {_schema, id} <- users, do: assert(id == context.local.id)
+          named = Enum.map(users, &elem(&1, 0))
+          for schema <- [Article, Block, Var, GalleryObject], do: assert(schema in named)
+        end
+      end)
     end
 
     test "remaps every snapshot when there are more than one batch of them", context do
@@ -553,6 +666,15 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
     refute output =~ "Media at"
     refute Registry.get_site_by_key(context.site_key)
   end
+
+  # Every user id in a term, with the schema of the record it is in
+  defp users(%schema{} = record) do
+    own = for key <- [:creator_id, :updated_by_id], id = Map.get(record, key), do: {schema, id}
+    own ++ (record |> Map.from_struct() |> Map.values() |> Enum.flat_map(&users/1))
+  end
+
+  defp users(list) when is_list(list), do: Enum.flat_map(list, &users/1)
+  defp users(_value), do: []
 
   defp drop_configured({:ok, found}, languages),
     do: {:ok, Enum.reject(found, fn {language, _tables} -> language in languages end)}

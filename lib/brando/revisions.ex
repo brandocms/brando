@@ -9,15 +9,16 @@ defmodule Brando.Revisions do
 
   ## Old snapshots
 
-  A revision stores the entry's structs with `term_to_binary`, so decoding
-  one gives the structs as they were when it was taken: a field added to the
-  schema since (a block's `module_version` or `sync_uid`, say) is not a
-  key at all, not `nil`. Dot access on it raises `KeyError`, and a struct
-  pattern naming it does not match. Read fields of decoded revisions with
-  `Map.get/2`, as `Brando.Content.BlockIdentity` does.
+  A revision is a `Brando.EntryDocument`: the entry's structs as they were when
+  it was taken. A field added to the schema since (a block's `module_version` or
+  `sync_uid`, say) is not a key at all, not `nil`. Dot access on it raises
+  `KeyError`, and a struct pattern naming it does not match. Read fields of
+  revisions with `Map.get/2`, as `Brando.Content.BlockIdentity` does. Restoring
+  one leaves such a field as the entry has it.
   """
 
   use Brando.Query
+  use Gettext, backend: Brando.Gettext
   use Brando.Tracing.Decorator
 
   import Ecto.Query
@@ -26,8 +27,9 @@ defmodule Brando.Revisions do
   alias Brando.Cache
   alias Brando.Content
   alias Brando.Content.BlockIdentity
-  alias Brando.Content.Proposals.Baseline
+  alias Brando.Content.BlockReferences
   alias Brando.Content.Transfer.EntryCodec
+  alias Brando.EntryDocument
   alias Brando.Query
   alias Brando.Repo
   alias Brando.Revisions.Revision
@@ -136,8 +138,16 @@ defmodule Brando.Revisions do
   @decorate span("brando.revisions.create", schema: :entry_type, entry_id: :entry_id, revision_active: :set_active)
   def create_revision(%{__struct__: entry_type, id: entry_id} = entry, user, set_active, current?)
       when not is_nil(entry_id) do
+    insert_revision(entry, user, set_active, current?, fn ->
+      Repo.preload(entry, Brando.Blueprint.preloads_for(entry_type))
+    end)
+  end
+
+  def create_revision(%{id: nil}, _user, _set_active, _current?), do: {:error, {:entry, :not_persisted}}
+
+  # `snapshot` gives, under the entry's lock, what to store
+  defp insert_revision(%{__struct__: entry_type, id: entry_id}, user, set_active, current?, snapshot) do
     entry_type_binary = to_string(entry_type)
-    user_id = user_id(user)
 
     Repo.transaction(fn ->
       lock_entry!(entry_type, entry_id)
@@ -147,12 +157,10 @@ defmodule Brando.Revisions do
         deactivate_all_revisions(entry_type_binary, entry_id)
       end
 
-      snapshot = snapshot_entry(entry_type, entry)
-
       attrs = %{
         active: set_active,
-        creator_id: user_id,
-        encoded_entry: Utils.term_to_binary(snapshot),
+        creator_id: user_id(user),
+        encoded_entry: EntryDocument.store(snapshot.()),
         entry_id: entry_id,
         entry_type: entry_type_binary,
         metadata: %{},
@@ -168,8 +176,6 @@ defmodule Brando.Revisions do
       end
     end)
   end
-
-  def create_revision(%{id: nil}, _user, _set_active, _current?), do: {:error, {:entry, :not_persisted}}
 
   @doc """
   `create_revision/3` for many stored entries at once, with `description`
@@ -218,7 +224,7 @@ defmodule Brando.Revisions do
           active: set_active,
           creator_id: user_id(user),
           description: description,
-          encoded_entry: Utils.term_to_binary(entry),
+          encoded_entry: EntryDocument.store(entry),
           entry_id: entry.id,
           entry_type: entry_type_binary,
           metadata: %{},
@@ -311,15 +317,22 @@ defmodule Brando.Revisions do
   end
 
   @doc """
-  Create an inactive revision by applying params to a historical snapshot.
+  Create an inactive revision by applying params to a historical snapshot. What
+  that says nothing of, the new one doesn't either, unless the params change it.
   """
   def create_from_base_revision(entry_schema, base_revision_version, entry_id, entry_params, user) do
-    with {:ok, {_revision, {_revision_id, decoded_entry}}} <-
-           get_revision(entry_schema, entry_id, base_revision_version),
-         changeset <- entry_schema.changeset(decoded_entry, entry_params, user, nil, cast_blocks: true),
+    with {:ok, {_revision, document}} <- get_document(entry_schema, entry_id, base_revision_version),
+         base = EntryDocument.with_references(document),
+         held = Map.filter(base, fn {key, _value} -> EntryDocument.held?(base, key) end),
+         changeset =
+           entry_schema
+           |> EntryCodec.blank()
+           |> Map.merge(held)
+           |> entry_schema.changeset(entry_params, user, nil, cast_blocks: true),
          :ok <- Brando.Authorization.Boundary.change(user, :update, changeset),
          {:ok, updated_entry} <- Ecto.Changeset.apply_action(changeset, :update) do
-      create_revision(updated_entry, user, false)
+      revised = Map.take(updated_entry, Map.keys(held) ++ Map.keys(changeset.changes))
+      insert_revision(revised, user, false, fn -> true end, fn -> EntryDocument.with_references(revised) end)
     end
   end
 
@@ -446,16 +459,11 @@ defmodule Brando.Revisions do
     |> order_by([r], desc: r.revision)
     |> limit(1)
     |> fetch_and_decode()
+    |> referred()
   end
 
   @doc "Get and decode the active revision for an entry."
-  def get_active_revision(entry_type, entry_id) do
-    entry_type
-    |> revision_query(entry_id)
-    |> where([r], r.active == true)
-    |> limit(1)
-    |> fetch_and_decode()
-  end
+  def get_active_revision(entry_type, entry_id), do: entry_type |> get_document(entry_id, :active) |> referred()
 
   @doc """
   Restore an entry to a revision.
@@ -488,13 +496,13 @@ defmodule Brando.Revisions do
 
     restore_entry(entry_schema, entry_id, user, opts, fn ->
       revision = lock_revision!(entry_schema, entry_id, revision_number)
-      {decode_revision!(revision), revision}
+      {decode_revision!(revision, entry_schema), revision}
     end)
   end
 
   @doc """
   Restore an entry to `snapshot`, a copy of it kept outside the revisions
-  (`Brando.Content.Proposals.Baseline`): `decode_snapshot/3` gives it.
+  (`Brando.Content.Proposals.Baseline`): `Brando.EntryDocument.decode/3` gives it.
 
   It is put back exactly or not at all. When the entry would come out holding
   something else, `{:error, {:not_put_back, fields}}` names what: an address
@@ -529,15 +537,6 @@ defmodule Brando.Revisions do
     end)
   end
 
-  @doc "Encode an entry for `decode_snapshot/3`, as a revision stores it."
-  @spec encode_snapshot(struct()) :: binary()
-  def encode_snapshot(%_{} = entry), do: Utils.term_to_binary(entry)
-
-  @doc "Decode the snapshot of the entry `entry_id` of `entry_schema`."
-  @spec decode_snapshot(binary(), module(), integer()) :: {:ok, struct()} | {:error, :invalid_snapshot}
-  def decode_snapshot(snapshot, entry_schema, entry_id),
-    do: decode_revision(%{encoded_entry: snapshot, entry_type: to_string(entry_schema), entry_id: entry_id})
-
   # `fetch` gives, under the entry's lock, the entry to restore and the
   # revision that holds it, or nil for one the revisions do not hold.
   defp restore_entry(entry_schema, entry_id, user, opts, fetch) do
@@ -549,10 +548,10 @@ defmodule Brando.Revisions do
 
         {target_entry, revision} = fetch.()
 
-        current_entry = load_for_restore(entry_schema, entry_id, revision)
+        current_entry = load_for_restore(entry_schema, entry_id)
         # The entry is compared with this once it is put back, so it is loaded as
         # it is then: the preloads name lists of its rows that no save writes.
-        before = if is_nil(revision), do: Baseline.complete(Repo.get!(entry_schema, entry_id))
+        before = if is_nil(revision), do: EntryDocument.complete(Repo.get!(entry_schema, entry_id))
         target_entry = prepare_target(target_entry, current_entry, revision)
 
         # An entry in the trash is not published (the scheduled revision's
@@ -563,8 +562,8 @@ defmodule Brando.Revisions do
         if revision, do: cancel_pending_activation!(entry_schema, entry_id, revision.revision, publish?, user)
 
         current_entry =
-          if restore_missing_block_links!(entry_schema, entry_id, target_entry),
-            do: load_for_restore(entry_schema, entry_id, revision),
+          if restore_missing_block_links!(entry_schema, target_entry),
+            do: load_for_restore(entry_schema, entry_id),
             else: current_entry
 
         restore_params =
@@ -660,15 +659,13 @@ defmodule Brando.Revisions do
     end
   end
 
-  defp load_for_restore(entry_schema, entry_id),
-    do: entry_schema |> Repo.get!(entry_id) |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema))
-
-  # A snapshot holds everything the entry owns, the rows of its rows too, and
-  # is cast onto the same. A revision holds what the preloads name.
-  defp load_for_restore(entry_schema, entry_id, nil),
-    do: entry_schema |> load_for_restore(entry_id) |> EntryCodec.preload()
-
-  defp load_for_restore(entry_schema, entry_id, _revision), do: load_for_restore(entry_schema, entry_id)
+  # As deep as a document: with the rows of its rows, which are cast too
+  defp load_for_restore(entry_schema, entry_id) do
+    entry_schema
+    |> Repo.get!(entry_id)
+    |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema))
+    |> EntryCodec.preload()
+  end
 
   # What a snapshot's restore is authorized for. A save that publishes stamps an
   # entry without a date once it is authorized, so taking the stamp away again is
@@ -685,7 +682,7 @@ defmodule Brando.Revisions do
   # restored. On the way it can become something else: an address that is taken
   # gets a number, and a reference that is gone keeps the one the entry has.
   defp check_put_back(%entry_schema{id: id} = snapshot, before, nil) do
-    case Baseline.unexpected(Repo.get!(entry_schema, id), snapshot, before) do
+    case EntryDocument.unexpected(Repo.get!(entry_schema, id), snapshot, before) do
       [] -> :ok
       fields -> {:error, {:not_put_back, fields}}
     end
@@ -693,8 +690,8 @@ defmodule Brando.Revisions do
 
   defp check_put_back(_target_entry, _before, _revision), do: :ok
 
-  defp prepare_target(%entry_schema{} = snapshot, current_entry, nil),
-    do: entry_schema |> unlink_gone_blocks(snapshot) |> expire(current_entry) |> publish_due(current_entry)
+  defp prepare_target(snapshot, current_entry, nil),
+    do: snapshot |> unlink_gone_blocks() |> expire(current_entry) |> publish_due(current_entry)
 
   defp prepare_target(%entry_schema{} = target_entry, current_entry, _revision),
     do: clear_invalid_colors(target_entry, entry_schema, current_entry.id)
@@ -745,7 +742,7 @@ defmodule Brando.Revisions do
   end
 
   defp settle_blocks(entry_schema, entry, target_entry, _revision) do
-    settled = Content.Blocks.sync_restored_blocks(entry, index_blocks(entry_schema, target_entry))
+    settled = Content.Blocks.sync_restored_blocks(entry, target_entry)
     {:ok, if(settled == [], do: entry, else: load_for_restore(entry_schema, entry.id))}
   end
 
@@ -793,8 +790,28 @@ defmodule Brando.Revisions do
     end
   end
 
-  @doc "Get and decode a numbered revision."
-  def get_revision(entry_type, entry_id, revision_number) do
+  @doc """
+  Get and decode a numbered revision: `{:ok, {revision, {number, entry}}}`, `:error`
+  when there is none, or `{:error, {:revision, reason}}` when it cannot be read
+  (`Brando.EntryDocument.decode/3`).
+
+  The entry is as it was, without the keys its schema has got since. The records
+  it refers to are as they are now (`Brando.EntryDocument.with_references/1`).
+  """
+  def get_revision(entry_type, entry_id, revision_number),
+    do: entry_type |> get_document(entry_id, revision_number) |> referred()
+
+  @doc """
+  The document a numbered revision holds, or the `:active` one, without the
+  records it refers to: `{:ok, {revision, document}}`, or as `get_revision/3`.
+  """
+  @spec get_document(module(), term(), :active | integer() | binary()) ::
+          {:ok, {revision(), struct()}} | :error | {:error, {:revision, term()}}
+  def get_document(entry_type, entry_id, :active) do
+    entry_type |> revision_query(entry_id) |> where([r], r.active == true) |> limit(1) |> fetch_and_decode()
+  end
+
+  def get_document(entry_type, entry_id, revision_number) do
     revision_number = normalize_revision_number(revision_number)
 
     entry_type
@@ -804,9 +821,26 @@ defmodule Brando.Revisions do
     |> fetch_and_decode()
   end
 
-  defp snapshot_entry(entry_type, entry) do
-    Repo.preload(entry, Brando.Blueprint.preloads_for(entry_type))
-  end
+  @doc """
+  Why a stored revision cannot be read, for its editor: the `reason` of
+  `{:error, {:revision, reason}}`.
+  """
+  @spec unreadable_message(EntryDocument.problem()) :: String.t()
+  def unreadable_message({:newer_format, _version}),
+    do: gettext("A newer release of Brando stored this revision, and this one cannot read it. It has not been changed.")
+
+  def unreadable_message(:foreign),
+    do:
+      gettext(
+        "This revision was imported from another installation and names something this one lacks. It cannot be read."
+      )
+
+  def unreadable_message(_reason), do: gettext("The stored content of this revision is damaged and cannot be read.")
+
+  defp referred({:ok, {revision, document}}),
+    do: {:ok, {revision, {revision.revision, EntryDocument.with_references(document)}}}
+
+  defp referred(error), do: error
 
   defp cancel_pending_activation!(_entry_schema, _entry_id, _revision_number, true, _user), do: :ok
 
@@ -895,9 +929,8 @@ defmodule Brando.Revisions do
   defp prepare_restore_params(target_entry, current_entry, publish?, user, form) do
     params =
       target_entry
-      |> Utils.map_from_struct()
-      |> Enum.reject(fn {key, _value} -> rendered?(key) end)
-      |> Map.new()
+      |> EntryDocument.to_params(current_entry)
+      |> Map.reject(fn {key, _value} -> rendered?(key) end)
       |> Map.drop([:unpublish_at, :deleted_at])
       |> drop_obfuscated_if_trashed(target_entry)
       |> drop_obfuscated_if_trashed(current_entry)
@@ -1002,20 +1035,30 @@ defmodule Brando.Revisions do
   end
 
   # A snapshot's root block whose row is gone is inserted again: its join row
-  # names neither. A row with its id and another uid is another block, in an
-  # environment put back from an archive.
-  defp unlink_gone_blocks(entry_schema, snapshot) do
-    fields = if function_exported?(entry_schema, :__blocks_fields__, 0), do: entry_schema.__blocks_fields__(), else: []
-
-    Enum.reduce(fields, snapshot, fn field, snapshot ->
-      Map.replace_lazy(snapshot, :"entry_#{field.name}", &unlink_gone/1)
+  # names neither.
+  defp unlink_gone_blocks(%entry_schema{} = snapshot) do
+    Enum.reduce(entry_schema.__blocks_fields__(), snapshot, fn field, snapshot ->
+      Map.replace_lazy(snapshot, :"entry_#{field.name}", &unlink_gone(&1, snapshot))
     end)
   end
 
-  defp unlink_gone(links) do
-    ids = Enum.map(links, & &1.block_id)
-    uids = Map.new(Repo.all(from(b in Content.Block, where: b.id in ^ids, select: {b.id, b.uid})))
-    Enum.map(links, &if(uids[&1.block_id] == &1.block.uid, do: &1, else: Map.drop(&1, [:id, :block_id])))
+  defp unlink_gone(links, entry) do
+    present = present_blocks(links, entry)
+    Enum.map(links, &if(&1.block_id in present, do: &1, else: Map.drop(&1, [:id, :block_id])))
+  end
+
+  # The ids of the blocks `links` place in `entry` whose rows still are those
+  # blocks. A row with the id and another uid is another block, in an environment
+  # put back from an archive, and so is one another entry has by now.
+  defp present_blocks(links, %entry_schema{id: entry_id}) do
+    ids = Enum.map(links, &Map.get(&1, :block_id))
+    uids = Map.new(Repo.all(from(b in Content.Block, where: b.id in ^Enum.reject(ids, &is_nil/1), select: {b.id, b.uid})))
+    held = uids |> Map.keys() |> BlockReferences.list_entries_for_block_ids(include_deleted: true)
+
+    for %{block_id: id, block: %{uid: uid}} <- links,
+        uids[id] == uid and Enum.all?(Map.get(held, id, []), &(&1 == {entry_schema, entry_id})),
+        into: MapSet.new(),
+        do: id
   end
 
   # Removing a root block deletes its entry-specific join row while the shared
@@ -1023,17 +1066,19 @@ defmodule Brando.Revisions do
   # tree so Ecto can match and update the existing nested block instead of
   # trying to insert a new belongs_to alongside the old `block_id`. Whether
   # it relinked any.
-  defp restore_missing_block_links!(entry_schema, entry_id, target_entry) do
+  defp restore_missing_block_links!(entry_schema, target_entry) do
     function_exported?(entry_schema, :__blocks_fields__, 0) and
       Enum.sum_by(entry_schema.__blocks_fields__(), fn field ->
         assoc = :"entry_#{field.name}"
         schema = entry_schema.__schema__(:association, assoc).related
 
-        target_entry
-        |> Map.get(assoc, [])
+        # A field the revision does not say anything of keeps the entry's blocks
+        links = if EntryDocument.held?(target_entry, assoc), do: Map.get(target_entry, assoc), else: []
+
+        links
         |> Enum.reject(&is_nil(Map.get(&1, :id)))
         |> link_batches()
-        |> Enum.sum_by(&restore_block_links!(schema, entry_id, &1))
+        |> Enum.sum_by(&restore_block_links!(schema, target_entry, &1))
       end) > 0
   end
 
@@ -1057,35 +1102,26 @@ defmodule Brando.Revisions do
     )
   end
 
-  defp restore_block_links!(schema, entry_id, links) do
-    present = existing_ids(schema, Enum.map(links, & &1.id))
-
-    rows =
-      for link <- links, not MapSet.member?(present, link.id) do
-        %{id: link.id, entry_id: entry_id, block_id: Map.get(link, :block_id), sequence: Map.get(link, :sequence)}
-      end
-
-    insert_block_links!(schema, rows)
+  defp restore_block_links!(schema, entry, links) do
+    ids = Enum.map(links, & &1.id)
+    linked = from(link in schema, where: link.id in ^ids, select: link.id) |> Repo.all() |> MapSet.new()
+    links |> Enum.reject(&MapSet.member?(linked, &1.id)) |> insert_block_links!(schema, entry)
   end
 
-  defp insert_block_links!(_schema, []), do: 0
+  defp insert_block_links!([], _schema, _entry), do: 0
 
-  defp insert_block_links!(schema, rows) do
-    block_schema = schema.__schema__(:association, :block).related
-    blocks = existing_ids(block_schema, Enum.map(rows, & &1.block_id))
+  defp insert_block_links!(links, schema, entry) do
+    present = present_blocks(links, entry)
 
-    if missing = Enum.find(rows, &(not MapSet.member?(blocks, &1.block_id))) do
-      Repo.rollback({:revision, {:missing_block, missing.block_id}})
-    end
+    rows =
+      for link <- links do
+        block_id = Map.get(link, :block_id)
+        unless block_id in present, do: Repo.rollback({:revision, {:missing_block, block_id}})
+        %{id: link.id, entry_id: entry.id, block_id: block_id, sequence: Map.get(link, :sequence)}
+      end
 
     {count, _} = Repo.insert_all(schema, rows, on_conflict: :nothing)
     count
-  end
-
-  defp existing_ids(schema, ids) do
-    from(row in schema, where: row.id in ^ids, select: row.id)
-    |> Repo.all()
-    |> MapSet.new()
   end
 
   defp maybe_put_existing(params, key, value) do
@@ -1102,15 +1138,14 @@ defmodule Brando.Revisions do
 
   defp fetch_and_decode(query) do
     case Repo.one(query) do
-      nil -> :error
-      revision -> decode_result(revision)
-    end
-  end
+      nil ->
+        :error
 
-  defp decode_result(revision) do
-    case decode_revision(revision) do
-      {:ok, entry} -> {:ok, {revision, {revision.revision, entry}}}
-      {:error, reason} -> {:error, {:revision, reason}}
+      %{entry_type: entry_type, entry_id: entry_id} = revision ->
+        case EntryDocument.decode(revision.encoded_entry, entry_type, entry_id) do
+          {:ok, document} -> {:ok, {revision, document}}
+          {:error, reason} -> {:error, {:revision, reason}}
+        end
     end
   end
 
@@ -1129,16 +1164,21 @@ defmodule Brando.Revisions do
 
   Returns `{%{block_id => [%{entry_type:, entry_id:, revision:}]}, undecodable}`;
   `undecodable` counts revisions that could not be read at all, whose blocks
-  are therefore unknown.
+  are therefore unknown. One an import sealed (`EntryDocument.seal/1`) can never
+  be restored, so it needs none.
   """
   @spec held_block_ids() :: {%{optional(integer()) => [map()]}, non_neg_integer()}
   def held_block_ids do
     from(r in Revision, select: map(r, [:entry_type, :entry_id, :revision, :encoded_entry]))
     |> Repo.all()
     |> Enum.reduce({%{}, 0}, fn revision, {held, undecodable} ->
-      case decode_for_audit(revision.encoded_entry) do
-        {:ok, entry} ->
+      # As it was written: a block in a record it embeds counts as held too
+      case EntryDocument.read(revision.encoded_entry) do
+        {:ok, _format, entry} ->
           {hold_block_ids(held, entry, revision), undecodable}
+
+        {:error, :foreign} ->
+          {held, undecodable}
 
         {:error, _} ->
           {held, undecodable + 1}
@@ -1152,12 +1192,6 @@ defmodule Brando.Revisions do
     entry
     |> collect_block_ids(MapSet.new())
     |> Enum.reduce(held, fn id, acc -> Map.update(acc, id, [holder], &[holder | &1]) end)
-  end
-
-  defp decode_for_audit(encoded_entry) do
-    {:ok, :erlang.binary_to_term(encoded_entry)}
-  rescue
-    _ -> {:error, :invalid_snapshot}
   end
 
   # Every block id in a decoded entry, however deep: a block struct's own id,
@@ -1184,30 +1218,9 @@ defmodule Brando.Revisions do
   defp collect_block_ids(tuple, acc) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> collect_block_ids(acc)
   defp collect_block_ids(_other, acc), do: acc
 
-  defp safe_decode(encoded_entry) do
-    {:ok, :erlang.binary_to_term(encoded_entry, [:safe])}
-  rescue
-    _ -> {:error, :invalid_snapshot}
-  end
-
-  defp decode_revision(revision) do
-    with {:ok, entry} <- safe_decode(revision.encoded_entry),
-         true <- valid_revision_entry?(entry, revision) do
-      {:ok, entry}
-    else
-      _ -> {:error, :invalid_snapshot}
-    end
-  end
-
-  defp valid_revision_entry?(%{__struct__: entry_schema, id: entry_id}, revision) do
-    to_string(entry_schema) == revision.entry_type and entry_id == revision.entry_id
-  end
-
-  defp valid_revision_entry?(_entry, _revision), do: false
-
-  defp decode_revision!(revision) do
-    case decode_revision(revision) do
-      {:ok, entry} -> entry
+  defp decode_revision!(revision, entry_schema) do
+    case EntryDocument.decode(revision.encoded_entry, entry_schema, revision.entry_id) do
+      {:ok, document} -> document
       {:error, reason} -> Repo.rollback({:revision, reason})
     end
   end

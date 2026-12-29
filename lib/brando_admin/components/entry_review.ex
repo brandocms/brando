@@ -174,6 +174,7 @@ defmodule BrandoAdmin.Components.EntryReview do
     )
   end
 
+  defp ready(socket, {:error, reason}), do: assign(socket, result: {:error, reason}, consumers: nil, page: nil)
   defp ready(socket, _), do: assign(socket, result: :error, consumers: nil, page: nil)
 
   defp scoped_prepare(request, user, versions, target, origin) do
@@ -215,6 +216,7 @@ defmodule BrandoAdmin.Components.EntryReview do
         page: page
       }
     else
+      {:error, reason} -> {:error, reason}
       _ -> :error
     end
   end
@@ -390,6 +392,9 @@ defmodule BrandoAdmin.Components.EntryReview do
           </form>
           <p :if={@result == :loading} role="status">{gettext("Preparing the visual comparison…")}</p>
           <p :if={@result == :error} role="alert">{gettext("This version is no longer available. Reopen the comparison.")}</p>
+          <p :if={match?({:error, _}, @result)} role="alert">
+            {Brando.Revisions.unreadable_message(elem(@result, 1))}
+          </p>
           <%= if is_map(@result) do %>
             <div class="review-toolbar">
               <nav :if={@result.visual} class="pill-tabs pill-tabs--small" aria-label={gettext("Comparison view")}>

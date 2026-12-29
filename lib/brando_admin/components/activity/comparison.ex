@@ -6,6 +6,7 @@ defmodule BrandoAdmin.Components.Activity.Comparison do
   """
   import Ecto.Query
 
+  alias Brando.EntryDocument
   alias Brando.Revisions
   alias Brando.Revisions.Revision
   alias BrandoAdmin.Components.Form.DraftPreview
@@ -29,16 +30,24 @@ defmodule BrandoAdmin.Components.Activity.Comparison do
   @doc """
   Compare revision `from` with revision `to` of entry `entry_id`. Uses the
   latest revision before `from` that is still kept when `from` was purged.
-  Returns `{:ok, %{from: from, to: to, sections: sections}}` or `:error` when
-  either side is gone.
+  A field or a list one of them says nothing of, since the schema got it later, is
+  left out, and records they refer to are named as they are now.
+
+  Returns `{:ok, %{from: from, to: to, sections: sections}}`, `:error` when either
+  side is gone, or `{:error, reason}` when one cannot be read
+  (`Brando.Revisions.unreadable_message/1`).
   """
   def build(schema, entry_id, from, to, user) do
     from = kept_at_or_before(schema, entry_id, from)
 
     with true <- is_integer(from),
          blueprint when not is_nil(blueprint) <- schema.__form__(:default),
-         {:ok, {_, {_, before}}} <- Revisions.get_revision(schema, entry_id, from),
-         {:ok, {_, {_, after_entry}}} <- Revisions.get_revision(schema, entry_id, to) do
+         {:ok, {_, before}} <- Revisions.get_document(schema, entry_id, from),
+         {:ok, {_, after_entry}} <- Revisions.get_document(schema, entry_id, to) do
+      [before, after_entry] =
+        for document <- EntryDocument.comparable([before, after_entry]),
+            do: document |> EntryDocument.fill() |> EntryDocument.with_references()
+
       sections =
         DraftPreview.comparisons(
           Drafts.saved_payload(schema, blueprint, before, user),
@@ -49,6 +58,7 @@ defmodule BrandoAdmin.Components.Activity.Comparison do
 
       {:ok, %{from: from, to: to, sections: sections}}
     else
+      {:error, {:revision, reason}} -> {:error, reason}
       _ -> :error
     end
   rescue
