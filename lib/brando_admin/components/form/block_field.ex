@@ -3449,9 +3449,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       )
 
     cond do
-      socket.assigns.block_ops.order != [] or not offered? -> {:noreply, socket}
-      container_ref -> {:noreply, insert_root_container_with_module(socket, container_ref, module_ref)}
-      true -> {:noreply, insert_root_module(socket, module_ref, 0)}
+      socket.assigns.block_ops.order != [] or not offered? ->
+        {:noreply, socket}
+
+      container_ref ->
+        {:noreply, if_allowed(socket, nil, &insert_root_container_with_module(&1, container_ref, module_ref))}
+
+      true ->
+        {:noreply, insert_root_module(socket, module_ref, 0)}
     end
   end
 
