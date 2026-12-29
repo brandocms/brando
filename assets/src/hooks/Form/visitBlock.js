@@ -134,7 +134,8 @@ function findBlock(uid) {
   return block?.matches('.deleted') ? null : block
 }
 
-// A drawer sits beside its owner, not in it.
+// A drawer sits beside its owner, not in it. An entry field's note has no
+// block for an owner.
 function around(el) {
   return el.matches(SLOT)
     ? findBlock(el.parentElement.dataset.parent_uid)
@@ -156,10 +157,10 @@ async function open(block, inside, drawers, signal) {
   let slots = []
   for (let el = inside ? block : around(block); el; el = around(el)) {
     if (el.matches(SLOT)) {
-      const slot = slotControls(el)
-      if (slot.drawer.matches('.visible')) continue
-      if (drawers && slot.button) {
-        slots.unshift(slot)
+      const { drawer, opening } = slotControls(el)
+      if (drawer.matches('.visible')) continue
+      if (drawers && opening) {
+        slots.unshift(el)
         continue
       }
       shown = null
@@ -185,55 +186,97 @@ async function open(block, inside, drawers, signal) {
   // to what is in it.
   if (growing.length) await Promise.allSettled(growing)
   for (const slot of slots) {
-    if (signal.aborted) return null
-    await openSlot(slot, signal)
+    if (await openSlot(slot, signal)) continue
+    const closed = drawnNow(slot)
+    return closed && around(closed)
   }
   return shown
 }
 
-// A marker pasted into another text can share the footnote's uid, but only the
-// original one can open its drawer.
+// A patch can draw a collection anew while its drawer is being opened.
+const drawnNow = slot => slot.isConnected ? slot : findBlock(slot.dataset.blockSlot)
+
+// How a collection's drawer is opened and closed: what to push, and to whom.
+// `opening` is null when nothing here can open it.
 function slotControls(slot) {
-  const owner = findBlock(slot.parentElement.dataset.parent_uid)?.querySelector(':scope > .block')
-  const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value
-  const button = owner && name && owner.querySelector(slot.dataset.slotKind === 'footnote'
-    ? `[data-footnote-ref="${CSS.escape(name)}"] .tiptap-footnote[data-footnote-uid="${CSS.escape(slot.dataset.blockSlot)}"]`
-    : `.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
+  const { blockSlot: uid, slotKind } = slot.dataset
+  const drawer = slot.querySelector(':scope > .block-slot-drawer')
+  const name = slot.querySelector(':scope > form input[name$="[slot_name]"]')?.value || ''
+  // Without a block it belongs to an entry field, and the block field around it
+  // only stores it: the form opens it, and the drawer closes itself.
+  const parent = slot.parentElement.dataset.parent_uid
+  const owner = parent ? findBlock(parent)?.querySelector(':scope > .block') : slot.closest('.brando-form')
+  const block = parent && owner && `#${CSS.escape(owner.id)}`
+
+  let control
+  let opening
+  if (slotKind === 'footnote') {
+    // A marker pasted into another text can share the note's uid, but only the
+    // original one can open it. The text may not be drawn yet: its input has
+    // the marker too.
+    const text = owner?.querySelector(`[${parent ? 'data-footnote-ref' : 'data-footnote-field'}="${CSS.escape(name)}"]`)
+    if (text?.querySelector('.tiptap-text').value.includes(`data-footnote-uid="${uid}"`)) control = text
+    const number = text?.querySelector(`.tiptap-footnote[data-footnote-uid="${CSS.escape(uid)}"]`)?.dataset.number
+    opening = {
+      to: block || text?.closest('form'),
+      event: 'open_footnote',
+      value: { uid, number, [parent ? 'ref_name' : 'field']: name },
+    }
+  } else {
+    control = owner?.querySelector(`.block-region-entry[phx-value-ref_name="${CSS.escape(name)}"]`)
+    opening = { to: block, event: 'open_block_slot', value: { ref_name: name } }
+  }
+
   return {
-    uid: slot.dataset.blockSlot,
-    drawer: slot.querySelector(':scope > .block-slot-drawer'),
-    button: button?.matches(':disabled') ? null : button,
-    owner,
-    name,
+    drawer,
+    opening: control && !control.matches(':disabled') && !control.closest('[inert]') ? opening : null,
+    closing: { to: block || drawer, event: 'close_block_slot', value: parent ? { slot_uid: uid } : {} },
   }
 }
 
+// Opens a collection's drawer, and says whether it shows. One drawn anew
+// meanwhile is asked for again. So is an entry field's note: its block field
+// opens it after the form has answered, and the second answer comes after
+// that. A drawer that is still closed then has been refused.
+async function openSlot(slot, signal) {
+  for (let asked = 0; !signal.aborted; asked++) {
+    const current = drawnNow(slot)
+    if (!current) return false
+    const { drawer, opening, closing } = slotControls(current)
+    if (drawer.matches('.visible')) return true
+    if (!opening || asked === 2) return false
+    await askToOpen(drawer, opening, closing, signal)
+  }
+  return false
+}
+
 // Goes on as soon as the patch opens the drawer, before the dialog's default
-// focus on the next frames.
-function openSlot({ uid, drawer, button, owner, name }, signal) {
+// focus on the next frames, or when the answer is in without one.
+function askToOpen(drawer, opening, closing, signal) {
   // The drawer asks for itself (the BlockSlot hook). LiveView then keeps it
-  // from patches until its owner has answered.
-  const ask = (event, value) => drawer.dispatchEvent(
-    new CustomEvent('brando:slot:push', { detail: { to: `#${CSS.escape(owner.id)}`, event, value } }))
+  // from patches until it has been answered.
+  const push = (request, answered) => drawer.dispatchEvent(
+    new CustomEvent('brando:slot:push', { detail: { ...request, answered } }))
 
   return new Promise(resolve => {
+    let finished = false
     const observer = new MutationObserver(() => {
       if (drawer.matches('.visible')) finish()
     })
     const finish = () => {
+      // The answer still comes to a visit that was given up.
+      if (finished) return
+      finished = true
       observer.disconnect()
       signal.removeEventListener('abort', finish)
       // Cancel in request order, before the next visit can open this or
       // another drawer: the late patch then never shows.
-      if (signal.aborted && drawer.isConnected && owner.isConnected) ask('close_block_slot', { slot_uid: uid })
+      if (signal.aborted && drawer.isConnected) push(closing)
       resolve()
     }
     signal.addEventListener('abort', finish)
     observer.observe(drawer, { attributes: true, attributeFilter: ['class'] })
-    // LiveView ignores clicks on a button awaiting a reply. Leave the region's
-    // button free for this editor. A marker's click pushes its own event.
-    if (button.matches('.tiptap-footnote')) button.click()
-    else ask('open_block_slot', { ref_name: name })
+    push(opening, finish)
   })
 }
 

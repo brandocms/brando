@@ -34,11 +34,20 @@ export default app => {
       this.el.addEventListener('keydown', this.slotKeydown)
       // A visit to a block in here (`Form/visitBlock.js`) opens the drawer
       // through its owner, and closes it again when it is given up. Pushed
-      // from the drawer, which keeps a late patch from opening it.
-      this.slotPush = ({ detail: { to, event, value } }) => this.pushEventTo(to, event, value)
+      // from the drawer, which keeps a late patch from opening it. The visit
+      // waits for the answer (`answered`), which a lost connection or a drawer
+      // taken away never brings.
+      this.slotPush = ({ detail: { to, event, value, answered } }) => {
+        this.slotAnswered = answered
+        this.pushEventTo(to, event, value).then(answered)
+      }
       this.el.addEventListener('brando:slot:push', this.slotPush)
     },
+    disconnected() {
+      this.slotAnswered?.()
+    },
     destroyed() {
+      this.slotAnswered?.()
       this.el.removeEventListener('keydown', this.slotKeydown)
       this.el.removeEventListener('brando:slot:push', this.slotPush)
       modal.destroyed.call(this)

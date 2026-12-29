@@ -251,9 +251,13 @@ const collection = () => {
   slot.parts['.block-slot-drawer'] = drawer
   slot.parts['[slot_name]'] = { value: 'sidebar' }
   frame.parts['.block-region-entry'] = new Element('button', frame)
-  drawer.addEventListener('brando:slot:push', ({ detail: { to, event, value } }) => log.push([to, event, value]))
+  const answers = []
+  drawer.addEventListener('brando:slot:push', ({ detail: { to, event, value, answered } }) => {
+    log.push([to, event, value])
+    answers.push(() => answered?.())
+  })
   add('inside', drawer)
-  return { drawer, owner, frame, open: () => { drawer.classes.add('visible'); drawer.changed() } }
+  return { slot, drawer, owner, frame, answers, open: () => { drawer.classes.add('visible'); drawer.changed() } }
 }
 const opening = ['#block-owner', 'open_block_slot', { ref_name: 'sidebar' }]
 const closing = ['#block-owner', 'close_block_slot', { slot_uid: 'slot' }]
@@ -269,13 +273,93 @@ test('what hides a block is opened, blocks from the inside out and then the draw
 })
 
 test('a visit given up closes the drawer it asked for before the next one asks', async () => {
-  collection()
+  const { answers } = collection()
   visitBlock('inside')
   await settle()
   log = []
   visitBlock('inside')
   await settle()
   assert.deepEqual(log, [closing, opening])
+
+  // Its answer comes when the next has asked: closing now would undo that.
+  answers[0]()
+  await settle()
+  assert.deepEqual(log, [closing, opening])
+})
+
+test('a drawer that is refused is asked for once more, and then left for its owner', async () => {
+  const { answers } = collection()
+  visitBlock('inside', at => { log.push(`then ${at.name}`) })
+  await settle()
+  log = []
+  answers[0]()
+  await settle()
+  assert.deepEqual(log, [opening])
+  answers[1]()
+  await settle()
+  assert.deepEqual(log, [opening, 'then owner', 'scroll owner start'])
+})
+
+test('a drawer drawn anew while it opens is asked for again, and one that is gone ends the visit', async () => {
+  const first = collection()
+  visitBlock('inside', at => { log.push(`then ${at?.name}`) })
+  await settle()
+  first.slot.isConnected = first.drawer.isConnected = false
+  const second = collection()
+  page.elements['slot-slot'] = second.slot
+  log = []
+  first.answers[0]()
+  await settle()
+  assert.deepEqual(log, [opening])
+  second.open()
+  await settle()
+  assert.deepEqual(log, [opening, 'then inside', 'scroll inside start'])
+
+  second.drawer.classes.delete('visible')
+  visitBlock('inside', at => { log.push(`then ${at?.name}`) })
+  await settle()
+  second.slot.isConnected = false
+  delete page.elements['slot-slot']
+  log = []
+  second.answers.at(-1)()
+  await settle()
+  assert.deepEqual(log, ['then undefined'])
+})
+
+test('a region or note in a part of the page that takes no input is left for its owner', async () => {
+  const { frame } = collection()
+  frame.closest = selector => selector === '[inert]' ? frame : null
+  visitBlock('inside', at => { log.push(at.name) })
+  await settle()
+  assert.deepEqual(log, ['expand container', 'owner', 'scroll owner start'])
+})
+
+test("an entry field's note is opened by the form, once its field refers to it", async () => {
+  const { slot, drawer, answers } = collection()
+  const form = new Element('form', null, 'brando-form')
+  const mainForm = new Element('main form', form, 'main-form')
+  const field = new Element('field', mainForm)
+  field.closest = selector => selector === 'form' ? mainForm : null
+  form.parts['data-footnote-field="sidebar"'] = field
+  field.parts['.tiptap-text'] = { value: '<p>A text</p>' }
+  slot.dataset.slotKind = 'footnote'
+  slot.parentElement = new Element('row', form)
+  visitBlock('inside', at => { log.push(at) })
+  await settle()
+  assert.deepEqual(log, [null], 'no longer referred to')
+
+  log = []
+  field.parts['.tiptap-text'].value = '<p>A text<sup data-footnote-uid="slot">•</sup></p>'
+  visitBlock('inside')
+  await settle()
+  assert.deepEqual(log, [[mainForm, 'open_footnote', { uid: 'slot', number: undefined, field: 'sidebar' }]])
+
+  // The form has answered, the block field has yet to open it.
+  answers[0]()
+  await settle()
+  assert.equal(log.length, 2)
+  visitBlock('inside')
+  assert.deepEqual(log[2], [drawer, 'close_block_slot', {}])
 })
 
 test('nothing is opened in a block field the form hides', async () => {

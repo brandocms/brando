@@ -391,4 +391,90 @@ test.describe('Going to a block', () => {
     await expect(nameField(page)).toBeFocused()
     expect(await page.evaluate(() => window.scrollY)).toBe(place)
   })
+
+  const addNotesArticle = async page => {
+    await page.locator('.blocks-wrapper > .blocks-content > .block-plus-wrapper button.block-plus').click()
+    await page.getByRole('button', { name: '09 NOTES & REGIONS' }).click()
+    await page.getByRole('button', { name: 'Article with notes', exact: true }).click()
+    await syncLV(page)
+    return page.locator('.block[data-block-type="module"]').filter({ has: page.locator('[data-footnote-ref="text"]') })
+  }
+
+  test('typing right after a footnote is added leaves it the focus', async ({ page }) => {
+    const socket = await replies(page)
+    await openEditor(page)
+    const notes = await addNotesArticle(page)
+    await notes.locator('.tiptap').first().click()
+    await expect(notes.locator('.tiptap[contenteditable="true"]').first()).toBeFocused()
+
+    const drawer = page.locator('.block-slot-drawer.visible')
+    const added = socket.replyTo('create_footnote')
+    const committing = socket.sent(message => message.includes('"commit_tiptap"'))
+    const answered = socket.received(added)
+    socket.hold()
+    await page.getByRole('button', { name: 'Legg til fotnote', exact: true }).click()
+    await answered
+    socket.releaseThrough(added)
+    await committing
+    // The dialog has taken the focus: Space must not press its button.
+    await expect.poll(() => drawer.evaluate(el => el.contains(document.activeElement))).toBe(true)
+    for (const key of ['Shift', 'a', 'Space']) await page.keyboard.press(key)
+    socket.release()
+
+    const note = drawer.locator('.tiptap')
+    await expect(note).toBeFocused()
+    await page.keyboard.type('En kilde')
+    await expect(note).toHaveText('En kilde')
+  })
+
+  test('a tab that does not edit goes to the block that holds a region it cannot open', async ({ page }) => {
+    await openEditor(page)
+    const notes = await addNotesArticle(page)
+    const owner = await notes.getAttribute('data-block-uid')
+    await page.getByRole('button', { name: /^Further reading/ }).click()
+    const drawer = page.locator('.block-slot-drawer.visible')
+    await drawer.getByRole('button', { name: 'Legg til blokk', exact: true }).click()
+    await page.getByRole('button', { name: 'Note text', exact: true }).click()
+    await syncLV(page)
+    const uid = await drawer.locator('.block[data-block-type="module"]').getAttribute('data-block-uid')
+    await drawer.getByRole('button', { name: 'Ferdig', exact: true }).click()
+    await save(page)
+
+    const second = await page.context().newPage()
+    await second.goto(`/admin/pages/update/1?block=${uid}`)
+    await expect(second.locator(`#base-block-${owner}`)).toHaveClass(/is-deep-linked/)
+    await expect(second.getByTestId('tab-notice')).toBeVisible()
+    await expect(second.locator(`#block-${owner}`)).toBeInViewport()
+    await expect(second.locator('.block-slot-drawer.visible')).toHaveCount(0)
+    await second.close()
+  })
+
+  test('a link to a block in a footnote of an entry field opens its drawer', async ({ page }) => {
+    const factory = async (schema, attributes) => {
+      const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      return (await response.json()).id
+    }
+    const client = await factory('E2eProject.Projects.Client', {
+      name: 'Field note', slug: 'field-note', status: 'published', language: 'en',
+    })
+    const project = await factory('E2eProject.Projects.Project', {
+      title: 'Field note', slug: 'field-note', introduction: '<p>A text with a source.</p>', client_id: client, status: 'draft', language: 'en',
+    })
+    await page.goto(`/admin/projects/projects/update/${project}`)
+    await syncLV(page)
+    await page.locator('[data-footnote-field="introduction"] .tiptap').click()
+    await page.getByRole('button', { name: 'Add footnote', exact: true }).click()
+    const drawer = page.locator('.block-slot-drawer.visible')
+    await expect(drawer.locator('.tiptap')).toBeFocused()
+    await drawer.locator('.tiptap').fill('The source.')
+    const uid = await drawer.locator('.block[data-block-type="module"]').getAttribute('data-block-uid')
+    await drawer.getByRole('button', { name: 'Done', exact: true }).click()
+    await save(page)
+
+    await page.goto(`/admin/projects/projects/update/${project}?block=${uid}`)
+    await expect(drawer.locator(`#base-block-${uid}`)).toHaveClass(/is-deep-linked/)
+    await expect(drawer.locator(`#base-block-${uid}`)).toBeInViewport()
+    await expect(drawer.getByRole('heading', { name: 'Footnote', exact: true })).toBeVisible()
+  })
 })
