@@ -1,6 +1,8 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
-import { clickPreviewContent, getPreviewFrame, syncLV, waitForPreviewReady, withRealMotion } from '../../utils'
+import {
+  clickPreviewContent, dropConnection, getPreviewFrame, restoreConnection, routeLiveSocket, syncLV, waitForPreviewReady, withRealMotion,
+} from '../../utils'
 
 // Going to a block (`Form/visitBlock.js`): the outline, a note, an undo, a
 // refused save, a link from the website and the linked preview take the same
@@ -38,6 +40,24 @@ test.describe('Going to a block', () => {
     const menu = block.locator(':scope > form > .block-toolbar .block-action-dropdown')
     await menu.getByRole('button', { name: 'Handlinger', exact: true }).click()
     await menu.locator('.block-action-dropdown-content').getByRole('button', { name, exact: true }).click()
+  }
+
+  const togglerOf = block => block.locator(':scope > form > .block-toolbar label.toggler')
+  const outline = page => page.locator('[id^="block-field-"][id$="-outline"]')
+
+  const openOutline = async page => {
+    await page.getByRole('button', { name: 'Oppsett', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Blokkdisposisjon' }).click()
+  }
+
+  const chooseInOutline = async (page, block) => {
+    const uid = await block.getAttribute('data-block-uid')
+    await outline(page).locator(`#outline-${uid} > .outline-item-row`).click()
+  }
+
+  const save = async page => {
+    await page.keyboard.press('ControlOrMeta+s')
+    await expect(page.locator('.draft-save-state').first()).toHaveAttribute('data-state', 'clean')
   }
 
   test.afterEach(({ page }) => post(page, '/e2e/collaborative-text/off'))
@@ -197,4 +217,107 @@ test.describe('Going to a block', () => {
       }
     })
   }
+
+  test('a block opened on the way is open for this editor alone, and is no edit', async ({ page, secondUserPage }) => {
+    const socket = await replies(page)
+    let edits = 0
+    socket.sent(message => { if (message.includes('"validate_block"')) edits++ })
+    await openEditor(page)
+    await collapse(page, container(page))
+    await save(page)
+    await secondUserPage.goto('/admin/pages/update/1')
+    await syncLV(secondUserPage)
+    await expect(frameOf(container(secondUserPage))).toHaveClass(/collapsed/)
+
+    edits = 0
+    const toggler = togglerOf(container(page))
+    const checkbox = toggler.getByRole('checkbox')
+    await openOutline(page)
+    await chooseInOutline(page, article(page))
+    await expect(article(page)).toBeInViewport()
+    await expect(toggler.locator('.when-expanded')).toBeVisible()
+    await expect(toggler.locator('.when-collapsed')).toBeHidden()
+    await expect(checkbox).toHaveAttribute('aria-expanded', 'true')
+    await syncLV(page)
+    await expect(page.locator('.draft-save-state').first()).toHaveAttribute('data-state', 'clean')
+
+    // The other editor opens the block and collapses it again: patches of it.
+    const theirs = togglerOf(container(secondUserPage))
+    await theirs.click()
+    await syncLV(secondUserPage)
+    await expect(frameOf(container(secondUserPage))).not.toHaveClass(/collapsed/)
+    await expect(checkbox).not.toBeChecked()
+    await theirs.click()
+    await expect(checkbox).toBeChecked()
+    await expect(article(page)).toBeVisible()
+    await expect(toggler.locator('.when-expanded')).toBeVisible()
+    await expect(checkbox).toHaveAttribute('aria-expanded', 'true')
+
+    // The first press closes it again, which is how it is stored.
+    await outline(page).getByRole('button', { name: 'Lukk' }).click()
+    await toggler.click()
+    await expect(article(page)).toBeHidden()
+    await expect(toggler.locator('.when-collapsed')).toBeVisible()
+    await expect(checkbox).not.toHaveAttribute('aria-expanded')
+    await expect(checkbox).toBeChecked()
+    await syncLV(page)
+    expect(edits).toBe(0)
+    await expect(frameOf(container(secondUserPage))).toHaveClass(/collapsed/)
+
+    // So does collapsing every block.
+    await openOutline(page)
+    await chooseInOutline(page, article(page))
+    await expect(article(page)).toBeVisible()
+    await outline(page).getByRole('button', { name: 'Lukk' }).click()
+    await page.getByRole('button', { name: 'Oppsett', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Kollaps rotblokker' }).click()
+    await expect(article(page)).toBeHidden()
+
+    // Closed, it opens as ever, for everyone.
+    await toggler.click()
+    await expect(article(page)).toBeVisible()
+    await expect(frameOf(container(secondUserPage))).not.toHaveClass(/collapsed/)
+    expect(edits).toBe(1)
+  })
+
+  test('a tab that does not edit keeps the block it went to open through patches', async ({ page }) => {
+    await openEditor(page)
+    const uid = await member(page).getAttribute('data-block-uid')
+    await collapse(page, container(page))
+    const second = await page.context().newPage()
+    await second.goto(`/admin/pages/update/1?block=${uid}`)
+    await syncLV(second)
+    await expect(second.getByTestId('tab-notice')).toBeVisible()
+    await expect(member(second)).toBeInViewport()
+
+    for (const checked of [false, true]) {
+      await togglerOf(container(page)).click()
+      await expect(togglerOf(container(second)).getByRole('checkbox')).toBeChecked({ checked })
+    }
+    await expect(frameOf(container(page))).toHaveClass(/collapsed/)
+    await expect(member(second)).toBeVisible()
+    await second.close()
+  })
+
+  test('a block opened on the way is still open when a long page comes back from a lost connection', async ({ page }) => {
+    await routeLiveSocket(page)
+    await post(page, '/e2e/setup_fixtures/long-linked-preview')
+    await page.goto('/admin/pages/update/1')
+    await syncLV(page)
+    const uid = await member(page).getAttribute('data-block-uid')
+    const holder = page.locator('.block[data-block-type="container"]').filter({ has: member(page) })
+    await collapse(page, holder)
+    await save(page)
+    await page.goto(`/admin/pages/update/1?block=${uid}`)
+    await expect(member(page)).toBeInViewport()
+
+    // Its blocks are drawn anew.
+    const drawn = await member(page).elementHandle()
+    await dropConnection(page)
+    await restoreConnection(page)
+    await expect.poll(() => drawn.evaluate(el => el.isConnected)).toBe(false)
+    await expect(member(page)).toBeVisible()
+    await togglerOf(holder).click()
+    await expect(member(page)).toBeHidden()
+  })
 })

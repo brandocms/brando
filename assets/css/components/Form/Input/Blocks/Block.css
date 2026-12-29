@@ -1747,8 +1747,11 @@ button.btn-palette {
           width: 0;
         }
 
-        input[type="checkbox"]:checked ~ .when-expanded,
-        input[type="checkbox"]:not(:checked) ~ .when-collapsed {
+        /* The checkbox is what is stored. A block opened in this editor's
+           own view (`uiCommands.js`) says so in `aria-expanded`. */
+        input[type="checkbox"]:checked:not([aria-expanded="true"]) ~ .when-expanded,
+        input[type="checkbox"]:not(:checked) ~ .when-collapsed,
+        input[type="checkbox"][aria-expanded="true"] ~ .when-collapsed {
           display: none;
         }
 

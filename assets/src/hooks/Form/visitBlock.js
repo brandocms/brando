@@ -6,10 +6,11 @@
 //   visitBlock(uid, then, options)
 //
 // opens what hides the block (its form tab, the collapsed blocks and closed
-// drawers around it), waits for the patches that takes, and calls `then(block)`
-// with the block's `.base-block`, or with the nearest one around it when
-// something it sits in cannot be opened. `then` marks what it wants marked, and
-// returns where to go, or a promise of it when a reply has to come first:
+// drawers around it) for this editor alone, waits for the patches that takes,
+// and calls `then(block)` with the block's `.base-block`, or with the nearest
+// one around it when something it sits in cannot be opened. `then` marks what
+// it wants marked, and returns where to go, or a promise of it when a reply has
+// to come first:
 //
 //   to       what to bring into view: the block, unless given
 //   align    'center', or the top of the view
@@ -17,9 +18,9 @@
 //   focus    the control that takes the focus, which otherwise stays put; a
 //            rich text (`[data-name="TipTap"]`) is opened for editing
 //
-// `then(null)` says the page has nothing to show for the uid. The visit stands,
-// and goes on once the block is drawn (`brando:block-mounted`, which the Block
-// hook sends).
+// `then(null)` says the page has nothing to show for the uid. For a block that
+// is not there, the visit stands, and goes on once it is drawn
+// (`brando:block-mounted`, which the Block hook sends).
 //
 //   inside   open the block itself too, for something in it
 //   drawers  false leaves a closed drawer closed, and goes to its owner
@@ -31,7 +32,6 @@ import { prefersReducedMotion } from '../../motion'
 
 const OWN_INPUT = ['wheel', 'touchmove', 'pointerdown', 'keydown']
 const SLOT = '[data-block-slot]'
-const COLLAPSE = '.block-toolbar .block-action.toggler input[type="checkbox"]'
 
 let current = null
 
@@ -49,6 +49,11 @@ export default function visitBlock(uid, then, { inside = false, drawers = true }
       await blockMounted(uid, signal)
       block = findBlock(uid)
       if (signal.aborted || !block) return
+    }
+    // Nothing in a block field the form hides can be shown.
+    if (block.closest('.blocks-wrapper')?.hidden) {
+      then?.(null)
+      return
     }
     let shown = await open(block, inside, drawers, signal)
     if (signal.aborted) return
@@ -152,10 +157,9 @@ async function open(block, inside, drawers, signal) {
   }
 
   // From the inside out, so that a frame grows to its full height at once.
-  // The ordinary checkbox change shows the contents right away, and keeps the
-  // form's next validation in step.
+  // Open in this editor's own view (`uiCommands.js`): looking is no edit.
   const growing = blocks.flatMap(el => {
-    if (el.matches('.collapsed')) el.querySelector(`${COLLAPSE}:checked`)?.click()
+    if (el.matches('.collapsed')) el.dispatchEvent(new CustomEvent('brando:block-open', { bubbles: true }))
     if (!el.hasAttribute('data-block-motion')) return []
     return el.querySelector(':scope > .block').getAnimations().map(animation => animation.finished)
   })

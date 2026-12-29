@@ -1,1 +1,1 @@
-- Going to a block from the outline, a note, an undo or a refused save opens the collapsed blocks and closed drawers around it, and stops when you scroll, click or type meanwhile.
+- Going to a block from the outline, a note, an undo or a refused save opens the collapsed blocks and closed drawers around it, in your own view only, and stops when you scroll, click or type meanwhile.

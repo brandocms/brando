@@ -197,7 +197,7 @@ const collection = () => {
   const frame = (owner.parts[':scope > .block'] = new Element('owner frame', owner))
   frame.id = 'block-owner'
   for (const el of [container, owner]) {
-    el.parts['.toggler'] = { click: () => { log.push(`expand ${el.name}`); el.classes.delete('collapsed') } }
+    el.addEventListener('brando:block-open', () => { log.push(`expand ${el.name}`); el.classes.delete('collapsed') })
   }
   const row = new Element('row', container)
   row.dataset.parent_uid = 'owner'
@@ -233,6 +233,14 @@ test('a visit given up closes the drawer it asked for before the next one asks',
   visitBlock('inside')
   await settle()
   assert.deepEqual(log, [closing, opening])
+})
+
+test('nothing is opened in a block field the form hides', async () => {
+  const { owner } = collection()
+  owner.parentElement.parentElement = Object.assign(new Element('field', null, 'blocks-wrapper'), { hidden: true })
+  visitBlock('inside', at => { log.push(at) })
+  await settle()
+  assert.deepEqual(log, [null])
 })
 
 test('a block that cannot be opened is visited at what holds it', async () => {

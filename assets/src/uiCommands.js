@@ -37,6 +37,9 @@ const modalOps = (sel, action) => [
   }],
 ]
 
+const BLOCK_TOGGLER = '.block-action.toggler input[type="checkbox"]'
+const VISIT_OPEN = 'data-visit-open'
+
 /**
  * CSS.escape an id so ids holding `.` or `:` (block uids are generated, but
  * form-derived ids are not always) still produce a valid selector.
@@ -182,11 +185,76 @@ export default (app) => {
   document.addEventListener('change', (e) => {
     const input = e.target
     if (!input || typeof input.matches !== 'function') return
-    if (!input.matches('.block-action.toggler input[type="checkbox"]')) return
+    if (!input.matches(BLOCK_TOGGLER)) return
     const block = input.closest('.base-block')
     if (!block) return
     moveBlock(block, input.checked)
   })
+
+  // A visit (`hooks/Form/visitBlock.js`) opens a collapsed block in this
+  // editor's own view, which is no edit: the checkbox keeps what is stored,
+  // as the block's form sends it. The attributes are sticky, so patches keep
+  // them, and `initializeLiveSocket.js` keeps the `collapsed` class off a
+  // block that has the first.
+  const js = app.liveSocket.js()
+  const toggler = block => block.querySelector(BLOCK_TOGGLER)
+  // The uids of the blocks this editor has open so, for as long as the form
+  // is on the page
+  const openedIn = block => (block.closest('.brando-form').brandoOpenedBlocks ??= new Set())
+
+  const startOwnView = block => {
+    openedIn(block).add(block.dataset.blockUid)
+    js.setAttribute(block, VISIT_OPEN, 'true')
+    js.setAttribute(toggler(block), 'aria-expanded', 'true')
+  }
+
+  const endOwnView = block => {
+    openedIn(block).delete(block.dataset.blockUid)
+    js.removeAttribute(block, VISIT_OPEN)
+    js.removeAttribute(toggler(block), 'aria-expanded')
+  }
+
+  document.addEventListener('brando:block-open', ({ target: block }) => {
+    startOwnView(block)
+    moveBlock(block, false)
+  })
+
+  // Drawn anew: moved to another parent, or a long entry back from a lost
+  // connection.
+  document.addEventListener('brando:block-mounted', ({ target }) => {
+    const block = target.parentElement
+    if (!block.matches('.base-block.collapsed') || !openedIn(block).has(block.dataset.blockUid)) return
+    startOwnView(block)
+    block.classList.remove('collapsed')
+  })
+
+  // Pressing the toggler of such a block closes it. Stored as collapsed, it
+  // is then as it was, and nothing is sent.
+  document.addEventListener('click', event => {
+    const input = event.target
+    if (!input.matches?.(BLOCK_TOGGLER)) return
+    const block = input.closest('.base-block')
+    if (!block?.hasAttribute(VISIT_OPEN)) return
+    endOwnView(block)
+    // The click has turned the checkbox already, until it is prevented.
+    if (input.checked) return
+    event.preventDefault()
+    moveBlock(block, true)
+  }, true)
+
+  // So does collapsing all of its kind from the block field's menu, which
+  // changes nothing on the server for one that is stored as collapsed.
+  document.addEventListener('phx:push', ({ target, detail: { event } }) => {
+    if (event !== 'collapse_root_blocks' && event !== 'collapse_multi_children') return
+    target.closest('.blocks-wrapper')?.querySelectorAll(`.base-block[${VISIT_OPEN}]`).forEach(block => {
+      const collapses = event === 'collapse_root_blocks'
+        ? !block.parentElement.closest('.base-block, [data-block-slot]')
+        : block.querySelector(':scope > [data-block-type="module_entry"]')
+      if (!collapses) return
+      endOwnView(block)
+      moveBlock(block, true)
+    })
+  }, true)
 
   // A patch can remove the open dropdown from the DOM (block deleted, list
   // reordered) and leave the tracked id pointing at nothing.
