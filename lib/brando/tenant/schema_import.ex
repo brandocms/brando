@@ -666,9 +666,11 @@ defmodule Brando.Tenant.SchemaImport do
   end
 
   # Outside a release, as in a Mix task, a module is loaded once something calls
-  # it, and until then its fields are names nothing here has
+  # it, and until then its fields are names nothing here has. A value can be of a
+  # type from any library.
   defp load_modules do
-    for app <- Enum.uniq([:brando, Brando.otp_app()]), do: Code.ensure_all_loaded(Application.spec(app, :modules) || [])
+    for {app, _, _} <- Application.loaded_applications(),
+        do: Code.ensure_all_loaded(Application.spec(app, :modules) || [])
   end
 
   defp count_undecoded!(row, undecoded, update, keys, lookup, creator_id) do
