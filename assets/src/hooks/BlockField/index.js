@@ -67,6 +67,7 @@ export default app => ({
 
   destroyed() {
     this.el.removeEventListener('brando:handed-upload-settled', this.onHandedUploadSettled)
+    this.trackOfflineEdits(false)
   },
 
   updated() {
@@ -74,11 +75,27 @@ export default app => ({
   },
 
   reconnected() {
+    this.trackOfflineEdits(false)
     this.maybeRecoverBlocks()
   },
 
+  // What is typed until the connection is back belongs in the snapshot too
   disconnected() {
     this.captureBlockForms()
+    this.trackOfflineEdits(true)
+  },
+
+  trackOfflineEdits(on) {
+    if (this.onOfflineEdit) {
+      this.el.removeEventListener('input', this.onOfflineEdit)
+      this.el.removeEventListener('change', this.onOfflineEdit)
+      this.onOfflineEdit = null
+    }
+    if (!on) return
+
+    this.onOfflineEdit = () => this.captureBlockForms()
+    this.el.addEventListener('input', this.onOfflineEdit)
+    this.el.addEventListener('change', this.onOfflineEdit)
   },
 
   /**
@@ -135,6 +152,22 @@ export default app => ({
   },
 
   /**
+   * A new entry's blocks come back with its edit session, which the form
+   * rejoins as LiveView recovers it. They were not in the first render, so
+   * LiveView recovers none of their forms: what the server has not been sent
+   * goes from here.
+   */
+  replayBlockForms(forms) {
+    for (const [id, params] of Object.entries(forms)) {
+      const form = document.getElementById(id)
+      if (!form || !this.el.contains(form)) continue
+      // LiveView's recovery names one input for the whole form
+      const _target = params.entry_block ? ['entry_block', 'block', 'uid'] : ['child_block', 'uid']
+      this.pushEventTo(form, 'validate_block', { ...params, _target })
+    }
+  },
+
+  /**
    * Every uid below `rootUid`, at any depth, in the captured tree.
    */
   descendantUids(childOrder, rootUid) {
@@ -177,6 +210,8 @@ export default app => ({
 
       const currentBlocks = sortableEl.querySelectorAll(':scope > .entry-block[data-uid]')
       const currentUids = new Set(Array.from(currentBlocks).map(el => el.dataset.uid))
+
+      if (!this.el.dataset.entryId) this.replayBlockForms(data.forms)
 
       // Find UIDs that were in the old DOM but aren't in the new render
       const missingUids = data.rootUids.filter(uid => !currentUids.has(uid))
