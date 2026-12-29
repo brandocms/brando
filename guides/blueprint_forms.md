@@ -1514,6 +1514,11 @@ render them inside the row. A row you post without them, among rows that have
 them, is a new row in that place. Move and remove rows with the relation's sort
 and drop params.
 
+A component that hands the form a changeset builds it on the one it was given,
+`@field.form.source`. That one says which rows the component had. From a
+changeset built on a copy of the entry, the form takes the rows it adds and the
+values it changes, and removes and moves nothing.
+
 When a form reconnects, the page variables subform picks up another
 editor's saved changes if you left the variables alone. If you both
 changed them, the form keeps your edits and asks you to choose **Keep my

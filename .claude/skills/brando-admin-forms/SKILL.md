@@ -95,7 +95,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
      the revision (`_rows_rev`, `Form.Rows.shown/2`), the changeset carries it
      (`Form.Rows.base/1`), however old the component's copy is. So a new
      writer keeps the changeset it was given, params included, or sends its
-     operation (`SubformHelpers.send_op/3`).
+     operation (`SubformHelpers.send_op/3`). One built on an entry of its own
+     can only add rows and change values (`Changes.unbased/3`).
   2. `Form.Rows.Grants.access/2` decides whether an edit goes to the session,
      stays private in this form, or is refused.
   3. `Form.Rows.project/3` puts the stored rows and the registers together.
