@@ -57,7 +57,7 @@ defmodule BrandoAdmin.TransformerLateUploadTest do
 
   defp dom_id_of(form, label), do: Enum.find_value(transformer(form).items, &(shown(&1, :label) == label && &1.dom_id))
 
-  defp shown(item, field), do: Map.merge(Map.new(Map.take(item.source, [field])), item.changes)[field]
+  defp shown(item, field), do: Map.get(item.entry, field)
 
   defp file(ref), do: %{"ref" => ref, "filename" => "#{ref}.jpg", "size" => 10, "kind" => "image"}
 

@@ -48,9 +48,6 @@ defmodule BrandoAdmin.Components.Form.SubmitProcessingFlagTest do
     |> Component.assign(:form_blueprint, Brando.Pages.Page.__form__(:default))
     |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.page)))
     |> Component.assign(:has_blocks?, false)
-    |> Component.assign(:has_transformers?, true)
-    |> Component.assign(:all_transformers_received?, true)
-    |> Component.assign(:transformer_changesets, %{})
     |> Component.assign(:processing, true)
     |> Component.assign(:save_redirect_target, :self)
     |> Component.assign(:live_preview_active?, false)
@@ -83,21 +80,5 @@ defmodule BrandoAdmin.Components.Form.SubmitProcessingFlagTest do
 
     refute socket.assigns.processing,
            "the submit button stays disabled over its own validation errors"
-  end
-
-  test "a rejected save collects the transformer rows again on the next save", ctx do
-    # The rows a save collected are the ones it was refused with: a row the
-    # editor corrects afterwards reaches the next save only if that save asks
-    # the transformers again.
-    form = %{Brando.Pages.Page.__form__(:default) | transformers: [{:fragments, nil, nil}]}
-
-    socket =
-      save_socket(ctx, form_blueprint: form, transformer_changesets: %{fragments: nil}, all_transformers_received?: true)
-
-    {{:noreply, socket}, _log} =
-      with_log(fn -> Form.handle_event("save", %{"page" => %{"title" => ""}}, socket) end)
-
-    refute socket.assigns.all_transformers_received?
-    assert socket.assigns.transformer_changesets == %{fragments: nil}
   end
 end

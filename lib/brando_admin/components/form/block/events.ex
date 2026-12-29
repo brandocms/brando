@@ -158,6 +158,14 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, Block.assign_available_identifiers(socket)}
   end
 
+  # The browser says whether the click picks the entry or takes it out. Where
+  # another editor has done the same since, it changes nothing.
+  def handle_block_event("select_identifier", %{"id" => id, "pick" => pick?}, socket) do
+    if pick? == picked?(socket, id),
+      do: {:halt, socket},
+      else: handle_block_event("select_identifier", %{"id" => id}, socket)
+  end
+
   def handle_block_event("select_identifier", %{"id" => identifier_id_param}, socket) do
     identifier_id =
       if is_binary(identifier_id_param),
@@ -1039,6 +1047,15 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp restore_object(row, %{id: id}), do: if(blank?(row["id"]), do: Map.put(row, "id", to_string(id)), else: row)
 
   defp blank?(value), do: value in [nil, ""]
+
+  # As the picker shows it: by the first match (`Entries.entry_picker/1`)
+  defp picked?(%{assigns: %{form: form, belongs_to: belongs_to}}, id) do
+    form.source
+    |> Block.get_block_changeset(belongs_to)
+    |> Changeset.get_assoc(:block_identifiers)
+    |> Enum.find(&(to_string(Changeset.get_field(&1, :identifier_id)) == to_string(id)))
+    |> then(&(&1 != nil and &1.action != :replace))
+  end
 
   defp restore_replaced_identifier(block_identifiers, identifier_id, replaced_changeset) do
     Enum.map(block_identifiers, fn block_identifier ->

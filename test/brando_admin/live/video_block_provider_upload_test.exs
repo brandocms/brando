@@ -313,12 +313,10 @@ defmodule BrandoAdmin.VideoBlockProviderUploadTest do
       assert has_element?(view, ~s(#page_vars_0-video-uploader[phx-hook="Brando.BunnyUploader"]))
     end
 
-    # Its component is the row's: moved, the row shows the other var, which
-    # the upload isn't for.
-    test "an upload that finishes after its var was moved sets neither", ctx do
+    test "an upload that finishes after its var was moved goes to that var", ctx do
       view = open_entry(ctx)
       row = cid_of(view, "#page_vars_0-video-uploader")
-      {_video_id, token} = request_upload(view, "#page_vars_0-video-uploader", "entry-moved")
+      {video_id, token} = request_upload(view, "#page_vars_0-video-uploader", "entry-moved")
 
       change_entry(view, %{"sort_var_ids" => ["1", "0"]})
       assert has_element?(view, ~s(input[name="page[vars][0][key]"][value="outro"]))
@@ -327,9 +325,9 @@ defmodule BrandoAdmin.VideoBlockProviderUploadTest do
       |> with_target(row)
       |> render_hook("video_upload_complete", %{"request_ref" => "entry-moved", "upload_token" => token})
 
-      refute_push_event(view, "b:validate", %{target: "page[vars][" <> _})
+      assert_push_event(view, "b:validate", %{target: "page[vars][1][video_id]", value: ^video_id})
       assert entry_var_video_id(view, 0) in [nil, ""]
-      assert entry_var_video_id(view, 1) in [nil, ""]
+      assert entry_var_video_id(view, 1) == to_string(video_id)
     end
   end
 

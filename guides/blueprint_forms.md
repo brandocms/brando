@@ -161,12 +161,15 @@ comes back after a lost connection or a server restart keeps the rows its
 editor removed or moved without saving, and leaves out rows others have
 deleted in the meantime.
 
-### Rows stored in the entry
+### Rows
 
-In an `embeds_many` or `embeds_one`, every row and every input in it is an
-edit of its own. Two editors can add, move, remove and fill in rows at the
-same time. Both see the same list, and the row you are in stays the row you
-are in when others change around it.
+Every row of a subform, and every input in it, is an edit of its own, whether
+the entry stores its rows (`embeds_many`, `embeds_one`) or they have a table of
+their own (`has_many`, `has_one`), and whether the form draws them as a table,
+as cards of a [transformer](#transformers) or with a component of your own. Two
+editors can add, move, remove and fill in rows at the same time. Both see the
+same list, and the row you are in stays the row you are in when others change
+around it.
 
 * If someone removes a row you typed in, the row goes. The form shows you
   your text above the fields, so you can copy it into another row or discard
@@ -182,11 +185,12 @@ are in when others change around it.
   takes its result. A value it drops stays unsaved in the forms.
 * A recovery copy holds the rows you added, moved or removed and what you
   typed. Restoring it applies that to the rows there are by then.
-
-An embed that some form of the schema draws with a
-[transformer](#transformers), and rows in a table of their own (`has_many`,
-`has_one`), follow their list as a whole: if two editors changed the same
-one, the form asks which version to keep.
+* What you pick in a multi-select over a join table, or as a related entry, is
+  a row too. If two editors pick the same thing, it is picked once.
+* A gallery in a row travels as one value. If two editors change the same
+  gallery, the last change wins.
+* A relation that the form's `query` leaves out is left alone, on the screen and
+  by a save.
 
 An embedded row stores its own columns only. Picking an image, video or
 file for it saves the asset's id. Keep galleries and related lists on the
@@ -255,10 +259,7 @@ update changes only the entry title. Once the text is saved, receiving
 the same edit again doesn’t make it pending or prevent an outside
 update.
 
-You see text changes immediately. A list of rows in a table of their own
-shows its new order when you leave the field. If you submit just as such a
-list is redrawn, the form skips the old list. Shared edits it skipped stay
-pending for the next save. Other lists can still be saved.
+You see changes to the text, and to the order of the rows, immediately.
 
 Restoring a recovery copy also brings back the rows you have removed since,
 with their text, including fields left empty in the copy. A translation fill
@@ -305,8 +306,8 @@ to share whole fields over LiveView without allocating a Yjs document.
   form and in keyed subform rows. In blocks it shares text variables,
   including table cells and child blocks, headings, body text, comments,
   descriptions, anchors and text overrides on media references. CodeMirror
-  keeps field presence and the last value sent. Controls in custom forms,
-  transformer editors and rows without a stable key keep their usual sync.
+  keeps field presence and the last value sent. So do controls in custom
+  forms and the inputs on a transformer's cards.
 * The server checks access on every edit. Only the active editing tab can
   write. Opening a revision as a working copy takes that form out of the
   shared document until the editor returns to the saved entry.
@@ -564,10 +565,9 @@ Every input type reads these:
   values, so a required locked input left empty fails the save. A
   `has_one` or `embeds_one` row the save replaces (one sent with another
   id, unless the relation is `on_replace: :update`) is a new row. Editors
-  still add, remove and reorder rows. Rows a transformer delivers are
-  kept too. A locked input whose field is itself an embed or a relation
-  of the row (other than a media input) is kept from changing, and a new
-  row has it empty. An `embeds_many` whose embedded schema has no primary
+  still add, remove and reorder rows, a transformer's too. A locked input
+  whose field is itself an embed or a relation of the row (other than a
+  media input) is kept from changing, and a new row has it empty. An `embeds_many` whose embedded schema has no primary
   key gives a save nothing to tell its rows apart by: a locked input in
   it is shown locked but saved as sent, and the form warns when it
   compiles (`mix brando.doctor` warns too, also when the Blueprint did
@@ -1468,6 +1468,11 @@ entry: a map, a struct, or a function receiving the parent entry and the
 uploaded asset (`nil` when adding an empty entry). Without it, each entry
 starts as an empty struct of the related schema.
 
+A single file dropped on an entry replaces its image or video. The entry keeps
+the one it has until the file has arrived, and is saved with that. If someone
+picks another one for the entry in the meantime, or removes the one it has,
+that stands and the file stays in the library.
+
 * `listing`: a summary component. It receives `@entry` (the related struct
   with its assets), `@dom_id` and `@target`. A button can change a field in
   place with `BrandoAdmin.Components.Form.Transformer.set_field(@target,
@@ -1507,16 +1512,21 @@ must be a module. The component receives `field`, `subform`, `label`,
 `read_generation`. The cardinality check is skipped for subforms with a
 component.
 
-In an `embeds_many` or `embeds_one`, an input you post belongs to the row the
-page drew at its index, also when the rows have moved since. The hidden inputs
-`<.inputs_for>` adds tell which row that is, so if you pass `skip_hidden`,
-render them inside the row. A row you post without them, among rows that have
-them, is a new row in that place. Move and remove rows with the relation's sort
-and drop params.
+An input you post belongs to the row the page drew at its index, also when the
+rows have moved since. The hidden inputs `<.inputs_for>` adds tell which row
+that is, so if you pass `skip_hidden`, render them inside the row. A row you
+post without them, among rows that have them, is a new row in that place. Move
+and remove rows with the relation's sort and drop params. If rows can be
+dragged, give each an `id` (`"#{row.id}-entry"`), so that the row being dragged
+stays itself when a colleague's change arrives.
 
-An input that your component or its script writes, such as the hidden one of a
-picker, needs an `input` event of its own:
-`input.dispatchEvent(new Event("input", { bubbles: true }))`. Take the form's
+An input can have a name that is no field of the row's schema, if the row's own
+`changeset` makes fields of it. The form keeps those fields, not the input.
+
+An event changes the input it names. One that your component or its script
+writes, such as the hidden one of a picker, needs an `input` event of its own:
+`input.dispatchEvent(new Event("input", { bubbles: true }))`. A script that
+moves a row sends it on the row's input for the sort param. Take the form's
 value whenever it changes. An input that keeps an older one is read when the
 form is saved, and puts it back over a colleague's.
 
@@ -1524,12 +1534,6 @@ A component that hands the form a changeset builds it on the one it was given,
 `@field.form.source`. That one says which rows the component had. From a
 changeset built on a copy of the entry, the form takes the rows it adds and the
 values it changes, and removes and moves nothing.
-
-When a form reconnects, the page variables subform picks up another
-editor's saved changes if you left the variables alone. If you both
-changed them, the form keeps your edits and asks you to choose **Keep my
-version** or **Use the saved version** for the whole list. If you lose
-the connection again before choosing, the form asks again when you reconnect.
 
 `read_generation` changes when what the editor may read can have changed: a
 change of permissions, or the form reading its entry again. A component that

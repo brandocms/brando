@@ -61,42 +61,55 @@ test('ordinary transformer text follows its input delay, including an explicit b
   assert.deepEqual(calls.map(call => call.field), ['field0', 'field1', 'field2'])
 })
 
-test('a code editor recognizes only its own field echoes until the row unlocks', async () => {
+function published(t) {
   const row = new EventTarget()
   const edits = trackFieldEdits(input('key', '', { closest: () => row }))
-  const push = (field, value) => {
-    const lock = Promise.withResolvers()
-    const params = new URLSearchParams({ [`transformer_item[${field}]`]: value }).toString()
-    row.dispatchEvent(new CustomEvent('phx:push:update_field', {
-      detail: { payload: { field, params }, lockComplete: lock.promise },
-    }))
-    return lock
-  }
-  const first = push('key', 'A')
-  const last = push('key', 'A')
+  t.after(() => edits.destroy())
+  const push = (field, value) => row.dispatchEvent(new CustomEvent('phx:push:update_field', {
+    detail: { payload: { field, params: new URLSearchParams({ [`transformer_item[${field}]`]: value }).toString() } },
+  }))
+  return { edits, push }
+}
+
+test('a code editor recognizes its own field edits as they come back, each once', t => {
+  const { edits, push } = published(t)
+  push('key', 'A')
+  push('key', 'AB')
   push('notes', 'N')
-  first.resolve()
-  await first.promise
-  assert.equal(edits.has('A'), true)
-  assert.equal(edits.has('N'), false)
-  last.resolve()
-  await last.promise
-  assert.equal(edits.has('A'), false)
+  assert.equal(edits.returned('A'), true)
+  assert.equal(edits.returned('A'), false)
 
-  // Ecto casts an entirely blank string to nil but keeps indentation on code.
-  const blank = push('key', ' \t\n\u0085')
-  assert.equal(edits.has(''), true)
-  blank.resolve()
-  await blank.promise
-  push('key', '  B')
-  push('key', '\uFEFF')
-  assert.equal(edits.has(''), false)
-  assert.equal(edits.has('B'), false)
-  assert.equal(edits.has('  B'), true)
+  push('key', 'A')
+  push('key', 'AB')
+  push('key', 'ABC')
+  // The form drew the first two at once
+  assert.equal(edits.returned('AB'), true)
+  assert.equal(edits.returned('ABC'), true)
 
+  push('notes', 'N')
+  assert.equal(edits.returned('N'), false)
   edits.destroy()
   push('key', 'B')
-  assert.equal(edits.has('B'), false)
+  assert.equal(edits.returned('B'), false)
+})
+
+test("a code editor takes another editor's value, also one published here before it", t => {
+  const { edits, push } = published(t)
+  push('key', 'A')
+  assert.equal(edits.returned('Theirs'), false)
+  assert.equal(edits.returned('A'), false)
+})
+
+test('a code editor recognizes a blank edit that comes back empty', t => {
+  const { edits, push } = published(t)
+  push('key', ' \t\n\u0085')
+  assert.equal(edits.returned(''), true)
+  // Indentation and a byte order mark survive
+  push('key', '  B')
+  push('key', '\uFEFF')
+  assert.equal(edits.returned(''), false)
+  push('key', '  B')
+  assert.equal(edits.returned('  B'), true)
 })
 
 for (const delay of ['blur', '300', '1000']) {
@@ -151,6 +164,21 @@ test('translation edits send the whole field once on save, scoped to their own r
   ])
   tick(300)
   assert.equal(calls.length, 2)
+})
+
+// The languages nobody typed in are echoes of what the row showed
+test('an edit says which inputs were typed in since the last one', t => {
+  const { calls, row, tick } = setup(t)
+  const en = input('label][en', 'English')
+  const no = input('label][no', 'Norsk')
+  const de = input('label][de', 'Deutsch')
+  const hook = row('first', [en, no, de])
+  change(hook, en)
+  change(hook, no)
+  change(hook, en)
+  tick(300)
+  change(hook, de, 'change')
+  assert.deepEqual(calls.map(call => call.edited), [[en.name, no.name], [de.name]])
 })
 
 test('textarea translations debounce and keep sibling values, including an explicitly cleared language', t => {

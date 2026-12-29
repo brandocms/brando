@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Content.SelectIdentifier do
   alias BrandoAdmin.Components.Content.Identifier, as: IdentifierRow
   alias BrandoAdmin.Components.Content.List.Row
   alias BrandoAdmin.Components.Form.Input
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
 
   def update(assigns, socket) do
     {:ok,
@@ -392,7 +393,12 @@ defmodule BrandoAdmin.Components.Content.SelectIdentifier do
           identifier={identifier}
           workspace={@workspace}
           selected_identifier_id={@selected_identifier_id}
-          select={JS.push("select_identifier", target: @myself, value: %{id: identifier.id})}
+          select={
+            JS.push("select_identifier",
+              target: @myself,
+              value: %{id: identifier.id, pick: identifier.id != @selected_identifier_id}
+            )
+          }
         />
       </div>
     </div>
@@ -469,10 +475,17 @@ defmodule BrandoAdmin.Components.Content.SelectIdentifier do
   end
 
   # Clicking the chosen entry again lets go of it
-  def handle_event("select_identifier", %{"id" => id}, %{assigns: %{selected_identifier_id: id}} = socket),
-    do: select_identifier(socket, nil)
+  def handle_event("select_identifier", %{"id" => id} = params, socket) do
+    chosen? = to_string(socket.assigns.selected_identifier_id) == to_string(id)
 
-  def handle_event("select_identifier", %{"id" => id}, socket) do
+    case {SubformHelpers.pick?(params, chosen?), chosen?} do
+      {true, false} -> pick_identifier(socket, id)
+      {false, true} -> select_identifier(socket, nil)
+      _ -> {:noreply, socket}
+    end
+  end
+
+  defp pick_identifier(socket, id) do
     with {:ok, identifier} <- Brando.Content.get_identifier(id),
          true <- !socket.assigns.require_url || RichText.allowed_uri?(Identifier.link_url(identifier)) do
       select_identifier(socket, identifier)

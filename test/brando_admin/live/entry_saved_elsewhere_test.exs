@@ -1,9 +1,8 @@
 defmodule BrandoAdmin.EntrySavedElsewhereTest do
   # Two editors in one entry; A saves. B's form takes what A saved in every
-  # field B has not edited: a has_many list, which doesn't ship as a field
-  # change, and a value the save set itself (`publish_at`). The fields B
-  # edited keep B's values and stay B's edits. Before, B kept the values it
-  # opened with, and B's save (or recovery copy) reverted A's.
+  # field B has not edited, a value the save set itself (`publish_at`) too. The
+  # fields B edited keep B's values and stay B's edits. The rows of a list are
+  # both editors' from the moment they change them, whoever saves.
   # Grouped, one at a time, with the other modules that call
   # ProposalFixtures.context/0: its pages no longer share a URI (#4223), and
   # what else these modules share has not been audited
@@ -53,29 +52,11 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
   def params(view, singular), do: view |> render() |> form_params("##{singular}_form_form") |> Map.fetch!(singular)
 
-  defp type_before_pick(view, path, value, picker_id, module, source) do
+  defp type_before_pick(view, path, value, picker_id, module) do
     picker = cid_of(view, "##{picker_id}-field-base")
 
-    queue_validation_then(view, path, value, fn click ->
-      case source do
-        :remote ->
-          Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.Input.MultiSelect,
-            id: picker_id,
-            event: "apply_remote_selections",
-            selected_ids: [to_string(module.id)]
-          )
-
-        :local ->
-          click.(picker, "select_option", %{"value" => to_string(module.id)})
-      end
-    end)
+    queue_validation_then(view, path, value, & &1.(picker, "select_option", %{"value" => to_string(module.id)}))
   end
-
-  # The notice for a relation both tabs changed (`Form.SavedElsewhere`).
-  defp conflict?(view, field), do: has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="#{field}"]))
-
-  defp settle_conflict(view, field, button),
-    do: view |> element(~s([data-testid="saved-elsewhere"][data-field="#{field}"] button), button) |> render_click()
 
   # "Save and continue editing". A save of a form with block fields is two
   # submits: the first collects the blocks, the second writes.
@@ -131,15 +112,26 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     defp click_option(view, module),
       do: view |> element("button.multiselect-option[value='#{module.id}']") |> render_click()
 
+    # The click on the button in `html`, in a queue (`queue_events/2`)
+    defp push_click(push, html) do
+      [click] = html |> Floki.parse_fragment!() |> Floki.attribute("phx-click")
+
+      %{"event" => event, "target" => cid} =
+        click = click |> Jason.decode!() |> Enum.find_value(&(hd(&1) == "push" && List.last(&1)))
+
+      [value] = html |> Floki.parse_fragment!() |> Floki.attribute("value")
+      push.(cid, "click", event, Map.merge(%{"value" => value}, click["value"] || %{}))
+    end
+
     # Opens the options, picks one (or takes it out) and closes them, as an
-    # editor does. Closing sends the picks to the other editors.
+    # editor does.
     defp pick(view, module) do
       toggle_options(view)
       click_option(view, module)
       toggle_options(view)
     end
 
-    # Picks with the options left open: the other editors don't have them yet.
+    # Picks with the options left open.
     defp hold_picks(view, modules) do
       toggle_options(view)
       for module <- modules, do: click_option(view, module)
@@ -173,29 +165,19 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
     end
 
-    for source <- [:local, :remote] do
-      test "a queued #{source} pick keeps a title just typed", c do
-        if unquote(source) == :local, do: toggle_options(c.b)
+    test "a queued pick keeps a title just typed", c do
+      toggle_options(c.b)
+      type_before_pick(c.b, ["module_set", "title"], "New title", "module_set_module_set_modules", c.hero)
 
-        type_before_pick(
-          c.b,
-          ["module_set", "title"],
-          "New title",
-          "module_set_module_set_modules",
-          c.hero,
-          unquote(source)
-        )
-
-        await(fn -> chosen(c.b) == [c.hero.id] end)
-        assert params(c.b, "module_set")["title"] == "New title"
-        save_and_stay(c.b, "module_set", false)
-        await(fn -> saved_modules(c.set) == [c.hero.id] end)
-        assert Repo.reload!(c.set).title == "New title"
-        kill_live(c.b)
-        {reopened, _} = live_form(c.other_conn, c.path, "module_set_form")
-        assert params(reopened, "module_set")["title"] == "New title"
-        assert chosen(reopened) == [c.hero.id]
-      end
+      await(fn -> chosen(c.b) == [c.hero.id] end)
+      assert params(c.b, "module_set")["title"] == "New title"
+      save_and_stay(c.b, "module_set", false)
+      await(fn -> saved_modules(c.set) == [c.hero.id] end)
+      assert Repo.reload!(c.set).title == "New title"
+      kill_live(c.b)
+      {reopened, _} = live_form(c.other_conn, c.path, "module_set_form")
+      assert params(reopened, "module_set")["title"] == "New title"
+      assert chosen(reopened) == [c.hero.id]
     end
 
     for left? <- [false, true] do
@@ -294,8 +276,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       end)
     end
 
-    # The picks A sends as A makes them (`multi_select_changed`) leave out
-    # the rows A took out, and B holds them as A's, not as B's own edit.
+    # B holds A's picks as A's, not as B's own edit.
     @tag held: [:text]
     test "a row A took out stays out of B's form, B's save and B's recovery copy", c do
       pick(c.a, c.text)
@@ -318,32 +299,32 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       assert saved_modules(c.set) == [c.hero.id]
     end
 
-    test "a list B only had from A takes what A saved", c do
-      pick(c.a, c.hero)
-      await(fn -> chosen(c.b) == [c.hero.id] end)
-
-      # A changes the picks again, and saves with the options still open:
-      # the change reaches B only with the save.
+    test "B has A's picks as A makes them, and what A saved", c do
       toggle_options(c.a)
       click_option(c.a, c.hero)
+      await(fn -> chosen(c.b) == [c.hero.id] end)
+      click_option(c.a, c.hero)
       click_option(c.a, c.text)
+      await(fn -> chosen(c.b) == [c.text.id] end)
+
       save_and_stay(c.a, "module_set", false)
       await(fn -> saved_modules(c.set) == [c.text.id] end)
-
-      await(fn -> chosen(c.b) == [c.text.id] end)
+      settle(c.b)
+      assert chosen(c.b) == [c.text.id]
     end
 
-    # Picks reach the other editors as they are made (`multi_select_changed`),
-    # once the options close. B picked with the options open and went
-    # offline; A changed the list and saved; B is back. Both changed the
-    # list: B keeps its own and is asked which to keep.
-    defp picked_in_two_tabs(c, modules \\ nil) do
+    # B picked and went offline before anything reached the session; A changed
+    # the list and saved; B is back.
+    defp picked_offline(c, modules \\ nil) do
       hold_picks(c.b, modules || [c.text])
       html = render(c.b)
       kill_live(c.b)
+      stop_session(ModuleSet, c.set.id)
 
-      pick(c.a, c.hero)
-      save_and_stay(c.a, "module_set", false)
+      kill_live(c.a)
+      {a, _} = live_form(c.a_conn, c.path, "module_set_form")
+      pick(a, c.hero)
+      save_and_stay(a, "module_set", false)
       await(fn -> saved_modules(c.set) == [c.hero.id] end)
 
       b = reconnect(c, html)
@@ -351,18 +332,20 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       b
     end
 
-    test "a pick of B's own stays over A's save, and B keeps it", c do
-      b = picked_in_two_tabs(c)
+    # The session of the entry is gone, and with it what only it held
+    defp stop_session(schema, id) do
+      pid = Brando.EditSession.whereis(Brando.EditSession.ref(schema, id))
+      ref = Process.monitor(pid)
+      GenServer.stop(pid)
+      assert_receive {:DOWN, ^ref, _, _, _}
+    end
 
-      assert chosen(b) == [c.text.id]
-      assert conflict?(b, "module_set_modules")
-
-      settle_conflict(b, "module_set_modules", "Keep my version")
-      refute conflict?(b, "module_set_modules")
-      assert chosen(b) == [c.text.id]
+    test "B's pick goes beside the ones A saved while B was away", c do
+      b = picked_offline(c)
+      assert Enum.sort(chosen(b)) == Enum.sort([c.hero.id, c.text.id])
 
       save_and_stay(b, "module_set", false)
-      await(fn -> saved_modules(c.set) == [c.text.id] end)
+      await(fn -> saved_modules(c.set) == Enum.sort([c.hero.id, c.text.id]) end)
     end
 
     # B's recovery copy holds the pick the form still shows: it is not one
@@ -381,22 +364,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
       refute Enum.any?(form_assigns(b).draft.candidates, &(&1.id == own))
       refute has_element?(b, ~s([data-testid="draft-notice"]))
-    end
-
-    test "B takes the rows A saved over its own pick", c do
-      b = picked_in_two_tabs(c)
-
-      settle_conflict(b, "module_set_modules", "Use the saved version")
-      refute conflict?(b, "module_set_modules")
-      assert chosen(b) == [c.hero.id]
-
-      # The browser sends the rows it showed before: they stay the saved ones.
-      type(b, "module_set", "title", "Set, typed by B")
-      assert chosen(b) == [c.hero.id]
-
-      save_and_stay(b, "module_set", false)
-      await(fn -> Repo.get!(ModuleSet, c.set.id).title == "Set, typed by B" end)
-      assert saved_modules(c.set) == [c.hero.id]
     end
 
     # The modules B's form holds, in the order it shows them.
@@ -437,12 +404,29 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       assert saved_modules(c.set) == Enum.sort([c.hero.id, c.text.id])
     end
 
-    # Both editors picked Hero, and A saved it while B was offline.
-    test "an option picked in two tabs is one row after A's save", c do
-      b = picked_in_two_tabs(c, [c.hero, c.text])
+    # Both editors pick Hero: once before either form shows the other's pick,
+    # and once with B offline while A saves it.
+    test "an option picked in two tabs at once is one row", c do
+      for view <- [c.a, c.b], do: toggle_options(view)
+      click = c.b |> element("button.multiselect-option[value='#{c.hero.id}']") |> render()
 
+      queue_events(c.b, fn push ->
+        push_click(push, click)
+        click_option(c.a, c.hero)
+      end)
+
+      for view <- [c.a, c.b], do: await(fn -> chosen(view) == [c.hero.id] end)
+
+      save_and_stay(c.a, "module_set", false)
+      await(fn -> saved_modules_in_order(c.set) == [c.hero.id] end)
+      click_option(c.b, c.text)
+      save_and_stay(c.b, "module_set", false)
+      await(fn -> saved_modules_in_order(c.set) == [c.hero.id, c.text.id] end)
+    end
+
+    test "an option B picked and A saved while B was away is one row", c do
+      b = picked_offline(c, [c.hero, c.text])
       assert chosen_in_order(b) == [c.hero.id, c.text.id]
-      settle_conflict(b, "module_set_modules", "Keep my version")
 
       save_and_stay(b, "module_set", false)
       settle(b)
@@ -461,9 +445,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> params(c.b, "module_set")["title"] == "Set, typed by A" end)
 
       assert chosen_in_order(c.b) == [c.text.id, c.hero.id]
-      # A didn't change the list: nothing to ask
-      refute conflict?(c.b, "module_set_modules")
-
       save_and_stay(c.b, "module_set", false)
 
       await(fn ->
@@ -494,8 +475,8 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       end)
     end
 
-    # The other tab's recovery copy is of the form it shows, compared with
-    # the entry as saved: it has A's rows, and B's title as B's change.
+    # The other tab's recovery copy is of the entry as saved with B's own work:
+    # it has A's rows, and B's title as B's change.
     test "a recovery copy B captures after A's save has the saved rows", c do
       b = c.b
       focus(b, "module_set", "title")
@@ -547,32 +528,13 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
                Enum.sort([c.hero.id, c.text.id])
     end
 
-    # B reconnects (`recover_form`): its browser sends the form it had, with
-    # the fingerprint of the entry that form was built on. A's picks didn't
-    # reach B while it was away.
+    # B reconnects (`recover_form`): its browser sends the form it had, which
+    # says what in it is B's own (`Rows.Recovery.marker/2`).
     defp reconnect(c, html) do
       recovered = html |> form_params("#module_set_form_form") |> Map.put("_target", ["image_editor_upload"])
       {b, _} = live_form(c.other_conn, c.path, "module_set_form")
       b |> form_of("module_set") |> render_hook("recover_form", recovered)
       b
-    end
-
-    test "B's picks, recovered after A saved others while B was away, are B's to settle", c do
-      b = c.b
-      hold_picks(b, [c.text])
-      html = render(b)
-      kill_live(b)
-
-      pick(c.a, c.hero)
-      save_and_stay(c.a, "module_set", false)
-      await(fn -> saved_modules(c.set) == [c.hero.id] end)
-
-      b = reconnect(c, html)
-      assert chosen(b) == [c.text.id]
-      assert conflict?(b, "module_set_modules")
-
-      settle_conflict(b, "module_set_modules", "Use the saved version")
-      assert chosen(b) == [c.hero.id]
     end
 
     test "B's picks, recovered when nobody saved meanwhile, are B's edit", c do
@@ -583,18 +545,11 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
       b = reconnect(c, html)
       assert chosen(b) == [c.text.id]
-      refute conflict?(b, "module_set_modules")
 
       type(c.a, "module_set", "title", "Set, typed by A")
       save_and_stay(c.a, "module_set", false)
       await(fn -> params(b, "module_set")["title"] == "Set, typed by A" end)
       assert chosen(b) == [c.text.id]
-    end
-
-    defp reconnect_after_kill(c, b) do
-      html = render(b)
-      kill_live(b)
-      reconnect(c, html)
     end
 
     # A's save changed the entry, but not its modules: B's recovered picks
@@ -611,33 +566,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
       b = reconnect(c, html)
       assert chosen(b) == [c.text.id]
-      refute conflict?(b, "module_set_modules")
-    end
-
-    # B hasn't answered which to keep when its tab reconnects: it is still
-    # asked, however often it reconnects, and the saved rows stay on offer.
-    test "a conflict B hasn't settled is asked again after B reconnects", c do
-      b = picked_in_two_tabs(c)
-      assert conflict?(b, "module_set_modules")
-
-      b = reconnect_after_kill(c, b)
-      assert chosen(b) == [c.text.id]
-      assert conflict?(b, "module_set_modules")
-
-      b = reconnect_after_kill(c, b)
-      assert conflict?(b, "module_set_modules")
-
-      settle_conflict(b, "module_set_modules", "Use the saved version")
-      assert chosen(b) == [c.hero.id]
-    end
-
-    test "a conflict B settled is not asked again after B reconnects", c do
-      b = picked_in_two_tabs(c)
-      settle_conflict(b, "module_set_modules", "Keep my version")
-
-      b = reconnect_after_kill(c, b)
-      assert chosen(b) == [c.text.id]
-      refute conflict?(b, "module_set_modules")
     end
 
     # B's form is rebuilt on the entry as it reads it again (`:update_entry`,
@@ -662,7 +590,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
       b = reconnect(c, html)
       assert Enum.sort(chosen(b)) == Enum.sort([c.hero.id, c.text.id])
-      refute conflict?(b, "module_set_modules")
     end
 
     # The entry went (removed for good, or out of what B may read) between
@@ -966,37 +893,32 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
     defp saved_labels(article), do: Enum.map(saved_article(article).items, & &1.label)
 
-    # Each tab edits a row of its own: B keeps its row, and the row it didn't
-    # change is A's. Both changed the list, so B is asked.
+    # Each tab edits a row of its own, and both have both.
     @tag items: ["Old", "Second"]
-    test "B's edit in one row and A's saved edit in another both stay", c do
-      type(c.b, "article", ["items", "0", "label"], "Row 0 by B")
+    test "B's edit in one row and A's in another both stay", c do
       before = render(c.b)
+      type(c.b, "article", ["items", "0", "label"], "Row 0 by B")
+      await(fn -> row_labels(c.a) == ["Row 0 by B", "Second"] end)
 
       type(c.a, "article", ["items", "1", "label"], "Row 1 by A")
-      save_and_stay(c.a, "article", true)
-      await(fn -> saved_labels(c.article) == ["Old", "Row 1 by A"] end)
-
       await(fn -> row_labels(c.b) == ["Row 0 by B", "Row 1 by A"] end)
-      assert conflict?(c.b, "items")
+      save_and_stay(c.a, "article", true)
+      await(fn -> saved_labels(c.article) == ["Row 0 by B", "Row 1 by A"] end)
 
-      # A keystroke from the form B's browser showed before the save reached
-      # it, where row 1 is still the old one, leaves the rows as they are.
+      # A keystroke from the form B's browser showed before all of it, where
+      # row 1 is still the old one, is an edit of row 0 alone.
       type_in(c.b, "article", before, ["items", "0", "label"], "Row 0 by B, again")
-      assert row_labels(c.b) == ["Row 0 by B", "Row 1 by A"]
-
-      # The browser has drawn the save by its next keystroke.
-      type(c.b, "article", ["items", "0", "label"], "Row 0 by B, again")
       assert row_labels(c.b) == ["Row 0 by B, again", "Row 1 by A"]
 
       save_and_stay(c.b, "article", true)
       await(fn -> saved_labels(c.article) == ["Row 0 by B, again", "Row 1 by A"] end)
     end
 
-    # A row A removed stays removed in B's form unless B edited it; a row
-    # B edited that A removed stays, as a new row.
+    # A row A removed is gone. What B had typed in it is shown to B, and
+    # nowhere else.
     @tag items: ["Old", "Second", "Third"]
-    test "a row A removed stays out of B's form, and one B edited stays", c do
+    test "a row A removed stays removed, and B is shown what it had typed in it", c do
+      before = render(c.b)
       type(c.b, "article", ["items", "2", "label"], "Third by B")
 
       [_old, second, third] = saved_article(c.article).items
@@ -1004,17 +926,20 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       Repo.delete!(third)
       announce_save(Article, c.article.id)
 
-      await(fn -> row_labels(c.b) == ["Old", "Third by B"] end)
-      assert conflict?(c.b, "items")
+      await(fn -> row_labels(c.b) == ["Old"] end)
+      assert has_element?(c.b, ~s([data-testid="loose-rows"]), "Third by B")
+
+      # A late keystroke in it is no other row's
+      type_in(c.b, "article", before, ["items", "2", "label"], "Third by B!")
+      assert row_labels(c.b) == ["Old"]
 
       save_and_stay(c.b, "article", true)
-      await(fn -> saved_labels(c.article) == ["Old", "Third by B"] end)
+      settle(c.b)
+      assert saved_labels(c.article) == ["Old"]
     end
 
     # B's browser sends a keystroke in a row from the form it showed before
-    # A's save reached it: the rows it sends are the ones A's save replaced,
-    # so the form keeps A's. The input B types in keeps its text while it has
-    # focus, and the next keystroke sends it again.
+    # A's save reached it: it is an edit of that row, among A's rows.
     @tag items: ["Old", "Second", "Third"]
     test "B's keystroke in a row, sent from the form before A's save, keeps A's rows", c do
       before = render(c.b)
@@ -1026,40 +951,10 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> row_labels(c.b) == ["Old", "Second by A"] end)
 
       type_in(c.b, "article", before, ["items", "0", "label"], "Row 0 by B")
-      assert row_labels(c.b) == ["Old", "Second by A"]
-      refute conflict?(c.b, "items")
-
-      # The browser has drawn the save by its next keystroke.
-      type(c.b, "article", ["items", "0", "label"], "Row 0 by B, again")
-      assert row_labels(c.b) == ["Row 0 by B, again", "Second by A"]
+      assert row_labels(c.b) == ["Row 0 by B", "Second by A"]
 
       save_and_stay(c.b, "article", true)
-      await(fn -> saved_labels(c.article) == ["Row 0 by B, again", "Second by A"] end)
-    end
-
-    # B edited a row A removed: B's form holds it as a new row. B's browser
-    # then sends a keystroke in it from the form it showed before, which
-    # names the row by its old id: the form keeps the row as it is.
-    @tag items: ["Old", "Second", "Third"]
-    test "a row B edited that A removed takes B's late keystroke in place", c do
-      type(c.b, "article", ["items", "2", "label"], "Third by B")
-      before = render(c.b)
-
-      [_old, second, third] = saved_article(c.article).items
-      Repo.delete!(second)
-      Repo.delete!(third)
-      announce_save(Article, c.article.id)
-      await(fn -> row_labels(c.b) == ["Old", "Third by B"] end)
-
-      type_in(c.b, "article", before, ["items", "2", "label"], "Third by B!")
-      assert row_labels(c.b) == ["Old", "Third by B"]
-
-      # The browser has drawn the save by its next keystroke.
-      type(c.b, "article", ["items", "1", "label"], "Third by B!!")
-      assert row_labels(c.b) == ["Old", "Third by B!!"]
-
-      save_and_stay(c.b, "article", true)
-      await(fn -> saved_labels(c.article) == ["Old", "Third by B!!"] end)
+      await(fn -> saved_labels(c.article) == ["Row 0 by B", "Second by A"] end)
     end
 
     defp row_link(view), do: params(view, "article")["items"]["0"]["link"]
@@ -1075,11 +970,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> row_link(c.b) == "Link by A" end)
 
       type_in(c.b, "article", before, ["items", "0", "label"], "Label by B")
-      assert row_label(c.b) == "Old"
-      assert row_link(c.b) == "Link by A"
-
-      # The browser has drawn the save by its next keystroke.
-      type(c.b, "article", ["items", "0", "label"], "Label by B")
       assert row_label(c.b) == "Label by B"
       assert row_link(c.b) == "Link by A"
 
@@ -1117,7 +1007,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     test "a queued pick keeps a label just typed in the same row", c do
       hero = Factory.insert(:module, name: "Hero", namespace: "general")
       c.b |> element("#article_items_0_item_modules-field-base button.button-edit") |> render_click()
-      type_before_pick(c.b, ["article", "items", "0", "label"], "New label", "article_items_0_item_modules", hero, :local)
+      type_before_pick(c.b, ["article", "items", "0", "label"], "New label", "article_items_0_item_modules", hero)
       await(fn -> row_modules(c.b) == [hero.id] end)
       assert row_label(c.b) == "New label"
       save_and_stay(c.b, "article", true)
@@ -1154,15 +1044,18 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     # B's edit in the row doesn't cast: the row's values are the saved ones,
     # and what B typed is in its params, with the error.
     test "B's row edit that didn't cast stays over A's save, with its error", c do
-      type(c.b, "article", ["items", "0", "sequence"], "1.5")
-      assert [%{errors: [sequence: _]}] = form_assigns(c.b).form.source.changes.items
+      kill_live(c.b)
+      {b, _} = live_form(c.other_conn, "/admin/articles/update/#{c.article.id}", "article_form")
+      c = %{c | b: b}
+      type(c.b, "article", ["items", "0", "cover_id"], "1.5")
+      assert [%{errors: [cover_id: _]}] = form_assigns(c.b).form.source.changes.items
 
       type(c.a, "article", "title", "Title by A")
       save_and_stay(c.a, "article", true)
       await(fn -> params(c.b, "article")["title"] == "Title by A" end)
 
-      assert [%{errors: [sequence: _]} = row] = form_assigns(c.b).form.source.changes.items
-      assert row.params["sequence"] == "1.5"
+      assert [%{errors: [cover_id: _]} = row] = form_assigns(c.b).form.source.changes.items
+      assert row.params["cover_id"] == "1.5"
       refute form_assigns(c.b).form.source.valid?
     end
 
@@ -1211,11 +1104,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> row_modules(c.b) == [hero.id] end)
 
       type_in(c.b, "article", before, ["items", "0", "label"], "Label by B")
-      assert row_label(c.b) == "Old"
-      assert row_modules(c.b) == [hero.id]
-
-      # The browser has drawn the save by its next keystroke.
-      type(c.b, "article", ["items", "0", "label"], "Label by B")
       assert row_label(c.b) == "Label by B"
       assert row_modules(c.b) == [hero.id]
 
@@ -1322,18 +1210,19 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
     defp saved_authors(article), do: Repo.all(Ecto.assoc(article, :author))
 
-    # Both tabs fill in the author the article doesn't have; A saves first.
-    test "B's author, typed when A saved one, goes onto the saved author", c do
+    # Both tabs fill in the author the article doesn't have: it is one author
+    test "an author both tabs start is one author", c do
       type(c.b, "article", ["author", "name"], "Name by B")
+      await(fn -> params(c.a, "article")["author"]["name"] == "Name by B" end)
 
       type(c.a, "article", ["author", "name"], "Name by A")
       save_and_stay(c.a, "article", true)
       await(fn -> Enum.map(saved_authors(c.article), & &1.name) == ["Name by A"] end)
 
       await(fn -> form_assigns(c.b).entry.author != nil end)
-      assert Process.alive?(c.b.pid)
-      assert params(c.b, "article")["author"]["name"] == "Name by B"
+      assert params(c.b, "article")["author"]["name"] == "Name by A"
 
+      type(c.b, "article", ["author", "name"], "Name by B")
       save_and_stay(c.b, "article", true)
       await(fn -> Enum.map(saved_authors(c.article), & &1.name) == ["Name by B"] end)
     end

@@ -758,7 +758,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       id: component_id,
       event: "upload_complete",
       asset: video,
-      ref: Map.get(target, "ref")
+      ref: Map.get(target, "ref"),
+      row_key: Map.get(target, "row_key")
     )
   end
 
@@ -777,7 +778,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       id: component_id,
       event: "upload_complete",
       asset: image,
-      ref: Map.get(target, "ref")
+      ref: Map.get(target, "ref"),
+      row_key: Map.get(target, "row_key")
     )
 
     # Subscribing is only half of it — the processed struct still needs somewhere
@@ -1596,27 +1598,11 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
-  # Multi-select sync — forward selected IDs directly to the multi-select
-  # component. Skipped by tab, not by user: two tabs of one editor sync like
-  # two editors, so the tab that takes over editing has the picks.
-  defp handle_hooks_block_sync_info({:multi_select_changed, %{tab: tab} = msg}, socket) do
-    if tab != BrandoAdmin.Presence.tab() and sender_may_update?(socket, msg.user_id, socket.assigns[:schema]) do
-      send_update(BrandoAdmin.Components.Form.Input.MultiSelect,
-        id: msg.component_id,
-        event: "apply_remote_selections",
-        selected_ids: msg.selected_ids
-      )
-    end
-
-    {:halt, socket}
-  end
-
   defp handle_hooks_block_sync_info(_, socket), do: {:cont, socket}
 
   # A value in this form comes only from someone who may change the entry: it
   # is stored as this editor's when they save. The sender checks too.
   defp sender_may_update?(%{assigns: %{current_user: %{id: id}}}, id, _schema), do: true
-  defp sender_may_update?(_socket, _user_id, nil), do: false
 
   defp sender_may_update?(_socket, user_id, schema),
     do: Brando.Authorization.Boundary.authorize(%{id: user_id}, :update, schema) == :ok

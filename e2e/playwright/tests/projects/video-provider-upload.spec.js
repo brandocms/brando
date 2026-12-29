@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { dropConnection, restoreConnection, routeLiveSocket, syncLV } from '../../utils'
 
 // Video fields configured for a provider upload to it, end to end, against
 // the E2E app's fake Bunny (E2EFakeBunny): the browser sends the file over tus
@@ -96,6 +96,38 @@ test('a video dropped on a Bunny field goes to Bunny and is kept on save', async
 
   const videoId = await expectBunnyVideo(field)
   await expect(field.locator('.media-field-preview img')).toBeVisible()
+  await expectSaved(page, project, field, videoId)
+})
+
+// The provider can be reached while the server can't, as during a deploy. The
+// field has mounted again by the time it is told of the video.
+test('a video that arrives at Bunny while the connection is down is on the field once it is back', async ({ page }) => {
+  await routeLiveSocket(page)
+  const project = await openProject(page, 'Bunny offline')
+  const field = bunnyField(page)
+
+  // The file is on its way when the connection goes, and arrives after that
+  const transfer = Promise.withResolvers()
+  await page.route('**/e2e/bunny/tus/*', async route => {
+    await transfer.promise
+    await route.continue()
+  })
+  const file = request => request.url().includes('/e2e/bunny/tus/') && request.method() === 'PATCH'
+  const sending = page.waitForRequest(file)
+  const arrived = page.waitForResponse(response => file(response.request()))
+  try {
+    await drop(page, field, 'video.mp4', 'video/mp4')
+    await sending
+    await dropConnection(page)
+  } finally {
+    transfer.resolve()
+  }
+  expect((await arrived).status()).toBe(204)
+  await expect(field).not.toHaveAttribute('data-asset-id', /./)
+
+  await restoreConnection(page)
+  const videoId = await expectBunnyVideo(field)
+  await expect(field.getByRole('progressbar')).toHaveCount(0)
   await expectSaved(page, project, field, videoId)
 })
 

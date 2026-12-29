@@ -6,9 +6,11 @@ defmodule Brando.TransformerForms do
   """
 
   import Ecto.Query, only: [from: 2]
-  import ExUnit.Assertions, only: [flunk: 1]
+  import ExUnit.Assertions, only: [assert_receive: 2, flunk: 1]
   import Phoenix.ConnTest, only: [get: 2]
-  import Phoenix.LiveViewTest, only: [put_connect_params: 2, render: 1, render_hook: 3, with_target: 2]
+
+  import Phoenix.LiveViewTest,
+    only: [assert_push_event: 4, put_connect_params: 2, render: 1, render_hook: 3, with_target: 2]
 
   require Brando.LiveCase
 
@@ -83,10 +85,10 @@ defmodule Brando.TransformerForms do
   end
 
   @doc "The label a row shows."
-  def shown_label(item), do: Map.merge(Map.new(Map.take(item.source, [:label])), item.changes)[:label]
+  def shown_label(item), do: Map.get(item.entry, :label)
 
   @doc "The rows the transformer shows: label, and id once saved."
-  def shown(form), do: Enum.map(transformer(form).items, &{shown_label(&1), if(!&1.is_new, do: &1.source.id)})
+  def shown(form), do: Enum.map(transformer(form).items, &{shown_label(&1), &1.entry.id})
 
   @doc "The form's params as the browser sends them, with `changes` (`{path, value}`) put in."
   def browser_form(%{view: view, id: id}, changes) do
@@ -95,6 +97,18 @@ defmodule Brando.TransformerForms do
     |> LiveCase.form_params("##{id}_form")
     |> then(&Enum.reduce(changes, &1, fn {path, value}, acc -> put_in(acc, path, value) end))
     |> Plug.Conn.Query.encode()
+  end
+
+  @doc """
+  "Save and continue editing" with `changes` in the form's params: the first
+  `save_form` collects the rows; the second, with the token from `b:submit`,
+  writes.
+  """
+  def save(form, changes \\ []) do
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "stay" => true})
+    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
+    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "token" => token})
+    LiveCase.settle(form.view)
   end
 
   @doc "The title the form holds."

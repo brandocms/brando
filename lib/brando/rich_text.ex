@@ -187,18 +187,6 @@ defmodule Brando.RichText do
   defp top_level_inputs(_form), do: []
 
   @doc """
-  Validates the rich-text inputs in the rows of the subforms `relations` in
-  `changeset`, as `validate_blueprint/2` does for the rows a cast puts
-  there. For rows put on the changeset after the module's changeset ran,
-  like the admin form's transformer subforms. `form` is the form that
-  draws the rows, or a blueprint module for its default form.
-  """
-  def validate_subform_rows(changeset, form, relations) do
-    specs = for {relation, _} = spec <- subform_fields(form), relation in relations, do: spec
-    validate_rows(changeset, specs)
-  end
-
-  @doc """
   The fields of `module` that are printed as rich text: those its default
   form draws as a `:rich_text` input at its top level
   (`__rich_text_fields__/0`), and those only named forms draw, each as a
