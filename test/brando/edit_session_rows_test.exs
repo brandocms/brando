@@ -520,4 +520,30 @@ defmodule Brando.EditSession.RowsTest do
       assert EditSession.take_turn(EditSession.ref(Article, System.unique_integer([:positive]))) == :ok
     end
   end
+
+  # The site's code sorts the rows it is given. A row added while the save ran
+  # is not among them, and says nothing of the others' order.
+  test "a row added during a save that sorted the others goes beside its neighbour" do
+    entry = entry([{"1", "One"}, {"2", "Two"}, {"3", "Three"}])
+    ctx = fn edits, text -> Entry.edit(text, edits, %{user_id: 1}, 1) |> elem(2) end
+    order = Rows.order(@quotes)
+    keys = ["id-1", "id-2", "id-3"]
+    edit = fn key, attrs -> Map.merge(%{key: key, source: :action, identity: nil}, attrs) end
+
+    place = fn row, anchor, attrs ->
+      edit.(order, Map.merge(%{place: {row, anchor}, base: keys, initial: keys}, attrs))
+    end
+
+    text = ctx.([place.("id-3", nil, %{move?: true})], nil)
+    versions = Brando.EditSession.Text.versions(text)
+    add = [edit.(Rows.member(@quotes, "new-a"), %{value: :present, initial: :absent}), place.("new-a", "id-2", %{})]
+    text = ctx.(add, text)
+    assert Enum.map(shown(text, entry), &elem(&1, 0)) == ["id-3", "id-1", "id-2", "new-a"]
+
+    # Stored as asked, then sorted by an outside write
+    asked = entry([{"3", "Three"}, {"1", "One"}, {"2", "Two"}])
+    {_, text, _} = Brando.EditSession.Text.saved(text, asked, {:save, versions, %{}})
+    assert Enum.map(shown(text, asked), &elem(&1, 0)) == ["id-3", "id-1", "id-2", "new-a"]
+    assert Enum.map(shown(text, entry), &elem(&1, 0)) == ["id-1", "id-2", "new-a", "id-3"]
+  end
 end

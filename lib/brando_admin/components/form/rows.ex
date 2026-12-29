@@ -1,0 +1,625 @@
+defmodule BrandoAdmin.Components.Form.Rows do
+  @moduledoc """
+  The rows of an entry's embedded lists as this form shows them: the stored
+  rows with the registers of the edit session over them
+  (`Brando.EditSession.Rows`). The form, the preview, a save, a recovery copy
+  and the other editors all read this one projection (`project/3`), which
+  goes through the Blueprint's changeset like a posted form would, with raw
+  values and their errors kept.
+
+  A posted list never reaches that cast. `Rows.Changes` turns what an
+  event, a component or a restored copy changed into registers first.
+
+  Three layers make the registers of a form (`context/2`):
+
+    * `:layer`: rows the form opened with that nobody has touched, a new
+      entry's default rows or a translation's pending version. Every form
+      that loads them names them alike;
+    * the session's, or `:local` in a form that has left it (a revision's
+      working copy);
+    * `:private`: what may not be shared, a redacted input or rich text the
+      check refused. It stays in this form until it is corrected or saved.
+
+  `shown/2` keeps what the form last drew and, by revision (`:rev`, which the
+  form renders), what each later change replaced: an event is compared with
+  what its browser had on screen, however far the form has moved on.
+  """
+
+  use Phoenix.Component
+
+  alias Brando.Blueprint.Sensitive
+  alias Brando.EditSession.Entry
+  alias Brando.EditSession.Rows
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.Rows.Grants
+  alias Ecto.Changeset
+  alias Phoenix.HTML.Form
+
+  defstruct layer: %{},
+            local: %{},
+            private: %{},
+            used: MapSet.new(),
+            numbers: %{},
+            records: %{},
+            shown: %{},
+            rev: 0,
+            history: [],
+            gone: %{},
+            dismissed: MapSet.new()
+
+  # Events the browser can still have been sending when it drew a change
+  @history 200
+  @rev "_rows_rev"
+  @own "_rows_own"
+  @key "_key"
+  @number "_persistent_id"
+
+  defmodule Context do
+    @moduledoc "One reading of a form's rows: the entry, the registers over it and what its editor may do."
+    defstruct [:entry, :registers, :names, :grants, :state, :read, leaves: %{}]
+  end
+
+  @doc """
+  A reading of the rows of `entry` with `registers`, those of the edit
+  session, between the form's own layers.
+  """
+  def context(entry, registers, grants, %__MODULE__{} = state) do
+    registers = state.layer |> Map.merge(registers) |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
+
+    ctx = %Context{
+      entry: entry,
+      names: Rows.names(registers),
+      grants: grants,
+      state: state,
+      read: Rows.read(entry, registers)
+    }
+
+    with_registers(ctx, registers)
+  end
+
+  @doc "`ctx` with `registers` in place of the ones it had, and the names it knows."
+  def with_registers(%Context{} = ctx, registers) do
+    leaves =
+      for {{:leaf, list, row, name}, held} <- registers, not is_map_key(held, :withheld?), reduce: %{} do
+        acc -> Map.update(acc, {list, row}, %{name => held}, &Map.put(&1, name, held))
+      end
+
+    %{ctx | registers: registers, leaves: leaves}
+  end
+
+  def spec(%Context{grants: grants}, list), do: Grants.spec(grants.lists, list)
+
+  ## Reading
+
+  @doc "The rows of `list` as the form shows them, `{key, stored row or nil}` in order."
+  def rows(%Context{} = ctx, list) do
+    spec = spec(ctx, list)
+
+    # A list in an added row has no stored rows
+    stored = with rows when is_atom(rows) <- Rows.stored_rows(ctx.entry, list, ctx.names), do: []
+    # Ecto cannot take a row out of a relation that raises on a replace
+    stored = Enum.filter(stored, fn {row, _} -> spec.on_replace == :raise or not removed?(ctx, list, row) end)
+    keys = Enum.map(stored, &elem(&1, 0))
+
+    added =
+      ctx.registers
+      |> Enum.filter(&match?({{:member, ^list, _, _}, %{value: :present}}, &1))
+      |> Enum.sort_by(fn {_, held} -> held.order end)
+      |> Enum.map(fn {{_, _, row, _}, _} -> row end)
+      |> Enum.reject(&(&1 in keys))
+
+    order =
+      cond do
+        spec.cardinality == :many -> Rows.arrange(ctx.registers[Rows.order(list)], keys, added)
+        keys != [] -> keys
+        true -> Enum.take(added, -1)
+      end
+
+    by_key = Map.new(stored)
+    Enum.map(order, &{&1, by_key[&1]})
+  end
+
+  defp removed?(ctx, list, row), do: match?(%{value: :absent}, ctx.registers[Rows.member(list, row)])
+
+  @doc "The keys of the rows of `list` the entry has stored, in its order."
+  def stored_keys(%Context{} = ctx, list) do
+    case Rows.stored_rows(ctx.entry, list, ctx.names) do
+      rows when is_list(rows) -> Enum.map(rows, &elem(&1, 0))
+      _ -> []
+    end
+  end
+
+  @doc """
+  The key of the row a one-to-one field shows before anyone has typed in it.
+  Two editors who start it start the same row. After a removal the next one
+  is another row.
+  """
+  def implicit_key(%Context{} = ctx, list) do
+    Enum.find(
+      Stream.concat([Rows.only_key()], Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{Rows.only_key()}-#{&1}")),
+      fn key ->
+        not match?(%{value: :absent}, ctx.registers[Rows.member(list, key)])
+      end
+    )
+  end
+
+  @doc "The address of the list that holds `row`, by any name of it, among those with the fields `shape`."
+  def locate(%Context{} = ctx, [field | nested], row) do
+    Enum.reduce(nested, [[field]], fn field, lists ->
+      for list <- lists, {key, _} <- rows(ctx, list), do: list ++ [key, field]
+    end)
+    |> Enum.find(fn list -> List.keymember?(rows(ctx, list), Rows.canonical_row(list, row, ctx.names), 0) end)
+  end
+
+  @doc "One row by itself, as a form its inputs' conditions can read (`Visibility.hidden?/2`)."
+  def row_form(%Context{} = ctx, list, row) do
+    %{schema: schema, columns: columns} = spec(ctx, list)
+    {_, stored} = List.keyfind(rows(ctx, list), row, 0)
+
+    params =
+      ctx.leaves
+      |> Map.get({list, row}, %{})
+      |> Enum.reduce(%{}, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
+
+    (stored || struct(schema)) |> Changeset.cast(params, columns) |> Phoenix.Component.to_form(as: "row")
+  end
+
+  ## Projection
+
+  @doc """
+  The params of the form's lists, by field: the rows it shows, each with its
+  id or key, and what is pending in it. `:show` gives those that need a cast
+  to look right, `:cast` every list the form has, so that their rows are
+  validated as before, `:collect` those a save writes.
+
+  A list with nothing pending is left out where it can be: the stored rows
+  are in the entry.
+  """
+  def project(%Context{} = ctx, purpose, fields \\ :all) do
+    for {field, spec} <- ctx.grants.lists,
+        fields == :all or field in fields,
+        list = [field],
+        project?(ctx, spec, list, purpose),
+        into: %{},
+        do: {field, list_params(ctx, spec, list, purpose)}
+  end
+
+  defp project?(ctx, spec, list, :collect),
+    do: touched?(ctx, list) or (field_offered?(ctx, spec) and by_id?(ctx, spec, list))
+
+  defp project?(ctx, spec, list, purpose) do
+    touched?(ctx, list) or (purpose == :cast and field_offered?(ctx, spec) and by_id?(ctx, spec, list)) or
+      not named?(ctx, spec, list) or renumbered?(ctx, list)
+  end
+
+  defp field_offered?(ctx, spec), do: spec.field in ctx.grants.offered
+
+  @doc "Whether an editor changed anything in the entry's field `field`."
+  def touched?(%Context{registers: registers}, [field | _]),
+    do: Enum.any?(registers, fn {{_, [top | _], _, _}, held} -> top == field and not is_map_key(held, :withheld?) end)
+
+  # Rows a cast finds by their id. It inserts any other again, which is a change.
+  defp by_id?(ctx, spec, list) do
+    rows = rows(ctx, list)
+    named?(ctx, spec, list) and (spec.cardinality == :many or rows != [])
+  end
+
+  defp named?(ctx, %{cardinality: :many}, [field]),
+    do: ctx.entry |> Map.get(field) |> List.wrap() |> Enum.all?(&stored_id/1)
+
+  defp named?(ctx, _, list), do: Enum.all?(rows(ctx, list), fn {_, row} -> row == nil or stored_id(row) != nil end)
+
+  # LiveView numbers the rows of a list by position until a cast says
+  # otherwise, and a row's inputs are its number's.
+  defp renumbered?(ctx, list) do
+    case ctx.state.numbers[list] do
+      nil -> false
+      numbers -> ctx |> rows(list) |> Enum.with_index() |> Enum.any?(fn {{row, _}, index} -> numbers[row] != index end)
+    end
+  end
+
+  defp list_params(ctx, %{cardinality: :one} = spec, list, purpose) do
+    case rows(ctx, list) do
+      [] -> ""
+      [row] -> row_params(ctx, spec, list, row, purpose)
+    end
+  end
+
+  defp list_params(ctx, spec, list, purpose) do
+    case rows(ctx, list) do
+      [] ->
+        ""
+
+      rows ->
+        rows
+        |> Enum.with_index()
+        |> Map.new(fn {row, index} -> {Integer.to_string(index), row_params(ctx, spec, list, row, purpose)} end)
+    end
+  end
+
+  defp row_params(ctx, spec, list, {row, stored}, purpose) do
+    id = stored && stored_id(stored)
+
+    params =
+      cond do
+        id -> %{"id" => to_string(id)}
+        stored && spec.cardinality == :many -> Map.put(columns(stored, spec), @key, row)
+        true -> %{@key => row}
+      end
+
+    params = if purpose == :collect, do: params, else: number(params, ctx, list, row)
+
+    ctx.leaves
+    |> Map.get({list, row}, %{})
+    |> Enum.reduce(params, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
+    |> put_nested(ctx, spec, list, row, purpose)
+    |> put_used(ctx, spec, list, {row, stored}, purpose)
+  end
+
+  # The row's columns whole: without an id the cast starts it over
+  defp columns(stored, spec), do: Map.new(spec.columns, &{to_string(&1), Rows.input(stored, &1)})
+
+  defp number(params, ctx, list, row) do
+    case ctx.state.numbers do
+      %{^list => %{^row => number}} -> Map.put(params, @number, Integer.to_string(number))
+      _ -> params
+    end
+  end
+
+  defp put_leaf(params, stored, {column, language}, value) do
+    name = to_string(column)
+    held = params[name] || (stored && Rows.input(stored, column)) || %{}
+    Map.put(params, name, Map.put(if(is_map(held), do: held, else: %{}), language, value))
+  end
+
+  defp put_leaf(params, _, column, value), do: Map.put(params, to_string(column), value)
+
+  defp put_nested(params, ctx, spec, list, row, purpose) do
+    for field <- spec.schema.__schema__(:embeds),
+        nested = list ++ [row, field],
+        Enum.any?(ctx.registers, fn {{_, address, _, _}, _} -> List.starts_with?(address, nested) end),
+        reduce: params do
+      params -> Map.put(params, to_string(field), list_params(ctx, spec(ctx, nested), nested, purpose))
+    end
+  end
+
+  # An input someone has been in shows its error, and one nobody has does
+  # not. LiveView reads both from the params (`used_input?/1`).
+  defp put_used(params, _, _, _, _, :collect), do: params
+
+  defp put_used(params, ctx, spec, list, {row, stored}, _) do
+    Enum.reduce(spec.columns, params, fn column, params ->
+      name = to_string(column)
+      used? = MapSet.member?(ctx.state.used, {list, row, column})
+
+      cond do
+        used? and not is_map_key(params, name) -> Map.put(params, name, stored && Rows.input(stored, column))
+        not used? and is_map_key(params, name) and stored == nil -> Map.put(params, "_unused_" <> name, "")
+        true -> params
+      end
+    end)
+  end
+
+  @doc """
+  The rows' numbers, which name their inputs in the page (`inputs_for`). A row
+  keeps its number wherever it goes, so an editor in it stays there.
+  """
+  def number_rows(%Context{state: state} = ctx) do
+    numbers =
+      for field <- Map.keys(ctx.grants.lists),
+          touched?(ctx, [field]) or is_map_key(state.numbers, [field]),
+          reduce: state.numbers do
+        numbers -> number_list(ctx, [field], numbers)
+      end
+
+    %{state | numbers: numbers}
+  end
+
+  defp number_list(ctx, list, numbers) do
+    shown = ctx |> rows(list) |> Enum.map(&elem(&1, 0))
+    held = numbers[list] || ctx |> stored_keys(list) |> Enum.with_index() |> Map.new()
+    next = held |> Map.values() |> Enum.max(fn -> -1 end) |> Kernel.+(1)
+
+    held =
+      shown
+      |> Enum.reject(&is_map_key(held, &1))
+      |> Enum.with_index(next)
+      |> Enum.reduce(held, fn {row, number}, held -> Map.put(held, row, number) end)
+
+    spec = spec(ctx, list)
+
+    for row <- shown,
+        field <- spec.schema.__schema__(:embeds),
+        nested = list ++ [row, field],
+        spec(ctx, nested).cardinality == :many,
+        rows(ctx, nested) != [],
+        reduce: Map.put(numbers, list, held) do
+      numbers -> number_list(ctx, nested, numbers)
+    end
+  end
+
+  ## The changeset
+
+  @doc """
+  `changeset`, cast from a projection, as the form draws it: a list whose cast
+  found nothing to change still carries its rows' names and numbers, and a row
+  shows the image, video or file its input names.
+  """
+  def dress(%Changeset{} = changeset, %Context{} = ctx, projected) do
+    Enum.reduce(projected, changeset, fn
+      {field, params}, changeset when is_map(params) or params == "" ->
+        changeset =
+          if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, field, params))
+
+        dress_list(changeset, ctx, field)
+
+      _, changeset ->
+        changeset
+    end)
+  end
+
+  defp name_rows(changeset, ctx, field, params) do
+    with %{cardinality: :many} <- ctx.grants.lists[field],
+         true <- is_map(params) and renumbered?(ctx, [field]) do
+      rows =
+        ctx
+        |> rows([field])
+        |> Enum.with_index()
+        |> Enum.map(fn {{_, stored}, index} ->
+          %{Changeset.change(stored) | params: params[Integer.to_string(index)], action: :update}
+        end)
+
+      %{changeset | changes: Map.put(changeset.changes, field, rows)}
+    else
+      _ -> changeset
+    end
+  end
+
+  defp dress_list(%Changeset{changes: changes} = changeset, ctx, field) do
+    case changes do
+      %{^field => rows} when is_list(rows) ->
+        %{changeset | changes: %{changes | field => Enum.map(rows, &dress_row(&1, ctx))}}
+
+      %{^field => %Changeset{} = row} ->
+        %{changeset | changes: %{changes | field => dress_row(row, ctx)}}
+
+      _ ->
+        changeset
+    end
+  end
+
+  defp dress_row(%Changeset{data: %schema{} = data} = row, ctx) do
+    data =
+      for name <- schema.__schema__(:associations),
+          %Ecto.Association.BelongsTo{owner_key: key, related: related} <- [schema.__schema__(:association, name)],
+          reduce: data do
+        data ->
+          Map.put(data, name, record(Map.get(data, name), related, Changeset.get_field(row, key), ctx.state.records))
+      end
+
+    Enum.reduce(schema.__schema__(:embeds), %{row | data: data}, &dress_list(&2, ctx, &1))
+  end
+
+  defp dress_row(row, _), do: row
+
+  # An embedded row that names nothing has nothing to load
+  defp record(_, _, nil, _), do: nil
+  defp record(%Ecto.Association.NotLoaded{} = none, related, id, records), do: records[{related, id}] || none
+  defp record(%{id: id} = held, _, id, _), do: held
+  defp record(_, related, id, records), do: records[{related, id}] || Brando.Repo.get(related, id)
+
+  @doc """
+  The media records the rows of `changeset` hold, which a cast from the entry
+  has not. The next one doesn't read them again.
+  """
+  def keep_records(%__MODULE__{} = state, %Changeset{} = changeset, lists) do
+    records =
+      for field <- Map.keys(lists),
+          row <- changeset.changes |> Map.get(field) |> List.wrap(),
+          record <- row_records(row),
+          into: state.records,
+          do: record
+
+    %{state | records: records}
+  end
+
+  defp row_records(%Changeset{data: %schema{} = data, changes: changes}) do
+    own =
+      for name <- schema.__schema__(:associations),
+          %{related: related} <- [schema.__schema__(:association, name)],
+          %{id: id} = record when not is_nil(id) <- [Map.get(data, name)],
+          # One still processing is read again, until it is done
+          Map.get(record, :status) not in [:unprocessed, :uploading, :processing],
+          do: {{related, id}, record}
+
+    nested =
+      for field <- schema.__schema__(:embeds), row <- List.wrap(changes[field]), record <- row_records(row), do: record
+
+    own ++ nested
+  end
+
+  defp row_records(_), do: []
+
+  ## What the form shows
+
+  @doc """
+  Every row and input value `changeset` shows, by register key. An order is
+  the keys of the rows shown.
+  """
+  def snapshot(%Changeset{} = changeset, lists, names),
+    do: Enum.reduce(lists, %{}, fn {field, _}, shown -> snapshot_list(shown, changeset, field, [field], lists, names) end)
+
+  defp snapshot_list(shown, owner, field, list, lists, names) do
+    spec = Grants.spec(lists, list)
+    rows = owner |> held_rows(field, list, names) |> Enum.reject(&match?({nil, _}, &1))
+    shown = Map.put(shown, Rows.order(list), Enum.map(rows, &elem(&1, 0)))
+
+    Enum.reduce(rows, shown, fn {key, row}, shown ->
+      shown =
+        Enum.reduce(values(row, spec.columns), shown, fn {name, value}, shown ->
+          Map.put(shown, Rows.leaf(list, key, name), value)
+        end)
+
+      Enum.reduce(spec.schema.__schema__(:embeds), shown, fn nested, shown ->
+        snapshot_list(shown, row, nested, list ++ [key, nested], lists, names)
+      end)
+    end)
+  end
+
+  # `{key, row}` for the rows `owner`, an entry, a row or a changeset of
+  # one, has now
+  defp held_rows(%Changeset{changes: changes, data: data}, field, list, names) do
+    case Map.fetch(changes, field) do
+      {:ok, rows} ->
+        for %Changeset{action: action} = row <- List.wrap(rows),
+            action not in [:replace, :delete],
+            do: {Rows.canonical_row(list, SubformHelpers.row_key(row), names), row}
+
+      :error ->
+        held_rows(data, field, list, names)
+    end
+  end
+
+  defp held_rows(data, field, list, names) do
+    case Rows.named_rows(data, field, list, names) do
+      rows when is_list(rows) -> rows
+      _ -> []
+    end
+  end
+
+  @doc "What `row` has in `columns`, by leaf name: a localized column has one value per language."
+  def values(row, columns) do
+    for column <- columns, leaf <- leaves(column, column_value(row, column)), do: leaf
+  end
+
+  defp leaves(column, {:languages, values}), do: Enum.map(values, fn {language, value} -> {{column, language}, value} end)
+  defp leaves(column, value), do: [{column, value}]
+
+  defp column_value(%Changeset{data: %schema{}} = row, column) do
+    raw = if Keyword.has_key?(row.errors, column), do: Map.fetch(row.params || %{}, to_string(column)), else: :error
+
+    case raw do
+      {:ok, value} -> value
+      :error -> typed_value(schema, column, Changeset.get_field(row, column))
+    end
+  end
+
+  defp column_value(%schema{} = row, column), do: typed_value(schema, column, Map.get(row, column))
+
+  defp typed_value(schema, column, value) do
+    type = schema.__schema__(:type, column)
+    value = Rows.to_input(type, value)
+    if type == Brando.Type.I18nString, do: {:languages, if(is_map(value), do: value, else: %{})}, else: value
+  end
+
+  @doc """
+  The form draws `changeset` now. A new revision remembers what the last one
+  showed where this one differs, for the events still on their way.
+  """
+  def drawn(%__MODULE__{} = state, %Changeset{} = changeset, lists, names) do
+    shown = snapshot(changeset, lists, names)
+
+    if shown == state.shown do
+      state
+    else
+      keys = Enum.uniq(Map.keys(shown) ++ Map.keys(state.shown))
+      replaced = for key <- keys, state.shown[key] != shown[key], into: %{}, do: {key, state.shown[key]}
+      history = Enum.take([{state.rev, replaced} | state.history], @history)
+      %{state | shown: shown, rev: state.rev + 1, history: history, gone: gone(state, replaced, shown, lists)}
+    end
+  end
+
+  # Where a row was when the form last drew it, to say which it was to
+  # someone who had typed in it (`Rows.Recovery.loose/2`)
+  defp gone(state, replaced, shown, lists) do
+    for {{:order, list, _, _} = key, before} <- replaced,
+        {row, index} <- before |> List.wrap() |> Enum.with_index(1),
+        row not in (shown[key] || []),
+        into: state.gone,
+        do: {{list, row}, %{at: index, label: label(Grants.spec(lists, list), &state.shown[Rows.leaf(list, row, &1)])}}
+  end
+
+  @doc "What tells a row from the others in its list: its first text. `value` gives a column's."
+  def label(spec, value) do
+    Enum.find_value(spec.columns, fn column ->
+      with :string <- spec.schema.__schema__(:type, column),
+           false <- Sensitive.field?(spec.schema, column) or match?(%{type: :rich_text}, spec.inputs[column]),
+           text when is_binary(text) <- value.(column),
+           text when text != "" <- String.trim(text) do
+        String.slice(text, 0, 80)
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  @doc """
+  What the form showed at revision `rev`, or `:unknown` when it doesn't
+  remember that far back.
+  """
+  def shown(%__MODULE__{rev: rev, shown: shown}, rev), do: shown
+
+  def shown(%__MODULE__{rev: latest} = state, rev) when is_integer(rev) and rev >= 0 and rev < latest do
+    later = Enum.take_while(state.history, fn {at, _} -> at >= rev end)
+
+    if match?({^rev, _}, List.last(later)),
+      do: Enum.reduce(later, state.shown, fn {_, replaced}, shown -> Map.merge(shown, replaced) end),
+      else: :unknown
+  end
+
+  def shown(_, _), do: :unknown
+
+  @doc "Forget what no browser event can refer to any more: this one had drawn `rev`."
+  def acknowledged(%__MODULE__{} = state, rev) when is_integer(rev),
+    do: %{state | history: Enum.take_while(state.history, fn {at, _} -> at >= rev end)}
+
+  def acknowledged(state, _), do: state
+
+  @doc "The revision an event's params were drawn at."
+  def event_rev(%{@rev => rev}) do
+    case Integer.parse(to_string(rev)) do
+      {rev, ""} -> rev
+      _ -> nil
+    end
+  end
+
+  def event_rev(_), do: nil
+
+  @doc """
+  `changeset` with the revision it is drawn at, which a component hands back
+  with it, and what the page says of its rows (`Rows.Recovery.marker/2`).
+  """
+  def stamp(%Changeset{} = changeset, %__MODULE__{rev: rev}, marker \\ nil),
+    do: %{changeset | params: Map.merge(changeset.params || %{}, %{@rev => rev, @own => marker})}
+
+  @doc "The revision a form or changeset was drawn at."
+  def rev(%Form{source: source}), do: rev(source)
+  def rev(%Changeset{params: %{@rev => rev}}), do: rev
+  def rev(_), do: nil
+
+  attr :id, :string, required: true
+  attr :form, :any, required: true
+
+  @doc """
+  What the page says of the rows it shows, drawn with them. Both inputs are
+  there from the start: one that comes later makes LiveView draw the
+  elements after it again, and an editor typing in one loses their place.
+  """
+  def page_inputs(assigns) do
+    ~H"""
+    <input :if={rev(@form)} id={"#{@id}-rows-rev"} type="hidden" name={rev_param()} value={rev(@form)} />
+    <input
+      :if={rev(@form)}
+      id={"#{@id}-rows-own"}
+      type="hidden"
+      name={marker_param()}
+      value={@form.source.params[marker_param()]}
+    />
+    """
+  end
+
+  def rev_param, do: @rev
+  def marker_param, do: @own
+
+  defp stored_id(row), do: Map.get(row, :id)
+end

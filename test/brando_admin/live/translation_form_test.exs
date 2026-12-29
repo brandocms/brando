@@ -1554,11 +1554,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       view |> element("#article_form_form") |> render_change(Map.put(params, "_target", path))
     end
 
-    # The form is behind with typing in a quote when the other editor's save
-    # of the quotes comes, which waits for it to leave them. The button
-    # loads the session's version with the quotes as saved, now: the
-    # editor's typing in them goes, as in any field, and leaving them later
-    # changes nothing.
+    # The form is behind with typing in a quote when the other editor saves
+    # the quotes, that typing with them. The button loads the session's
+    # version with the quotes as saved, and leaving them later changes nothing.
     test "a form behind in the quotes loads the session's version with the saved quotes", %{conn: conn} = c do
       {:ok, source} =
         SyncTest.create_article(
@@ -1590,17 +1588,15 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
-      assert shown_quotes(other) == ["One by other", "To"]
+      assert shown_quotes(other) == ["One by other", "Two by view"]
+      type_quote(other, 0, "One by other, on")
 
       load_session_version(other)
       await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")
-      assert shown_quotes(other) == ["En", "Two by view"]
-      # The save no longer waits for the editor to leave the quotes, to put
-      # its rows over what the form holds then
-      refute other |> form_assigns() |> Map.fetch!(:held_remote) |> Map.has_key?(:quotes)
+      assert shown_quotes(other) == ["One by other", "Two by view"]
 
       other |> with_target(cid_of(other, "#article_form-el")) |> render_hook("blur", %{})
-      assert shown_quotes(other) == ["En", "Two by view"]
+      assert shown_quotes(other) == ["One by other", "Two by view"]
     end
 
     defp form_assigns(view) do

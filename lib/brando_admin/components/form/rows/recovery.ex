@@ -1,0 +1,330 @@
+defmodule BrandoAdmin.Components.Form.Rows.Recovery do
+  @moduledoc """
+  An editor's own unsaved work in the embedded rows, told from what others
+  did to the same rows: the rows they added, removed or moved, and the inputs
+  they typed in (`own/2`). It is kept in two places.
+
+    * A recovery copy holds the work with its values. Restoring one applies
+      the work to the rows there are by then (`edits/3`).
+    * The page names it without the values it shows (`marker/2`). When the
+      session is gone and no other form is left, a returning form gives back
+      that much and what was typed offline (`page_edits/5`). The rest of what
+      the browser shows can be a colleague's.
+
+  Text whose row is gone, because someone removed it or a colleague's unsaved
+  row did not survive, is offered to its author for review (`loose/2`). It is
+  never put in another row, and never brings the row back.
+
+  Work is JSON: `"own"`, the operations in the order they apply, and
+  `"names"`, the other names its rows can have by then
+  (`Brando.EditSession.Rows`).
+  """
+
+  alias Brando.EditSession.Entry
+  alias Brando.EditSession.Rows, as: Registers
+  alias BrandoAdmin.Components.Form.Rows
+  alias BrandoAdmin.Components.Form.Rows.Changes
+
+  @doc "What `user_id` has done that isn't stored."
+  def own(ctx, user_id) do
+    mine = Map.filter(ctx.registers, fn {key, held} -> mine?(ctx, key, held, user_id) end)
+    lists = for {{_, list, _, _}, _} <- mine, uniq: true, do: list
+
+    operations =
+      lists
+      |> Enum.sort_by(&{length(&1), &1})
+      |> Enum.flat_map(&(structure(ctx, &1, mine, user_id) ++ typed(ctx, &1, mine, user_id)))
+
+    %{"own" => operations, "names" => names(ctx)}
+  end
+
+  defp mine?(_, _, %{withheld?: true}, _), do: false
+  defp mine?(_, {:order, _, _, _}, held, user_id), do: held.pending? and moved(held, user_id) != []
+
+  defp mine?(ctx, {:leaf, list, _, name} = key, held, user_id) do
+    stored = with :unloaded <- Registers.stored(ctx.read, key), do: held.initial
+    Entry.authored?(held, user_id) and not Changes.same?(Rows.spec(ctx, list), name, held.value, stored)
+  end
+
+  defp mine?(ctx, key, held, user_id),
+    do: Entry.authored?(held, user_id) and held.value != Registers.stored(ctx.read, key)
+
+  defp moved(held, user_id), do: for({row, ^user_id} <- held[:moved] || %{}, do: row)
+
+  # A place is told by a row that is stored or this editor's own: one of a
+  # colleague's can be gone when the work is applied again.
+  defp structure(ctx, list, mine, user_id) do
+    rows = for {row, _} <- Rows.rows(ctx, list), do: row
+    stored = Rows.stored_keys(ctx, list)
+    moved = moved(mine[Registers.order(list)] || %{}, user_id)
+
+    {placed, _} =
+      Enum.flat_map_reduce(rows, nil, fn row, anchor ->
+        added? = is_map_key(mine, Registers.member(list, row))
+        kind = if added?, do: "add", else: row in moved && "move"
+        operations = if kind, do: [Map.put(operation(kind, list, row), "after", anchor)], else: []
+        {operations, if(added? or row in stored, do: row, else: anchor)}
+      end)
+
+    removed = for {{:member, ^list, row, _}, %{value: :absent}} <- mine, do: operation("remove", list, row)
+    placed ++ removed
+  end
+
+  defp typed(ctx, list, mine, user_id) do
+    for {{:leaf, ^list, row, name}, held} <- mine, not discarded?(ctx, list, row, user_id) do
+      place =
+        Map.reject(%{"at" => position(ctx, list, row), "label" => label(ctx, list, row, user_id)}, &is_nil(elem(&1, 1)))
+
+      operation("type", list, row) |> Map.merge(%{"name" => leaf_name(name), "value" => held.value}) |> Map.merge(place)
+    end
+  end
+
+  # Text in a row its author has removed went with it
+  defp discarded?(ctx, list, row, user_id), do: not shown?(ctx, list, row) and removed_by?(ctx, list, row, user_id)
+
+  defp operation(kind, list, row), do: %{"op" => kind, "list" => plain(list), "row" => row}
+
+  defp plain(list), do: Enum.map(list, &to_string/1)
+  defp leaf_name({column, language}), do: [Atom.to_string(column), language]
+  defp leaf_name(column), do: Atom.to_string(column)
+
+  defp position(ctx, list, row) do
+    case Enum.find_index(Rows.rows(ctx, list), &(elem(&1, 0) == row)) do
+      nil -> ctx.state.gone[{list, row}][:at]
+      index -> index + 1
+    end
+  end
+
+  # Stored text or the editor's own. A copy holds nothing of a colleague's.
+  defp label(ctx, list, row, user_id) do
+    Rows.label(Rows.spec(ctx, list), fn column ->
+      key = Registers.leaf(list, row, column)
+
+      case ctx.registers[key] do
+        %{value: value} = held -> Entry.authored?(held, user_id) && value
+        _ -> Registers.stored(ctx.read, key)
+      end
+    end)
+  end
+
+  # An added row can be stored by the time the work is applied, under the id
+  # reserved for it. Rows without ids are named by what is stored.
+  defp names(ctx) do
+    current = for {{:order, list, _, _}, _} <- ctx.registers, row <- positions(ctx, list), into: MapSet.new(), do: row
+
+    for {{list, name}, row} <- ctx.names.aliases,
+        String.starts_with?(name, "id-") or MapSet.member?(current, {list, name}),
+        do: [plain(list), row, name]
+  end
+
+  defp positions(ctx, list) do
+    case Registers.stored_rows(ctx.entry, list, ctx.names) do
+      [{_, row} | _] = rows when not is_map_key(row, :id) ->
+        digest = Registers.digest(Enum.map(rows, &elem(&1, 1)))
+        for index <- 0..(length(rows) - 1), do: {list, Registers.position_key(digest, index)}
+
+      _ ->
+        []
+    end
+  end
+
+  ## Applying work again
+
+  @doc """
+  `work` as edits on the rows of `ctx`. A row that is gone stays gone. What
+  was typed in it has no row then, and `loose/2` finds it.
+
+  `:author` is an editor who goes back to work they had: the rows they have
+  removed since are there again.
+  """
+  def edits(ctx, work, opts) do
+    ctx = naming(ctx, work)
+    {author, opts} = Keyword.pop(opts, :author)
+
+    {edits, _} =
+      work["own"]
+      |> List.wrap()
+      |> Enum.flat_map_reduce(MapSet.new(), fn operation, added ->
+        case read(ctx, operation) do
+          {kind, list, row} -> apply_again(ctx, kind, list, row, operation, added, opts)
+          nil -> {[], added}
+        end
+      end)
+
+    undone(ctx, work, author, opts) ++ edits
+  end
+
+  defp undone(_, _, nil, _), do: []
+
+  defp undone(ctx, work, author, opts) do
+    {removed, added} =
+      for(%{"op" => kind} = operation when kind in ["add", "remove"] <- List.wrap(work["own"]), do: read(ctx, operation))
+      |> Enum.split_with(&match?({"remove", _, _}, &1))
+
+    for {{:member, list, row, _}, %{value: :absent, operation: %{author_id: ^author}}} <- ctx.registers,
+        {"remove", list, row} not in removed,
+        row in Rows.stored_keys(ctx, list) or {"add", list, row} in added,
+        do: Changes.undo_removal(ctx, list, row, opts)
+  end
+
+  defp apply_again(ctx, kind, list, row, operation, added, opts) do
+    there? = there?(ctx, list, row) or MapSet.member?(added, {list, row})
+    anchor = Registers.canonical_row(list, operation["after"], ctx.names)
+
+    case kind do
+      # Its membership says that someone has removed it since
+      "add" when there? or is_map_key(ctx.registers, {:member, list, row, nil}) -> {[], added}
+      "add" -> {Changes.insert(ctx, list, row, anchor, opts), MapSet.put(added, {list, row})}
+      "remove" when there? -> {[Changes.remove(ctx, list, row, opts)], added}
+      "move" when there? -> {[Changes.move(ctx, list, row, anchor, opts)], added}
+      "type" -> {typed_again(ctx, list, row, operation, opts), added}
+      _ -> {[], added}
+    end
+  end
+
+  defp typed_again(ctx, list, row, operation, opts) do
+    case register(ctx, "type", list, row, operation) do
+      nil -> []
+      {_, _, _, name} -> [Changes.leaf_edit(ctx, list, row, name, operation["value"], opts)]
+    end
+  end
+
+  @doc "The register an operation is about, nil for one this form doesn't have."
+  def key(ctx, operation) do
+    with {kind, list, row} <- read(ctx, operation), do: register(ctx, kind, list, row, operation)
+  end
+
+  defp there?(ctx, list, row), do: List.keymember?(Rows.rows(ctx, list), row, 0)
+
+  defp read(ctx, %{"op" => kind, "list" => list, "row" => row}) when is_binary(row) do
+    with {:ok, list} <- address(ctx, list), do: {kind, list, Registers.canonical_row(list, row, ctx.names)}
+  end
+
+  defp read(_, _), do: nil
+
+  defp address(ctx, [field | nested]) do
+    with field when field != nil <- known(Map.keys(ctx.grants.lists), field), do: address(ctx, [field], nested)
+  end
+
+  defp address(_, _), do: nil
+
+  defp address(_, list, []), do: {:ok, list}
+
+  defp address(ctx, list, [row, field | nested]) when is_binary(row) do
+    with field when field != nil <- known(Rows.spec(ctx, list).schema.__schema__(:embeds), field),
+         do: address(ctx, list ++ [Registers.canonical_row(list, row, ctx.names), field], nested)
+  end
+
+  defp address(_, _, _), do: nil
+
+  defp column(ctx, list, [column, language]) when is_binary(language) do
+    with name when name != nil <- column(ctx, list, column), do: {name, language}
+  end
+
+  defp column(ctx, list, column), do: known(Rows.spec(ctx, list).columns, column)
+
+  defp known(names, name), do: Enum.find(names, &(Atom.to_string(&1) == name))
+
+  @doc "`ctx` with the names `work` has for rows the form knows by another."
+  def naming(ctx, work) do
+    for(
+      [list, row, name] when is_list(list) and is_binary(row) and is_binary(name) <- List.wrap(work["names"]),
+      do: {list, row, name}
+    )
+    |> Enum.sort_by(fn {list, _, _} -> length(list) end)
+    |> Enum.reduce(ctx, fn {list, row, name}, ctx ->
+      with {:ok, list} <- address(ctx, list),
+           known = Registers.canonical_row(list, name, ctx.names),
+           true <- known != Registers.canonical_row(list, row, ctx.names) and there?(ctx, list, known) do
+        put_in(ctx.names.aliases[{list, row}], known)
+      else
+        _ -> ctx
+      end
+    end)
+  end
+
+  ## The page
+
+  @doc "What the page says of its rows, nil when there is nothing to say."
+  def marker(ctx, user_id) do
+    work = own(ctx, user_id)
+    own = Enum.map(work["own"], &Map.take(&1, ["op", "list", "row", "name", "after"]))
+    if own != [] or work["names"] != [], do: Jason.encode!(%{work | "own" => own})
+  end
+
+  @doc """
+  What a form LiveView recovered gives back. `params` are the entry's as the
+  browser had them, `marker` what the page said of them and `offline` the
+  inputs changed while it was away. What the session holds is newer than the
+  page, unless it was changed offline.
+  """
+  def page_edits(ctx, params, marker, offline, opts) do
+    work = decode(marker)
+    known = naming(ctx, work)
+    posted = known |> Changes.posted(params) |> Map.new()
+    own = work["own"] |> List.wrap() |> Enum.flat_map(&from_page(known, &1, posted))
+    changed = for path <- offline, edit <- Changes.event(known, params, path, opts), do: edit
+
+    edits(ctx, %{work | "own" => own}, Keyword.delete(opts, :identity)) ++ changed
+  end
+
+  defp from_page(ctx, operation, posted) do
+    with key when key != nil <- key(ctx, operation),
+         false <- is_map_key(ctx.registers, key) do
+      case {operation["op"], posted} do
+        {"type", %{^key => value}} -> [Map.put(operation, "value", value)]
+        {"type", _} -> []
+        _ -> [operation]
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp register(ctx, "type", list, row, operation) do
+    with name when name != nil <- column(ctx, list, operation["name"]), do: Registers.leaf(list, row, name)
+  end
+
+  defp register(_, "move", list, _, _), do: Registers.order(list)
+  defp register(_, _, list, row, _), do: Registers.member(list, row)
+
+  defp decode(marker) do
+    with true <- is_binary(marker), {:ok, %{} = work} <- Jason.decode(marker) do
+      Map.merge(%{"own" => [], "names" => []}, work)
+    else
+      _ -> %{"own" => [], "names" => []}
+    end
+  end
+
+  ## Without a row
+
+  @doc """
+  The leaf registers of `user_id`'s unsaved text whose row is gone, unless they
+  removed it themselves. What the row started with is not theirs.
+  """
+  def loose(ctx, user_id) do
+    for {{:leaf, list, row, _} = key, held} <- ctx.registers,
+        mine?(ctx, key, held, user_id),
+        held.operation.source != :default,
+        not shown?(ctx, list, row),
+        not removed_by?(ctx, list, row, user_id),
+        do: {key, held}
+  end
+
+  @doc "Whether the form has `row`, and every row around it."
+  def shown?(ctx, list, row) do
+    there?(ctx, list, row) and
+      case Enum.split(list, -2) do
+        {[], _} -> true
+        {outer, [owner, _]} -> shown?(ctx, outer, owner)
+      end
+  end
+
+  defp removed_by?(ctx, list, row, user_id) do
+    case {ctx.registers[Registers.member(list, row)], Enum.split(list, -2)} do
+      {%{value: :absent, operation: %{author_id: ^user_id}}, _} -> true
+      {_, {[], _}} -> false
+      {_, {outer, [owner, _]}} -> removed_by?(ctx, outer, owner, user_id)
+    end
+  end
+end

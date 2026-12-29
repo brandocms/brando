@@ -23,6 +23,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   `get_assoc`.
   """
 
+  alias BrandoAdmin.Components.Form.Rows
   alias Ecto.Changeset
 
   @doc """
@@ -111,6 +112,16 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def row_key(%Changeset{data: data, params: params}), do: saved_key(data) || new_key(params)
   def row_key(%{} = entry), do: saved_key(entry)
   def row_key(_entry), do: nil
+
+  @doc """
+  The media record a row's changeset holds under `field`, nil when it isn't
+  loaded. A row of an embed is no stored record, so Ecto has no empty value
+  for a relation it was not given.
+  """
+  def held_record(%Changeset{changes: changes, data: data} = changeset, field) do
+    if is_map_key(changes, field) or not match?(%Ecto.Association.NotLoaded{}, Map.get(data, field)),
+      do: Changeset.get_field(changeset, field)
+  end
 
   @doc """
   The keys of the relation's rows, in the order the form renders them. For
@@ -334,6 +345,8 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
       action: :update_entries,
       field: field_name,
       op: op,
+      # The form this subform's copy of its rows is from
+      rev: Rows.rev(socket.assigns.field.form),
       remote: Keyword.get(opts, :remote, false)
     )
 

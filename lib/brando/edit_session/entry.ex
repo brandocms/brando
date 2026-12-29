@@ -533,6 +533,15 @@ defmodule Brando.EditSession.Entry do
 
   def confirmation(_, _, _, _), do: {%{}, %{}}
 
+  # A row gets its id, and a list its keys, after the write was collected.
+  # An editor who knows the row by its key alone learns the id from the notice.
+  def name_notice(notice, registers) do
+    Map.new(notice, fn {key, marker} ->
+      names = if is_row_key(key), do: Map.take(registers[key] || %{}, [:row_id, :named]), else: %{}
+      {key, Map.merge(marker, names)}
+    end)
+  end
+
   # Two notices can reach a reader after both writes. Only the write
   # whose result is still readable can supply a value for its operation.
   # A private replacement instead retires the public input without a value.
@@ -545,6 +554,10 @@ defmodule Brando.EditSession.Entry do
         else: {key, confirmed_field(marker, stored)}
     end)
   end
+
+  # The row was saved, and is gone again
+  defp confirmed_field(marker, :unloaded),
+    do: marker |> Map.delete(:fingerprint) |> Map.merge(%{initial: nil, value: nil})
 
   defp confirmed_field(marker, stored) do
     value = Text.field_value(marker.operation.source, stored)

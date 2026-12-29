@@ -1121,6 +1121,7 @@ defmodule Brando.EditSession do
         end
 
       {receipts, notice} = Entry.confirmation(held, confirmed, read, written_at)
+      notice = Entry.name_notice(notice, Entry.project(session.text, Map.keys(notice)))
       clients = if mode == :outside, do: session.clients, else: drop_write(session.clients, pid)
       saved = save_text(%{session | clients: clients}, entry, confirmed, notice)
       reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}

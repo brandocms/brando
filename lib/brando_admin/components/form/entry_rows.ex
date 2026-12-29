@@ -1,0 +1,772 @@
+defmodule BrandoAdmin.Components.Form.EntryRows do
+  @moduledoc """
+  The entry form's embedded lists. The Form calls this module where it takes
+  an event or a component's changes (`take_event/4`, `take_changeset/3`),
+  where it casts (`put_params/4`, `changes/2`) and where it draws
+  (`drawn/2`). What the rows are is decided in `Form.Rows`, and in the
+  entry's edit session, which orders every editor's changes.
+
+  A form that has left the session, or has none, orders its own with the same
+  reducer.
+  """
+
+  import Brando.EditSession.Rows, only: [is_row_key: 1]
+  import Phoenix.Component, only: [assign: 3]
+
+  alias Brando.EditSession
+  alias Brando.EditSession.Entry
+  alias Brando.EditSession.Rows, as: Registers
+  alias Brando.EditSession.Text
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.LockedFields
+  alias BrandoAdmin.Components.Form.Rows
+  alias BrandoAdmin.Components.Form.Rows.Changes
+  alias BrandoAdmin.Components.Form.Rows.Grants
+  alias BrandoAdmin.Components.Form.Rows.Recovery
+  alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.Visibility
+  alias Ecto.Changeset
+
+  @doc "The entry's embedded lists, by field (`Rows.Grants.lists/2`)."
+  def lists(%{assigns: %{row_lists: lists}}), do: lists
+  def lists(%{assigns: %{schema: schema} = assigns}), do: Grants.lists(schema, assigns[:form_blueprint])
+  def lists(%{assigns: %{form: form} = assigns}), do: Grants.lists(form.source.data.__struct__, assigns[:form_blueprint])
+
+  def fields(socket), do: socket |> lists() |> Map.keys()
+  def field?(socket, field), do: is_map_key(lists(socket), field)
+
+  def state(socket), do: socket.assigns[:rows] || %Rows{}
+  def put_state(socket, %Rows{} = state), do: assign(socket, :rows, state)
+
+  @doc "The rows as the form has them now. `registers` narrows the session's (a save's)."
+  def context(socket, opts \\ []) do
+    member = SharedText.member(socket)
+    registers = opts[:registers] || registers(socket, member)
+    entry = opts[:entry] || socket.assigns[:entry] || struct(socket.assigns.schema)
+    Rows.context(entry, registers, grants(socket, member), state(socket))
+  end
+
+  defp registers(socket, nil), do: state(socket).local
+  defp registers(_, member), do: Registers.registers(member.operations)
+
+  defp grants(_, %{rows: %Grants{} = grants}), do: grants
+
+  defp grants(%{assigns: assigns} = socket, _) do
+    superuser? = BrandoAdmin.Authorization.superuser?(assigns[:current_user])
+    lists = lists(socket)
+    locked = LockedFields.keys(assigns.schema, assigns[:form_blueprint], superuser?)
+    Grants.new(lists, Grants.offered(lists, locked, assigns[:frontend_edit]), superuser?)
+  end
+
+  @doc "The form joined a session. What it ordered on its own is the session's now, or was replaced by it."
+  def joined(socket), do: if(lists(socket) == %{}, do: socket, else: put_state(socket, %{state(socket) | local: %{}}))
+
+  ## Taking changes
+
+  @doc """
+  A browser event with the entry's `params`. `target` is `_target` below the
+  entry, `:other` when it names something else (`Changes.event/4`).
+  """
+  def take_event(socket, params, target, identity) do
+    if lists(socket) == %{} or not is_map(params) do
+      socket
+    else
+      # The first event of a form nothing has drawn yet
+      socket = if state(socket).rev == 0, do: socket |> drawn(socket.assigns.form.source) |> elem(0), else: socket
+      ctx = context(socket)
+      state = ctx.state
+      rev = Rows.event_rev(params) || state.rev
+      opts = [source: :input, identity: identity, shown: Rows.shown(state, rev)]
+
+      edits =
+        if target == :other, do: Changes.event(ctx, params, [], opts), else: Changes.event(ctx, params, target, opts)
+
+      used = MapSet.union(state.used, Changes.used(ctx, params))
+
+      socket
+      |> put_state(%{Rows.acknowledged(state, rev) | used: used})
+      |> submit(edits)
+    end
+  end
+
+  @doc """
+  A changeset the server made: a component's, a delivered asset's, a restored
+  copy's. Its rows are compared with what the form showed when it was made,
+  so what was added, typed or moved since stays. Returns the socket alone:
+  `changes/2` puts the result in the form.
+
+  `{row, rev}` names a row put into the latest form from an earlier copy of
+  it, drawn at `rev`.
+  """
+  def take_changeset(socket, %Changeset{} = changeset, source, replaced \\ nil) do
+    if lists(socket) == %{} do
+      socket
+    else
+      ctx = context(socket)
+      shown = with :unknown <- Rows.shown(ctx.state, Rows.rev(changeset) || ctx.state.rev), do: ctx.state.shown
+      shown = built_on(shown, ctx, replaced)
+      edits = Changes.changeset(ctx, changeset, shown, source: source)
+
+      socket
+      |> put_state(Rows.keep_records(ctx.state, changeset, lists(socket)))
+      |> submit(edits)
+    end
+  end
+
+  @doc "A changeset built on the stored rows: a revision's, or an older recovery copy's."
+  def take_stored(socket, %Changeset{} = changeset, source) do
+    ctx = context(socket)
+    shown = Rows.snapshot(Changeset.change(ctx.entry), lists(socket), ctx.names)
+    edits = Changes.changeset(ctx, changeset, shown, source: source)
+    socket |> put_state(Rows.keep_records(ctx.state, changeset, lists(socket))) |> submit(edits)
+  end
+
+  defp built_on(shown, ctx, {key, rev}) do
+    case Rows.shown(ctx.state, rev) do
+      :unknown ->
+        shown
+
+      then ->
+        Map.merge(
+          shown,
+          Map.filter(then, fn {{kind, list, row, _}, _} ->
+            kind == :leaf and row == Registers.canonical_row(list, key, ctx.names)
+          end)
+        )
+    end
+  end
+
+  defp built_on(shown, _, _), do: shown
+
+  @doc """
+  The rows a form opens with beside the stored ones: a new entry's default
+  rows, a pending version of a translation. No editor made them, so they are
+  in nobody's session. `names` is the same for every form that loads them.
+  """
+  def open_with(socket, %Changeset{} = changeset, names) do
+    if lists(socket) == %{} do
+      socket
+    else
+      socket = put_state(socket, %{state(socket) | layer: %{}})
+      ctx = context(socket, registers: %{})
+      shown = Rows.snapshot(Changeset.change(ctx.entry), lists(socket), ctx.names)
+      edits = Changes.changeset(ctx, changeset, shown, source: :default, names: names)
+      layer = apply_edits(%{}, edits, client(socket), 0)
+      put_state(socket, %{Rows.keep_records(ctx.state, changeset, lists(socket)) | layer: layer})
+    end
+  end
+
+  @doc "One row's change, by the row's key (`Changes`)."
+  def submit(socket, []), do: socket
+
+  def submit(socket, edits) do
+    ctx = context(socket)
+    member = SharedText.current_member(socket)
+    shared? = is_nil(member) or (member != :forbidden and SharedText.may_edit?(member))
+    ctx = if match?(%{rows: %Grants{}}, member), do: %{ctx | grants: member.rows}, else: ctx
+
+    {shared, private} =
+      socket |> allowed(ctx, edits) |> Enum.split_with(&(shared? and shareable?(socket, ctx, &1)))
+
+    state = ctx.state
+    kept = Map.drop(state.private, Enum.map(shared, & &1.key))
+    own = apply_edits(ctx.registers, private, client(socket), epoch())
+    socket = put_state(socket, %{state | private: Map.merge(kept, own)})
+
+    cond do
+      shared == [] ->
+        socket
+
+      member ->
+        SharedText.submit_rows(socket, member, shared)
+
+      true ->
+        put_state(
+          socket,
+          Map.update!(state(socket), :local, &Map.merge(&1, apply_edits(&1, shared, client(socket), epoch())))
+        )
+    end
+  end
+
+  @doc "`edits` without those this editor may not make here."
+  def allowed(socket, ctx, edits), do: Enum.reject(edits, &(sharing(ctx.grants, rich(socket), &1) == :refused))
+  defp shareable?(socket, ctx, edit), do: sharing(ctx.grants, rich(socket), edit) == :shared
+
+  # What goes to the session is checked as a typed field is. A default is the
+  # server's value, so a lock on its input doesn't keep it back.
+  defp sharing(grants, rich, %{key: {kind, _, _, _} = key, source: source} = edit) do
+    case Grants.access(grants, key) do
+      access when access in [:write, :server] ->
+        if kind != :leaf or Text.safe?(key, edit.value, rich), do: :shared, else: :private
+
+      :private ->
+        :private
+
+      :unknown ->
+        :refused
+
+      # A component can write a list or an input this form doesn't have. Only
+      # this form saves that.
+      _ when source == :input ->
+        :refused
+
+      :locked when source == :default ->
+        :shared
+
+      _ ->
+        :private
+    end
+  end
+
+  @doc "The rich text inputs in the lists (`Rows.Grants.rich/2`)."
+  def rich(socket) do
+    case SharedText.member(socket) do
+      %{fields: %{rich_rows: rich}} -> rich
+      _ -> Grants.rich(socket.assigns.schema, socket.assigns[:form_blueprint])
+    end
+  end
+
+  defp client(%{assigns: assigns} = socket),
+    do: %{user_id: user_id(socket), form: assigns[:form_blueprint] && assigns.form_blueprint.name}
+
+  def user_id(%{assigns: assigns}), do: assigns[:current_user] && Map.get(assigns.current_user, :id)
+
+  # Later than anything a session has ordered so far, earlier than the next
+  # one's edits
+  defp epoch, do: System.unique_integer([:positive, :monotonic])
+
+  @doc "`ctx` with `edits` by this editor on its rows, which nobody else sees."
+  def try_edits(socket, ctx, edits) do
+    changes = apply_edits(ctx.registers, edits, client(socket), epoch())
+    Rows.with_registers(ctx, Map.merge(ctx.registers, changes))
+  end
+
+  @doc "`edits` on `registers`, without a session. Returns the registers they changed."
+  def apply_edits(_, [], _, _), do: %{}
+
+  def apply_edits(registers, edits, client, epoch) do
+    held = Map.reject(registers, fn {_, held} -> is_map_key(held, :withheld?) end)
+    {_, _, text} = Entry.restore(nil, held)
+    {changes, _, _} = Entry.edit(text, edits, client, epoch)
+    changes
+  end
+
+  @doc "The lists with changes only this form has: a refused text, a value the session may not hold."
+  def unshared(socket), do: for({key, _} <- state(socket).private, uniq: true, do: Registers.field(key))
+
+  ## Casting
+
+  @doc """
+  `params` for the cast, with the form's rows in place of the posted ones.
+  Returns them with what `dress/3` needs.
+  """
+  def put_params(socket, params, purpose, opts \\ []) do
+    lists = lists(socket)
+
+    if lists == %{} or not is_map(params) do
+      {params, nil}
+    else
+      ctx = context(socket, opts)
+      ctx = if purpose == :collect, do: ctx, else: %{ctx | state: Rows.number_rows(ctx)}
+      projected = Rows.project(ctx, purpose)
+      posted = Enum.flat_map(lists, fn {field, spec} -> [Atom.to_string(field), spec.sort, spec.drop] end)
+
+      params =
+        params |> Map.drop(posted) |> Map.merge(Map.new(projected, fn {field, rows} -> {Atom.to_string(field), rows} end))
+
+      {params, {ctx, projected}}
+    end
+  end
+
+  def dress(changeset, nil), do: changeset
+  def dress(changeset, {ctx, projected}), do: Rows.dress(changeset, ctx, projected)
+
+  @doc """
+  The form's rows in `fields` as ordered values for the form
+  (`Form.cast_remote/4`): each list's params, or `:stored` for one with
+  nothing to put over the stored rows.
+  """
+  def changes(socket, fields \\ :all) do
+    fields = if fields == :all, do: fields(socket), else: Enum.filter(fields, &field?(socket, &1))
+
+    if fields == [] do
+      []
+    else
+      ctx = context(socket)
+      projected = Rows.project(%{ctx | state: Rows.number_rows(ctx)}, :show, fields)
+
+      for field <- fields,
+          do: %{field: field, value: Map.get(projected, field, :stored), ordered?: true, list?: true, assoc?: false}
+    end
+  end
+
+  @doc "`changeset` as a cast of `changes/2` leaves it, with the rows' names and media."
+  def dress_changes(socket, changeset, changes) do
+    projected = for %{list?: true, field: field, value: value} <- changes, value != :stored, into: %{}, do: {field, value}
+
+    if projected == %{} do
+      changeset
+    else
+      ctx = context(socket)
+      Rows.dress(changeset, %{ctx | state: Rows.number_rows(ctx)}, projected)
+    end
+  end
+
+  @doc "Whether the form already shows what `changes/2` would put in it."
+  def shown?(source, %{field: field, value: :stored}), do: not is_map_key(source.changes, field)
+  def shown?(source, %{field: field, value: value}), do: (source.params || %{})[Atom.to_string(field)] == value
+
+  @doc """
+  `changeset`, the form's after a refused save, with the errors the write put
+  on it and on its rows. A cast knows only its own.
+  """
+  def keep_errors(changeset, %Changeset{} = refused, socket),
+    do: keep_errors(changeset, refused, Map.keys(lists(socket)), [], context(socket).names)
+
+  defp keep_errors(%Changeset{} = changeset, refused, fields, parent, names) do
+    changeset = %{changeset | errors: changeset.errors ++ (refused.errors -- changeset.errors), valid?: false}
+
+    Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
+      list = parent ++ [field]
+      key = &Registers.canonical_row(list, SubformHelpers.row_key(&1), names)
+      refused = for %Changeset{valid?: false} = row <- List.wrap(refused.changes[field]), into: %{}, do: {key.(row), row}
+      keep = &keep_row_errors(&1, refused[key.(&1)], list ++ [key.(&1)], names)
+
+      case changes do
+        %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, keep))
+        %{^field => %Changeset{} = row} -> put_in(changeset.changes[field], keep.(row))
+        _ -> changeset
+      end
+    end)
+  end
+
+  defp keep_row_errors(row, nil, _, _), do: row
+
+  defp keep_row_errors(%{data: %schema{}} = row, refused, address, names),
+    do: keep_errors(row, refused, schema.__schema__(:embeds), address, names)
+
+  ## Drawing
+
+  @doc """
+  The form draws `changeset`: remembers what its rows show and returns it
+  with the revision a browser event will name (`Rows.drawn/4`).
+  """
+  def drawn(socket, %Changeset{} = changeset) do
+    lists = lists(socket)
+
+    if lists == %{} do
+      {socket, changeset}
+    else
+      ctx = context(socket)
+      state = ctx |> Rows.number_rows() |> Rows.keep_records(changeset, lists) |> Rows.drawn(changeset, lists, ctx.names)
+      {put_state(socket, state), Rows.stamp(changeset, state, Recovery.marker(ctx, user_id(socket)))}
+    end
+  end
+
+  @doc "The entry's fields whose rows the form has drawn otherwise since `before`, an earlier state."
+  def redrawn(socket, %Rows{rev: since}) when since > 0 do
+    socket
+    |> state()
+    |> Map.get(:history)
+    |> Enum.take_while(fn {rev, _} -> rev >= since end)
+    |> Enum.flat_map(fn {_, replaced} -> Enum.map(replaced, fn {key, _} -> Registers.field(key) end) end)
+    |> Enum.uniq()
+  end
+
+  # Nothing was drawn before
+  def redrawn(_, _), do: []
+
+  @doc """
+  Where the input `name`, focused when the form had drawn `before`, is now:
+  its name, and the values it showed then and shows now. Nil for an input
+  that is in no list, or whose row has gone.
+  """
+  def focused(socket, %Rows{} = before, name, root) do
+    with [^root, field | path] <- Regex.scan(~r/[^\[\]]+/, name) |> List.flatten(),
+         {field, _} <- Enum.find(lists(socket), fn {list, _} -> Atom.to_string(list) == field end),
+         state = state(socket),
+         {key, to} <- focused_leaf(lists(socket), [field], path, before.shown, state.shown, "#{root}[#{field}]"),
+         true <- is_map_key(state.shown, key) do
+      {to, text(before.shown[key]), text(state.shown[key])}
+    else
+      _ -> nil
+    end
+  end
+
+  defp focused_leaf(lists, list, path, before, now, name) do
+    spec = Grants.spec(lists, list)
+    {index, path} = if spec.cardinality == :one, do: {"0", path}, else: {List.first(path) || "", Enum.drop(path, 1)}
+    order = Registers.order(list)
+
+    with {index, ""} <- Integer.parse(index),
+         row when row != nil <- Enum.at(before[order] || [], index),
+         at when at != nil <- Enum.find_index(now[order] || [], &(&1 == row)),
+         [column | rest] <- path,
+         column when column != nil <- Enum.find(spec.schema.__schema__(:fields), &(Atom.to_string(&1) == column)) do
+      name = if(spec.cardinality == :one, do: name, else: "#{name}[#{at}]") <> "[#{column}]"
+
+      cond do
+        column not in spec.columns -> focused_leaf(lists, list ++ [row, column], rest, before, now, name)
+        rest == [] -> {Registers.leaf(list, row, column), name}
+        true -> {Registers.leaf(list, row, {column, hd(rest)}), name <> Enum.map_join(rest, &"[#{&1}]")}
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  @no_row 1_000_000
+
+  @doc """
+  `path`, a field in a row as the form had drawn it at `before`, where the
+  row is now. The row may have moved, or one around it. One that is gone gets
+  an index no row has, so nothing written there lands in another row.
+  """
+  def follow(socket, %Rows{} = before, [field | _] = path) do
+    if field?(socket, field),
+      do: follow(lists(socket), {before.shown, state(socket).shown}, [], path),
+      else: path
+  end
+
+  def follow(_, _, path), do: path
+
+  defp follow(lists, {before, now} = shown, list, [field | path]) when is_atom(field) do
+    list = list ++ [field]
+    rows = before[Registers.order(list)] || []
+
+    case {Grants.spec(lists, list), path} do
+      {%{cardinality: :many}, [index | rest]} when is_integer(index) ->
+        [field | follow_row(lists, shown, list, Enum.at(rows, index), now[Registers.order(list)] || [], rest)]
+
+      {%{cardinality: :one}, _} ->
+        [field | follow(lists, shown, list ++ Enum.take(rows, 1), path)]
+
+      _ ->
+        [field | path]
+    end
+  end
+
+  defp follow(_, _, _, path), do: path
+
+  defp follow_row(lists, shown, list, row, rows, path) do
+    case Enum.find_index(rows, &(&1 == row)) do
+      nil -> [@no_row | path]
+      index -> [index | follow(lists, shown, list ++ [row], path)]
+    end
+  end
+
+  @doc """
+  `path` to a field in the row `key`, where that row is now, whichever of its
+  names it goes by. `:gone` when the form has no such row, `:other` for a path
+  through no list of rows.
+  """
+  def row_path(socket, [field | _] = path, key) do
+    if field?(socket, field) and Enum.any?(path, &is_integer/1) do
+      ctx = context(socket)
+      fields = Enum.filter(path, &is_atom/1)
+      embeds = fields |> Enum.scan([], &(&2 ++ [&1])) |> Enum.take_while(&Grants.spec(ctx.grants.lists, &1))
+
+      case Rows.locate(ctx, List.last(embeds), key) do
+        nil ->
+          :gone
+
+        list ->
+          {:ok, list_path(ctx, list, Registers.canonical_row(list, key, ctx.names)) ++ Enum.drop(fields, length(embeds))}
+      end
+    else
+      :other
+    end
+  end
+
+  def row_path(_, _, _), do: :other
+
+  defp list_path(ctx, list, row) do
+    index = Enum.find_index(Rows.rows(ctx, list), &(elem(&1, 0) == row))
+    here = [List.last(list) | if(Rows.spec(ctx, list).cardinality == :many, do: [index], else: [])]
+
+    case Enum.split(list, -2) do
+      {[], _} -> here
+      {outer, [owner, _]} -> list_path(ctx, outer, owner) ++ here
+    end
+  end
+
+  defp text(value) when is_binary(value) or is_nil(value), do: value
+  defp text(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  defp text(_), do: nil
+
+  @doc "The form is built again on a stored entry: what was typed or opened on the last one is done with."
+  def reset(socket), do: put_state(socket, %{state(socket) | layer: %{}, private: %{}, local: %{}, used: MapSet.new()})
+
+  ## Saving
+
+  @doc """
+  The session's row registers among `versions` that this editor may write now.
+  An added row that holds something its editor may not write is not written at
+  all, and stays pending.
+  """
+  def collectable(socket, versions) do
+    ctx = context(socket)
+    left_out = left_out(ctx)
+
+    for {key, _} <- versions, is_row_key(key), collect?(ctx, key, left_out), do: key
+  end
+
+  defp collect?(ctx, {kind, list, row, _} = key, left_out) do
+    held = ctx.registers[key]
+
+    Grants.access(ctx.grants, Registers.order([hd(list)])) == :write and held != nil and not is_map_key(held, :withheld?) and
+      not inside?(list, row, left_out) and
+      (kind != :leaf or (List.keymember?(Rows.rows(ctx, list), row, 0) and not hidden?(ctx, key, held)))
+  end
+
+  # What was typed in an input the row hides by now waits for it to be shown
+  # again, as it does in the entry's own inputs.
+  defp hidden?(ctx, {:leaf, list, row, name}, %{operation: %{source: source}}) when source in [:input, :text] do
+    case Rows.spec(ctx, list).conditions[Registers.column(name)] do
+      nil -> false
+      conditions -> Enum.all?(conditions, &Visibility.hidden?(&1, Rows.row_form(ctx, list, row)))
+    end
+  end
+
+  defp hidden?(_, _, _), do: false
+
+  defp inside?(list, row, left_out),
+    do:
+      Enum.any?(left_out, fn {outer, added} ->
+        {outer, added} == {list, row} or List.starts_with?(list, outer ++ [added])
+      end)
+
+  # The added rows that hold a pending value this editor may not write
+  defp left_out(ctx) do
+    withheld = for {{:leaf, list, row, _}, %{withheld?: true, pending?: true}} <- ctx.registers, do: {list, row}
+
+    for {{:member, list, row, _}, %{value: :present}} <- ctx.registers,
+        row not in Rows.stored_keys(ctx, list),
+        Enum.any?(withheld, fn {inner, in_row} ->
+          {inner, in_row} == {list, row} or List.starts_with?(inner, list ++ [row])
+        end),
+        do: {list, row}
+  end
+
+  @doc "Whether `grants`, read again before the write, still allow the rows collected at `versions`."
+  def writable?(socket, grants, versions) do
+    rows = Enum.filter(versions, fn {key, _} -> is_row_key(key) end)
+    ctx = %{context(socket) | grants: grants}
+    left_out = left_out(ctx)
+    Enum.all?(rows, fn {key, _} -> collect?(ctx, key, left_out) end)
+  end
+
+  @doc """
+  The collected `versions` of rows that the context's `entry` answers. What
+  it returned unchanged, although the save asked for something else, it
+  dropped: that stays pending.
+  """
+  def accepted(socket, versions, save, entry) do
+    if versions == %{} do
+      %{}
+    else
+      registers = context(socket).registers
+      ctx = %{before: Registers.read(save.changeset.data, registers), returned: Registers.read(entry, registers)}
+      asked = Rows.snapshot(save.changeset, lists(socket), Registers.names(registers))
+      Map.filter(versions, fn {key, _} -> accepted?(key, ctx, asked, save) end)
+    end
+  end
+
+  defp accepted?({:member, list, row, _} = key, ctx, asked, _) do
+    wanted = if row in (asked[Registers.order(list)] || []), do: :present, else: :absent
+    Registers.stored(ctx.returned, key) == wanted
+  end
+
+  defp accepted?({:order, _, _, _} = key, ctx, asked, _) do
+    case {Registers.stored(ctx.returned, key), Registers.stored(ctx.before, key)} do
+      {:unloaded, _} ->
+        false
+
+      {returned, before} ->
+        wanted = Registers.common(asked[key] || [], returned)
+
+        returned == wanted or before == :unloaded or
+          Registers.common(returned, before) != Registers.common(before, returned)
+    end
+  end
+
+  defp accepted?({:leaf, list, _, name} = key, ctx, asked, save) do
+    returned = Registers.stored(ctx.returned, key)
+    before = with :unloaded <- Registers.stored(ctx.before, key), do: nil
+
+    cond do
+      returned == :unloaded -> false
+      # A different asset is a different pick, never a normalization.
+      asset?(save.schema, list, name) -> returned == asked[key]
+      true -> returned != before or asked[key] == before
+    end
+  end
+
+  defp asset?(schema, list, column) do
+    schema = Registers.schema(schema, list)
+
+    Enum.any?(
+      schema.__schema__(:associations),
+      &match?(%Ecto.Association.BelongsTo{owner_key: ^column}, schema.__schema__(:association, &1))
+    )
+  end
+
+  @doc """
+  The register, kind and value of the row input at `path`, a position in the
+  form, or in the rows named by `rows`, their keys from the outside in.
+  """
+  def resolve(socket, member, [name | path], rows) do
+    ctx = %{context(socket) | grants: member.rows}
+
+    with {field, _} <- Enum.find(lists(socket), fn {field, _} -> Atom.to_string(field) == name end),
+         {list, row, column} <- resolve_leaf(ctx, [field], path, List.wrap(rows)),
+         key = Registers.leaf(list, row, column),
+         :write <- Grants.access(ctx.grants, key),
+         %{type: type} when type in [:text, :textarea, :email, :url, :phone, :slug, :rich_text] <-
+           Rows.spec(ctx, list).inputs[column],
+         :string <- Rows.spec(ctx, list).schema.__schema__(:type, column) do
+      value =
+        with nil <- get_in(ctx.leaves, [{list, row}, column, :value]),
+             :unloaded <- Registers.stored(ctx.read, key),
+             do: nil
+
+      {:ok, {:entry, key}, if(type == :rich_text, do: :rich, else: :plain), value, nil}
+    else
+      _ -> :error
+    end
+  end
+
+  def resolve(_, _, _, _), do: :error
+
+  defp resolve_leaf(ctx, list, path, rows) do
+    spec = Rows.spec(ctx, list)
+
+    {index, path, named, rows} =
+      if spec.cardinality == :one,
+        do: {"0", path, nil, rows},
+        else: {List.first(path), Enum.drop(path, 1), List.first(rows), Enum.drop(rows, 1)}
+
+    with [name | rest] <- path,
+         row when not is_nil(row) <- resolve_row(ctx, list, index, named),
+         field when field != nil <- Enum.find(spec.schema.__schema__(:fields), &(Atom.to_string(&1) == name)) do
+      if field in spec.columns, do: {list, row, field}, else: resolve_leaf(ctx, list ++ [row, field], rest, rows)
+    else
+      _ -> :error
+    end
+  end
+
+  defp resolve_row(ctx, list, _, named) when is_binary(named) do
+    row = Registers.canonical_row(list, named, ctx.names)
+    if List.keymember?(Rows.rows(ctx, list), row, 0), do: row
+  end
+
+  defp resolve_row(ctx, list, index, _) do
+    with {index, ""} <- Integer.parse(to_string(index)),
+         {row, _} <- Enum.at(Rows.rows(ctx, list), index),
+         do: row,
+         else: (_ -> nil)
+  end
+
+  @doc "Whether a save of this form writes any list, so that it needs the entry's turn (`EditSession.take_turn/2`)."
+  def writes?(socket) do
+    ctx = context(socket)
+
+    Enum.any?(ctx.registers, fn {{_, list, _, _}, held} -> hd(list) in ctx.grants.offered and held.pending? end) or
+      ctx.state.private != %{}
+  end
+
+  @doc """
+  The ids the added rows of `changeset`, a save's, are stored under: reserved
+  in the session, so that every editor knows the row by either name before
+  anyone can read it. They go into the changeset the context gets alone.
+  """
+  def reserve(socket, %Changeset{} = changeset) do
+    wanted = added_rows(changeset, lists(socket))
+
+    if wanted == %{} do
+      {socket, changeset}
+    else
+      {socket, held} = SharedText.reserve_rows(socket, wanted)
+      ids = for {{:member, list, row, _}, %{row_id: id}} <- held, into: %{}, do: {{list, row}, id}
+      {socket, put_ids(changeset, Map.keys(lists(socket)), [], ids)}
+    end
+  end
+
+  @doc "Ids kept by a form in no session."
+  def reserve_locally(socket, ids) do
+    state = state(socket)
+    {_, _, text} = Entry.restore(nil, state.local)
+    {held, _} = Entry.reserve(text, ids, client(socket), epoch())
+    {put_state(socket, %{state | local: Map.merge(state.local, held)}), held}
+  end
+
+  defp added_rows(changeset, lists),
+    do: Enum.reduce(lists, %{}, fn {field, _}, added -> added_rows(added, changeset, field, []) end)
+
+  defp added_rows(added, %Changeset{changes: changes}, field, parent) do
+    list = parent ++ [field]
+
+    for %Changeset{action: :insert, data: %schema{} = data} = row <- changes |> Map.get(field) |> List.wrap(),
+        key = row_name(row),
+        reduce: added do
+      added ->
+        added = if generated?(schema, data, row), do: Map.put(added, {list, key}, Ecto.UUID.generate()), else: added
+        Enum.reduce(schema.__schema__(:embeds), added, &added_rows(&2, row, &1, list ++ [key]))
+    end
+  end
+
+  defp row_name(%Changeset{params: %{"_key" => key}}), do: key
+  defp row_name(_), do: nil
+
+  defp generated?(schema, data, row),
+    do:
+      match?({:id, _, :binary_id}, schema.__schema__(:autogenerate_id)) and is_nil(Map.get(data, :id)) and
+        not is_map_key(row.changes, :id)
+
+  defp put_ids(changeset, fields, parent, ids) do
+    Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
+      list = parent ++ [field]
+
+      case changes do
+        %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, &put_id(&1, list, ids)))
+        %{^field => %Changeset{} = row} -> put_in(changeset.changes[field], put_id(row, list, ids))
+        _ -> changeset
+      end
+    end)
+  end
+
+  defp put_id(%Changeset{data: %schema{}} = row, list, ids) do
+    key = row_name(row)
+    row = if id = ids[{list, key}], do: Changeset.put_change(row, :id, id), else: row
+    if key, do: put_ids(row, schema.__schema__(:embeds), list ++ [key], ids), else: row
+  end
+
+  @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`."
+  def named(socket, %Changeset{changes: changes}, entry) do
+    for {field, %{cardinality: :many}} <- lists(socket),
+        rows when is_list(rows) <- [changes[field]],
+        stored = Map.get(entry, field),
+        is_list(stored) and Enum.any?(stored, &is_nil(Map.get(&1, :id))),
+        keys = for(row <- rows, row.action not in [:replace, :delete], do: row_name(row)),
+        length(keys) == length(stored) and nil not in keys,
+        into: %{},
+        do: {[field], {Registers.digest(stored), keys}}
+  end
+
+  @doc "`entry` with its rows by the names this form knows (`Registers.read/2`)."
+  def read(socket, entry, registers \\ %{}) do
+    held = context(socket).registers
+
+    # Another editor's save can be the first to say which stored row an added
+    # one became
+    named = fn _, held, known ->
+      Map.merge(held, %{row_id: held[:row_id] || known[:row_id], named: Registers.keep_named(held[:named], known[:named])})
+    end
+
+    Registers.read(entry, Map.merge(held, Registers.registers(registers), named))
+  end
+
+  @doc "The session a form's save takes its turn in."
+  def session(%{assigns: %{entry: %{id: id} = entry}}) when not is_nil(id), do: EditSession.ref_for(entry)
+  def session(_), do: nil
+end

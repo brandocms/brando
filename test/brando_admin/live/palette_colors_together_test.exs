@@ -1,0 +1,109 @@
+defmodule BrandoAdmin.PaletteColorsTogetherTest do
+  # Two editors in one palette. Its colors are stored without an id, so only
+  # their place in the stored list, and what a save called them, tells one
+  # from another.
+  use Brando.LiveCase, async: true
+
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.Support, only: [put_test_env: 2]
+
+  alias Brando.Content.Palette
+  alias Brando.EditSession
+
+  @names ["Ink", "Paper", "Sea"]
+
+  setup %{conn: conn, current_user: user} do
+    put_test_env(:collaborative_text, false)
+    colors = for name <- @names, do: %Palette.Color{name: name, key: String.downcase(name), hex_value: "#112233"}
+    palette = Factory.insert(:palette, creator: user, status: :published, colors: colors)
+    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    path = "/admin/config/content/palettes/update/#{palette.id}"
+    {a, _} = live_form(conn, path, "palette_form")
+    {b, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), other), path, "palette_form")
+    %{palette: palette, a: a, b: b, path: path}
+  end
+
+  defp target(view), do: with_target(view, cid_of(view, "#palette_form-el"))
+  defp params(html) when is_binary(html), do: form_params(html, "#palette_form_form")
+  defp params(view), do: view |> render() |> params()
+
+  defp names(view) do
+    case params(view)["palette"]["colors"] do
+      %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1)["name"])
+      _ -> []
+    end
+  end
+
+  defp event(view, path, value, html \\ nil) do
+    path = ["palette" | path]
+    params = (html || render(view)) |> params() |> put_in(path, value) |> Map.put("_target", path)
+    view |> target() |> render_hook("validate", params)
+  end
+
+  defp rename(view, index, name, html \\ nil), do: event(view, ["colors", to_string(index), "name"], name, html)
+  defp remove(view, index), do: event(view, ["drop_colors_ids"], [to_string(index), ""])
+  defp move(view, order), do: event(view, ["sort_colors_ids"], Enum.map(order, &to_string/1))
+
+  defp save(view) do
+    view |> target() |> render_hook("save_redirect_target", %{})
+    view |> element("#palette_form_form") |> render_submit(params(view))
+  end
+
+  defp stored(palette), do: Enum.map(Repo.reload!(palette).colors, & &1.name)
+  defp both(c, names), do: for(view <- [c.a, c.b], do: await(fn -> names(view) == names end))
+
+  test "each change lands in its own color, from a page that is behind too", c do
+    drawn = render(c.b)
+    move(c.a, [2, 0, 1])
+    rename(c.b, 1, "Paper by B", drawn)
+    both(c, ["Sea", "Ink", "Paper by B"])
+    remove(c.a, 1)
+    both(c, ["Sea", "Paper by B"])
+    save(c.b)
+    assert stored(c.palette) == ["Sea", "Paper by B"]
+  end
+
+  # A save gives the list other stored rows, so its colors other places
+  test "a color stays the one it was through a colleague's saves", c do
+    drawn = render(c.b)
+    remove(c.a, 0)
+    rename(c.a, 0, "Paper by A")
+    save(c.a)
+    assert stored(c.palette) == ["Paper by A", "Sea"]
+    rename(c.b, 2, "Sea by B", drawn)
+    both(c, ["Paper by A", "Sea by B"])
+    save(c.a)
+    rename(c.b, 1, "Sea by B, again")
+    both(c, ["Paper by A", "Sea by B, again"])
+    save(c.b)
+    assert stored(c.palette) == ["Paper by A", "Sea by B, again"]
+    {reopened, _} = live_form(c.conn, c.path, "palette_form")
+    assert names(reopened) == ["Paper by A", "Sea by B, again"]
+  end
+
+  test "of two colors that hold the same, the one that is removed goes", c do
+    rename(c.a, 1, "Ink")
+    event(c.a, ["colors", "1", "key"], "ink")
+    both(c, ["Ink", "Ink", "Sea"])
+    event(c.b, ["colors", "1", "hex_value"], "#445566")
+    remove(c.a, 0)
+    both(c, ["Ink", "Sea"])
+    save(c.a)
+    assert [%{name: "Ink", hex_value: "#445566"}, %{name: "Sea"}] = Repo.reload!(c.palette).colors
+  end
+
+  # Nothing tells which of the colors written elsewhere is which of these
+  test "colors written outside the forms are other colors", c do
+    rename(c.b, 1, "Paper by B")
+    await(fn -> Enum.at(names(c.a), 1) == "Paper by B" end)
+
+    colors =
+      for name <- ["Sand", "Clay"], do: %Palette.Color{name: name, key: String.downcase(name), hex_value: "#abcdef"}
+
+    c.palette |> Repo.reload!() |> Ecto.Changeset.change(colors: colors) |> Repo.update!() |> EditSession.sync_saved()
+    both(c, ["Sand", "Clay"])
+    assert c.b |> element("[data-testid=loose-rows]") |> render() =~ "Paper by B"
+    save(c.b)
+    assert stored(c.palette) == ["Sand", "Clay"]
+  end
+end

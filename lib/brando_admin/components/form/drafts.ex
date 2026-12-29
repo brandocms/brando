@@ -12,10 +12,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias Brando.Drafts.Restore
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
+  alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.RelationRows
+  alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.UnsavedRows
 
   def init(%{assigns: %{draft: %{initialized?: true}}} = socket), do: socket
 
@@ -51,7 +54,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
       baseline = Content.checksum(payload)
       {_, own, _} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
-      current = Content.checksum(%{payload | "main" => own})
+      rows = UnsavedRows.work(socket)
+      current = Content.checksum(with_rows(%{payload | "main" => put_rows(socket, own, rows)}, rows))
 
       state = %{
         initialized?: true,
@@ -214,6 +218,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         Enum.map(blueprint.transformers, fn {name, _, _} -> {:transformer, to_string(name)} end)
 
     main = Plug.Conn.Query.decode(params["main"] || "")
+    offline = String.split(main["__offline_edits"] || "", " ", trim: true)
+    rows = captured_rows(socket, main, offline, kind)
     # Relations another editor's save replaced after the browser drew this
     # form: the copy has them as the form does (`Form.stale_relations/2`).
     stale = RelationRows.stale(socket.assigns[:taken_relations] || %{}, main)
@@ -227,7 +233,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         socket.assigns[:locked_values] || {%{}, %{}},
         socket.assigns.entry
       )
-      |> PendingRows.drop(socket.assigns.schema, stale)
+      |> PendingRows.drop(socket.assigns.schema, stale ++ EntryRows.fields(socket))
 
     forms = block_forms(params)
 
@@ -237,9 +243,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         else: socket.assigns.form.source
 
     cs = Brando.RichText.validate_form(cs, blueprint)
-    offline = String.split(main["__offline_edits"] || "", " ", trim: true)
     held = held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale)
-    {private, comparison, actions} = SharedText.private_params(socket, held, offline)
+    {private, comparison, actions} = SharedText.private_params(socket, put_rows(socket, held, rows), offline)
 
     capture = %{
       id: id,
@@ -247,6 +252,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       client_generation: params["generation"],
       request_id: params["request_id"],
       main: private,
+      rows: rows,
       actions: actions,
       comparison: comparison,
       parts: %{},
@@ -280,6 +286,34 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   rescue
     _ -> fail_capture(socket)
   end
+
+  # This editor's own work in the embedded rows. What the browser posts for
+  # them is everyone's. A form that came back from offline as a tab that
+  # edits no more has its own on the page alone.
+  defp captured_rows(socket, main, offline, :offline) do
+    singular = socket.assigns.singular
+    paths = for name <- offline, [^singular | path] <- [name_path(name)], do: path
+    UnsavedRows.work(socket, page: {main[singular], main[Rows.marker_param()], paths})
+  end
+
+  defp captured_rows(socket, main, _, _) do
+    params = main[socket.assigns.singular]
+    params = if is_map(params), do: Map.put(params, Rows.rev_param(), main[Rows.rev_param()])
+    UnsavedRows.work(socket, params: params)
+  end
+
+  @doc ~S(`entry[quotes][0][text]` as `["entry", "quotes", "0", "text"]`.)
+  def name_path(name), do: ~r/[^\[\]]+/ |> Regex.scan(name) |> List.flatten()
+
+  # The lists of a copy as this editor's work alone has them
+  defp put_rows(socket, main, rows, entry \\ nil) do
+    %{schema: schema, current_user: user} = socket.assigns
+    entry = entry || socket.assigns.entry
+    UnsavedRows.put_params(socket, main, rows, &main_params(socket, schema.changeset(entry, &1, user)), entry: entry)
+  end
+
+  defp with_rows(payload, nil), do: payload
+  defp with_rows(payload, rows), do: Map.put(payload, "rows", rows)
 
   defp held_relations(main, held, stale) do
     Enum.reduce(stale, main, fn field, main ->
@@ -318,9 +352,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       "modules" => modules
     }
 
-    payload = with_actions(payload, capture[:actions])
-
-    payload = with_working_copy(payload, socket)
+    payload = payload |> with_actions(capture[:actions]) |> with_rows(capture[:rows]) |> with_working_copy(socket)
 
     checksum =
       if capture.main != capture.comparison and
@@ -609,7 +641,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     generation = draft.save_generation || draft.generation
     cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
     main = main_params(socket, cs)
-    remaining = SharedText.remaining(socket, cs, main, save)
+    rows = UnsavedRows.work(socket, entry: entry)
+    remaining = remaining(socket, cs, main, save, rows)
     # Settle copies of the PREVIOUS saved content before switching baselines.
     # Merely hiding them would turn them into apparent unsaved work after save.
     {:ok, _} =
@@ -667,7 +700,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         saved_at: nil
     }
 
-    socket = keep_remaining(socket, current, payload, remaining)
+    socket = keep_remaining(socket, current, payload, remaining, {rows, entry})
 
     push_event(socket, "b:draft-reset", %{
       id: socket.assigns.id,
@@ -679,6 +712,14 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def saved(socket, _, _), do: push_event(socket, "b:draft-reset", %{id: socket.assigns.id, clean: true})
 
+  # The rows can have work left when no other field has
+  defp remaining(socket, saved, main, save, rows) do
+    case SharedText.remaining(socket, saved, main, save) do
+      nil -> if UnsavedRows.pending?(rows), do: {main, []}
+      remaining -> remaining
+    end
+  end
+
   defp resolve_saved_copy(draft, generation) do
     Drafts.resolve(draft.identity, draft.id, generation, compact: true)
     # Only a complete, successfully saved restore releases the original payload.
@@ -687,12 +728,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       do: Drafts.resolve_equivalent(draft.identity, draft.selected, compact: true)
   end
 
-  defp keep_remaining(socket, draft, _, nil), do: put_draft(socket, draft)
+  defp keep_remaining(socket, draft, _, nil, _), do: put_draft(socket, draft)
 
   # A redirect may unmount the browser before it can recapture. Keep
   # this author's pending fields immediately, on the newly saved row.
-  defp keep_remaining(socket, draft, payload, {remaining, actions}) do
-    payload = %{payload | "main" => remaining} |> with_actions(actions) |> with_working_copy(socket)
+  defp keep_remaining(socket, draft, payload, {remaining, actions}, {rows, entry}) do
+    main = put_rows(socket, remaining, rows, entry)
+    payload = %{payload | "main" => main} |> with_actions(actions) |> with_rows(rows) |> with_working_copy(socket)
     generation = max(draft.generation, draft.persisted) + 1
     {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
 
@@ -729,7 +771,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # the old baseline. Check that the new row still covers this author's
     # edits before leaving their browser idle.
     baseline_only? = draft.checksum == draft.baseline
-    clean? = draft.generation == draft.persisted and baseline_only? and SharedText.uncovered(socket, saved) == %{}
+
+    clean? =
+      draft.generation == draft.persisted and baseline_only? and SharedText.uncovered(socket, saved) == %{} and
+        not UnsavedRows.pending?(UnsavedRows.work(socket, entry: entry))
 
     socket
     |> put_draft(%{
@@ -764,6 +809,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         saved_payload =
           saved_payload(socket.assigns.schema, socket.assigns.form_blueprint, entry, socket.assigns.current_user)
 
+        %{schema: schema, form_blueprint: blueprint} = socket.assigns
+        loose = UnsavedRows.loose_in(selected.payload["rows"], schema, blueprint)
+
         put_draft(socket, %{
           socket.assigns.draft
           | selected: selected,
@@ -773,10 +821,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
             unavailable: [],
             compatible?: false,
             preview:
-              DraftPreview.comparisons(saved_payload, selected.payload,
-                schema: socket.assigns.schema,
-                blueprint: socket.assigns.form_blueprint
-              )
+              DraftPreview.comparisons(saved_payload, selected.payload, schema: schema, blueprint: blueprint) ++
+                DraftPreview.loose(loose)
         })
     end
   end

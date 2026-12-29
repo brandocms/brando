@@ -1,0 +1,531 @@
+defmodule BrandoAdmin.Components.Form.Rows.Changes do
+  @moduledoc """
+  What changed in a form's rows, as edits for the session
+  (`Brando.EditSession.Entry.edit/4`).
+
+  A browser sends whole lists, by position, as it last drew them, which can
+  be behind the form. So nothing here reads a list as the rows there are
+  now. An event names one input (`event/4`), and a component's changeset is
+  compared with the form it was built on (`changeset/4`). Rows are told by
+  the keys sent with them.
+  """
+
+  alias Brando.EditSession.Rows, as: Registers
+  alias Brando.Type.I18nString
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.PendingRows
+  alias BrandoAdmin.Components.Form.Rows
+
+  @doc """
+  The changes of a browser event with the entry's `params`. `target` is what
+  `_target` names below the entry, nil for an event that names nothing (a
+  custom control, a save). Such an event is compared with what its browser
+  had drawn, and only what differs is a change.
+
+    * an input: that input alone. Every other posted value is an echo;
+    * a list's drop or sort param: the rows it takes out or moves, told by the
+      keys posted at those positions. A row it doesn't list was added since;
+    * a drop param sent along with something else: a row on its way out.
+  """
+  def event(ctx, params, target, opts) when is_map(params) do
+    posted = for {field, spec} <- ctx.grants.lists, do: {[field], spec, params}
+
+    dropped = Enum.flat_map(posted, fn {list, spec, params} -> dropped(ctx, list, spec, params) end)
+    dropped ++ targeted(ctx, posted, target, opts)
+  end
+
+  def event(_, _, _, _), do: []
+
+  defp targeted(ctx, posted, nil, opts),
+    do: Enum.flat_map(posted, fn {list, spec, params} -> compared(ctx, list, spec, params, opts) end)
+
+  defp targeted(ctx, posted, [name | path], opts) do
+    Enum.flat_map(posted, fn {list, spec, params} ->
+      cond do
+        name == Atom.to_string(spec.field) -> input(ctx, list, spec, params[name], path, opts)
+        name == spec.sort -> sorted(ctx, list, spec, params, opts)
+        true -> []
+      end
+    end)
+  end
+
+  defp targeted(_, _, _, _), do: []
+
+  # One input, in the row its position names in this very event
+  defp input(ctx, list, spec, rows, path, opts) do
+    with {row, params, [name | rest]} when is_map(params) <- posted_row(ctx, list, spec, rows, path),
+         {row, added} <- named_row(ctx, list, row, params, opts) do
+      case column(spec, name) do
+        nil -> added ++ inside(ctx, list ++ [row], spec, params, [name | rest], opts)
+        column -> added ++ leaf(ctx, list, row, language(spec, column, rest), params[name], opts)
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp inside(ctx, row, spec, params, path, opts) do
+    nested = for field <- spec.schema.__schema__(:embeds), list = row ++ [field], do: {list, Rows.spec(ctx, list), params}
+    dropped = for {list, spec, params} <- nested, edit <- dropped(ctx, list, spec, params), do: edit
+    targeted(ctx, nested, path, opts) ++ dropped
+  end
+
+  # A row with no name of any kind is one a component of the site's own made
+  # up in the browser. One with a number was drawn from here, and is gone.
+  defp named_row(_, _, nil, %{"_persistent_id" => _}, _), do: nil
+
+  defp named_row(ctx, list, nil, _, opts) do
+    row = SubformHelpers.generate_row_key()
+    last = with {row, _} <- ctx |> Rows.rows(list) |> List.last(), do: row
+    {row, insert(ctx, list, row, last, opts)}
+  end
+
+  defp named_row(_, _, row, _, _), do: {row, []}
+
+  defp posted_row(ctx, list, %{cardinality: :one}, params, path), do: {row_key(ctx, list, params, 0), params, path}
+
+  defp posted_row(ctx, list, _, rows, [index | path]) do
+    case Enum.find(indexed(rows), &(elem(&1, 0) == index)) do
+      {index, params} -> {row_key(ctx, list, params, index), params, path}
+      nil -> nil
+    end
+  end
+
+  defp posted_row(_, _, _, _, _), do: nil
+
+  defp column(spec, name), do: Enum.find(spec.columns, &(Atom.to_string(&1) == name))
+
+  defp language(spec, column, [language | _]) when is_binary(language) do
+    if spec.schema.__schema__(:type, column) == I18nString, do: {column, language}, else: column
+  end
+
+  defp language(_, column, _), do: column
+
+  defp leaf(ctx, list, row, {column, language} = name, values, opts) when is_map(values),
+    do: if(is_map_key(values, language), do: typed(ctx, list, row, name, column, values[language], opts), else: [])
+
+  defp leaf(_, _, _, {_, _}, _, _), do: []
+  defp leaf(ctx, list, row, column, value, opts), do: typed(ctx, list, row, column, column, value, opts)
+
+  defp typed(ctx, list, row, name, column, value, opts) do
+    value = accepted(ctx, list, column, value)
+    start(ctx, list, row, opts) ++ [leaf_edit(ctx, list, row, name, value, opts)]
+  end
+
+  # What a rich text editor sent is stored as browsers parse it, the same
+  # for everyone. What it may not hold is left for the form to refuse.
+  defp accepted(ctx, list, column, value) do
+    with %{inputs: %{^column => %{type: :rich_text}}} <- Rows.spec(ctx, list),
+         {:ok, clean} <- Brando.RichText.sanitize_html(value) do
+      clean
+    else
+      _ -> value
+    end
+  end
+
+  # The row a one-to-one field shows before there is one starts with the
+  # first thing typed in it.
+  defp start(ctx, list, row, opts) do
+    if row && known?(ctx, list, row), do: [], else: started(ctx, list, row, opts)
+  end
+
+  defp started(_, _, nil, _), do: []
+
+  defp started(ctx, list, row, opts) do
+    if Rows.spec(ctx, list).cardinality == :one, do: [member(list, row, :present, :absent, opts)], else: []
+  end
+
+  defp known?(ctx, list, row),
+    do: is_map_key(ctx.registers, Registers.member(list, row)) or List.keymember?(Rows.rows(ctx, list), row, 0)
+
+  defp dropped(ctx, list, spec, params) do
+    rows = indexed(params[Atom.to_string(spec.field)])
+
+    for index <- List.wrap(params[spec.drop]),
+        index not in [nil, ""],
+        {^index, row} <- rows,
+        key = row_key(ctx, list, row, index),
+        key != nil,
+        do: remove(ctx, list, key, [])
+  end
+
+  # The positions are those the browser drew, and the sort param the order
+  # it has now.
+  defp sorted(ctx, list, spec, params, opts) do
+    rows = indexed(params[Atom.to_string(spec.field)])
+    keys = Map.new(rows, fn {index, row} -> {index, row_key(ctx, list, row, index)} end)
+    from = rows |> Enum.map(&keys[elem(&1, 0)]) |> Enum.reject(&is_nil/1)
+    to = params[spec.sort] |> List.wrap() |> Enum.map(&keys[&1]) |> Enum.reject(&is_nil/1)
+    for {row, anchor} <- Registers.moves(from, to), do: move(ctx, list, row, anchor, opts)
+  end
+
+  ## An event that names nothing
+
+  defp compared(ctx, list, spec, params, opts) do
+    name = Atom.to_string(spec.field)
+
+    case opts[:shown] do
+      %{} = shown when is_map_key(params, name) -> compare_list(ctx, list, spec, params, shown, opts)
+      _ -> []
+    end
+  end
+
+  defp compare_list(ctx, list, spec, params, shown, opts) do
+    drawn = shown[Registers.order(list)] || []
+
+    rows =
+      for {index, row} <- listed(spec, params),
+          key = row_key(ctx, list, row, index) || made_up(row),
+          # A one-to-one field with no row yet shows whatever its inputs start
+          # with. That is nobody's edit: the row starts with an event that
+          # names an input.
+          spec.cardinality == :many or key in drawn,
+          do: {key, row}
+
+    {compared, _} =
+      Enum.flat_map_reduce(rows, nil, fn {row, params}, above ->
+        {compare_row(ctx, list, spec, {row, above}, params, shown, opts), row}
+      end)
+
+    keys = Enum.map(rows, &elem(&1, 0))
+
+    if spec.cardinality == :many,
+      do: taken_out(ctx, list, drawn -- keys, opts) ++ compared ++ resorted(ctx, list, spec, params, opts),
+      else: compared
+  end
+
+  defp taken_out(ctx, list, rows, opts), do: for(row <- rows, do: remove(ctx, list, row, opts))
+
+  defp resorted(ctx, list, spec, params, opts),
+    do: if(is_list(params[spec.sort]), do: sorted(ctx, list, spec, params, opts), else: [])
+
+  defp made_up(%{"_persistent_id" => _}), do: nil
+  defp made_up(_), do: SubformHelpers.generate_row_key()
+
+  # A row the browser hadn't drawn from here can only be one a component of
+  # the site's own made up. It is a new row, where the browser has it.
+  defp compare_row(ctx, list, spec, {row, above}, params, shown, opts) do
+    edits =
+      compare_leaves(ctx, list, spec, row, params, shown, opts) ++ compare_nested(ctx, list, spec, row, params, opts)
+
+    drawn? = row in (shown[Registers.order(list)] || []) or known?(ctx, list, row)
+
+    cond do
+      drawn? or spec.cardinality == :one -> edits
+      edits == [] -> []
+      true -> insert(ctx, list, row, above, opts) ++ edits
+    end
+  end
+
+  defp compare_leaves(ctx, list, spec, row, params, shown, opts) do
+    for {name, value} <- posted_leaves(spec, params),
+        not same?(spec, name, value, shown[Registers.leaf(list, row, name)]),
+        edit <- leaf(ctx, list, row, name, nested_value(name, value), opts),
+        do: edit
+  end
+
+  defp compare_nested(ctx, list, spec, row, params, opts) do
+    for field <- spec.schema.__schema__(:embeds),
+        address = list ++ [row, field],
+        edit <- compared(ctx, address, Rows.spec(ctx, address), params, opts),
+        do: edit
+  end
+
+  defp nested_value({_, language}, value), do: %{language => value}
+  defp nested_value(_, value), do: value
+
+  defp posted_leaves(spec, params) do
+    for {name, value} <- params,
+        column = column(spec, name),
+        leaf <- column_leaves(spec.schema.__schema__(:type, column), column, value),
+        do: leaf
+  end
+
+  defp column_leaves(I18nString, column, values) when is_map(values),
+    do: Enum.map(values, fn {language, value} -> {{column, language}, value} end)
+
+  defp column_leaves(I18nString, _, _), do: []
+  defp column_leaves(_, column, value), do: [{column, value}]
+
+  @doc "Every input value of the posted lists, by register key."
+  def posted(ctx, params) when is_map(params) do
+    for {field, spec} <- ctx.grants.lists, leaf <- posted(ctx, [field], spec, params), do: leaf
+  end
+
+  def posted(_, _), do: []
+
+  defp posted(ctx, list, spec, params) do
+    for {index, row} <- listed(spec, params),
+        key = row_key(ctx, list, row, index),
+        leaf <- posted_values(ctx, list, spec, key, row),
+        do: leaf
+  end
+
+  defp posted_values(ctx, list, spec, key, row) do
+    own = for {name, value} <- posted_leaves(spec, row), do: {Registers.leaf(list, key, name), value}
+
+    Enum.reduce(spec.schema.__schema__(:embeds), own, fn field, own ->
+      address = list ++ [key, field]
+      own ++ posted(ctx, address, Rows.spec(ctx, address), row)
+    end)
+  end
+
+  @doc "Whether an input that shows `shown` sends `posted` back."
+  def same?(spec, name, posted, shown) do
+    text(posted) == text(shown) or cast_same?(spec.schema.__schema__(:type, Registers.column(name)), posted, shown)
+  end
+
+  defp text(nil), do: ""
+  defp text(value) when is_binary(value), do: String.replace(value, ["\r\n", "\r"], "\n")
+  defp text(value) when is_number(value) or is_boolean(value) or is_atom(value), do: to_string(value)
+  defp text(values) when is_list(values), do: values |> Enum.map(&text/1) |> Enum.reject(&(&1 == ""))
+  defp text(values) when is_map(values), do: Map.new(values, fn {key, value} -> {to_string(key), text(value)} end)
+
+  defp cast_same?(I18nString, _, _), do: false
+
+  defp cast_same?(type, posted, shown) do
+    case {cast(type, posted), cast(type, shown)} do
+      {{:ok, value}, {:ok, value}} -> true
+      _ -> false
+    end
+  end
+
+  defp cast(_, value) when value in [nil, "", [""]], do: {:ok, nil}
+  defp cast(type, value), do: Ecto.Type.cast(type, value)
+
+  ## A changeset the server made
+
+  @doc """
+  The changes that take the form from `shown` (`Rows.snapshot/4`) to
+  `changeset`, a component's, a delivered asset's or a restored copy's. A
+  row in both under one key is one row.
+  """
+  def changeset(ctx, %Ecto.Changeset{} = changeset, shown, opts) do
+    now =
+      changeset
+      |> name_rows(ctx, Map.keys(ctx.grants.lists), [], shown, opts)
+      |> Rows.snapshot(ctx.grants.lists, ctx.names)
+
+    for({{:order, list, _, _}, rows} <- now, do: {list, rows})
+    |> Enum.sort_by(fn {list, _} -> {length(list), list} end)
+    |> Enum.flat_map(fn {list, rows} -> list_changes(ctx, list, rows, shown, now, opts) end)
+  end
+
+  defp list_changes(ctx, list, rows, shown, now, opts) do
+    before = shown[Registers.order(list)] || []
+    removed = for row <- before -- rows, do: remove(ctx, list, row, opts)
+
+    {inserted, _} =
+      Enum.flat_map_reduce(rows, nil, fn row, anchor ->
+        {if(row in before, do: [], else: insert(ctx, list, row, anchor, opts)), row}
+      end)
+
+    moved = for {row, anchor} <- Registers.moves(before, rows), do: move(ctx, list, row, anchor, opts)
+
+    leaves =
+      for {{:leaf, ^list, row, name} = key, value} <- now,
+          value != starting_value(ctx, list, row, name, key, before, shown),
+          do: leaf_edit(ctx, list, row, name, value, if(row in before, do: opts, else: starting(opts)))
+
+    removed ++ inserted ++ moved ++ leaves
+  end
+
+  # What an added row holds from the start is the server's, nobody typed it
+  defp starting(opts), do: if(opts[:source] == :action, do: Keyword.put(opts, :source, :default), else: opts)
+
+  defp starting_value(ctx, list, row, name, key, before, shown) do
+    if row in before,
+      do: shown[key],
+      else: ctx |> Rows.spec(list) |> Map.get(:schema) |> struct() |> Registers.input(name)
+  end
+
+  # A component can hand back rows as plain structs, without the key they
+  # were drawn with. One that holds just what a missing row did is that row.
+  # The rest are new.
+  defp name_rows(owner, ctx, fields, parent, shown, opts) do
+    Enum.reduce(fields, owner, fn field, owner ->
+      list = parent ++ [field]
+
+      case owner.changes do
+        %{^field => rows} when is_list(rows) -> put_in(owner.changes[field], name_list(rows, ctx, list, shown, opts))
+        %{^field => %Ecto.Changeset{} = row} -> put_in(owner.changes[field], hd(name_list([row], ctx, list, shown, opts)))
+        _ -> owner
+      end
+    end)
+  end
+
+  defp name_list(rows, ctx, list, shown, opts) do
+    spec = Rows.spec(ctx, list)
+    key = &Registers.canonical_row(list, SubformHelpers.row_key(&1), ctx.names)
+    taken = for row <- rows, not gone?(row), key = key.(row), into: MapSet.new(), do: key
+
+    {rows, _} =
+      rows
+      |> Enum.with_index()
+      |> Enum.map_reduce(taken, fn {row, index}, taken ->
+        name = key.(row)
+
+        cond do
+          gone?(row) ->
+            {row, taken}
+
+          name ->
+            {name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts), taken}
+
+          true ->
+            name = same_row(row, spec, list, shown, taken) || new_key(ctx, spec, list, index, opts)
+            row = %{row | params: Map.put(row.params || %{}, "_key", name)}
+            {name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts), MapSet.put(taken, name)}
+        end
+      end)
+
+    rows
+  end
+
+  defp gone?(row), do: row.action in [:replace, :delete]
+
+  defp same_row(row, spec, list, shown, taken) do
+    values = Rows.values(row, spec.columns)
+
+    Enum.find(shown[Registers.order(list)] || [], fn key ->
+      not MapSet.member?(taken, key) and
+        Enum.all?(values, fn {name, value} -> shown[Registers.leaf(list, key, name)] == value end)
+    end)
+  end
+
+  defp new_key(ctx, %{cardinality: :one}, list, _, _), do: Rows.implicit_key(ctx, list)
+
+  defp new_key(_, _, _, index, opts) do
+    case opts[:names] do
+      nil -> SubformHelpers.generate_row_key()
+      # Every form that opens with these rows calls them the same
+      prefix -> "new-#{prefix}-#{index}"
+    end
+  end
+
+  ## Edits
+
+  @doc "`row` goes in after the row `anchor`, first when nil."
+  def insert(ctx, list, row, anchor, opts) do
+    member = member(list, row, :present, :absent, opts)
+
+    if Rows.spec(ctx, list).cardinality == :many,
+      do: [member, order(ctx, list, row, anchor, opts)],
+      else: [member]
+  end
+
+  def remove(ctx, list, row, opts) do
+    # A row the form opened with is there for every form that loaded it
+    initial =
+      if is_map_key(ctx.state.layer, Registers.member(list, row)) or stored?(ctx, list, row), do: :present, else: :absent
+
+    member(list, row, :absent, initial, opts)
+  end
+
+  @doc "A removed row comes back, to the place the order kept for it."
+  def undo_removal(ctx, list, row, opts) do
+    initial = if stored?(ctx, list, row), do: :present, else: :absent
+    list |> member(row, :present, initial, opts) |> Map.put(:undo?, true)
+  end
+
+  def move(ctx, list, row, anchor, opts), do: ctx |> order(list, row, anchor, opts) |> Map.put(:move?, true)
+
+  def leaf_edit(ctx, list, row, name, value, opts) do
+    key = Registers.leaf(list, row, name)
+    initial = with :unloaded <- Registers.stored(ctx.read, key), do: nil
+    edit(key, opts) |> Map.merge(%{value: value, initial: initial})
+  end
+
+  defp stored?(ctx, list, row), do: row in Rows.stored_keys(ctx, list)
+
+  defp member(list, row, value, initial, opts),
+    do: list |> Registers.member(row) |> edit(opts) |> Map.merge(%{value: value, initial: initial})
+
+  defp order(ctx, list, row, anchor, opts) do
+    base = ctx |> Rows.rows(list) |> Enum.map(&elem(&1, 0))
+
+    list
+    |> Registers.order()
+    |> edit(opts)
+    |> Map.merge(%{place: {row, anchor}, base: base, initial: Rows.stored_keys(ctx, list)})
+  end
+
+  defp edit(key, opts), do: %{key: key, source: opts[:source] || :action, identity: opts[:identity]}
+
+  ## Posted rows
+
+  @doc "The rows of a posted list, `{index, params}`, in the order their positions were drawn."
+  def indexed(rows) when is_map(rows) and not is_struct(rows) do
+    rows
+    |> Enum.filter(fn {index, _} -> match?({_, ""}, Integer.parse(to_string(index))) end)
+    |> Enum.sort_by(&String.to_integer(elem(&1, 0)))
+  end
+
+  def indexed(rows) when is_list(rows),
+    do: rows |> Enum.with_index() |> Enum.map(fn {row, index} -> {to_string(index), row} end)
+
+  def indexed(_), do: []
+
+  # The rows a list, one-to-one or not, was posted with
+  defp listed(spec, params) do
+    rows = params[Atom.to_string(spec.field)]
+    rows = if spec.cardinality == :one, do: [{"0", rows}], else: indexed(rows)
+    Enum.filter(rows, fn {_, row} -> is_map(row) end)
+  end
+
+  @doc """
+  The key of a posted row: its id, or the key it was drawn with. The inputs a
+  site draws itself carry LiveView's number for the row (`inputs_for`).
+  """
+  def row_key(ctx, list, params, index) when is_map(params) do
+    key = PendingRows.param_key(params) || numbered(ctx, list, params, index)
+    Registers.canonical_row(list, key, ctx.names)
+  end
+
+  def row_key(_, _, _, _), do: nil
+
+  defp numbered(ctx, list, params, index) do
+    rows = ctx |> Rows.rows(list) |> Enum.map(&elem(&1, 0))
+    number = params["_persistent_id"]
+
+    cond do
+      Rows.spec(ctx, list).cardinality == :one -> List.first(rows) || Rows.implicit_key(ctx, list)
+      numbers = number && ctx.state.numbers[list] -> row_numbered(numbers, number)
+      true -> Enum.at(rows, index |> to_string() |> String.to_integer())
+    end
+  end
+
+  defp row_numbered(numbers, number) do
+    with {row, _} <- Enum.find(numbers, fn {_, held} -> to_string(held) == number end), do: row
+  end
+
+  @doc "The inputs an event says someone has been in, `{list, row, column}`."
+  def used(ctx, params) when is_map(params) do
+    for {field, spec} <- ctx.grants.lists, used <- used_rows(ctx, [field], spec, params), into: MapSet.new(), do: used
+  end
+
+  def used(_, _), do: MapSet.new()
+
+  defp used_rows(ctx, list, spec, params) do
+    for {index, params} <- listed(spec, params),
+        row = row_key(ctx, list, params, index),
+        used <- used_row(ctx, list, spec, row, params),
+        do: used
+  end
+
+  defp used_row(ctx, list, spec, row, params) do
+    own =
+      for {name, _} <- params,
+          column = column(spec, name),
+          not is_map_key(params, "_unused_" <> name),
+          do: {list, row, column}
+
+    nested =
+      for field <- spec.schema.__schema__(:embeds),
+          address = list ++ [row, field],
+          used <- used_rows(ctx, address, Rows.spec(ctx, address), params),
+          do: used
+
+    own ++ nested
+  end
+end

@@ -193,7 +193,8 @@ defmodule Brando.EditSession.Rows do
     end
   end
 
-  defp named_rows(owner, field, list, names) do
+  @doc "The rows `owner`, an entry or a row, has in `field`, whose address is `list`: `{key, row}`."
+  def named_rows(owner, field, list, names) do
     case Map.get(owner, field) do
       %Ecto.Association.NotLoaded{} -> :unloaded
       rows when is_list(rows) -> many(rows, list, names)
@@ -202,20 +203,14 @@ defmodule Brando.EditSession.Rows do
     end
   end
 
+  # Rows without an id are named by what the list holds and their place in it
   defp many(rows, list, names) do
-    if Enum.all?(rows, &id/1) do
-      Enum.map(rows, &{canonical_row(list, "id-#{id(&1)}", names), &1})
-    else
-      digest = digest(rows)
-
-      rows
-      |> Enum.with_index()
-      |> Enum.map(fn {row, index} ->
-        name = if id = id(row), do: "id-#{id}", else: position_key(digest, index)
-        {canonical_row(list, name, names), row}
-      end)
-    end
+    digest = if Enum.all?(rows, &id/1), do: nil, else: digest(rows)
+    Enum.with_index(rows, &{canonical_row(list, stored_key(id(&1), digest, &2), names), &1})
   end
+
+  defp stored_key(nil, digest, index), do: position_key(digest, index)
+  defp stored_key(id, _, _), do: "id-#{id}"
 
   # A one-to-one row that could have an id and has none is not stored: a
   # default struct, whose values the form shows.
@@ -296,18 +291,30 @@ defmodule Brando.EditSession.Rows do
 
   @doc """
   The order of a list's rows: `stored`, the keys of the stored ones, and
-  `added`, those not stored yet. A pending order decides. Otherwise the
-  stored order does, and a row that isn't stored goes beside its neighbour in
-  the register.
+  `added`, those not stored yet. Once someone has moved a stored row, the
+  register decides. Otherwise the stored order does, and a row that isn't
+  stored goes beside its neighbour in the register.
   """
-  def arrange(register, stored, added, pending? \\ nil) do
+  def arrange(register, stored, added) do
     value = (register && register.value) || []
-    pending? = if is_nil(pending?), do: register != nil and register[:pending?] == true, else: pending?
-    {lead, other} = if pending?, do: {value, stored}, else: {stored, value}
+
+    moved? =
+      register != nil and register[:pending?] == true and Enum.any?(register[:moved] || %{}, &(elem(&1, 0) in stored))
+
+    {lead, other} = if moved?, do: {value, stored}, else: {stored, value}
     shown = MapSet.new(stored ++ added)
     placed = lead |> merge(other) |> Enum.filter(&MapSet.member?(shown, &1))
     placed ++ Enum.reject(added, &(&1 in placed))
   end
+
+  @doc "The register of an order with the moves that `stored` shows taken off it."
+  def settle_moves(%{moved: moved, value: value} = register, stored) do
+    if common(value, stored) == common(stored, value),
+      do: %{register | moved: Map.reject(moved, fn {row, _} -> row in stored end)},
+      else: register
+  end
+
+  def settle_moves(register, _), do: register
 
   @doc """
   The order `value` after a read found `stored`. The rows both hold are

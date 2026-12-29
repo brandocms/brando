@@ -399,7 +399,9 @@ defmodule Brando.EditSession.Text do
     {fields, reset, unloaded} =
       Enum.reduce(text.fields, {text.fields, %{}, []}, fn
         {{:entry, key} = id, field}, acc ->
-          value = baseline(key, field, stored(read, key))
+          stored = stored(read, key)
+          field = moves(key, field, stored)
+          value = baseline(key, field, stored)
           record_saved(acc, id, field, value, decision(mode, key, field, value))
 
         _, acc ->
@@ -409,6 +411,11 @@ defmodule Brando.EditSession.Text do
     {names, text} = replace(%{text | fields: fields}, reset, :saved)
     {names, text, unloaded}
   end
+
+  # A row added while the save ran leaves the order pending, but not the
+  # moves the save has stored.
+  defp moves({:order, _, _, _}, field, stored) when is_list(stored), do: Rows.settle_moves(field, stored)
+  defp moves(_, field, _), do: field
 
   # A row no write has stored yet keeps its place in the order.
   defp baseline({:order, _, _, _}, field, stored) when is_list(stored), do: Rows.conform(field.value, stored)
