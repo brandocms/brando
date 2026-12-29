@@ -371,6 +371,43 @@ defmodule BrandoAdmin.BlockWindowTest do
     end
   end
 
+  describe "the editor on the website" do
+    test "draws the block it opens, wherever that is in the entry", c do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      uids = texts!(c, 25)
+      last = List.last(uids)
+      inner = uids(30)
+      box = uid()
+      roots!(c, [container(box, Enum.map(inner, &text(c, &1, "In")))])
+      nested = Enum.at(inner, 27)
+
+      {view, _html} = live_form(c.conn, "/admin/frontend-edit?uid=#{last}")
+      Brando.Test.await_selector(view, "#block-#{last}")
+      assert {drawn(view), waiting(view)} == {[last], []}
+      type(view, last, @root_text, "<p>Last</p>")
+
+      view |> element("#frontend-editor") |> render_hook("select", %{"uid" => nested})
+      Brando.Test.await_selector(view, ".focus-target[data-block-uid='#{nested}']")
+      assert {drawn(view), waiting(view)} == {[box, nested], []}
+      type(view, nested, @text, "<p>Nested</p>")
+
+      # From one block to another in the same container
+      first = hd(inner)
+      view |> element("#frontend-editor") |> render_hook("select", %{"uid" => first})
+      Brando.Test.await_selector(view, ".focus-target[data-block-uid='#{first}']")
+      assert typed(view, first, @text) == "<p>In</p>"
+
+      view |> element("#page_form_form") |> render_submit()
+      assert_push_event(view, "b:submit", %{}, 5_000)
+      view |> element("#page_form_form") |> render_submit()
+      assert_push_event(view, "b:frontend-edit", %{type: "saved"}, 5_000)
+      blocks = saved(c.page)
+      assert Enum.map(blocks, & &1.uid) == uids ++ [box]
+      assert body(Enum.at(blocks, 24)) == "<p>Last</p>"
+      assert blocks |> List.last() |> Map.get(:children) |> Enum.at(27) |> body() == "<p>Nested</p>"
+    end
+  end
+
   describe "the block fields of an entry" do
     setup %{current_user: user} do
       # `Article` hides its blocks at this title, and has notes in another form
