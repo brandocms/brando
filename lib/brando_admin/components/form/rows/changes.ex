@@ -507,15 +507,17 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     places = Map.drop(places, Enum.map(rows, &elem(&1, 1)))
     named? = spec.cardinality == :many and Enum.any?(rows, fn {_, key, row} -> key || row["_persistent_id"] end)
 
-    key =
-      case ctx.state.numbers[list] do
-        _ when not named? -> fn index, _ -> numbered(places, index) end
-        nil -> fn _, number -> numbered(places, number) end
-        held -> fn _, number -> number && (numbered(held, number) || :gone) end
-      end
+    held = if named?, do: ctx.state.numbers[list]
 
-    for {index, named, row} <- rows, do: {index, named || key.(index, row["_persistent_id"]), row}
+    for {index, key, row} <- rows do
+      number = if named?, do: row["_persistent_id"], else: index
+      {index, key || number_key(held, places, number), row}
+    end
   end
+
+  defp number_key(_, _, nil), do: nil
+  defp number_key(nil, places, number), do: numbered(places, number)
+  defp number_key(held, _, number), do: numbered(held, number) || :gone
 
   defp numbered(numbers, number),
     do: Enum.find_value(numbers, fn {row, held} -> if to_string(held) == number, do: row end)
