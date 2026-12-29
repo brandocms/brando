@@ -1,6 +1,6 @@
 defmodule Brando.EntryDocumentTest do
   # How a stored version of an entry is written, read and compared
-  use Brando.ConnCase, async: true
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

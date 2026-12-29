@@ -21,6 +21,9 @@ defmodule Brando.StoredVersions do
   gallery with one image twice, a gallery variable, rows that own rows, a table
   and blocks in a block. Never write the files again: they are how the bytes on
   sites look.
+
+  Two tests that insert the same ids at once wait for each other: a module that
+  does is `async: true, group: :shared_locks`.
   """
 
   alias Brando.Content.Block

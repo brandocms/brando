@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Components.Activity.ComparisonTest do
   # What a comparison shows of revisions from before a field or a list, of
   # records that are gone or not the viewer's to read, and of one that cannot be
   # read: in the activity log (`Comparison`) and in the editor (`Impact.Dynamic`)
-  use Brando.ConnCase, async: true
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest, only: [render_component: 2]

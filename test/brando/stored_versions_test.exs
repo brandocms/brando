@@ -2,7 +2,7 @@ defmodule Brando.StoredVersionsTest do
   # The versions of entries the release before `Brando.EntryDocument` stored
   # read as they did, and every digest of them is what it was: pending work and
   # prepared proposals are compared by those.
-  use Brando.ConnCase, async: true
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 

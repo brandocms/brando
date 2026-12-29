@@ -3,7 +3,7 @@ defmodule Brando.Revisions.ChangedSinceTest do
   # when it was stored: what it does not say anything of stays as it is, what it
   # says is empty is emptied, and nothing of another entry's is touched. Each is
   # tried with a revision as Brando stores it, and with a document.
-  use Brando.ConnCase, async: true
+  use Brando.ConnCase, async: true, group: :shared_locks
 
   import Ecto.Query, only: [from: 2]
 
