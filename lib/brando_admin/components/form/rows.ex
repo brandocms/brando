@@ -32,8 +32,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   alias Brando.Blueprint.Relations
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.Usage
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows
+  alias Brando.Galleries.Gallery
   alias Brando.Videos.Video
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Rows.Grants
@@ -539,7 +541,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
           if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, spec, params))
 
         changeset = dress_list(changeset, ctx, spec)
-        if purpose == :collect, do: keep_creators(changeset, spec), else: leave_out(changeset, spec)
+
+        if purpose == :collect,
+          do: changeset |> keep_creators(spec) |> keep_shared(spec),
+          else: leave_out(changeset, spec)
 
       _, changeset ->
         changeset
@@ -593,6 +598,33 @@ defmodule BrandoAdmin.Components.Form.Rows do
     do: Changeset.cast(row, %{"creator_id" => id}, [:creator_id])
 
   defp keep_creator(row), do: row
+
+  # Ecto deletes the gallery a field no longer points to. Something else can
+  # show the same one (a translation saved outside the form, a copy made before
+  # copies got a gallery of their own). Then the field alone lets go of it.
+  defp keep_shared(%Changeset{data: %schema{} = data} = owner, %{kind: :gallery, field: field}) do
+    with %Gallery{id: id} <- Map.get(data, field),
+         {:ok, row} <- Map.fetch(owner.changes, field),
+         false <- match?(%Changeset{action: :update}, row),
+         true <- Enum.any?(Usage.owners(:gallery, [id], include_deleted: true)[id] || [], &(&1 != {schema, data.id})) do
+      owner = %{owner | data: Map.put(data, field, nil)}
+
+      if match?(%Changeset{action: :insert}, row),
+        do: owner,
+        else:
+          owner
+          |> Changeset.delete_change(field)
+          |> Changeset.put_change(schema.__schema__(:association, field).owner_key, nil)
+    else
+      _ -> owner
+    end
+  end
+
+  defp keep_shared(owner, spec) do
+    update_rows(owner, spec.field, fn row ->
+      Enum.reduce(Grants.nested(spec), row, &keep_shared(&2, Grants.spec_in(spec, &1)))
+    end)
+  end
 
   defp dress_row(%Changeset{} = row, ctx, spec) do
     row = put_records(row, ctx, shown_columns(spec))

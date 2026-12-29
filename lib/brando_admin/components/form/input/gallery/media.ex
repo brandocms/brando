@@ -20,6 +20,10 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
       its first save, which its element in the page goes by;
     * `:object`: the `Brando.Galleries.GalleryObject`, with its image or video.
   """
+  def placements(%Changeset{changes: changes, data: %{id: id, gallery_objects: %Ecto.Association.NotLoaded{}}})
+      when not is_nil(id) and not is_map_key(changes, :gallery_objects),
+      do: []
+
   def placements(%Changeset{} = gallery) do
     rows = gallery |> SubformHelpers.current_entries(:gallery_objects) |> List.wrap()
 

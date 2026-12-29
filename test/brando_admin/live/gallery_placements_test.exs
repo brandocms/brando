@@ -18,6 +18,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   alias Brando.RowsTest.TourStop
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
+  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.ImagePicker
 
   @form "#article_form_form"
@@ -122,11 +123,15 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
 
   defp save(view) do
     view |> form() |> render_hook("save_redirect_target", %{})
+    submit(view)
+    settle(view)
+  end
+
+  # The blocks are collected first
+  defp submit(view) do
     view |> element(@form) |> render_submit()
-    # The blocks are collected first
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element(@form) |> render_submit()
-    settle(view)
   end
 
   ## What there is in the end
@@ -312,7 +317,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       hook(a, "open_image_editor", %{"key" => last})
 
       # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
-      %{edit_image: %{block_target: {module, id}} = edit} = component(a, BrandoAdmin.Components.Form)
+      %{edit_image: %{block_target: {module, id}} = edit} = component(a, Form)
 
       reply =
         [id: id, event: "image_editor_new_copy", new_image: copy] ++
@@ -471,6 +476,350 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       a |> form() |> render_hook("recover_form", page)
       settle(a)
       ends_with(c, [a, b], expected)
+    end
+  end
+
+  ## Where a gallery can be
+
+  describe "a new entry's gallery" do
+    test "is stored with it, and a refused save keeps its pictures", c do
+      [quay, ferry, _] = c.images
+      {view, _} = live_form(c.conns.a, "/admin/articles/create/media", "article_form")
+      pick(view, quay)
+      deliver(view, "u1", quay)
+      await(fn -> length(keys(view)) == 2 end)
+      pick(view, ferry)
+      [_, twice, _] = keys(view)
+      alt(view, twice, "Again")
+      expected = [{quay.id, nil}, {ferry.id, nil}, {quay.id, "Again"}]
+      move(view, [Enum.at(keys(view), 0), Enum.at(keys(view), 2), twice])
+
+      # Without a title
+      save(view)
+      assert pictures(view) == expected
+
+      fill = %{"_target" => ["article", "title"], "article" => %{"title" => "New", "slug" => "new"}}
+      view |> element(@form) |> render_change(fill)
+      submit(view)
+      assert_redirect(view)
+      article = Repo.get_by!(Article, title: "New")
+      assert stored_pictures(article) == expected
+      assert pictures(open(c.conns.third, article)) == expected
+    end
+  end
+
+  describe "a gallery something else shows too" do
+    setup c do
+      other = article(hd(c.users), Repo.get!(Gallery, c.entry.photos_id))
+      %{other: other}
+    end
+
+    test "keeps the pictures that both entries' editors put in", c do
+      [quay, ferry, reef] = c.images
+      a = open(c.conns.a, c.entry)
+      b = open(c.conns.b, c.other)
+      pick(a, reef)
+      save(a)
+      [_, second, _] = keys(b)
+      remove(b, second)
+      save(b)
+      expected = [{quay.id, "First"}, {quay.id, "Last"}, {reef.id, nil}]
+      assert stored_pictures(c.entry) == expected
+      assert stored_pictures(c.other) == expected
+      assert pictures(b) == expected
+      refute ferry.id in Enum.map(expected, &elem(&1, 0))
+    end
+
+    # As a revision from before the entry had a gallery
+    test "stays with it when this entry has none any more, and starts anew here", c do
+      [quay, ferry, reef] = c.images
+      a = open(c.conns.a, c.entry)
+      working_copy(a, nil)
+      assert pictures(a) == []
+      save(a)
+      assert Repo.reload!(c.entry).photos_id == nil
+      assert stored_pictures(c.other) == [{quay.id, "First"}, {ferry.id, "Second"}, {quay.id, "Last"}]
+
+      pick(a, reef)
+      save(a)
+      assert stored_pictures(c.entry) == [{reef.id, nil}]
+      assert length(stored(c.other)) == 3
+    end
+  end
+
+  test "a gallery nothing else shows goes with its field, and a revision's pictures go in the one there is", c do
+    [_, _, reef] = c.images
+    a = open(c.conns.a, c.entry)
+    [%{id: kept} = first | _] = stored(c.entry)
+
+    working_copy(a, %Gallery{id: 0, config_target: "default", gallery_objects: [first, %GalleryObject{image_id: reef.id}]})
+
+    expected = [{first.image_id, "First"}, {reef.id, nil}]
+    assert pictures(a) == expected
+    save(a)
+    assert stored_pictures(c.entry) == expected
+    assert Repo.reload!(c.entry).photos_id == c.entry.photos_id
+    assert [%{id: ^kept}, _] = stored(c.entry)
+
+    working_copy(a, nil)
+    save(a)
+    assert Repo.reload!(c.entry).photos_id == nil
+    assert Repo.aggregate(Gallery, :count) == 0
+  end
+
+  defp working_copy(view, gallery) do
+    entry = Repo.preload(component(view, Form).entry, photos: [gallery_objects: :image])
+    revision = %{entry | photos: gallery, photos_id: gallery && gallery.id}
+
+    Phoenix.LiveView.send_update(view.pid, Form,
+      id: "article_form",
+      action: :load_working_copy,
+      revision: 1,
+      revision_entry: revision
+    )
+
+    settle(view)
+  end
+
+  describe "a locked gallery" do
+    test "takes nothing here, and leaves a colleague's pictures to them", c do
+      [quay, _, reef] = c.images
+      a = open(c.conns.a, c.entry)
+      b = open(c.conns.b, c.entry, "locked_media")
+      before = pictures(b)
+      pick(b, reef)
+      deliver(b, "u1", reef)
+      remove(b, hd(keys(b)))
+      settle(b)
+      assert pictures(b) == before
+
+      pick(a, reef)
+
+      form(b)
+      |> render_hook(
+        "validate",
+        with_operation(%{"_target" => ["article", "title"], "article" => %{"title" => "By B"}}, b)
+      )
+
+      assert pictures(b) == before
+      save(b)
+      assert stored_pictures(c.entry) == before
+      save(a)
+      assert stored_pictures(c.entry) == before ++ [{reef.id, nil}]
+      assert {quay.id, "First"} == hd(before)
+    end
+  end
+
+  describe "a gallery in a row" do
+    @tour "#tour_form_form"
+    @stops ~w(tour stops)
+
+    setup do
+      stops = for {label, n} <- Enum.with_index(~w(One Two)), do: %TourStop{label: label, sequence: n}
+      %{tour: Repo.insert!(%Tour{title: "Tour", stops: stops})}
+    end
+
+    defp open_tour(conn, tour, form \\ nil) do
+      path = Enum.join(["/admin/tours/update/#{tour.id}" | List.wrap(form)], "/")
+      {view, _} = live_form(conn, path, "tour_form")
+      view
+    end
+
+    defp labels(view) do
+      stops = view |> render() |> form_params(@tour) |> get_in(@stops)
+      stops |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1)["label"])
+    end
+
+    defp stop(tour, n), do: tour |> stops() |> Enum.at(n)
+    defp stops(tour), do: Repo.all(from(s in TourStop, where: s.tour_id == ^tour.id, order_by: s.sequence))
+
+    # A row's element ids don't follow its place
+    defp trigger(view, %{id: id}), do: trigger(view, "id-#{id}")
+
+    defp trigger(view, key) do
+      inside = ~s([data-row-key="#{key}"] [data-kind="entry_field_gallery"])
+      [id] = view |> render() |> Floki.parse_document!() |> Floki.find(inside) |> Floki.attribute("id")
+      "##{id}"
+    end
+
+    defp at(view, n), do: pictures(view, @stops ++ [to_string(n), "photos"], @tour)
+
+    defp move_stops(view, order) do
+      path = ["tour", "sort_stop_ids"]
+      params = view |> render() |> form_params(@tour) |> put_in(path, order) |> Map.put("_target", path)
+      view |> with_target(cid_of(view, "#tour_form-el")) |> render_hook("validate", with_operation(params, view))
+    end
+
+    defp save_tour(view) do
+      view |> with_target(cid_of(view, "#tour_form-el")) |> render_hook("save_redirect_target", %{})
+      view |> element(@tour) |> render_submit()
+      settle(view)
+    end
+
+    # The cards' edits are collected first
+    defp save_cards(view) do
+      save_tour(view)
+      assert_push_event(view, "b:submit", %{}, 5_000)
+      save_tour(view)
+    end
+
+    test "goes with its row, and an upload finds it there", c do
+      [quay, ferry, reef] = c.images
+      a = open_tour(c.conns.a, c.tour)
+      b = open_tour(c.conns.b, c.tour)
+      [one, two] = stops(c.tour)
+      in_order(c.tour, [fn -> pick(a, quay, trigger(a, one)) end, fn -> pick(b, ferry, trigger(b, one)) end])
+      for view <- [a, b], do: await(fn -> length(at(view, 0)) == 2 end)
+      upload = %{"path" => ["stops"], "row_key" => "id-#{one.id}"}
+
+      move_stops(b, ["1", "0"])
+      await(fn -> labels(a) == ~w(Two One) end)
+      deliver(a, "u1", reef, upload)
+      key = a |> keys(trigger(a, one)) |> hd()
+      alt(b, key, "Here", trigger(b, one))
+
+      for view <- [a, b],
+          do: await(fn -> length(at(view, 1)) == 3 and Enum.any?(at(view, 1), &(elem(&1, 1) == "Here")) end)
+
+      expected = at(a, 1)
+      assert at(b, 1) == expected
+      assert Enum.sort(Enum.map(expected, &elem(&1, 0))) == [quay.id, ferry.id, reef.id]
+      save_tour(b)
+      save_tour(a)
+      assert stored_pictures(Repo.reload!(one)) == expected
+      assert Repo.reload!(two).photos_id == nil
+      assert at(open_tour(c.conns.third, c.tour), 1) == expected
+    end
+
+    test "is a row's of its own when the row isn't stored, and keeps its reserved ids through a refused save", c do
+      [quay, _, _] = c.images
+      a = open_tour(c.conns.a, c.tour)
+      b = open_tour(c.conns.b, c.tour)
+      a |> element("#tour_stops-table .add-entry-button") |> render_click()
+      new = fn view -> view |> render() |> form_params(@tour) |> get_in(@stops ++ ["2", "_key"]) end
+      "new-" <> _ = key = new.(a)
+      for _ <- 1..2, do: deliver(a, Ecto.UUID.generate(), quay, %{"path" => ["stops"], "row_key" => key})
+      await(fn -> length(at(b, 2)) == 2 end)
+      alt(b, List.last(keys(b, trigger(b, key))), "Second use", trigger(b, key))
+      await(fn -> at(a, 2) == [{quay.id, nil}, {quay.id, "Second use"}] end)
+
+      # The label is required
+      save_tour(a)
+      assert length(stops(c.tour)) == 2
+      path = @stops ++ ["2", "label"]
+      params = a |> render() |> form_params(@tour) |> put_in(path, "Three") |> Map.put("_target", path)
+      a |> with_target(cid_of(a, "#tour_form-el")) |> render_hook("validate", with_operation(params, a))
+      await(fn -> List.last(labels(b)) == "Three" end)
+
+      :sys.replace_state(b.pid, fn state ->
+        Process.put({:rows_test, :prepare_update}, &Ecto.Changeset.add_error(&1, :title, "refused at the write"))
+        state
+      end)
+
+      held = fn ->
+        for {{:member, _, _, _}, %{row_id: id}} <- EditSession.text(session(c.tour), :operations), id, do: id
+      end
+
+      save_tour(b)
+      reserved = held.()
+      # The stop, its gallery and the two pictures
+      assert length(reserved) == 4
+      save_tour(a)
+      stop = stop(c.tour, 2)
+      assert stored_pictures(stop) == [{quay.id, nil}, {quay.id, "Second use"}]
+      assert Enum.sort([stop.id, stop.photos_id | Enum.map(stored(stop), & &1.id)]) == Enum.sort(reserved)
+      assert Enum.sort(held.()) == Enum.sort(reserved)
+      save_tour(b)
+      assert length(stored(stop(c.tour, 2))) == 2
+    end
+
+    test "an upload for a row that is gone stays in the library", c do
+      a = open_tour(c.conns.a, c.tour)
+      b = open_tour(c.conns.b, c.tour)
+      path = ["tour", "drop_stop_ids"]
+      params = b |> render() |> form_params(@tour) |> put_in(path, ["0", ""]) |> Map.put("_target", path)
+      b |> with_target(cid_of(b, "#tour_form-el")) |> render_hook("validate", with_operation(params, b))
+      await(fn -> labels(a) == ["Two"] end)
+      deliver(a, "u1", hd(c.images), %{"path" => ["stops"], "row_key" => "id-#{hd(stops(c.tour)).id}"})
+      settle(a)
+      assert at(a, 0) == []
+      save_tour(a)
+      assert Enum.map(stops(c.tour), &{&1.label, &1.photos_id}) == [{"Two", nil}]
+    end
+
+    test "locked, takes nothing and is saved as it was", c do
+      [quay, _, reef] = c.images
+      [one | _] = stops(c.tour)
+      Repo.update!(Ecto.Changeset.change(one, photos_id: gallery(hd(c.users), [{quay, "First"}]).id))
+      a = open_tour(c.conns.a, c.tour)
+      b = open_tour(c.conns.b, c.tour, "locked_photos")
+      pick(b, reef, trigger(b, one))
+      assert at(b, 0) == [{quay.id, "First"}]
+      pick(a, reef, trigger(a, one))
+      path = @stops ++ ["0", "label"]
+      params = b |> render() |> form_params(@tour) |> put_in(path, "Uno") |> Map.put("_target", path)
+      b |> with_target(cid_of(b, "#tour_form-el")) |> render_hook("validate", with_operation(params, b))
+      assert at(b, 0) == [{quay.id, "First"}]
+      save_tour(b)
+      one = Repo.reload!(one)
+      assert {one.label, stored_pictures(one)} == {"Uno", [{quay.id, "First"}]}
+      save_tour(a)
+      assert stored_pictures(one) == [{quay.id, "First"}, {reef.id, nil}]
+    end
+
+    test "on a transformer's card is the same gallery", c do
+      [quay, ferry, _] = c.images
+      a = open_tour(c.conns.a, c.tour, "cards")
+      b = open_tour(c.conns.b, c.tour)
+      [one | _] = stops(c.tour)
+      pick(a, quay, trigger(a, one))
+      await(fn -> at(b, 0) == [{quay.id, nil}] end)
+      deliver(a, "u1", ferry, %{"path" => ["stops"], "row_key" => "id-#{one.id}"})
+      await(fn -> at(b, 0) == [{quay.id, nil}, {ferry.id, nil}] end)
+      [first, _] = keys(b, trigger(b, one))
+      alt(a, first, "On the card", trigger(a, one))
+      await(fn -> hd(at(b, 0)) == {quay.id, "On the card"} end)
+      move(b, Enum.reverse(keys(b, trigger(b, one))), trigger(b, one))
+      await(fn -> keys(a, trigger(a, one)) == keys(b, trigger(b, one)) end)
+      save_cards(a)
+      assert stored_pictures(Repo.reload!(one)) == [{ferry.id, nil}, {quay.id, "On the card"}]
+    end
+  end
+
+  describe "the gallery's own form" do
+    @objects "figure.gallery-object"
+
+    test "orders its pictures for both editors", c do
+      [quay, ferry, reef] = c.images
+      gallery = Repo.get!(Gallery, c.entry.photos_id)
+
+      [a, b] =
+        for conn <- [c.conns.a, c.conns.b] do
+          {view, _} = live_form(conn, "/admin/assets/galleries/update/#{gallery.id}", "gallery_form")
+          view
+        end
+
+      own_keys = fn view ->
+        view |> render() |> Floki.parse_document!() |> Floki.find(@objects) |> Floki.attribute("data-key")
+      end
+
+      [first, second, last] = own_keys.(a)
+      send(a.pid, {:asset_ready, %{"kind" => "resource_gallery", "component_id" => "x"}, reef})
+      hook(b, "reposition", %{"order" => [last, first, second]}, @objects)
+      hook(a, "select_image", %{"id" => reef.id}, @objects)
+      hook(a, "remove_object", %{"key" => first}, @objects)
+      for view <- [a, b], do: await(fn -> match?([^last, ^second, _], own_keys.(view)) end)
+      a |> with_target(cid_of(a, "#gallery_form-el")) |> render_hook("save_redirect_target", %{})
+      a |> element("#gallery_form_form") |> render_submit()
+      settle(a)
+
+      assert Enum.map(objects(gallery.id), &{&1.image_id, &1.config["alt"]}) == [
+               {quay.id, "Last"},
+               {ferry.id, "Second"},
+               {reef.id, nil}
+             ]
+
+      assert Enum.map(objects(gallery.id), & &1.sequence) == [0, 1, 2]
     end
   end
 end

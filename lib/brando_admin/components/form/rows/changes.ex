@@ -519,7 +519,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
     {names, taken} =
       Enum.map_reduce(present, taken, fn {row, index}, taken ->
-        name = key.(row) || same_row(row, spec, list, shown, taken)
+        name = key.(row) || same_gallery(spec, list, shown) || same_row(row, spec, list, shown, taken)
         {{index, name}, if(name, do: MapSet.put(taken, name), else: taken)}
       end)
 
@@ -567,6 +567,11 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp changed_rows(names, _, _, _, _), do: names
 
   defp gone?(row), do: row.action in [:replace, :delete] or Map.get(row.changes, :marked_as_deleted) == true
+
+  # A gallery field has one gallery, whatever pictures it is given. A revision's
+  # or a translation's go in the gallery the entry has.
+  defp same_gallery(%{kind: :gallery}, list, shown), do: List.first(shown[Registers.order(list)] || [])
+  defp same_gallery(_, _, _), do: nil
 
   defp same_row(row, spec, list, shown, taken) do
     values = Rows.values(row, spec.columns)

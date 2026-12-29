@@ -26,7 +26,7 @@ defmodule Brando.Blueprint.AssetPreloads do
     gallery_objects_query =
       from gallery_object in gallery_object_schema,
         order_by: [asc: gallery_object.sequence, asc: gallery_object.id],
-        preload: [:image, :video]
+        preload: [:image, video: :thumbnail]
 
     gallery_query =
       from gallery in gallery_schema,
