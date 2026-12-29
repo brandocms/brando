@@ -229,6 +229,7 @@ export default (app) => ({
           const otherFieldPresenceFor =
             otherFieldPresence.getAttribute('data-presence-for')
           if (otherFieldPresenceFor === opts.field) {
+            delete otherFieldPresence.dataset.unheard
             return
           }
           this.releaseField(tab)
@@ -362,12 +363,17 @@ export default (app) => ({
   },
 
   disconnected() {
+    // No word comes of who leaves a field while the connection is lost. Its lock
+    // stays until this form is back: whoever is still in it says so again then,
+    // before or after `reconnected()`, and the others are gone.
+    document.querySelectorAll('.field-presence-user').forEach(el => { el.dataset.unheard = '' })
     this.textSession(null)
     this.presence.disconnected()
     this.draftRecovery?.disconnected()
     this.trackOfflineEdits(true)
   },
   reconnected() {
+    this.releaseField('[data-unheard]')
     this.textSession()
     this.draftRecovery?.reconnected()
     this.trackOfflineEdits(false)
