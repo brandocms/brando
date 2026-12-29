@@ -361,6 +361,34 @@ defmodule Brando.EntryDocumentTest do
       assert EntryDocument.differing(one, other) == [:title]
     end
 
+    # Of two refs with a gallery, the older version has one's loaded. Both have lost
+    # an image since.
+    test "leaves out a relation that wasn't loaded in one of them for that record alone", c do
+      refs = [Access.key(:entry_blocks), Access.at(0), Access.key(:block), Access.key(:refs)]
+      [loaded, unloaded] = for n <- [1, 2], do: refs ++ [Access.at(n)]
+      %{gallery: gallery} = get_in(c.document, unloaded)
+      document = update_in(c.document, loaded, &%{&1 | gallery: gallery})
+      one_less = &update_in(&1.gallery.gallery_objects, fn [_ | objects] -> objects end)
+
+      older = update_in(document, unloaded, &%{&1 | gallery: %Brando.Content.Ref{}.gallery})
+      newer = document |> update_in(loaded, one_less) |> update_in(unloaded, one_less)
+
+      for documents <- [[older, newer], [newer, older]] do
+        [one, other] = EntryDocument.comparable(documents)
+        refute is_map_key(get_in(one, unloaded), :gallery)
+        assert get_in(one, unloaded) == get_in(other, unloaded)
+        sizes = for document <- [one, other], do: length(get_in(document, loaded).gallery.gallery_objects)
+        assert Enum.sort(sizes) == [2, 3]
+      end
+    end
+
+    # A ref copied from its module, in the revision of the save that inserted it
+    test "reads a relation that wasn't loaded as none where its key names none" do
+      assert %{gallery: nil} = EntryDocument.own(%Brando.Content.Ref{name: "body"})
+      assert %{gallery: nil} = EntryDocument.own(%Brando.Content.Var{key: "shots"})
+      assert %{gallery: %Ecto.Association.NotLoaded{}} = EntryDocument.own(%Brando.Content.Ref{gallery_id: 1})
+    end
+
     test "fills what one lacks from the entry, row by row, and else as a new record", c do
       [first, second] = c.document.items
 

@@ -15,7 +15,8 @@ defmodule Brando.EntryDocument do
       after the version was stored. A restore keeps what the entry has, and a
       comparison leaves it out. A relation of the entry's own that is
       `Ecto.Association.NotLoaded` (only in a version from before documents)
-      says as little.
+      says as little of that record, and nothing of the others of its schema. One
+      whose key is nil is read as `nil`: the version says that there was none.
     * `nil` and `[]` say that the entry had none. A restore clears it.
     * A value its field no longer takes, such as an option removed since, is as
       it was stored. The cast refuses it and names the field.
@@ -49,6 +50,7 @@ defmodule Brando.EntryDocument do
   alias Brando.Drafts.Params
   alias Brando.EntryDocument.References
   alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.HTML.Tree
   alias Brando.RichText
   alias Brando.Utils
@@ -220,7 +222,8 @@ defmodule Brando.EntryDocument do
 
   @doc """
   `entry` as a document holds it: without the records it refers to. A variable
-  typed `html`, as before 0.55, is `rich_text`. `withhold: true` as `encode/2`.
+  typed `html`, as before 0.55, is `rich_text`, and a gallery that wasn't loaded
+  where the record names none is `nil`. `withhold: true` as `encode/2`.
   """
   @spec own(struct(), keyword()) :: struct()
   def own(%schema{} = record, opts \\ []) do
@@ -228,8 +231,13 @@ defmodule Brando.EntryDocument do
       withheld =
         if opts[:withhold], do: Enum.filter(Map.keys(record), &Sensitive.field?(schema, &1)), else: []
 
+      own = own_relations(record)
+
       record
-      |> Map.drop(withheld ++ (schema.__schema__(:associations) -- own_relations(record)))
+      |> Map.drop(withheld ++ (schema.__schema__(:associations) -- own))
+      |> Map.merge(
+        for name <- own, names_none?(record, schema.__schema__(:association, name)), into: %{}, do: {name, nil}
+      )
       |> map_values(&own_value(&1, opts))
       |> name_collections(schema)
       |> rename_html()
@@ -237,6 +245,13 @@ defmodule Brando.EntryDocument do
       record
     end
   end
+
+  # A module's refs are put in a new block without their galleries loaded
+  # (`Blocks.new_module_refs/1`), and a save that inserts one doesn't load them
+  defp names_none?(record, %BelongsTo{field: name, owner_key: key}),
+    do: match?(%{^name => %NotLoaded{}, ^key => nil}, record)
+
+  defp names_none?(_record, _assoc), do: false
 
   defp own_value([%_{} | _] = rows, opts), do: Enum.map(rows, &own(&1, opts))
   defp own_value(%_{} = value, opts), do: own(value, opts)
@@ -355,7 +370,8 @@ defmodule Brando.EntryDocument do
   @doc """
   `documents` with only what all of them say something of, so that comparing them
   shows no difference where one is from before a field or a list. A key one lacks
-  goes from every record of that schema.
+  goes from every record of that schema, and a relation that wasn't loaded in one
+  from that record, in all of them.
   """
   @spec comparable([struct()]) :: [struct()]
   def comparable(documents) do
@@ -363,12 +379,16 @@ defmodule Brando.EntryDocument do
       for %schema{} = record <- Enum.flat_map(documents, &records/1),
           key <- schema.__schema__(:fields) ++ relations(schema),
           not held?(record, key),
+          of <- if(is_map_key(record, key), do: names(record), else: [schema]),
           uniq: true,
-          do: {schema, key}
+          do: {of, key}
 
     unsaid = Enum.group_by(unsaid, &elem(&1, 0), &elem(&1, 1))
     Enum.map(documents, &without_unsaid(&1, unsaid))
   end
+
+  # What a row is found again by, as `saved_row/2` does
+  defp names(%schema{} = record), do: for(key <- [:uid, :id], name = Map.get(record, key), do: {schema, key, name})
 
   # The document and every row and embed in it
   defp records(%schema{} = record) do
@@ -378,8 +398,11 @@ defmodule Brando.EntryDocument do
   defp records([%_{} | _] = rows), do: Enum.flat_map(rows, &records/1)
   defp records(_value), do: []
 
-  defp without_unsaid(%schema{} = record, unsaid),
-    do: record |> Map.drop(unsaid[schema] || []) |> map_values(&without_unsaid(&1, unsaid))
+  defp without_unsaid(%schema{} = record, unsaid) do
+    record
+    |> Map.drop(Enum.flat_map([schema | names(record)], &Map.get(unsaid, &1, [])))
+    |> map_values(&without_unsaid(&1, unsaid))
+  end
 
   defp without_unsaid([%_{} | _] = rows, unsaid), do: Enum.map(rows, &without_unsaid(&1, unsaid))
   defp without_unsaid(value, _unsaid), do: value
@@ -460,6 +483,8 @@ defmodule Brando.EntryDocument do
     Enum.uniq(owned ++ collections ++ galleries(schema))
   end
 
+  # The gallery an object is in holds it
+  defp galleries(GalleryObject), do: []
   defp galleries(schema), do: Enum.filter(schema.__schema__(:associations), &(related(schema, &1) == Gallery))
 
   defp related(schema, name), do: Map.get(schema.__schema__(:association, name), :related)

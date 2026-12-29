@@ -8,17 +8,25 @@ defmodule BrandoAdmin.Components.Activity.ComparisonTest do
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
   alias Brando.Authorization.{Boundary, Catalog, Groups, Scope}
+  alias Brando.Content.Blocks
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
+  alias Brando.Galleries.{Gallery, GalleryObject}
   alias Brando.Images.Image
   alias Brando.Impact.{Dynamic, Resources}
+  alias Brando.ProposalFixtures
   alias Brando.Repo
+  alias Brando.Revisions
   alias Brando.StoredVersions, as: Stored
+  alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.Translations
   alias BrandoAdmin.Components.Activity
   alias BrandoAdmin.Components.Activity.Comparison
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.Drafts
+  alias Ecto.Association.NotLoaded
+  alias Ecto.Changeset
 
   setup do
     user = Stored.insert!()
@@ -145,6 +153,102 @@ defmodule BrandoAdmin.Components.Activity.ComparisonTest do
       assert {:ok, %{before: %{cover: nil, cover_id: id}}} = Dynamic.versions(request, "0", "1", viewer)
       assert id == Stored.image_id(0)
     end)
+  end
+
+  # A module's refs are copied into a new block without their galleries loaded, so
+  # the revision of the save that creates an entry holds them as not loaded. That
+  # says nothing of another ref's gallery, and of a ref without one all there is.
+  describe "a gallery that has changed" do
+    setup c do
+      refs = [
+        ProposalFixtures.ref("body", %{type: "text", data: %{text: "Harbours"}}),
+        ProposalFixtures.ref("shots", %{type: "gallery", data: %{type: "slider"}})
+      ]
+
+      %{module: ProposalFixtures.module!(c.user, "Gallery", "{% ref refs.body %}{% ref refs.shots %}", refs: refs)}
+    end
+
+    # As the editor makes a block of the module, with these images picked in it
+    defp block(c, images) do
+      objects =
+        for {image, n} <- Enum.with_index(images), do: %GalleryObject{image_id: Stored.image_id(image), sequence: n}
+
+      gallery = %Gallery{config_target: "default", gallery_objects: objects}
+      block = Blocks.build_module_block(c.module.id, c.user.id, nil, Article.Blocks, :module)
+
+      refs =
+        for ref <- Changeset.get_assoc(block, :refs, :struct),
+            do: if(ref.name == "shots", do: %{ref | gallery: gallery}, else: ref)
+
+      Changeset.put_assoc(block, :refs, refs)
+    end
+
+    defp placed(block, n),
+      do: %Article.Blocks{sequence: n} |> Changeset.change() |> Changeset.put_assoc(:block, block)
+
+    # The revision holds the last block's text ref as the save left it
+    defp unloaded!(id, number) do
+      revision = Repo.get_by!(Revisions.Revision, entry_id: id, revision: number)
+      {:ok, _, stored} = EntryDocument.read(revision.encoded_entry)
+      %{block: %{refs: refs}} = List.last(stored.entry_blocks)
+      assert %{gallery: %NotLoaded{}, gallery_id: nil} = Enum.find(refs, &(&1.name == "body"))
+    end
+
+    defp gallery_objects(%{block: %{refs: refs}}, name), do: Enum.find(refs, &(&1.name == name)).gallery.gallery_objects
+
+    test "since the save that created the entry is shown, and comes back with it", c do
+      {:ok, %{id: id}} =
+        %Article{}
+        |> Article.changeset(%{title: "Havner", slug: "havner", language: "no", status: "draft"}, c.user)
+        |> Changeset.put_assoc(:entry_blocks, [placed(block(c, [0, 1]), 0)])
+        |> SyncTest.create_article(c.user)
+
+      unloaded!(id, 0)
+      {:ok, article} = Translations.load_entry(Article, id)
+      [_, second] = article.entry_blocks |> hd() |> gallery_objects("shots")
+      Repo.delete!(second)
+      {:ok, article} = Translations.load_entry(Article, id)
+      {:ok, %{revision: 1}} = Revisions.create_revision(article, c.user)
+
+      assert {:ok, %{sections: sections}} = Comparison.build(Article, id, 0, 1, c.user)
+      assert [{before, proposed}] = changed(sections)
+      assert "beach.jpg" in (before -- proposed) and proposed -- before == []
+
+      {_pair, reviewed} = versions(c, article, "saved", "0")
+      assert [{before, proposed}] = reviewed
+      assert "beach.jpg" in (proposed -- before) and before -- proposed == []
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Revisions.set_entry_to_revision(Article, id, 0, c.user)
+      end)
+
+      {:ok, article} = Translations.load_entry(Article, id)
+      assert [_, _] = article.entry_blocks |> hd() |> gallery_objects("shots")
+    end
+
+    # The older one from the release before documents, the newer from a save that
+    # adds a block
+    test "since a revision stored by an earlier release is shown beside a new block", c do
+      Stored.insert_revision!(Article, Stored.article_id(), 0, Stored.read("plain.etf"))
+      {:ok, article} = Translations.load_entry(Article, Stored.article_id())
+      [_, beach, _] = article.entry_blocks |> hd() |> gallery_objects("gallery")
+      Repo.delete!(beach)
+      {:ok, article} = Translations.load_entry(Article, Stored.article_id())
+
+      {:ok, article} =
+        article
+        |> Changeset.change()
+        |> Changeset.put_assoc(:entry_blocks, article.entry_blocks ++ [placed(block(c, []), 2)])
+        |> Repo.update()
+
+      {:ok, %{revision: 1}} = Revisions.create_revision(article, c.user)
+      unloaded!(article.id, 1)
+
+      assert {:ok, %{sections: sections}} = build(0, 1, c.user)
+      assert [{before, proposed}, {[], added}] = changed(sections)
+      assert Enum.count(before -- proposed, &(&1 == "beach.jpg")) == 1
+      assert "Harbours" in added
+    end
   end
 
   test "one that cannot be read says why, in both", c do
