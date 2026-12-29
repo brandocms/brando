@@ -198,15 +198,20 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
     keys = Enum.map(rows, &elem(&1, 0))
 
+    # A new row is put after one that has to be in its place by then
     if spec.cardinality == :many,
-      do: taken_out(ctx, list, drawn -- keys, opts) ++ compared ++ resorted(ctx, list, spec, params, opts),
+      do: taken_out(ctx, list, drawn -- keys, opts) ++ resorted(ctx, list, spec, params, drawn, opts) ++ compared,
       else: compared
   end
 
   defp taken_out(ctx, list, rows, opts), do: for(row <- rows, do: remove(ctx, list, row, opts))
 
-  defp resorted(ctx, list, spec, params, opts),
-    do: if(is_list(params[spec.sort]), do: sorted(ctx, list, spec, params, opts), else: [])
+  defp resorted(ctx, list, spec, params, drawn, opts) do
+    keys = for {index, row, _} when is_binary(row) <- keyed(ctx, list, spec, params, opts), do: {index, row}
+    order = if is_list(params[spec.sort]), do: params[spec.sort], else: Enum.map(keys, &elem(&1, 0))
+    to = for index <- order, {^index, row} <- keys, do: row
+    for {row, anchor} <- Registers.moves(drawn, to), do: move(ctx, list, row, anchor, opts)
+  end
 
   # A row the browser hadn't drawn from here can only be one a component of
   # the site's own made up. It is a new row, where the browser has it.
@@ -335,7 +340,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
           value != starting_value(ctx, list, row, name, key, before, shown),
           do: leaf_edit(ctx, list, row, name, value, if(row in before, do: opts, else: starting(opts)))
 
-    removed ++ inserted ++ moved ++ leaves
+    # A new row is put after one that has to be in its place by then
+    removed ++ moved ++ inserted ++ leaves
   end
 
   # What an added row holds from the start is the server's, nobody typed it

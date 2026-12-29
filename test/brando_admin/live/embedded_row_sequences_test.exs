@@ -873,6 +873,45 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert stored_headings(c.entry) == ["One", "New by B, offline", "Two", "Three"]
   end
 
+  # A page the version before this one drew says nothing of its rows
+  test "a page from before the upgrade gives back the rows it had", c do
+    c.entry |> Ecto.Changeset.change(feature: %RowsTest.Feature{title: "Feature"}) |> Repo.update!()
+    a = open(c.conns.a, c.entry)
+    change(a, heading(0), "One by A")
+    add(a)
+    change(a, heading(3), "Four by A")
+    move(a, [3, 0, 1, 2])
+    remove(a, 3)
+    change(a, ["feature", "title"], "Feature by A")
+    page = a |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> Map.put("_target", ["image_editor_upload"])
+    kill_live(a)
+    if pid = session(c.entry), do: Process.exit(pid, :kill)
+
+    a = open(c.conns.a, c.entry)
+    a |> target() |> render_hook("recover_form", page)
+    assert headings(a) == ["Four by A", "One by A", "Two"]
+    save(a)
+    assert %{sections: sections, feature: %{title: "Feature by A"}} = Repo.reload!(c.entry)
+    assert Enum.map(sections, & &1.heading) == ["Four by A", "One by A", "Two"]
+  end
+
+  test "a new entry's page from before the upgrade gives back its rows once", c do
+    open_new = fn -> c.conns.a |> live_form("/admin/brochures/create/starting", "brochure_form") |> elem(0) end
+    view = open_new.()
+    add(view)
+    change(view, heading(1), "First")
+    change(view, ["sections", "0", "pages"], "3")
+    # The row a new entry starts with had no key
+    {_, page} = view |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> pop_in(["brochure", "sections", "0", "_key"])
+    pid = creation_session(view)
+    kill_live(view)
+    if pid && Process.alive?(pid), do: Process.exit(pid, :kill)
+
+    view = open_new.()
+    view |> target() |> render_hook("recover_form", Map.put(page, "_target", ["image_editor_upload"]))
+    assert Enum.map(posted(view), &{&1["heading"], &1["pages"]}) == [{"Contents", "3"}, {"First", ""}]
+  end
+
   describe "typing offline" do
     test "in a row that has moved since goes into that row", c do
       {a, b} = editors(c)

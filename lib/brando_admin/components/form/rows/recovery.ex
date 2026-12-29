@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.Rows.Changes
   alias BrandoAdmin.Components.Form.Rows.Grants
+  alias Ecto.Changeset
 
   @doc "What `user_id` has done that isn't stored."
   def own(ctx, user_id) do
@@ -290,6 +291,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   inputs changed while it was away. What the session holds is newer than the
   page, unless it was changed offline.
   """
+  # A page the version before 0.55 drew has no marker at all, and says nothing
+  # of its rows. Where they differ from the stored ones they are taken for this
+  # editor's own. TODO: remove in 0.56
+  def page_edits(ctx, params, nil, _, opts) do
+    edits = Changes.event(page(ctx, nil), params, nil, Keyword.put(opts, :shown, opened(ctx)))
+    Enum.reject(edits, &is_map_key(ctx.registers, &1.key))
+  end
+
   def page_edits(ctx, params, marker, offline, opts) do
     work = decode(marker)
     known = page(ctx, marker)
@@ -298,6 +307,32 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     changed = for path <- offline, edit <- Changes.event(known, params, path, opts), do: edit
 
     edits(ctx, %{work | "own" => own}, Keyword.delete(opts, :identity)) ++ changed
+  end
+
+  # What a form shows before anyone has changed it. An unstarted one-to-one
+  # row is in it with the values its inputs begin with.
+  defp opened(%{entry: entry, names: names, grants: %{lists: lists}} = ctx) do
+    ctx = Rows.with_registers(ctx, ctx.state.layer)
+    shown = Rows.snapshot(Changeset.change(entry), lists, names, &Rows.implicit_key(ctx, &1))
+
+    unstarted =
+      for {{:implicit, list, _, _}, row} <- shown,
+          %{schema: schema, columns: columns} = Rows.spec(ctx, list),
+          pair <- [
+            {Registers.order(list), [row]}
+            | for({name, value} <- Rows.values(struct(schema), columns), do: {Registers.leaf(list, row, name), value})
+          ],
+          do: pair
+
+    layer =
+      for {{kind, list, _, _} = key, held} <- ctx.registers,
+          do:
+            if(kind == :leaf,
+              do: {key, held.value},
+              else: {Registers.order(list), Enum.map(Rows.rows(ctx, list), &elem(&1, 0))}
+            )
+
+    shown |> Map.merge(Map.new(unstarted)) |> Map.merge(Map.new(layer))
   end
 
   defp from_page(ctx, operation, posted) do
