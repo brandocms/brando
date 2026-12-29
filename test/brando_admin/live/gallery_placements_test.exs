@@ -432,6 +432,43 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
 
   ## After the session has died
 
+  # What the page sends when it closes, and the copy put back by hand
+  test "a recovery copy gives back an image twice, and says which image is gone", c do
+    [quay, ferry, reef] = c.images
+    a = open(c.conns.a, c.entry)
+    [first, second, last] = keys(a)
+    deliver(a, "u1", reef)
+    deliver(a, "u2", quay)
+    await(fn -> length(keys(a)) == 5 end)
+    alt(a, last, "Again")
+    remove(a, second)
+    move(a, [last, first])
+    expected = [{quay.id, "Again"}, {quay.id, "First"}, {reef.id, nil}, {quay.id, nil}]
+    assert pictures(a) == expected
+
+    main = a |> render() |> recovery_params(@form) |> Plug.Conn.Query.encode()
+    a |> form() |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
+    assert_push_event(a, "b:draft-saved", %{generation: 1}, 10_000)
+    kill_live(a)
+    stop_session(c.entry)
+    reef |> Ecto.Changeset.change(deleted_at: DateTime.utc_now(:second)) |> Repo.update!()
+
+    a = open(c.conns.a, c.entry)
+    [%{id: id}] = Repo.all(Brando.Drafts.EntryDraft)
+    a |> form() |> render_hook("draft_restore", %{"id" => id})
+    settle(a)
+
+    if has_element?(a, "button[phx-click=draft_restore_compatible]"),
+      do: a |> form() |> render_hook("draft_restore_compatible", %{"id" => id})
+
+    without_reef = List.keydelete(expected, reef.id, 0)
+    assert has_element?(a, "[data-testid=draft-unavailable-assets] li", "Photos › Item 3")
+    await(fn -> pictures(a) == without_reef end)
+    save(a)
+    assert stored_pictures(c.entry) == without_reef
+    refute ferry.id in Enum.map(stored(c.entry), & &1.image_id)
+  end
+
   describe "a page that is the only copy" do
     test "gives back this editor's pictures, an image twice, their places and what was set and unset", c do
       [quay, ferry, reef] = c.images
