@@ -299,6 +299,92 @@ defmodule Brando.Content.Proposals.BaselineTest do
     end
   end
 
+  defmodule Office do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "undo_offices" do
+      field :city, :string
+      field :client_id, :integer
+    end
+  end
+
+  defmodule Client do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "BaselineTest",
+      schema: "Client",
+      singular: "client",
+      plural: "clients",
+      gettext_module: Brando.Gettext
+
+    table "undo_clients"
+    identifier false
+    persist_identifier false
+
+    attributes do
+      attribute :name, :string
+    end
+
+    relations do
+      relation :studio, :belongs_to, module: Brando.Content.Proposals.BaselineTest.Studio
+      # Not cast: a save of the studio does not write them
+      relation :offices, :has_many, module: Office
+    end
+  end
+
+  defmodule Studio do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "BaselineTest",
+      schema: "Studio",
+      singular: "studio",
+      plural: "studios",
+      gettext_module: Brando.Gettext
+
+    table "undo_studios"
+    identifier false
+    persist_identifier false
+
+    attributes do
+      attribute :title, :string
+    end
+
+    relations do
+      relation :clients, :has_many, module: Client, on_replace: :delete, cast: true
+    end
+  end
+
+  test "a title is put back beside a row with a list of its own that is not cast", c do
+    alias Brando.Content.Proposals.Receipt
+
+    Repo.query!("CREATE TABLE undo_studios (id bigserial PRIMARY KEY, title text)")
+    Repo.query!("CREATE TABLE undo_clients (id bigserial PRIMARY KEY, name text, studio_id bigint)")
+    Repo.query!("CREATE TABLE undo_offices (id bigserial PRIMARY KEY, city text, client_id bigint)")
+
+    for cities <- [[], ["Bergen", "Oslo"]] do
+      studio = Repo.insert!(%Studio{title: "Before", clients: [%Client{name: "Harbour"}]})
+      [client] = studio.clients
+      for city <- cities, do: Repo.insert!(%Office{city: city, client_id: client.id})
+
+      load = fn -> Repo.get!(Studio, studio.id) end
+      documents = %{"studio" => Baseline.document(load.())}
+      Repo.update!(Ecto.Changeset.change(load.(), title: "Renamed"))
+      undo = documents |> Baseline.encode(%{"studio" => load.()}) |> :erlang.binary_to_term()
+      assert {:ok, source} = Baseline.source(undo, %Receipt{before: %{}, after: %{}}, "studio", load.(), [])
+
+      # The studios have no context to render them
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, _} = Brando.Revisions.set_entry_to_snapshot(Studio, studio.id, source, c.user)
+      end)
+
+      assert %{title: "Before", clients: [%{id: id, offices: offices}]} = Repo.preload(load.(), clients: :offices)
+      assert {id, offices |> Enum.map(& &1.city) |> Enum.sort()} == {client.id, cities}
+    end
+  end
+
   defmodule Tag do
     @moduledoc false
     use Ecto.Schema

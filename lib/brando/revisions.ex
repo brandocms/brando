@@ -548,6 +548,9 @@ defmodule Brando.Revisions do
         {target_entry, revision} = fetch.()
 
         current_entry = load_for_restore(entry_schema, entry_id, revision)
+        # The entry is compared with this once it is put back, so it is loaded as
+        # it is then: the preloads name lists of its rows that no save writes.
+        before = if is_nil(revision), do: Baseline.complete(Repo.get!(entry_schema, entry_id))
         target_entry = prepare_target(target_entry, current_entry, revision)
 
         # An entry in the trash is not published (the scheduled revision's
@@ -580,7 +583,7 @@ defmodule Brando.Revisions do
              {:ok, updated_entry} <- Query.update(changeset),
              {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),
              {:ok, updated_entry} <- recompute_derived(updated_entry),
-             :ok <- check_put_back(target_entry, current_entry, revision),
+             :ok <- check_put_back(target_entry, before, revision),
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
@@ -668,14 +671,14 @@ defmodule Brando.Revisions do
   # What a snapshot holds is there now, and the rest is as it was, or nothing is
   # restored. On the way it can become something else: an address that is taken
   # gets a number, and a reference that is gone keeps the one the entry has.
-  defp check_put_back(%entry_schema{id: id} = snapshot, current_entry, nil) do
-    case Baseline.unexpected(Repo.get!(entry_schema, id), snapshot, current_entry) do
+  defp check_put_back(%entry_schema{id: id} = snapshot, before, nil) do
+    case Baseline.unexpected(Repo.get!(entry_schema, id), snapshot, before) do
       [] -> :ok
       fields -> {:error, {:not_put_back, fields}}
     end
   end
 
-  defp check_put_back(_target_entry, _current_entry, _revision), do: :ok
+  defp check_put_back(_target_entry, _before, _revision), do: :ok
 
   defp prepare_target(%entry_schema{} = snapshot, current_entry, nil),
     do: entry_schema |> unlink_gone_blocks(snapshot) |> expire(current_entry)
