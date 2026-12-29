@@ -234,16 +234,22 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
         rows = [{"A", nil, chosen && chosen.id}, {"B", nil, nil}]
         await(fn -> shown(a) == rows end)
         assert %{ref: "tf-a"} = card(a, "A").replacing
+        image = Factory.insert(:image)
+        land = &if(video, do: hook(&1, "video_upload_complete", video.done), else: deliver(&1, "tf-a", image, key))
 
-        if video,
-          do: hook(a, "video_upload_complete", video.done),
-          else: deliver(a, "tf-a", Factory.insert(:image), key)
-
+        land.(a)
         ends_with(c, [a, b], rows)
         assert card(a, "A").replacing == nil
         assert_push_event(a.view, "b:toast", %{message: @changed})
         if video, do: assert_reply(a.view, %{error: @changed})
         if video, do: assert(Repo.get!(Video, video.id))
+
+        # The browser got no answer, and says it again to a form that has
+        # mounted since
+        kill_live(a.view)
+        a = open(c.a_conn, c.article, "a")
+        land.(a)
+        ends_with(c, [a, b], rows)
       end
 
       @tag kind: kind, chosen: chosen

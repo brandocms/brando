@@ -20,7 +20,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   | --- | --- | --- | --- | --- |
   | has a card and no row | `:waiting` | adds the card's row, named by the ref (`EntryRows.upload_key/1`), after the row before it | the card says so | dropped |
   | has arrived, and its row isn't drawn yet | `:waiting`, with the row's `:key` | nothing | nothing | the row goes |
-  | replaces the asset of a card's row | `:replacing`, by the row's name, with what the card showed then | the row gets it if it still shows that. Otherwise it stays in the library | the row keeps what it has, and an alert says so | dropped |
+  | replaces the asset of a card's row | `:replacing`, by the row's name, with what the card showed then | the row gets it if it still shows that. Otherwise it is dropped, and stays in the library | the row keeps what it has, and an alert says so | dropped |
   | is dropped | the entry's document | nothing | an alert | |
   | is unknown: the form has mounted again | nowhere | the row that travels with it (`row_key`) gets it. If that is gone, it stays in the library. Without one it adds a row | an alert | |
 
@@ -176,9 +176,10 @@ defmodule BrandoAdmin.Components.Form.Transformer do
         shown? = shown_assets(socket, find_row(socket, name)) == socket.assigns.replacing[name].shown
         socket = socket |> stop_replacing(name) |> redraw()
 
+        # Dropped, as its browser can deliver it again after a remount
         if shown?,
           do: {nil, put_replacement(socket, name, ref, asset_field, asset)},
-          else: left_in_library(socket, :changed)
+          else: socket |> edit_rows([{:drop_upload, ref}]) |> left_in_library(:changed)
 
       nil ->
         deliver_unknown(socket, delivery, asset_field, asset)
