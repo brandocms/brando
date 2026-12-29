@@ -210,7 +210,8 @@ defmodule Brando.EditSession do
   @doc """
   Take the entry's turn to write its lists. The caller has it on `:ok`, until
   it reports the write (`{:committed, …}`), releases it (`:release_rows`,
-  `release_turn/1`) or exits. `:busy` when another write kept it too long.
+  `release_turn/1`) or exits. One that collects again meanwhile drops the
+  collection alone (`:release_collection`). `:busy` when another write kept it too long.
   An entry nobody else edits has no session, and needs no turn.
 
   Without it a writer whose form was built on older rows would delete the
@@ -1130,6 +1131,7 @@ defmodule Brando.EditSession do
   end
 
   defp text_request(session, pid, :release_rows), do: {:reply, :ok, release_rows(session, pid)}
+  defp text_request(session, pid, :release_collection), do: {:reply, :ok, release_collection(session, pid)}
 
   defp text_request(session, pid, request) do
     with %{read_only: false, fields: fields} <- session.clients[pid],
@@ -1142,9 +1144,11 @@ defmodule Brando.EditSession do
 
   # A normal return without a commit, or the ordered cancellation of
   # a timed-out collection, rules out this write. A DOWN never does.
-  defp release_rows(session, pid) do
+  defp release_rows(session, pid), do: session |> release_collection(pid) |> end_turn(pid)
+
+  defp release_collection(session, pid) do
     write = session.clients[pid][:text_written]
-    session = end_turn(%{session | clients: drop_write(session.clients, pid)}, pid)
+    session = %{session | clients: drop_write(session.clients, pid)}
 
     if write && !write[:committed?] && write.collected != %{} do
       {names, text} = Text.refused(session.text, write.token, write.collected)

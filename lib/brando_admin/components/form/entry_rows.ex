@@ -281,12 +281,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       params =
         params |> Map.drop(posted) |> Map.merge(Map.new(projected, fn {field, rows} -> {Atom.to_string(field), rows} end))
 
-      {params, {ctx, projected}}
+      {params, {ctx, projected, purpose}}
     end
   end
 
   def dress(changeset, nil), do: changeset
-  def dress(changeset, {ctx, projected}), do: Rows.dress(changeset, ctx, projected)
+
+  def dress(changeset, {ctx, projected, purpose}) do
+    changeset = Rows.dress(changeset, ctx, projected)
+    if purpose == :collect, do: Rows.drop_unchanged(changeset, Map.keys(projected)), else: changeset
+  end
 
   @doc """
   The form's rows in `fields` as ordered values for the form
@@ -670,13 +674,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          else: (_ -> nil)
   end
 
-  @doc "Whether a save of this form writes any list, so that it needs the entry's turn (`EditSession.take_turn/2`)."
-  def writes?(socket) do
-    ctx = context(socket)
-
-    Enum.any?(ctx.registers, fn {{_, list, _, _}, held} -> hd(list) in ctx.grants.offered and held.pending? end) or
-      ctx.state.private != %{}
-  end
+  @doc "Whether `changeset`, a save's, writes any list, so that it needs the entry's turn (`EditSession.take_turn/2`)."
+  def writes?(socket, %Changeset{changes: changes}), do: Enum.any?(fields(socket), &is_map_key(changes, &1))
 
   @doc """
   The ids the added rows of `changeset`, a save's, are stored under: reserved

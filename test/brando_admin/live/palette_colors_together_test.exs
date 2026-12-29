@@ -6,6 +6,7 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [where: 2]
 
   alias Brando.Content.Palette
   alias Brando.EditSession
@@ -47,6 +48,12 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
   defp save(view) do
     view |> target() |> render_hook("save_redirect_target", %{})
     view |> element("#palette_form_form") |> render_submit(view |> params() |> with_operation(view))
+  end
+
+  # Something outside the admin writes the colors, and no form hears of it
+  defp write_outside(palette, names) do
+    colors = for name <- names, do: %Palette.Color{name: name, key: String.downcase(name), hex_value: "#abcdef"}
+    Repo.update_all(where(Palette, id: ^palette.id), set: [colors: colors])
   end
 
   defp stored(palette), do: Enum.map(Repo.reload!(palette).colors, & &1.name)
@@ -104,6 +111,17 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     both(c, ["Sand", "Clay"])
     assert c.b |> element("[data-testid=loose-rows]") |> render() =~ "Paper by B"
     save(c.b)
+    assert stored(c.palette) == ["Sand", "Clay"]
+  end
+
+  test "a save of something else leaves the colors as they are stored", c do
+    rename(c.a, 1, "Paper by A")
+    save(c.a)
+    assert stored(c.palette) == ["Ink", "Paper by A", "Sea"]
+    write_outside(c.palette, ["Sand", "Clay"])
+    event(c.a, ["instructions"], "Written by A")
+    save(c.a)
+    assert %{instructions: "Written by A"} = Repo.reload!(c.palette)
     assert stored(c.palette) == ["Sand", "Clay"]
   end
 

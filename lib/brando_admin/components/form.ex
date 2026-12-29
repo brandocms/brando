@@ -7165,8 +7165,8 @@ defmodule BrandoAdmin.Components.Form do
       ) do
     socket = socket |> assign(save_token: nil, save_collecting_since: nil) |> apply_held_remote()
 
-    case begin_list_write(socket, params) do
-      {:ok, socket} -> write_with_blocks(socket, params)
+    case cast_save(take_row_event(socket, params, nil), params) do
+      {:ok, socket, cast} -> write_with_blocks(socket, params, cast)
       :busy -> refused_save_with_blocks(socket, :try_again)
     end
   end
@@ -7196,9 +7196,9 @@ defmodule BrandoAdmin.Components.Form do
     socket =
       socket |> assign(save_token: nil, save_collecting_since: nil) |> apply_held_remote() |> ship_all_field_changes()
 
-    case begin_list_write(socket, params) do
-      {:ok, socket} ->
-        write_without_blocks(socket, params)
+    case cast_save(take_row_event(socket, params, nil), params) do
+      {:ok, socket, cast} ->
+        write_without_blocks(socket, params, cast)
 
       :busy ->
         {:noreply,
@@ -8165,16 +8165,30 @@ defmodule BrandoAdmin.Components.Form do
   # An entry that was never saved has no revisions: the button only asks the
   # server, which says so, and the drawer stays shut. Opening it here too left
   # it open, and closing it asked again.
-  # Writers of a list take turns, from before they collect what to write. The
-  # rows another writer has just stored are read once it is our turn: a form
-  # that hasn't heard of them would otherwise write them away.
-  defp begin_list_write(socket, params) do
-    socket = take_row_event(socket, params, nil)
+  # What a save writes: collected from the session, and cast. Only that says
+  # whether it writes a list, which can hold rows this form has yet to hear
+  # of. Writers of a list take turns. Once it is ours the stored rows are read
+  # and all of it is collected again: what was collected before can lack rows
+  # that another writer has stored since, and would write them away.
+  defp cast_save(socket, params, turn? \\ false) do
+    %{schema: schema, singular: singular} = socket.assigns
+    {entry_params, _listed_rows} = submitted_rows(socket, Map.get(params, singular))
+    entry_or_default = socket.assigns.entry || struct(schema)
+    access = SharedText.save_access(socket, params)
 
-    case SharedText.begin_write(socket) do
-      :ok -> {:ok, read_rows_again(socket)}
-      :none -> {:ok, socket}
-      :busy -> :busy
+    {cast, snapshot} =
+      cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), access)
+
+    case if(turn? or not EntryRows.writes?(socket, cast), do: :none, else: SharedText.begin_write(socket)) do
+      :ok ->
+        socket |> read_rows_again() |> cast_save(params, true)
+
+      :none ->
+        cast = %{changeset: cast, snapshot: snapshot, entry: entry_or_default, superuser?: access.superuser?}
+        {:ok, assign(socket, :save_inputs, nil), cast}
+
+      :busy ->
+        :busy
     end
   end
 
@@ -8189,29 +8203,16 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp write_with_blocks(socket, params) do
+  defp write_with_blocks(socket, params, %{snapshot: snapshot, superuser?: superuser?} = cast) do
     schema = socket.assigns.schema
-    entry = socket.assigns.entry
     current_user = socket.assigns.current_user
-    singular = socket.assigns.singular
     form_blueprint = socket.assigns.form_blueprint
     save_redirect_target = save_target(socket)
     block_changesets = socket.assigns.block_changesets
     block_map = socket.assigns.block_map
 
-    {entry_params, _listed_rows} =
-      submitted_rows(socket, Map.get(params, singular))
-
-    entry_or_default = entry || struct(schema)
-    access = SharedText.save_access(socket, params)
-    socket = assign(socket, :save_inputs, nil)
-    superuser? = access.superuser?
-
-    {cast, snapshot} =
-      cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), access)
-
     changeset =
-      cast
+      cast.changeset
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
 
@@ -8252,7 +8253,7 @@ defmodule BrandoAdmin.Components.Form do
       form_blueprint: form_blueprint,
       save_redirect_target: save_redirect_target,
       mutation_type: mutation_type,
-      entry_or_default: entry_or_default,
+      entry_or_default: cast.entry,
       changeset: rendered_changeset,
       render_failures: render_failures
     }
@@ -8266,27 +8267,14 @@ defmodule BrandoAdmin.Components.Form do
     end)
   end
 
-  defp write_without_blocks(socket, params) do
+  defp write_without_blocks(socket, params, %{snapshot: snapshot, superuser?: superuser?} = cast) do
     schema = socket.assigns.schema
-    entry = socket.assigns.entry
     current_user = socket.assigns.current_user
-    singular = socket.assigns.singular
     form_blueprint = socket.assigns.form_blueprint
     save_redirect_target = save_target(socket)
 
-    {entry_params, _listed_rows} =
-      submitted_rows(socket, Map.get(params, singular))
-
-    entry_or_default = entry || struct(schema)
-    access = SharedText.save_access(socket, params)
-    socket = assign(socket, :save_inputs, nil)
-    superuser? = access.superuser?
-
-    {cast, snapshot} =
-      cast_entry_params(socket, entry_or_default, entry_params, stale_relations(socket, params), access)
-
     changeset =
-      cast
+      cast.changeset
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
       |> assoc_all_transformer_fields(socket.assigns.transformer_changesets, form_blueprint)
@@ -8306,7 +8294,7 @@ defmodule BrandoAdmin.Components.Form do
       form_blueprint: form_blueprint,
       save_redirect_target: save_redirect_target,
       mutation_type: mutation_type,
-      entry_or_default: entry_or_default,
+      entry_or_default: cast.entry,
       changeset: changeset
     }
 

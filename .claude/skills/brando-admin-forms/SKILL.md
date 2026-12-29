@@ -100,10 +100,13 @@ area in [the section map](form-map.md) and grep for the names it lists.
      The cast, the form, the preview, the blocks, a save and a recovery copy
      all read that. Never patch rows into the form's changeset afterwards:
      the next cast starts from the projection.
-  4. A save takes the session's turn (`EditSession.take_turn/2`), reads the
-     entry again, reserves the new rows' ids (`EntryRows.reserve/2`) and
-     collects what `EntryRows.collectable/2` allows. A new row with a value
-     the saver may not write is left out whole.
+  4. A save collects what `EntryRows.collectable/2` allows and casts it
+     (`cast_save/3` in Form). If that writes a list, the save takes the
+     session's turn (`EditSession.take_turn/2`), reads the entry again and
+     collects again, then reserves the new rows' ids (`EntryRows.reserve/2`).
+     Never decide on the turn from the form's replica: the collection can
+     hold rows it hasn't heard of. A new row with a value the saver may not
+     write is left out whole.
   An editor's own work in the rows, apart from a colleague's, is
   `Form.Rows.Recovery`; copies, the recovered page and the notice about text
   whose row is gone go through `Form.UnsavedRows`. A path with an index

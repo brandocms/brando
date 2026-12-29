@@ -70,7 +70,7 @@ reconnect after a save elsewhere: `relation_bases` (`_relation_bases`,
 changeset the server made), `recover_rows` (after a reconnect), `put_rows` in
 `cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
 `follow_changed_rows` (blocks and preview), `follow_focused_row` and
-`follow_rows` (the focus, drawers and uploads), `begin_list_write` and
+`follow_rows` (the focus, drawers and uploads), `cast_save` and
 `read_rows_again` (before a write), `record_written_rows` (after it),
 `"dismiss_loose_row"`. The rest is in `Form.EntryRows`, `Form.UnsavedRows` and
 `Form.Rows`.

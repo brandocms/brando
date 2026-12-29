@@ -429,6 +429,33 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp record(_, related, id, records), do: records[{related, id}] || Brando.Repo.get(related, id)
 
   @doc """
+  `changeset`, a save's, without the lists in `fields` it would store as they
+  are. A cast makes new rows of those without an id, and Ecto writes a list
+  with a new row whatever the row holds.
+  """
+  def drop_unchanged(%Changeset{data: data} = changeset, fields) do
+    unchanged = Enum.filter(fields, &unchanged?(changeset.changes[&1], Map.get(data, &1)))
+    %{changeset | changes: Map.drop(changeset.changes, unchanged)}
+  end
+
+  defp unchanged?([_ | _] = rows, [_ | _] = stored) do
+    rows = Enum.reject(rows, &(&1.action in [:replace, :delete]))
+
+    length(rows) == length(stored) and Enum.all?(rows, &(&1.valid? and not unstored?(&1))) and
+      Rows.digest(Enum.map(rows, &Changeset.apply_changes/1)) == Rows.digest(stored)
+  end
+
+  defp unchanged?(_, _), do: false
+
+  # A virtual field is there for the context to act on
+  defp unstored?(%Changeset{changes: changes, data: %schema{}}) do
+    Enum.any?(schema.__schema__(:virtual_fields), &is_map_key(changes, &1)) or
+      Enum.any?(schema.__schema__(:embeds), fn field ->
+        changes |> Map.get(field) |> List.wrap() |> Enum.any?(&(match?(%Changeset{}, &1) and unstored?(&1)))
+      end)
+  end
+
+  @doc """
   The media records the rows of `changeset` hold, which a cast from the entry
   has not. The next one doesn't read them again.
   """

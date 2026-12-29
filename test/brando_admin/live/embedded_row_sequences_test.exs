@@ -463,6 +463,69 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert %{id: ^id, title: "By A, again"} = Repo.reload!(c.entry).feature
     end
 
+    # `next` has stored its rows, or waits for the save before it
+    defp stored_or_waiting(next, entry),
+      do: await(fn -> not Process.alive?(next.pid) or :sys.get_state(session(entry)).turns != [] end)
+
+    # A's save is on its way when B adds the row, and collects it
+    test "a save that learns of a colleague's row as it collects holds back the next one", c do
+      {a, b} = editors(c)
+      a |> target() |> render_hook("save_redirect_target", %{})
+      cid = cid_of(a, "#brochure_form-el")
+      page = a |> params() |> put_in(["brochure", "title"], "Title by A") |> with_operation(a)
+      pause_write(a)
+      pid = a.pid
+      :sys.suspend(pid)
+
+      send(pid, %Phoenix.Socket.Message{
+        topic: "lv:" <> a.id,
+        event: "event",
+        ref: nil,
+        payload: %{"type" => "form", "event" => "save", "value" => Plug.Conn.Query.encode(page), "cid" => cid}
+      })
+
+      add(b)
+      change(b, heading(3), "Four")
+      :sys.resume(pid)
+      assert_receive {:writing, ^pid}, 5_000
+
+      add(b)
+      change(b, heading(4), "Five")
+      next = Task.async(fn -> save(b) end)
+      stored_or_waiting(next, c.entry)
+      send(pid, :write)
+      Task.await(next, 15_000)
+      settle(a)
+      assert Repo.reload!(c.entry).title == "Title by A"
+      ends_with(c, [a, b], ["One", "Two", "Three", "Four", "Five"])
+    end
+
+    # The title hides an input of the form as it is saved, so the save
+    # collects again without that input
+    test "a save that collects twice holds back the next one all the same", c do
+      a = open(c.conns.a, c.entry, "conditional")
+      b = open(c.conns.b, c.entry)
+      change(a, heading(0), "One by A")
+      await(fn -> hd(headings(b)) == "One by A" end)
+      drawn = render(a)
+      assert Map.has_key?(params(drawn)["brochure"], "subtitle")
+      pause_write(a)
+      a |> target() |> render_hook("save_redirect_target", %{})
+      page = drawn |> params() |> put_in(["brochure", "title"], "Plain") |> with_operation(a)
+      saving = Task.async(fn -> a |> element(@form) |> render_submit(page) end)
+      pid = a.pid
+      assert_receive {:writing, ^pid}, 5_000
+
+      add(b)
+      change(b, heading(3), "Four")
+      next = Task.async(fn -> save(b) end)
+      stored_or_waiting(next, c.entry)
+      send(pid, :write)
+      Task.await_many([saving, next], 15_000)
+      assert Repo.reload!(c.entry).title == "Plain"
+      ends_with(c, [a, b], ["One by A", "Two", "Three", "Four"])
+    end
+
     test "a row and a text saved before stay as something else has written them since", c do
       {a, b} = editors(c)
       add(a)
