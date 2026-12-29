@@ -255,16 +255,8 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   def update(%{event: "update_ref", ref: ref}, socket) do
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    uid = socket.assigns.uid
-    has_vars? = socket.assigns.has_vars?
-    has_table_rows? = socket.assigns.has_table_rows?
-    entry = socket.assigns.entry
-
-    block_changeset = get_block_changeset(changeset, belongs_to)
-    refs = Ecto.Changeset.get_assoc(block_changeset, :refs)
+    %{form: %{source: changeset}, belongs_to: belongs_to} = socket.assigns
+    refs = changeset |> get_block_changeset(belongs_to) |> Changeset.get_assoc(:refs)
 
     new_refs =
       Enum.reduce(refs, [], fn
@@ -289,28 +281,8 @@ defmodule BrandoAdmin.Components.Form.Block do
           end
       end)
 
-    render_html? = render_live_preview_block?(socket)
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :refs, new_refs)
-        changeset = Changeset.put_assoc(changeset, :block, updated_block_changeset)
-        render_and_update_entry_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?)
-      else
-        changeset = Changeset.put_assoc(changeset, :refs, new_refs)
-        render_and_update_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?)
-      end
-
-    new_form =
-      build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
     socket
-    |> assign_block_form(new_form)
+    |> assign_refs(new_refs, render_live_preview_block?(socket))
     |> maybe_update_live_preview_block()
     |> then(&{:ok, &1})
   end
@@ -319,42 +291,12 @@ defmodule BrandoAdmin.Components.Form.Block do
     ref_data = Map.get(params, :ref_data)
     media_ref? = media_ref_change?(params)
     whole? = Map.get(params, :force_render, false) && socket.assigns.has_children?
-    form = socket.assigns.form
-    changeset = form.source
-    belongs_to = socket.assigns.belongs_to
-    uid = socket.assigns.uid
-    has_vars? = socket.assigns.has_vars?
-    has_table_rows? = socket.assigns.has_table_rows?
-    entry = socket.assigns.entry
-
-    block_changeset = get_block_changeset(changeset, belongs_to)
-    refs = Changeset.get_assoc(block_changeset, :refs)
-
+    %{form: %{source: changeset}, belongs_to: belongs_to} = socket.assigns
+    refs = changeset |> get_block_changeset(belongs_to) |> Changeset.get_assoc(:refs)
     new_refs = Enum.reduce(refs, [], &collect_ref_data_update(&1, &2, ref_name, ref_data, params, socket.assigns))
 
-    render_html? = render_live_preview_block?(socket) && !media_ref? && !whole?
-
-    updated_changeset =
-      if belongs_to == :root do
-        block_changeset = Changeset.get_assoc(changeset, :block)
-        updated_block_changeset = Changeset.put_assoc(block_changeset, :refs, new_refs)
-        changeset = Changeset.put_assoc(changeset, :block, updated_block_changeset)
-        render_and_update_entry_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?)
-      else
-        changeset = Changeset.put_assoc(changeset, :refs, new_refs)
-        render_and_update_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?)
-      end
-
-    new_form =
-      build_form_from_changeset(
-        updated_changeset,
-        uid,
-        belongs_to
-      )
-
-    socket = assign_block_form(socket, new_form)
-
     socket
+    |> assign_refs(new_refs, render_live_preview_block?(socket) && !media_ref? && !whole?)
     |> maybe_reload_or_update_live_preview(media_ref?, whole?)
     |> then(&{:ok, &1})
   end
@@ -567,6 +509,22 @@ defmodule BrandoAdmin.Components.Form.Block do
     end
   rescue
     _ -> false
+  end
+
+  # The block's form with `refs`, and with its preview HTML when asked for
+  defp assign_refs(%{assigns: assigns} = socket, refs, render_html?) do
+    %{form: %{source: changeset}, belongs_to: belongs_to, entry: entry} = assigns
+    %{has_vars?: has_vars?, has_table_rows?: has_table_rows?} = assigns
+
+    block_cs = changeset |> get_block_changeset(belongs_to) |> Changeset.put_assoc(:refs, refs)
+    changeset = update_block_changeset(changeset, block_cs, belongs_to)
+
+    changeset =
+      if belongs_to == :root,
+        do: render_and_update_entry_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?),
+        else: render_and_update_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?)
+
+    assign_block_form(socket, build_form_from_changeset(changeset, assigns.uid, belongs_to))
   end
 
   # Shows a change the store already holds: assigned directly, with no op

@@ -445,6 +445,31 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert patched(key, row.uid) == "<section><h3>Cid typed</h3><h3>Dee</h3></section>"
   end
 
+  # As the SVG field does once a file is dropped on it
+  test "a ref that renders its whole block shows the unsaved blocks in it in the preview", c do
+    head = Fixtures.ref("head", %{type: "header", data: %{text: "Old", level: 2}})
+    code = "<section>{% ref refs.head %}{{ content }}</section>"
+    module = Fixtures.module!(c.current_user, "Headed", code, multi: true, refs: [head])
+    ref = %{"uid" => uid(), "name" => "head", "data" => %{"type" => "header", "data" => %{"text" => "Old", "level" => 2}}}
+    params = c |> team_params([{"Cid", uid()}]) |> Map.merge(%{"module_id" => module.id, "refs" => [ref]})
+    row = insert_root!(c.current_user, c.page, 2, params)
+    [cid] = BlockFixtures.saved_children(row.uid)
+    view = open(c)
+    set(view, cid, @name, "Cid typed")
+    unmount_children(view, row.uid)
+    key = open_preview(view)
+
+    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.Block,
+      id: "block-#{row.uid}",
+      event: "update_ref_data",
+      ref_name: "head",
+      ref_data: %{text: "New", level: 2},
+      force_render: true
+    )
+
+    assert patched(key, row.uid) == "<section><h2>New</h2><h3>Cid typed</h3></section>"
+  end
+
   # What the preview is sent for the block next, without the markers around
   # the blocks and the space between them
   defp patched(key, uid) do
