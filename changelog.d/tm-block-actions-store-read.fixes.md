@@ -17,3 +17,17 @@
 - "Delete" on an unused footnote keeps it when another editor has just pointed to it again.
 
 - A block picked in the module picker lands above the block the picker was opened from, also when another editor has added or removed blocks before it meanwhile.
+
+- A gallery block moved to another container shows its images again before it is saved, and keeps them when something else in the block is changed: the save emptied the gallery, or kept only an image added since.
+
+- A gallery changed both before and after its block is moved is saved as it is shown: images came back, or were saved twice.
+
+- A new, copied or moved block keeps the refs its module shows only in an `{% if %}` when something in it is changed before it is saved: they were gone after the first change.
+
+- A gallery in a copied or moved block keeps the settings of its images when an image is added, removed or moved.
+
+- Saving a restored recovery copy with a moved gallery block no longer fails when the block has been removed from the entry since.
+
+- With groups, a block copied by an editor whose groups may not read galleries gets a gallery variable of its own: the copy shared the original's gallery.
+
+- An entry saved for the first time and edited on in the same form shares the text of the blocks it was made with, and a copy of one holds the last of it.

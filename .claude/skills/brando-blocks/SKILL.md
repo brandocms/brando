@@ -116,6 +116,7 @@ ref type posts with its config closed and open; add new ref types there.
 | `test/brando/villain/villain_test.exs` | Villain rendering tests |
 | `test/brando/villain/blocks/ref_apply_test.exs` | Ref apply_ref tests |
 | `test/brando_admin/components/form/block_field/` | Ops reducer, field ops, preview root, reload after save |
+| `test/brando_admin/live/moved_block_content_test.exs` | Every kind of content a block holds, moved, edited and saved: add a new kind there |
 | `e2e/playwright/tests/blocks/` | E2E tests (recovery, reorder, copy/paste, live preview, edit session, footnotes, media, …) |
 | `test/support/edit_session_rejoin.ex` | Edit-session crash and rejoin through two real block fields (late rejoiner, unconfirmed ops, rows fixture); a rejoin test goes through it, never `EditSession.join/4` with built state |
 
@@ -197,7 +198,8 @@ end
    - After first mount it **drops `:form` and `:children`** from incoming assigns — the
      block owns its form exclusively from then on. It also drops `:entry` for blocks whose
      module never reads it (`may_read_entry?/2`), so a replaced entry struct does not
-     re-render the whole tree.
+     re-render the whole tree. One with another id comes through: the first save of a new
+     entry gives it the id its edit session is found by.
    - `assign_new` for uid/type/multi/has_vars? etc — set once, never overwritten
    - `maybe_assign_children` → `maybe_assign_module` → `maybe_parse_module`
    - Parent updates do not render preview HTML; validation selects the required
@@ -300,6 +302,12 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
 4. `should_force_live_preview_update?/3`: a block that owns children (container, slot, multi, or one with children) flipping `active: false` → `true` has its root rendered from the store
 5. `render_and_update_entry_block_changeset` → `Block.assign_block_form/3` with `target:` (assigns `:form`, emits the field op)
 
+**A row without an id** (in a block that is new, a copy or moved) is made from the posted
+params alone, where a saved one keeps what was not posted. So what the page has no field
+for has to come from somewhere else: a hidden variable posts all it holds (`carried_var/1`),
+and the server puts back a ref's from the block's form (`restore_unposted_refs/2`: a ref in
+an `{% if %}`, a gallery object's `config`).
+
 **Critical difference**: entry_block uses `changeset.data` as base; child_block uses `apply_changes`. This is because `cast_assoc` for entry_blocks compares params against `data` — using `apply_changes` would bake in previous edits and `cast_assoc` wouldn't detect them.
 
 ---
@@ -382,7 +390,8 @@ reads the same clipboard.
   that writes the copy (`galleries: :unsaved`), and holds media not saved yet. A var saves only
   a gallery's id, so its copy is a real DB insert (`Galleries.duplicate_gallery/2`): duplicate
   and paste ask first whether the editor may change the entry and the parent is there
-  (`if_allowed/3`). Proposals write both at once.
+  (`if_allowed/3`). Proposals write both at once. The original is read as part of its block,
+  whatever the editor's groups may do with galleries.
 
 ### Insert / Delete / Reorder
 All are **ops applied to the store** (`Ops.apply_op/2`), not list surgery:
@@ -406,7 +415,11 @@ row, and `BlockField.fill_moved/3` makes it whole when a root's params are cast
 parent it is a new row (`moved_child_changeset/2`). So the moved block mounts as new rows,
 whose edits name them by uid, key or sync uid, while an edit from before the move names them by
 id. The op brings the names (`Ops.saved_names/1`), so both land on one row, also after a save
-gave the rows new ids. An edit its old component sends after the move (an upload delivered to
+gave the rows new ids. A gallery object has no such name: `Ops.merge_list/4` takes one with an id
+and one without for the same when both are the nth use of their image. A ref keeps its gallery,
+unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
+form has what the gallery holds too (`show_galleries/2`), so make every form of a stored block with
+`as_shown/2`. An edit its old component sends after the move (an upload delivered to
 it) is shown by a refresh. Another editor's move is shown with the parent it was shown under
 letting go first (`release_moved_away/1`), since a child shown in two places in one render
 arrives in the new one as LiveView skip markers (empty boxes). Text typed into the old element
