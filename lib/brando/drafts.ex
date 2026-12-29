@@ -39,7 +39,7 @@ defmodule Brando.Drafts do
 
   @doc """
   What the account can come back to for this form and entry: `drafts`, the
-  open drafts the session with the token `:held` does not hold
+  open drafts but the session's own, whose ID is `:held`
   (`Brando.Drafts.Store.offers/2`), and `copies` (`candidates/2`).
   """
   def offers(identity, opts \\ []),

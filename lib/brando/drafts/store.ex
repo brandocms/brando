@@ -380,7 +380,8 @@ defmodule Brando.Drafts.Store do
 
   @doc """
   The account's open drafts for this form and entry, newest first, with their
-  `edits`. The draft of the session with the token `:held` is left out.
+  `edits`. The session's own draft, whose ID is `:held`, is left out. One it
+  is restoring from (`take/2`) is not: what it refuses of that stays on offer.
 
   With `:stored`, a function giving the checksum of an address's stored value
   (`nil` for one that is not there), an edit made over another value is
@@ -390,7 +391,7 @@ defmodule Brando.Drafts.Store do
   def offers(identity, opts \\ []) do
     held = opts[:held]
     drafts = from(d in Access.owned(RecoveryDraft, identity), where: d.status == :open)
-    drafts = if held, do: from(d in drafts, where: d.writer != ^held), else: drafts
+    drafts = if held, do: from(d in drafts, where: d.id != ^held), else: drafts
     content = Registry.content_id(identity.scope)
 
     drafts

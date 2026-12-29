@@ -174,7 +174,7 @@ defmodule Brando.Drafts.StoreTest do
       store(draft(Factory.insert(:page), c.owner), [edit("title", "Another page", 1)])
       store(draft(Page, c.owner), [edit("title", "New page", 1)])
 
-      offers = Drafts.Store.offers(identity(older), held: held.writer)
+      offers = Drafts.Store.offers(identity(older), held: held.id)
       assert Enum.map(offers, & &1.id) == [newer.id, older.id]
       assert length(Drafts.Store.offers(identity(older))) == 3
       assert [%{edits: [%{value: %{"title" => "New page"}}]}] = Drafts.Store.offers(%{identity(older) | entry_id: nil})
@@ -223,9 +223,8 @@ defmodule Brando.Drafts.StoreTest do
       assert %{status: :open, next_id: next} = header(c.draft)
       assert next == mine.id
 
-      assert [%{id: id}] =
-               Drafts.Store.offers(identity(c.draft), held: Ecto.UUID.generate()) |> Enum.reject(&(&1.id == mine.id))
-
+      # Refused by the form, say. The session has its token now, and it stays on offer.
+      assert [%{id: id, edits: [%{address: ["subtitle"]}]}] = Drafts.Store.offers(identity(c.draft), held: mine.id)
       assert id == c.draft.id
 
       last = flush(mine, [edit("subtitle", "B", 11)], moved: %{c.draft.id => [["subtitle"]]})
@@ -241,7 +240,7 @@ defmodule Brando.Drafts.StoreTest do
       store(c.draft, [edit("title", "A", 1)])
       mine = draft(c.page, c.owner)
       store(mine, [edit("subtitle", "Mine", 9)])
-      offer = Enum.find(Drafts.Store.offers(identity(c.draft)), &(&1.id == c.draft.id))
+      [offer] = Drafts.Store.offers(identity(c.draft), held: mine.id)
       {:ok, taken} = Drafts.take(offer, mine.writer)
       {:ok, theirs} = Drafts.take(taken, Ecto.UUID.generate())
       source = c.draft.id
