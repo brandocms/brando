@@ -3291,7 +3291,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   # The rows of a gallery that is not saved, or shown as one (a moved block's,
-  # `BlockField.show_galleries/1`), have no ids to match the new ones by, and a
+  # `BlockField.show_galleries/2`), have no ids to match the new ones by, and a
   # ref that is not saved has nothing but its `gallery_id` to let go of one by.
   defp put_ref_gallery(%{data: %{gallery: %{id: nil}}} = ref_changeset, gallery),
     do: put_ref_gallery(%{ref_changeset | data: %{ref_changeset.data | gallery: nil}}, gallery)
