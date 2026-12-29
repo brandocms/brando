@@ -45,6 +45,17 @@ defmodule Brando.Content.Proposals.UndoSitesTest do
     %{user: user, article: article, production: production, staging: staging}
   end
 
+  # The proposal, applied in the environment
+  defp rename!(c, prefix) do
+    Tenant.with_prefix(prefix, fn ->
+      operation = %SetFields{target: {Article, c.article.id}, fields: %{title: "Applied"}}
+      {:ok, %{problems: []} = proposal} = Proposals.propose([operation], c.user)
+      {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
+      {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
+      proposal
+    end)
+  end
+
   defp title(prefix, id), do: Tenant.with_prefix(prefix, fn -> Repo.get!(Article, id).title end)
 
   test "undo puts the entry back in the environment of the proposal, and tells only it", c do
@@ -57,16 +68,7 @@ defmodule Brando.Content.Proposals.UndoSitesTest do
 
     assert topics == Enum.uniq(topics)
 
-    proposals =
-      for prefix <- [c.production, c.staging] do
-        Tenant.with_prefix(prefix, fn ->
-          operation = %SetFields{target: {Article, c.article.id}, fields: %{title: "Applied"}}
-          {:ok, %{problems: []} = proposal} = Proposals.propose([operation], c.user)
-          {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-          {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-          proposal
-        end)
-      end
+    proposals = for prefix <- [c.production, c.staging], do: rename!(c, prefix)
 
     [in_production, in_staging] = proposals
     for _ <- proposals, do: assert_received({:mutation, Article, %{title: "Applied"}, :updated})
@@ -84,16 +86,7 @@ defmodule Brando.Content.Proposals.UndoSitesTest do
   # The copy's entries have the ids the receipt names, and here even the content
   # the proposal left
   test "undo is refused once another environment's content was copied over it", c do
-    [in_production, in_staging] =
-      for prefix <- [c.production, c.staging] do
-        Tenant.with_prefix(prefix, fn ->
-          operation = %SetFields{target: {Article, c.article.id}, fields: %{title: "Applied"}}
-          {:ok, %{problems: []} = proposal} = Proposals.propose([operation], c.user)
-          {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-          {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-          proposal
-        end)
-      end
+    [in_production, in_staging] = for prefix <- [c.production, c.staging], do: rename!(c, prefix)
 
     # As `Brando.Environments` names what it copies
     :ok = Tenant.Registry.put_content_id(c.staging, Ecto.UUID.generate())
@@ -111,12 +104,9 @@ defmodule Brando.Content.Proposals.UndoSitesTest do
   end
 
   test "a receipt that does not say which content it is for is not checked", c do
-    Tenant.with_prefix(c.staging, fn ->
-      operation = %SetFields{target: {Article, c.article.id}, fields: %{title: "Applied"}}
-      {:ok, %{problems: []} = proposal} = Proposals.propose([operation], c.user)
-      {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-      {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
+    proposal = rename!(c, c.staging)
 
+    Tenant.with_prefix(c.staging, fn ->
       receipt = Ecto.Query.where(Receipt, id: ^proposal.id)
 
       undo =

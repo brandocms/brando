@@ -4912,12 +4912,13 @@ defmodule Brando.Content.Proposals do
   defp baseline(%Record{status: status} = record, entries) when status in ~w(applied undone) do
     case Repo.one(from(r in Receipt, where: r.id == ^record.id and r.scope == ^record.scope)) do
       %Receipt{before: before} ->
-        Enum.reduce(entries, {entries, []}, fn {target, entry}, {entries, problems} ->
-          case Baseline.load(entry, get_in(before, [Proposal.key(target), "entry"])) do
-            :error -> {entries, [unreadable_baseline(target) | problems]}
-            earlier -> {Map.put(entries, target, earlier), problems}
-          end
-        end)
+        earlier =
+          Map.new(entries, fn {target, entry} ->
+            {target, Baseline.load(entry, get_in(before, [Proposal.key(target), "entry"]))}
+          end)
+
+        {unreadable, loaded} = Map.split_with(earlier, fn {_target, entry} -> entry == :error end)
+        {Map.merge(entries, loaded), unreadable |> Map.keys() |> Enum.map(&unreadable_baseline/1)}
 
       nil ->
         {entries, []}
