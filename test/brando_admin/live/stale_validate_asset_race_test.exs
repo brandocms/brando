@@ -13,7 +13,7 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
   """
   use Brando.LiveCase, async: true
 
-  import Phoenix.Component, only: [to_form: 1, to_form: 2]
+  import Phoenix.Component, only: [to_form: 1]
 
   alias Brando.MigrationTest.ProjectUpdate1
   alias BrandoAdmin.Components.Form
@@ -155,14 +155,13 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
     end
 
     test "a reordered gallery keeps its order through a stale validate", ctx do
-      socket = gallery_form_socket(ctx.user)
-      {:ok, socket} = Form.update(gallery_delivery(ctx.first), socket)
+      {:ok, socket} = Form.update(gallery_delivery(ctx.first), gallery_form_socket(ctx.user))
       {:ok, socket} = Form.update(gallery_delivery(ctx.second), socket)
 
-      stale = gallery_params(ctx.first, "Typed before the reorder landed")
+      stale = gallery_params([ctx.first, ctx.second], "Typed before the reorder landed")
+      [first, second] = gallery_keys(socket)
 
-      reordered = socket.assigns.form.source |> Changeset.get_field(:photos) |> reorder([1, 0])
-      {:ok, socket} = Form.update(%{action: :put_gallery, path: [], key: :photos, gallery: reordered}, socket)
+      socket = gallery_event(socket, "reposition", %{"order" => [second, first]})
       assert gallery_image_ids(socket) == ids([ctx.second, ctx.first])
 
       {:noreply, socket} = Form.handle_event("validate", stale, socket)
@@ -170,52 +169,14 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
       assert gallery_image_ids(socket) == ids([ctx.second, ctx.first])
     end
 
-    test "the gallery input commits a drag reorder to the entry form", ctx do
-      gallery = %Brando.Galleries.Gallery{
-        config_target: "gallery:Brando.MigrationTest.ProjectUpdate1:photos",
-        gallery_objects: [
-          %Brando.Galleries.GalleryObject{image_id: ctx.first.id, image: ctx.first, sequence: 0},
-          %Brando.Galleries.GalleryObject{image_id: ctx.second.id, image: ctx.second, sequence: 1}
-        ]
-      }
-
-      form = to_form(Changeset.change(%ProjectUpdate1{photos: gallery}))
-
-      socket =
-        %Phoenix.LiveView.Socket{}
-        |> Component.assign(:field, form[:photos])
-        |> Component.assign(:path, [])
-        |> Component.assign(:form_id, "project_form")
-        |> Component.assign(:gallery_objects, gallery.gallery_objects)
-
-      assert {:noreply, socket} = Gallery.handle_event("reposition", %{"order" => ["1", "0"]}, socket)
-      assert Enum.map(socket.assigns.gallery_objects, & &1.image_id) == [ctx.second.id, ctx.first.id]
-
-      assert_receive {:phoenix, :send_update, {{Form, "project_form"}, assigns}}
-      assert assigns.action == :put_gallery
-      assert assigns.key == :photos
-
-      assert Enum.map(assigns.gallery.gallery_objects, &{&1.image_id, &1.sequence}) ==
-               [{ctx.second.id, 0}, {ctx.first.id, 1}]
-    end
-
     test "removing an object from an uploaded gallery removes it, through a stale validate too", ctx do
-      socket = gallery_form_socket(ctx.user)
-      {:ok, socket} = Form.update(gallery_delivery(ctx.first), socket)
+      {:ok, socket} = Form.update(gallery_delivery(ctx.first), gallery_form_socket(ctx.user))
       {:ok, socket} = Form.update(gallery_delivery(ctx.second), socket)
 
       # Serialized while both objects were still rendered.
       stale = gallery_params([ctx.first, ctx.second], "Typed before the removal landed")
 
-      gallery_socket = gallery_input_socket(socket.assigns.form[:photos])
-
-      assert {:noreply, gallery_socket} =
-               Gallery.handle_event("remove_object", %{"type" => "image", "id" => ctx.first.id}, gallery_socket)
-
-      assert Enum.map(gallery_socket.assigns.gallery_objects, & &1.image_id) == [ctx.second.id]
-
-      assert_receive {:phoenix, :send_update, {{Form, "project_form"}, %{action: :put_gallery} = put_gallery}}
-      {:ok, socket} = Form.update(put_gallery, socket)
+      socket = gallery_event(socket, "remove_object", %{"key" => hd(gallery_keys(socket))})
       assert gallery_image_ids(socket) == ids([ctx.second])
 
       {:noreply, socket} = Form.handle_event("validate", stale, socket)
@@ -223,69 +184,32 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
       assert gallery_image_ids(socket) == ids([ctx.second])
     end
 
-    test "the gallery input ignores removal of media it does not hold", ctx do
-      socket = gallery_form_socket(ctx.user)
-      {:ok, socket} = Form.update(gallery_delivery(ctx.first), socket)
-      gallery_socket = gallery_input_socket(socket.assigns.form[:photos])
+    test "the gallery input ignores removal of a picture it does not hold", ctx do
+      {:ok, socket} = Form.update(gallery_delivery(ctx.first), gallery_form_socket(ctx.user))
+      gallery_socket = gallery_input_socket(socket)
 
-      for params <- [
-            %{"type" => "image", "id" => ctx.second.id},
-            %{"type" => "video", "id" => ctx.first.id},
-            %{"type" => "image", "id" => "x"}
-          ] do
+      for params <- [%{"key" => "new-gone"}, %{"index" => 1}, %{"key" => ""}, %{}] do
         assert {:noreply, ^gallery_socket} = Gallery.handle_event("remove_object", params, gallery_socket)
       end
 
       refute_receive {:phoenix, :send_update, {{Form, _}, _}}
     end
 
-    test "the grid thumbnail removes through the server event, not the drop param", ctx do
-      object = %Brando.Galleries.GalleryObject{image_id: ctx.first.id, image: ctx.first}
+    # A page drawn before a picture was added or removed sends an order that
+    # lacks it, or still has it.
+    test "an order that is not one of the pictures it holds takes none out and adds none", ctx do
+      {:ok, socket} = Form.update(gallery_delivery(ctx.first), gallery_form_socket(ctx.user))
+      {:ok, socket} = Form.update(gallery_delivery(ctx.second), socket)
+      [first, second] = gallery_keys(socket)
 
-      html =
-        render_component(&Gallery.gallery_object/1, %{
-          id: "project_photos",
-          gallery_object: object,
-          index: 0,
-          editing: nil,
-          preview_layout: :grid,
-          myself: %Phoenix.LiveComponent.CID{cid: 1}
-        })
-
-      [button] = html |> Floki.parse_fragment!() |> Floki.find("button.delete-object")
-      assert Floki.attribute(button, "name") == []
-      assert [click] = Floki.attribute(button, "phx-click")
-      assert click =~ "remove_object"
-      assert click =~ ~s("id":#{ctx.first.id})
-
-      # The Gallery blueprint's own editor has no owner above it and still
-      # removes through the drop param.
-      html =
-        render_component(&Gallery.Thumb.thumb/1, %{
-          media_index: Gallery.Thumb.index([object]),
-          gallery_object_field: gallery_object_field(object),
-          form_name: "gallery[gallery_objects][0]"
-        })
-
-      [button] = html |> Floki.parse_fragment!() |> Floki.find("button.delete-object")
-      assert Floki.attribute(button, "name") == ["gallery[gallery_objects][0][drop_gallery_object_ids][]"]
-    end
-
-    test "the gallery input ignores an order that is not a permutation of its objects", ctx do
-      form = to_form(Changeset.change(%ProjectUpdate1{photos: nil}))
-
-      socket =
-        %Phoenix.LiveView.Socket{}
-        |> Component.assign(:field, form[:photos])
-        |> Component.assign(:path, [])
-        |> Component.assign(:form_id, "project_form")
-        |> Component.assign(:gallery_objects, [%{image_id: ctx.first.id}, %{image_id: ctx.second.id}])
-
-      for order <- [["0", "1"], ["1", "1"], ["2", "0"], ["x", "0"], ["0"]] do
-        assert {:noreply, _} = Gallery.handle_event("reposition", %{"order" => order}, socket)
+      for {order, expected} <- [
+            {[second], [first, second]},
+            {[second, second, first], [second, first]},
+            {["new-gone", second, first], [second, first]},
+            {[], [first, second]}
+          ] do
+        assert {order, socket |> gallery_event("reposition", %{"order" => order}) |> gallery_keys()} == {order, expected}
       end
-
-      refute_receive {:phoenix, :send_update, _}
     end
   end
 
@@ -343,30 +267,28 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
     }
   end
 
-  defp gallery_input_socket(field) do
-    gallery_objects = Changeset.get_field(field.form.source, field.field).gallery_objects
-
-    %Phoenix.LiveView.Socket{}
-    |> Component.assign(:field, field)
-    |> Component.assign(:path, [])
-    |> Component.assign(:form_id, "project_form")
-    |> Component.assign(:gallery_objects, gallery_objects)
-    |> Component.assign(:selected_images, Enum.map(gallery_objects, & &1.image_id))
-    |> Component.assign(:selected_videos, [])
-  end
-
-  defp gallery_object_field(object) do
-    form = to_form(Changeset.change(object), as: "project[photos][gallery_objects][0]")
-    %{form | index: 0}
-  end
-
-  defp reorder(gallery, indices) do
-    objects = Enum.map(indices, &Enum.at(gallery.gallery_objects, &1))
-
-    %{
-      config_target: gallery.config_target,
-      gallery_objects: BrandoAdmin.Components.Form.Input.Gallery.Media.slim(objects)
+  # The gallery input as the form draws it
+  defp gallery_input_socket(form_socket) do
+    assigns = %{
+      id: "project_photos",
+      field: form_socket.assigns.form[:photos],
+      form_id: "project_form",
+      opts: [],
+      current_user: form_socket.assigns.current_user
     }
+
+    {:ok, socket} = Gallery.update(assigns, %Phoenix.LiveView.Socket{})
+    socket
+  end
+
+  defp gallery_keys(form_socket), do: Enum.map(gallery_input_socket(form_socket).assigns.placements, & &1.key)
+
+  # What the editor does in the gallery input, taken by the form it tells
+  defp gallery_event(form_socket, event, params) do
+    assert {:noreply, _} = Gallery.handle_event(event, params, gallery_input_socket(form_socket))
+    assert_receive {:phoenix, :send_update, {{Form, "project_form"}, %{action: :edit_rows} = edit}}
+    {:ok, form_socket} = Form.update(edit, form_socket)
+    form_socket
   end
 
   # Strings, so a failure prints ids rather than charlists.
@@ -391,6 +313,7 @@ defmodule BrandoAdmin.StaleValidateAssetRaceTest do
     |> Component.assign(:processing_images, [])
     |> Component.assign(:dirty_fields, [])
     |> Component.assign(:has_blocks?, false)
+    |> Component.assign(:blocks_wanting_entry, %{})
     |> Component.assign(:live_preview_active?, false)
   end
 end

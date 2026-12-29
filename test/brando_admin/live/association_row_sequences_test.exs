@@ -539,11 +539,11 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   end
 
   describe "a gallery in a row" do
-    # The pictures are one value until they are rows of their own
+    # What happens to its pictures is in BrandoAdmin.GalleryPlacementsTest
     test "reaches the other editor with its pictures, and is stored in its row", c do
       [first, second] = for _ <- 1..2, do: Factory.insert(:image, creator_id: hd(c.users).id, status: :processed)
       {a, b} = editors(c)
-      put_gallery(a, 1, [first, second])
+      pick_pictures(a, 1, [first, second])
       photos = fn view -> get_in(params(view), ~w(tour stops 1 photos gallery_objects)) |> List.wrap() end
 
       for view <- [a, b],
@@ -565,18 +565,12 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       assert Repo.aggregate(Brando.Galleries.Gallery, :count) == 1
     end
 
-    defp put_gallery(view, index, images) do
-      objects =
-        for {image, n} <- Enum.with_index(images), do: %{image_id: image.id, sequence: n, creator_id: image.creator_id}
-
-      Phoenix.LiveView.send_update(view.pid, Form,
-        id: "tour_form",
-        action: :put_gallery,
-        path: [:stops, index],
-        key: :photos,
-        gallery: %{config_target: "gallery:Brando.RowsTest.TourStop:photos", gallery_objects: objects}
-      )
-
+    # What the gallery input sends for pictures picked in the asset browser
+    defp pick_pictures(view, index, images) do
+      %{"id" => id} = Enum.at(rows(view), index)
+      ops = for image <- images, do: {:toggle, Ecto.Changeset.change(%Brando.Galleries.GalleryObject{image_id: image.id})}
+      update = [id: "tour_form", action: :edit_rows, field: {[:stops], "id-#{id}", :photos}, ops: ops]
+      Phoenix.LiveView.send_update(view.pid, Form, update)
       settle(view)
     end
   end

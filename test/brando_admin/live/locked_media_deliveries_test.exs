@@ -180,13 +180,9 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       test "a gallery edit", %{conn: conn, article: article, stored: stored} = ctx do
         {view, _html} = open(conn, article, ctx.form)
 
-        # What the gallery input sends when its last object is removed
-        send_form(view,
-          action: :put_gallery,
-          path: [],
-          key: :photos,
-          gallery: %{config_target: "default", gallery_objects: []}
-        )
+        # What the gallery input sends when its last picture is removed
+        [%{id: id}] = Repo.preload(article, photos: :gallery_objects).photos.gallery_objects
+        send_form(view, action: :edit_rows, field: :photos, ops: [{:remove, "id-#{id}"}])
 
         expected = if ctx.locked, do: [stored.id], else: []
         save(view)

@@ -50,7 +50,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
   end
 
   describe "a kept field and an invalid row" do
-    # Another editor's change replaced `instructions`, and the browser still
+    # Another editor's save replaced `instructions`, and the browser still
     # sends the value it showed before: an echo, for which the form keeps
     # its own value (`replaced_values`, `drop_echoes/4`, `keep_field/3`). A
     # color row in the same save has no name, which the row refuses.

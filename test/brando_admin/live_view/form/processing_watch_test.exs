@@ -176,16 +176,14 @@ defmodule BrandoAdmin.LiveView.Form.ProcessingWatchTest do
       assert subscribers(:image, image.id) == []
     end
 
-    test "an entry gallery takes the processed image into its object", %{image: image} do
+    test "an entry gallery tells its form, which holds the pictures", %{image: image} do
       processed = %{image | status: :processed}
-      other = %{image_id: image.id + 1, image: %{image | id: image.id + 1}}
+      socket = %Socket{assigns: %{__changed__: %{}, id: "page_photos", form_id: "page_form"}}
 
-      socket = %Socket{
-        assigns: %{__changed__: %{}, id: "page_photos", gallery_objects: [%{image_id: image.id, image: image}, other]}
-      }
+      assert {:ok, ^socket} = Input.Gallery.update(%{event: "image_processed", image: processed}, socket)
 
-      assert {:ok, socket} = Input.Gallery.update(%{event: "image_processed", image: processed}, socket)
-      assert socket.assigns.gallery_objects == [%{image_id: image.id, image: processed}, other]
+      assert_receive {:phoenix, :send_update,
+                      {{Form, "page_form"}, %{event: "gallery_media_processed", media: ^processed}}}
     end
 
     test "images processed before the watch began are reported at once, read in one query", %{user: user, image: image} do
@@ -318,7 +316,7 @@ defmodule BrandoAdmin.LiveView.Form.ProcessingWatchTest do
   defp gallery_delivery(image),
     do: %{event: "entry_field_upload_complete", asset_type: :gallery, field: :photos, path: [], asset: image}
 
-  defp gallery_processed(image), do: %{event: "entry_gallery_image_processed", field: :photos, path: [], image: image}
+  defp gallery_processed(image), do: %{event: "gallery_media_processed", media: image}
 
   defp image_status(entry, image) do
     entry.photos.gallery_objects |> Enum.find(&(&1.image_id == image.id)) |> Map.fetch!(:image) |> Map.fetch!(:status)

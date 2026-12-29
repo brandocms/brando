@@ -495,7 +495,8 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       move(view, [Enum.at(keys(view), 0), Enum.at(keys(view), 2), twice])
 
       # Without a title
-      save(view)
+      submit(view)
+      settle(view)
       assert pictures(view) == expected
 
       fill = %{"_target" => ["article", "title"], "article" => %{"title" => "New", "slug" => "new"}}

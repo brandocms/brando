@@ -1716,7 +1716,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # The browser shows the fields' old values until the written ones reach
   # it: a `validate` sent meanwhile carries them, and the written values are
-  # kept over them (`drop_echoes/4`), as for another editor's change.
+  # kept over them (`drop_echoes/4`), as for another editor's save.
   defp replace_written_values(socket, previous, changeset) do
     replaced =
       socket
@@ -2581,7 +2581,8 @@ defmodule BrandoAdmin.Components.Form do
   # The one place entry params become a changeset (validate, commit_tiptap,
   # recover_form and both save paths, which go through `cast_entry_params/4`).
   # Also returns the fields whose value was kept over the browser's old form,
-  # sent before another editor's change reached it (`drop_echoes/4`).
+  # sent before a value the server gave the field reached it
+  # (`drop_echoes/4`).
   # Fields the user may not change (`LockedFields`, by `superuser?`) are
   # taken out first.
   # `target` is the entry field the event names. The rows are the form's, not
@@ -3807,8 +3808,10 @@ defmodule BrandoAdmin.Components.Form do
 
   defp refresh_input(socket, _, _, _, _), do: socket
 
-  # A field whose value another editor's change replaced: the browser may
-  # still send the value it showed before (`drop_echoes/4`).
+  # A field the server gave another value outside the edit session (from
+  # another editor's save, a translation loaded in place, an AI fill): the
+  # browser may still send the value it showed before (`drop_echoes/4`). A
+  # value in the session has its order there instead.
   defp replace_value(replaced, previous, changeset, field) do
     stale = field_value(previous, field)
 
@@ -3936,8 +3939,8 @@ defmodule BrandoAdmin.Components.Form do
 
   defp uncast_fields(socket), do: socket.assigns[:uncast_fields] || MapSet.new()
   defp replaced_values(socket), do: socket.assigns[:replaced_values] || %{}
-  # This editor moved to `field` (an input name): the other editors lock it,
-  # and leaving the field it was in ships what we changed there.
+
+  # This editor moved to `field` (an input name): the other editors lock it.
   defp focus_field(socket, field) do
     entry = socket.assigns.entry
 
