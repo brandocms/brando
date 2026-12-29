@@ -95,6 +95,19 @@ defmodule BrandoAdmin.TranslationPayloadTest do
              Brando.Revisions.get_active_revision(Page, c.target.id)
   end
 
+  test "a field saved elsewhere while the form is open stays in the revision too", c do
+    view = open(c.conn, c)
+    in_listing(c, %{template: "wide.html"})
+    save(view, %{"title" => "About us"})
+    assert %{title: "About us", template: "wide.html"} = saved(c)
+
+    assert {:ok, {_, {_, %{title: "About us", template: "wide.html"}}}} =
+             Brando.Revisions.get_active_revision(Page, c.target.id)
+
+    {reopened, _html} = live_form(c.conn, "/admin/pages/update/#{c.target.id}")
+    assert %{"title" => "About us", "template" => "wide.html"} = params(reopened)["page"]
+  end
+
   describe "a version whose payload cannot be read" do
     test "opens as the one computed again, and saves", c do
       corrupt(c.version)

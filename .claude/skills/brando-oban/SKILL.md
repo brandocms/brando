@@ -60,9 +60,10 @@ rolls back with it, the unique advisory lock is held until it ends, and a
 database error in the insert aborts it. With group authorization every
 generated context mutation by a user runs in one
 (`Brando.Authorization.Boundary.run/4`). In legacy mode, and for `:system`,
-updates and saves of a changeset do (`Brando.Query.Mutations`), while a create
-by params, a delete and a duplicate do not, so a job inserted from one of those
-behaves differently per mode. `Oban.insert/1` cannot run
+updates, saves of a changeset (`Brando.Query.Mutations`) and a status set in a
+listing (`Brando.Trait.Status`) do, while a create by params, a delete and a
+duplicate do not, so a job inserted from one of those behaves differently per
+mode. `Oban.insert/1` cannot run
 in a savepoint, so to queue from a save safely, inside a transaction insert the
 job changeset with `Repo.insert(changeset, mode: :savepoint, prefix: "public")`
 (no Oban uniqueness then; Oban picks the row up after commit), as

@@ -14,6 +14,7 @@ defmodule Brando.Revisions.ConcurrencyTest do
   alias Brando.Pages
   alias Brando.Pages.Page
   alias Brando.Publisher
+  alias Brando.Query.Mutations
   alias Brando.Revisions
   alias Brando.Revisions.Revision
   alias Brando.Tenant
@@ -21,7 +22,32 @@ defmodule Brando.Revisions.ConcurrencyTest do
   alias Brando.Test.Committed
   alias Brando.Test.Committed.Repo
   alias Brando.Test.QueryPause
+  alias Brando.Translations
   alias Brando.Worker.EntryPublisher
+
+  # The pages table without its timestamps: a save of only its rows writes
+  # nothing to it
+  defmodule UntimedPage do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "ConcurrencyTest",
+      schema: "UntimedPage",
+      singular: "untimed_page",
+      plural: "untimed_pages",
+      gettext_module: Brando.Gettext
+
+    table "pages"
+    identifier "{{ entry.title }}"
+
+    attributes do
+      attribute :title, :string
+    end
+
+    relations do
+      relation :vars, :has_many, module: Brando.Content.Var, foreign_key: :page_id, cast: true, on_replace: :delete
+    end
+  end
 
   @handler __MODULE__
 
@@ -246,11 +272,99 @@ defmodule Brando.Revisions.ConcurrencyTest do
     end
   end
 
+  # What the revision and the identifier hold is the row, whoever wrote its
+  # other fields: the update that waits had read the page as it was before
+  for {mode, actor} <- [legacy: :user, legacy: :system, groups: :user, groups: :system] do
+    @tag mode: mode
+    test "the revision and identifier hold both of two updates of different fields (#{mode}, #{actor})", c do
+      actor = if unquote(actor) == :user, do: c.user, else: :system
+      first = start_paused(:page_written, fn -> Pages.update_page(c.page.id, %{title: "Third"}, actor) end)
+      second = Task.async(fn -> Pages.update_page(c.page.id, %{css_classes: "wide"}, actor) end)
+      settle(second)
+      resume(first, :page_written)
+
+      assert {:ok, %{title: "Third"}} = Task.await(first, 10_000)
+      assert {:ok, %{css_classes: "wide"}} = Task.await(second, 10_000)
+      assert %{title: "Third", css_classes: "wide"} = Repo.get!(Page, c.page.id)
+      assert %{title: "Third", css_classes: "wide"} = active_entry(c.page)
+      assert identifier(c.page).title == "Third"
+    end
+  end
+
+  for mode <- [:legacy, :groups] do
+    describe "a form's save beside another save (#{mode})" do
+      @describetag mode: mode
+
+      setup c do
+        {:ok, opened} = Translations.load_entry(Page, c.page.id)
+        %{opened: opened}
+      end
+
+      test "waits for it, and writes its content beside the page too", c do
+        first = start_paused(:page_written, fn -> Pages.update_page(c.page.id, %{title: "Third"}, c.user) end)
+        form = Page.changeset(c.opened, %{css_classes: "wide"}, c.user, nil, [])
+        second = Task.async(fn -> Pages.update_page(form, c.user) end)
+        settle(second)
+        resume(first, :page_written)
+
+        assert {:ok, _} = Task.await(first, 10_000)
+        assert {:ok, _} = Task.await(second, 10_000)
+        assert %{title: "Third", css_classes: "wide"} = Repo.get!(Page, c.page.id)
+        assert %{title: "Third", css_classes: "wide"} = active_entry(c.page)
+        assert identifier(c.page).title == "Third"
+      end
+    end
+
+    @tag mode: mode
+    test "a status set in the listing keeps the title a save is writing (#{mode})", c do
+      save = start_paused(:page_written, fn -> Pages.update_page(c.page.id, %{title: "Third"}, c.user) end)
+      status = Task.async(fn -> Brando.Trait.Status.update_status(Page, c.page.id, "published", c.user) end)
+      settle(status)
+      resume(save, :page_written)
+
+      assert {:ok, _} = Task.await(save, 10_000)
+      assert {:ok, _} = Task.await(status, 10_000)
+      assert %{title: "Third", status: :published} = Repo.get!(Page, c.page.id)
+      assert %{title: "Third", status: :published} = identifier(c.page)
+    end
+  end
+
+  # A save that changes only rows of an entry without timestamps leaves the
+  # entry's own row unwritten, which its lock came from
+  test "a save of only an entry's rows holds the entry too", c do
+    now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+    note = %{type: "string", label: "Note", key: "note", value: "Old", page_id: c.page.id, creator_id: c.user.id}
+    {1, _} = Repo.insert_all("content_vars", [Map.merge(note, %{inserted_at: now, updated_at: now})])
+
+    form = c.page.id |> untimed_page() |> untimed_changeset(fn [note] -> [%{id: note.id, value: "New"}] end)
+    title = c.page.id |> untimed_page() |> Ecto.Changeset.change(title: "Third")
+
+    first = start_paused(:row_written, fn -> update_untimed(form) end)
+    second = Task.async(fn -> update_untimed(title) end)
+    settle(second)
+    resume(first, :row_written)
+
+    assert {:ok, _} = Task.await(first, 10_000)
+    assert {:ok, _} = Task.await(second, 10_000)
+    assert %{title: "Third", vars: [%{value: "New"}]} = untimed_page(c.page.id)
+
+    assert {:ok, %{title: "Third"}} = Brando.Content.get_identifier(UntimedPage, c.page)
+  end
+
+  defp untimed_page(id), do: UntimedPage |> Repo.get!(id) |> Repo.preload(:vars)
+
+  defp untimed_changeset(page, rows),
+    do: page |> Ecto.Changeset.cast(%{vars: rows.(page.vars)}, []) |> Ecto.Changeset.cast_assoc(:vars)
+
+  defp update_untimed(changeset),
+    do: Mutations.update_with_changeset(UntimedPage, changeset, :system, nil, &{:ok, &1}, [])
+
   # What pauses a process waiting for `point`, once the query has run
   defp pause_point(%{source: "revisions", query: "SELECT" <> _}), do: :revision_read
   defp pause_point(%{source: "oban_jobs", query: "SELECT" <> _}), do: :job_checked
   # The entry's identifier is read right after the entry is written
   defp pause_point(%{source: "content_identifiers", query: "SELECT" <> _}), do: :page_written
+  defp pause_point(%{source: "content_vars", query: "UPDATE" <> _}), do: :row_written
   defp pause_point(_metadata), do: nil
 
   # `fun` in a task of its own, stopped at `point`
@@ -290,6 +404,16 @@ defmodule Brando.Revisions.ConcurrencyTest do
     due = [args: Map.merge(job.args, args), scheduled_at: at(-1)]
     {1, _} = Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), [set: due], prefix: "public")
     Brando.Repo.get!(Oban.Job, job.id)
+  end
+
+  defp active_entry(page) do
+    {:ok, {_, {_, entry}}} = Revisions.get_active_revision(Page, page.id)
+    entry
+  end
+
+  defp identifier(page) do
+    {:ok, identifier} = Brando.Content.get_identifier(Page, page)
+    identifier
   end
 
   defp manual(fun), do: Oban.Testing.with_testing_mode(:manual, fun)

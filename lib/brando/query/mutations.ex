@@ -159,6 +159,8 @@ defmodule Brando.Query.Mutations do
         %{matches: %{id: id}}
       end
 
+    lock_row(module, id)
+
     with {:ok, entry} <- apply(context, :"get_#{name}", [get_opts]),
          changeset <- changeset_fun.(entry, params, user, nil, []),
          rendered_status = status(changeset),
@@ -167,7 +169,6 @@ defmodule Brando.Query.Mutations do
          changeset <- set_action(changeset, :update),
          :ok <- Boundary.change(user, :update, changeset),
          {:ok, entry} <- Query.update(changeset),
-         {entry, changeset} = with_saved_publishing(entry, changeset),
          {:ok, identifier_result} <- Content.update_identifier(module, entry),
          {:ok, _} <- Publisher.schedule_publishing(entry, changeset, user) do
       if has_changes(changeset) do
@@ -220,10 +221,12 @@ defmodule Brando.Query.Mutations do
          :ok <- Boundary.change(user, Keyword.get(opts, :action, :update), changeset),
          :ok <- ContentBlocks.guard_added_modules(changeset),
          {changeset, resynced?} = sync_written_blocks(changeset),
+         lock_row(module, changeset.data.id),
          {:ok, entry} <- Query.update(changeset),
-         {entry, changeset} = with_saved_publishing(entry, changeset),
+         stored = stored_entry(module, entry.id, preloads),
+         {entry, changeset} = with_saved_publishing(entry, changeset, stored),
          {:ok, entry} <- maybe_preload(entry, preloads),
-         {:ok, identifier_result} <- Content.update_identifier(module, entry),
+         {:ok, identifier_result} <- Content.update_identifier(module, stored),
          {:ok, _} <- Publisher.schedule_publishing(entry, changeset, user) do
       if has_changes(changeset) do
         # Enqueue async cascade (merged datasource + identifier)
@@ -235,7 +238,7 @@ defmodule Brando.Query.Mutations do
 
         # Capture the exact state from this mutation synchronously.
         revisioned? = module.__trait__(Trait.Revisioned)
-        {:ok, revision} = maybe_create_revision(entry, user, revisioned?)
+        {:ok, revision} = maybe_create_revision(stored, user, revisioned?)
         Activity.saved(changeset, entry, user, revision_number(revision))
         sync_translations(entry, opts)
         maybe_notify(entry, "updated", user, notify?)
@@ -266,18 +269,30 @@ defmodule Brando.Query.Mutations do
     end
   end
 
-  # The write holds the row's lock. A status or publishing date it leaves
-  # alone may have changed since `changeset` was loaded (the entry was
-  # published in the listing while its form was open): the identifier, the
-  # revision and Activity take it as it is saved.
-  defp with_saved_publishing(%module{id: id} = entry, changeset) do
-    fields =
-      Enum.filter(
-        [:status, :publish_at, :unpublish_at],
-        &(&1 in module.__schema__(:fields) and not is_map_key(changeset.changes, &1))
-      )
+  # An update holds the entry from before it reads it until its identifier
+  # and revision are written, and a save of a changeset from before its
+  # write: one that changes only the entry's rows may not write the entry
+  # itself. NO KEY UPDATE, as the update takes: FOR UPDATE would also wait
+  # for rows that refer to the entry.
+  defp lock_row(module, id),
+    do: Repo.one(from(e in module, where: e.id == ^id, select: e.id, lock: "FOR NO KEY UPDATE"))
 
-    saved = (fields != [] && Repo.one(from e in module, where: e.id == ^id, select: map(e, ^fields))) || %{}
+  # The entry as it is saved. The changeset may have been loaded long before
+  # it is saved (a form holds one while it is open), and what was saved
+  # elsewhere since is in the database, not in the entry its update returns:
+  # the identifier and the revision are taken from here.
+  defp stored_entry(module, id, preloads) do
+    module
+    |> Repo.get!(id)
+    |> Repo.preload(Brando.Blueprint.preloads_for(module, skip_blocks: true))
+    |> Repo.preload(preloads || [])
+  end
+
+  # A status or publishing date the save leaves alone may have changed since
+  # `changeset` was loaded (the entry was published in the listing while its
+  # form was open): Activity and the caller get it as it is saved.
+  defp with_saved_publishing(entry, changeset, stored) do
+    saved = stored |> Map.take([:status, :publish_at, :unpublish_at]) |> Map.drop(Map.keys(changeset.changes))
     {struct(entry, saved), %{changeset | data: struct(changeset.data, saved)}}
   end
 

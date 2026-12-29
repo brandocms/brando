@@ -296,6 +296,34 @@ defmodule Brando.Query.MutationsTest do
     end
   end
 
+  # The changeset holds the page as its form opened it, relations and rows
+  # included, and writes none of what was saved elsewhere since
+  test "update_with_changeset/6 records what was saved elsewhere since the changeset was loaded" do
+    user = Factory.insert(:random_user)
+    {:ok, page} = TestContext.create_page(Factory.params_for(:page, title: "Opened", vars: []), user)
+    {:ok, opened} = Brando.Translations.load_entry(Page, page.id)
+
+    parent = Factory.insert(:page, title: "Parent")
+    image = Factory.insert(:image)
+    note = %{key: "note", label: "Note", type: :string, value: "Added"}
+    params = %{title: "Renamed", parent_id: parent.id, meta_image_id: image.id, vars: [note]}
+    {:ok, _} = opened |> Page.changeset(params, user, nil, []) |> TestContext.update_page(user)
+    {:ok, identifier} = Brando.Content.get_identifier(Page, page)
+
+    {:ok, _} = opened |> Page.changeset(%{css_classes: "wide"}, user, nil, []) |> TestContext.update_page(user)
+
+    assert {:ok, {_, {_, revision}}} = Revisions.get_active_revision(Page, page.id)
+    assert %{title: "Renamed", css_classes: "wide", parent_id: parent_id, parent: %{title: "Parent"}} = revision
+    assert parent_id == parent.id
+    assert revision.meta_image.id == image.id
+    assert [%{key: "note", value: "Added"}] = revision.vars
+
+    assert {:ok, saved} = Brando.Content.get_identifier(Page, page)
+    assert %{title: "Renamed", cover: cover} = saved
+    assert is_binary(cover)
+    assert {saved.cover, saved.url} == {identifier.cover, identifier.url}
+  end
+
   describe "delete/7 (via generated context function)" do
     test "soft deletes entry (Page has SoftDelete trait)" do
       user = Factory.insert(:random_user)
