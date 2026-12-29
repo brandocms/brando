@@ -949,6 +949,31 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert stored_headings(c.entry) == ["Two", "One"]
     end
 
+    # As a browser sends a row the component's own script has added
+    defp add_in_page(view, path, index, params) do
+      rows = params(view) |> get_in(["brochure" | path]) |> Enum.sort_by(&String.to_integer(elem(&1, 0)))
+      rows = rows |> Enum.map(&elem(&1, 1)) |> List.insert_at(index, params) |> Enum.with_index()
+      rows = Map.new(rows, fn {row, index} -> {to_string(index), row} end)
+      [name] = Map.keys(params)
+      target = ["brochure" | path] ++ [to_string(index), name]
+      event = view |> params() |> put_in(["brochure" | path], rows) |> Map.put("_target", target)
+      view |> target() |> render_hook("validate", with_operation(event, view))
+    end
+
+    test "has a new link in a stored row once, however often it is saved", c do
+      {a, b} = editors(c, "custom")
+      add_in_page(a, ["sections", "0", "links"], 2, %{"label" => "1c"})
+      for view <- [a, b], do: await(fn -> hd(labels(view)) == ["1a", "1b", "1c"] end)
+      save(a)
+      assert stored_labels(c.entry) == [["1a", "1b", "1c"], ["2a", "2b"]]
+      for view <- [a, b], do: await(fn -> hd(labels(view)) == ["1a", "1b", "1c"] end)
+      ids = hd(stored(c.entry)).links |> Enum.map(& &1.id)
+      change(b, heading(1), "Two by B")
+      save(b)
+      assert stored_labels(c.entry) == [["1a", "1b", "1c"], ["2a", "2b"]]
+      assert hd(stored(c.entry)).links |> Enum.map(& &1.id) == ids
+    end
+
     test "goes with its row, and the text typed in it is shown to its author", c do
       {a, b} = editors(c, "custom")
       change(b, ["sections", "0", "links", "0", "label"], "1a by B")

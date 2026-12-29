@@ -681,14 +681,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   anyone can read it. They go into the changeset the context gets alone.
   """
   def reserve(socket, %Changeset{} = changeset) do
-    wanted = added_rows(changeset, lists(socket))
+    fields = fields(socket)
+    wanted = Enum.reduce(fields, %{}, &added_rows(&2, changeset, [&1], context(socket).names))
 
     if wanted == %{} do
       {socket, changeset}
     else
       {socket, held} = SharedText.reserve_rows(socket, wanted)
       ids = for {{:member, list, row, _}, %{row_id: id}} <- held, into: %{}, do: {{list, row}, id}
-      {socket, put_ids(changeset, Map.keys(lists(socket)), [], ids)}
+      {socket, put_ids(changeset, fields, [], ids, context(socket).names)}
     end
   end
 
@@ -700,18 +701,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     {put_state(socket, %{state | local: Map.merge(state.local, held)}), held}
   end
 
-  defp added_rows(changeset, lists),
-    do: Enum.reduce(lists, %{}, fn {field, _}, added -> added_rows(added, changeset, field, []) end)
-
-  defp added_rows(added, %Changeset{changes: changes}, field, parent) do
-    list = parent ++ [field]
-
-    for %Changeset{action: :insert, data: %schema{} = data} = row <- changes |> Map.get(field) |> List.wrap(),
-        key = row_name(row),
+  # A stored row can hold an added one, so every row is looked through
+  defp added_rows(added, %Changeset{changes: changes}, list, names) do
+    for %Changeset{action: action, data: %schema{} = data} = row <- changes |> Map.get(List.last(list)) |> List.wrap(),
+        action not in [:replace, :delete],
+        key = Registers.canonical_row(list, SubformHelpers.row_key(row), names),
         reduce: added do
       added ->
-        added = if generated?(schema, data, row), do: Map.put(added, {list, key}, Ecto.UUID.generate()), else: added
-        Enum.reduce(schema.__schema__(:embeds), added, &added_rows(&2, row, &1, list ++ [key]))
+        added? = action == :insert and generated?(schema, data, row)
+        added = if added?, do: Map.put(added, {list, key}, Ecto.UUID.generate()), else: added
+        Enum.reduce(schema.__schema__(:embeds), added, &added_rows(&2, row, list ++ [key, &1], names))
     end
   end
 
@@ -723,22 +722,28 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       match?({:id, _, :binary_id}, schema.__schema__(:autogenerate_id)) and is_nil(Map.get(data, :id)) and
         not is_map_key(row.changes, :id)
 
-  defp put_ids(changeset, fields, parent, ids) do
+  defp put_ids(changeset, fields, parent, ids, names) do
     Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
       list = parent ++ [field]
 
       case changes do
-        %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, &put_id(&1, list, ids)))
-        %{^field => %Changeset{} = row} -> put_in(changeset.changes[field], put_id(row, list, ids))
-        _ -> changeset
+        %{^field => rows} when is_list(rows) ->
+          put_in(changeset.changes[field], Enum.map(rows, &put_id(&1, list, ids, names)))
+
+        %{^field => %Changeset{} = row} ->
+          put_in(changeset.changes[field], put_id(row, list, ids, names))
+
+        _ ->
+          changeset
       end
     end)
   end
 
-  defp put_id(%Changeset{data: %schema{}} = row, list, ids) do
-    key = row_name(row)
-    row = if id = ids[{list, key}], do: Changeset.put_change(row, :id, id), else: row
-    if key, do: put_ids(row, schema.__schema__(:embeds), list ++ [key], ids), else: row
+  defp put_id(%Changeset{action: action, data: %schema{}} = row, list, ids, names) do
+    key = Registers.canonical_row(list, SubformHelpers.row_key(row), names)
+    id = action == :insert && ids[{list, key}]
+    row = if id, do: Changeset.put_change(row, :id, id), else: row
+    if key, do: put_ids(row, schema.__schema__(:embeds), list ++ [key], ids, names), else: row
   end
 
   @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`."
