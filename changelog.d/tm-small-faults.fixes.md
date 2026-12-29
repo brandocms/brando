@@ -3,3 +3,5 @@
 - With group authorization, a revision of a content type without a trash or a publishing date can be activated and scheduled, and a proposal applied to it undone. It takes the permissions a save of the same change does; before, it was refused for everyone, superusers included.
 
 - A page, list or fragment read while a save was being written can no longer stay in the query cache as it was before the save.
+
+- A `:color`, `:date` or `:datetime` input with a `default:` stays empty once its value is cleared, also when the entry is opened anew. The default is for a new entry or row, and no longer shown in, and stored by, one that was saved without a value.

@@ -684,9 +684,10 @@ while it is empty:
 * `:select` and `:multi_select`: see below.
 * `:color`: a color picker. `picker: false` hides the free picker,
   `palette_id:` offers the colors of a palette, and `opacity: true` allows
-  transparency. `default:` sets the color of a new entry.
+  transparency. `default:` sets the color of a new entry or row.
 * `:date` and `:datetime`: date and date-time pickers. `default:` takes a
-  value or a zero-arity function for an empty field.
+  value or a zero-arity function, for a new entry or row. One saved with the
+  field empty stays empty.
 
 ### Options
 

@@ -1360,23 +1360,29 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
-  describe "a colour that starts with one" do
+  describe "a colour with a default" do
     @describetag sections: [%{heading: "One"}, %{heading: "Two", color: "#112233"}]
 
     defp colors(view), do: Enum.map(posted(view), & &1["color"])
 
-    test "has it until someone picks or clears it", c do
+    test "has it in a new row, until someone picks or clears it", c do
       {a, b} = editors(c, "colors")
-      change(a, heading(0), "One by A")
-      for view <- [a, b], do: await(fn -> hd(headings(view)) == "One by A" end)
-      for view <- [a, b], do: assert(colors(view) == ["#00ff00", "#112233"])
+      for _ <- 1..2, do: add(a)
+      for view <- [a, b], do: await(fn -> colors(view) == ["", "#112233", "#00ff00", "#00ff00"] end)
       change(b, ["sections", "1", "color"], "")
-      for view <- [a, b], do: await(fn -> colors(view) == ["#00ff00", ""] end)
-      change(b, heading(1), "Two by B")
-      for view <- [a, b], do: await(fn -> List.last(headings(view)) == "Two by B" end)
-      for view <- [a, b], do: assert(colors(view) == ["#00ff00", ""])
+      change(b, ["sections", "3", "color"], "")
+      for view <- [a, b], do: await(fn -> colors(view) == ["", "", "#00ff00", ""] end)
+      for {name, index} <- Enum.with_index(~w(One Two Three Four)), do: change(b, heading(index), "#{name} by B")
+      for view <- [a, b], do: await(fn -> List.last(headings(view)) == "Four by B" end)
+      for view <- [a, b], do: assert(colors(view) == ["", "", "#00ff00", ""])
       save(a)
-      assert [%{color: "#00ff00"}, %{color: nil}] = stored(c.entry)
+      assert Enum.map(stored(c.entry), & &1.color) == [nil, nil, "#00ff00", nil]
+
+      # Opened anew, and saved again
+      third = open(c.conns.third, c.entry, "colors")
+      assert colors(third) == ["", "", "#00ff00", ""]
+      save(third)
+      assert Enum.map(stored(c.entry), & &1.color) == [nil, nil, "#00ff00", nil]
     end
   end
 

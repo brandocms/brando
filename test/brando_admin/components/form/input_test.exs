@@ -19,6 +19,23 @@ defmodule BrandoAdmin.Components.Form.InputTest do
     end
   end
 
+  defmodule TestRow do
+    use Ecto.Schema
+
+    @primary_key false
+    embedded_schema do
+      field :title, :string
+    end
+  end
+
+  defmodule TestStored do
+    use Ecto.Schema
+
+    schema "stored" do
+      field :title, :string
+    end
+  end
+
   defmodule TestMarkets do
     use Ecto.Schema
 
@@ -122,6 +139,44 @@ defmodule BrandoAdmin.Components.Form.InputTest do
       doc = Floki.parse_document!(html)
       assert Floki.attribute(doc, "input[type=hidden]", "value") in [[], [""]]
       assert Floki.attribute(doc, "[phx-hook='Brando.ColorPicker']", "data-color") == []
+    end
+  end
+
+  # What the input posts, which is what its picker shows. A date is text here.
+  defp shown(%{kind: kind, default: default}, changeset, opts \\ []) do
+    form = to_form(changeset, as: :entry)
+    opts = Keyword.merge([default: default], opts)
+    html = render_component(Function.capture(Input, kind, 1), field: form[:title], label: "Field", opts: opts)
+    doc = Floki.parse_document!(html)
+    hook = Floki.attribute(doc, "[phx-hook]", if(kind == :color, do: "data-color", else: "data-value"))
+    [value] = [Floki.attribute(doc, "input[type=hidden]", "value"), hook] |> Enum.map(&Enum.join/1) |> Enum.uniq()
+    value
+  end
+
+  for {kind, default} <- [color: "#ff0000", date: "2026-12-01", datetime: "2026-12-01T12:00:00Z"] do
+    describe "the default of a #{kind}" do
+      @describetag kind: kind, default: default
+
+      test "is for a new entry or row, until the field is cleared", c do
+        for data <- [%TestEntry{}, %TestStored{}, %TestRow{}] do
+          new = %{cast(data, %{}, [:title]) | action: :insert}
+          assert shown(c, new) == c.default
+          assert shown(c, new, default: fn -> c.default end) == c.default
+          assert shown(c, cast(data, %{"title" => ""}, [:title])) == ""
+        end
+      end
+
+      test "is not for one that is stored without a value", c do
+        for data <- [%TestEntry{id: "row"}, Ecto.put_meta(%TestStored{id: 1}, state: :loaded), %TestRow{}] do
+          assert shown(c, cast(data, %{}, [:title])) == ""
+          assert shown(c, cast(%{data | title: c.default}, %{"title" => ""}, [:title])) == ""
+        end
+      end
+
+      # Nobody clears a locked input, and a save gives it its default (`LockedFields`)
+      test "is for a stored one where the input is locked", c do
+        assert shown(c, cast(%TestEntry{id: "row"}, %{}, [:title]), readonly: true) == c.default
+      end
     end
   end
 
