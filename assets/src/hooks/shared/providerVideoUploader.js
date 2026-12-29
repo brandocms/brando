@@ -15,7 +15,9 @@
  *   `Brando.TransformerUploader` when a mixed drop is split by media type,
  * - `detail.refs`, an optional parallel array of caller-owned refs. When given,
  *   the ref is used as the `request_ref` so the caller can correlate a file it
- *   already registered server-side with the upload that follows.
+ *   already registered server-side with the upload that follows. With
+ *   `detail.rowKeys`, a finished upload also says which row its file is for, as
+ *   `row_key`: the component can have mounted again since, and knows no ref.
  *
  * Each request's progress is also announced on the hook element as a
  * `brando:video-upload` event, `detail: { ref, status, progress, error }` with
@@ -58,7 +60,7 @@ export default function providerVideoUploader({ label, startTransfer }) {
       })
 
       this._onEnqueueVideos = (event) => {
-        this.enqueueFiles(event.detail?.files || [], event.detail?.refs || [])
+        this.enqueueFiles(event.detail?.files || [], event.detail?.refs || [], event.detail?.rowKeys || [])
       }
       this.el.addEventListener('brando:enqueue-videos', this._onEnqueueVideos)
 
@@ -109,11 +111,11 @@ export default function providerVideoUploader({ label, startTransfer }) {
     // In the video picker, the opening a file was picked in, and what its
     // target showed then, go with the file: a queued one asks for its
     // destination only when its turn comes, maybe from another opening.
-    enqueueFiles(files, refs = []) {
+    enqueueFiles(files, refs = [], rowKeys = []) {
       const { ref: opening, expectedAssetId: expected } = this.el.dataset
 
       files.forEach((file, index) => {
-        this.queue.push({ file, requestRef: refs[index] || this.requestRef(), opening, expected })
+        this.queue.push({ file, requestRef: refs[index] || this.requestRef(), opening, expected, rowKey: rowKeys[index] })
       })
       this.pump()
     },
@@ -138,10 +140,10 @@ export default function providerVideoUploader({ label, startTransfer }) {
     pump() {
       if (this.transferring || !this.queue.length) return
 
-      const { file, requestRef, opening, expected } = this.queue.shift()
+      const { file, requestRef, opening, expected, rowKey } = this.queue.shift()
       this.transferring = true
 
-      this.uploadFile(file, requestRef, { opening, expected_asset_id: expected }).finally(() => {
+      this.uploadFile(file, requestRef, { opening, expected_asset_id: expected }, rowKey).finally(() => {
         this.transferring = false
         this.pump()
       })
@@ -201,9 +203,10 @@ export default function providerVideoUploader({ label, startTransfer }) {
     // video; it, not a video id, says which upload finished. `done` is
     // announced once the server has answered, and its patch shows what the
     // owning component took, with the answer's `error` if it took nothing.
-    reportSuccess(requestRef, uploadToken) {
+    reportSuccess(requestRef, uploadToken, rowKey) {
       this.activeUploads.delete(requestRef)
-      this.pushVideoEvent('video_upload_complete', { request_ref: requestRef, upload_token: uploadToken }, (reply) => {
+      const payload = { request_ref: requestRef, upload_token: uploadToken, ...(rowKey && { row_key: rowKey }) }
+      this.pushVideoEvent('video_upload_complete', payload, (reply) => {
         if (reply?.error) {
           window.BrandoUploads?.externalError?.(requestRef, reply.error)
         } else {
@@ -227,7 +230,7 @@ export default function providerVideoUploader({ label, startTransfer }) {
 
     // Resolves when the transfer settles either way — the queue only cares that
     // this file is done occupying the slot, not whether it succeeded.
-    async uploadFile(file, requestRef, origin = {}) {
+    async uploadFile(file, requestRef, origin = {}, rowKey) {
       window.BrandoUploads?.trackExternal?.(file.name, file.size, requestRef)
 
       try {
@@ -257,7 +260,7 @@ export default function providerVideoUploader({ label, startTransfer }) {
             response,
             onProgress: (bytesUploaded, bytesTotal) =>
               this.reportProgress(requestRef, videoId, bytesUploaded, bytesTotal),
-            onSuccess: settle(() => this.reportSuccess(requestRef, response.upload_token)),
+            onSuccess: settle(() => this.reportSuccess(requestRef, response.upload_token, rowKey)),
             onError: settle((error) => this.reportError(requestRef, file, error)),
           })
 
