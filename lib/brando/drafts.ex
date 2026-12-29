@@ -14,6 +14,7 @@ defmodule Brando.Drafts do
   alias Brando.Drafts.Content
   alias Brando.Drafts.EntryDraft
   alias Brando.Drafts.RecoveryDraft
+  alias Brando.Drafts.RecoveryEdit
   alias Brando.Drafts.Store
   alias Brando.Repo
   alias Brando.Tenant
@@ -26,6 +27,7 @@ defmodule Brando.Drafts do
   # A closed copy or draft is kept to refuse writes that arrive late
   @closed_copy_days 7
   @closed_draft_days 90
+  @replaced_content_days 30
 
   defdelegate store(flushes), to: Store
   defdelegate settle(draft, edits), to: Store
@@ -316,7 +318,7 @@ defmodule Brando.Drafts do
     result =
       Store.transaction("Purging unsaved work on deleted entries", fn ->
         if Store.hold_entries(schema, prefix),
-          do: elem(Repo.delete_all(gone.(copies)), 0) + Store.delete(gone.(drafts)),
+          do: elem(Repo.delete_all(gone.(copies)), 0) + Store.delete(drafts |> gone.() |> not_of_replaced_content(scope)),
           else: 0
       end)
 
@@ -324,6 +326,22 @@ defmodule Brando.Drafts do
       {:ok, count} -> count
       {:error, _reason} -> 0
     end
+  end
+
+  # An environment copy replaces the entries, and copying them back brings
+  # them back: work on the ones before it is kept for a while
+  defp not_of_replaced_content(drafts, scope) do
+    content_id = with {:ok, id} <- Registry.content_id(scope), do: id, else: (_ -> nil)
+    kept_since = DateTime.add(DateTime.utc_now(), -@replaced_content_days, :day)
+
+    recent =
+      from(e in RecoveryEdit, where: e.draft_id == parent_as(:draft).id and e.updated_at > ^kept_since, select: 1)
+
+    from(d in drafts,
+      where:
+        fragment("? IS NOT DISTINCT FROM ?", d.content_id, type(^content_id, Ecto.UUID)) or
+          not exists(recent)
+    )
   end
 
   defp loaded_schema(entry_type) do
@@ -334,10 +352,12 @@ defmodule Brando.Drafts do
     ArgumentError -> nil
   end
 
-  # With tenancy the content of `public` has moved to a site
+  # With tenancy the content of `public` has moved to a site. The database
+  # says so too: a node can still run without tenancy when a move stopped
+  # before the drafts were moved, and finds the tables of `public` empty.
   defp entries_prefix(schema, scope) do
     case schema.__schema__(:prefix) do
-      nil -> if scope != "public" or not Tenant.enabled?(), do: scope
+      nil -> if scope != "public" or not (Tenant.enabled?() or Registry.environments?()), do: scope
       prefix -> prefix
     end
   end

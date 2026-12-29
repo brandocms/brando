@@ -297,6 +297,29 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
     end
   end
 
+  describe "the purge, of what it can only judge by the content it finds," do
+    test "keeps the work in public on a node that has not turned tenancy on after a move", c do
+      public = draft(c.page, c.owner, scope: "public", content_id: nil)
+      assert {:ok, :open} = store(public, [edit("title", "A", 1)])
+      Repo.query!("DELETE FROM public.pages")
+      put_test_env(:tenancy_mode, :none, global: true)
+      assert {0, _} = Drafts.purge()
+      assert header(public)
+    end
+
+    test "keeps work on content a copy replaced for thirty days", c do
+      assert {:ok, :open} = store(c.draft, [edit("title", "A", 1)])
+      :ok = Registry.put_content_id(c.prefix, Ecto.UUID.generate())
+      Repo.query!(~s|DELETE FROM "#{c.prefix}".pages|)
+      assert {0, _} = Drafts.purge()
+      assert header(c.draft)
+
+      Repo.update_all(Drafts.RecoveryEdit, set: [updated_at: DateTime.add(DateTime.utc_now(), -31, :day)])
+      assert {1, _} = Drafts.purge()
+      assert header(c.draft) == nil
+    end
+  end
+
   # An account's own record is in every environment, so dropping the schema
   # does not keep a write of its form waiting: the lock on its content does
   test "a write the environment's deletion waited for goes with it", c do

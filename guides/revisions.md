@@ -156,7 +156,8 @@ A copy with unsaved work does not expire. It stays until an editor saves or
 discards it, also after the prompt was dismissed and while the entry is in the
 trash, and an image, video or file it holds counts as in use. It is deleted with
 its entry once that is deleted permanently, with its editor's account when that
-is purged, and with its environment or site.
+is purged, and with its environment or site. When an environment is copied over
+another, work on entries the copy doesn't have is kept for 30 more days.
 
 If an image, file, video or gallery selected in the copy is in the trash or
 has been deleted, the recovery panel lists where it was used. Each affected

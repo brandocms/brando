@@ -342,6 +342,10 @@ defmodule Brando.Tenant.Registry do
     |> Repo.all(@public_opts)
   end
 
+  @doc "Whether the database has any environment, whatever this node's tenancy mode is."
+  @spec environments?() :: boolean()
+  def environments?, do: Repo.one(from(Environment, limit: 1, select: true), @public_opts) == true
+
   @spec get_environment(pos_integer()) :: Environment.t() | nil
   def get_environment(id), do: Repo.get(Environment, id, @public_opts)
 
