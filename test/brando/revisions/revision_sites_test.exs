@@ -14,6 +14,7 @@ defmodule Brando.Revisions.RevisionSitesTest do
   alias Brando.Revisions
   alias Brando.Revisions.Revision
   alias Brando.Tenant
+  alias Brando.Translations.Labels
 
   setup do
     user = Factory.insert(:random_user, role: :superuser)
@@ -44,6 +45,17 @@ defmodule Brando.Revisions.RevisionSitesTest do
 
     %{user: user, page: page, image: image, production: production, staging: staging}
     |> Map.merge(%{site: site, environment: hd(environments)})
+  end
+
+  defp count_queries(fun) do
+    test = self()
+    counter = :counters.new(1, [])
+    id = {__MODULE__, make_ref()}
+    count = fn _event, _measurements, _meta, _config -> if self() == test, do: :counters.add(counter, 1, 1) end
+    :telemetry.attach(id, [:brando_integration, :repo, :query], count, nil)
+    result = fun.()
+    :telemetry.detach(id)
+    {result, :counters.get(counter, 1)}
   end
 
   test "one revision activated in two environments changes each its own", c do
@@ -157,6 +169,15 @@ defmodule Brando.Revisions.RevisionSitesTest do
       document = EntryDocument.own(%{Repo.get!(Page, c.page.id) | entry_blocks: blocks})
       loaded = EntryDocument.with_references(document)
       assert names.(loaded) == [["local71"], ["shared71"], ["shared72"], ["changed"], [nil]]
+
+      # A translation's work list names the blocks the same way, however many
+      {index, queries} = count_queries(fn -> Labels.block_index(Page, document) end)
+      labels = Map.new(index, fn {_identity, block} -> {block.uid, block.module_name} end)
+
+      assert Enum.map(document.entry_blocks, &labels[&1.block.uid]) ==
+               ["local71", "shared71", "shared72", "changed", "Block"]
+
+      assert queries == 3
 
       # As the library gives each, by the id the block has
       %{block: changed} = Enum.at(loaded.entry_blocks, 3)
