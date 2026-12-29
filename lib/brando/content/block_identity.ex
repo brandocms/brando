@@ -2,7 +2,7 @@ defmodule Brando.Content.BlockIdentity do
   @moduledoc """
   What a save keeps of the blocks it writes over rows the entry has, or
   had in a revision being restored: their `sync_uid` (translations match
-  blocks and table rows by it) and their `module_version`.
+  blocks by it) and their `module_version`.
 
   Neither is castable, so a block inserted under a uid the entry already
   has (a child moved to another parent is a new row there) gets a fresh
@@ -18,12 +18,12 @@ defmodule Brando.Content.BlockIdentity do
       working copy of a revision). A block whose refs, vars or table rows
       the restore sets back to the revision's takes the revision's module
       version, so a block from before a module change shows as needing an
-      upgrade. A block or a table row the entry no longer has comes back
-      with the revision's sync uid. A revision stored before blocks had
-      either holds no identity for them: the blocks keep their own.
+      upgrade. A block the entry no longer has comes back with the
+      revision's sync uid. A revision stored before blocks had either holds
+      no identity for them: the blocks keep their own.
 
-  A table row's sync uid is only ever one its own block has or had, named
-  by the params, and given to one row.
+  A table row's sync uid comes with its params instead: the row is named by
+  it before it is ever saved (`Brando.Content.Block.table_row_changeset/5`).
 
   Build both with `index/1`.
   """
@@ -94,13 +94,9 @@ defmodule Brando.Content.BlockIdentity do
           sync_uid = identity(row, :sync_uid) || identity(revision, :sync_uid)
           version = identity(revision, :module_version) || identity(row, :module_version)
 
-          # the row it replaces goes first: its table rows' sync uids are free
-          syncs = MapSet.union(row_syncs(row), row_syncs(revision))
-
           changeset
           |> force_present(:sync_uid, sync_uid)
           |> force_present(:module_version, version)
-          |> map_change(:table_rows, &keep_row_syncs(&1, syncs))
           |> delete_row_first(row)
       end
 
@@ -110,17 +106,7 @@ defmodule Brando.Content.BlockIdentity do
   def keep(%Changeset{} = changeset, loaded, restored) do
     revision = restored[Changeset.get_field(changeset, :uid)]
 
-    changeset
-    |> restored_version(revision)
-    |> map_change(:table_rows, fn rows ->
-      # A child moved again can be cast over its saved block with no
-      # row ids. The rows it replaces can give up their sync uids, as can
-      # rows brought back from a revision. Rows it keeps still own theirs.
-      known = MapSet.union(row_syncs(loaded[changeset.data.uid]), row_syncs(revision))
-      kept = for %{action: action, data: %{sync_uid: uid}} <- rows, action != :replace, into: MapSet.new(), do: uid
-      keep_row_syncs(rows, MapSet.difference(known, kept))
-    end)
-    |> keep_children(loaded, restored)
+    changeset |> restored_version(revision) |> keep_children(loaded, restored)
   end
 
   def keep(other, _loaded, _restored), do: other
@@ -150,30 +136,6 @@ defmodule Brando.Content.BlockIdentity do
     do: %{changeset | changes: Map.update!(changes, key, fun)}
 
   defp map_change(changeset, _key, _fun), do: changeset
-
-  defp row_syncs(%{table_rows: rows}) when is_list(rows),
-    do: rows |> Enum.map(&Map.get(&1, :sync_uid)) |> Enum.reject(&is_nil/1) |> MapSet.new()
-
-  defp row_syncs(_block), do: MapSet.new()
-
-  # A table row's sync uid is kept only when the params name one of
-  # `known` (the same block's), and each once: two rows never share one.
-  defp keep_row_syncs(rows, known) when is_list(rows) do
-    {rows, _known} =
-      Enum.map_reduce(rows, known, fn
-        %Changeset{action: :insert, params: %{"sync_uid" => sync_uid}} = row, known when is_binary(sync_uid) ->
-          if MapSet.member?(known, sync_uid),
-            do: {Changeset.force_change(row, :sync_uid, sync_uid), MapSet.delete(known, sync_uid)},
-            else: {row, known}
-
-        row, known ->
-          {row, known}
-      end)
-
-    rows
-  end
-
-  defp keep_row_syncs(rows, _known), do: rows
 
   # Its old parent deletes the row it leaves (`:delete_if_exists`, so it
   # then finds it gone), its refs, rows and children with it.

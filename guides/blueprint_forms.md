@@ -152,6 +152,12 @@ a revision as a working copy stay in the editor for the next save. This
 also applies when the editor takes over the working copy in another tab
 or restores it after reloading.
 
+A row someone adds to a table in a block is there for everyone at once.
+Others can type in it, pick or upload an image, file or video for it, move
+it and save it before the editor who added it has saved. Removing a row
+stands: typing that reaches the server afterwards does not bring it back,
+and an upload that finishes afterwards stays in the library.
+
 When the entry's language changes, everyone editing that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
 before their first save.

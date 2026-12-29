@@ -5,9 +5,13 @@ defmodule BrandoAdmin.TableRowUploadTest do
   # browser tests in e2e/playwright/tests/projects/row-upload-reorder.spec.js,
   # which keeps the key the browser takes when the file is picked, by
   # reordering the rows during an upload. Subform rows: subform_relation_test.exs.
+  #
+  # The row is the same one to every editor from the moment it is added
+  # (#4381), so a colleague works in it as in a saved one.
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [rows: 1]
+  import Brando.EditSessionEditors, only: [await: 1, rows: 1, set: 4]
+  import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, hold_session: 1, kill_session: 1, release: 1]
 
   alias Brando.Content.Block
   alias Brando.EditSession
@@ -73,13 +77,51 @@ defmodule BrandoAdmin.TableRowUploadTest do
   # The rows' names and portraits as the form posts them: a row's variables
   # in the template's order, name and portrait
   defp shown_rows(view, c) do
-    block = view |> render() |> form_params(block_form(c)) |> get_in(["entry_block", "block"])
-
-    for index <- block["sort_table_row_ids"] || [] do
-      %{"0" => %{"value" => name}, "1" => %{"image_id" => image_id}} = block["table_rows"][index]["vars"]
-      {name, image_id}
-    end
+    for %{"vars" => %{"0" => %{"value" => name}, "1" => %{"image_id" => image_id}}} <- posted_rows(view, c),
+        do: {name, image_id}
   end
+
+  defp posted_rows(view, c) do
+    block = view |> render() |> form_params(block_form(c)) |> get_in(["entry_block", "block"])
+    for index <- block["sort_table_row_ids"] || [], do: block["table_rows"][index]
+  end
+
+  defp two_editors(c, yjs? \\ false) do
+    Brando.Test.Support.put_test_env(:collaborative_text, yjs?)
+    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    {open(c), open(%{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})}
+  end
+
+  defp add_row(view, c, index, name) do
+    view |> element("#{block_form(c)} [data-testid=add-table-row]") |> render_click()
+    set(view, c.uid, name_path(index), name)
+  end
+
+  defp name_path(index), do: ~w(entry_block block table_rows #{index} vars 0 value)
+
+  # The rows in the order of `indexes`, as a drag posts them
+  defp move_rows(view, c, indexes), do: set(view, c.uid, ~w(entry_block block sort_table_row_ids), indexes)
+
+  # The row's remove button
+  defp remove_row(view, c, index), do: set(view, c.uid, ~w(entry_block block drop_table_row_ids), ["#{index}"])
+
+  # The form as the browser shows it now, to be sent once it has changed.
+  # `render_change/2` would add the fields it has by then.
+  defp posted(view, c, path, value),
+    do: view |> render() |> form_params(block_form(c)) |> put_in(path, value) |> Map.put("_target", path)
+
+  defp send_posted(view, c, params) do
+    cid = cid_of(view, block_form(c))
+    queue_events(view, & &1.(cid, "form", "validate_block", Plug.Conn.Query.encode(params)))
+  end
+
+  defp shows(view, c, names), do: await(fn -> Enum.map(shown_rows(view, c), &elem(&1, 0)) == names end)
+
+  # The portrait field of a row
+  defp portrait(view, index), do: cid_of(view, ~s(.media-field--line[id*="table_rows_#{index}_vars_1"]))
+
+  defp pick(view, c, media),
+    do: view |> with_target(media) |> render_click("select_image", %{"id" => to_string(c.image.id)})
 
   # What the upload manager sends once the file picked in a row is stored
   defp deliver(view, c, row_key) do
@@ -159,25 +201,25 @@ defmodule BrandoAdmin.TableRowUploadTest do
   end
 
   defp shared_editors(c) do
-    Brando.Test.Support.put_test_env(:collaborative_text, true)
-    a = open(c)
-    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-    b = open(%{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), other)})
+    {a, b} = two_editors(c, true)
+    {a, b, share_name(b, c, 0)}
+  end
+
+  # Binds the name in a row as shared text; returns what types in front of it
+  defp share_name(b, c, index) do
     target = with_target(b, cid_of(b, block_form(c)))
-    path = ~w(entry_block block table_rows 0 vars 0 value)
+    path = name_path(index)
     render_hook(target, "shared_text", %{path: path, bind: true})
     assert_reply(b, %{name: name, snapshot: snapshot})
     doc = Yex.Doc.new()
     :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
 
-    edit = fn prefix ->
+    fn prefix ->
       Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, prefix)
       update = Base.encode64(Yex.encode_state_as_update!(doc))
       render_hook(target, "shared_text", %{path: path, name: name, update: update})
       assert_reply(b, %{ok: true})
     end
-
-    {a, b, edit}
   end
 
   test "removing another editor's just-picked portrait saves the removal", c do
@@ -218,13 +260,9 @@ defmodule BrandoAdmin.TableRowUploadTest do
   test "the first reorder after adding a row preserves a later edit in a persisted cell", c do
     {a, b, edit} = shared_editors(c)
     a |> element("#{block_form(c)} [data-testid=add-table-row]") |> render_click()
-    [_, _, "new-" <> _ = key] = row_keys(a)
     {components, _, _} = :sys.get_state(a.pid).components
     {_, _, assigns, _, _} = Map.fetch!(components, cid_of(a, block_form(c)))
     before = assigns.form.source
-    row = before |> Ecto.Changeset.get_assoc(:block) |> Ecto.Changeset.get_assoc(:table_rows) |> List.last()
-    assert row.params["_key"] == key
-    assert is_nil(Ecto.Changeset.apply_changes(row).sync_uid)
 
     params = form_params(render(a), block_form(c))["entry_block"]
 
@@ -236,8 +274,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
     changeset = Page.Blocks.changeset(before.data, moved, c.current_user.id)
     {:ok, op} = Ops.field_op(before, changeset, c.uid, nil, ~w(entry_block block sort_table_row_ids))
     assert {:set_fields, _, changes, :validate} = Ops.validation(op)
-    assert {_, list} = List.keyfind(changes, ~w(block table_rows), 0)
-    assert is_list(list)
+    assert {_, {:list, _, _}} = List.keyfind(changes, ~w(block table_rows), 0)
     edit.("Late ")
     pid = EditSession.whereis(EditSession.ref_for(c.page))
 
@@ -252,20 +289,228 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert shown_rows(b, c) == [{"Bob", ""}, {"Carol", ""}, {"Late Alice", ""}]
   end
 
+  for yjs? <- [false, true], editor <- [:own, :peer] do
+    test "a portrait in an unsaved row is reviewed at once and saved with it (shared text #{yjs?}, #{editor})", c do
+      {a, b} = two_editors(c, unquote(yjs?))
+      # two rows holding the same values
+      add_row(a, c, 2, "Carol")
+      add_row(a, c, 3, "Carol")
+      shows(b, c, ~w(Alice Bob Carol Carol))
+      keys = row_keys(a)
+      assert row_keys(b) == keys
+
+      {view, other} = if unquote(editor) == :own, do: {a, b}, else: {b, a}
+      media = portrait(view, 3)
+      form = cid_of(view, "#page_form-el")
+      expected = [{"Alice", nil}, {"Bob", nil}, {"Carol", nil}, {"Carol", c.image.id}]
+
+      queue_events(view, fn push ->
+        push.(media, "click", "select_image", %{"id" => to_string(c.image.id)})
+        push.(form, "hook", "review_entry", %{})
+      end)
+
+      await_selector(view, "#page_form-impact")
+      review = Brando.TransformerForms.form_assigns(view, "page_form").impact_review
+      [%{block: block}] = review.entry.entry_blocks
+      assert portraits(block) == expected
+
+      save_and_stay(view)
+      assert saved_portraits(c) == expected
+
+      image_id = to_string(c.image.id)
+      shown = [{"Alice", ""}, {"Bob", ""}, {"Carol", ""}, {"Carol", image_id}]
+
+      for view <- [view, other, open(c)] do
+        await(fn -> shown_rows(view, c) == shown end)
+        assert row_keys(view) == keys
+      end
+
+      # and removed by the other one
+      other |> with_target(portrait(other, 3)) |> render_click("reset_image", %{})
+      save_and_stay(other)
+      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}, {"Carol", nil}, {"Carol", nil}]
+    end
+  end
+
+  test "text shared in a colleague's unsaved row stays the row's through its first save", c do
+    {a, b} = two_editors(c, true)
+    add_row(a, c, 2, "Carol")
+    shows(b, c, ~w(Alice Bob Carol))
+    type = share_name(b, c, 2)
+    type.("First ")
+    shows(a, c, ["Alice", "Bob", "First Carol"])
+
+    save_and_stay(a)
+    await(fn -> match?([_, _, %{"id" => id}] when id != "", posted_rows(b, c)) end)
+    type.("Late ")
+    shows(a, c, ["Alice", "Bob", "Late First Carol"])
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}, {"Late First Carol", nil}]
+  end
+
+  test "an upload into a colleague's unsaved row finds it after a move and the first save", c do
+    {a, b} = two_editors(c)
+    add_row(a, c, 2, "Carol")
+    shows(b, c, ~w(Alice Bob Carol))
+    [_, _, carol] = row_keys(b)
+
+    move_rows(a, c, ~w(2 0 1))
+    save_and_stay(a)
+    await(fn -> match?([%{"id" => id} | _] when id != "", posted_rows(b, c)) end)
+    assert hd(row_keys(b)) == carol
+
+    deliver(b, c, carol)
+    play_validate(b, c)
+    assert shown_rows(b, c) == [{"Carol", to_string(c.image.id)}, {"Alice", ""}, {"Bob", ""}]
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Carol", c.image.id}, {"Alice", nil}, {"Bob", nil}]
+  end
+
+  test "a picker opened in a colleague's unsaved row finds it after a move and the first save", c do
+    {a, b} = two_editors(c)
+    add_row(a, c, 2, "Carol")
+    shows(b, c, ~w(Alice Bob Carol))
+    # the picker sends its choice to the field it was opened for
+    opened = portrait(b, 2)
+
+    move_rows(a, c, ~w(2 0 1))
+    save_and_stay(a)
+    await(fn -> match?([%{"id" => id} | _] when id != "", posted_rows(b, c)) end)
+
+    pick(b, c, opened)
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Carol", c.image.id}, {"Alice", nil}, {"Bob", nil}]
+  end
+
+  test "an upload and a pick for an unsaved row a colleague removed go to no row", c do
+    {a, b} = two_editors(c)
+    add_row(a, c, 2, "Carol")
+    add_row(a, c, 3, "Carol")
+    shows(b, c, ~w(Alice Bob Carol Carol))
+    [_, _, carol, _] = row_keys(b)
+    opened = portrait(b, 2)
+
+    remove_row(a, c, 2)
+    shows(b, c, ~w(Alice Bob Carol))
+    deliver(b, c, carol)
+    assert_push_event(b, "b:toast", %{level: :error})
+    queue_events(b, & &1.(opened, "click", "select_image", %{"id" => to_string(c.image.id)}))
+    refute_push_event(b, "b:validate", %{})
+
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}, {"Carol", nil}]
+  end
+
+  for yjs? <- [false, true] do
+    test "typing in a row that crosses its removal does not bring it back (shared text #{yjs?})", c do
+      {a, b} = two_editors(c, unquote(yjs?))
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+
+      typed = posted(b, c, name_path(2), "Carla")
+      remove_row(a, c, 2)
+      shows(b, c, ~w(Alice Bob))
+      send_posted(b, c, typed)
+      shows(b, c, ~w(Alice Bob))
+
+      # the same for a saved row, whose removal is saved meanwhile
+      typed = posted(b, c, name_path(1), "Bobby")
+      remove_row(a, c, 1)
+      save_and_stay(a)
+      shows(b, c, ~w(Alice))
+      send_posted(b, c, typed)
+      shows(b, c, ~w(Alice))
+
+      save_and_stay(b)
+      assert saved_portraits(c) == [{"Alice", nil}]
+    end
+  end
+
+  test "a change on its way when its editor removes a row does not bring the row back", c do
+    view = open(c)
+    add_row(view, c, 2, "Carol")
+    typed = posted(view, c, name_path(0), "Alicia")
+    remove_row(view, c, 2)
+    send_posted(view, c, typed)
+    shows(view, c, ~w(Alicia Bob))
+    save_and_stay(view)
+    assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}]
+  end
+
+  test "typing in a row that crosses a colleague adding one keeps the new row", c do
+    {a, b} = two_editors(c)
+    typed = posted(b, c, name_path(0), "Alicia")
+    add_row(a, c, 2, "Carol")
+    shows(b, c, ~w(Alice Bob Carol))
+
+    send_posted(b, c, typed)
+    for view <- [a, b], do: shows(view, c, ~w(Alicia Bob Carol))
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carol", nil}]
+  end
+
+  test "an unsaved row is the same one after the session is replaced", c do
+    {a, b} = two_editors(c)
+    add_row(a, c, 2, "Carol")
+    shows(b, c, ~w(Alice Bob Carol))
+    keys = row_keys(a)
+
+    kill_session(c.page)
+    for view <- [a, b], do: await_joined(view, c.page)
+    pick(b, c, portrait(b, 2))
+    await(fn -> List.last(shown_rows(a, c)) == {"Carol", to_string(c.image.id)} end)
+    for view <- [a, b], do: assert(row_keys(view) == keys)
+
+    save_and_stay(a)
+    assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}, {"Carol", c.image.id}]
+  end
+
+  for first <- [:remover, :typist] do
+    test "a row removed as the session died stays removed when the #{first} comes back first", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+
+      hold_session(c.page)
+      remove_row(a, c, 2)
+      set(b, c.uid, name_path(2), "Carla")
+      {first, second} = if unquote(first) == :remover, do: {a, b}, else: {b, a}
+      hold(second)
+      kill_session(c.page)
+      await_joined(first, c.page)
+      release(second)
+      await_joined(second, c.page)
+
+      for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+      save_and_stay(b)
+      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
+    end
+  end
+
+  test "a row stored without a sync uid gets one, and an upload started before finds it", c do
+    Repo.update_all(Brando.Content.TableRow, set: [sync_uid: nil])
+    view = open(c)
+    assert [alice = "id-" <> _, "id-" <> _] = row_keys(view)
+
+    set(view, c.uid, name_path(0), "Alicia")
+    [%{"sync_uid" => named}, _] = posted_rows(view, c)
+    set(view, c.uid, name_path(1), "Bobby")
+    assert [%{"sync_uid" => ^named}, _] = posted_rows(view, c)
+
+    save_and_stay(view)
+    assert ["row-" <> ^named, "row-" <> _] = row_keys(view)
+    deliver(view, c, alice)
+    play_validate(view, c)
+    save_and_stay(view)
+    assert saved_portraits(c) == [{"Alicia", c.image.id}, {"Bobby", nil}]
+  end
+
   test "an upload whose row was removed goes to no row, and the editor is told", c do
     view = open(c)
     [alice, _bob] = row_keys(view)
-
-    # The row's remove button
-    params =
-      view
-      |> render()
-      |> form_params(block_form(c))
-      |> put_in(["entry_block", "block", "drop_table_row_ids"], ["0"])
-      |> Map.put("_target", ["entry_block", "block", "drop_table_row_ids"])
-
-    view |> element(block_form(c)) |> render_change(params)
+    remove_row(view, c, 0)
     assert shown_rows(view, c) == [{"Bob", ""}]
+    assert has_element?(view, ".subform-table-count", "1 row")
 
     deliver(view, c, alice)
     assert_push_event(view, "b:toast", %{level: :error})
@@ -276,10 +521,10 @@ defmodule BrandoAdmin.TableRowUploadTest do
   test "an upload into a new row goes to that row after a save", c do
     view = open(c)
     view |> element("#{block_form(c)} [data-testid=add-table-row]") |> render_click()
-    [_alice, _bob, "new-" <> _ = new_row] = row_keys(view)
+    [_alice, _bob, new_row] = keys = row_keys(view)
 
     save_and_stay(view)
-    assert [_, _, "id-" <> _] = row_keys(view)
+    assert row_keys(view) == keys
 
     deliver(view, c, new_row)
     image_id = to_string(c.image.id)

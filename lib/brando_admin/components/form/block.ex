@@ -54,6 +54,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block.Events
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
+  alias BrandoAdmin.Components.Form.Block.TableRows
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -418,14 +419,15 @@ defmodule BrandoAdmin.Components.Form.Block do
   # the editor is told.
   def update(%{event: "table_row_upload", target: %{"row_key" => row_key} = target, asset: asset}, socket) do
     block_changeset = get_block_changeset(socket.assigns.form.source, socket.assigns.belongs_to)
-    row_keys = SubformHelpers.row_keys(block_changeset, :table_rows)
 
-    if row_key in row_keys do
-      component_id = __MODULE__.Render.table_row_var_id(socket.assigns.uid, row_key, target["var_key"])
-      send(self(), {:asset_ready, %{target | "component_id" => component_id, "row_key" => nil}, asset})
-      {:ok, socket}
-    else
-      {:ok, BrandoAdmin.Toast.upload_row_gone(socket)}
+    case block_changeset |> TableRows.entries() |> TableRows.find(row_key) do
+      {_index, key} ->
+        component_id = __MODULE__.Render.table_row_var_id(socket.assigns.uid, key, target["var_key"])
+        send(self(), {:asset_ready, %{target | "component_id" => component_id, "row_key" => nil}, asset})
+        {:ok, socket}
+
+      nil ->
+        {:ok, BrandoAdmin.Toast.upload_row_gone(socket)}
     end
   end
 
@@ -485,8 +487,6 @@ defmodule BrandoAdmin.Components.Form.Block do
     belongs_to = socket.assigns.belongs_to
     changeset = form.source
     block_cs = get_block_changeset(changeset, belongs_to)
-
-    if msg[:saved?], do: announce_saved_rows(socket.assigns[:form], block_cs, belongs_to)
 
     socket
     |> assign(:replaced, {socket.assigns[:form], form, System.monotonic_time(:millisecond)})
@@ -1310,7 +1310,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   # belong to them and other changes in the batch reach them directly.
   defp replace_children(socket, _block_cs, %{cascade?: false}), do: socket
 
-  defp replace_children(socket, block_cs, msg) do
+  defp replace_children(socket, block_cs, _msg) do
     %{current_user_id: current_user_id, id: id} = socket.assigns
 
     children =
@@ -1327,8 +1327,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       send_update(__MODULE__,
         id: "#{id}-child-#{child_uid}",
         event: "replace_form",
-        form: child_form,
-        saved?: msg[:saved?]
+        form: child_form
       )
     end
 
@@ -1406,9 +1405,9 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   defp put_var_change(block, {row_key, var_key}, field, value) do
-    rows = SubformHelpers.current_entries(block, :table_rows)
+    rows = TableRows.entries(block)
 
-    with index when is_integer(index) <- Enum.find_index(rows, &(SubformHelpers.row_key(&1) == row_key)),
+    with {index, _key} <- TableRows.find(rows, row_key),
          {row, path} <- put_var_change(Enum.at(rows, index), %{key: var_key, index: nil}, field, value) do
       updated = List.replace_at(rows, index, row)
       {Changeset.put_assoc(block, :table_rows, updated), ["table_rows", to_string(index) | path]}
@@ -3489,24 +3488,6 @@ defmodule BrandoAdmin.Components.Form.Block do
       |> assign(:ref_media_selection, selection)
     end
   end
-
-  # After a save the table rows this block showed as new have ids: an upload
-  # started in one names its new key (`Hooks`, `:saved_row_keys`). Only from
-  # the block's own form: the save's blocks come from the edit session,
-  # without the rows' keys.
-  defp announce_saved_rows(%Phoenix.HTML.Form{source: shown}, saved_block, belongs_to) do
-    shown_rows = shown |> get_block_changeset(belongs_to) |> SubformHelpers.current_entries(:table_rows)
-    saved_rows = SubformHelpers.current_entries(saved_block, :table_rows)
-
-    keys =
-      shown_rows
-      |> SubformHelpers.saved_pairs(saved_rows)
-      |> Enum.flat_map(fn {row, saved} -> SubformHelpers.saved_row_key(row, saved) end)
-
-    if keys != [], do: send(self(), {:saved_row_keys, Map.new(keys)})
-  end
-
-  defp announce_saved_rows(_form, _saved_block, _belongs_to), do: nil
 
   @doc """
   Gets the block changeset depending on whether it belongs to the root or not.

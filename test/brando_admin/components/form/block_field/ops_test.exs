@@ -564,7 +564,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       live = apply!(base, {:set_field, "b", ["block", "table_rows"], {:list, rows_then, rows_then ++ [added]}, 0})
 
       held = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5}]}}})
-      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [hd(rows_then), added]
+      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [%{"id" => 5}, added]
     end
 
     # A gallery's objects sit under a map in a ref, so a diff holds them

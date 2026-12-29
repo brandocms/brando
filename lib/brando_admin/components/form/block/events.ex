@@ -3,14 +3,12 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   import Phoenix.LiveView, only: [attach_hook: 4, push_event: 3, send_update: 2]
   import Phoenix.Component
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
-  alias Brando.Content.BlockIdentity
   alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Block.TableRows
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
-  alias BrandoAdmin.Components.Form.Input.SubformHelpers
-  alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
@@ -583,14 +581,11 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end)
 
-    params = restore_media(params, applied_block, socket, media_target(event))
+    params = params |> settle_rows(socket) |> restore_media(applied_block, socket, media_target(event))
 
     updated_changeset =
       block_for_changeset
       |> Brando.Content.Block.block_changeset(params, current_user_id)
-      # A moved child's rows are inserts. Each may keep one sync uid from
-      # the rows this child showed before the sort.
-      |> BlockIdentity.keep(%{uid => applied_block})
       |> Map.put(:action, :validate)
 
     force_render? = Block.should_force_live_preview_update?(changeset, updated_changeset, socket.assigns.belongs_to)
@@ -687,7 +682,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         end
       end
 
-    params = restore_media(params, applied_block, socket, media_target(event))
+    params = params |> settle_rows(socket) |> restore_media(applied_block, socket, media_target(event))
 
     updated_changeset =
       block_for_changeset
@@ -750,16 +745,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         changeset
       end
 
-    # Get current table_rows as changesets/structs
-    # Filter out rows with :replace or :delete actions - these cannot be reused in put_assoc
-    current_rows =
-      block_changeset
-      |> get_assoc_list(:table_rows)
-      |> Enum.map(fn
-        %Ecto.Changeset{} = cs -> cs
-        struct -> Ecto.Changeset.change(struct)
-      end)
-      |> Enum.reject(fn cs -> cs.action in [:replace, :delete] end)
+    current_rows = TableRows.entries(block_changeset)
 
     # Calculate next sequence
     max_sequence =
@@ -767,7 +753,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       |> Enum.map(fn cs -> Ecto.Changeset.get_field(cs, :sequence) || 0 end)
       |> Enum.max(fn -> -1 end)
 
+    # Its sync uid names the row from now on, before and after the first save
+    # and in every editor's form (`TableRows`)
     new_row_struct = %Brando.Content.TableRow{
+      sync_uid: Brando.Utils.generate_uid(),
       sequence: max_sequence + 1,
       # Do not initialize with maps here, let put_assoc handle it
       vars: []
@@ -778,9 +767,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       |> Ecto.Changeset.change()
       |> Ecto.Changeset.put_assoc(:vars, vars)
       |> Map.put(:action, :insert)
-      # A key of its own, which the row renders back, so an upload into it
-      # reaches it after a reorder (`Render.table/1`)
-      |> SubformHelpers.new_row()
 
     # Insert sends the index of the row it sits above; Add row has none and
     # appends. `sequence` follows the rows' order when the block is cast.
@@ -941,19 +927,24 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> restore_row_media(socket, target)
   end
 
-  # The changesets still have the keys of new rows. The applied structs
-  # have lost them, and a row's position can change during a reorder.
-  defp restore_row_media(%{"table_rows" => rows} = params, %{assigns: %{owned_row_media: owned} = assigns}, target)
+  # Root params nest the block one level down, as in `restore_media/4`.
+  defp settle_rows(%{"block" => nested} = params, socket) when is_map(nested),
+    do: Map.put(params, "block", settle_rows(nested, socket))
+
+  defp settle_rows(params, socket), do: TableRows.settle(params, current_rows(socket))
+
+  defp current_rows(%{assigns: assigns}),
+    do: assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> TableRows.entries()
+
+  # A row's position can change during a reorder; its key does not.
+  defp restore_row_media(%{"table_rows" => rows} = params, %{assigns: %{owned_row_media: owned}} = socket, target)
        when is_map(rows) do
-    current =
-      assigns.form.source
-      |> Block.get_block_changeset(assigns.belongs_to)
-      |> SubformHelpers.current_entries(:table_rows)
-      |> Map.new(&{SubformHelpers.row_key(&1), &1})
+    entries = current_rows(socket)
+    current = entries |> TableRows.keys() |> Enum.zip(entries) |> Map.new()
 
     restored =
       Map.new(rows, fn {index, row} ->
-        key = PendingRows.param_key(row)
+        key = TableRows.posted_key(row, entries)
 
         if owned[key] && current[key] do
           applied = Changeset.apply_changes(current[key])

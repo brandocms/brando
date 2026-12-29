@@ -1183,6 +1183,7 @@ defmodule Brando.Translations do
 
   # A block the pending version added is new to the form, which gives it a
   # fresh `sync_uid`; put back the one the source assigned, found by `uid`.
+  # Its table rows bring theirs along (`Block.table_row_changeset/5`).
   defp restore_sync_identities(changeset, schema, reference) do
     blocks = reference_blocks(reference, schema)
 
@@ -1216,7 +1217,6 @@ defmodule Brando.Translations do
 
     block
     |> restore_block_identity(reference)
-    |> restore_table_rows(reference)
     |> restore_children(blocks)
   end
 
@@ -1224,33 +1224,6 @@ defmodule Brando.Translations do
     do: Changeset.force_change(block, :sync_uid, sync_uid)
 
   defp restore_block_identity(block, _reference), do: block
-
-  # New table rows take the identity of the pending version's row at the same
-  # position: they were restored from it in order.
-  defp restore_table_rows(block, nil), do: block
-
-  defp restore_table_rows(block, reference) do
-    case Changeset.get_change(block, :table_rows) do
-      rows when is_list(rows) ->
-        reference_rows = loaded_list(reference.table_rows)
-
-        rows =
-          rows
-          |> kept_rows()
-          |> Enum.with_index()
-          |> Enum.map(fn {row, index} -> restore_row_identity(row, Enum.at(reference_rows, index)) end)
-
-        Changeset.put_change(block, :table_rows, rows)
-
-      _ ->
-        block
-    end
-  end
-
-  defp restore_row_identity(%Changeset{data: %{id: nil}} = row, %{sync_uid: sync_uid}) when not is_nil(sync_uid),
-    do: Changeset.force_change(row, :sync_uid, sync_uid)
-
-  defp restore_row_identity(row, _reference), do: row
 
   defp restore_children(block, blocks) do
     case Changeset.get_change(block, :children) do

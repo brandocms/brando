@@ -146,13 +146,15 @@ defmodule Brando.EditSession.Data do
 
   @doc """
   Carry the work an editor holds (`held`, built on `held_base`) onto the
-  session's state of a known field. Nothing to carry is `:joined`.
+  session's state of a known field. Nothing to carry is `:joined`. The table
+  rows it knows to be removed count as work: another editor who came back
+  first can still have typed in one.
   """
   @spec merge_held(t(), field(), Ops.t(), Ops.t()) :: {:joined | {:merged, [String.t()]}, t()}
   def merge_held(%__MODULE__{} = data, field, %Ops{} = held, %Ops{} = held_base) do
     entry = Map.fetch!(data.fields, field)
 
-    if Ops.pristine?(held, held_base) do
+    if Ops.pristine?(held, held_base) and held.removed_rows == %{} do
       {:joined, data}
     else
       # The session's rows, not the joiner's: a joiner whose blocks are the
@@ -322,8 +324,9 @@ defmodule Brando.EditSession.Data do
       entry ->
         {state, conflicts, marks} = rebased_state(entry, new_base, mode, now)
         # the rows' ids stay for blocks that had unsaved work when the save
-        # read them: ops made then name new rows by uid
-        state = Ops.keep_rel_ids(state, Ops.edited(entry.state))
+        # read them: ops made then name new rows by uid, and for blocks whose
+        # rows it changed: ops made before name the rows there were
+        state = Ops.keep_rel_ids(state, Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base))
         new_base = Ops.keep_rel_ids(new_base, Map.keys(state.rel_ids), rows: :all)
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: entry.rev + 1})
         {:ok, put_field(data, field, entry), conflicts}
@@ -344,7 +347,7 @@ defmodule Brando.EditSession.Data do
           entry.log
           |> Enum.filter(fn {op_rev, _op} -> op_rev > rev end)
           |> Enum.reverse()
-          |> Enum.reduce(Ops.adopt_keys(new_base, entry.state), &replay/2)
+          |> Enum.reduce(saved_state(new_base, entry), &replay/2)
 
         {state, [], entry.marks |> Map.delete(client) |> expire_marks(now)}
 
@@ -360,6 +363,10 @@ defmodule Brando.EditSession.Data do
     {state, conflicts} = Ops.carry(entry.state, entry.base, new_base)
     {state, conflicts, expire_marks(entry.marks, now)}
   end
+
+  # The rows a save wrote, with what the state knows and they do not say
+  defp saved_state(new_base, entry),
+    do: new_base |> Ops.adopt_keys(entry.state) |> Ops.keep_removed_rows(entry.state, entry.base)
 
   # An op that no longer applies is an insert the save already made or a
   # delete of a row it already removed: its effect is in the rows.

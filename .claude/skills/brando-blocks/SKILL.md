@@ -245,11 +245,37 @@ block_module.changeset(entry_block, params, user_id)
 longer has (`drop_vanished_rows/3`). For new blocks (nil ID): filters out `:replace` action
 from refs/vars, sets `sync_uid`, forces `:insert` action.
 
+### Table rows
+
+A table row is named by its `sync_uid` from the moment it is added
+(`add_table_row`), before any save and in every editor's form. The row posts it as
+a hidden input, and the cast keeps it for a row without an id
+(`Block.table_row_changeset/5`), each once per block; a saved row's is its own.
+So params for a copy of a block have to leave it out (`rename_block/2`,
+`as_new_block/1`, `Blocks.duplicate_table_row/2`).
+
+- `Block.TableRows` has the rows of a block's form and their keys (`keys/1`,
+  `row-<sync uid>`), which name them to uploads, pickers and `owned_row_media`,
+  and in the id of the `RenderVar` in each cell. None of it changes when a save
+  gives the row an id.
+- `TableRows.settle/2` runs on `validate_block` params before the cast: the browser
+  lists every row it shows, so a row it leaves out was added since it was
+  rendered, and is put back. Removing a row posts it, with its index in
+  `drop_table_row_ids`.
+- In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
+  every name of a removed row, so a cell edit, a move or a browser's old list
+  that still has it changes nothing, in either arrival order, after a save and
+  after a rejoin.
+- A list op merges table rows cell by cell, and a row's `"sequence"` is its place
+  in the list, not a change to it.
+- After a save, `rel_ids` names the new rows' ids by sync uid and their cells' by
+  row and var key, for ops made before it.
+
 ### validate_block — Two Variants
 
 **Child block** (`"child_block"` params):
 1. `apply_changes(changeset)` to get struct with in-memory modifications
-2. Filter table_rows to persisted only (with IDs)
+2. Filter table_rows to persisted only (with IDs); new rows come from the params, by `sync_uid`
 3. Restore `original_block_identifiers` from socket assigns
 4. Clear vars/refs for new blocks (nil ID) to avoid duplicate PK warnings
 5. `Block.block_changeset(block_for_changeset, params, user_id)`

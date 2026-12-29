@@ -1,0 +1,275 @@
+defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
+  # A block's table rows in the op store and in the edit session: a row is
+  # one row from the moment it is added, named by its sync uid until a save
+  # gives it an id, and once it is removed nothing brings it back.
+  use ExUnit.Case, async: true
+
+  alias Brando.EditSession.Data
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+
+  @field :entry_blocks
+
+  # The block "a" as it is loaded: each row `{id, sync uid, var id}`
+  defp loaded(rows) do
+    rows =
+      for {id, sync_uid, var_id} <- rows,
+          do: %{id: id, sync_uid: sync_uid, vars: [%{id: var_id, key: "name"}]}
+
+    Ops.from_entry_blocks([%{id: 1, block: %{uid: "a", id: 10, children: [], table_rows: rows}}])
+  end
+
+  # A row as a form's snapshot holds it
+  defp row(names, value, sequence \\ 0),
+    do: Map.merge(%{"sequence" => sequence, "vars" => [%{"key" => "name", "value" => value}]}, names)
+
+  defp rows_op(before, after_list), do: {:set_field, "a", ["block", "table_rows"], {:list, before, after_list}, nil}
+
+  defp cell_op(name, rows, value) do
+    path = ["block", {:at, "table_rows", name, rows}, {:at, "vars", {"key", "name"}, [%{"key" => "name"}]}, "value"]
+    {:set_field, "a", path, value, nil}
+  end
+
+  defp apply!(state, op) do
+    {:ok, state} = Ops.apply_op(state, op)
+    state
+  end
+
+  defp submit!(data, op) do
+    {:ok, data} = Data.apply_op(data, @field, op)
+    data
+  end
+
+  defp session(base) do
+    {:seeded, data} = Data.join(Data.new(1), @field, base, base)
+    data
+  end
+
+  defp saved(data, rows) do
+    {:ok, data, []} = Data.rebase(data, @field, loaded(rows), {:client, :a}, 0)
+    data
+  end
+
+  # What a save writes: each row's names and its first cell
+  defp rows(%Data{} = data), do: data |> Data.state(@field) |> rows()
+
+  defp rows(%Ops{} = state) do
+    {:ok, params} = Ops.materialize_root(state, "a")
+    params["block"]["table_rows"]
+  end
+
+  defp names(state), do: Enum.map(rows(state), &(&1["id"] || &1["sync_uid"]))
+  defp values(state), do: Enum.map(rows(state), &(&1["vars"] |> hd() |> Map.get("value")))
+
+  @alice %{"id" => 1, "sync_uid" => "r1"}
+  @carol %{"sync_uid" => "new"}
+
+  describe "a removed row" do
+    test "stays removed when an edit of one of its cells arrives late" do
+      before = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
+      removal = rows_op(before, [row(@alice, "Alice")])
+      late = cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla")
+
+      state = [{1, "r1", 11}] |> loaded() |> apply!(rows_op([row(@alice, "Alice")], before))
+
+      for ops <- [[removal, late], [late, removal]] do
+        assert ops |> Enum.reduce(state, &apply!(&2, &1)) |> names() == [1]
+      end
+    end
+
+    test "that was saved stays removed, before and after the save that deletes it" do
+      base = loaded([{1, "r1", 11}, {2, "r2", 12}])
+      before = [row(@alice, "Alice"), row(%{"id" => 2, "sync_uid" => "r2"}, "Bob", 1)]
+      late = cell_op({"id", 2}, [%{"id" => 1}, %{"id" => 2}], "Bobby")
+
+      data = base |> session() |> submit!(rows_op(before, [hd(before)]))
+      assert data |> submit!(late) |> names() == [1]
+
+      data = data |> Data.mark_save(@field, :a, 0) |> submit!(late) |> saved([{1, "r1", 11}])
+      assert rows(data) == nil
+      assert data |> submit!(late) |> rows() == nil
+    end
+
+    test "that was never saved stays removed after a save" do
+      base = loaded([{1, "r1", 11}])
+      with_carol = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
+      late = cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla")
+
+      data =
+        base
+        |> session()
+        |> submit!(rows_op([row(@alice, "Alice")], with_carol))
+        |> submit!(rows_op(with_carol, [row(@alice, "Alice")]))
+        |> Data.mark_save(@field, :a, 0)
+        |> submit!(late)
+        |> saved([{1, "r1", 11}])
+
+      assert rows(data) == nil
+      assert data |> submit!(late) |> rows() == nil
+    end
+
+    test "is not brought back by another editor moving or adding rows meanwhile" do
+      bob = %{"id" => 2, "sync_uid" => "r2"}
+      base = loaded([{1, "r1", 11}, {2, "r2", 12}])
+      before = [row(@alice, "Alice"), row(bob, "Bob", 1)]
+      removal = rows_op(before, [row(bob, "Bob")])
+      # every row's sequence follows its place, so moving one changes them all
+      added = rows_op(before, [row(@carol, "Carol"), row(@alice, "Alice", 1), row(bob, "Bob", 2)])
+
+      for ops <- [[removal, added], [added, removal]] do
+        assert ops |> Enum.reduce(base, &apply!(&2, &1)) |> names() == ["new", 2]
+      end
+    end
+
+    test "is not brought back by a browser that still showed it" do
+      with_carol = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
+
+      state =
+        [{1, "r1", 11}]
+        |> loaded()
+        |> apply!(rows_op([row(@alice, "Alice")], with_carol))
+        |> apply!(rows_op(with_carol, [row(@alice, "Alice")]))
+
+      stale = rows_op([row(@alice, "Alice")], [row(@alice, "Alice"), row(@carol, "Carla", 1)])
+      assert Ops.removed_rows?(state, stale)
+      assert state |> apply!(stale) |> names() == [1]
+    end
+
+    test "stays removed when its editors come back to a new session, whoever is first" do
+      base = loaded([{1, "r1", 11}])
+      with_carol = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
+      shared = apply!(base, rows_op([row(@alice, "Alice")], with_carol))
+      removed = apply!(shared, rows_op(with_carol, [row(@alice, "Alice")]))
+      edited = apply!(shared, cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla"))
+
+      for [first, second] <- [[removed, edited], [edited, removed]] do
+        {:seeded, data} = Data.join(Data.new(1), @field, base, first)
+        {{:merged, []}, data} = Data.join(data, @field, base, second)
+        assert data |> names() == [1]
+      end
+    end
+
+    test "by a write outside the editor takes the unsaved edits in it along" do
+      base = loaded([{1, "r1", 11}, {2, "r2", 12}])
+      late = cell_op({"id", 2}, [%{"id" => 1}, %{"id" => 2}], "Bobby")
+
+      data = base |> session() |> submit!(late)
+      {:ok, data, []} = Data.rebase(data, @field, loaded([{1, "r1", 11}]), :carry, 0)
+      assert data |> names() == [1]
+      assert data |> submit!(late) |> names() == [1]
+    end
+
+    test "does not take the rows another write put in its place along" do
+      base = loaded([{1, "r1", 11}, {2, "r2", 12}])
+      late = cell_op({"id", 2}, [%{"id" => 1}, %{"id" => 2}], "Bobby")
+
+      for {rows, ids} <- [
+            {[{1, "r1", 11}, {2, "r2", 12}, {3, "r3", 13}], [1, 2, 3]},
+            {[{8, "r1", 81}, {9, "r2", 91}], [8, 9]}
+          ] do
+        data = base |> session() |> submit!(late)
+        {:ok, data, []} = Data.rebase(data, @field, loaded(rows), :carry, 0)
+        assert names(data) == ids
+      end
+    end
+
+    test "comes back with a recovery copy that holds it" do
+      base = loaded([{1, "r1", 11}])
+      with_carol = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
+
+      state =
+        base
+        |> apply!(rows_op([row(@alice, "Alice")], with_carol))
+        |> apply!(rows_op(with_carol, [row(@alice, "Alice")]))
+
+      copy = apply!(base, {:update, "a", %{"block" => %{"table_rows" => with_carol}}})
+      state = apply!(state, {:carry, copy, base})
+      assert values(state) == ["Alice", "Carol"]
+
+      assert state |> apply!(cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla")) |> values() == [
+               "Alice",
+               "Carla"
+             ]
+    end
+  end
+
+  describe "a new row" do
+    test "and its cells keep their ids when the first save replays what was typed meanwhile" do
+      # two new rows holding the same values
+      one = %{"sync_uid" => "one"}
+      two = %{"sync_uid" => "two"}
+
+      data =
+        []
+        |> loaded()
+        |> session()
+        |> submit!(rows_op([], [row(one, "Same")]))
+        |> submit!(rows_op([row(one, "Same")], [row(one, "Same"), row(two, "Same", 1)]))
+        |> Data.mark_save(@field, :a, 0)
+        |> submit!(cell_op({"sync_uid", "two"}, [one, two], "Changed"))
+        |> saved([{5, "one", 51}, {6, "two", 61}])
+
+      assert [%{"id" => 5} = first, %{"id" => 6, "vars" => [%{"id" => 61, "value" => "Changed"}]}] = rows(data)
+      refute Map.has_key?(first, "vars")
+
+      # an editor who has not seen the save yet
+      data = submit!(data, cell_op({"sync_uid", "one"}, [one, two], "Also"))
+      assert [%{"id" => 5, "vars" => [%{"id" => 51, "value" => "Also"}]}, %{"id" => 6}] = rows(data)
+    end
+
+    test "and its cells keep their ids when it is moved during the first save" do
+      one = %{"sync_uid" => "one"}
+      two = %{"sync_uid" => "two"}
+
+      data =
+        []
+        |> loaded()
+        |> session()
+        |> submit!(rows_op([], [row(one, "A"), row(two, "B", 1)]))
+        |> Data.mark_save(@field, :a, 0)
+        |> submit!(rows_op([row(one, "A"), row(two, "B", 1)], [row(two, "B"), row(one, "Ada", 1)]))
+        |> saved([{5, "one", 51}, {6, "two", 61}])
+
+      assert [%{"id" => 6}, %{"id" => 5, "vars" => [%{"id" => 51, "value" => "Ada"}]}] = rows(data)
+    end
+
+    test "added by a save stays when an edit made before it arrives" do
+      base = loaded([{1, "r1", 11}])
+
+      data =
+        base
+        |> session()
+        |> submit!(rows_op([row(@alice, "Alice")], [row(@alice, "Alice"), row(@carol, "Carol", 1)]))
+        |> Data.mark_save(@field, :a, 0)
+        |> saved([{1, "r1", 11}, {2, "new", 21}])
+        |> submit!(cell_op({"id", 1}, [%{"id" => 1}], "Alicia"))
+
+      assert data |> names() == [1, 2]
+    end
+  end
+
+  test "rows two editors add at once are both there, each once" do
+    base = loaded([{1, "r1", 11}])
+    before = [row(@alice, "Alice")]
+    mine = rows_op(before, before ++ [row(@carol, "Same", 1)])
+    theirs = rows_op(before, before ++ [row(%{"sync_uid" => "other"}, "Same", 1)])
+
+    for ops <- [[mine, theirs], [theirs, mine]] do
+      assert ops |> Enum.reduce(base, &apply!(&2, &1)) |> names() |> Enum.sort() == [1, "new", "other"]
+    end
+  end
+
+  test "moving a row keeps what another editor changed in it and the rows around it" do
+    bob = %{"id" => 2, "sync_uid" => "r2"}
+    base = loaded([{1, "r1", 11}, {2, "r2", 12}])
+    before = [row(@alice, "Alice"), row(bob, "Bob", 1)]
+    names = [%{"id" => 1}, %{"id" => 2}]
+
+    state =
+      base
+      |> apply!(cell_op({"id", 1}, names, "Alicia"))
+      |> apply!(cell_op({"id", 2}, names, "Bobby"))
+      |> apply!(rows_op(before, [row(bob, "Bob"), row(@alice, "Alice", 1)]))
+
+    assert values(state) == ["Bobby", "Alicia"]
+  end
+end

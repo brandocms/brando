@@ -58,10 +58,11 @@ defmodule Brando.Uploads.AssetIntent do
   # kept to a conservative charset since it does reach the DOM as an id.
   @ref_format ~r/^[A-Za-z0-9_-]{1,64}$/
 
-  # The row of a list the target is in (`SubformHelpers.row_key/1`: `id-…`
-  # or a new row's `new-…`). The browser sends it with the row's index in
+  # The row of a list the target is in (a subform's, `SubformHelpers.row_key/1`:
+  # `id-…` or a new row's `new-…`; a block table's, `Block.TableRows.keys/1`:
+  # `row-…` or `id-…`). The browser sends it with the row's index in
   # `path`, so the delivery finds the row where it is by then.
-  @row_key_format ~r/^(id|new)-[A-Za-z0-9_-]{1,64}$/
+  @row_key_format ~r/^(id|new|row)-[A-Za-z0-9_-]{1,64}$/
 
   # Upload targets that only accept some asset types. Kinds not listed accept any.
   @compatible_asset_types %{
