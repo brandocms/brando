@@ -33,9 +33,10 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   def work(socket, opts \\ []) do
     if EntryRows.lists(socket) != %{} do
       ctx = EntryRows.context(socket, Keyword.take(opts, [:entry]))
-      {ctx, edits} = from_browser(ctx, opts[:page], opts[:params])
+      user_id = EntryRows.user_id(socket)
+      {ctx, edits} = from_browser(ctx, opts[:page], opts[:params], user_id)
       ctx = EntryRows.try_edits(socket, ctx, EntryRows.allowed(socket, ctx, edits))
-      work = Recovery.own(ctx, EntryRows.user_id(socket))
+      work = Recovery.own(ctx, user_id)
       work = %{work | "own" => Enum.filter(work["own"], &storable?(socket, ctx, &1))}
       alone = alone(socket, ctx, work)
       unsent = if opts[:params], do: MapSet.new(edits, & &1.key), else: MapSet.new()
@@ -46,15 +47,15 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   def pending?(nil), do: false
   def pending?(work), do: work["own"] != []
 
-  defp from_browser(ctx, {params, marker, offline}, _) do
+  defp from_browser(ctx, {params, marker, offline}, _, user_id) do
     ctx = Rows.with_registers(ctx, ctx.state.layer)
-    {ctx, Recovery.page_edits(ctx, params, marker, offline, source: :input)}
+    {ctx, Recovery.page_edits(ctx, params, marker, offline, source: :input, user_id: user_id)}
   end
 
-  defp from_browser(ctx, _, params) when is_map(params),
+  defp from_browser(ctx, _, params, _) when is_map(params),
     do: {ctx, Changes.event(ctx, params, nil, source: :input, shown: Rows.shown(ctx, Rows.event_rev(params)))}
 
-  defp from_browser(ctx, _, _), do: {ctx, []}
+  defp from_browser(ctx, _, _, _), do: {ctx, []}
 
   defp storable?(socket, ctx, %{"op" => "type", "value" => value} = operation) do
     case Recovery.key(ctx, operation) do
@@ -167,7 +168,8 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     else
       ctx = EntryRows.context(socket)
       used = MapSet.union(ctx.state.used, ctx |> Recovery.page(marker) |> Changes.used(params))
-      edits = Recovery.page_edits(ctx, params, marker, offline, source: :input, identity: identity)
+      opts = [source: :input, identity: identity, user_id: EntryRows.user_id(socket)]
+      edits = Recovery.page_edits(ctx, params, marker, offline, opts)
       edits = Enum.map(EntryRows.allowed(socket, ctx, edits), &let_go(&1, EntryRows.try_edits(socket, ctx, edits)))
       socket |> EntryRows.put_state(%{ctx.state | used: used}) |> EntryRows.submit(edits)
     end

@@ -1300,7 +1300,6 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert hd(stored(c.entry)).note == %{language => "By A", other => "By B"}
   end
 
-  # As in the entry's own inputs: what the form doesn't show isn't saved
   # The browser writes it into its own input, and sends it with the heading
   describe "a slug that follows the heading of its row" do
     @describetag sections: [%{heading: "One"}, %{heading: "Two", slug: "two"}]
@@ -1339,8 +1338,29 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       save(a)
       assert [%{slug: nil}, %{slug: "two"}, %{slug: "three-by-b"}] = stored(c.entry)
     end
+
+    test "follows what its editor typed offline too", c do
+      {a, b} = editors(c, "slugs")
+      type_heading(a, 0, "One by", "one-by")
+      await(fn -> slugs(b) == ["one-by", "two"] end)
+      page = params(a)
+      kill_live(a)
+      a = open(c.conns.a, c.entry, "slugs")
+
+      page =
+        page
+        |> put_in(["brochure" | heading(0)], "One by A")
+        |> put_in(["brochure", "sections", "0", "slug"], "one-by-a")
+        |> Map.merge(%{"__offline_edits" => "brochure[sections][0][heading]", "_target" => ["image_editor_upload"]})
+
+      a |> target() |> render_hook("recover_form", page)
+      for view <- [a, b], do: await(fn -> slugs(view) == ["one-by-a", "two"] end)
+      save(a)
+      assert [%{heading: "One by A", slug: "one-by-a"}, _] = stored(c.entry)
+    end
   end
 
+  # As in the entry's own inputs: what the form doesn't show isn't saved
   test "what was typed in an input the row then hides waits until it is shown again", c do
     {a, b} = editors(c)
     change(a, ["sections", "0", "kind"], "link")
