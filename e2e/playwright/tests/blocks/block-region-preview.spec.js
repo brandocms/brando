@@ -151,7 +151,10 @@ test('a delayed region open yields to a newer field, unlink, scroll, outline blo
   const container = page.locator('.block[data-block-type="container"]')
   await page.getByRole('button', { name: 'Config', exact: true }).first().click()
   await page.getByRole('button', { name: 'Block outline' }).click()
-  await selectThen(page.locator(`#outline-${await container.getAttribute('data-block-uid')} > .outline-item-row`))
+  const row = page.locator(`#outline-${await container.getAttribute('data-block-uid')} > .outline-item-row`)
+  // The outline fills with a reply of its own, which must not be held back.
+  await expect(row).toBeVisible()
+  await selectThen(row)
   await expect(drawer).toHaveCount(0)
   await expect.poll(() => container.evaluate(el => Math.round(el.parentElement.getBoundingClientRect().top))).toBe(50)
   await page.locator('[id^="block-field-"][id$="-outline"]').getByRole('button', { name: 'Close' }).click()

@@ -48,6 +48,8 @@ test.describe('Going to a block', () => {
   const openOutline = async page => {
     await page.getByRole('button', { name: 'Oppsett', exact: true }).first().click()
     await page.getByRole('button', { name: 'Blokkdisposisjon' }).click()
+    // Its rows come with a reply.
+    await expect(outline(page).locator('.outline-item-row').first()).toBeVisible()
   }
 
   const chooseInOutline = async (page, block) => {
