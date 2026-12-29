@@ -6,6 +6,7 @@ import { syncLV } from '../../utils'
 
 test('reorder menu items', async ({ page }) => {
   await page.goto('/admin')
+  await syncLV(page)
   await page.getByText('Configuration').click()
   await page.locator('#nav-sections').getByRole('link', { name: 'Navigation' }).click()
   await expect(page).toHaveURL('/admin/config/navigation/menus')
