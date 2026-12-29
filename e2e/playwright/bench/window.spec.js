@@ -33,7 +33,7 @@ test.setTimeout(600000)
 
 const memory = () => {
   if (!process.env.BENCH_MEMORY) return null
-  const out = execFileSync('mise', ['exec', '--', 'elixir', '--sname', 'measure', '--cookie', 'benchcookie', process.env.BENCH_MEMORY], { encoding: 'utf8' })
+  const out = execFileSync('elixir', ['--sname', 'measure', '--cookie', 'benchcookie', process.env.BENCH_MEMORY], { encoding: 'utf8' })
   return Number(/lv_post=([\d.]+)/.exec(out)[1])
 }
 

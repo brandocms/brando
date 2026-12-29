@@ -96,7 +96,7 @@ const measure = async (page, label, blocks) => {
   await step('pickModuleSet', () =>
     page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
   )
-  await step('pickModule', () => page.getByRole('button', { name: 'Styled Header' }).click())
+  await step('pickModule', () => page.locator('.module-picker').getByRole('button', { name: 'Styled Header' }).click())
 
   const total = Object.values(row.steps).reduce((a, s) => a + s.wall, 0)
   row.total = total

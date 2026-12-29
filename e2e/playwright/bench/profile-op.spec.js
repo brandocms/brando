@@ -38,7 +38,7 @@ const OPS = {
   insert: async (page) => {
     await page.getByRole('button', { name: 'Add block' }).last().click()
     await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await page.getByRole('button', { name: 'Styled Header' }).click()
+    await page.locator('.module-picker').getByRole('button', { name: 'Styled Header' }).click()
     await syncLV(page, 60000)
   },
   // Open the outline drawer: 45 KB of payload, ~1 s of server time.

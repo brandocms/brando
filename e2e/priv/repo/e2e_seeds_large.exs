@@ -9,8 +9,9 @@
 #
 #   /bench-flat-5, /bench-flat-20, /bench-flat-40, /bench-flat-115
 #                  flat entries, mixed module types. 20 is the most that open
-#                  with every block on the page (`Form.light_block_limit/0`). 115 is the regime that produced the worst numbers in
-#                  this repo's history (see the assessment doc).
+#                  with every block on the page (`Form.light_block_limit/0`).
+#                  115 is the regime that produced the worst numbers in this
+#                  repo's history (see the assessment doc).
 #   /bench-nested  40 root containers x 1 multi block x 2 entries = 160 blocks
 #                  across 3 nesting levels
 #   /bench-entry-consumers  115 blocks whose module reads `{{ entry.title }}`,

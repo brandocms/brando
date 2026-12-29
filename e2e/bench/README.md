@@ -11,7 +11,7 @@ Background and results: `.claude/plans/block-editor-architecture/`.
 cd e2e && source .envrc && MIX_ENV=e2e mix run priv/repo/e2e_seeds_large.exs
 ```
 
-Builds `/bench-flat-5`, `/bench-flat-40`, `/bench-flat-115` (five mixed module
+Builds `/bench-flat-5`, `/bench-flat-20`, `/bench-flat-40`, `/bench-flat-115` (five mixed module
 types) and `/bench-nested` (40 containers × multi × 2 entries = 160 blocks over
 3 levels). Idempotent. Writes entry ids to
 `e2e/playwright/bench/fixture-ids.json` (gitignored).
@@ -26,6 +26,24 @@ pnpm playwright test --config bench/playwright.bench.config.js
 Records, per entry size: mount payload + wall clock, single-edit in/out bytes
 (first block and last block), insert latency, save latency. Prints `BENCH_ROW`
 JSON per entry.
+
+### The blocks near the editor
+
+A long entry opens with its first blocks and draws the others as the editor
+gets near them. `bench/window.spec.js` scrolls through each entry:
+
+```sh
+cd e2e/playwright
+pnpm playwright test --config bench/playwright.bench.config.js bench/window.spec.js
+```
+
+Each `WINDOW_BENCH` row has three opens (time until usable, bytes, blocks on the
+page), the requests for more blocks on the way to the end with their bytes and
+the longest patch, and a keystroke in the first and the last block. With
+`BENCH_MEMORY` naming the script of section 3 and the server started as that
+section says, it has the LiveView process's memory at open and at the end too.
+Run one entry at a time for that (`--grep "nested$"`): the process of the test
+before can still be there.
 
 ### Shared text
 

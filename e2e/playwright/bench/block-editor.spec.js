@@ -123,7 +123,7 @@ const measureEntry = async (page, label, entryId, expectedBlocks) => {
   t0 = Date.now()
   await page.getByRole('button', { name: 'Add block' }).last().click()
   await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-  await page.getByRole('button', { name: 'Styled Header' }).click()
+  await page.locator('.module-picker').getByRole('button', { name: 'Styled Header' }).click()
   await syncLV(page, 60000)
   row.insert = { ...since(m), ms: Date.now() - t0 }
 
@@ -149,27 +149,24 @@ const measureEntry = async (page, label, entryId, expectedBlocks) => {
 // say why here, with the measurement.
 //
 // Mount is the number that matters: it is what an editor waits through when
-// opening an entry, and it is the one that scales with block count.
+// opening an entry. A long entry opens with its first 20 blocks and draws the
+// others as the editor gets near them, so it stops growing with the entry
+// there (`bench/window.spec.js` has the way down).
 //
-// Re-measured 2026-10-01 after #2894 (three runs, spread under 0.2%):
+// Measured 2026-12-29:
 //
 //   entry     mount     edit    save
-//   flat-5    368 KB    8.1 KB  49 KB
-//   flat-40   1.42 MB   8.1 KB  53 KB
-//   flat-115  3.64 MB   8.1 KB  63 KB
-//   nested    1.96 MB   3.4 KB  52 KB
-//
-// Most budgets tightened (flat-115 mount 4.38 -> 4.0 MB, edit 11.8 -> 9 KB,
-// save 75 -> 69 KB). Two were already failing before #2894 and are loosened:
-// flat-5 mount (360 -> 405 KB), which is mostly fixed page chrome that grew
-// after the July budget, and nested edit (3.2 -> 3.7 KB, measured 3.5 KB on
-// 2026-10-01 before the change).
+//   flat-5    417 KB    8.0 KB  41 KB
+//   flat-20   870 KB    8.0 KB  42 KB
+//   flat-40   881 KB    7.9 KB  42 KB
+//   flat-115  907 KB    8.0 KB  43 KB
+//   nested    526 KB    3.3 KB  46 KB
 const BUDGETS = {
-  'flat-5': { mount: 405_000, edit: 9_000, save: 54_000 },
-  'flat-40': { mount: 1_560_000, edit: 9_000, save: 59_000 },
-  'flat-115': { mount: 4_000_000, edit: 9_000, save: 69_000 },
-  // Nested mount swung ~9% run to run in July, so its headroom stays wider.
-  nested: { mount: 2_150_000, edit: 3_700, save: 57_000 },
+  'flat-5': { mount: 460_000, edit: 9_000, save: 46_000 },
+  'flat-20': { mount: 960_000, edit: 9_000, save: 46_000 },
+  'flat-40': { mount: 970_000, edit: 9_000, save: 46_000 },
+  'flat-115': { mount: 1_000_000, edit: 9_000, save: 47_000 },
+  nested: { mount: 580_000, edit: 3_700, save: 51_000 },
 }
 
 const assertBudget = (row) => {
