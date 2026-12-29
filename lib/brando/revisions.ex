@@ -490,7 +490,8 @@ defmodule Brando.Revisions do
   As `set_entry_to_revision/5`, except that:
 
     * a field or an association the snapshot does not hold keeps what the entry
-      has now, and a colour that is not valid is left as it is stored;
+      has now, and so does a row or a field that is no different, however old its
+      value: a colour that is not valid stays as it is stored;
     * a block whose row is gone comes back as a new row, under its uid;
     * its blocks keep the module version they had, instead of being synced to
       their modules;
@@ -548,9 +549,10 @@ defmodule Brando.Revisions do
             do: load_for_restore(entry_schema, entry_id, revision),
             else: current_entry
 
-        # A snapshot is put back whole; the caller answers for who may
-        holder = if revision, do: user, else: :system
-        restore_params = prepare_restore_params(target_entry, current_entry, publish?, holder, opts[:form])
+        restore_params =
+          if revision,
+            do: prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
+            else: prepare_snapshot_params(target_entry, current_entry)
 
         changeset =
           current_entry
@@ -757,6 +759,50 @@ defmodule Brando.Revisions do
   @spec restore_params(struct(), struct(), term(), struct() | nil) :: map()
   def restore_params(revision_entry, current_entry, user, form \\ nil),
     do: prepare_restore_params(revision_entry, current_entry, false, user, form)
+
+  # As a revision's, except that the caller answers for who may restore a field.
+  # Only what differs is written: a save settles every value it is given (an
+  # empty text becomes none, a gallery override stored before it had a type is
+  # refused), and one the entry still has as it was is not to change.
+  defp prepare_snapshot_params(snapshot, current_entry) do
+    snapshot
+    |> prepare_restore_params(current_entry, false, :system, nil)
+    |> differing_params(Utils.map_from_struct(current_entry))
+  end
+
+  defp differing_params(params, current) do
+    for {key, value} <- Map.drop(params, [:__meta__, :inserted_at, :updated_at]),
+        {:ok, value} <- [differing_param(value, Map.get(current, key))],
+        into: %{},
+        do: {key, value}
+  end
+
+  defp differing_param(value, value), do: :same
+
+  # A block whose row is gone has no id to name it by (`unlink_gone/1`)
+  defp differing_param([%{} | _] = rows, [%{id: _} | _] = current) do
+    by_id = Map.new(current, &{&1.id, &1})
+    differing = Enum.map(rows, &differing_row(&1, by_id[Map.get(&1, :id)]))
+    if differing == Enum.map(current, &%{id: &1.id}), do: :same, else: {:ok, differing}
+  end
+
+  defp differing_param(%{id: id} = row, %{id: id} = current) when not is_nil(id) do
+    differing = differing_row(row, current)
+    if differing == %{id: id}, do: :same, else: {:ok, differing}
+  end
+
+  # A ref's data of the type it has: its settings, each on its own
+  defp differing_param(%{type: type, data: %{} = data} = ref, %{type: type, data: %{} = current})
+       when not is_map_key(ref, :id),
+       do: {:ok, %{ref | data: differing_params(data, current)}}
+
+  defp differing_param(value, _current), do: {:ok, value}
+
+  # A row the entry still has is named by its id, with what differs
+  defp differing_row(%{id: id} = row, %{id: id} = current) when not is_nil(id),
+    do: row |> differing_params(current) |> Map.put(:id, id)
+
+  defp differing_row(row, _current), do: row
 
   # The entry's expiry is a plan for the entry, not content of the revision:
   # restoring one keeps the expiry the entry has now. So is the trash:

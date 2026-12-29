@@ -70,8 +70,8 @@ msgstr "%{entry} ble kilden til synkroniserte oversettelser etter at forslaget b
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
-msgid "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, or what it referred to may be deleted. Nothing was changed."
-msgstr "%{entry} kan ikke settes tilbake slik den var. Dette ville blitt annerledes: %{fields}. En annen oppføring kan ha tatt verdien, eller det den viste til, kan være slettet. Ingenting ble endret."
+msgid "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, what it referred to may be deleted, or it may no longer be accepted. Nothing was changed."
+msgstr "%{entry} kan ikke settes tilbake slik den var. Dette ville blitt annerledes: %{fields}. En annen oppføring kan ha tatt verdien, det den viste til, kan være slettet, eller den godtas kanskje ikke lenger. Ingenting ble endret."
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format

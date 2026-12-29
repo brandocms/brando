@@ -173,6 +173,27 @@ defmodule Brando.Content.Proposals.BaselineTest do
         assert {changes, c.differing.(:rows, changes)} == {changes, []}
       end
     end
+
+    # A save stores rich text as browsers read it, and leaves comments out
+    test "reads rich text as a save writes it, in rows too, and plain text as it is" do
+      alias Brando.RichTextRows.{Entry, Item, Quote}
+
+      [old, saved] = ["<p>Sea & sun<br/></p>", "<p>Sea &amp; sun<br></p>"]
+
+      for {name, entry} <- [
+            intro: &%Entry{intro: &1},
+            quotes: &%Entry{quotes: [%Quote{text: &1}]},
+            items: &%Entry{items: [%Item{text: &1}]}
+          ] do
+        assert {name, Baseline.differing(entry.(old), entry.(saved))} == {name, []}
+        assert Baseline.differing(entry.(old), entry.(saved <> "<!-- note -->")) == [name]
+      end
+
+      assert Baseline.differing(%Entry{title: "Sea & sun"}, %Entry{title: "Sea &amp; sun"}) == [:title]
+
+      [plain, escaped] = for text <- ["Sea & sun", "Sea &amp; sun"], do: %Entry{quotes: [%Quote{credit: text}]}
+      assert Baseline.differing(plain, escaped) == [:quotes]
+    end
   end
 
   defmodule Relation do

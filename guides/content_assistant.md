@@ -618,8 +618,12 @@ their order, and the texts, variables and references in them. The entries it
 created are deleted. Applying keeps what undo needs with the proposal, so it
 does not depend on the revisions: an entry whose active revision was older
 than its content, after an import for instance, or whose revisions have been
-purged, comes back the same. The entry gets a new revision of how it is after
-the undo.
+purged, comes back the same. What the proposal did not touch is left as it is
+stored. The entry gets a new revision of how it is after the undo.
+
+Two things can differ. Old rich text the proposal replaced comes back as a save
+writes it now: `&` as `&amp;`, for instance. An entry that had no creator keeps
+the one it got when the proposal was applied.
 
 Undo puts back every entry or none, and nothing is changed when it is refused:
 
@@ -628,8 +632,9 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
   for undo is saved on top of it. Set the entry back by hand, or restore the
   revision from before the proposal.
 - **An entry cannot come back as it was.** Another entry has taken its address,
-  or an image, page or tag it had is deleted. The message names the fields. Free
-  the address, or set the entry back by hand.
+  an image, page or tag it had is deleted, or it held an old value that is no
+  longer accepted, such as rich text with a script. The message names the
+  fields. Free the address, or set the entry back by hand.
 - **The proposal was applied before `brando_260`** and what is stored of an
   entry is not certain to be how it was, such as a list the proposal changed.
   The message names the entry. Restore one of its revisions, or set it back by

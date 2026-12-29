@@ -69,7 +69,7 @@ msgstr ""
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
-msgid "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, or what it referred to may be deleted. Nothing was changed."
+msgid "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, what it referred to may be deleted, or it may no longer be accepted. Nothing was changed."
 msgstr ""
 
 #: lib/brando/content/proposals.ex

@@ -785,6 +785,9 @@ defmodule Brando.Content.Proposals.UndoTest do
     update_before!(proposal, c, Map.put(Repo.get!(Receipt, proposal.id).before[key(c)], "revision", nil))
   end
 
+  defp put_block!(uid, values),
+    do: {1, _} = Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^uid), set: values)
+
   describe "what a slot holds is put back whatever its name" do
     setup c, do: %{uid: slots!(c)}
 
@@ -839,6 +842,134 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert {:ok, _} = Proposals.undo(proposal.id, c.user)
       assert stored(Page, c.page.id, c.user) == before
     end
+  end
+
+  describe "old data the proposal did not touch does not stand in the way" do
+    setup c, do: %{uid: slots!(c)}
+
+    test "and is left as it is stored", c do
+      %{id: id} = Repo.get_by!(Brando.Content.Block, uid: c.uid)
+      # From before overrides had a type
+      override = %{"object_id" => to_string(c.image.id), "title" => "Old", "use_default_title" => false}
+      put_slot!(c.uid, "gallery", %{"gallery_object_overrides" => [override]})
+
+      put_slot!(c.uid, "body", %{
+        "text" => "<p>Sea & sun<br/></p>",
+        "extensions" => ["", "bold"],
+        "footnote_module_set" => ""
+      })
+
+      put_slot!(c.uid, "title", %{"class" => " ", "link" => ""})
+      put_slot!(c.uid, "picture", %{"title" => "<p></p>"})
+      put_block!(c.uid, description: "", anchor: " ")
+      Repo.update_all(from(v in Var, where: v.block_id == ^id and v.key == "heading"), set: [value: "  "])
+
+      before = stored(Page, c.page.id, c.user)
+
+      for operation <- [
+            %SetBlockText{target: c.target, block_uid: c.first, ref: "body", text: "<p>Changed</p>"},
+            %MoveBlock{target: c.target, block_uid: c.second, placement: {:before, c.first}},
+            %DeleteBlock{target: c.target, block_uid: c.uid},
+            %SetBlockValues{target: c.target, block_uid: c.uid, values: %{link: "https://example.com/new"}},
+            %SetRefConfig{target: c.target, block_uid: c.uid, ref: "gallery", config: %{display: "list"}},
+            %SetRefConfig{target: c.target, block_uid: c.uid, ref: "body", config: %{type: "lede"}}
+          ] do
+        proposal = apply!([operation], c.user)
+        assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+        assert {operation, stored(Page, c.page.id, c.user)} == {operation, before}
+      end
+    end
+
+    # Utilities has removed the row of the block, so it comes back as a new one
+    test "beside a removed block whose row is gone since", c do
+      put_block!(c.uid, description: "", anchor: " ")
+      put_block!(c.second, description: "")
+      before = stored(Page, c.page.id, c.user)
+
+      for uid <- [c.first, c.second] do
+        proposal = apply!([%DeleteBlock{target: c.target, block_uid: uid}], c.user)
+        {1, _} = Repo.delete_all(from(b in Brando.Content.Block, where: b.uid == ^uid))
+
+        assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+        undone = stored(Page, c.page.id, c.user)
+        if uid == c.first, do: assert(undone == before)
+        assert Enum.map(undone["entry_blocks"], & &1["block"]["uid"]) == [c.first, c.second, c.uid]
+        assert List.last(undone["entry_blocks"]) == List.last(before["entry_blocks"])
+      end
+    end
+
+    # As links were stored before a link to an address let go of its entry
+    test "a link to an address with an entry", c do
+      %{id: id} = Repo.get_by!(Brando.Content.Block, uid: c.uid)
+      {:ok, identifier} = Brando.Content.create_identifier(Page, c.identity)
+      link = from(v in Var, where: v.block_id == ^id and v.key == "link")
+      values = [link_type: :url, value: "https://example.com", identifier_id: identifier.id]
+
+      for operation <- [
+            %SetBlockText{target: c.target, block_uid: c.first, ref: "body", text: "<p>Changed</p>"},
+            %SetBlockText{target: c.target, block_uid: c.uid, ref: "body", text: "<p>Changed</p>"},
+            %SetBlockValues{target: c.target, block_uid: c.uid, values: %{heading: "Lighthouse"}},
+            %SetBlockValues{target: c.target, block_uid: c.uid, values: %{link: "https://example.com/new"}},
+            %DeleteBlock{target: c.target, block_uid: c.uid}
+          ] do
+        {1, _} = Repo.update_all(link, set: values)
+        proposal = apply!([operation], c.user)
+        assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+        assert Var.link_target(Repo.one!(link)) == "https://example.com"
+        assert slot(c.uid, "body")["text"] == "Default"
+      end
+    end
+
+    test "a page without a creator, which a save gives one", c do
+      set!(c.page.id, creator_id: nil)
+      proposal = apply!([%SetFields{target: c.target, fields: %{title: "Renamed"}}], c.user)
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert Repo.get!(Page, c.page.id).title == "Coast"
+    end
+
+    # The blocks of a migrated page can have it on, or none. A child removed is
+    # put back as a new row, and no save writes it
+    test "a removed child block with a datasource setting nothing reads", c do
+      c = ProposalFixtures.multi_context(c)
+      [first, second | _] = c.child_uids
+      put_block!(first, datasource: true)
+      put_block!(second, datasource: nil)
+      children = fn -> stored(Page, c.work.id, c.user)["entry_blocks"] |> List.last() |> get_in(["block", "children"]) end
+      before = for child <- children.(), do: Map.delete(child, "datasource")
+
+      proposal = apply!(for(uid <- [first, second], do: %DeleteBlock{target: {Page, c.work.id}, block_uid: uid}), c.user)
+      assert length(children.()) == length(before) - 2
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert for(child <- children.(), do: Map.delete(child, "datasource")) == before
+    end
+  end
+
+  # What the proposal replaced comes back as a save writes it now
+  test "old rich text, an empty text and an emptied caption a proposal replaced", c do
+    uid = slots!(c)
+    put_slot!(uid, "body", %{"text" => "<p>Sea & sun<br/></p>"})
+    put_slot!(uid, "title", %{"text" => ""})
+    put_slot!(uid, "picture", %{"title" => "<p></p>"})
+
+    proposal =
+      apply!(
+        [
+          %SetBlockText{target: c.target, block_uid: uid, ref: "body", text: "<p>Changed</p>"},
+          %SetBlockText{target: c.target, block_uid: uid, ref: "title", text: "Changed"},
+          %SetRefConfig{target: c.target, block_uid: uid, ref: "picture", config: %{title: "Changed"}}
+        ],
+        c.user
+      )
+
+    assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+    assert slot(uid, "body")["text"] == "<p>Sea &amp; sun<br></p>"
+    assert slot(uid, "title")["text"] == nil
+    assert slot(uid, "picture")["title"] == nil
+
+    # Markup a save refuses is named, and the entry left as it is
+    put_slot!(uid, "body", %{"text" => ~s(<p onclick="alert">Sea</p>)})
+    proposal = apply!([%SetBlockText{target: c.target, block_uid: uid, ref: "body", text: "<p>Changed</p>"}], c.user)
+    assert assert_refused(proposal, c) =~ "Blocks"
   end
 
   # The release before undoes from the revision the receipt names, so it names

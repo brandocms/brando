@@ -4527,9 +4527,19 @@ defmodule Brando.Content.Proposals do
       {:ok, _entry} -> :ok
       {:error, {:not_put_back, fields}} -> Error.fail!(not_put_back(title, schema, fields))
       {:error, {:module_in_trash, refusal}} -> Error.fail!(Brando.Content.module_in_trash_message(refusal, :revision))
-      {:error, %Changeset{} = changeset} -> Error.fail!(translate_failed(changeset))
+      {:error, %Changeset{} = changeset} -> Error.fail!(refused_restore(title, schema, changeset))
       {:error, reason} -> Error.fail!(dgettext("content_proposals", "Undo failed: %{reason}", reason: inspect(reason)))
     end
+  end
+
+  # An error in the data of a block's slot is in no message of the entry's
+  defp refused_restore(title, schema, changeset) do
+    invalid? = &match?(%Changeset{valid?: false}, &1)
+    refused = for {field, value} <- changeset.changes, value |> List.wrap() |> Enum.any?(invalid?), do: field
+
+    if Changeset.traverse_errors(changeset, & &1) == %{},
+      do: not_put_back(title, schema, refused),
+      else: translate_failed(changeset)
   end
 
   # What a row referred to is gone, and the row has no validation for it
@@ -4542,7 +4552,7 @@ defmodule Brando.Content.Proposals do
   defp not_put_back(title, schema, fields) do
     dgettext(
       "content_proposals",
-      "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, or what it referred to may be deleted. Nothing was changed.",
+      "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, what it referred to may be deleted, or it may no longer be accepted. Nothing was changed.",
       entry: title,
       fields:
         Enum.map_join(fields, ", ", &Transfer.Labels.field(schema, String.replace_prefix(to_string(&1), "entry_", "")))

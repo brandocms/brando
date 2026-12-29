@@ -43,16 +43,21 @@ defmodule Brando.Content.Proposals.Baseline do
   require Logger
 
   alias Brando.Blueprint.Sensitive
+  alias Brando.Captions
   alias Brando.Content.Definition.Value
   alias Brando.Content.Identifier
   alias Brando.Content.Proposals.{Proposal, Receipt, SetFields, SyncTranslation, Translate}
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Content.Var
   alias Brando.Drafts.Params
   alias Brando.Galleries.Gallery
+  alias Brando.HTML.Tree
   alias Brando.Repo
   alias Brando.Revisions
+  alias Brando.RichText
   alias Brando.Utils
+  alias Brando.Villain.Blocks
 
   @typep undo :: %{documents: %{String.t() => map()}, saved: %{String.t() => String.t()}}
 
@@ -318,7 +323,9 @@ defmodule Brando.Content.Proposals.Baseline do
   #     to name (`stamps/1`).
   #   * a `uid` or `sync_uid` it did not have: a save gives it one.
   #   * the HTML a block or a block field is rendered to.
-  #   * an empty text, which is saved as none.
+  #   * a block's `datasource`: no save writes it, and nothing reads it.
+  #   * how an old value was written, where a save writes it another way
+  #     (`written/4`).
   #   * a page's trail (`EntryCodec.without_derived/2`), and all but the ids of
   #     many-to-many records (`complete/1`).
   #
@@ -378,7 +385,7 @@ defmodule Brando.Content.Proposals.Baseline do
     [:inserted_at, :updated_at | creator ++ meta]
   end
 
-  defp unread(Brando.Content.Block), do: ~w(rendered_html rendered_at)a
+  defp unread(Brando.Content.Block), do: ~w(rendered_html rendered_at datasource)a
 
   defp unread(schema) do
     if function_exported?(schema, :__blocks_fields__, 0),
@@ -393,9 +400,36 @@ defmodule Brando.Content.Proposals.Baseline do
 
   defp trait?(schema, trait), do: function_exported?(schema, :has_trait, 1) and schema.has_trait(trait)
 
-  # An empty text is saved as none
-  defp written(_record, _name, "", _holder), do: nil
+  # `value` as a save writes it, read the same from both. Undo writes only what
+  # the proposal changed, but an old value among that would never come back as it
+  # was stored:
+  #
+  #   * an empty text becomes the field's default, mostly none.
+  #   * a caption without a text becomes none.
+  #   * rich text is stored as browsers read it: `&` as `&amp;`, `<br/>` as `<br>`.
+  #   * a link to an address lets go of the entry it pointed to.
+  defp written(%schema{} = record, name, value, holder) when is_binary(value) do
+    caption? = name == :title and schema in [Blocks.PictureBlock.Data, Blocks.VideoBlock.Data]
+
+    cond do
+      String.trim(value) == "" -> Map.get(struct(schema), name)
+      caption? and not Captions.present?(value) -> nil
+      caption? or rich_text?(record, name, holder) -> value |> Tree.parse_fragment() |> Tree.to_html()
+      true -> value
+    end
+  end
+
+  defp written(%{type: :link, link_type: :url} = var, :identifier_id, _id, _holder) when is_struct(var, Var), do: nil
   defp written(_record, _name, value, _holder), do: value
+
+  defp rich_text?(%{type: type} = var, name, _holder) when is_struct(var, Var), do: type == :rich_text and name == :value
+  defp rich_text?(text, name, _holder) when is_struct(text, Blocks.TextBlock.Data), do: name == :text
+
+  # A row's are given by the form of the record it is in
+  defp rich_text?(%schema{}, name, holder) do
+    (function_exported?(schema, :__rich_text_fields__, 0) and name in schema.__rich_text_fields__()) or
+      (is_map(holder) and name in (RichText.row_fields_for_printing(holder.owner, holder.field) || []))
+  end
 
   @doc """
   `entry` with everything it owns loaded, in a stable order: rows without an
