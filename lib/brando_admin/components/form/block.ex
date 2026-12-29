@@ -1802,9 +1802,9 @@ defmodule BrandoAdmin.Components.Form.Block do
   # BlockField has just read from the store: the ones it had can be from before
   # they were edited, or before others were put in them. One that stays on the
   # page has read its form and keeps what it has.
-  defp follow_focus(%{assigns: %{block_initialized: true}} = socket, was, %{focus: focus, children: [_ | _] = children} = given)
+  defp follow_focus(%{assigns: %{block_initialized: true}} = socket, was, %{focus: focus, children: [_ | _]} = given)
        when focus != was,
-       do: seed_children(socket, held_children(children), given.mounts)
+       do: seed_children(socket, held_children(given.children), given.mounts)
 
   defp follow_focus(socket, _was, _given), do: socket
 
