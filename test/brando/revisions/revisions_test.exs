@@ -79,8 +79,7 @@ defmodule Brando.Revisions.RevisionsTest do
         form: Phoenix.Component.to_form(changeset, as: :page),
         form_blueprint: form_blueprint,
         id: "page-form",
-        schema: Page,
-        transformer_changesets: %{}
+        schema: Page
       }
     }
 

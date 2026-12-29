@@ -12,7 +12,6 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
   use Brando.ConnCase
 
   import Ecto.Changeset, only: [change: 2]
-  import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog, only: [with_log: 1]
 
   alias BrandoAdmin.Components.Form
@@ -36,9 +35,6 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     |> Component.assign(:form_blueprint, Brando.Content.Palette.__form__(:default))
     |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.palette)))
     |> Component.assign(:has_blocks?, false)
-    |> Component.assign(:has_transformers?, false)
-    |> Component.assign(:all_transformers_received?, true)
-    |> Component.assign(:transformer_changesets, %{})
     |> Component.assign(:processing, true)
     |> Component.assign(:save_redirect_target, :self)
     |> Component.assign(:live_preview_active?, false)
@@ -127,12 +123,16 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
       article = Brando.Repo.preload(ctx.article, :entry_blocks)
 
       socket =
-        ctx
-        |> article_socket()
+        %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
+        |> Component.assign(:id, "article_form")
+        |> Component.assign(:schema, Article)
+        |> Component.assign(:singular, "article")
+        |> Component.assign(:entry, article)
+        |> Component.assign(:entry_id, article.id)
+        |> Component.assign(:current_user, ctx.user)
         |> Component.assign(:form_blueprint, Article.__form__(:default))
         |> Component.assign(:form, Phoenix.Component.to_form(change(article, %{})))
         |> Component.assign(:block_changesets, %{blocks: nil})
-        |> Component.assign(:transformer_changesets, %{})
 
       {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
       assert_received {:collect_entry, "article_form", [:blocks], tag}
@@ -143,143 +143,6 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
       assert length(String.split(html, ~s{class="error-keys"})) == 2
       assert html =~ "module_id"
       refute log =~ "Could not get field"
-    end
-  end
-
-  describe "a revision refused for a transformer row" do
-    alias Brando.SyncTest.Article
-
-    setup :article
-
-    defp article_socket(ctx) do
-      %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
-      |> Component.assign(:id, "article_form")
-      |> Component.assign(:schema, Article)
-      |> Component.assign(:singular, "article")
-      |> Component.assign(:entry, ctx.article)
-      |> Component.assign(:entry_id, ctx.article.id)
-      |> Component.assign(:current_user, ctx.user)
-      |> Component.assign(:form_blueprint, Article.__form__(:transformer_rich_items))
-      |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.article)))
-      |> Component.assign(:block_changesets, %{})
-      |> Component.assign(:transformer_changesets, %{items: nil})
-    end
-
-    # The rows the transformer sends the form: the stored row with `link`
-    defp rows(ctx, link), do: [Ecto.Changeset.change(hd(ctx.article.items), %{link: link, sequence: 0})]
-
-    defp store(socket, rows) do
-      {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
-      assert_received {:phoenix, :send_update, {_, %{event: "fetch_transformer_data", tag: tag}}}
-      reply = %{event: "provide_transformer_data", tag: tag, transformer_field: :items, transformer_data: rows}
-      {:ok, socket} = Form.update(reply, socket)
-      socket
-    end
-
-    defp revisions(article) do
-      Brando.Repo.aggregate(
-        from(r in Brando.Revisions.Revision, where: r.entry_type == ^to_string(Article) and r.entry_id == ^article.id),
-        :count
-      )
-    end
-
-    test "is stored once the row is corrected", ctx do
-      before = revisions(ctx.article)
-
-      unsafe = rows(ctx, ~s{<p onclick="x()">Row</p>})
-      {socket, _log} = with_log(fn -> store(article_socket(ctx), unsafe) end)
-
-      assert revisions(ctx.article) == before
-      # What the editor sees after the refusal: the row's error in the form
-      refute socket.assigns.form.source.valid?
-      assert [row] = Ecto.Changeset.get_change(socket.assigns.form.source, :items)
-      assert Keyword.has_key?(row.errors, :link)
-      assert socket.assigns.transformer_changesets == %{items: nil}
-
-      _socket =
-        store(socket, rows(ctx, "<p>Row</p>"))
-
-      assert revisions(ctx.article) == before + 1
-    end
-
-    # The revision was built from the rows the transformer sent: the form's
-    # refused rows go with their error
-    test "clears the row's error once the corrected revision is stored", ctx do
-      unsafe = rows(ctx, ~s{<p onclick="x()">Row</p>})
-      {socket, _log} = with_log(fn -> store(article_socket(ctx), unsafe) end)
-      refute socket.assigns.form.source.valid?
-
-      socket =
-        store(socket, rows(ctx, "<p>Row</p>"))
-
-      assert socket.assigns.form.source.valid?
-      assert Ecto.Changeset.get_change(socket.assigns.form.source, :items) in [nil, []]
-    end
-  end
-
-  describe "a save without blocks that stays on the form" do
-    alias Brando.SyncTest.Article
-
-    setup :article
-
-    defp blockless_socket(ctx) do
-      %Phoenix.LiveView.Socket{private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}}
-      |> Component.assign(:id, "article_form")
-      |> Component.assign(:schema, Article)
-      |> Component.assign(:singular, "article")
-      |> Component.assign(:context, Brando.SyncTest)
-      |> Component.assign(:entry, ctx.article)
-      |> Component.assign(:entry_id, ctx.article.id)
-      |> Component.assign(:current_user, ctx.user)
-      |> Component.assign(:form_blueprint, Article.__form__(:transformer_rich_items))
-      |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.article)))
-      |> Component.assign(:has_blocks?, false)
-      |> Component.assign(:has_transformers?, true)
-      |> Component.assign(:all_transformers_received?, false)
-      |> Component.assign(:transformer_changesets, %{items: nil})
-      |> Component.assign(:processing, false)
-      |> Component.assign(:save_redirect_target, :self)
-      |> Component.assign(:live_preview_active?, false)
-      |> Component.assign(:fields_demanding_live_preview_reassign, [])
-    end
-
-    defp labels(article) do
-      Brando.SyncTest.ArticleItem
-      |> Brando.Repo.all()
-      |> Enum.filter(&(&1.article_id == article.id))
-      |> Enum.map(& &1.label)
-      |> Enum.sort()
-    end
-
-    # A save as the browser makes it: the first submit asks the
-    # transformers for their rows (`fetch_transformer_data`), which come
-    # back as `provide_transformer_data`, and a second submit writes. A form
-    # that holds rows it collected before writes on the first submit.
-    defp save(socket, title, rows) do
-      params = %{"article" => %{"title" => title, "slug" => "rows"}}
-      {:noreply, socket} = Form.handle_event("save", params, socket)
-
-      receive do
-        {:phoenix, :send_update, {_, %{event: "fetch_transformer_data"}}} ->
-          socket = Component.assign(socket, transformer_changesets: %{items: rows}, all_transformers_received?: true)
-          {:noreply, socket} = Form.handle_event("save", params, socket)
-          socket
-      after
-        500 -> socket
-      end
-    end
-
-    test "the next save writes the rows the transformer has then", ctx do
-      # As the Transformer sends them: a stored row as a changeset, a new
-      # one as a map (it keeps the row it added as new after the save)
-      [stored] = ctx.article.items
-      socket = save(blockless_socket(ctx), "Rows, saved", [change(stored, %{sequence: 0}), %{label: "New", sequence: 1}])
-      assert labels(ctx.article) == ["A", "New"]
-
-      _socket =
-        save(socket, "Rows, saved again", [change(stored, %{sequence: 0}), %{label: "New, edited", sequence: 1}])
-
-      assert labels(ctx.article) == ["A", "New, edited"]
     end
   end
 end

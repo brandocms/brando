@@ -106,7 +106,9 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       assert items["0"]["cover_id"] == to_string(c.second.id)
       assert items["1"]["cover_id"] == ""
       assert items["2"]["cover_id"] == to_string(c.first.id)
-      assert has_element?(view, ~s(#article_items_0_cover-media[data-asset-id="#{c.second.id}"]))
+      # The row keeps the number its inputs had before it moved
+      number = items["0"]["_persistent_id"]
+      assert has_element?(view, ~s(#article_items_#{number}_cover-media[data-asset-id="#{c.second.id}"]))
       assert has_element?(view, @notice, "Items 1 › Cover")
       assert has_element?(view, @notice, "Items 2 › Cover")
 
@@ -632,9 +634,11 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       end
 
     main =
-      params(a)
-      |> put_in(~w(items 0 clip_id), to_string(picked.id))
-      |> put_in(~w(items 0 label), "Handed over")
+      a
+      |> render()
+      |> form_params(@form)
+      |> put_in(~w(article items 0 clip_id), to_string(picked.id))
+      |> put_in(~w(article items 0 label), "Handed over")
 
     Repo.delete!(picked)
     b |> element("button[phx-click=brando_tab_claim]") |> render_click()
@@ -644,7 +648,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
     |> with_target(cid_of(a, "#article_form-el"))
     |> render_hook(
       "draft_capture",
-      %{"main" => Plug.Conn.Query.encode(%{"article" => main}), "blocks" => %{}, "generation" => 1, "request_id" => 1}
+      %{"main" => Plug.Conn.Query.encode(main), "blocks" => %{}, "generation" => 1, "request_id" => 1}
     )
 
     await_selector(b, @notice)

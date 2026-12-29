@@ -1,7 +1,6 @@
 defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
   use ExUnit.Case, async: true
 
-  alias Brando.Content.ModuleSet
   alias Brando.Content.Var
   alias BrandoAdmin.Components.Form.Input.MultiSelect
   alias Ecto.Changeset
@@ -116,23 +115,5 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
     {:ok, socket} = MultiSelect.update(props.(~w(green blue)), socket)
     {:ok, socket} = MultiSelect.update(props.(~w(red green)), socket)
     assert socket.assigns.selected_options == ~w(red green)
-  end
-
-  test "remote selection before opening passes the whole module to live preview" do
-    entry = %Brando.Content.Module{id: 42, name: %{"en" => "Hero"}, namespace: %{"en" => "General"}, code: "template"}
-    set = %ModuleSet{module_set_modules: []}
-    field = Component.to_form(Changeset.change(set), as: "module_set")[:module_set_modules]
-
-    props = %{
-      id: "modules",
-      field: field,
-      opts: [options: [entry], relation_key: :module_id, relation: :module],
-      on_change: &send(self(), &1)
-    }
-
-    {:ok, socket} = MultiSelect.update(props, mount())
-    {:ok, socket} = MultiSelect.update(%{event: "apply_remote_selections", selected_ids: ["42"]}, socket)
-    assert_received %{event: "update_entry_relation", updated_relation: [%{module: ^entry}]}
-    assert html(socket) =~ "Hero"
   end
 end

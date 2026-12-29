@@ -12,6 +12,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
   alias Brando.Content.Var
   alias Brando.Navigation.Item
   alias Brando.Navigation.Menu
+  alias Brando.Test.Users
 
   setup %{current_user: user} do
     # The site reads menus from a cache, which this reloads from rows that roll back.
@@ -187,16 +188,15 @@ defmodule BrandoAdmin.NavigationLiveTest do
   end
 
   # An add changes the form without a round trip through the browser, so the
-  # form has to tell the other editors itself that the items have changed.
-  test "other editors are told the items changed after an add", %{conn: conn, menu: menu} do
+  # form has to give the row to the other editors itself.
+  test "another editor has the new item, with its link, after an add", %{conn: conn, menu: menu} do
     view = open(conn, menu)
-    Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("dirty_fields", Menu, menu.id))
+    colleague = Phoenix.ConnTest.build_conn() |> log_in_user(Users.insert_user(role: :superuser)) |> open(menu)
 
     view |> element("#menu_form_form button", "Add entry") |> render_click()
-    settle(view)
 
-    assert_receive {:dirty_fields, fields, _user_id}
-    assert "menu[items]" in fields
+    await_selector(colleague, "input[name='menu[items][3][key]'][value='text']")
+    assert has_element?(colleague, "#var-menu_items_3_link_0-link-config input[type=radio][value=url]")
   end
 
   # Blocks that read an entry field are sent it when it changes. A list
@@ -224,7 +224,8 @@ defmodule BrandoAdmin.NavigationLiveTest do
                     {:phoenix, :send_update,
                      {^consumer, %{event: "update_entry_field", path: [_key], change: [_, _, _, %Item{}] = items}}}, _}
 
-    assert Enum.map(items, & &1.key) == ["brando", "documentation", "guides", nil]
+    # The new one's key is from its link's text
+    assert Enum.map(items, & &1.key) == ["brando", "documentation", "guides", "text"]
   after
     :erlang.trace(:all, false, [:send])
   end

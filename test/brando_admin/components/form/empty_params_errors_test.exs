@@ -18,6 +18,9 @@ defmodule BrandoAdmin.Components.Form.EmptyParamsErrorsTest do
   alias Ecto.Changeset
   alias Phoenix.Component
 
+  # What the form's own params say of its rows of variables: no input of the page
+  @rows ~w(_rows_own _rows_rev _rows_shown)
+
   setup do
     {:ok, user: Factory.insert(:random_user)}
   end
@@ -83,7 +86,7 @@ defmodule BrandoAdmin.Components.Form.EmptyParamsErrorsTest do
     page = Factory.insert(:page, creator: ctx.user)
     socket = BrandoAdmin.Components.Form.assign_refreshed_form(bare_socket(ctx, page))
 
-    assert socket.assigns.form.params == %{}
+    assert Map.drop(socket.assigns.form.params, @rows) == %{}
     assert %Changeset{} = socket.assigns.form.source
     refute Phoenix.Component.used_input?(socket.assigns.form[:title])
   end
@@ -103,6 +106,6 @@ defmodule BrandoAdmin.Components.Form.EmptyParamsErrorsTest do
     socket = BrandoAdmin.Components.Form.assign_form(bare_socket(ctx, page))
 
     assert socket.assigns.form.source.action == nil
-    assert socket.assigns.form.params == %{}
+    assert Map.drop(socket.assigns.form.params, @rows) == %{}
   end
 end
