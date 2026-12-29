@@ -87,6 +87,31 @@ defmodule Brando.Content.BlockAuditTest do
     assert Repo.get(Block, held.id)
   end
 
+  test "a block a document holds is not removable, and none is while a version cannot be read", c do
+    put_test_env(:store_entry_documents, true)
+    [held, loose] = for _ <- 1..2, do: block()
+    link(c.page, held)
+    assert {:ok, revision} = Revisions.create_revision(Repo.get!(Page, c.page.id), c.user)
+    unlink(held)
+
+    scan = BlockAudit.scan()
+    assert %{status: :held_by_revision, held_by: [%{revision: 0}]} = tree(scan, held)
+    assert %{status: :removable} = tree(scan, loose)
+
+    # Stored by a newer release, or damaged: which blocks it holds is unknown
+    <<"brando:entry", 1, rest::binary>> = revision.encoded_entry
+
+    for bytes <- [<<"brando:entry", 2, rest::binary>>, binary_part(rest, 0, 100)] do
+      Repo.update_all(Revisions.Revision, set: [encoded_entry: bytes])
+      scan = BlockAudit.scan()
+      assert scan.checked.undecodable_revisions == 1
+      for block <- [held, loose], do: assert(%{status: :unverifiable} = tree(scan, block))
+      assert {:ok, %{removed: 0}} = BlockAudit.remove([held.id, loose.id], c.user)
+    end
+
+    assert Repo.get(Block, loose.id)
+  end
+
   test "a block a recovery copy mentions is not removable", c do
     loose = block()
     insert_copy(c, loose, "public")

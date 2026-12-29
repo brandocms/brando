@@ -315,17 +315,25 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
       query!(~s|INSERT INTO "#{context.source}".import_articles (id, title, author_id, creator_id) VALUES (1, 'A', 1, 1)|)
 
-      snapshot = Brando.Utils.term_to_binary(%Article{id: 1, title: "A", author_id: 1, creator_id: 1})
+      article = %Article{id: 1, title: "A", author_id: 1, creator_id: 1}
+      # A term, a document, one of a newer release, and one with a name no release here has
+      document = Brando.Tenant.with_public(fn -> Brando.EntryDocument.encode(article) end)
+      <<"brando:entry", 1, rest::binary>> = document
+      newer = <<"brando:entry", 2, rest::binary>>
+      unknown = <<131, 119, 20, "gone_from_every_site">>
+      stored = [Brando.Utils.term_to_binary(article), document, newer, unknown]
 
-      query!(
-        """
-        INSERT INTO "#{context.source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, creator_id, inserted_at, updated_at)
-        VALUES ($1, 1, 1, $2, '{}', 1, now(), now())
-        """,
-        [to_string(Article), snapshot]
-      )
+      for {bytes, n} <- Enum.with_index(stored, 1) do
+        query!(
+          """
+          INSERT INTO "#{context.source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, creator_id, inserted_at, updated_at)
+          VALUES ($1, 1, $2, $3, '{}', 1, now(), now())
+          """,
+          [to_string(Article), n, bytes]
+        )
+      end
 
-      assert {:ok, site, _report} =
+      assert {:ok, site, report} =
                Migration.import_schema(site_attrs(context.site_key), context.creator,
                  source_schema: context.source,
                  source_media: context.source_media
@@ -333,11 +341,21 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
       production = "tenant_#{site.key}_production"
 
-      %{rows: [[encoded]]} =
-        query!(~s|SELECT encoded_entry FROM "#{production}".revisions WHERE entry_type = $1|, [to_string(Article)])
+      %{rows: rows} =
+        query!(~s|SELECT encoded_entry FROM "#{production}".revisions WHERE entry_type = $1 ORDER BY revision|, [
+          to_string(Article)
+        ])
 
-      assert %Article{author_id: 1, creator_id: creator_id} = Brando.Utils.binary_to_term(encoded)
-      assert creator_id == context.local.id
+      # Each in the format it was written in, and what cannot be read as it was
+      assert [[<<131, _::binary>> = term], [<<"brando:entry", 1, _::binary>> = document], [^newer], [^unknown]] = rows
+
+      for bytes <- [term, document] do
+        assert {:ok, %Article{author_id: 1, creator_id: creator_id}} = Brando.EntryDocument.decode(bytes, Article, 1)
+        assert creator_id == context.local.id
+      end
+
+      assert %{count: 2} = Enum.find(report, &(&1.key == :undecoded_snapshots))
+      assert_raise ArgumentError, fn -> String.to_existing_atom("gone_from_every" <> "_site") end
     end
 
     test "remaps every snapshot when there are more than one batch of them", context do
