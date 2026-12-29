@@ -1648,8 +1648,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # Typing in a block is refused as often as it is sent, and told of once
-  defp report_rejection(socket, op, :read_only) do
-    uids = if op, do: Ops.op_uids(op), else: []
+  defp report_rejection(socket, op, :read_only) when op != nil do
+    uids = Ops.op_uids(op)
 
     if uids == [] or uids != socket.assigns[:refused],
       do:
