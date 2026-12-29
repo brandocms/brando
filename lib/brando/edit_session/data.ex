@@ -122,10 +122,12 @@ defmodule Brando.EditSession.Data do
     had.
   * Otherwise `:mismatch`: the editor's rows are older or newer than the
     session's, and the caller decides (see `Brando.EditSession.join/4`).
+
+  `opts` are that function's `:unconfirmed` and `:wrote`.
   """
-  @spec join(t(), field(), Ops.t(), Ops.t(), Ops.t()) ::
+  @spec join(t(), field(), Ops.t(), Ops.t(), Ops.t() | nil, keyword()) ::
           {:seeded | :joined | {:merged, [String.t()]} | :mismatch, t()}
-  def join(%__MODULE__{} = data, field, %Ops{} = base, %Ops{} = held, held_base \\ nil) do
+  def join(%__MODULE__{} = data, field, %Ops{} = base, %Ops{} = held, held_base \\ nil, opts \\ []) do
     held_base = held_base || base
 
     case data.fields do
@@ -133,12 +135,12 @@ defmodule Brando.EditSession.Data do
         # the blocks and their rows: an editor that did not read a save's
         # new row would merge, and later seed, against rows without it
         if Ops.signature(known) == Ops.signature(base) and known.row_order == base.row_order,
-          do: merge_held(data, field, held, held_base),
+          do: merge_held(data, field, held, held_base, opts),
           else: {:mismatch, data}
 
       _ ->
         state = if held_base == base, do: held, else: held |> Ops.carry(held_base, base) |> elem(0)
-        state = Ops.keep_rel_ids(state)
+        state = Ops.keep_rel_ids(state, opts[:wrote] || [])
 
         {:seeded, put_field(data, field, new_field(Ops.keep_rel_ids(base, Map.keys(state.rel_ids), rows: :all), state))}
     end
@@ -146,25 +148,33 @@ defmodule Brando.EditSession.Data do
 
   @doc """
   Carry the work an editor holds (`held`, built on `held_base`) onto the
-  session's state of a known field. Nothing to carry is `:joined`.
+  session's state of a known field. Nothing to carry is `:joined`. The table
+  rows it knows to be removed count as work: another editor who came back
+  first can still have typed in one. So do the blocks whose rows it can name
+  as they were before a save: the ones its first save wrote (`:wrote`), and
+  the ones that had other rows when it loaded them. The state has to know
+  the names of their rows, or its next change would leave out the others.
   """
-  @spec merge_held(t(), field(), Ops.t(), Ops.t()) :: {:joined | {:merged, [String.t()]}, t()}
-  def merge_held(%__MODULE__{} = data, field, %Ops{} = held, %Ops{} = held_base) do
+  @spec merge_held(t(), field(), Ops.t(), Ops.t(), keyword()) :: {:joined | {:merged, [String.t()]}, t()}
+  def merge_held(%__MODULE__{} = data, field, %Ops{} = held, %Ops{} = held_base, opts \\ []) do
     entry = Map.fetch!(data.fields, field)
+    behind = (opts[:wrote] || []) ++ Ops.rewritten(held_base, entry.base)
 
-    if Ops.pristine?(held, held_base) do
+    if Ops.pristine?(held, held_base) and held.removed_rows == %{} and behind == [] do
       {:joined, data}
     else
       # The session's rows, not the joiner's: a joiner whose blocks are the
       # session's may have loaded them before a save added rows to them.
       # The base keeps every block's row order for this (`keep_rel_ids/3`).
-      {state, conflicts} = Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base)
-      state = Ops.keep_rel_ids(state, Map.keys(entry.state.rel_ids))
+      {state, conflicts} =
+        Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base, unconfirmed: opts[:unconfirmed])
+
+      state = state |> Ops.keep_rel_ids(Map.keys(entry.state.rel_ids)) |> Ops.take_rel_ids(entry.base, behind)
       rev = entry.rev + 1
       # A save in flight read the state before this merge: its rebase
       # replays the merge, or the work would be lost. Its lists hold the
-      # rows the merge kept, which that save may write (`Ops.rejoin_log/2`).
-      log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, state), held_base} end)
+      # rows the merge kept, which that save may write (`Ops.rejoin_log/3`).
+      log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, entry.state, state), held_base} end)
       {{:merged, conflicts}, put_field(data, field, %{entry | state: state, rev: rev, log: log})}
     end
   end
@@ -322,8 +332,11 @@ defmodule Brando.EditSession.Data do
       entry ->
         {state, conflicts, marks} = rebased_state(entry, new_base, mode, now)
         # the rows' ids stay for blocks that had unsaved work when the save
-        # read them: ops made then name new rows by uid
-        state = Ops.keep_rel_ids(state, Ops.edited(entry.state))
+        # read them: ops made then name new rows by uid, for blocks whose rows
+        # it changed: ops made before name the rows there were, and for the
+        # ones that had them for an editor who is behind (`merge_held/5`)
+        kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
+        state = Ops.keep_rel_ids(state, kept)
         new_base = Ops.keep_rel_ids(new_base, Map.keys(state.rel_ids), rows: :all)
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: entry.rev + 1})
         {:ok, put_field(data, field, entry), conflicts}
@@ -344,7 +357,7 @@ defmodule Brando.EditSession.Data do
           entry.log
           |> Enum.filter(fn {op_rev, _op} -> op_rev > rev end)
           |> Enum.reverse()
-          |> Enum.reduce(Ops.adopt_keys(new_base, entry.state), &replay/2)
+          |> Enum.reduce(saved_state(new_base, entry), &replay/2)
 
         {state, [], entry.marks |> Map.delete(client) |> expire_marks(now)}
 
@@ -360,6 +373,10 @@ defmodule Brando.EditSession.Data do
     {state, conflicts} = Ops.carry(entry.state, entry.base, new_base)
     {state, conflicts, expire_marks(entry.marks, now)}
   end
+
+  # The rows a save wrote, with what the state knows and they do not say
+  defp saved_state(new_base, entry),
+    do: new_base |> Ops.adopt_keys(entry.state) |> Ops.keep_removed_rows(entry.state, entry.base)
 
   # An op that no longer applies is an insert the save already made or a
   # delete of a row it already removed: its effect is in the rows.

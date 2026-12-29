@@ -148,7 +148,7 @@ defmodule Brando.EditSession do
   `state` what the caller holds now: the same on a fresh open, more when a
   replica re-seeds after the session died.
 
-  Returns `{:ok, info}` with `:session`, `:epoch`, `:rev`, `:state`,
+  Returns `{:ok, info}` with `:session`, its `:id`, `:epoch`, `:rev`, `:state`,
   `:seq` (the last of the caller's ops the session handled) and `:seeded?`.
   Work the caller holds beyond its rows is carried onto the session's state
   (a replica coming back after a crash). When the caller's rows are not the
@@ -169,6 +169,11 @@ defmodule Brando.EditSession do
       block the caller holds in another version than the session's comes
       back to it as a copy (`rescues` with `copy?: true`) only if it is
       among them.
+    * `:unconfirmed` — `{confirmed, ops}`: the state the last session had
+      confirmed to the caller, and the ops of the caller it had not. They
+      say what `state` changes in a table (`Ops.carry/4`).
+    * `:wrote` — the blocks the caller's first save wrote: what it does next
+      can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """
   @spec join(ref(), term(), {Ops.t(), Ops.t()}, keyword()) :: {:ok, map()} | {:error, term()}
   def join(ref, field, {%Ops{} = base, %Ops{} = state}, opts \\ []) do
@@ -444,6 +449,8 @@ defmodule Brando.EditSession do
 
     {:ok,
      %{
+       # names this process to a form that outlives it, over a restart too
+       id: Brando.Utils.generate_uid(),
        key: key,
        topic: topic,
        data: Data.new(System.unique_integer([:positive, :monotonic])),
@@ -693,8 +700,8 @@ defmodule Brando.EditSession do
 
   # A replica rejoining onto a session that moved on to other rows: what it
   # holds is carried onto the session's state.
-  defp merge_held(session, field, held, held_base, pid) do
-    case Data.merge_held(session.data, field, held, held_base) do
+  defp merge_held(session, field, held, held_base, pid, opts) do
+    case Data.merge_held(session.data, field, held, held_base, opts) do
       {:joined, _data} ->
         {session, []}
 
@@ -978,6 +985,7 @@ defmodule Brando.EditSession do
   defp info(session, field, pid, seeded?) do
     %{
       session: self(),
+      id: session.id,
       epoch: session.data.epoch,
       rev: Data.rev(session.data, field),
       state: Data.state(session.data, field),
@@ -1486,7 +1494,7 @@ defmodule Brando.EditSession do
     # the rows were written: every replica reads them again
     session = do_rebase(session, field, base, {:client, {:detached, pid}}, pid, :saved, pid)
     before = Data.state(session.data, field)
-    {session, conflicts} = merge_held(session, field, held, opts[:held_base] || base, pid)
+    {session, conflicts} = merge_held(session, field, held, opts[:held_base] || base, pid, opts)
 
     {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
     {{:ok, info}, session}
@@ -1500,7 +1508,7 @@ defmodule Brando.EditSession do
 
     before = Data.state(session.data, field)
 
-    case Data.join(session.data, field, base, held, held_base) do
+    case Data.join(session.data, field, base, held, held_base, opts) do
       {result, data} when result in [:seeded, :joined] ->
         session = %{session | data: data}
         {{:ok, info(session, field, pid, result == :seeded)}, session}
@@ -1516,7 +1524,7 @@ defmodule Brando.EditSession do
         # session was built on: every editor reads them (`:rows_read`)
         session = do_rebase(%{session | data: data}, field, base, :carry, pid, :rows_read, pid)
         before = Data.state(session.data, field)
-        {session, conflicts} = merge_held(session, field, held, held_base, pid)
+        {session, conflicts} = merge_held(session, field, held, held_base, pid, opts)
 
         {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
         {{:ok, info}, session}

@@ -245,11 +245,47 @@ block_module.changeset(entry_block, params, user_id)
 longer has (`drop_vanished_rows/3`). For new blocks (nil ID): filters out `:replace` action
 from refs/vars, sets `sync_uid`, forces `:insert` action.
 
+### Table rows
+
+A table row is named by its `sync_uid` from the moment it is added
+(`add_table_row`), before any save and in every editor's form. The row posts it as
+a hidden input, and the cast keeps it for a row without an id
+(`Block.table_row_changeset/5`), each once per block; a saved row's is its own.
+So params for a copy of a block have to leave it out (`rename_block/2`,
+`as_new_block/1`, `Blocks.duplicate_table_row/2`).
+
+- `Block.TableRows` has the rows of a block's form and their keys (`keys/1`,
+  `row-<sync uid>`), which name them to uploads, pickers and `owned_row_media`,
+  and in the id of the `RenderVar` in each cell. None of it changes when a save
+  gives the row an id. Read the rows with `entries/1`, never as
+  `form[:table_rows].value`: with no change in any row that is what the browser
+  posted, a map by index.
+- `TableRows.settle/4` runs on `validate_block` params before the cast. The browser
+  posts every row it shows, so what differs from the form's rows happened since it
+  was rendered: a row it leaves out is put back, a saved row that is gone is
+  dropped, the rows keep the order they have now. An editor's own change has a
+  mark: the drop param for a removal, indexes out of order for a drag. The rows
+  and the event's `_target` get new indexes.
+- A form LiveView recovers after a restart, or after the session's grace, shows
+  another session than the one there is (`table_rows_session`). That session never
+  heard of its unsaved removals and moves, so the form also posts the rows it knew
+  (`known_table_rows`, `TableRows.known/1`), the removed saved ones included: one
+  it knew and does not post is removed. This needs the saved rows as the block's
+  data, in a child block too.
+- In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
+  every name of a removed row, so a cell edit, a move or a browser's old list
+  that still has it changes nothing, in either arrival order, after a save and
+  after a rejoin.
+- A list op merges table rows cell by cell, and a row's `"sequence"` is its place
+  in the list, not a change to it.
+- After a save, `rel_ids` names the new rows' ids by sync uid and their cells' by
+  row and var key, for ops made before it.
+
 ### validate_block — Two Variants
 
 **Child block** (`"child_block"` params):
 1. `apply_changes(changeset)` to get struct with in-memory modifications
-2. Filter table_rows to persisted only (with IDs)
+2. Take table_rows as they are saved, removed ones included; new rows come from the params, by `sync_uid`
 3. Restore `original_block_identifiers` from socket assigns
 4. Clear vars/refs for new blocks (nil ID) to avoid duplicate PK warnings
 5. `Block.block_changeset(block_for_changeset, params, user_id)`
@@ -689,9 +725,16 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   rollback — never sync from uncommitted rows. A rebase that reloads the Form's rows while a
   save has collected its blocks but not written them makes the Form collect again
   (`recollect_blocks/2`): blocks collected from the old rows would delete what the other
-  write added. If the session
+  write added. A block's lists of rows (refs, vars, table rows) merge by row in such a
+  carry, and a field op made before it takes the saved rows as its list, not the names its
+  editor saw: either way a row the write added stays. If the session
   dies, each replica rejoins with what it holds and the session CARRIES that onto its
-  state (`Data.join/5` → `{:merged, conflicts}`) — never resend only pending ops. The
+  state (`Data.join/6` → `{:merged, conflicts}`) — never resend only pending ops. Table
+  rows are whole in a diff after a list op, so there the replica's confirmed rows go
+  under the session's and its pending changes to them are made again
+  (`Ops.carry/4`, `:unconfirmed`). The session keeps the row names of the blocks a
+  joiner can still name as they were, for events made before the join: those its first
+  save wrote (`:wrote`), and those it had loaded with other rows than the session's. The
   session tracks the last op seq it handled per client and returns it with every
   state/rebase, so `Replica.reset/2` drops pending ops it already folded in. A carry
   conflict (another save removed a block this editor had unsaved work in) comes back to

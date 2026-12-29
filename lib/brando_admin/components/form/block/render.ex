@@ -13,12 +13,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   alias Brando.Villain.Parser
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Block.TableRows
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks
   alias BrandoAdmin.Components.Form.Input.Blocks.HtmlParams
   alias BrandoAdmin.Components.Form.Input.Entries
   alias BrandoAdmin.Components.Form.Input.RenderVar
-  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.RichTextAI
   alias Ecto.Changeset
@@ -3051,18 +3051,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
 
   @doc """
   The id of the `RenderVar` of the variable `var_key` in a table row: by the
-  row's key, so it follows the row when the rows are reordered, and an
-  upload into it reaches the row it was started in (`Block`,
-  `"table_row_upload"`). A row without a key is named by its position.
+  row's key (`TableRows.keys/1`), so it stays the row's own when the rows
+  are reordered or a save gives the row an id. An upload into it reaches the
+  row it was started in (`Block`, `"table_row_upload"`), as does a pick from
+  a picker opened in it.
   """
-  def table_row_var_id(uid, row_key, var_key) when is_binary(row_key), do: "block-#{uid}-table-row-#{row_key}-#{var_key}"
-
-  defp row_var_id(uid, table_row, var) do
-    case SubformHelpers.row_key(table_row) do
-      nil -> "block-#{uid}-table-row-#{var.id}"
-      row_key -> table_row_var_id(uid, row_key, var[:key].value)
-    end
-  end
+  def table_row_var_id(uid, row_key, var_key), do: "block-#{uid}-table-row-#{row_key}-#{var_key}"
 
   attr :block_data, :any, required: true
   attr :uid, :string, required: true
@@ -3073,17 +3067,17 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   attr :source_locked, :boolean, default: false
 
   def table(assigns) do
-    table_rows_value = assigns.block_data[:table_rows].value
-
-    valid? =
-      table_rows_value not in [[], "", nil] &&
-        !is_struct(table_rows_value, Ecto.Association.NotLoaded)
+    # not the field's value: that is what the browser posted when no row has
+    # a change, and holds the saved rows the editor removed
+    rows = TableRows.entries(assigns.block_data.source)
 
     assigns =
       assign_derived(assigns, [:block_data],
-        valid?: valid?,
-        columns: if(valid?, do: table_columns(table_rows_value), else: []),
-        row_count: if(valid?, do: length(table_rows_value), else: 0)
+        columns: table_columns(rows),
+        row_keys: TableRows.keys(rows),
+        row_count: length(rows),
+        known: TableRows.known(assigns.block_data.source),
+        session: TableRows.session(assigns.form_id)
       )
 
     ~H"""
@@ -3099,7 +3093,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         </div>
       </div>
       <div class="table-block">
-        <%= if !@valid? do %>
+        <%!-- What a removal, a move and a colleague's new row are told apart
+              by when the form comes back (`TableRows.settle/4`) --%>
+        <input type="hidden" name={"#{@block_data.name}[known_table_rows]"} value={@known} />
+        <input type="hidden" name={"#{@block_data.name}[table_rows_session]"} value={@session} />
+        <%= if @row_count == 0 do %>
           <div class="block-instructions">
             <p>
               {gettext("This block implements tabular data, but the table is empty.")}<br />
@@ -3146,24 +3144,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                     <div
                       class="table-row draggable"
                       data-id={table_row.index}
-                      data-table-row-key={SubformHelpers.row_key(table_row)}
+                      data-table-row-key={Enum.at(@row_keys, table_row.index)}
                     >
                       <input type="hidden" name={table_row[:id].name} value={table_row[:id].value} />
                       <input type="hidden" name={table_row[:_persistent_id].name} value={table_row.index} />
-                      <input
-                        :if={
-                          @block_data.name == "child_block" && is_nil(table_row.source.data.id) && table_row[:sync_uid].value
-                        }
-                        type="hidden"
-                        name={table_row[:sync_uid].name}
-                        value={table_row[:sync_uid].value}
-                      />
-                      <input
-                        :if={SubformHelpers.new_row_key(table_row)}
-                        type="hidden"
-                        name={table_row[:_key].name}
-                        value={SubformHelpers.new_row_key(table_row)}
-                      />
+                      <input type="hidden" name={table_row[:sync_uid].name} value={table_row[:sync_uid].value} />
                       <input type="hidden" name={"#{@block_data.name}[sort_table_row_ids][]"} value={table_row.index} />
                       <div class="subform-tools">
                         <button
@@ -3184,10 +3169,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                       <.inputs_for :let={var} field={table_row[:vars]}>
                         <.live_component
                           module={RenderVar}
-                          id={row_var_id(@uid, table_row, var)}
+                          id={table_row_var_id(@uid, Enum.at(@row_keys, table_row.index), var[:key].value)}
                           var={var}
-                          table_row={%{target: @target, key: SubformHelpers.row_key(table_row)}}
-                          upload_component_id={SubformHelpers.row_key(table_row) && @block_id}
+                          table_row={%{target: @target, key: Enum.at(@row_keys, table_row.index)}}
+                          upload_component_id={@block_id}
                           render={:all}
                           form_id={@form_id}
                           provider_upload={false}
@@ -3236,23 +3221,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   end
 
   # A table's headings are its first row's variables, which every row repeats
+  defp table_columns([]), do: []
+
   defp table_columns([first_row | _]) do
-    first_row
-    |> table_row_vars()
-    |> Enum.map(fn var ->
-      %{
-        label: Brando.Type.I18nString.localized(field_value(var, :label)) || field_value(var, :key),
-        type: to_string(field_value(var, :type))
-      }
-    end)
+    for var <- Changeset.get_assoc(first_row, :vars, :struct),
+        do: %{label: Brando.Type.I18nString.localized(var.label) || var.key, type: to_string(var.type)}
   end
-
-  defp table_row_vars(%Ecto.Changeset{} = row), do: row |> Ecto.Changeset.get_assoc(:vars, :struct) |> List.wrap()
-  defp table_row_vars(%{vars: vars}) when is_list(vars), do: vars
-  defp table_row_vars(_row), do: []
-
-  defp field_value(%Ecto.Changeset{} = changeset, key), do: Ecto.Changeset.get_field(changeset, key)
-  defp field_value(%{} = var, key), do: Map.get(var, key)
 
   attr :block_data, :any, required: true
   attr :module_datasource_module_label, :string, required: true

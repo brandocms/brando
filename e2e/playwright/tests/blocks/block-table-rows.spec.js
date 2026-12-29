@@ -221,4 +221,57 @@ test.describe('Block Table Rows', () => {
       page.locator('.table-rows .table-row').nth(1).getByRole('textbox', { name: 'Role' })
     ).toHaveValue('Senior Designer')
   })
+
+  // With the connection the editing session goes too (no grace period here),
+  // so what comes back is what LiveView replays of the form in the page
+  test('rows removed and moved without saving stay so after a reconnect', async ({ page }) => {
+    const rows = page.locator('.table-rows .table-row')
+    const names = () =>
+      rows.getByRole('textbox', { name: 'Name' }).evaluateAll(inputs => inputs.map(i => i.value))
+
+    await page.goto('/admin/pages/create')
+    await syncLV(page)
+    await page.getByLabel('Title', { exact: true }).fill('Table Rows Reconnect')
+    await page.getByLabel('URI').fill('table-rows-reconnect')
+    await page.getByRole('button', { name: 'Add block' }).click()
+    await page.getByRole('button', { name: 'TABLES' }).click()
+    await page.getByRole('button', { name: 'Person List' }).click()
+
+    for (const [index, name] of ['Alice', 'Bob', 'Charlie'].entries()) {
+      await page.getByTestId('add-table-row').click()
+      await expect(rows).toHaveCount(index + 1)
+      await rows.nth(index).getByRole('textbox', { name: 'Name' }).fill(name)
+      await syncLV(page)
+    }
+
+    await page.getByTestId('split-dropdown-button').click()
+    await page.getByRole('button', { name: /Save and continue editing/ }).click()
+    await expect(page).toHaveURL(/\/update\//)
+    await syncLV(page)
+
+    await rows.nth(0).getByRole('button', { name: 'Remove row' }).click()
+    await expect(rows).toHaveCount(2)
+    await syncLV(page)
+
+    const from = await rows.nth(1).locator('.sort-handle').boundingBox()
+    const to = await rows.nth(0).locator('.sort-handle').boundingBox()
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 20 })
+    await page.mouse.up()
+    await syncLV(page)
+    await expect.poll(names).toEqual(['Charlie', 'Bob'])
+
+    await page.evaluate(() => window.liveSocket.disconnect())
+    await expect(page.locator('.phx-connected').first()).toBeHidden()
+    await page.evaluate(() => window.liveSocket.connect())
+    await syncLV(page)
+    await expect.poll(names).toEqual(['Charlie', 'Bob'])
+
+    await page.getByTestId('submit').click()
+    await expect(page).toHaveURL(/\/admin\/pages$/)
+    await page.getByRole('link', { name: 'Table Rows Reconnect' }).click()
+    await syncLV(page)
+    await expect.poll(names).toEqual(['Charlie', 'Bob'])
+  })
 })

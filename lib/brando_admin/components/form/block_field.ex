@@ -668,8 +668,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # whatever the others' replicas have not shown here yet.
     ops = session_ops(socket)
     cache = socket.assigns[:draft_snapshots] || %{}
-    # A moved child's table rows are inserts under the new parent. Keep
-    # their saved sync uids through both casts, just as on save.
+    # A moved child is an insert under the new parent. Keep its saved sync
+    # uid through both casts, just as on save.
     identities = BlockIdentity.index(socket.assigns.entry_blocks)
     # a revision's working copy: the copy holds the revision's sync uids for
     # what it brings back, as the field does (`load_working_copy`)
@@ -969,8 +969,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     ref = EditSession.ref_for(entry)
     subscribe_session(ref)
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
-    held = held_on_join(socket.assigns[:pending_create], base, opts)
-    join_opts = [user_id: user.id, read_only: read_only?(socket), changed: Keyword.get(opts, :changed, [])]
+    created = socket.assigns[:pending_create]
+    held = held_on_join(created, base, opts)
+
+    join_opts = [
+      user_id: user.id,
+      read_only: read_only?(socket),
+      changed: Keyword.get(opts, :changed, []),
+      unconfirmed: opts[:unconfirmed],
+      wrote: if(created, do: Ops.edited(created.confirmed), else: [])
+    ]
+
     # the rows `held` was built on, for the copies of removed blocks
     loaded = socket.assigns.entry_blocks
 
@@ -1027,7 +1036,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp held_on_join(%Replica{pending: []}, base, _opts), do: base
 
   defp held_on_join(%Replica{} = pending, base, _opts) do
-    saved = Ops.adopt_keys(base, pending.confirmed)
+    saved = base |> Ops.adopt_keys(pending.confirmed) |> Ops.keep_removed_rows(pending.confirmed, base)
     {held, _bin} = Enum.reduce(pending.pending, {saved, %{}}, &replay_create_op/2)
     held
   end
@@ -1059,6 +1068,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
     Process.put({:brando_edit_session_monitor, monitor}, socket.assigns.id)
+    Block.TableRows.put_session(socket.assigns.form_id, info.id)
 
     # What this editor held, its unconfirmed ops included, went to the
     # session with the join: nothing is cast again.
@@ -1517,11 +1527,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # takes its own when it is cast.
   defp rename_block(%{} = block, suffix) do
     block
-    |> Map.delete("sync_uid")
-    |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
+    |> without_sync_uids()
     |> Map.update("uid", nil, &(&1 <> suffix))
     |> Map.update("refs", [], fn refs -> Enum.map(refs, &Map.put(&1, "uid", Brando.Utils.generate_uid())) end)
     |> Map.update("children", [], fn children -> Enum.map(children, &rename_block(&1, suffix)) end)
+  end
+
+  defp without_sync_uids(block) do
+    block
+    |> Map.delete("sync_uid")
+    |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
   end
 
   defp reinsert(socket, {:root, params, at, kept}) do
@@ -1618,7 +1633,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     socket
     |> assign(:edit_session, nil)
-    |> join_session(held: socket.assigns.block_ops, changed: changed)
+    |> join_session(
+      held: socket.assigns.block_ops,
+      changed: changed,
+      unconfirmed: {replica.confirmed, Enum.map(replica.pending, &elem(&1, 1))}
+    )
   end
 
   defp rejoin_session(socket), do: socket
@@ -1839,38 +1858,50 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # its way to the browser carries that root's other inputs as they were.
   # The op is the one field and the store is right, but the block's own form
   # took the old values: show the root from the store again. Only a keystroke
-  # that arrives within a round trip of the refresh can have crossed it.
-  defp recheck_after_race(socket, op) when elem(op, 0) in [:set_field, :set_fields, :update] do
+  # that arrives within a round trip of the refresh can have crossed it, or
+  # one that still holds a table row removed here (`shown`: the store before).
+  defp recheck_after_race(socket, op, shown) when elem(op, 0) in [:set_field, :set_fields, :update] do
     uid = elem(op, 1)
     ops = socket.assigns.block_ops
     root = Ops.known?(ops, uid) && Ops.root_of(ops, uid)
     refreshed_at = (socket.assigns[:refreshed_at] || %{})[root]
 
-    if refreshed_at && System.monotonic_time(:millisecond) - refreshed_at < 300,
+    if (refreshed_at && System.monotonic_time(:millisecond) - refreshed_at < 300) || Ops.removed_rows?(shown, op),
       do: queue_refresh(socket, refresh_targets([root], op)),
       else: socket
   end
 
-  defp recheck_after_race(socket, _op), do: socket
+  defp recheck_after_race(socket, _op, _shown), do: socket
 
   # A root's form built from the store. The params it was cast from are
   # dropped: a form reads a field from `params` before `data`, so a mounted
   # block would otherwise take its untouched children as raw param maps
   # (`block[:children].value`) instead of the rows.
   defp materialized_form(socket, %Ops{} = ops, root_uid) do
-    # A moved child mounts with the same row identities a save would
-    # write. Later edits name the rows by those uids in the session.
+    # A moved child mounts with the identity a save would write.
     socket
     |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
     |> without_params()
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
-  defp without_params(%Changeset{} = changeset),
-    do: %{changeset | params: nil, changes: Map.new(changeset.changes, fn {k, v} -> {k, without_params(v)} end)}
+  defp without_params(changeset), do: map_changesets(changeset, &%{&1 | params: nil})
 
-  defp without_params(list) when is_list(list), do: Enum.map(list, &without_params/1)
-  defp without_params(other), do: other
+  # A row a copy holds and the entry no longer has is cast as a new one. Its
+  # params still say the id it had, and a form with it posts a saved row's
+  # inputs: the next event would leave a variable with its value alone.
+  defp without_gone_ids(changeset) do
+    map_changesets(changeset, fn
+      %{data: %{id: nil}, params: %{"id" => _}} = new -> %{new | params: Map.delete(new.params, "id")}
+      changeset -> changeset
+    end)
+  end
+
+  defp map_changesets(%Changeset{} = changeset, fun),
+    do: fun.(%{changeset | changes: Map.new(changeset.changes, fn {k, v} -> {k, map_changesets(v, fun)} end)})
+
+  defp map_changesets(list, fun) when is_list(list), do: Enum.map(list, &map_changesets(&1, fun))
+  defp map_changesets(other, _fun), do: other
 
   defp subtree_dirty?(%Ops{} = ops, uid) do
     Ops.known?(ops, uid) and
@@ -1920,7 +1951,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     forms =
       Enum.map(changesets, fn cs ->
         uid = cs |> Changeset.get_assoc(:block) |> Changeset.get_field(:uid)
-        {uid, to_form(cs, as: "entry_block", id: "entry_block_form-#{uid}")}
+        {uid, cs |> without_gone_ids() |> to_form(as: "entry_block", id: "entry_block_form-#{uid}")}
       end)
 
     wanted = Enum.map(forms, &elem(&1, 0))
@@ -2077,9 +2108,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           params = params |> strip_row_ids() |> Map.update!("block", &as_new_block/1)
           block_module |> struct(%{}) |> Map.put(:block, empty_block()) |> block_module.changeset(params, user_id, true)
 
-        # The cast gives a block or table row the entry no longer has a
-        # new sync uid, and the copy is shown, and saved, as cast: it takes
-        # the revision's here.
+        # The cast gives a block the entry no longer has a new sync uid, and
+        # the copy is shown, and saved, as cast: it takes the revision's here.
         row ->
           row
           |> block_module.changeset(params, user_id, true)
@@ -2092,6 +2122,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp as_new_block(%{} = block) do
     block
+    |> without_sync_uids()
     |> Map.put("uid", Brando.Utils.generate_uid())
     |> Map.update("refs", [], fn refs -> Enum.map(refs, &Map.put(&1, "uid", Brando.Utils.generate_uid())) end)
     |> Map.update("children", [], fn children -> Enum.map(children, &as_new_block/1) end)
@@ -2697,8 +2728,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp apply_block_op(socket, op, mode) do
     {op, socket} = name_moved_rows(socket, op, mode)
     op = keyed(socket, op)
+    shown = socket.assigns.block_ops
 
-    case Ops.apply_op(socket.assigns.block_ops, op) do
+    case Ops.apply_op(shown, op) do
       {:ok, ops_state} ->
         send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty")
         # The frontend editor's own edits, not ones synced from other editors.
@@ -2709,7 +2741,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> blocks_changed(true)
         |> forget_undo(op, mode)
         |> submit_to_session(op)
-        |> recheck_after_race(op)
+        |> recheck_after_race(op, shown)
 
       {:error, reason} ->
         Logger.error(
@@ -2917,7 +2949,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end)
 
     for {uid, form} <- forms, scope == :all or subtree_dirty?(state, uid) or not holds_persisted?(socket, form) do
-      send_update(Block, id: "block-#{uid}", event: "replace_form", form: form, saved?: scope in [:created, :changed])
+      send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
     end
 
     socket
@@ -2929,12 +2961,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp reseed_from_rows(socket, entry_blocks_forms, base, scope) do
     for form <- entry_blocks_forms, scope == :all or not holds_persisted?(socket, form) do
-      send_update(Block,
-        id: "block-#{get_form_block_uid(form)}",
-        event: "replace_form",
-        form: form,
-        saved?: scope in [:created, :changed]
-      )
+      send_update(Block, id: "block-#{get_form_block_uid(form)}", event: "replace_form", form: form)
     end
 
     socket
