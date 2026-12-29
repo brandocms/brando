@@ -1,0 +1,20 @@
+{
+  "base": "XjqmC9CB5FiXWPvm",
+  "pending": "hP3mSU_iBtjHutxE",
+  "pending_owned": "Ugcv5E_IUkqAOnWK",
+  "pending_paths": "Oectoxm7-muCzcpv",
+  "pending_takes": "E88D16039264E54D2916FEB584478090F8568466E5E219668E6BD34C10AD8471",
+  "receipt": "1f50d968a98d079ad72d59a9a4af671a47d9a292b8b3b7c46ba0b024823f464b",
+  "receipt_document": "1f50d968a98d079ad72d59a9a4af671a47d9a292b8b3b7c46ba0b024823f464b",
+  "revision": "f868b3f0be6af0ef98a2150eac62614785bc3d081d6dc22cee8e5fc66f11d93b",
+  "revision_sync": "esL9IWs5NHWLg9mU",
+  "source": "XjN_AKN0t_2ymG_0",
+  "translation": "XjqmC9CB5FiXWPvm",
+  "work": [
+    "awaiting_translation entry_blocks/stored-sync-1000/identifiers/438400041 ",
+    "awaiting_translation entry_blocks/stored-sync-1000/vars/more/identifier/438400041 ",
+    "shared_update entry_blocks/stored-sync-1000/vars/shots/media 7IDwNtoh2b0Qcqc4",
+    "shared_update photos 3EgKlsBCKG1HBnyb",
+    "translate entry_blocks/stored-sync-4000/refs/body/text 6yYMaO_YuAJpxiuq"
+  ]
+}
