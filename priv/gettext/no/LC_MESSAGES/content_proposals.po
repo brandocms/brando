@@ -45,6 +45,16 @@ msgstr "%{entries} er endret etter at forslaget ble utført. Å angre ville over
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
+msgid "%{entries}: the proposal is from before changes to lists were kept, so undo cannot tell whether content has been added to this entry since. Nothing was changed. Delete it by hand if it should go."
+msgstr "%{entries}: forslaget er fra før endringer i lister ble lagret, så det er ikke mulig å se om noe er lagt til i oppføringen siden. Ingenting ble endret. Slett den for hånd hvis den skal bort."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "%{entries}: what the proposal replaced is not stored in full, so undo cannot put it back exactly. Nothing was changed. Set it back by hand, or restore an earlier revision."
+msgstr "%{entries}: det forslaget erstattet, er ikke lagret i sin helhet, så det kan ikke settes nøyaktig tilbake. Ingenting ble endret. Sett det tilbake for hånd, eller gjenopprett en tidligere revisjon."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
 msgid "%{entry} became its translation group's source after the proposal was applied. Undo would leave the group without a source: make another version the source first."
 msgstr "%{entry} ble kilden i oversettelsesgruppen etter at forslaget ble utført. Å angre ville latt gruppen stå uten kilde: gjør en annen versjon til kilde først."
 
@@ -57,6 +67,11 @@ msgstr "%{entry} ble kilden til synkroniserte oversettelser etter at forslaget b
 #, elixir-autogen, elixir-format
 msgid "%{entry} became the source of synchronized translations after the proposal was applied. Make them independent, or make one of them the source, before undoing."
 msgstr "%{entry} ble kilden til synkroniserte oversettelser etter at forslaget ble utført. Gjør dem selvstendige, eller gjør en av dem til kilde, før du angrer."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, what it referred to may be deleted, or it may no longer be accepted. Nothing was changed."
+msgstr "%{entry} kan ikke settes tilbake slik den var. Dette ville blitt annerledes: %{fields}. En annen oppføring kan ha tatt verdien, det den viste til, kan være slettet, eller den godtas kanskje ikke lenger. Ingenting ble endret."
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
@@ -322,11 +337,6 @@ msgstr "En tidligere operasjon i dette forslaget oppretter allerede denne versjo
 #, elixir-autogen, elixir-format
 msgid "An earlier translate operation in this proposal already answers %{name}."
 msgstr "En tidligere oversettelsesoperasjon i dette forslaget besvarer allerede %{name}."
-
-#: lib/brando/content/proposals.ex
-#, elixir-autogen, elixir-format
-msgid "An entry has no earlier revision to go back to."
-msgstr "En oppføring har ingen tidligere revisjon å gå tilbake til."
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
@@ -1089,6 +1099,11 @@ msgstr "Du har ikke tilgang til å publisere denne oppføringen."
 #, elixir-autogen, elixir-format
 msgid "You do not have permission to save this entry."
 msgstr "Du har ikke tilgang til å lagre denne oppføringen."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "You do not have permission to undo the changes to %{entry}. Nothing was changed."
+msgstr "Du har ikke tilgang til å angre endringene i %{entry}. Ingenting ble endret."
 
 #: lib/brando/content/proposals/image_replacement.ex
 #, elixir-autogen, elixir-format

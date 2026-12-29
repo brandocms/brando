@@ -610,6 +610,49 @@ A value that fails is a problem on the proposal. A proposal with problems
 cannot be approved, shows no page preview and cannot be shared: leave out
 the changes with problems, or ask for new ones.
 
+## Undoing a proposal
+
+**Undo** on an applied proposal puts every entry it changed back as it was
+just before the proposal was applied: its fields and lists, its blocks and
+their order, and the texts, variables and references in them. The entries it
+created are deleted. Applying keeps what undo needs with the proposal, so it
+does not depend on the revisions: an entry whose active revision was older
+than its content, after an import for instance, or whose revisions have been
+purged, comes back the same. What the proposal did not touch is left as it is
+stored. The entry gets a new revision of how it is after the undo.
+
+Three things can differ. A date that has passed counts: an entry past its
+expiry date comes back disabled, and a pending one past its publishing date
+comes back published. Old rich text the proposal replaced comes back as a save
+writes it now: `&` as `&amp;`, for instance. An entry that had no creator keeps
+the one it got when the proposal was applied.
+
+Undo puts back every entry or none, and nothing is changed when it is refused:
+
+- **An entry was changed after the proposal was applied.** Undo would
+  overwrite that. This includes an edit saved while undo runs; one that waits
+  for undo is saved on top of it. Set the entry back by hand, or restore the
+  revision from before the proposal.
+- **An entry cannot come back as it was.** Another entry has taken its address,
+  an image, page or tag it had is deleted, or it held an old value that is no
+  longer accepted, such as rich text with a script. The message names the
+  fields. Free the address, or set the entry back by hand.
+- **The proposal was applied before `brando_260`** and what is stored of an
+  entry is not certain to be how it was, such as a list the proposal changed.
+  The message names the entry. Restore one of its revisions, or set it back by
+  hand. An entry such a proposal created is not deleted if it has content in a
+  list, which may be added since.
+- **The proposal set a field the Blueprint redacts.** Its earlier value is not
+  kept with the proposal.
+- **It replaced an image's file**, which has no undo.
+- **A block it removed is of a module in the trash.** Restore the module first.
+
+Only the person who applied a proposal can undo it, with the permissions to
+change and restore its entries. If it set or translated a field the forms lock,
+undoing it takes the role that may change that field. What is kept for undo is
+never shown. It is deleted when the proposal is undone, when an entry it
+changed is deleted for good, and with its site or environment.
+
 ## Limits
 
 These are the defaults:
@@ -672,7 +715,7 @@ the details of a run that failed ("Content agent run … failed").
   another tab, after the proposal was applied writes nothing more.
 - **Applied changes were wrong.** **Undo** on the applied proposal puts every
   entry back and deletes the entries it created, unless an entry was changed
-  again after it was applied.
+  again after it was applied ([Undoing a proposal](#undoing-a-proposal)).
 - **Someone loses access.** Taking away **Content assistant → use**, or an
   editor's permission for a content type, applies to the next tool call and
   stops the run before its next model call. Their proposals can no longer be

@@ -377,6 +377,7 @@ defmodule Brando.SoftDelete.Query do
       Enum.each(ids, &Brando.Revisions.delete_entry_revisions(schema, &1))
     end
 
+    Brando.Content.Proposals.Baseline.forget(schema, ids)
     Brando.Notes.entries_purged(schema, ids)
     Brando.Translations.entries_deleted(schema, ids)
     Brando.Drafts.entries_deleted(schema, ids)

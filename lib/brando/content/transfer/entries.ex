@@ -643,6 +643,8 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp import!(plan, actor, stage) do
+    # The page tree before any page, as a save that moves one takes them
+    if Enum.any?(plan.entries, &match?(%Brando.Pages.Page{}, &1.entry)), do: Brando.Pages.lock_page_tree()
     # Queues behind a definition apply before it locks the modules the
     # imported blocks use (`Brando.Content.Blocks.lock_block_content_tables/0`)
     Brando.Content.Blocks.lock_block_content_tables()

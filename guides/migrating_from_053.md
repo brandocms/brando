@@ -575,6 +575,15 @@ sender first, before the first compile.
   check with `Brando.Plug.Lockdown.authorize_session/1`. Recompile the
   router with the plug in the public pipeline. Keep configured locks
   through the [rollout](installation.md#upgrading-a-site-with-lockdown).
+- **Undoing proposals.** Apply `brando_260_add_undo_to_content_proposal_receipts`
+  before starting the new release, which keeps there what
+  [undoing a proposal](content_assistant.md#undoing-a-proposal) puts back.
+  A proposal applied before it can be undone when its revision or receipt is
+  certain to be how the entry was, and is refused otherwise. After rolling
+  back, the earlier release undoes from the revision a proposal names. The new
+  release names one only when that revision is how the entry was, lists
+  included. Undo of the other proposals it applied is refused there, with "An
+  entry has no earlier revision to go back to."
 - **Recovery copies.** Apply `brando_261_add_entry_recovery` in all
   applications before starting the new release. Unsaved recovery copies no
   longer expire, those from before the upgrade included. Remove

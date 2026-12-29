@@ -204,6 +204,26 @@ defmodule Brando.Revisions.RevisionsTest do
     end
   end
 
+  defmodule TaggedEntry do
+    @moduledoc false
+    use Ecto.Schema
+
+    schema "entries" do
+      many_to_many :tags, Page, join_through: "entry_tags", on_replace: :delete
+    end
+  end
+
+  test "a many-to-many comes back from a revision", %{user: user} do
+    page = Factory.insert(:page, creator: user)
+    params = Revisions.restore_params(%TaggedEntry{tags: [page]}, %TaggedEntry{tags: []}, :system)
+    relation = %{type: :many_to_many, name: :tags, opts: %{cast: true, module: Page}}
+    entry = %TaggedEntry{tags: []} |> Changeset.cast(params, [])
+    changeset = Brando.Blueprint.Relations.run_cast_relation(relation, entry, user)
+
+    assert changeset.errors == []
+    assert Changeset.apply_changes(changeset).tags |> Enum.map(& &1.id) == [page.id]
+  end
+
   test "restores nested block content", %{user: user} do
     page = Factory.insert(:page, creator: user)
 

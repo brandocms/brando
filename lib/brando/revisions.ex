@@ -22,9 +22,12 @@ defmodule Brando.Revisions do
 
   import Ecto.Query
 
+  alias Brando.Activity
   alias Brando.Cache
   alias Brando.Content
   alias Brando.Content.BlockIdentity
+  alias Brando.Content.Proposals.Baseline
+  alias Brando.Content.Transfer.EntryCodec
   alias Brando.Query
   alias Brando.Repo
   alias Brando.Revisions.Revision
@@ -375,7 +378,7 @@ defmodule Brando.Revisions do
   """
   def drop_schedule_in_trash(entry_schema, entry_id, revision_number, user, still_current?) do
     drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn entry ->
-      Brando.Activity.scheduled_revision_in_trash(entry, user, revision_number)
+      Activity.scheduled_revision_in_trash(entry, user, revision_number)
     end)
   end
 
@@ -387,7 +390,7 @@ defmodule Brando.Revisions do
   """
   def drop_invalid_schedule(entry_schema, entry_id, revision_number, user, fields, still_current?) do
     drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn entry ->
-      Brando.Activity.scheduled_revision_invalid(entry, user, revision_number, fields)
+      Activity.scheduled_revision_invalid(entry, user, revision_number, fields)
     end)
   end
 
@@ -400,7 +403,7 @@ defmodule Brando.Revisions do
   """
   def drop_schedule_with_trashed_module(entry_schema, entry_id, revision_number, user, refusal, still_current?) do
     drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn entry ->
-      Brando.Activity.scheduled_revision_module_in_trash(entry, user, revision_number, refusal)
+      Activity.scheduled_revision_module_in_trash(entry, user, revision_number, refusal)
     end)
   end
 
@@ -482,49 +485,111 @@ defmodule Brando.Revisions do
   defp do_set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts) do
     entry_id = normalize_entry_id(entry_id)
     revision_number = normalize_revision_number(revision_number)
+
+    restore_entry(entry_schema, entry_id, user, opts, fn ->
+      revision = lock_revision!(entry_schema, entry_id, revision_number)
+      {decode_revision!(revision), revision}
+    end)
+  end
+
+  @doc """
+  Restore an entry to `snapshot`, a copy of it kept outside the revisions
+  (`Brando.Content.Proposals.Baseline`): `decode_snapshot/3` gives it.
+
+  It is put back exactly or not at all. When the entry would come out holding
+  something else, `{:error, {:not_put_back, fields}}` names what: an address
+  another entry has taken since, a reference to a record that is gone. One
+  exception: a date that has passed leaves the entry as its job would have. One
+  that comes back past its expiry is disabled, and a pending one past its
+  publishing date is published.
+
+  As `set_entry_to_revision/5`, except that:
+
+    * a field or an association the snapshot does not hold keeps what the entry
+      has now, and so does a row or a field that is no different, however old its
+      value: a colour that is not valid stays as it is stored;
+    * the dates of `Brando.Trait.ScheduledPublishing` come back too, and none is
+      set for publishing. Only a publishing date to come takes the permission to
+      schedule;
+    * a block whose row is gone comes back as a new row, under its uid;
+    * its blocks keep the module version they had, instead of being synced to
+      their modules;
+    * the fields a form locks are restored for anyone: the caller checks that
+      `user` may change them. A superuser's own fields refuse anyone else;
+    * the history gets a new, active revision of the restored entry, when its
+      schema uses `Brando.Trait.Revisioned`.
+
+  Inside a `Brando.Repo.transaction/2`, editors and listings learn of it once
+  that commits.
+  """
+  @spec set_entry_to_snapshot(module(), integer(), struct(), user()) :: {:ok, struct()} | {:error, term()}
+  def set_entry_to_snapshot(entry_schema, entry_id, snapshot, user) do
+    Brando.Authorization.Boundary.run(user, :restore, entry_schema, fn user ->
+      restore_entry(entry_schema, entry_id, user, [], fn -> {snapshot, nil} end)
+    end)
+  end
+
+  @doc "Encode an entry for `decode_snapshot/3`, as a revision stores it."
+  @spec encode_snapshot(struct()) :: binary()
+  def encode_snapshot(%_{} = entry), do: Utils.term_to_binary(entry)
+
+  @doc "Decode the snapshot of the entry `entry_id` of `entry_schema`."
+  @spec decode_snapshot(binary(), module(), integer()) :: {:ok, struct()} | {:error, :invalid_snapshot}
+  def decode_snapshot(snapshot, entry_schema, entry_id),
+    do: decode_revision(%{encoded_entry: snapshot, entry_type: to_string(entry_schema), entry_id: entry_id})
+
+  # `fetch` gives, under the entry's lock, the entry to restore and the
+  # revision that holds it, or nil for one the revisions do not hold.
+  defp restore_entry(entry_schema, entry_id, user, opts, fetch) do
     publish? = Keyword.get(opts, :publish?, false)
 
     result =
       Repo.transaction(fn ->
-        lock_entry!(entry_schema, entry_id)
-        unless Keyword.get(opts, :still_current?, fn -> true end).(), do: Repo.rollback(:replaced)
+        lock_for_restore!(entry_schema, entry_id, opts)
 
-        revision = lock_revision!(entry_schema, entry_id, revision_number)
-        target_entry = revision |> decode_revision!() |> clear_invalid_colors(entry_schema, entry_id)
-        current_entry = load_for_restore(entry_schema, entry_id)
+        {target_entry, revision} = fetch.()
+
+        current_entry = load_for_restore(entry_schema, entry_id, revision)
+        # The entry is compared with this once it is put back, so it is loaded as
+        # it is then: the preloads name lists of its rows that no save writes.
+        before = if is_nil(revision), do: Baseline.complete(Repo.get!(entry_schema, entry_id))
+        target_entry = prepare_target(target_entry, current_entry, revision)
 
         # An entry in the trash is not published (the scheduled revision's
         # job is cancelled). Read under the lock, so trashing can't slip in.
         if publish? and Map.get(current_entry, :deleted_at), do: Repo.rollback(:in_trash)
 
         guard_trashed_modules!(target_entry, current_entry)
-        cancel_pending_activation!(entry_schema, entry_id, revision_number, publish?, user)
+        if revision, do: cancel_pending_activation!(entry_schema, entry_id, revision.revision, publish?, user)
 
         current_entry =
           if restore_missing_block_links!(entry_schema, entry_id, target_entry),
-            do: load_for_restore(entry_schema, entry_id),
+            do: load_for_restore(entry_schema, entry_id, revision),
             else: current_entry
 
-        restore_params = prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form])
+        restore_params =
+          if revision,
+            do: prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
+            else: prepare_snapshot_params(target_entry, current_entry)
+
+        cast_opts = [cast_blocks: true, restore_revision: true, keep_dates: is_nil(revision)]
 
         changeset =
           current_entry
-          |> entry_schema.changeset(restore_params, user, nil, cast_blocks: true, restore_revision: true)
+          |> entry_schema.changeset(restore_params, user, nil, cast_opts)
           |> keep_block_identity(entry_schema, current_entry, target_entry)
           |> Brando.Trait.run_trait_before_save_callbacks(entry_schema, user)
           |> Content.Blocks.clear_restored_fields()
 
-        with :ok <- Brando.Authorization.Boundary.change(user, :update, changeset),
+        with :ok <- Brando.Authorization.Boundary.change(user, :update, without_past_date(changeset, revision)),
              {:ok, updated_entry} <- Query.update(changeset),
-             {:ok, updated_entry} <- sync_restored_blocks(entry_schema, updated_entry, target_entry),
+             {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),
              {:ok, updated_entry} <- recompute_derived(updated_entry),
+             :ok <- check_put_back(target_entry, before, revision),
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
-          replaced = active_revision_number(to_string(entry_schema), entry_id)
-          deactivate_all_revisions(to_string(entry_schema), entry_id)
-          activate_revision!(revision)
-          Brando.Activity.revision_restored(updated_entry, user, revision_number, replaced, publish?: publish?)
+          activate_restored!(updated_entry, revision, changeset, user, publish?)
 
           %{
             changeset: changeset,
@@ -538,7 +603,6 @@ defmodule Brando.Revisions do
 
     case result do
       {:ok, %{changeset: changeset, entry: entry, identifier_id: identifier_id}} ->
-        Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
         # Restoring writes past the context mutations, which queue this for
         # ordinary saves.
         Brando.Translations.source_saved(entry)
@@ -546,10 +610,7 @@ defmodule Brando.Revisions do
         Content.Blocks.enqueue_entry_for_render(%{schema: to_string(entry_schema), entry_id: entry.id})
         Cache.Query.evict({:ok, entry})
         Brando.MarkdownSources.Publication.entry_saved(entry, user)
-        broadcast_restored(entry_schema, entry)
-        # Whoever has the entry open moves onto the restored rows, keeping
-        # their unsaved work: the revisions drawer, a scheduled activation.
-        Brando.EditSession.sync_saved(entry)
+        announce_restored(entry_schema, entry, changeset, user)
         {:ok, entry}
 
       {:error, reason} ->
@@ -557,8 +618,111 @@ defmodule Brando.Revisions do
     end
   end
 
+  # The page tree before the page, as a save and a delete take them: a restore
+  # can put the page back under another. Then the entry, and a scheduled restore
+  # asks whether it still stands.
+  defp lock_for_restore!(entry_schema, entry_id, opts) do
+    if entry_schema == Brando.Pages.Page, do: Brando.Pages.lock_page_tree()
+    lock_entry!(entry_schema, entry_id)
+    unless Keyword.get(opts, :still_current?, fn -> true end).(), do: Repo.rollback(:replaced)
+  end
+
+  # A caller's transaction can still roll the restore back (undoing a proposal
+  # restores several entries in one): nobody hears of it before it commits.
+  defp announce_restored(entry_schema, entry, changeset, user) do
+    Repo.after_commit(
+      Brando.Tenant.capture_context(fn ->
+        Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
+        broadcast_restored(entry_schema, entry)
+        # Whoever has the entry open moves onto the restored rows, keeping
+        # their unsaved work: the revisions drawer, a scheduled activation.
+        Brando.EditSession.sync_saved(entry)
+      end)
+    )
+  end
+
+  # Makes the restored revision the active one, or a new one of a snapshot
+  defp activate_restored!(%entry_schema{} = entry, revision, changeset, user, publish?) do
+    replaced = active_revision_number(to_string(entry_schema), entry.id)
+
+    cond do
+      revision ->
+        deactivate_all_revisions(to_string(entry_schema), entry.id)
+        activate_revision!(revision)
+        Activity.revision_restored(entry, user, revision.revision, replaced, publish?: publish?)
+
+      entry_schema.has_trait(Brando.Trait.Revisioned) ->
+        {:ok, created} = create_revision(entry, user)
+        Activity.revision_restored(entry, user, created.revision, replaced)
+
+      true ->
+        Activity.saved(changeset, entry, user)
+    end
+  end
+
   defp load_for_restore(entry_schema, entry_id),
     do: entry_schema |> Repo.get!(entry_id) |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema))
+
+  # A snapshot holds everything the entry owns, the rows of its rows too, and
+  # is cast onto the same. A revision holds what the preloads name.
+  defp load_for_restore(entry_schema, entry_id, nil),
+    do: entry_schema |> load_for_restore(entry_id) |> EntryCodec.preload()
+
+  defp load_for_restore(entry_schema, entry_id, _revision), do: load_for_restore(entry_schema, entry_id)
+
+  # What a snapshot's restore is authorized for. A save that publishes stamps an
+  # entry without a date once it is authorized, so taking the stamp away again is
+  # no scheduling either: only a date to come is.
+  defp without_past_date(%{changes: %{publish_at: date}} = changeset, nil) do
+    if date && DateTime.after?(date, DateTime.utc_now()),
+      do: changeset,
+      else: Ecto.Changeset.delete_change(changeset, :publish_at)
+  end
+
+  defp without_past_date(changeset, _revision), do: changeset
+
+  # What a snapshot holds is there now, and the rest is as it was, or nothing is
+  # restored. On the way it can become something else: an address that is taken
+  # gets a number, and a reference that is gone keeps the one the entry has.
+  defp check_put_back(%entry_schema{id: id} = snapshot, before, nil) do
+    case Baseline.unexpected(Repo.get!(entry_schema, id), snapshot, before) do
+      [] -> :ok
+      fields -> {:error, {:not_put_back, fields}}
+    end
+  end
+
+  defp check_put_back(_target_entry, _before, _revision), do: :ok
+
+  defp prepare_target(%entry_schema{} = snapshot, current_entry, nil),
+    do: entry_schema |> unlink_gone_blocks(snapshot) |> expire(current_entry) |> publish_due(current_entry)
+
+  defp prepare_target(%entry_schema{} = target_entry, current_entry, _revision),
+    do: clear_invalid_colors(target_entry, entry_schema, current_entry.id)
+
+  # The job that ends an entry at its expiry leaves a draft alone. Published
+  # again after it, the entry would stay online.
+  defp expire(snapshot, current_entry) do
+    with true <- is_map_key(snapshot, :status) or is_map_key(snapshot, :unpublish_at),
+         %{status: status, unpublish_at: %DateTime{} = expiry} when status in [:published, :pending] <-
+           Map.merge(current_entry, snapshot),
+         false <- DateTime.after?(expiry, DateTime.utc_now()) do
+      Map.put(snapshot, :status, Brando.Publisher.unpublish_status())
+    else
+      _ -> snapshot
+    end
+  end
+
+  # Nor does the job that publishes a pending entry at its date touch one that is
+  # not pending then. Pending again after it, the entry would stay offline.
+  defp publish_due(snapshot, current_entry) do
+    with true <- is_map_key(snapshot, :status) or is_map_key(snapshot, :publish_at),
+         %{status: :pending, publish_at: %DateTime{} = date} <- Map.merge(current_entry, snapshot),
+         false <- DateTime.after?(date, DateTime.utc_now()) do
+      Map.put(snapshot, :status, :published)
+    else
+      _ -> snapshot
+    end
+  end
 
   # A block of a module in the trash that the entry does not hold now does
   # not come back (`Content.Blocks.guard_written_modules/2`). Checked
@@ -571,22 +735,37 @@ defmodule Brando.Revisions do
     end
   end
 
-  # The restored blocks are at their modules as they are now, or behind
-  # them; none shows a revision's old settings while it counts as current.
-  # The entry comes back as synced, for whoever has it open.
-  defp sync_restored_blocks(entry_schema, entry, target_entry) do
-    restored =
-      if function_exported?(entry_schema, :__blocks_fields__, 0),
-        do:
-          entry_schema.__blocks_fields__()
-          |> Enum.flat_map(&List.wrap(Map.get(target_entry, :"entry_#{&1.name}")))
-          |> BlockIdentity.index(),
-        else: %{}
+  # The blocks a revision restores are at their modules as they are now, or
+  # behind them; none shows a revision's old settings while it counts as
+  # current. A snapshot's are put back at the version they had, also one
+  # behind its module. The entry comes back as stored, for whoever has it open.
+  defp settle_blocks(entry_schema, entry, target_entry, nil) do
+    restore_module_versions(index_blocks(entry_schema, entry), index_blocks(entry_schema, target_entry))
+    {:ok, load_for_restore(entry_schema, entry.id)}
+  end
 
-    case Content.Blocks.sync_restored_blocks(entry, restored) do
-      [] -> {:ok, entry}
-      _synced -> {:ok, load_for_restore(entry_schema, entry.id)}
-    end
+  defp settle_blocks(entry_schema, entry, target_entry, _revision) do
+    settled = Content.Blocks.sync_restored_blocks(entry, index_blocks(entry_schema, target_entry))
+    {:ok, if(settled == [], do: entry, else: load_for_restore(entry_schema, entry.id))}
+  end
+
+  defp index_blocks(entry_schema, entry) do
+    if function_exported?(entry_schema, :__blocks_fields__, 0),
+      do:
+        entry_schema.__blocks_fields__()
+        |> Enum.flat_map(&List.wrap(Map.get(entry, :"entry_#{&1.name}")))
+        |> BlockIdentity.index(),
+      else: %{}
+  end
+
+  defp restore_module_versions(blocks, restored) do
+    changed =
+      for {uid, %{id: id, module_version: current}} <- blocks,
+          %{module_version: version} when version != current <- [restored[uid]],
+          do: {version, id}
+
+    for {version, ids} <- Enum.group_by(changed, &elem(&1, 0), &elem(&1, 1)),
+        do: Repo.update_all(from(b in Content.Block, where: b.id in ^ids), set: [module_version: version])
   end
 
   # A page's trail is computed from its parents, not content of the revision:
@@ -652,6 +831,57 @@ defmodule Brando.Revisions do
   def restore_params(revision_entry, current_entry, user, form \\ nil),
     do: prepare_restore_params(revision_entry, current_entry, false, user, form)
 
+  # As a revision's, except that the caller answers for who may restore a field,
+  # and that the entry's expiry comes back, and an attribute named as rendered
+  # HTML is (what a block field is rendered to is no attribute, and not cast).
+  # Only what differs is written: a save settles every value it is given (an empty
+  # text becomes none, a gallery override stored before it had a type is refused),
+  # and one the entry still has as it was is not to change.
+  defp prepare_snapshot_params(snapshot, current_entry) do
+    kept = Map.filter(Map.from_struct(snapshot), fn {key, _value} -> key == :unpublish_at or rendered?(key) end)
+
+    snapshot
+    |> prepare_restore_params(current_entry, false, :system, nil)
+    |> Map.merge(kept)
+    |> differing_params(Utils.map_from_struct(current_entry))
+  end
+
+  defp rendered?(key), do: key |> to_string() |> String.starts_with?("rendered_")
+
+  defp differing_params(params, current) do
+    for {key, value} <- Map.drop(params, [:__meta__, :inserted_at, :updated_at]),
+        {:ok, value} <- [differing_param(value, Map.get(current, key))],
+        into: %{},
+        do: {key, value}
+  end
+
+  defp differing_param(value, value), do: :same
+
+  # A block whose row is gone has no id to name it by (`unlink_gone/1`)
+  defp differing_param([%{} | _] = rows, [%{id: _} | _] = current) do
+    by_id = Map.new(current, &{&1.id, &1})
+    differing = Enum.map(rows, &differing_row(&1, by_id[Map.get(&1, :id)]))
+    if differing == Enum.map(current, &%{id: &1.id}), do: :same, else: {:ok, differing}
+  end
+
+  defp differing_param(%{id: id} = row, %{id: id} = current) when not is_nil(id) do
+    differing = differing_row(row, current)
+    if differing == %{id: id}, do: :same, else: {:ok, differing}
+  end
+
+  # A ref's data of the type it has: its settings, each on its own
+  defp differing_param(%{type: type, data: %{} = data} = ref, %{type: type, data: %{} = current})
+       when not is_map_key(ref, :id),
+       do: {:ok, %{ref | data: differing_params(data, current)}}
+
+  defp differing_param(value, _current), do: {:ok, value}
+
+  # A row the entry still has is named by its id, with what differs
+  defp differing_row(%{id: id} = row, %{id: id} = current) when not is_nil(id),
+    do: row |> differing_params(current) |> Map.put(:id, id)
+
+  defp differing_row(row, _current), do: row
+
   # The entry's expiry is a plan for the entry, not content of the revision:
   # restoring one keeps the expiry the entry has now. So is the trash:
   # restoring never moves the entry into or out of it (`deleted_at`). The
@@ -666,13 +896,14 @@ defmodule Brando.Revisions do
     params =
       target_entry
       |> Utils.map_from_struct()
-      |> Enum.reject(fn {key, _value} -> key |> to_string() |> String.starts_with?("rendered_") end)
+      |> Enum.reject(fn {key, _value} -> rendered?(key) end)
       |> Map.new()
       |> Map.drop([:unpublish_at, :deleted_at])
       |> drop_obfuscated_if_trashed(target_entry)
       |> drop_obfuscated_if_trashed(current_entry)
       |> drop_superuser_fields(current_entry, user)
       |> drop_locked_fields(current_entry, user, form)
+      |> name_collections_by_id(current_entry)
       |> keep_missing_belongs_to(current_entry)
 
     if publish? do
@@ -682,6 +913,15 @@ defmodule Brando.Revisions do
     else
       params
     end
+  end
+
+  # A many_to_many is cast from the ids of its records, not from the records
+  defp name_collections_by_id(params, %schema{}) do
+    for name <- schema.__schema__(:associations),
+        %Ecto.Association.ManyToMany{} <- [schema.__schema__(:association, name)],
+        records when is_list(records) <- [params[name]],
+        into: params,
+        do: {name, Enum.map(records, & &1.id)}
   end
 
   # A row the revision refers to that is gone since (a parent page the trash
@@ -759,6 +999,23 @@ defmodule Brando.Revisions do
       _ ->
         changeset
     end
+  end
+
+  # A snapshot's root block whose row is gone is inserted again: its join row
+  # names neither. A row with its id and another uid is another block, in an
+  # environment put back from an archive.
+  defp unlink_gone_blocks(entry_schema, snapshot) do
+    fields = if function_exported?(entry_schema, :__blocks_fields__, 0), do: entry_schema.__blocks_fields__(), else: []
+
+    Enum.reduce(fields, snapshot, fn field, snapshot ->
+      Map.replace_lazy(snapshot, :"entry_#{field.name}", &unlink_gone/1)
+    end)
+  end
+
+  defp unlink_gone(links) do
+    ids = Enum.map(links, & &1.block_id)
+    uids = Map.new(Repo.all(from(b in Content.Block, where: b.id in ^ids, select: {b.id, b.uid})))
+    Enum.map(links, &if(uids[&1.block_id] == &1.block.uid, do: &1, else: Map.drop(&1, [:id, :block_id])))
   end
 
   # Removing a root block deletes its entry-specific join row while the shared

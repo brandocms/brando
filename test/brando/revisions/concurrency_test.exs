@@ -10,6 +10,11 @@ defmodule Brando.Revisions.ConcurrencyTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.Migration
+  alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.CreateEntry
+  alias Brando.Content.Proposals.Record
+  alias Brando.Content.Proposals.SetFields
+  alias Brando.Content.Transfer
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -379,6 +384,100 @@ defmodule Brando.Revisions.ConcurrencyTest do
   end
 
   for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "a revision that puts a page back under another waits for a delete the same way (#{mode})", c do
+      {:ok, child} = Pages.create_page(page_params("Child", c.page.id), c.user)
+      {:ok, other} = Pages.create_page(page_params("Other", nil), c.user)
+      {:ok, _} = Pages.update_page(child.id, %{parent_id: other.id}, c.user)
+
+      delete = start_paused(:page_read, fn -> Pages.delete_page(other.id, c.user) end)
+      restore = Task.async(fn -> Revisions.set_entry_to_revision(Page, child.id, 0, c.user) end)
+      settle(restore)
+      resume(delete, :page_read)
+
+      assert {:ok, _} = Task.await(delete, 10_000)
+      assert {:ok, _} = Task.await(restore, 10_000)
+      assert Repo.get!(Page, child.id).parent_id == c.page.id
+      assert active(child) == [0]
+    end
+  end
+
+  for mode <- [:legacy, :groups], work <- [:undo_move, :undo_create, :apply_move] do
+    # As the move above, for what a proposal and its undo write
+    @tag mode: mode
+    test "a proposal waits for the delete of a page it works under without holding a page (#{mode}, #{work})", c do
+      {:ok, child} = Pages.create_page(page_params("Child", c.page.id), c.user)
+      {:ok, other} = Pages.create_page(page_params("Other", nil), c.user)
+      move = &%SetFields{target: {Page, child.id}, fields: %{parent_id: &1.id}}
+      status = &Repo.get!(Record, &1.id).status
+
+      {proposal, deleted, write} =
+        case unquote(work) do
+          :undo_move ->
+            proposal = applied!([move.(other)], c.user)
+            {proposal, other, fn -> Proposals.undo(proposal.id, c.user) end}
+
+          :undo_create ->
+            fields = Map.take(page_params("New", c.page.id), [:title, :uri, :language, :template, :parent_id])
+            proposal = applied!([%CreateEntry{schema: Page, ref: "new", fields: fields}], c.user)
+            {proposal, c.page, fn -> Proposals.undo(proposal.id, c.user) end}
+
+          :apply_move ->
+            proposal = approved!([move.(other)], c.user)
+            {proposal, c.page, fn -> Proposals.apply(proposal.id, proposal.version, c.user) end}
+        end
+
+      delete = start_paused(:page_read, fn -> Pages.delete_page(deleted.id, c.user) end)
+      written = Task.async(write)
+      settle(written)
+      resume(delete, :page_read)
+
+      assert {:ok, _} = Task.await(delete, 10_000)
+      assert {:ok, _} = Task.await(written, 10_000)
+      assert Repo.get!(Page, deleted.id).deleted_at
+      assert status.(proposal) == if(unquote(work) == :apply_move, do: "applied", else: "undone")
+
+      # Where it was before the proposal, or where the proposal puts it
+      parent = if unquote(work) == :apply_move, do: other, else: c.page
+      assert Repo.get!(Page, child.id).parent_id == parent.id
+    end
+  end
+
+  for mode <- [:legacy, :groups], work <- [:import, :recovery] do
+    @tag mode: mode
+    test "an import that moves a page waits for a delete the same way (#{mode}, #{work})", c do
+      {:ok, child} = Pages.create_page(page_params("Child", c.page.id), c.user)
+      {:ok, other} = Pages.create_page(page_params("Other", nil), c.user)
+      {:ok, above} = Pages.create_page(page_params("Above", nil), c.user)
+      {:ok, _} = Pages.update_page(c.page.id, %{parent_id: above.id}, c.user)
+      {:ok, source} = Pages.create_page(page_params("Source", other.id), c.user)
+      plan = import_plan!(source, child, c.user)
+
+      {deleted, write, parent} =
+        case unquote(work) do
+          # The page above the one it is moved from
+          :import ->
+            {above, fn -> Transfer.apply(plan, c.user) end, other}
+
+          :recovery ->
+            {:ok, receipt} = Transfer.apply(plan, c.user)
+            assert Repo.get!(Page, child.id).parent_id == other.id
+            {other, fn -> Transfer.restore(receipt.id, c.user) end, c.page}
+        end
+
+      delete = start_paused(:page_read, fn -> Pages.delete_page(deleted.id, c.user) end)
+      written = Task.async(write)
+      settle(written)
+      resume(delete, :page_read)
+
+      assert {:ok, _} = Task.await(delete, 10_000)
+      assert {:ok, _} = Task.await(written, 10_000)
+      assert Repo.get!(Page, deleted.id).deleted_at
+      assert Repo.get!(Page, child.id).parent_id == parent.id
+    end
+  end
+
+  for mode <- [:legacy, :groups] do
     describe "the sweep, when a page changes after it found it due (#{mode})" do
       @describetag mode: mode
 
@@ -537,6 +636,38 @@ defmodule Brando.Revisions.ConcurrencyTest do
         assert [%{args: %{"status" => "published"}}] = waiting_jobs(c.page)
       end
     end
+  end
+
+  # The content of `source`, its parent too, written over `target`
+  defp import_plan!(source, target, user) do
+    {:ok, exported} = Transfer.export([%{schema: Page, id: source.id}], user, media: false)
+    {:ok, archive} = Transfer.read(exported.binary)
+    [%{"key" => key}] = archive.bundle["entries"]
+    [{parent, _}] = Map.to_list(archive.bundle["dependencies"])
+
+    into = %{
+      "mode" => "update",
+      "id" => target.id,
+      "publication" => "preserve",
+      "attributes" => %{"uri" => target.uri}
+    }
+
+    {:ok, %{problems: []} = plan} =
+      Transfer.preview(archive, %{key => into}, user, dependencies: %{parent => source.parent_id})
+
+    plan
+  end
+
+  defp approved!(operations, user) do
+    {:ok, %{problems: []} = proposal} = Proposals.propose(operations, user)
+    {:ok, _} = Proposals.approve(proposal.id, proposal.version, user)
+    proposal
+  end
+
+  defp applied!(operations, user) do
+    proposal = approved!(operations, user)
+    {:ok, _} = Proposals.apply(proposal.id, proposal.version, user)
+    proposal
   end
 
   # What pauses a process waiting for `point`, once the query has run
