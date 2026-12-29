@@ -498,6 +498,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
     %{changeset | changes: Map.drop(changeset.changes, unchanged)}
   end
 
+  # With an id Ecto tells itself that a one-to-one row is unchanged
+  defp unchanged?(%Changeset{} = row, %schema{} = stored),
+    do: schema.__schema__(:primary_key) == [] and unchanged?([row], [stored])
+
   defp unchanged?([_ | _] = rows, [_ | _] = stored) do
     rows = Enum.reject(rows, &(&1.action in [:replace, :delete]))
 

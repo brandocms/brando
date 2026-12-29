@@ -115,9 +115,16 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   defp names(ctx) do
     current = for {{:order, list, _, _}, _} <- ctx.registers, row <- positions(ctx, list), into: MapSet.new(), do: row
 
-    for {{list, name}, row} <- ctx.names.aliases,
-        String.starts_with?(name, "id-") or MapSet.member?(current, {list, name}),
-        do: [plain(list), row, name]
+    aliases =
+      for {{list, name}, row} <- ctx.names.aliases,
+          String.starts_with?(name, "id-") or MapSet.member?(current, {list, name}),
+          do: [plain(list), row, name]
+
+    # A form that knows of no other calls the stored one by its first name
+    aliases ++
+      for {list, row} <- ctx.names.only,
+          Rows.spec(ctx, list).cardinality == :one,
+          do: [plain(list), row, Registers.only_key()]
   end
 
   defp positions(ctx, list) do

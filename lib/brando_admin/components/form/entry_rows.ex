@@ -801,12 +801,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`."
   def named(socket, %Changeset{changes: changes}, entry) do
-    for {field, %{cardinality: :many}} <- lists(socket),
-        rows when is_list(rows) <- [changes[field]],
-        stored = Map.get(entry, field),
-        is_list(stored) and Enum.any?(stored, &is_nil(Map.get(&1, :id))),
+    for field <- fields(socket),
+        rows = List.wrap(changes[field]),
+        stored = List.wrap(Map.get(entry, field)),
+        Enum.any?(stored, &is_nil(Map.get(&1, :id))),
         keys = for(row <- rows, row.action not in [:replace, :delete], do: row_name(row)),
-        length(keys) == length(stored) and nil not in keys,
+        length(keys) == length(stored) and nil not in keys and keys != [Registers.only_key()],
         into: %{},
         do: {[field], {Registers.digest(stored), keys}}
   end

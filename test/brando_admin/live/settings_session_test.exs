@@ -6,6 +6,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Ecto.Query, only: [where: 2]
 
   alias Brando.EditSession
   alias Brando.Sites.Identity
@@ -32,7 +33,9 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
   defp type(e, field, value) do
     path = [e.root | List.wrap(field)]
-    e.view |> element(e.form) |> render_change(e |> params() |> put_in(path, value) |> Map.put("_target", path))
+    # Settings that are cleared have no inputs until they are started again
+    params = e |> params() |> put_in(Enum.map(path, &Access.key(&1, %{})), value)
+    e.view |> element(e.form) |> render_change(Map.put(params, "_target", path))
   end
 
   defp save(e) do
@@ -80,14 +83,23 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
   # The settings for the type are one row without an id, which Ecto starts over
   # whenever it changes
+  defp identity_with(config) do
+    english = Repo.get_by!(Identity, language: "en")
+    english |> Ecto.Changeset.change(type: "local_business", type_config: config) |> Repo.update!()
+    user = Users.insert_user(role: :superuser, config: %Brando.Users.UserConfig{content_language: "en"})
+    {english, open("identity", "identity", user), open("identity", "identity")}
+  end
+
+  # What the session holds and nobody has stored
+  defp unsaved(entry) do
+    operations = entry |> EditSession.ref_for() |> EditSession.whereis() |> EditSession.text(:operations)
+    for {key, %{pending?: true}} <- operations, do: key
+  end
+
   test "a change to one of the identity's settings for its type leaves the others as they are" do
     hours = %{"monday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"}}
     config = %Identity.TypeConfig{vat_id: "NO 999", area_served: ["Norway"], opening_hours_specification: hours}
-    english = Repo.get_by!(Identity, language: "en")
-    english |> Ecto.Changeset.change(type: "local_business", type_config: config) |> Repo.update!()
-
-    user = Users.insert_user(role: :superuser, config: %Brando.Users.UserConfig{content_language: "en"})
-    {a, b} = {open("identity", "identity", user), open("identity", "identity")}
+    {english, a, b} = identity_with(config)
     for e <- [a, b], do: assert(%{"vat_id" => "NO 999"} = value(e, "type_config"))
 
     type(a, ["type_config", "legal_name"], "MyApp AS")
@@ -101,6 +113,69 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
     assert stored.opening_hours_specification["monday"] == hours["monday"]
     for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] == "NO 999" end)
+  end
+
+  test "a save that leaves the identity's settings for its type alone waits for no other save of them" do
+    {english, a, _} = identity_with(%Identity.TypeConfig{vat_id: "NO 999"})
+    type(a, ["type_config", "legal_name"], "MyApp AS")
+    save(a)
+    assert unsaved(english) == []
+
+    put_test_env(EditSession, turn_timeout: 50)
+    assert :ok = EditSession.take_turn(EditSession.ref_for(english), 1_000)
+    type(a, "name", "MyApp")
+    save(a)
+    assert %{name: "MyApp", type_config: %{legal_name: "MyApp AS", vat_id: "NO 999"}} = Repo.reload!(english)
+  end
+
+  test "settings that are cleared and started again are saved once, as other settings" do
+    {english, a, b} = identity_with(%Identity.TypeConfig{legal_name: "Before AS", vat_id: "NO 999"})
+
+    # A component of the site's own clears them
+    source = form_assigns(a).form.source
+
+    Phoenix.LiveView.send_update(a.view.pid, BrandoAdmin.Components.Form,
+      id: "identity_form",
+      action: :update_changeset,
+      changeset: Ecto.Changeset.put_embed(source, :type_config, nil)
+    )
+
+    for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] in [nil, ""] end)
+    type(a, ["type_config", "legal_name"], "MyApp AS")
+    await(fn -> value(b, "type_config")["legal_name"] == "MyApp AS" end)
+    save(a)
+    assert %{legal_name: "MyApp AS", vat_id: nil} = Repo.reload!(english).type_config
+    assert unsaved(english) == []
+
+    # What is typed next, and what is written elsewhere, is in the same settings
+    config = %Identity.TypeConfig{legal_name: "MyApp AS", price_range: "$$"}
+    Repo.update_all(where(Identity, id: ^english.id), set: [type_config: config])
+    type(b, ["type_config", "vat_id"], "NO 111")
+    save(b)
+    assert %{legal_name: "MyApp AS", vat_id: "NO 111", price_range: "$$"} = Repo.reload!(english).type_config
+    assert unsaved(english) == []
+    for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] == "NO 111" end)
+
+    # A page that comes back when the session is gone gives back its own in them
+    type(b, ["type_config", "vat_id"], "NO 222")
+    page = b |> params() |> Map.put("_target", ["image_editor_upload"])
+    for e <- [a, b], do: kill_live(e.view)
+    if pid = english |> EditSession.ref_for() |> EditSession.whereis(), do: Process.exit(pid, :kill)
+    b = open("identity", "identity")
+    assert value(b, "type_config")["vat_id"] == "NO 111"
+    b.view |> with_target(cid_of(b.view, "#identity_form-el")) |> render_hook("recover_form", page)
+    assert value(b, "type_config")["vat_id"] == "NO 222"
+    save(b)
+    assert %{legal_name: "MyApp AS", vat_id: "NO 222", price_range: "$$"} = Repo.reload!(english).type_config
+  end
+
+  defp form_assigns(e) do
+    {components, _, _} = :sys.get_state(e.view.pid).components
+
+    Enum.find_value(components, fn
+      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
+      _ -> nil
+    end)
   end
 
   test "another content language joins that identity's own session" do

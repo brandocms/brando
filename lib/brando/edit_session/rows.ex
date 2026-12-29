@@ -27,7 +27,9 @@ defmodule Brando.EditSession.Rows do
   Rows without a primary key are named by their list's stored rows and their
   position in them. The order register keeps which keys a save gave to the
   positions it wrote (`:named`). A list written by anyone else has other
-  stored rows, and so new names: its rows are new ones.
+  stored rows, and so new names: its rows are new ones. The one row of a
+  one-to-one field stays the same row whoever writes it, until an editor
+  clears the field and starts another (`only_key/0`).
 
   Removed rows stay in the order, which is the place an undo returns them to.
   """
@@ -85,17 +87,26 @@ defmodule Brando.EditSession.Rows do
 
   @doc """
   What the registers know about names: `aliases`, the key of a row by its
-  list and another name of it, and `ids`, the reserved id of an added row.
+  list and another name of it, `ids`, the reserved id of an added row, and
+  `only`, the key of the stored row of a one-to-one field without row ids.
   """
   def names(registers) do
+    named = for {{:order, list, _, _}, %{named: [_ | _] = named}} <- registers, do: {list, named}
+
     positions =
-      for {{:order, list, _, _}, %{named: named}} when is_list(named) <- registers,
+      for {list, named} <- named,
           {digest, keys} <- named,
           {key, index} <- Enum.with_index(keys),
           into: %{},
           do: {{list, position_key(digest, index)}, key}
 
-    base = %{ids: %{}, aliases: positions}
+    # The last one started: their keys are numbered
+    only =
+      Map.new(named, fn {list, named} ->
+        {list, named |> Enum.map(&hd(elem(&1, 1))) |> Enum.max_by(&{byte_size(&1), &1})}
+      end)
+
+    base = %{ids: %{}, aliases: positions, only: only}
 
     # An outer row can itself go by two names in the address of a list
     registers
@@ -231,7 +242,7 @@ defmodule Brando.EditSession.Rows do
   defp one(row, list, names) do
     cond do
       id = id(row) -> [{canonical_row(list, "id-#{id}", names), row}]
-      keyless?(row) -> [{only_key(), row}]
+      keyless?(row) -> [{names.only[list] || only_key(), row}]
       true -> []
     end
   end
@@ -240,7 +251,11 @@ defmodule Brando.EditSession.Rows do
   defp keyless?(%schema{}), do: schema.__schema__(:primary_key) == []
   defp keyless?(_), do: false
 
-  @doc "The key of the row in a one-to-one field whose rows have no id."
+  @doc """
+  The key of the row in a one-to-one field whose rows have no id, and of the
+  first one started in any. Those started after it was cleared have a number
+  after it.
+  """
   def only_key, do: "new-only"
 
   @doc "The stored value under a row key: `:unloaded` when `read` says nothing about it."
