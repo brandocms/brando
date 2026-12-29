@@ -48,7 +48,7 @@ export default () => ({
 
         const uid = this.el.getAttribute('data-block-uid')
         if (uid) {
-          this.pushEvent('block_focused', { uid, field, label })
+          this.pushPresence('block_focused', { uid, field, label })
         }
       }
       this.el.addEventListener('focusin', this._handleBlockPresence)
@@ -72,11 +72,17 @@ export default () => ({
           const focusInside = !!(active && active !== document.body && this.el.contains(active))
           const pointerInside = Date.now() - this._lastPointerInside < SETTLE_MS * 2
           if (!(focusInside || pointerInside)) this._lastPresenceField = null
-          this.pushEvent('block_blurred', { uid, still_inside: focusInside || pointerInside })
+          this.pushPresence('block_blurred', { uid, still_inside: focusInside || pointerInside })
         }, SETTLE_MS)
       }
       this.el.addEventListener('focusout', this._handleBlockSettle)
     }
+  },
+
+  // With no connection there is nobody to tell: the server let go of this
+  // editor's place when it lost it.
+  pushPresence(event, payload) {
+    this.pushEvent(event, payload).catch(() => {})
   },
 
   autosizeElements() {
