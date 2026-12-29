@@ -127,7 +127,7 @@ Give `BrandoAdmin.Components.Form`:
 
 When two people open the same saved entry, each sees the other's field
 changes as the form validates them. This works on forms with or without
-blocks. The latest edit to a field wins. A required title left blank or
+blocks, and on settings screens. The latest edit to a field wins. A required title left blank or
 an invalid date also reaches the other editor, who can correct it.
 Each language of a translated field has its own edit. If you type in
 Norwegian while offline, reconnecting keeps a colleague's English edit.
@@ -151,6 +151,37 @@ Edits made while a save is being written or after another editor opened
 a revision as a working copy stay in the editor for the next save. This
 also applies when the editor takes over the working copy in another tab
 or restores it after reloading.
+
+### Rows stored in the entry
+
+In an `embeds_many` or `embeds_one`, every row and every input in it is an
+edit of its own. Two editors can add, move, remove and fill in rows at the
+same time. Both see the same list, and the row you are in stays the row you
+are in when others change around it.
+
+* If someone removes a row you typed in, the row goes. The form shows you
+  your text above the fields, so you can copy it into another row or discard
+  it. Typing doesn't bring the row back.
+* A save writes the rows as everyone sees them, a colleague's unsaved ones
+  too. A new row with something in an input your form locks or doesn't have
+  waits, whole, until someone who may write it saves.
+* Saves of the same entry's rows run one after the other. If a save can't get
+  its turn in time, the form stays open and nothing is saved. Set the wait
+  with `config :brando, Brando.EditSession, turn_timeout: 10_000`
+  (milliseconds).
+* If your context sorts, changes or replaces rows as it saves, every open form
+  takes its result. A value it drops stays unsaved in the forms.
+* A recovery copy holds the rows you added, moved or removed and what you
+  typed. Restoring it applies that to the rows there are by then.
+
+An embed that some form of the schema draws with a
+[transformer](#transformers), and rows in a table of their own (`has_many`,
+`has_one`), follow their list as a whole: if two editors changed the same
+one, the form asks which version to keep.
+
+An embedded row stores its own columns only. Picking an image, video or
+file for it saves the asset's id. Keep galleries and related lists on the
+entry, or in rows with a table of their own.
 
 When the entry's language changes, everyone editing that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
@@ -214,20 +245,13 @@ update changes only the entry title. Once the text is saved, receiving
 the same edit again doesn’t make it pending or prevent an outside
 update.
 
-You see text changes immediately. The list shows its new order when
-you leave the field. If you submit just as the list is redrawn, the
-form skips the old list. Shared edits it skipped stay pending for
-the next save. Other lists can still be saved.
+You see text changes immediately. A list of rows in a table of their own
+shows its new order when you leave the field. If you submit just as such a
+list is redrawn, the form skips the old list. Shared edits it skipped stay
+pending for the next save. Other lists can still be saved.
 
-Saving a list after removing a row discards that row’s shared text.
-A save by someone who hasn’t seen the new row leaves its text alone.
-If your tab receives a removal just before you disconnect, Brando
-recovers offline edits to that unsaved row in a new row, even if nobody
-had opened the field before you went offline. A removal received only
-in a waiting tab leaves the editing tab’s recovery alone.
-
-Restoring a recovery copy also restores the text of rows you removed
-locally, including fields left empty in the copy. A translation fill
+Restoring a recovery copy also brings back the rows you have removed since,
+with their text, including fields left empty in the copy. A translation fill
 replaces the text in the affected fields. Other rows keep their editing
 history.
 
@@ -1472,6 +1496,12 @@ must be a module. The component receives `field`, `subform`, `label`,
 `instructions`, `placeholder`, `current_user`, `form_cid`, `form_id` and
 `read_generation`. The cardinality check is skipped for subforms with a
 component.
+
+In an `embeds_many` or `embeds_one`, an input you post belongs to the row the
+page drew at its index, also when the rows have moved since. The hidden inputs
+`<.inputs_for>` adds tell which row that is, so if you pass `skip_hidden`,
+render them inside the row. Move and remove rows with the relation's sort and
+drop params.
 
 When a form reconnects, the page variables subform picks up another
 editor's saved changes if you left the variables alone. If you both
