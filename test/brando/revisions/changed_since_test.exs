@@ -33,6 +33,12 @@ defmodule Brando.Revisions.ChangedSinceTest do
   # What it holds of its own, whichever rows hold it
   defp owned(id), do: Article |> Repo.get!(id) |> EntryDocument.complete() |> EntryDocument.held(nil)
 
+  # The public page's blocks
+  defp render do
+    {:ok, article} = Brando.Content.Blocks.render_entry(Article, Stored.article_id())
+    {article.rendered_blocks, article.rendered_notes}
+  end
+
   defp activate(c, number \\ 0) do
     Oban.Testing.with_testing_mode(:manual, fn ->
       Revisions.set_entry_to_revision(Article, Stored.article_id(), number, c.user)
@@ -109,6 +115,7 @@ defmodule Brando.Revisions.ChangedSinceTest do
       # An author's links are a subform's rows, with a gallery and rows of their own
       test "puts back the rows of its rows, and everything else it holds", c do
         before = owned(Stored.article_id())
+        html = render()
         Stored.revision!(c.article, 0)
 
         [link] = c.article.author.links
@@ -123,6 +130,7 @@ defmodule Brando.Revisions.ChangedSinceTest do
 
         assert {:ok, _} = activate(c)
         assert owned(Stored.article_id()) == before
+        assert render() == html
       end
 
       test "is what a revision made from it lacks too", c do

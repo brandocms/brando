@@ -796,8 +796,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   defp schedule_error(_reason), do: gettext("Scheduled publishing could not be updated.")
 
   defp cleared_colors(socket, revision_number) do
-    case Brando.Revisions.get_revision(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
-      {:ok, {_revision, {_revision_id, decoded_entry}}} -> decoded_entry |> Brando.Color.clear_invalid() |> elem(1)
+    case Brando.Revisions.get_document(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
+      {:ok, {_revision, document}} -> document |> Brando.Color.clear_invalid() |> elem(1)
       _ -> []
     end
   end

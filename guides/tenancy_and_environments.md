@@ -1695,6 +1695,10 @@ scheduled, the webhooks that were paused because it was a copy resume.
 Webhooks paused by hand or after failing deliveries stay paused, and the
 previous live environment keeps its webhooks as they were.
 
+[Proposals](content_assistant.md#undoing-a-proposal) applied in the target
+before the copy can't be undone: what they changed is replaced. Those applied
+in the source can still be undone there.
+
 Copying requires `pg_dump` and `psql` compatible with the target PostgreSQL
 server. Brando finds them on `PATH`; explicit locations can be configured when
 needed:

@@ -125,10 +125,11 @@ defmodule Brando.Content.Proposals.Baseline do
   receipt that does not say is not checked.
   """
   @spec same_content?(undo()) :: boolean()
-  def same_content?(%{content_id: id}) when is_binary(id), do: content_id() == id
+  def same_content?(%{content_id: id}), do: content_id() == id
   def same_content?(_undo), do: true
 
-  # Held until the transaction ends. Without environments it is never replaced.
+  # Held until the transaction ends. An environment whose content was never
+  # replaced can have none, and without environments it never is.
   defp content_id do
     with prefix when is_binary(prefix) <- Tenant.current_prefix(),
          {:ok, id} <- Tenant.Registry.content_id(prefix, lock: Repo.repo().in_transaction?()) do
@@ -208,9 +209,9 @@ defmodule Brando.Content.Proposals.Baseline do
   @doc """
   What the entry held before the proposal of `receipt` that it no longer does,
   for `Brando.Revisions.set_entry_to_snapshot/4`, or `:error` when nothing
-  stored is certain to be how it was, `{:error, {:newer_format, _}}` when a newer
-  release stored it. `entry` is the entry as the proposal left
-  it. What the proposal left alone is not put back, so it stays as it is stored.
+  stored is certain to be how it was, or `{:error, {:newer_format, _}}` when a
+  newer release stored it. `entry` is the entry as the proposal left it. What the
+  proposal left alone is not put back, so it stays as it is stored.
   """
   @spec source(undo(), Receipt.t(), String.t(), struct(), [struct()]) ::
           {:ok, struct()} | :error | {:error, EntryDocument.problem()}

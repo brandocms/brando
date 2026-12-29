@@ -526,8 +526,8 @@ Use **maps** (not nil-ID changesets/structs) for multiple new records. Ecto crea
 ### Drop Association Keys When Converting Structs to Maps
 When building maps for `put_assoc`, drop association keys (`:block`, `:module`, `:parent`) that might contain `NotLoaded` values.
 
-### Blocks Decoded From Old Revisions
-A decoded revision holds blocks, vars and table rows as they were stored: fields added since (`module_version`, `sync_uid`) are missing keys, and `block.sync_uid` raises `KeyError`. Read them with `Map.get/2`; see the `Brando.Revisions` moduledoc, "Old snapshots".
+### Blocks From Stored Versions
+Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending translation, what a receipt keeps for undo). It holds blocks, vars and table rows as they were stored: fields added since (`module_version`, `sync_uid`) are missing keys, and `block.sync_uid` raises `KeyError`. Read them with `Map.get/2`, and ask `held?/2` before you take a missing or unloaded relation for an empty one. A module, image or identifier is in it by id alone (`with_references/1`). What each kind of key means to a restore and a comparison is in its moduledoc.
 
 ---
 
