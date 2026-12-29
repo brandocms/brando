@@ -73,9 +73,9 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
 
   defp params(view), do: view |> render() |> form_params(@form)
 
-  # The identifier ids of the first row's entries, as the form would save them
-  defp row_links(view) do
-    (get_in(params(view), ["article", "items", "0", "related_entries"]) || %{})
+  # The identifier ids of a row's entries, as the form would save them
+  defp row_links(view, index \\ "0") do
+    (get_in(params(view), ["article", "items", index, "related_entries"]) || %{})
     |> Enum.sort_by(fn {index, _} -> String.to_integer(index) end)
     |> Enum.map(fn {_, row} -> row["identifier_id"] end)
     |> Enum.reject(&(&1 in [nil, ""]))
@@ -236,68 +236,68 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
       assert has_element?(view, first <> ".selected[aria-pressed=true]")
     end
 
-    # The row's input is named by its position: once the row above it goes,
-    # the picker that stayed open serves another row
-    test "a pick from a picker whose row moved is dropped", %{conn: conn} = c do
+    # An open picker is its row's, wherever the row is by then
+    test "a pick goes to the row its picker opened on once the row above it is gone", %{conn: conn} = c do
       other = Repo.insert!(%ArticleItem{article_id: c.article.id, label: "Second", sequence: 1})
       view = open(conn, c.article, "item_entries")
-      view |> element("#article_items_0_related_entries-field-wrapper button", "Select entries") |> render_click()
+      open_picker(view, 1)
+      edit_rows(view, op: {:delete, "id-#{c.item.id}"})
+      assert get_in(params(view), ["article", "items", "0", "id"]) == to_string(other.id)
 
+      pick(view, 1, c.picked)
+      assert row_links(view) == [to_string(c.picked.id)]
+    end
+
+    test "a pick goes to a new row when a saved row has taken its place", %{conn: conn} = c do
+      view = open(conn, c.article, "item_entries")
+      new_row = BrandoAdmin.Components.Form.Input.SubformHelpers.new_row(%ArticleItem{label: "New"})
+      edit_rows(view, op: {:append, [new_row]})
+      new_key = get_in(params(view), ["article", "items", "1", "_key"])
+      assert new_key =~ "new-"
+
+      open_picker(view, 1)
+      edit_rows(view, op: {:reorder, [new_key, "id-#{c.item.id}"], false})
+      assert get_in(params(view), ["article", "items", "1", "id"]) == to_string(c.item.id)
+
+      pick(view, 1, c.picked)
+      assert row_links(view) == [to_string(c.picked.id)]
+      assert row_links(view, "1") == [to_string(c.linked.id)]
+    end
+
+    test "a pick goes to a new row that was saved while its picker was open", %{conn: conn} = c do
+      view = open(conn, c.article, "item_entries")
+      new_row = BrandoAdmin.Components.Form.Input.SubformHelpers.new_row(%ArticleItem{label: "New"})
+      edit_rows(view, op: {:append, [new_row]})
+      open_picker(view, 1)
+      stay(view)
+      save(view)
+      settle(view)
+      assert get_in(params(view), ["article", "items", "1", "id"])
+
+      pick(view, 1, c.picked)
+      assert row_links(view, "1") == [to_string(c.picked.id)]
+    end
+
+    # `number` is the row's own in the form, whatever its place
+    defp open_picker(view, number) do
+      view |> element("#article_items_#{number}_related_entries-field-wrapper button", "Select entries") |> render_click()
+    end
+
+    defp pick(view, number, identifier) do
+      view
+      |> element("#article_items_#{number}_related_entries-entries-options [data-id='#{identifier.id}']")
+      |> render_click()
+    end
+
+    defp edit_rows(view, op: op) do
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
         id: "article_form",
         action: :update_entries,
         field: :items,
-        op: {:delete, "id-#{c.item.id}"}
+        op: op
       )
 
-      assert get_in(params(view), ["article", "items", "0", "id"]) == to_string(other.id)
-
-      view
-      |> element("#article_items_0_related_entries-entries-options [data-id='#{c.picked.id}']")
-      |> render_click()
-
-      assert row_links(view) == []
-      assert_push_event(view, "b:alert", %{type: "info"})
-    end
-
-    # A saved row reordered into a new row's place looks as a save would to
-    # the new row's input: its key goes from new to saved
-    test "a pick from a new row's picker is dropped once a saved row takes its place", %{conn: conn} = c do
-      view = open(conn, c.article, "item_entries")
-      form = BrandoAdmin.Components.Form
-      new_row = BrandoAdmin.Components.Form.Input.SubformHelpers.new_row(%ArticleItem{label: "New"})
-
-      Phoenix.LiveView.send_update(view.pid, form,
-        id: "article_form",
-        action: :update_entries,
-        field: :items,
-        op: {:append, [new_row]}
-      )
-
-      new_key = get_in(params(view), ["article", "items", "1", "_key"])
-      assert new_key =~ "new-"
-
-      view |> element("#article_items_1_related_entries-field-wrapper button", "Select entries") |> render_click()
-
-      Phoenix.LiveView.send_update(view.pid, form,
-        id: "article_form",
-        action: :update_entries,
-        field: :items,
-        op: {:reorder, [new_key, "id-#{c.item.id}"], false}
-      )
-
-      assert get_in(params(view), ["article", "items", "1", "id"]) == to_string(c.item.id)
-
-      view
-      |> element("#article_items_1_related_entries-entries-options [data-id='#{c.picked.id}']")
-      |> render_click()
-
-      assert get_in(params(view), ["article", "items", "1", "related_entries"])
-             |> Map.values()
-             |> Enum.map(& &1["identifier_id"]) ==
-               [to_string(c.linked.id)]
-
-      assert_push_event(view, "b:alert", %{type: "info"})
+      settle(view)
     end
 
     test "\"Clear all\" empties the row and is saved", %{conn: conn} = c do

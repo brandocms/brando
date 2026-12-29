@@ -99,8 +99,8 @@ test('a row’s rich text follows another editor’s change after rows were move
   expect(errors).toEqual([])
 })
 
-// A page's variables are has_many rows, which reach the other editors when
-// the page is saved (`take_saved_entry`)
+// A page's variables are has_many rows, which reach the other editors as
+// they are typed, and stay through a save
 const varRows = page => page.locator('.subform--vars .vars-row')
 
 // `tab`: the Advanced tab's name in the editor's language
@@ -122,11 +122,10 @@ async function retypeVar(page, row, text) {
   await syncLV(page)
 }
 
-// The other editor's assertions are what tell that the save reached them
 async function saveAndStay(page) {
   await page.getByTestId('split-dropdown-button').click()
   await page.getByRole('button', { name: 'Lagre og redigér videre' }).click()
-  await syncLV(page)
+  await expect(page.locator('.draft-save-state').first()).toHaveAttribute('data-state', 'clean')
 }
 
 test('a rich-text page variable shows another editor’s saved text, after the variables were moved', async ({ page, secondUserPage }) => {

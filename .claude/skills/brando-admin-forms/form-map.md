@@ -16,8 +16,7 @@ it, and a page that joins again gets them whatever their number,
 `handle_async` (`:blocks_load`, `:entry_load`), `put_loaded_blocks`,
 `entry_not_found`, `action: :render_blocks`. `blocks_ready?` false: fields
 read-only, Save and recovery copies wait. Fixed per mount:
-`assign_addon_statuses`, `assign_header`, `assign_transformer_statuses`
-(initialised once on purpose), `assign_default_params`.
+`assign_addon_statuses`, `assign_header`, `assign_default_params`.
 
 ## Params to changeset, and the form assign
 
@@ -55,26 +54,20 @@ Receiving: `event: "apply_remote_field_changes"`, `receive_field_changes`,
 `clear_dirty_fields`. Focus locks: `handle_event("focus"`, `"blur"`,
 `event: "reship_active_field"`.
 Another tab's save: `announce_save`, `event: "take_saved_entry"`,
-`take_saved_entry`, `unsaved_edits`, `carry_edit`, `echo_value`,
-`rebase_on_blocks`; relation edits: `edited_relations`, `mark_relations`,
-`put_received_form`, `Form.RelationRows` (`rows`, `keep`); conflicts:
-`relation_conflicts`, `"keep_own_relation"`, `"take_saved_relation"`,
-`Form.SavedElsewhere`; the browser's old rows: `form_rev`,
-`redraw_relations`, `stale_relations` (`RelationRows.stale`,
-`PendingRows.drop`); a save during this form's save: `take_after_save`;
-reconnect after a save elsewhere: `relation_bases` (`_relation_bases`,
-`RelationRows.base`), `conflict_bases`, `drop_conflicts`, `settle_edit`.
+`take_saved_entry`, `unsaved_edits`, `carry_edit`, `rebase_on_blocks`; a save
+during this form's save: `take_after_save`.
 
-## Embedded rows
+## Rows
 
-`take_row_event` (a browser event), `take_rows` in `put_local_form` (a
-changeset the server made), `recover_rows` (after a reconnect), `put_rows` in
+`take_row_event` (a browser event), `action: :edit_rows` (what a transformer
+or a picker did), `take_rows` in `put_local_form` (a changeset the server
+made), `recover_rows` (after a reconnect), `put_rows` in
 `cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
 `follow_changed_rows` (blocks and preview), `follow_focused_row` and
 `follow_rows` (the focus, drawers and uploads), `cast_save` and
 `read_rows_again` (before a write), `record_written_rows` (after it),
-`"dismiss_loose_row"`. The rest is in `Form.EntryRows`, `Form.UnsavedRows` and
-`Form.Rows`.
+`"dismiss_loose_row"`, `tell_transformers` (before a save or a restore). The
+rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 
 ## Messages from children (`update/2` clauses)
 
@@ -100,8 +93,8 @@ changeset the server made), `recover_rows` (after a reconnect), `put_rows` in
 
 ## Blocks, save collection and live preview
 
-`event_tag_received` (every clause: block roots, transformer data, preview
-updates), `event: "provide_root_blocks"`, `"provide_transformer_data"`,
+`event_tag_received` (every clause: block roots, preview updates),
+`event: "provide_root_blocks"`,
 `fetch_root_blocks`, `collect_for_save`, `recollect_blocks`,
 `event: "entry_blocks_reloaded"`, `reload_all_blocks`. Preview:
 `initialize_block_live_preview`, `render_preview_update`,
@@ -115,9 +108,7 @@ updates), `event: "provide_root_blocks"`, `"provide_transformer_data"`,
 
 `handle_event("save_form"`, the `handle_event("save"` clauses, `save_entry`,
 `mutation_opts`, `saved_entry_with_blocks`, `refresh_saved_entry_with_blocks`,
-`redirect_after_save`, `assoc_all_block_fields`, `assoc_all_transformer_fields`,
-`fetch_transformer_data`, `hand_saved_rows_to_transformers`,
-`reset_transformer_changesets`, `push_errors`,
+`redirect_after_save`, `assoc_all_block_fields`, `push_errors`,
 `group_constraint_items`, `store_revision`, `maybe_offer_permalink_redirect`,
 `after_translation_save`.
 

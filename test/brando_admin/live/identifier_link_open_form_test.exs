@@ -122,8 +122,6 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
 
   defp transformer(view), do: Enum.find(components(view), &(&1.module == Transformer)).assigns
 
-  defp shown_link(item), do: Map.merge(Map.new(Map.take(item.source, [:link])), item.changes)[:link]
-
   # The editor's recovery copy, as the browser captures it while they type
   defp capture(view) do
     params = %{"main" => browser_form(view, []), "blocks" => %{}, "generation" => 1, "request_id" => 1}
@@ -203,12 +201,10 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
 
       move(c.target)
 
-      # The form hears of the rewrite and hands the rows to the transformer
-      settle(view)
       settle(view)
 
       new = linked(c.identifier, @new_url)
-      assert Enum.map(transformer(view).items, &shown_link/1) == [new, "<p>Plain</p>"]
+      assert Enum.map(transformer(view).items, & &1.entry.link) == [new, "<p>Plain</p>"]
 
       save_title(view, article, "Saved after the move")
 

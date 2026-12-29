@@ -262,14 +262,15 @@ defmodule BrandoAdmin.SubformRelationTest do
     |> with_target(cid_of(view, ~s(input[name="article[items][0][label]"])))
     |> render_hook("remove_subentry", %{"key" => "id-#{ctx.item.id}"})
 
+    # The row's components stay its own
     settle(view)
-    assert view |> element(@row_media) |> render() =~ "second.jpg"
+    assert view |> element("#article_items_1_cover-media") |> render() =~ "second.jpg"
 
     pick(view, third)
     edit_row_label(view)
 
     assert row_cover_id(render(view)) == to_string(third.id)
-    assert view |> element(@row_media) |> render() =~ "third.jpg"
+    assert view |> element("#article_items_1_cover-media") |> render() =~ "third.jpg"
 
     save(view)
     assert Repo.get!(ArticleItem, second_item.id).cover_id == third.id
@@ -285,7 +286,7 @@ defmodule BrandoAdmin.SubformRelationTest do
     |> with_target(cid_of(view, second_cover))
     |> render_click("select_image", %{"id" => to_string(ctx.image.id)})
 
-    # The first row marked for deletion is still a row of the form.
+    # The first row, marked for deletion, leaves the form.
     params =
       view
       |> render()
@@ -294,11 +295,11 @@ defmodule BrandoAdmin.SubformRelationTest do
       |> Map.put("_target", ["article", "items", "0", "marked_as_deleted"])
 
     view |> element(@form) |> render_change(params)
-    assert [%{action: :delete}, _] = form_assigns(view).form.source.changes.items
-    assert has_element?(view, second_cover)
+    refute has_element?(view, second_cover)
+    assert row_labels(render(view)) == ["Second"]
 
     processed = %{ctx.image | path: "image/processed.jpg"}
-    send(view.pid, {processed, [:image, :updated], [:items, 1, :cover]})
+    send(view.pid, {processed, [:image, :updated], [:items, 0, :cover]})
     render(view)
 
     second_id = second_item.id
@@ -334,10 +335,10 @@ defmodule BrandoAdmin.SubformRelationTest do
              Enum.find(form_assigns(view).entry.items, &(&1.id == item_id))
   end
 
-  # A row marked for deletion is still a row of the form until the
-  # browser's next change (`PendingRows` then takes it out), so a delivery's
-  # path counts it. The deliveries write through `put_key_at/4`: the picker,
-  # the upload manager, a provider upload and the image editor's copy
+  # A row marked for deletion leaves the form with the mark, though it is in
+  # the changeset until the save. A delivery's path counts the rows the form
+  # shows. The deliveries write through `put_key_at/4`: the picker, the upload
+  # manager, a provider upload and the image editor's copy
   # (`commit_entry_field_asset`), and the drawers' saves.
   describe "a delivery to a row after a row marked for deletion" do
     setup :three_items
@@ -345,13 +346,12 @@ defmodule BrandoAdmin.SubformRelationTest do
     test "a picked image goes on its row", ctx do
       view = open(ctx)
       mark_row(view, 0, "true")
-      assert [%{action: :delete}, _, _] = form_rows(view)
 
       view
-      |> with_target(cid_of(view, ~s(input[name="article[items][2][cover_id]"])))
+      |> with_target(cid_of(view, ~s(input[name="article[items][1][cover_id]"])))
       |> render_click("select_image", %{"id" => to_string(ctx.image.id)})
 
-      assert_delivered(view, ctx, ["", "", to_string(ctx.image.id)])
+      assert_delivered(view, ctx, ["", to_string(ctx.image.id)])
       save(view)
       assert saved_covers(ctx) == [{ctx.b.id, nil}, {ctx.c.id, ctx.image.id}]
     end
@@ -360,8 +360,8 @@ defmodule BrandoAdmin.SubformRelationTest do
       view = open(ctx)
       mark_row(view, 0, "true")
 
-      deliver_upload(view, [:items, 2], ctx.image)
-      assert_delivered(view, ctx, ["", "", to_string(ctx.image.id)])
+      deliver_upload(view, [:items, 1], ctx.image)
+      assert_delivered(view, ctx, ["", to_string(ctx.image.id)])
       save(view)
       assert saved_covers(ctx) == [{ctx.b.id, nil}, {ctx.c.id, ctx.image.id}]
     end
@@ -374,13 +374,13 @@ defmodule BrandoAdmin.SubformRelationTest do
 
       send_form(view,
         action: :update_edit_image,
-        edit_image: %{id: nil, path: [:items, 2], field: :cover, relation_field: nil, image: nil}
+        edit_image: %{id: nil, path: [:items, 1], field: :cover, relation_field: nil, image: nil}
       )
 
       send_form(view, action: :open_image_editor_from_picker, image: ctx.image)
       view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("save_image", %{"image" => %{}})
 
-      assert_delivered(view, ctx, ["", "", to_string(ctx.image.id)])
+      assert_delivered(view, ctx, ["", to_string(ctx.image.id)])
       save(view)
       assert saved_covers(ctx) == [{ctx.b.id, nil}, {ctx.c.id, ctx.image.id}]
     end
@@ -393,7 +393,7 @@ defmodule BrandoAdmin.SubformRelationTest do
 
       send_form(view,
         action: :update_edit_image,
-        edit_image: %{id: ctx.image.id, path: [:items, 2], field: :cover, relation_field: nil, image: ctx.image}
+        edit_image: %{id: ctx.image.id, path: [:items, 1], field: :cover, relation_field: nil, image: ctx.image}
       )
 
       view
@@ -407,46 +407,21 @@ defmodule BrandoAdmin.SubformRelationTest do
       copy = Brando.Images.Image |> Ecto.Query.last(:id) |> Repo.one!()
       assert copy.id != ctx.image.id
 
-      assert [%{action: :delete}, b, c] = form_rows(view)
+      assert [b, c] = form_rows(view)
       assert {Ecto.Changeset.get_field(b, :cover_id), Ecto.Changeset.get_field(c, :cover_id)} == {nil, copy.id}
     end
 
-    # The browser's next change after the mark, here taking it back: the row
-    # being removed from the browser's list, `PendingRows` leaves it out
-    # (the form has no input for the mark). A delivery then goes to the third
-    # row wherever the form shows it.
-    test "a row marked and then unmarked", ctx do
-      view = open(ctx)
-      mark_row(view, 0, "true")
-      mark_row(view, 0, "false")
-
-      index = view |> render() |> row_labels() |> Enum.find_index(&(&1 == "C"))
-      deliver_upload(view, [:items, index], ctx.image)
-
-      covers = view |> render() |> row_labels() |> Enum.zip(cover_ids(render(view)))
-      assert {"B", ""} in covers
-      assert {"C", to_string(ctx.image.id)} in covers
-
-      save(view)
-      covers = saved_covers(ctx)
-      assert {ctx.b.id, nil} in covers
-      assert {ctx.c.id, ctx.image.id} in covers
-    end
-
     # The form right after the delivery, and after the browser's `validate`
-    # that follows it (`b:validate`), which takes the marked row out of the
-    # form.
+    # that follows it (`b:validate`)
     defp assert_delivered(view, ctx, covers) do
       image_id = ctx.image.id
-      assert_push_event(view, "b:validate", %{target: "article[items][2][cover_id]", value: ^image_id})
-      assert [%{action: :delete}, _, _] = form_rows(view)
-
+      assert_push_event(view, "b:validate", %{target: "article[items][1][cover_id]", value: ^image_id})
       html = render(view)
       assert cover_ids(html) == covers
 
-      params = html |> form_params(@form) |> Map.put("_target", ["article", "items", "2", "cover_id"])
+      params = html |> form_params(@form) |> Map.put("_target", ["article", "items", "1", "cover_id"])
       view |> element(@form) |> render_change(params)
-      assert cover_ids(render(view)) == tl(covers)
+      assert cover_ids(render(view)) == covers
     end
 
     defp mark_row(view, index, marked) do
@@ -480,7 +455,7 @@ defmodule BrandoAdmin.SubformRelationTest do
       _ = :sys.get_state(view.pid)
     end
 
-    defp form_rows(view), do: form_assigns(view).form.source.changes.items
+    defp form_rows(view), do: Enum.reject(form_assigns(view).form.source.changes.items, &(&1.action == :replace))
 
     defp cover_ids(html) do
       html
@@ -781,7 +756,9 @@ defmodule BrandoAdmin.SubformRelationTest do
 
       case Floki.attribute(form, "phx-auto-recover") do
         ["recover_form"] ->
-          view |> element(id) |> render_change(recovery_params(captured, id))
+          view
+          |> with_target(cid_of(view, "#article_form-el"))
+          |> render_hook("recover_form", recovery_params(captured, id))
 
         ["recover_drawer_state"] ->
           view |> with_target(cid_of(view, id)) |> render_hook("recover_drawer_state", form_params(captured, id))

@@ -255,7 +255,7 @@ defmodule BrandoAdmin.LockedRowsTest do
 
     defp set_field(view, label, field, value) do
       %{id: id, items: items} = transformer(view)
-      dom_id = Enum.find_value(items, &(&1.source.label == label && &1.dom_id))
+      dom_id = Enum.find_value(items, &(&1.entry.label == label && &1.dom_id))
 
       view
       |> with_target(cid_of(view, "##{id}-uploader"))

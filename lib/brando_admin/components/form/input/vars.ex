@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
   alias BrandoAdmin.Components.Form.Input.RenderVar
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.Subform
 
   # prop form, :form
   # prop subform, :form
@@ -56,16 +57,10 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
             data-sortable-selector=".subform-entry"
           >
             <.inputs_for :let={var} field={@field} skip_hidden>
-              <div class="subform-entry vars-row" data-id={var.index}>
-                <input type="hidden" name={var[:id].name} value={var[:id].value} />
-                <input type="hidden" name={var[:_persistent_id].name} value={var.index} />
-                <input
-                  :if={SubformHelpers.new_row_key(var)}
-                  type="hidden"
-                  name={var[:_key].name}
-                  value={SubformHelpers.new_row_key(var)}
-                />
-                <input type="hidden" name={"#{@field.form.name}[sort_var_ids][]"} value={var.index} />
+              <%!-- Its id keeps a row that is being dragged itself when a patch arrives --%>
+              <div id={"#{var.id}-entry"} class="subform-entry vars-row" data-id={var.index}>
+                <Subform.row_inputs row={var} />
+                <input type="hidden" name={"#{@field.form.name}[sort_var_ids][]"} value={var.index} data-sort-input />
                 <div class="subform-tools">
                   <button
                     type="button"
@@ -87,11 +82,12 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
 
                 <.live_component
                   module={RenderVar}
-                  id={"#{@field.id}-render-var-#{var.index}"}
+                  id={"#{@field.id}-render-var-#{SubformHelpers.row_name(var)}"}
                   var={var}
                   render={:all}
                   form_id={@form_id}
                   source_locked={@source_locked}
+                  publish
                   edit
                 />
 

@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
 
   @widths [:full, :half, :third, :fourth]
@@ -318,8 +319,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
                 and the field would then fall back to the stale posted param. --%>
           <input :if={entry} type="hidden" name={field_form[:width].name} value={entry.saved_width} />
           <input :if={entry} type="hidden" name={field_form[:new_row].name} value={to_string(entry.saved_new_row)} />
-          <input type="hidden" name={field_form[:id].name} value={field_form[:id].value} />
-          <input type="hidden" name={field_form[:_persistent_id].name} value={field_form.index} />
+          <Subform.row_inputs row={field_form} />
           <input type="hidden" name={field_form[:uid].name} value={field_form[:uid].value} />
           <input type="hidden" name={"#{@field.form.name}[sort_fields_ids][]"} value={field_form.index} />
         </.inputs_for>
@@ -404,7 +404,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
           if @entry.required, do: gettext("Required — click to make optional"), else: gettext("Optional — click to require")
         }
         aria-pressed={to_string(@entry.required)}
-        phx-click={JS.push("toggle_required", value: %{uid: @entry.uid}, target: @target)}
+        phx-click={JS.push("set_required", value: %{uid: @entry.uid, required: !@entry.required}, target: @target)}
       >
         {gettext("req")}
       </button>
@@ -691,8 +691,8 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
      end)}
   end
 
-  def handle_event("toggle_required", %{"uid" => uid}, socket) do
-    {:noreply, update_field(socket, uid, &%{required: !(Changeset.get_field(&1, :required) == true)})}
+  def handle_event("set_required", %{"uid" => uid, "required" => required}, socket) do
+    {:noreply, update_field(socket, uid, fn _ -> %{required: required == true} end)}
   end
 
   def handle_event("set_width", %{"uid" => uid, "width" => width}, socket) do

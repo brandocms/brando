@@ -1,13 +1,12 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
 import { detachFallback } from '../shared/sortableFallback'
+import { sorted } from '../shared/sorted'
 
 export default (app) => ({
   mounted() {
     this.sortableSelector = this.el.dataset.sortableSelector
     this.sortableDispatchEvent = this.el.dataset.sortableDispatchEvent
-    this.sortableDispatchEventTargetId =
-      this.el.dataset.sortableDispatchEventTargetId
     this.sortablePushEvent = this.el.dataset.sortablePushEvent
     this.sortableFilter =
       this.el.dataset.sortableFilter || '[data-sortable-filter]'
@@ -29,15 +28,9 @@ export default (app) => ({
       forceFallback: true,
       onStart: (e) => detachFallback(e.item),
       onEnd: (e) => {
-        if (this.sortableDispatchEvent) {
-          let target
-          if (this.sortableDispatchEventTargetId) {
-            // TODO: set debounce to 0, then back again after dispatching event
-            target = document.getElementById(this.sortableDispatchEventTargetId)
-          } else {
-            target = this.el.closest('form').querySelector('input')
-          }
-          target.dispatchEvent(new Event('input', { bubbles: true }))
+        // A row without a sort input changes the form as a whole.
+        if (this.sortableDispatchEvent && !sorted(e.item, this.el)) {
+          this.el.closest('form').querySelector('input').dispatchEvent(new Event('input', { bubbles: true }))
         }
 
         if (this.sortablePushEvent) {

@@ -16,6 +16,7 @@ defmodule BrandoAdmin.Components.Form.DraftCaptureTest do
       %Phoenix.LiveView.Socket{}
       |> Component.assign(:schema, Brando.Pages.Page)
       |> Component.assign(:id, "page_form")
+      |> Component.assign(:form_blueprint, %{transformers: [{:items, nil, nil}]})
       |> Component.assign(:draft, %{
         id: Ecto.UUID.generate(),
         identity: identity,
@@ -35,16 +36,17 @@ defmodule BrandoAdmin.Components.Form.DraftCaptureTest do
 
   defp capture(socket, payload, kind \\ nil) do
     draft = socket.assigns.draft
+    main = Map.merge(payload["main"], payload["transformers"])
 
     capture = %{
       id: Ecto.UUID.generate(),
       generation: draft.generation + 1,
       client_generation: 1,
       request_id: 1,
-      main: payload["main"],
-      comparison: payload["main"],
-      expected: [{:block, "blocks"}, {:transformer, "items"}],
-      parts: %{{:transformer, "items"} => payload["transformers"]["items"]},
+      main: main,
+      comparison: main,
+      expected: [{:block, "blocks"}],
+      parts: %{},
       kind: kind
     }
 

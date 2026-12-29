@@ -1,13 +1,9 @@
 defmodule BrandoAdmin.TransformerAddressPromptTest do
   # B saves a new transformer row with a change of the entry's address, and
   # the form asks whether to redirect the old address. While B's prompt is
-  # open, A saves the entry. B's form takes A's save in its fields then
-  # (its rich-text editors and recovery baseline too), and its transformer
-  # takes A's rows once B answers, as it takes a save that lands during its
-  # own (TransformerSavedElsewhereTest): B's row shows once, and B's next
-  # save stores it once. Before, B's transformer took A's save while the
-  # prompt was open, with B's row still new in it: the row showed twice, and
-  # B's next save stored it again.
+  # open, A saves the entry. B's form takes A's save then, its rows, rich-text
+  # editors and recovery baseline too: B's row shows once, and B's next save
+  # stores it once.
   #
   # Each save is the browser's, as in TransformerSavedElsewhereTest: a first
   # `save_form` collects the rows (and blocks), the second, with the token
@@ -27,6 +23,8 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
       form_target: 1,
       form_title: 1,
       rows: 1,
+      save: 1,
+      save: 2,
       saved_title: 1,
       shown: 1,
       transformer: 1,
@@ -82,15 +80,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
     |> Floki.parse_document!()
     |> Floki.find(".subform-listing strong")
     |> Enum.count(&(Floki.text(&1) == label))
-  end
-
-  # The first `save_form` collects the rows; the second, with the token
-  # from `b:submit`, writes
-  defp save(form, changes \\ []) do
-    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "stay" => true})
-    assert_push_event(form.view, "b:submit", %{token: token}, 5_000)
-    form |> form_target() |> render_hook("save_form", %{"form" => browser_form(form, changes), "token" => token})
-    settle(form.view)
   end
 
   defp save_title(form, article, title) do
@@ -201,8 +190,8 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
         assert form_assigns(b.view, b.id).draft.baseline == saved_baseline(b, article)
       end
 
-      # Until B answers, B's transformer still holds B's saved row as new: a
-      # copy captured then would store the row again when restored
+      # A copy captured before B answers would store the row again when
+      # restored, if it held the row as new
       test "B keeps no recovery copy of B's saved row", %{a_conn: a_conn, b_conn: b_conn, article: article} do
         a = open(a_conn, article, unquote(kind), "a")
         b = open(b_conn, article, unquote(kind), "b")
@@ -212,7 +201,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
         assert open_copies(article) == 0
 
         answer(b, "skip_permalink_redirect")
-        assert_push_event(b.view, "b:draft-dirty", _)
         capture(b)
         assert open_copies(article) == 0
       end

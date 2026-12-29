@@ -53,7 +53,7 @@ export default (app) => ({
         event.preventDefault()
         event.stopPropagation()
         this.openPicker(replacer.dataset.pickKind, (files) =>
-          this.replace(files[0], replacer.dataset.pickReplace)
+          this.replace(files[0], replacer.closest('[data-row-key]'), replacer.dataset.pickReplace)
         )
         return
       }
@@ -102,7 +102,7 @@ export default (app) => ({
       // A single file on an entry replaces its asset; a pile of files, or files
       // dropped anywhere else, become new entries.
       if (target && files.length === 1) {
-        this.replace(files[0], target.dataset.replaceDomId)
+        this.replace(files[0], target, target.dataset.replaceDomId)
       } else {
         this.intake(files)
       }
@@ -197,9 +197,10 @@ export default (app) => ({
   },
 
   // Validated exactly like intake, then registered against the entry rather
-  // than as a new placeholder.
-  replace(file, domId) {
-    const entry = this.validate(file)
+  // than as a new placeholder. The row's key travels with the file: the card
+  // can have been drawn by another form by the time it lands.
+  replace(file, card, domId) {
+    const entry = { ...this.validate(file), rowKey: card?.dataset.rowKey }
 
     if (entry.rejected) {
       this.pushTo('reject_files', { files: [entry.rejected] })
@@ -262,6 +263,7 @@ export default (app) => ({
           detail: {
             files: videos.map((entry) => entry.file),
             refs: videos.map((entry) => entry.ref),
+            rowKeys: videos.map((entry) => entry.rowKey),
           },
         })
       )
@@ -272,7 +274,7 @@ export default (app) => ({
 
   // The ref travels in the target descriptor so the delivery can be correlated
   // back to the placeholder this file already has on screen.
-  enqueueToManager({ file, ref }, kind, assetType) {
+  enqueueToManager({ file, ref, rowKey }, kind, assetType) {
     const deliverTopic = this.el.closest('[data-deliver-topic]')?.dataset.deliverTopic
 
     if (!deliverTopic) {
@@ -291,6 +293,7 @@ export default (app) => ({
       deliver_topic: deliverTopic,
       path: [],
       ref,
+      row_key: rowKey,
     })
   },
 

@@ -22,7 +22,7 @@ export default (app) => ({
 
   updated() {
     const value = this.el.dataset.value ?? ''
-    const echo = value === this.serverValue || this.edits?.has(value)
+    const echo = value === this.serverValue || this.edits?.returned(value)
     this.serverValue = value
     if (echo) {
       // A patch may restore the textarea's server HTML while the editor still

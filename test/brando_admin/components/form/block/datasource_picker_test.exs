@@ -81,6 +81,30 @@ defmodule BrandoAdmin.Components.Form.Block.DatasourcePickerTest do
     end
   end
 
+  # The browser says what a click means. Another editor can have picked the
+  # entry, or taken it out, since the picker was drawn.
+  for type <- [:single, :selection], {picked, pick} <- [{[1], true}, {[], false}] do
+    test "a click made just after another editor's same one, #{inspect(pick)}, leaves the #{type} as it is" do
+      socket = socket_for(:root, unquote(type))
+      picked = for id <- unquote(picked), do: %{identifier_id: id, sequence: 0}
+
+      theirs =
+        socket.assigns.form.source
+        |> Block.get_block_changeset(:root)
+        |> Changeset.put_assoc(:block_identifiers, picked)
+        |> then(&Block.update_block_changeset(socket.assigns.form.source, &1, :root))
+        |> form_for(:root)
+
+      {:ok, socket} = Block.update(%{event: "replace_form", form: theirs}, socket)
+      params = %{"id" => 1, "pick" => unquote(pick)}
+      assert {:halt, socket} = Events.handle_block_event("select_identifier", params, socket)
+
+      chosen = socket.assigns.form.source |> Block.get_block_changeset(:root) |> Changeset.get_field(:block_identifiers)
+      assert Enum.map(chosen, & &1.identifier_id) == unquote(picked)
+      refute_receive {:phoenix, :send_update, {_, %{event: "block_op"}}}, 0
+    end
+  end
+
   defp socket_for(belongs_to, type) do
     block =
       %Brando.Content.Block{
