@@ -67,6 +67,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
 
   alias Brando.Content.IdentifierMetas
+  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.FractionalKey
   alias Ecto.Changeset
 
@@ -226,6 +227,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The ids of a table row's cells are kept with them, each under its row's
   # id and its own key: every row has the same keys.
   @cells "table_rows.vars"
+
+  # Lists whose items are merged field by field (`merge_list/4`)
+  @merged_by_field ~w(table_rows gallery_object_overrides)
 
   # What names a list item, in order (`identity/2`).
   @row_identities ~w(id uid key sync_uid)
@@ -2065,7 +2069,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  defp key_changes(key, old, new, raw, acc, _level) when is_list(old) and is_list(new) do
+  # The first picture starts a ref's gallery. Another editor can have started
+  # it at the same time: there is one, with what each put in.
+  defp key_changes("gallery" = key, nil, %{"id" => nil, "gallery_objects" => [_ | _] = objects} = new, raw, acc, :item) do
+    path = Enum.reverse(["gallery_objects", {:map, key, %{new | "gallery_objects" => []}} | acc])
+    [{raw ++ [key, "gallery_objects"], path, {:list, [], objects}}]
+  end
+
+  # Overrides stored before they had uids. The form gives them theirs, the same
+  # in each editor's browser, and the whole list goes with the first change.
+  defp key_changes("gallery_object_overrides" = key, [_ | _] = old, [_ | _] = new, raw, acc, level) do
+    if Enum.any?(old, &(GalleryObjectOverride.uid(&1) in [nil, ""])),
+      do: [{raw ++ [key], Enum.reverse([key | acc]), {:list, GalleryObjectOverride.named_as(old, new), new}}],
+      else: list_changes(key, old, new, raw, acc, level)
+  end
+
+  defp key_changes(key, old, new, raw, acc, level) when is_list(old) and is_list(new),
+    do: list_changes(key, old, new, raw, acc, level)
+
+  defp key_changes(key, _old, new, raw, acc, _level), do: [{raw ++ [key], Enum.reverse([key | acc]), new}]
+
+  defp list_changes(key, old, new, raw, acc, _level) do
     identities = Enum.map(new, &identity(&1, key))
     old_identities = Enum.map(old, &identity(&1, key))
 
@@ -2083,8 +2107,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         list_item_changes(key, old, new, identities, raw, acc)
     end
   end
-
-  defp key_changes(key, _old, new, raw, acc, _level), do: [{raw ++ [key], Enum.reverse([key | acc]), new}]
 
   # An entry the editor's map lost is removed. A value the editor's form
   # shows empty where the entry or field is missing is no change: the form
@@ -2537,9 +2559,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   the same object when both are the nth use of an image or video. Its
   `"sequence"` is its place, so an object that only moved is not changed.
 
+  An editor who put in or took out objects of a gallery and moved none has the
+  order others gave them meanwhile.
+
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
-  that only moved is not changed. One someone else removed stays removed.
+  that only moved is not changed. One someone else removed stays removed. The
+  same goes for a text or a setting under `"gallery_object_overrides"`.
 
   ## Examples
 
@@ -2554,6 +2580,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
     {before, after_list} = name_as_held(before, after_list, current, key)
+    after_list = in_current_order(after_list, before, current, key)
 
     if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
       do: merge_list_alike(before, after_list, current, key),
@@ -2583,6 +2610,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
+
+  # The objects this editor had, in the places they have between them
+  defp in_current_order(after_list, before, current, "gallery_objects" = key) do
+    [had, has, now] = keys = for list <- [before, after_list, current], do: Enum.map(list, &row_key(&1, key))
+    common = MapSet.intersection(MapSet.new(had), MapSet.intersection(MapSet.new(has), MapSet.new(now)))
+    [had, has, now] = for list <- keys, do: Enum.filter(list, &(&1 in common))
+
+    if had == has and has != now and Enum.uniq(now) == now do
+      by_key = first_by_key(after_list, key)
+
+      {after_list, []} =
+        Enum.map_reduce(after_list, now, fn object, now ->
+          if row_key(object, key) in common, do: {by_key[hd(now)], tl(now)}, else: {object, now}
+        end)
+
+      after_list
+    else
+      after_list
+    end
+  end
+
+  defp in_current_order(after_list, _before, _current, _key), do: after_list
 
   # `same` is what the current list has for the object's use of its image
   defp name_object(object, nil, _ids), do: object
@@ -2641,8 +2690,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # added by this editor, or changed by it: its version; left as it was
   # and removed by someone else: gone; left as it was: as it is now
   defp kept_version(item, nil, _now, _key), do: [item]
-  defp kept_version(_item, _was, nil, "table_rows"), do: []
-  defp kept_version(item, was, now, "table_rows"), do: [changed_row(now, was, item)]
+  defp kept_version(_item, _was, nil, key) when key in @merged_by_field, do: []
+  defp kept_version(item, was, now, key) when key in @merged_by_field, do: [changed_row(now, was, item)]
 
   defp kept_version(item, was, now, "gallery_objects"),
     do: if(Map.delete(item, "sequence") == Map.delete(was, "sequence"), do: List.wrap(now), else: [item])

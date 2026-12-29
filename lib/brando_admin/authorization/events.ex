@@ -184,7 +184,7 @@ defmodule BrandoAdmin.Authorization.Events do
         ~w(cancel_config change_config focus reset_override reset_override_group save_config tiptap_link_dialog tiptap_link_result toggle_override)
     ],
     "BrandoAdmin.Components.Form.Input.GalleryObjects" => [
-      read: ~w(edit_image open_video_picker reposition select_image select_video set_target)
+      read: ~w(edit_image open_video_picker remove_object reposition select_image select_video set_target)
     ],
     "BrandoAdmin.Components.Form.Input.Globals" => [
       read: ~w(add_subentry force_validate remove_subentry sequenced_subform)

@@ -209,6 +209,20 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   def uid(_), do: nil
 
   @doc """
+  The overrides in `new` as `old` has them: `old` was stored before overrides
+  had uids, and gets those of `new`. One stored for every placement of a media
+  is in it once for each.
+  """
+  def named_as(old, new) do
+    index = index(old)
+
+    for override <- new,
+        {type, id} <- [media_key(override)],
+        was = lookup(index, type, id, placement(override)),
+        do: Map.put(was, "uid", uid(override))
+  end
+
+  @doc """
   Returns the override's `placement`, given as a struct, a plain map (atom or
   string keys) or a changeset: an integer, or `nil` when it has none.
   """
