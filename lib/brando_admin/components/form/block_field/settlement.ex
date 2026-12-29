@@ -57,7 +57,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   def after_save(%Ops{} = collected, save, rows) do
     saved = if loaded?(save.before), do: save.before, else: []
     written = Enum.reject(save.changesets, &(&1.action in [:replace, :delete]))
-    returned = if loaded?(save.returned), do: in_sequence(save.returned)
+    returned = if whole?(save.returned), do: in_sequence(save.returned)
     uids = MapSet.new(Map.keys(collected.authors))
     asked = blocks(written, uids)
 
@@ -96,13 +96,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     left(state, base, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
   end
 
-  defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &loaded_block?(&1.block))
+  defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
 
-  defp loaded_block?(%{children: children} = block) do
-    Enum.all?([block.refs, block.vars, block.table_rows, children], &is_list/1) and Enum.all?(children, &loaded_block?/1)
+  # With everything a block holds
+  defp whole?(entry_blocks), do: loaded?(entry_blocks) and Enum.all?(entry_blocks, &whole_block?(&1.block))
+
+  defp whole_block?(%{children: children} = block) do
+    Enum.all?([block.refs, block.vars, block.table_rows, children], &is_list/1) and Enum.all?(children, &whole_block?/1)
   end
-
-  defp loaded_block?(_not_loaded), do: false
 
   # A context gives the blocks back in the order they were written in, whatever
   # places it gave them

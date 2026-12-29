@@ -270,6 +270,24 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       assert state(c.article).authors == %{}
     end
 
+    # The write took it out of the row it was in, and left out the one it went to
+    test "leaves out a new row alone, the saved block that was dragged into it is kept with it", c do
+      row = add_row(c.b, c)
+      await(fn -> has_element?(c.b, ~s(.block-children[data-parent-uid="#{row}"])) end)
+      drag(c.b, "x", {"left", 0}, {row, 0})
+      await(fn -> shown_row(c.a, row) == [@x] end)
+
+      in_context(c.a, fn blocks -> Enum.reject(blocks, &(Changeset.get_field(&1, :block).uid == row)) end)
+      save(c.a)
+      assert stored_rows(c.article) == [{"left", [@y]}, {"right", [@z]}]
+      for view <- [c.a, c.b], do: await(fn -> {shown_row(view, "left"), shown_row(view, row)} == {[@y], [@x]} end)
+
+      save(c.a)
+      assert stored_rows(c.article) == [{"left", [@y]}, {"right", [@z]}, {row, [@x]}]
+      assert Repo.get_by!(Block, uid: "x").module_id == c.item.id
+      assert state(c.article).authors == %{}
+    end
+
     # Ann's order was stored. What came after it is no answer to it
     test "keeps an order, one that a callback sets afterwards does not settle it", c do
       target = with_target(c.a, cid_of(c.a, "#article_form-blocks-blocks-wrapper"))
