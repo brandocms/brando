@@ -238,18 +238,29 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   @doc "One row by itself, as a form its inputs' conditions can read (`Visibility.hidden?/2`)."
-  def row_form(%Context{} = ctx, list, row) do
-    %{schema: schema, columns: columns} = spec(ctx, list)
-    {_, stored} = List.keyfind(rows(ctx, list), row, 0)
+  def row_form(%Context{} = ctx, list, row), do: ctx |> row_changeset(list, row) |> Phoenix.Component.to_form(as: "row")
 
-    params =
-      ctx
-      |> leaves(list, {row, stored})
-      |> Enum.reduce(%{}, fn {name, held}, params -> put_leaf(params, stored, name, held.value) end)
+  @doc """
+  One row by itself, as the browser had drawn it: `shown` (`shown/2`), or when
+  that isn't known, as the form has it now.
+  """
+  def row_struct(ctx, list, row, %{} = shown) do
+    values = for {{:leaf, ^list, ^row, name}, value} <- shown, do: {name, value}
+    ctx |> spec(list) |> cast_values(nil, values) |> Changeset.apply_changes()
+  end
 
+  def row_struct(ctx, list, row, _), do: ctx |> row_changeset(list, row) |> Changeset.apply_changes()
+
+  defp row_changeset(ctx, list, row) do
+    {_, stored} = List.keyfind(rows(ctx, list), row, 0, {row, nil})
+    values = for {name, held} <- leaves(ctx, list, {row, stored}), do: {name, held.value}
+    ctx |> spec(list) |> cast_values(stored, values)
+  end
+
+  defp cast_values(%{schema: schema, columns: columns}, stored, values) do
+    params = Enum.reduce(values, %{}, fn {name, value}, params -> put_leaf(params, stored, name, value) end)
     # A gallery is a column here, and an association to Ecto
-    columns = columns -- Map.keys(Rows.galleries(schema))
-    (stored || struct(schema)) |> Changeset.cast(params, columns) |> Phoenix.Component.to_form(as: "row")
+    Changeset.cast(stored || struct(schema), params, columns -- Map.keys(Rows.galleries(schema)))
   end
 
   ## Projection

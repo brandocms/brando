@@ -105,6 +105,43 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
     assert service.option_labels["option_1"] == "Website"
   end
 
+  # The options are inputs of the row's changeset, which makes two columns of
+  # them. An emptied list is what a field without options starts with.
+  test "a field whose only option is blanked has none", %{conn: conn, form: form, current_user: user} do
+    options = %{"option_rows_present" => "1", "option_rows" => %{"0" => %{"value" => "web", "label" => "Website"}}}
+    select = Map.merge(%{"key" => "service", "type" => "select", "label" => "Service"}, options)
+    fields = Enum.map(form.fields, &%{"id" => &1.id}) ++ [select]
+    {:ok, _} = Forms.update_form(form.id, %{"fields" => fields}, user)
+    service = fn -> Enum.find(load(form.id).fields, &(&1.key == "service")) end
+    assert service.().option_values == ["web"]
+
+    {view, html} = open(conn, form.id)
+    path = ["form", "fields", "3", "option_rows", "0"]
+    params = form_params(html, "#form_form_form")
+    assert get_in(params, path) == %{"value" => "web", "label" => "Website"}
+
+    for {name, value} <- [{"label", "Site"}, {"value", ""}] do
+      params = view |> render() |> form_params("#form_form_form") |> put_in(path ++ [name], value)
+      view |> element("#form_form_form") |> render_change(Map.put(params, "_target", path ++ [name]))
+    end
+
+    refute get_in(form_params(render(view), "#form_form_form"), path)
+
+    # Its page alone gives that back to a form whose session is gone
+    captured = view |> render() |> recovery_params("#form_form_form")
+    session = Process.monitor(Brando.EditSession.whereis(Brando.EditSession.ref_for(form)))
+    kill_live(view)
+    assert_receive {:DOWN, ^session, _, _, _}
+    {view, html} = open(conn, form.id)
+    assert get_in(form_params(html, "#form_form_form"), path)
+    view |> with_target(cid_of(view, "#form_form-el")) |> render_hook("recover_form", captured)
+    refute get_in(form_params(render(view), "#form_form_form"), path)
+
+    save(view)
+    assert %{option_values: [], option_labels: labels} = service.()
+    assert labels == %{}
+  end
+
   # The click was made on what the browser showed
   test "two editors who mark a field as required at once agree", %{conn: conn, form: form} do
     {view, _html} = open(conn, form.id)
