@@ -42,6 +42,12 @@ defmodule Brando.RowsTest.Brochure do
 
     relation :feature, :embeds_one, module: Brando.RowsTest.Feature, on_replace: :update
     relation :terms, :embeds_one, module: Brando.RowsTest.Terms, on_replace: :delete
+
+    relation :chapters, :embeds_many,
+      module: Brando.RowsTest.Chapter,
+      on_replace: :delete,
+      sort_param: :sort_chapters_ids,
+      drop_param: :drop_chapters_ids
   end
 
   forms do
@@ -192,6 +198,49 @@ defmodule Brando.RowsTest.Brochure do
         end
       end
     end
+
+    # The browser writes a slug for the heading (`assets/src/hooks/Slug`)
+    form :slugs do
+      redirect_on_save fn _socket, _entry, _type -> "/admin" end
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :sections do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :heading, :text
+            input :slug, :slug, source: :heading
+          end
+        end
+      end
+    end
+
+    # Rows without an id, inside rows with and without one
+    form :nested do
+      redirect_on_save fn _socket, _entry, _type -> "/admin" end
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :sections do
+            component BrandoAdmin.RowsTest.NestedInput
+          end
+
+          inputs_for :chapters do
+            component BrandoAdmin.RowsTest.NestedInput
+          end
+
+          inputs_for :feature do
+            component BrandoAdmin.RowsTest.NestedInput
+          end
+        end
+      end
+    end
   end
 end
 
@@ -211,6 +260,7 @@ defmodule Brando.RowsTest.Section do
 
   attributes do
     attribute :heading, :string, required: true
+    attribute :slug, :string
     attribute :pages, :integer
     attribute :note, :i18n_string
     attribute :kind, :string
@@ -227,6 +277,69 @@ defmodule Brando.RowsTest.Section do
       on_replace: :delete,
       sort_param: :sort_links_ids,
       drop_param: :drop_links_ids
+
+    relation :colors, :embeds_many,
+      module: Brando.RowsTest.Color,
+      on_replace: :delete,
+      sort_param: :sort_colors_ids,
+      drop_param: :drop_colors_ids
+
+    relation :frame, :embeds_one, module: Brando.RowsTest.Color, on_replace: :delete
+  end
+end
+
+defmodule Brando.RowsTest.Chapter do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RowsTest",
+    schema: "Chapter",
+    singular: "chapter",
+    plural: "chapters",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  @primary_key false
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :heading, :string
+  end
+
+  relations do
+    relation :links, :embeds_many,
+      module: Brando.RowsTest.Link,
+      on_replace: :delete,
+      sort_param: :sort_links_ids,
+      drop_param: :drop_links_ids
+
+    relation :colors, :embeds_many,
+      module: Brando.RowsTest.Color,
+      on_replace: :delete,
+      sort_param: :sort_colors_ids,
+      drop_param: :drop_colors_ids
+  end
+end
+
+defmodule Brando.RowsTest.Color do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RowsTest",
+    schema: "Color",
+    singular: "color",
+    plural: "colors",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  @primary_key false
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :name, :string
+    attribute :hex, :string
   end
 end
 
@@ -250,6 +363,14 @@ defmodule Brando.RowsTest.Feature do
 
   assets do
     asset :cover, :image, cfg: :default
+  end
+
+  relations do
+    relation :colors, :embeds_many,
+      module: Brando.RowsTest.Color,
+      on_replace: :delete,
+      sort_param: :sort_colors_ids,
+      drop_param: :drop_colors_ids
   end
 end
 
@@ -345,6 +466,35 @@ defmodule BrandoAdmin.RowsTest.SectionsInput do
       </.inputs_for>
       <input type="hidden" name={"#{@field.form.name}[drop_sections_ids][]"} />
     </div>
+    """
+  end
+end
+
+defmodule BrandoAdmin.RowsTest.NestedInput do
+  @moduledoc false
+  # Every text and every list of its rows, however deep
+  use Phoenix.LiveComponent
+
+  def render(assigns) do
+    ~H"""
+    <div id={@id}><.rows field={@field} /></div>
+    """
+  end
+
+  defp rows(%{field: field} = assigns) do
+    %{related: schema, cardinality: cardinality} = field.form.data.__struct__.__schema__(:embed, field.field)
+    texts = for name <- schema.__schema__(:fields), name != :id, schema.__schema__(:type, name) == :string, do: name
+
+    assigns =
+      Map.merge(assigns, %{many?: cardinality == :many, texts: texts, lists: schema.__schema__(:embeds), __changed__: nil})
+
+    ~H"""
+    <.inputs_for :let={row} field={@field}>
+      <input :if={@many?} type="hidden" name={"#{@field.form.name}[sort_#{@field.field}_ids][]"} value={row.index} />
+      <input :for={name <- @texts} type="text" name={row[name].name} value={row[name].value} />
+      <.rows :for={name <- @lists} field={row[name]} />
+    </.inputs_for>
+    <input :if={@many?} type="hidden" name={"#{@field.form.name}[drop_#{@field.field}_ids][]"} />
     """
   end
 end

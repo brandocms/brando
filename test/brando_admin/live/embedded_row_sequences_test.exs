@@ -35,14 +35,17 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
     sections = Map.get(c, :sections, [%{heading: "One"}, %{heading: "Two"}, %{heading: "Three"}])
     feature = if c[:feature], do: struct!(RowsTest.Feature, c.feature)
-    entry = Repo.insert!(%Brochure{title: "Brochure", sections: Enum.map(sections, &section/1), feature: feature})
+    chapters = for chapter <- c[:chapters] || [], do: section(chapter, RowsTest.Chapter)
+    lists = %{sections: Enum.map(sections, &section/1), chapters: chapters, feature: feature}
+    entry = Repo.insert!(struct!(%Brochure{title: "Brochure"}, lists))
     [a, b, third] = Enum.map(users, &log_in_user(Phoenix.ConnTest.build_conn(), &1))
     %{entry: entry, conns: %{a: a, b: b, third: third}, users: users}
   end
 
-  defp section(attrs) do
+  defp section(attrs, schema \\ RowsTest.Section) do
     links = for link <- attrs[:links] || [], do: struct!(RowsTest.Link, link)
-    struct!(RowsTest.Section, Map.put(attrs, :links, links))
+    colors = for color <- attrs[:colors] || [], do: struct!(RowsTest.Color, color)
+    struct!(schema, Map.merge(attrs, %{links: links, colors: colors}))
   end
 
   defp open(conn, entry, form \\ nil) do
@@ -71,7 +74,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   # A change to one input, sent with all the others as `html` has them
   defp change(view, path, value, html \\ nil) do
     path = ["brochure" | path]
-    event = (html || render(view)) |> params() |> put_in(path, value) |> Map.put("_target", path)
+    # A row that has been cleared has no inputs until it is started again
+    keys = Enum.map(path, &Access.key(&1, %{}))
+    event = (html || render(view)) |> params() |> put_in(keys, value) |> Map.put("_target", path)
     view |> target() |> render_hook("validate", with_operation(event, view))
   end
 
@@ -1484,7 +1489,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
     # As a browser sends a row the component's own script has added
     defp add_in_page(view, path, index, params) do
-      rows = params(view) |> get_in(["brochure" | path]) |> Enum.sort_by(&String.to_integer(elem(&1, 0)))
+      rows = get_in(params(view), ["brochure" | path]) || %{}
+      rows = Enum.sort_by(rows, &String.to_integer(elem(&1, 0)))
       rows = rows |> Enum.map(&elem(&1, 1)) |> List.insert_at(index, params) |> Enum.with_index()
       rows = Map.new(rows, fn {row, index} -> {to_string(index), row} end)
       [name] = Map.keys(params)
@@ -1575,6 +1581,112 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert stored_labels(c.entry) == [["1a", "1b"], ["2a", "2b"]]
       save(b)
       assert stored_labels(c.entry) == [["1a", "1b by B"], ["2a", "2b"]]
+    end
+  end
+
+  # Nothing but its place, and what a save called it, tells one from another
+  describe "a list without row ids in a row" do
+    @describetag sections: [%{heading: "One", links: [%{label: "1a"}], colors: [%{name: "Ink"}, %{name: "Paper"}]}]
+    @describetag chapters: [%{heading: "First", links: [%{label: "a"}, %{label: "b"}], colors: [%{name: "Sand"}]}]
+
+    defp colors(view, field, name \\ "colors") do
+      case hd(posted(view, field))[name] do
+        %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1)["name"])
+        _ -> []
+      end
+    end
+
+    defp stored_colors(entry, field), do: Enum.map(hd(Map.get(Repo.reload!(entry), field)).colors, & &1.name)
+
+    for {field, names} <- [{"sections", ["Ink", "Paper"]}, {"chapters", ["Sand"]}] do
+      @tag field: field, names: names
+      test "has a new row once, however often it is saved, in #{field}", c do
+        {a, b} = editors(c, "nested")
+        names = c.names ++ ["Sea"]
+        add_in_page(a, [c.field, "0", "colors"], length(c.names), %{"name" => "Sea"})
+        for view <- [a, b], do: await(fn -> colors(view, c.field) == names end)
+        save(a)
+        assert stored_colors(c.entry, String.to_atom(c.field)) == names
+        assert unsaved(c.entry) == []
+        for view <- [a, b], do: await(fn -> colors(view, c.field) == names end)
+
+        change(b, [c.field, "0", "heading"], "By B")
+        change(b, [c.field, "0", "colors", "#{length(c.names)}", "name"], "Sea by B")
+        names = c.names ++ ["Sea by B"]
+        save(b)
+        assert stored_colors(c.entry, String.to_atom(c.field)) == names
+        assert unsaved(c.entry) == []
+        for view <- [a, b, open(c.conns.third, c.entry, "nested")], do: await(fn -> colors(view, c.field) == names end)
+      end
+
+      @tag field: field, names: names
+      test "is saved when a row is replaced by one with the same text, in #{field}", c do
+        a = open(c.conns.a, c.entry, "nested")
+        last = length(c.names) - 1
+        change(a, [c.field, "0", "drop_colors_ids"], [to_string(last), ""])
+        await(fn -> colors(a, c.field) == List.delete_at(c.names, last) end)
+        add_in_page(a, [c.field, "0", "colors"], last, %{"name" => List.last(c.names)})
+        await(fn -> colors(a, c.field) == c.names end)
+        save(a)
+        assert stored_colors(c.entry, String.to_atom(c.field)) == c.names
+        assert unsaved(c.entry) == []
+      end
+    end
+
+    test "is saved once with a row that is new too", c do
+      {a, b} = editors(c, "nested")
+      add_in_page(a, ["sections"], 0, %{"heading" => "New"})
+      await(fn -> headings(a) == ["New", "One"] end)
+      add_in_page(a, ["sections", "0", "colors"], 0, %{"name" => "Sea"})
+      for view <- [a, b], do: await(fn -> colors(view, "sections") == ["Sea"] end)
+      save(b)
+      assert unsaved(c.entry) == []
+      change(a, ["title"], "Title by A")
+      save(a)
+      assert %{title: "Title by A", sections: [%{heading: "New", colors: [%{name: "Sea"}]}, _]} = Repo.reload!(c.entry)
+    end
+
+    test "holds one row in a one-to-one field once, cleared and started again too", c do
+      {a, b} = editors(c, "nested")
+      frame = fn view -> hd(posted(view))["frame"]["name"] end
+      path = ["sections", "0", "frame", "name"]
+
+      for name <- ["Oak", "Ash"] do
+        change(a, path, name)
+        for view <- [a, b], do: await(fn -> frame.(view) == name end)
+        save(b)
+        assert %{sections: [%{frame: %{name: ^name}}]} = Repo.reload!(c.entry)
+        assert unsaved(c.entry) == []
+        source = form_source(a)
+        section = source |> Ecto.Changeset.get_embed(:sections) |> hd() |> Ecto.Changeset.put_embed(:frame, nil)
+        hand_back(a, Ecto.Changeset.put_embed(source, :sections, [section]))
+        for view <- [a, b], do: await(fn -> frame.(view) in [nil, ""] end)
+      end
+
+      save(a)
+      assert %{sections: [%{frame: nil}]} = Repo.reload!(c.entry)
+      assert unsaved(c.entry) == []
+    end
+
+    @tag feature: %{title: "Feature", colors: [%RowsTest.Color{name: "Sky"}]}
+    test "leaves the rows around it as they are when something else is saved", c do
+      a = open(c.conns.a, c.entry, "nested")
+      change(a, ["feature", "colors", "0", "name"], "Sky by A")
+      change(a, ["chapters", "0", "colors", "0", "name"], "Sand by A")
+      change(a, ["chapters", "0", "links", "0", "label"], "a by A")
+      save(a)
+      assert %{chapters: [chapter], feature: %{title: "Feature", colors: [%{name: "Sky by A"}]}} = Repo.reload!(c.entry)
+      assert %{links: [%{label: "a by A"}, _], colors: [%{name: "Sand by A"}]} = chapter
+      assert unsaved(c.entry) == []
+      # The links are the ones there were
+      assert Enum.map(chapter.links, & &1.id) == Enum.map(hd(c.entry.chapters).links, & &1.id)
+
+      # Another save of the rows holds the next one back, and not one of the title
+      put_test_env(EditSession, turn_timeout: 50)
+      assert :ok = EditSession.take_turn(EditSession.ref_for(c.entry), 1_000)
+      change(a, ["title"], "Title by A")
+      save(a)
+      assert %{title: "Title by A"} = Repo.reload!(c.entry)
     end
   end
 
