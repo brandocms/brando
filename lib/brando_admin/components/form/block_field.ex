@@ -21,12 +21,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     rejected op logs an error — that's a drift signal, investigate it.
   * **What an editor does with a block at any level is done here, by uid**:
     insert, duplicate, copy, paste, delete, reorder and move in the outline,
-    collapse, open a note. The content and the place come from the store
+    collapse. The content and the place come from the store
     (`stored_block/2`), never from the block's component or its children's,
     which need not be mounted. The store takes the change first; a mounted
     parent or block is then told what to show (`"insert_child"`,
-    `"release_children"`, `"reorder_children"`, `"show_collapsed"`,
-    `"open_slot"`).
+    `"release_children"`, `"reorder_children"`, `"show_collapsed"`). A note a
+    block has yet to hear of is found here for it (`"open_slot"`).
 
   ## Save / preview / share
 

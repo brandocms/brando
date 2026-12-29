@@ -421,8 +421,9 @@ block's own inputs, since its children's inputs inside its element have the same
 - **`block_op`** — the main channel. Carries a named op with **param diffs, never changesets
   or forms** (`Ops.block_diff_params/1`).
 - **The block's own actions, by uid**: duplicate, copy, paste and delete with
-  `Block.send_action/2`; `open_footnote`, `move_child`, region remaps, `preview_root` and
-  `media_drop_pending` with `Block.send_to_block_field/2`.
+  `Block.send_action/2`; `move_child`, region remaps, `preview_root` and `media_drop_pending`
+  with `Block.send_to_block_field/2`. So does `open_footnote` for a note the block's own list
+  lacks. One it shows opens at once: a visit to a block in it waits for the answer to the click.
 - **`register_block_wanting_entry`** — sent to the Form, not the parent: a block whose module
   reads `entry.*` registers for the targeted entry fan-out.
 
