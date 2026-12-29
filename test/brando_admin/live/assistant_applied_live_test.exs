@@ -93,6 +93,25 @@ defmodule BrandoAdmin.AssistantAppliedLiveTest do
     end
   end
 
+  # The active revision is from before a write past the revisions, as an import makes
+  test "undo gives the entry's form back what it showed before the proposal", c do
+    work = Brando.Repo.get!(Page, c.work.id)
+    {:ok, _} = Brando.Revisions.create_revision(%{work | title: "Earlier contents"}, c.current_user)
+
+    ops = [
+      %Proposals.SetFields{target: {Page, work.id}, fields: %{title: "Renamed"}},
+      %Proposals.DeleteBlock{target: {Page, work.id}, block_uid: c.intro_uid}
+    ]
+
+    {view, _path} = open(c, ops)
+    apply!(view)
+    undo!(view)
+
+    {form, _html} = live_form(c.conn, "/admin/pages/update/#{work.id}")
+    assert has_element?(form, ~s(input[name="page[title]"][value="Work"]))
+    assert has_element?(form, "[data-block-uid='#{c.intro_uid}']")
+  end
+
   describe "the entry a block is copied from" do
     setup c, do: Map.put(c, :ops, [copy_to_work(c)])
 
