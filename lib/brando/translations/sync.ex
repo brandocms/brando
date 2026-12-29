@@ -73,13 +73,6 @@ defmodule Brando.Translations.Sync do
                              palette_origin fragment_id slot_name slot_kind slot_module_set multi
                              datasource source active module_version)a
 
-  @doc """
-  The fields each language version has for itself, outside what is compared
-  and synchronized: its status and dates, its place in a listing, who wrote
-  it and when. A change to one makes no pending version stale.
-  """
-  def entry_fields, do: @excluded_fields
-
   @type row :: {String.t(), :text | :shared | :local | :structure, term()}
 
   @doc """
@@ -193,6 +186,24 @@ defmodule Brando.Translations.Sync do
   """
   def base_fingerprint(entry, schema, module_uids \\ %{}) do
     fingerprint(flatten(entry, spec(schema, schema.__translatable_config__(), module_uids)))
+  end
+
+  @doc """
+  The keys of an entry a pending version decides: what is compared, with the
+  source and with the translation the version was computed for
+  (`base_fingerprint/3`). The rest is the translation's own as it is saved,
+  since a change to it makes no pending version stale: its status and dates,
+  its place in a listing, who wrote it, and a relation or an asset the source
+  does not control.
+  """
+  def pending_keys(schema) do
+    spec = spec(schema, schema.__translatable_config__(), %{})
+    relations = spec.belongs_to ++ spec.tree
+
+    Enum.map(spec.fields, &elem(&1, 0)) ++
+      relations ++
+      Enum.map(relations, &:"#{&1}_id") ++
+      spec.blocks_fields ++ for(%{key: key, name: name} <- spec.subforms, not is_nil(key), do: name)
   end
 
   @doc "The baseline digests for `entry` as a source: one per text and shared path."

@@ -2022,14 +2022,16 @@ defmodule Brando.Translations do
 
   @doc """
   A pending version's content for `entry`, the translation it was computed
-  for, as its form loads it. What does not follow the source and makes no new
-  version when it changes (the status, the publishing dates, the place in a
-  listing: `Sync.entry_fields/0`) is `entry`'s, not what it was when the
-  version was computed. The fields the trash obfuscates (a page's `uri`)
-  stay as `entry` has them when either is in the trash: a version taken
-  before the trash holds the names it freed, which another entry may have
-  taken since, and one taken in the trash holds their trash form. A new
-  gallery ref gets a copy of its gallery (`Sync.own_new_ref_galleries/1`).
+  for, as its form loads it: `entry` with what the version decides
+  (`Sync.pending_keys/1`). The status, the publishing dates, the place in a
+  listing and the translation's own relations and assets are `entry`'s, not
+  what they were when the version was computed, and so is a field the schema
+  got after the version was stored. The fields the trash obfuscates (a
+  page's `uri`) stay as `entry` has them when either is in the trash: a
+  version taken before the trash holds the names it freed, which another
+  entry may have taken since, and one taken in the trash holds their trash
+  form. A new gallery ref gets a copy of its gallery
+  (`Sync.own_new_ref_galleries/1`).
   """
   def pending_content(%PendingVersion{} = version, entry) do
     payload = version |> decode_payload() |> Sync.own_new_ref_galleries()
@@ -2040,7 +2042,7 @@ defmodule Brando.Translations do
         fields -> fields
       end
 
-    struct(payload, Map.take(entry, Sync.entry_fields() ++ obfuscated))
+    struct(entry, Map.take(payload, Sync.pending_keys(entry.__struct__) -- obfuscated))
   end
 
   defp obfuscated_fields(%schema{}) do

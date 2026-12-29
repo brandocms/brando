@@ -1,4 +1,4 @@
-- Saving a synchronized translation, in its form or through a proposal, keeps the status, publishing dates and place in the listing it was given after its pending version was computed.
+- Saving a synchronized translation, in its form or through a proposal, keeps the status, publishing dates, place in the listing, and relations and assets of its own it was given after its pending version was computed.
 
 - Saving a form writes what was saved elsewhere since it was opened, such as a new title or a publish in the listing, to the entry's identifier and new revision as well.
 

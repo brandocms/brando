@@ -75,6 +75,23 @@ defmodule BrandoAdmin.TranslationPayloadTest do
       assert {page.publish_at, page.unpublish_at} == {publish_at, unpublish_at}
     end
 
+    test "does not take back an image of the language's own", c do
+      config = [mode: :synchronized, source_controlled_fields: [:css_classes], language_controlled_fields: [:meta_image]]
+      put_test_env(Page, translatable: config)
+      %{group_id: group_id, id: member_id} = Translations.get_member(Page, c.target.id)
+      {:ok, _} = Translations.resync_target(group_id, member_id)
+      version = Translations.get_pending_version(Page, c.target.id)
+      image = Factory.insert(:image)
+      in_listing(c, %{meta_image_id: image.id})
+
+      view = open(c.conn, c)
+      assert held_version(view) == to_string(version.id)
+      save(view, %{"title" => "About us"})
+
+      assert %{title: "About us", css_classes: "wide", meta_image_id: image_id} = saved(c)
+      assert image_id == image.id
+    end
+
     test "leaves the status to the editor", c do
       in_listing(c, %{status: :published})
       view = open(c.conn, c)

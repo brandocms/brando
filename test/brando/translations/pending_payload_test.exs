@@ -18,6 +18,12 @@ defmodule Brando.Translations.PendingPayloadTest do
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
+  alias Brando.SyncCategoryTest
+  alias Brando.SyncCategoryTest.Article, as: CategoryArticle
+  alias Brando.SyncCategoryTest.Category
+  alias Brando.SyncTest
+  alias Brando.SyncTest.Article
+  alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
   alias Brando.Translations.Sync
@@ -65,6 +71,21 @@ defmodule Brando.Translations.PendingPayloadTest do
     {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
     assert {:ok, %Receipt{}} = result = manual(fn -> Proposals.apply(proposal.id, proposal.version, c.user) end)
     result
+  end
+
+  # A Norwegian article with rows and a text block for each of `texts`, and its translation
+  defp articles(c, texts) do
+    ref = %{name: "body", uid: Brando.Utils.generate_uid(), data: %{type: "text", data: %{text: "Default"}}}
+    params = Factory.params_for(:module, name: %{"en" => "Text"}, code: "{% ref refs.body %}", refs: [ref])
+    {:ok, module} = Brando.Content.create_module(params, c.user)
+
+    slug = "tittel-#{System.unique_integer([:positive])}"
+    params = %{title: "Tittel", slug: slug, language: "no", status: "published"}
+    rows = %{items: [%{label: "Punkt"}], quotes: [%{text: "Sitat"}]}
+    {:ok, source} = SyncTest.create_article(Map.merge(params, rows), c.user)
+    for {text, i} <- Enum.with_index(texts), do: TranslationFixtures.add_block(source, module, c.user, text, i)
+    {:ok, target} = Translations.create_target(Article, source.id, :en, c.user)
+    {source, target}
   end
 
   for {name, save} <- [{"saving answered work", :save_work}, {"a translate proposal", :apply_translate}] do
@@ -230,6 +251,71 @@ defmodule Brando.Translations.PendingPayloadTest do
     defp open_title(c) do
       for %{path: "title", resolved_at: nil} = item <- Translations.get_pending_version(Page, c.target.id).work_items,
           do: item
+    end
+  end
+
+  # Each language has its own, which the source does not control: a change
+  # to one makes no pending version stale either
+  describe "a translation's own references, changed since the version was computed," do
+    test "are kept: a relation", c do
+      [first, second] = for title <- ["First", "Second"], do: Repo.insert!(%Category{title: title, language: :no})
+
+      source =
+        Repo.insert!(%CategoryArticle{
+          title: "Tittel",
+          language: :no,
+          status: :published,
+          creator_id: c.user.id,
+          category_id: first.id
+        })
+
+      {:ok, target} = Translations.create_target(CategoryArticle, source.id, :en, c.user)
+      version = Translations.get_pending_version(CategoryArticle, target.id)
+      {:ok, _} = manual(fn -> SyncCategoryTest.update_article(target.id, %{category_id: second.id}, c.user) end)
+
+      {:ok, entry} = Translations.load_entry(CategoryArticle, target.id)
+      assert %{category: %{title: "Second"}} = Translations.pending_content(version, entry)
+
+      answer = %{texts: %{"title" => "Title"}}
+      assert {:ok, _} = manual(fn -> Translations.save_work(CategoryArticle, target.id, answer, c.user) end)
+      assert %{title: "Title", category_id: category_id} = Repo.get!(CategoryArticle, target.id)
+      assert category_id == second.id
+    end
+
+    for {name, save} <- [{"saving answered work", :save_work}, {"a translate proposal", :apply_translate}] do
+      test "are kept: an asset of each language's own (#{name})", c do
+        config = [
+          mode: :synchronized,
+          source_controlled_fields: [:css_classes],
+          language_controlled_fields: [:meta_image]
+        ]
+
+        put_test_env(Page, translatable: config)
+        %{group_id: group_id, id: member_id} = Translations.get_member(Page, c.target.id)
+        {:ok, _} = Translations.resync_target(group_id, member_id)
+        image = Factory.insert(:image)
+        in_listing(c, %{meta_image_id: image.id})
+        assert {:ok, _} = unquote(save)(c)
+
+        assert %{title: "About us", css_classes: "wide", meta_image_id: image_id} = saved(c)
+        assert image_id == image.id
+      end
+    end
+
+    test "are kept: its related entries", c do
+      {_source, target} = articles(c, [])
+      {:ok, identifier} = Brando.Content.get_identifier(Page, c.source)
+
+      related = [%{identifier_id: identifier.id, sequence: 0}]
+      {:ok, entry} = Translations.load_entry(Article, target.id)
+      relate = Article.changeset(entry, %{related_entries: related}, c.user)
+      {:ok, _} = manual(fn -> SyncTest.update_article(relate, c.user) end)
+      answer = %{texts: %{"title" => "Title"}}
+      assert {:ok, _} = manual(fn -> Translations.save_work(Article, target.id, answer, c.user) end)
+
+      {:ok, article} = Translations.load_entry(Article, target.id)
+      assert %{title: "Title", related_entries: [%{identifier_id: related_id}]} = article
+      assert related_id == identifier.id
     end
   end
 end
