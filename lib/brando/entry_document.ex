@@ -69,7 +69,7 @@ defmodule Brando.EntryDocument do
   # What a term may grow to when it is decoded with names this release lacks
   @max_term_bytes 64 * 1024 * 1024
 
-  @type problem :: :invalid_snapshot | {:newer_format, pos_integer()}
+  @type problem :: :invalid_snapshot | :foreign | {:newer_format, pos_integer()}
 
   @doc """
   The bytes to store of `entry`: a document (`encode/2`, with `opts`) when the
@@ -122,7 +122,8 @@ defmodule Brando.EntryDocument do
   Reads the document stored for the entry `id` of `schema`, or without those,
   whichever entry's it is.
 
-  `:invalid_snapshot` for bytes that are damaged or another entry's.
+  `:invalid_snapshot` for bytes that are damaged or another entry's, `:foreign` for
+  a version an import could not make this installation's (`seal/1`).
   """
   @spec decode(binary()) :: {:ok, struct()} | {:error, problem()}
   def decode(binary) do
@@ -165,6 +166,7 @@ defmodule Brando.EntryDocument do
 
   def read(<<@prefix, format, _rest::binary>>, _opts) when format > @format, do: {:error, {:newer_format, format}}
   def read(<<131, _rest::binary>> = term, opts), do: decode_term(term, 0, opts)
+  def read(<<@foreign, _rest::binary>>, _opts), do: {:error, :foreign}
   def read(_binary, _opts), do: {:error, :invalid_snapshot}
 
   defp decode_term(term, format, opts) do
@@ -207,10 +209,11 @@ defmodule Brando.EntryDocument do
 
   @doc """
   `binary`, from another installation, as every reader refuses it for good
-  (`:invalid_snapshot`), also one that would trust what is stored here, and one of
-  a later release. The bytes follow the mark, unread.
+  (`:foreign`), also one that would trust what is stored here, and one of a later
+  release. The bytes follow the mark, unread.
   """
   @spec seal(binary()) :: binary()
+  def seal(<<@foreign, _rest::binary>> = binary), do: binary
   def seal(binary), do: @foreign <> binary
 
   defp pack(term, 0), do: Utils.term_to_binary(term)

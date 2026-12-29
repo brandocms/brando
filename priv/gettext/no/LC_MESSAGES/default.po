@@ -24557,6 +24557,11 @@ msgstr[1] "Denne revisjonen har %{count} farger som ikke er gyldige farger. De b
 msgid "This revision no longer exists."
 msgstr "Denne versjonen finnes ikke lenger."
 
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "This revision was imported from another installation and names something this one lacks. It cannot be read."
+msgstr "Denne revisjonen er importert fra en annen installasjon og viser til noe som ikke finnes her. Den kan ikke leses."
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "This runs in the background and can take a long time for a large library."

@@ -359,7 +359,7 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
       # it was: a later release would read it with the source's users in it.
       assert [[<<131, _::binary>> = term], [<<"brando:entry", 1, _::binary>> = document], [later], [gone]] = rows
       refute later == newer or gone == unknown
-      for bytes <- [later, gone], do: assert(Brando.EntryDocument.read(bytes) == {:error, :invalid_snapshot})
+      for bytes <- [later, gone], do: assert(Brando.EntryDocument.read(bytes) == {:error, :foreign})
 
       for bytes <- [term, document] do
         assert {:ok, %Article{author_id: 1} = article} = Brando.EntryDocument.decode(bytes, Article, 1)
@@ -394,6 +394,12 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
         [stored.id, stored.creator_id]
       )
 
+      # A value can be of a type from any library. Its names are known here once its
+      # modules are loaded, which nothing has done to this one.
+      library = Mix.Tasks.Ecto.Dump
+      :code.delete(library)
+      :code.purge(library)
+
       for {bytes, n} <- Enum.with_index([Stored.read("plain.etf"), lacking]) do
         query!(
           """
@@ -412,14 +418,18 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
 
       assert %{count: 1} = Enum.find(report, &(&1.key == :undecoded_snapshots))
 
+      assert :code.is_loaded(library)
+
       Brando.Tenant.with_prefix("tenant_#{site.key}_production", fn ->
-        assert Revisions.get_revision(Article, stored.id, 1) == {:error, {:revision, :invalid_snapshot}}
-        assert Comparison.build(Article, stored.id, 0, 1, context.creator) == {:error, :invalid_snapshot}
+        assert Revisions.get_revision(Article, stored.id, 1) == {:error, {:revision, :foreign}}
+        assert Comparison.build(Article, stored.id, 0, 1, context.creator) == {:error, :foreign}
+        assert Revisions.unreadable_message(:foreign) =~ "another installation"
 
         assert Revisions.set_entry_to_revision(Article, stored.id, 1, context.creator) ==
-                 {:error, {:revision, :invalid_snapshot}}
+                 {:error, {:revision, :foreign}}
 
-        assert %{checked: %{undecodable_revisions: 1}} = Brando.Content.BlockAudit.scan()
+        # It can hold nothing up either
+        assert %{checked: %{undecodable_revisions: 0}} = Brando.Content.BlockAudit.scan()
         assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
         assert %{title: "Now"} = Brando.Repo.get!(Article, stored.id)
 

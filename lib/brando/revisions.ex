@@ -829,6 +829,12 @@ defmodule Brando.Revisions do
   def unreadable_message({:newer_format, _version}),
     do: gettext("A newer release of Brando stored this revision, and this one cannot read it. It has not been changed.")
 
+  def unreadable_message(:foreign),
+    do:
+      gettext(
+        "This revision was imported from another installation and names something this one lacks. It cannot be read."
+      )
+
   def unreadable_message(_reason), do: gettext("The stored content of this revision is damaged and cannot be read.")
 
   defp referred({:ok, {revision, document}}),
@@ -1158,7 +1164,8 @@ defmodule Brando.Revisions do
 
   Returns `{%{block_id => [%{entry_type:, entry_id:, revision:}]}, undecodable}`;
   `undecodable` counts revisions that could not be read at all, whose blocks
-  are therefore unknown.
+  are therefore unknown. One an import sealed (`EntryDocument.seal/1`) can never
+  be restored, so it needs none.
   """
   @spec held_block_ids() :: {%{optional(integer()) => [map()]}, non_neg_integer()}
   def held_block_ids do
@@ -1169,6 +1176,9 @@ defmodule Brando.Revisions do
       case EntryDocument.read(revision.encoded_entry) do
         {:ok, _format, entry} ->
           {hold_block_ids(held, entry, revision), undecodable}
+
+        {:error, :foreign} ->
+          {held, undecodable}
 
         {:error, _} ->
           {held, undecodable + 1}

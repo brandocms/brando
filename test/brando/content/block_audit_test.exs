@@ -110,6 +110,12 @@ defmodule Brando.Content.BlockAuditTest do
     end
 
     assert Repo.get(Block, loose.id)
+
+    # One an import sealed can never be restored, so it holds nothing
+    Repo.update_all(Revisions.Revision, set: [encoded_entry: Brando.EntryDocument.seal(revision.encoded_entry)])
+    scan = BlockAudit.scan()
+    assert scan.checked.undecodable_revisions == 0
+    for block <- [held, loose], do: assert(%{status: :removable} = tree(scan, block))
   end
 
   test "a block a recovery copy mentions is not removable", c do
