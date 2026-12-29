@@ -452,17 +452,18 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         {{index, name}, if(name, do: MapSet.put(taken, name), else: taken)}
       end)
 
-    names = names |> changed_rows(spec, list, taken, opts[:own]) |> Map.new()
+    known = names |> changed_rows(spec, list, taken, opts[:own]) |> Map.new()
+    names = Map.new(present, fn {_, index} -> {index, known[index] || new_key(ctx, spec, list, index, opts)} end)
+    embeds = spec.schema.__schema__(:embeds)
 
-    for {row, index} <- rows do
-      if gone?(row) do
+    Enum.map(rows, fn
+      {row, index} when is_map_key(names, index) ->
+        row = %{row | params: Map.put(row.params || %{}, "_key", names[index])}
+        name_rows(row, ctx, embeds, list ++ [names[index]], shown, opts)
+
+      {row, _} ->
         row
-      else
-        name = names[index] || new_key(ctx, spec, list, index, opts)
-        row = if key.(row), do: row, else: %{row | params: Map.put(row.params || %{}, "_key", name)}
-        name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts)
-      end
-    end
+    end)
   end
 
   # Nothing tells which row without an id a component changed on an entry of
