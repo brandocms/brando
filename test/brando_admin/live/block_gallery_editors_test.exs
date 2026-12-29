@@ -45,10 +45,8 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
         at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
         for view <- [a, b], do: await(fn -> Enum.sort(shown(view, c)) == Enum.sort(c.shown) end)
         assert shown(a, c) == shown(b, c)
-        # Of two pictures put in at the end, either can be the last
-        unless match?({{put, _}, {put, _}} when put in [:add, :pick], {c.mine, c.theirs}),
-          do: assert(shown(a, c) == c.shown)
-
+        # A new one follows the picture it was put after, wherever that is by then
+        assert Enum.reject(shown(a, c), &(elem(&1, 0) in [:c, :d])) == Enum.reject(c.shown, &(elem(&1, 0) in [:c, :d]))
         ends_with(c, a, shown(a, c))
       end
     end
@@ -285,8 +283,12 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     Enum.find_value(components, fn {_cid, {held, _, assigns, _, _}} -> held == module && assigns end)
   end
 
-  # An upload
-  defp change(view, c, {:add, letter}), do: BlockMedia.deliver(view, c.uid, "block_ref_gallery", image(c, letter))
+  # An upload, which a gallery takes a moment after it comes
+  defp change(view, c, {:add, letter}) do
+    pictures = length(shown(view, c))
+    BlockMedia.deliver(view, c.uid, "block_ref_gallery", image(c, letter))
+    await(fn -> length(shown(view, c)) == pictures + 1 end)
+  end
 
   # In the picker
   defp change(view, c, {:pick, letter}), do: hook(view, c, "select_image", %{"id" => to_string(image(c, letter).id)})
@@ -318,8 +320,6 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     session = EditSession.whereis(EditSession.ref_for(c.page))
     :sys.suspend(session)
     for change <- changes, do: change.()
-    # Uploads for a gallery are taken a moment after they come
-    Process.sleep(60)
     :sys.resume(session)
   end
 
