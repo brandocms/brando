@@ -489,7 +489,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     actions = hidden_actions(socket, member)
     params = Map.merge(params, actions)
-    omitted = received ++ hidden_edits(member, params, actions)
+    omitted = received ++ hidden_edits(socket, member, params, actions)
 
     {private, comparison} =
       Enum.reduce(omitted, {params, params}, fn key, {private, comparison} ->
@@ -526,10 +526,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Once hidden, a peer's operation is no longer in this replica. A
   # delayed capture can still contain it. An explicit local action on a
-  # hidden sibling, by contrast, remains in the replica until saved.
-  defp hidden_edits(nil, _, _), do: []
+  # hidden sibling, by contrast, remains in the replica until saved. In a
+  # working copy's session there is no peer: what it hides is the revision's.
+  defp hidden_edits(_, nil, _, _), do: []
+  defp hidden_edits(%{assigns: %{private_session: "copy-" <> _}}, _, _, _), do: []
 
-  defp hidden_edits(member, params, actions) do
+  defp hidden_edits(_socket, member, params, actions) do
     for field <- Inputs.omitted(member),
         not Map.has_key?(actions, to_string(field)),
         {:ok, value} <- [Map.fetch(params, to_string(field))],
