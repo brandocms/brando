@@ -8,3 +8,5 @@
 
 - Saving the identity stores opening hours for the days someone has entered them for, and no longer 09:00–17:00 for every day. A closed day keeps its hours.
   An identity saved as a local business, restaurant, art gallery or employment agency can hold hours nobody entered. Check them under Identity, as they are published as structured data.
+
+- The color picker can pick a color again after it was cleared, and picks nothing when it is only opened.

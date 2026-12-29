@@ -58,8 +58,6 @@ export default app => ({
       ? this.el.dataset.palette.split(',')
       : []
 
-    this.lastColor = initialColor
-
     this.circle = this.el.querySelector('.circle')
     this.colorHex = this.el.querySelector('.color-hex')
     this.clearColorBtn = this.el.querySelector('.clear-color')
@@ -83,16 +81,14 @@ export default app => ({
         processedColor = processedColor.slice(0, -2)
       }
 
-      // Ignore the constructor's echo and repeats of the current pick.
-      if (isGlobal && (!this.picker || inputTarget.value.toLowerCase() === processedColor)) return
+      // Ignore repeats of the current pick
+      if (inputTarget.value.toLowerCase() === processedColor) return
 
       this.setColor(processedColor)
       inputTarget.value = processedColor
 
       if (isGlobal) this.change()
-      else if (this.lastColor && this.lastColor.toLowerCase() !== processedColor) notify()
-
-      this.lastColor = processedColor
+      else notify()
     }
 
     // On Globals, expose the pick against data-color immediately so a
@@ -102,7 +98,6 @@ export default app => ({
     this.picker = new Picker({
       parent: parent,
       popup: 'bottom',
-      color: initialColor,
       alpha: opacity,
       onChange: isGlobal ? pick : this.change,
 
@@ -153,6 +148,9 @@ export default app => ({
       </div>
       `
     })
+    // Given a colour, or opened without one, the picker reports it as a pick.
+    // It is nobody's, and would be saved as this editor's.
+    this.picker.setColor(initialColor || '#0cf', true)
   },
 
   setColor(color) {

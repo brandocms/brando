@@ -103,6 +103,20 @@ defmodule BrandoAdmin.Components.Form.InputTest do
     end
   end
 
+  describe "color/1" do
+    # The browser sends the hidden input: what only the picker shows is lost
+    # with the next patch
+    test "sends the default it shows for an empty field" do
+      for {params, color} <- [{%{}, "#ff0000"}, {%{"title" => "#00ff00"}, "#00ff00"}] do
+        form = %TestEntry{} |> cast(params, [:title]) |> to_form(as: :entry)
+        html = render_component(&Input.color/1, field: form[:title], label: "Color", opts: [default: "#ff0000"])
+        doc = Floki.parse_document!(html)
+        assert Floki.attribute(doc, "input[type=hidden]", "value") == [color]
+        assert Floki.attribute(doc, "[data-color]", "data-color") == [color]
+      end
+    end
+  end
+
   describe "radios/1" do
     test "options may come from a function given the form, as a select's can" do
       form = %TestEntry{} |> cast(%{"title" => "m"}, [:title]) |> to_form(as: :entry)

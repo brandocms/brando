@@ -134,7 +134,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         data-default={@default}
       >
         <div class="picker">
-          <.input type={:hidden} field={@field} />
+          <.input type={:hidden} field={@field} value={@field.value || @default} />
           <div id={"#{@field.id}-color-picker-target"} phx-update="ignore" class="picker-target">
             <div class="circle-and-hex">
               <span class="circle tiny"></span>
