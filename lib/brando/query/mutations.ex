@@ -139,7 +139,8 @@ defmodule Brando.Query.Mutations do
   @decorate span("brando.query.update", schema: :module, entry_id: :id)
   def update(context, module, name, id, params, opts) do
     user = Keyword.fetch!(opts, :user)
-    Boundary.run(user, :update, module, &do_update(context, module, name, id, params, Keyword.put(opts, :user, &1)))
+    mutation = &do_update(context, module, name, id, params, Keyword.put(opts, :user, &1))
+    Boundary.run(user, :update, module, in_own_or_callers_transaction(mutation))
   end
 
   defp do_update(context, module, name, id, params, opts) do
@@ -157,6 +158,9 @@ defmodule Brando.Query.Mutations do
       else
         %{matches: %{id: id}}
       end
+
+    lock_page_tree(module, params)
+    lock_row(module, id)
 
     with {:ok, entry} <- apply(context, :"get_#{name}", [get_opts]),
          changeset <- changeset_fun.(entry, params, user, nil, []),
@@ -211,6 +215,7 @@ defmodule Brando.Query.Mutations do
     pubsub? = Keyword.get(opts, :pubsub, true)
     # The status a changeset rendered by its caller was rendered with
     rendered_status = status(changeset)
+    lock_page_tree(module, changeset.changes)
 
     with changeset <- Publisher.maybe_override_status(changeset),
          changeset <- ContentModified.stamp(changeset, user),
@@ -218,9 +223,12 @@ defmodule Brando.Query.Mutations do
          :ok <- Boundary.change(user, Keyword.get(opts, :action, :update), changeset),
          :ok <- ContentBlocks.guard_added_modules(changeset),
          {changeset, resynced?} = sync_written_blocks(changeset),
+         lock_row(module, changeset.data.id),
          {:ok, entry} <- Query.update(changeset),
+         stored = stored_entry(module, entry.id, preloads),
+         {entry, changeset} = with_saved_publishing(entry, changeset, stored),
          {:ok, entry} <- maybe_preload(entry, preloads),
-         {:ok, identifier_result} <- Content.update_identifier(module, entry),
+         {:ok, identifier_result} <- Content.update_identifier(module, stored),
          {:ok, _} <- Publisher.schedule_publishing(entry, changeset, user) do
       if has_changes(changeset) do
         # Enqueue async cascade (merged datasource + identifier)
@@ -232,7 +240,7 @@ defmodule Brando.Query.Mutations do
 
         # Capture the exact state from this mutation synchronously.
         revisioned? = module.__trait__(Trait.Revisioned)
-        {:ok, revision} = maybe_create_revision(entry, user, revisioned?)
+        {:ok, revision} = maybe_create_revision(stored, user, revisioned?)
         Activity.saved(changeset, entry, user, revision_number(revision))
         sync_translations(entry, opts)
         maybe_notify(entry, "updated", user, notify?)
@@ -263,6 +271,45 @@ defmodule Brando.Query.Mutations do
     end
   end
 
+  # An update holds the entry from before it reads it until its identifier
+  # and revision are written, and a save of a changeset from before its
+  # write: one that changes only the entry's rows may not write the entry
+  # itself. NO KEY UPDATE, as the update takes: FOR UPDATE would also wait
+  # for rows that refer to the entry.
+  defp lock_row(module, id),
+    do: Repo.one(from(e in module, where: e.id == ^id, select: e.id, lock: "FOR NO KEY UPDATE"))
+
+  # A page that gets a parent takes the page tree's lock before any row, as a
+  # delete does (`Brando.Pages`): waiting for it with the page locked would
+  # deadlock with a delete or a move above that page, which writes its trail.
+  # A page moved to the top can't close a cycle, and takes no such lock.
+  defp lock_page_tree(Brando.Pages.Page, %{parent_id: parent_id}) when parent_id not in [nil, ""],
+    do: Brando.Pages.lock_page_tree()
+
+  defp lock_page_tree(Brando.Pages.Page, %{"parent_id" => parent_id}) when parent_id not in [nil, ""],
+    do: Brando.Pages.lock_page_tree()
+
+  defp lock_page_tree(_module, _params), do: :ok
+
+  # The entry as it is saved. The changeset may have been loaded long before
+  # it is saved (a form holds one while it is open), and what was saved
+  # elsewhere since is in the database, not in the entry its update returns:
+  # the identifier and the revision are taken from here.
+  defp stored_entry(module, id, preloads) do
+    module
+    |> Repo.get!(id)
+    |> Repo.preload(Brando.Blueprint.preloads_for(module, skip_blocks: true))
+    |> Repo.preload(preloads || [])
+  end
+
+  # A status or publishing date the save leaves alone may have changed since
+  # `changeset` was loaded (the entry was published in the listing while its
+  # form was open): Activity and the caller get it as it is saved.
+  defp with_saved_publishing(entry, changeset, stored) do
+    saved = stored |> Map.take([:status, :publish_at, :unpublish_at]) |> Map.drop(Map.keys(changeset.changes))
+    {struct(entry, saved), %{changeset | data: struct(changeset.data, saved)}}
+  end
+
   # One transaction, as group authorization runs a save already: the entry,
   # its identifier, revision and Activity are written together, so a save
   # Postgres cancels at any step has written nothing and can be saved again.
@@ -270,6 +317,17 @@ defmodule Brando.Query.Mutations do
   # until the module is in the trash. `mutation` takes the user
   # `Boundary.run/4` hands it.
   defp atomically(mutation), do: &in_transaction(mutation, &1)
+
+  # The same for an update by params, so another save waits until the entry's
+  # revision is written too. Inside a caller's transaction it is part of that
+  # one: a refusal returned there must not end it, as rolling back would
+  # (`Brando.Worker.EntryPublisher` clears the date of an entry whose update
+  # was refused).
+  defp in_own_or_callers_transaction(mutation) do
+    fn user ->
+      if Repo.repo().in_transaction?(), do: mutation.(user), else: in_transaction(mutation, user)
+    end
+  end
 
   defp in_transaction(mutation, user) do
     case Repo.transaction(fn -> commit_or_rollback(mutation.(user)) end) do

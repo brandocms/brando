@@ -5,6 +5,7 @@ defmodule Brando.Query.MutationsTest do
   import Ecto.Query
   alias Brando.Factory
   alias Brando.Pages.Page
+  alias Brando.Query.Mutations
   alias Brando.Revisions
 
   defmodule TestContext do
@@ -222,6 +223,30 @@ defmodule Brando.Query.MutationsTest do
 
       assert updated.title == "Via Map"
     end
+
+    # The entry, its revision and what the callback does are one write
+    test "writes nothing when its callback fails" do
+      user = Factory.insert(:random_user)
+      {:ok, page} = TestContext.create_page(Factory.params_for(:page, title: "Kept", vars: []), user)
+      opts = [user: user, callback: fn _entry -> {:error, :refused} end]
+
+      assert {:error, :refused} = Mutations.update(TestContext, Page, :page, page.id, %{title: "Refused"}, opts)
+      assert Repo.get!(Page, page.id).title == "Kept"
+      assert {:ok, [%{revision: 0}]} = Revisions.list_revision_metadata(Page, page.id)
+    end
+
+    test "leaves the transaction it runs in to its caller when it is refused" do
+      user = Factory.insert(:random_user)
+      page = Factory.insert(:page, title: "Before")
+
+      assert {:ok, {:ok, %{title: "After"}}} =
+               Brando.Repo.transaction(fn ->
+                 assert {:error, %Ecto.Changeset{}} = TestContext.update_page(page.id, %{title: nil}, user)
+                 TestContext.update_page(page.id, %{title: "After"}, user)
+               end)
+
+      assert Repo.get!(Page, page.id).title == "After"
+    end
   end
 
   describe "update_with_changeset/6" do
@@ -246,6 +271,57 @@ defmodule Brando.Query.MutationsTest do
 
       assert updated.title == "Silent Update"
     end
+
+    # A form saves the entry as it was when it opened, with its changes
+    test "keeps a status and dates saved since the changeset was loaded, in what it writes beside the entry too" do
+      user = Factory.insert(:random_user)
+      {:ok, page} = TestContext.create_page(Factory.params_for(:page, title: "Opened", status: :draft, vars: []), user)
+      publish_at = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.truncate(:second)
+      {:ok, _} = TestContext.update_page(page.id, %{status: :published, publish_at: publish_at}, user)
+
+      changeset = Page.changeset(page, %{title: "Saved"}, user, nil, [])
+
+      assert {:ok, %{title: "Saved", status: :published, publish_at: ^publish_at}} =
+               TestContext.update_page(changeset, user)
+
+      assert %{title: "Saved", status: :published, publish_at: ^publish_at} = Repo.get!(Page, page.id)
+      assert {:ok, %{title: "Saved", status: :published}} = Brando.Content.get_identifier(Page, page)
+      assert {:ok, {_, {_, %{title: "Saved", status: :published}}}} = Revisions.get_active_revision(Page, page.id)
+      # Published once, by the update that did it
+      assert [%{action: :updated}, %{action: :published}, %{action: :created}] = Brando.Activity.for_entry(Page, page.id)
+
+      changeset = Page.changeset(page, %{status: :disabled}, user, nil, [])
+      assert {:ok, %{status: :disabled}} = TestContext.update_page(changeset, user)
+      assert {:ok, %{status: :disabled}} = Brando.Content.get_identifier(Page, page)
+    end
+  end
+
+  # The changeset holds the page as its form opened it, relations and rows
+  # included, and writes none of what was saved elsewhere since
+  test "update_with_changeset/6 records what was saved elsewhere since the changeset was loaded" do
+    user = Factory.insert(:random_user)
+    {:ok, page} = TestContext.create_page(Factory.params_for(:page, title: "Opened", vars: []), user)
+    {:ok, opened} = Brando.Translations.load_entry(Page, page.id)
+
+    parent = Factory.insert(:page, title: "Parent")
+    image = Factory.insert(:image)
+    note = %{key: "note", label: "Note", type: :string, value: "Added"}
+    params = %{title: "Renamed", parent_id: parent.id, meta_image_id: image.id, vars: [note]}
+    {:ok, _} = opened |> Page.changeset(params, user, nil, []) |> TestContext.update_page(user)
+    {:ok, identifier} = Brando.Content.get_identifier(Page, page)
+
+    {:ok, _} = opened |> Page.changeset(%{css_classes: "wide"}, user, nil, []) |> TestContext.update_page(user)
+
+    assert {:ok, {_, {_, revision}}} = Revisions.get_active_revision(Page, page.id)
+    assert %{title: "Renamed", css_classes: "wide", parent_id: parent_id, parent: %{title: "Parent"}} = revision
+    assert parent_id == parent.id
+    assert revision.meta_image.id == image.id
+    assert [%{key: "note", value: "Added"}] = revision.vars
+
+    assert {:ok, saved} = Brando.Content.get_identifier(Page, page)
+    assert %{title: "Renamed", cover: cover} = saved
+    assert is_binary(cover)
+    assert {saved.cover, saved.url} == {identifier.cover, identifier.url}
   end
 
   describe "delete/7 (via generated context function)" do

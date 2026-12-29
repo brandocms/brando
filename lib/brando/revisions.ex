@@ -407,6 +407,14 @@ defmodule Brando.Revisions do
     end)
   end
 
+  @doc """
+  Drops the schedule of `revision`, whose publishing failed for the last
+  time, so the revision can be purged again. Locked and checked like
+  `drop_schedule_in_trash/5`; Activity notes nothing.
+  """
+  def release_schedule(entry_schema, entry_id, revision_number, still_current?),
+    do: drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, fn _entry -> :ok end)
+
   defp drop_refused_schedule(entry_schema, entry_id, revision_number, still_current?, note) do
     Repo.transaction(fn ->
       lock_entry!(entry_schema, entry_id)
@@ -459,6 +467,11 @@ defmodule Brando.Revisions do
   nothing, for an entry in the trash. A restore never moves the entry into or
   out of the trash. For anyone but a superuser, the fields a form locks keep
   their value (`restore_params/4`); pass `form:` for the form restoring it.
+
+  `still_current?:`, a function asked once the entry is locked, says whether
+  the restore still stands: a scheduled activation passes whether its job is
+  still the revision's schedule. When it answers false the restore changes
+  nothing and returns `{:error, :replaced}`.
   """
   @decorate span("brando.revisions.restore", schema: :entry_schema, entry_id: :entry_id, revision: :revision_number)
   def set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts \\ []) do
@@ -474,7 +487,7 @@ defmodule Brando.Revisions do
     revision_number = normalize_revision_number(revision_number)
 
     restore_entry(entry_schema, entry_id, user, opts, fn ->
-      revision = get_revision_record!(entry_schema, entry_id, revision_number)
+      revision = lock_revision!(entry_schema, entry_id, revision_number)
       {decode_revision!(revision), revision}
     end)
   end
@@ -531,6 +544,7 @@ defmodule Brando.Revisions do
     result =
       Repo.transaction(fn ->
         lock_entry!(entry_schema, entry_id)
+        unless Keyword.get(opts, :still_current?, fn -> true end).(), do: Repo.rollback(:replaced)
 
         {target_entry, revision} = fetch.()
 
@@ -621,7 +635,7 @@ defmodule Brando.Revisions do
     cond do
       revision ->
         deactivate_all_revisions(to_string(entry_schema), entry.id)
-        activate_revision(revision)
+        activate_revision!(revision)
         Activity.revision_restored(entry, user, revision.revision, replaced, publish?: publish?)
 
       entry_schema.has_trait(Brando.Trait.Revisioned) ->
@@ -1157,11 +1171,14 @@ defmodule Brando.Revisions do
     end
   end
 
-  defp get_revision_record!(entry_type, entry_id, revision_number) do
+  # Locked until the restore ends: a purge, which takes inactive revisions
+  # without the entry's lock, waits for it, and then finds it active.
+  defp lock_revision!(entry_type, entry_id, revision_number) do
     query =
       entry_type
       |> revision_query(entry_id)
       |> where([r], r.revision == ^revision_number)
+      |> lock("FOR UPDATE")
 
     Repo.one(query) || Repo.rollback({:revision, :not_found})
   end
@@ -1187,14 +1204,17 @@ defmodule Brando.Revisions do
     end
   end
 
-  defp activate_revision(revision) do
-    from(r in Revision,
-      where:
-        r.entry_type == ^revision.entry_type and r.entry_id == ^revision.entry_id and
-          r.revision == ^revision.revision,
-      update: [set: [active: true, scheduled: false]]
-    )
-    |> Repo.update_all([])
+  # The entry holds the revision's content by now: with no row to mark, it
+  # would be left without an active revision.
+  defp activate_revision!(revision) do
+    {1, _} =
+      from(r in Revision,
+        where:
+          r.entry_type == ^revision.entry_type and r.entry_id == ^revision.entry_id and
+            r.revision == ^revision.revision,
+        update: [set: [active: true, scheduled: false]]
+      )
+      |> Repo.update_all([])
   end
 
   defp active_revision_number(entry_type, entry_id) do
