@@ -577,9 +577,15 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     test "moving between fields writes the tab's presence once", c do
       Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.scoped("url:/admin/pages/update/#{c.page.id}"))
 
-      focus(c.a, "title")
-      blur(c.a)
-      focus(c.a, "uri")
+      # Together, as sent one by one on a busy machine they take longer than the
+      # moment the write waits
+      cid = cid_of(c.a, "#page_form-el")
+
+      queue_events(c.a, fn push ->
+        for {event, field} <- [{"focus", "title"}, {"blur", "title"}, {"focus", "uri"}],
+            do: push.(cid, "hook", event, %{"field" => "page[#{field}]"})
+      end)
+
       await(fn -> presence_meta(c.page, c.me).active_field == "page[uri]" end)
       # time for a second write (`:active_field_write_ms`) to show up
       Process.sleep(2 * Application.fetch_env!(:brando, :active_field_write_ms))
