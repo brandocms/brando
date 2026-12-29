@@ -112,9 +112,15 @@ defmodule BrandoAdmin.Components.Form.Block do
   # Its store already holds the change, so nothing goes back from here, and a
   # block that is not mounted, which gets none of these, misses nothing.
 
-  # Collapsed or expanded from the field's menu
+  # Collapsed or expanded from the field's menu. A value the block was saved
+  # with is no change, and the form shows its params then: what the block's own
+  # button posted before.
   def update(%{event: "show_collapsed", collapsed: collapsed}, socket) do
-    {:ok, change_own_form(socket, &Changeset.put_change(&1, :collapsed, collapsed))}
+    {:ok,
+     change_own_form(socket, fn block_cs ->
+       block_cs = Changeset.put_change(block_cs, :collapsed, collapsed)
+       %{block_cs | params: block_cs.params && Map.delete(block_cs.params, "collapsed")}
+     end)}
   end
 
   # A new block at `at`: picked, pasted, a copy, or moved here from another

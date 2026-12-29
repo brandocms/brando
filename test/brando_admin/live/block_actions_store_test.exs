@@ -470,6 +470,30 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert patched(key, row.uid) == "<section><h2>New</h2><h3>Cid typed</h3></section>"
   end
 
+  for level <- [:root, :entry] do
+    @tag level: level
+    test "a #{level} collapsed with its own button and expanded from the menu stays expanded", c do
+      row = insert_root!(c.current_user, c.page, 2, team_params(c, [{"Cid", uid()}]))
+      [cid] = BlockFixtures.saved_children(row.uid)
+
+      {uid, block, event} =
+        if c.level == :root,
+          do: {row.uid, ~w(entry_block block), "expand_root_blocks"},
+          else: {cid, ~w(child_block), "expand_multi_children"}
+
+      view = open(c)
+      set(view, uid, block ++ ["description"], "Typed")
+      set(view, uid, block ++ ["collapsed"], "true")
+      menu(view, event)
+      set(view, uid, block ++ ["description"], "Typed again")
+      save(view)
+
+      assert [_box, _other, row] = saved(c.page)
+      block = row |> tree() |> Enum.find(&(&1.uid == uid))
+      assert {block.collapsed, block.description} == {false, "Typed again"}
+    end
+  end
+
   # What the preview is sent for the block next, without the markers around
   # the blocks and the space between them
   defp patched(key, uid) do
@@ -619,7 +643,8 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   defp forget_children(view, uid), do: update_block(view, uid, &%{&1 | block_list: [], children_forms: %{}})
 
   defp shown_children(view, uid), do: attributes(view, ~s([id^=child-][data-parent_uid="#{uid}"]), "data-uid")
-  defp shown_name(view, uid), do: view |> render() |> form_params("#child_block_form-#{uid}") |> get_in(@name)
+  defp shown_name(view, uid), do: view |> shown(uid) |> get_in(@name)
+  defp shown(view, uid), do: view |> render() |> form_params("#child_block_form-#{uid}")
 
   defp attributes(view, selector, name),
     do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
