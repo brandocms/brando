@@ -100,11 +100,17 @@ defmodule Brando.EntryDocumentTest do
   end
 
   describe "names this release does not have" do
+    # A name that was decoded once is known from then on, so each run makes its own
     test "are read in what this installation stored, and not in what comes from elsewhere" do
-      bytes = Stored.read("revision.etf")
+      name = "gone_#{System.unique_integer([:positive])}"
+      term = :erlang.term_to_binary(Map.put(%Article{title: "Kysten"}, :renamed_field, "Coast"))
+      bytes = String.replace(term, <<119, 13, "renamed_field">>, <<119, byte_size(name), name::binary>>)
+
       assert EntryDocument.read(bytes, trusted: false) == {:error, :invalid_snapshot}
       assert EntryDocument.rewrite(bytes, & &1) == {:error, :invalid_snapshot}
-      assert {:ok, %Article{title: "Kysten"}} = EntryDocument.decode(bytes)
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+      assert {:ok, %Article{title: "Kysten"} = document} = EntryDocument.decode(bytes)
+      assert Map.fetch!(document, String.to_existing_atom(name)) == "Coast"
     end
 
     # A term says how large it is, and is not decoded to find out

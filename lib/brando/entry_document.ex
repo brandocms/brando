@@ -27,10 +27,11 @@ defmodule Brando.EntryDocument do
 
       "brando:entry" <> <<1>> <> sha256(term) <> term
 
-  `term` is the document as a compressed Erlang term: its values stay as they are, so a
-  decimal keeps its scale and a tuple stays one. A release from before documents
-  cannot decode the prefix, and refuses the version as unreadable. One that meets a
-  later format than it knows answers `{:error, {:newer_format, version}}`.
+  `term` is the document as a compressed Erlang term: its values stay as they
+  are, so a decimal keeps its scale and a tuple stays one. A release from before
+  documents cannot decode the prefix, and refuses the version as unreadable. One
+  that meets a later format than it knows answers
+  `{:error, {:newer_format, version}}`.
 
   Versions from before documents are plain terms, with every record they refer
   to embedded. They are read as documents too, and never written again.
@@ -53,6 +54,7 @@ defmodule Brando.EntryDocument do
   alias Brando.Utils
   alias Brando.Villain.Blocks
   alias Ecto.Association.BelongsTo
+  alias Ecto.Association.ManyToMany
   alias Ecto.Association.NotLoaded
 
   @prefix "brando:entry"
@@ -231,7 +233,9 @@ defmodule Brando.EntryDocument do
   # The records of a many-to-many are no content of the entry: their ids are
   defp name_collections(record, schema) do
     collections =
-      for {name, _related, _key, :many} <- EntryCodec.references(schema),
+      for name <- schema.__schema__(:associations),
+          is_struct(schema.__schema__(:association, name), ManyToMany),
+          name in relations(schema),
           records when is_list(records) <- [Map.get(record, name)],
           into: %{},
           do: {name, records |> Enum.map(&%{id: &1.id}) |> Enum.sort()}
@@ -246,7 +250,8 @@ defmodule Brando.EntryDocument do
   @spec relations(module()) :: [atom()]
   def relations(schema) do
     associations = schema.__schema__(:associations)
-    Enum.filter(associations, &(&1 in content(schema))) ++ block_relations(schema, associations)
+    content = content(schema)
+    Enum.filter(associations, &(&1 in content)) ++ block_relations(schema, associations)
   end
 
   defp block_relations(Block, _associations), do: [:children]
