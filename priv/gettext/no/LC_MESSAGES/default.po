@@ -109,6 +109,7 @@ msgstr "%{count} skrives"
 
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/block_field.ex
+#: lib/brando_admin/components/form/block_field/placeholder.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
@@ -6155,6 +6156,7 @@ msgstr "Samtykketekst"
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/block_field/module_picker.ex
 #: lib/brando_admin/components/form/block_field/outline.ex
+#: lib/brando_admin/components/form/block_field/placeholder.ex
 #: lib/brando_admin/components/module_files.ex
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -7228,6 +7230,7 @@ msgstr "Dag"
 #: lib/brando_admin/components/content/list/row.ex
 #: lib/brando_admin/components/content/select_identifier.ex
 #: lib/brando_admin/components/form/block/render.ex
+#: lib/brando_admin/components/form/block_field/placeholder.ex
 #: lib/brando_admin/components/form/entry_header.ex
 #: lib/brando_admin/components/form/input.ex
 #, elixir-autogen, elixir-format
@@ -9114,6 +9117,7 @@ msgstr "Oppføringer med problemer i strukturerte data"
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/block_field/outline.ex
+#: lib/brando_admin/components/form/block_field/placeholder.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -10156,6 +10160,7 @@ msgstr "Stiftelsesdato"
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/block_field/module_picker.ex
 #: lib/brando_admin/components/form/block_field/outline.ex
+#: lib/brando_admin/components/form/block_field/placeholder.ex
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Fragment"
@@ -13279,6 +13284,7 @@ msgstr "Endret"
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/block_field/outline.ex
+#: lib/brando_admin/components/form/block_field/placeholder.ex
 #, elixir-autogen, elixir-format
 msgid "Module"
 msgstr "Modul"
