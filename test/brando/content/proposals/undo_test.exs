@@ -787,6 +787,12 @@ defmodule Brando.Content.Proposals.UndoTest do
     update_before!(proposal, c, Map.put(Repo.get!(Receipt, proposal.id).before[key(c)], "revision", nil))
   end
 
+  # A receipt from before, which named the active revision whatever it held
+  defp revision_only!(proposal, revision, c) do
+    legacy!(proposal)
+    update_before!(proposal, c, Map.put(Repo.get!(Receipt, proposal.id).before[key(c)], "revision", revision))
+  end
+
   defp put_block!(uid, values),
     do: {1, _} = Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^uid), set: values)
 
@@ -831,6 +837,33 @@ defmodule Brando.Content.Proposals.UndoTest do
       snapshot_only!(text, c)
       assert assert_refused(text, c) =~ "not stored in full"
       assert slot(c.uid, "embed")["values"] == %{"updated_at" => "Monday"}
+    end
+
+    # Nor does the fingerprint cover it, so a revision that is older than the
+    # value has the fingerprint too
+    test "a value named as a column is not taken from an older revision", c do
+      apply!([%SetRefConfig{target: c.target, block_uid: c.uid, ref: "embed", config: values("Monday")}], c.user)
+      {:ok, {_, {revision, _}}} = Revisions.get_active_revision(Page, c.page.id)
+      put_slot!(c.uid, "embed", %{"values" => %{"updated_at" => "Sunday"}})
+      before = stored(Page, c.page.id, c.user)
+
+      title = apply!([%SetFields{target: c.target, fields: %{title: "Renamed"}}], c.user)
+      revision_only!(title, revision, c)
+      assert {:ok, _} = Proposals.undo(title.id, c.user)
+      assert stored(Page, c.page.id, c.user) == before
+      assert slot(c.uid, "embed")["values"] == %{"updated_at" => "Sunday"}
+
+      # Changed with the text beside it, and gone with its block
+      for operation <- [
+            %SetBlockText{target: c.target, block_uid: c.uid, ref: "body", text: "<p>New</p>"},
+            %DeleteBlock{target: c.target, block_uid: c.uid}
+          ] do
+        put_slot!(c.uid, "body", %{"text" => "Default"})
+        assert stored(Page, c.page.id, c.user) == before
+        proposal = apply!([operation], c.user)
+        revision_only!(proposal, revision, c)
+        assert assert_refused(proposal, c) =~ "not stored in full"
+      end
     end
 
     # The snapshot names the gallery it had by no more than an empty key

@@ -194,8 +194,7 @@ defmodule Brando.Content.Proposals.Baseline do
            # what the snapshot holds. A list it leaves out is anyone's guess, also
            # when the revision and the entry agree on it.
            true <- Enum.all?(fields, &is_map_key(before["entry"] || %{}, &1)),
-           :error <- from_revision(before, entry),
-           do: from_snapshot(before, entry)
+           do: from_older(before, entry)
 
     case source do
       {:ok, before} -> {:ok, Map.take(before, [:__struct__, :__meta__, :id | differing(before, entry)])}
@@ -225,32 +224,8 @@ defmodule Brando.Content.Proposals.Baseline do
         do: {schema, Map.get(row, :id)}
   end
 
-  # What the revision holds past what is fingerprinted, such as a list, may be
-  # older than the entry was. It is left out.
-  defp from_revision(%{"revision" => number, "fingerprint" => fingerprint}, %schema{id: id}) when is_integer(number) do
-    with {:ok, {_revision, {_number, revision}}} <- Revisions.get_revision(schema, id, number),
-         verified =
-           Map.drop(revision, schema.__schema__(:associations) -- (block_associations(schema) ++ galleries(schema))),
-         true <- Transfer.entry_fingerprint?(verified, fingerprint) do
-      {:ok, restorable(verified)}
-    else
-      _ -> :error
-    end
-  end
-
-  defp from_revision(_before, _entry), do: :error
-
-  # A snapshot leaves keys of a map out by their names (`updated_at`). A field
-  # that has one now is not put back, and cannot be if the proposal changed it.
-  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, %schema{} = entry) do
-    now = Params.snapshot(entry)
-    unsure = now |> to_struct(schema) |> only(now) |> in_order() |> differing(entry)
-    before = snapshot |> to_struct(schema) |> only(snapshot)
-
-    if Transfer.entry_fingerprint?(before, fingerprint) and
-         Enum.all?(unsure, &(snapshot[to_string(&1)] == now[to_string(&1)])),
-       do: {:ok, before |> Map.drop(unsure) |> in_order()},
-       else: :error
+  defp from_older(before, %schema{} = entry) do
+    with :error <- from_revision(before, entry), do: from_snapshot(before, entry)
   rescue
     error ->
       Logger.warning(
@@ -260,7 +235,50 @@ defmodule Brando.Content.Proposals.Baseline do
       :error
   end
 
+  # What the revision holds past what is fingerprinted may be older than the entry
+  # was. A list is left out, and so is a field the revision holds more in than the
+  # fingerprint covers. If the proposal changed that one, the snapshot does not
+  # say what it was either.
+  defp from_revision(%{"revision" => number, "fingerprint" => fingerprint} = before, %schema{id: id} = entry)
+       when is_integer(number) do
+    with {:ok, {_revision, {_number, revision}}} <- Revisions.get_revision(schema, id, number),
+         verified =
+           Map.drop(revision, schema.__schema__(:associations) -- (block_associations(schema) ++ galleries(schema))),
+         true <- Transfer.entry_fingerprint?(verified, fingerprint) do
+      held = restorable(verified)
+      with :error <- certain(held, differing(held, covered(held)), before, entry), do: :unsure
+    else
+      _ -> :error
+    end
+  end
+
+  defp from_revision(_before, _entry), do: :error
+
+  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint} = before, %schema{} = entry) do
+    held = snapshot |> to_struct(schema) |> only(snapshot)
+    if Transfer.entry_fingerprint?(held, fingerprint), do: certain(held, [], before, entry), else: :error
+  end
+
   defp from_snapshot(_before, _entry), do: :error
+
+  # `held` without what a snapshot, and so a fingerprint, does not hold in full:
+  # the `unsure` fields, and those of the entry now. None of them is put back, and
+  # none can be if the proposal changed it.
+  defp certain(held, unsure, before, entry) do
+    now = Params.snapshot(entry)
+    unsure = Enum.filter(unsure ++ differing(covered(entry), entry), &is_map_key(held, &1))
+
+    if Enum.all?(unsure, &(before["entry"][to_string(&1)] == now[to_string(&1)])),
+      do: {:ok, held |> Map.drop(unsure) |> in_order()},
+      else: :error
+  end
+
+  # `record` as its snapshot holds it: without the keys of a map, and the fields,
+  # that are left out by their names (`updated_at`)
+  defp covered(%schema{} = record) do
+    snapshot = Params.snapshot(record)
+    snapshot |> to_struct(schema) |> only(snapshot) |> in_order()
+  end
 
   # The fields and associations of `target` the operations may have changed. A
   # translation is saved from its pending version, which can hold any.
