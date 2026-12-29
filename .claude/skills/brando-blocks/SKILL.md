@@ -105,7 +105,8 @@ ref type posts with its config closed and open; add new ref types there.
 | File | Description |
 |------|-------------|
 | `assets/src/hooks/BlockField/index.js` | Recovery: captures forms to sessionStorage on disconnect, restores missing blocks on reconnect; renumbers footnotes on update |
-| `assets/src/hooks/Block/index.js` | Autosize textareas via `autosize` library; block-level field presence |
+| `assets/src/hooks/Block/index.js` | Autosize textareas via `autosize` library; block-level field presence; `brando:block-mounted` |
+| `assets/src/hooks/Form/visitBlock.js` | The one way to a block: opens what hides it, scrolls, moves the focus |
 | `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event |
 
 ### Tests
@@ -593,6 +594,28 @@ A decoded revision holds blocks, vars and table rows as they were stored: fields
 - Re-runs on `mounted()` and `updated()`
 - Pushes `block_focused` (`{uid, field, label}`) on focusin/pointerdown and `block_blurred`
   (`{uid, still_inside}`) once focus settles; `.ref_block` elements skip both
+- Sends `brando:block-mounted` (`{uid}`, bubbles) whenever a block is drawn, as the BlockSlot hook
+  does for a collection. Whatever marks a
+  block (presence in `fieldPresence.js`, note counts, translation work) or waits for one listens
+  for it, never a timer or a scan. It comes in the middle of the patch, before the hooks inside
+  the block have mounted
+
+### Going to a block (`assets/src/hooks/Form/visitBlock.js`)
+- `visitBlock(uid, then, options)` is the only code that scrolls to a block or waits for one. It
+  opens the form tab, collapsed blocks and closed drawers around it; the caller's `then(block)`
+  marks and says where to go (`to`, `align`, `instant`, `focus`). `then(null)` is a block that is
+  not on the page: the visit stands until it is drawn
+- A collapsed block it opens is open in this editor's own view (`data-visit-open`, sticky,
+  `uiCommands.js`), never through the checkbox: that would be an edit, for every editor. The class
+  `collapsed` says what is shown here, the checkbox what is stored
+- One visit at a time: the next one, or the editor's own wheel, touch, pointer or key, ends it.
+  With `focus: true` typing does not, except in a text field: it has nowhere else to go yet
+  Anything asynchronous on the way (a drawer, a reply, a text that binds) checks its signal
+- The server sends `b:visit_block` (`{uid}`) for a block it added, moved or put back; markup
+  dispatches `brando:visit-block`. `b:scroll_to` is for entry fields
+- A visit that answers a push takes its place in the order when the push leaves (`expectVisit`),
+  and its answer is dropped if the editor has moved on since. The Form hook knows those pushes by
+  name (`NAMES_A_BLOCK`): add a new event that ends in `b:visit_block` there
 
 ### `Brando.SortableBlocks` (`assets/src/hooks/SortableBlocks/index.js`)
 - **Purpose**: Drag-and-drop reordering via SortableJS

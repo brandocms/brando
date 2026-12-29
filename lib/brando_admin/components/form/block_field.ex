@@ -2205,10 +2205,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # The store holds the block: its parent, when it is mounted, shows it too.
-  # `scroll?` moves the page to it, once it is there.
-  defp show_child(%Ops{} = ops, parent_uid, form, at, opts \\ []) do
-    send_update(Block, [id: component_id(ops, parent_uid), event: "insert_child", form: form, at: at] ++ opts)
-  end
+  defp show_child(%Ops{} = ops, parent_uid, form, at),
+    do: send_update(Block, id: component_id(ops, parent_uid), event: "insert_child", form: form, at: at)
 
   # A new block at `at` under `parent_uid`, which another editor can have
   # removed since the picker was opened
@@ -2218,8 +2216,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     if Ops.known?(socket.assigns.block_ops, parent_uid) do
       socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, Ops.block_diff_params(block_cs)})
       ops = socket.assigns.block_ops
-      if Ops.known?(ops, uid), do: show_child(ops, parent_uid, form, at, scroll?: true)
-      refresh_live_preview(socket)
+
+      if Ops.known?(ops, uid) do
+        show_child(ops, parent_uid, form, at)
+        # The page goes to it once its parent has drawn it
+        socket |> refresh_live_preview() |> push_event("b:visit_block", %{uid: uid})
+      else
+        refresh_live_preview(socket)
+      end
     else
       parent_gone(socket)
     end
@@ -2854,10 +2858,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # dirty `root_order` and typing never re-evaluates the shell comprehension.
   defp assign_ops(socket, ops_state) do
     socket
+    |> tell_gone_media_drops(ops_state)
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
+  end
+
+  # A dropped file waits in the browser for the child made for it to be drawn
+  # (`Brando.MediaDrop`). One that is gone never is.
+  defp tell_gone_media_drops(socket, ops_state) do
+    gone =
+      for {uid, _} <- socket.assigns[:media_drop_pending] || %{},
+          Ops.known?(socket.assigns.block_ops, uid) and not Ops.known?(ops_state, uid),
+          do: uid
+
+    if gone == [], do: socket, else: push_event(socket, "b:media_drop_gone", %{uids: gone})
   end
 
   # The modules an empty field offers to start with (see
@@ -3232,7 +3248,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
     |> refresh_live_preview()
     |> maybe_rebuild_outline()
-    |> push_event("b:scroll_to", %{selector: "[data-block-uid=\"#{uid}\"]"})
+    |> push_event("b:visit_block", %{uid: uid})
   end
 
   defp reverted(socket, {:reorder_children, parent_uid, _target, _expected}) do
@@ -3244,7 +3260,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
     |> refresh_live_preview()
     |> maybe_rebuild_outline()
-    |> push_event("b:scroll_to", %{selector: "[data-block-uid=\"#{parent_uid}\"]"})
+    |> push_event("b:visit_block", %{uid: parent_uid})
   end
 
   defp reverse({:move, uid, to, from}), do: {:move, uid, from, to}
@@ -3493,7 +3509,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         case restore_from_snapshot(assign(taken, :redo_stack, []), snapshot) do
           {:ok, socket} ->
             uid = hd(snapshot.uids)
-            {:noreply, push_event(socket, "b:scroll_to", %{selector: "[data-block-uid=\"#{uid}\"]"})}
+            {:noreply, push_event(socket, "b:visit_block", %{uid: uid})}
 
           {:error, reason} ->
             {:noreply, keep_in_bin(taken, snapshot, reason)}
@@ -3564,12 +3580,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> refresh_live_preview()
     |> rebuild_outline_items()
     |> then(&{:noreply, &1})
-  end
-
-  # Outline: click to scroll to block
-  def handle_event("outline_scroll_to", %{"uid" => uid}, socket) do
-    selector = "[data-block-uid=\"#{uid}\"]"
-    {:noreply, push_event(socket, "b:scroll_to", %{selector: selector})}
   end
 
   # Outline: child reorder or cross-parent move
@@ -4338,7 +4348,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         id={"block-field-#{@block_field}-outline"}
         outline_items={@outline_items}
         block_field={@block_field}
-        target={@myself}
       />
     </div>
     """
@@ -4622,13 +4631,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         id: "entry_block_form-#{uid}"
       )
 
-    selector = "[data-block-uid=\"#{uid}\"]"
-
     socket
     |> put_seed_form(uid, entry_block_form)
     |> apply_block_op({:insert, uid, sequence, Ops.block_diff_params(entry_block_cs)})
     |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: selector})
+    |> push_event("b:visit_block", %{uid: uid})
   end
 
   # A starting module that usually comes inside a container goes in with it:
@@ -4666,8 +4673,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp insert_pasted_root_block(socket, block_cs, at) do
     copy = copy(socket, block_cs, at)
-    selector = "[data-block-uid=\"#{Changeset.get_field(copy, :uid)}\"]"
-    socket |> insert_copy(copy, nil, at) |> push_event("b:scroll_to", %{selector: selector})
+    socket |> insert_copy(copy, nil, at) |> push_event("b:visit_block", %{uid: Changeset.get_field(copy, :uid)})
   end
 
   # `source` is forced to the *target* field's block module: a block copied

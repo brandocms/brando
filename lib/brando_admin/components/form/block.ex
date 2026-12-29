@@ -128,14 +128,8 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   # A new block at `at`: picked, pasted, a copy, or moved here from another
   # parent
-  def update(%{event: "insert_child", form: form, at: at} = message, socket) do
-    uid = Changeset.get_field(form.source, :uid)
-    socket = put_child(socket, uid, form, at)
-
-    if message[:scroll?],
-      do: {:ok, push_event(socket, "b:scroll_to", %{selector: "[data-block-uid=\"#{uid}\"]"})},
-      else: {:ok, socket}
-  end
+  def update(%{event: "insert_child", form: form, at: at}, socket),
+    do: {:ok, put_child(socket, Changeset.get_field(form.source, :uid), form, at)}
 
   # The order the store has them in. One this block added a moment ago, and
   # the store has yet to hear of, stays last.

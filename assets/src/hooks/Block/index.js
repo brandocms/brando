@@ -7,15 +7,18 @@ const PRESENCE_THROTTLE_MS = 500
 // enough for the debounced change and its validation to land first.
 const SETTLE_MS = 400
 
-export default app => ({
+export default () => ({
   mounted() {
     // A block mounted again (moved to another row) takes what was being
     // typed into the element it replaces.
     this._uid = this.el.getAttribute('data-block-uid')
     pending.came(this.el, this._uid)
     this.autosizeElements()
-    // A block that mounts after the entry's notes arrived shows its count.
-    app.notes?.decorateBlock(this.el)
+    // Blocks are drawn long after the page is: later than the entry, on an
+    // insert or an undo, again when moved. What marks a block (presence, notes,
+    // translation work) or waits for one (a visit, a dropped file) hears of it
+    // here.
+    this.el.dispatchEvent(new CustomEvent('brando:block-mounted', { bubbles: true, detail: { uid: this._uid } }))
 
     // Block-level presence: any interaction inside the block signals focus.
     // Push to the root LiveView (not this.el) because the hook element may be
@@ -45,7 +48,7 @@ export default app => ({
 
         const uid = this.el.getAttribute('data-block-uid')
         if (uid) {
-          this.pushEvent('block_focused', { uid, field, label })
+          this.pushPresence('block_focused', { uid, field, label })
         }
       }
       this.el.addEventListener('focusin', this._handleBlockPresence)
@@ -69,11 +72,17 @@ export default app => ({
           const focusInside = !!(active && active !== document.body && this.el.contains(active))
           const pointerInside = Date.now() - this._lastPointerInside < SETTLE_MS * 2
           if (!(focusInside || pointerInside)) this._lastPresenceField = null
-          this.pushEvent('block_blurred', { uid, still_inside: focusInside || pointerInside })
+          this.pushPresence('block_blurred', { uid, still_inside: focusInside || pointerInside })
         }, SETTLE_MS)
       }
       this.el.addEventListener('focusout', this._handleBlockSettle)
     }
+  },
+
+  // With no connection there is nobody to tell: the server let go of this
+  // editor's place when it lost it.
+  pushPresence(event, payload) {
+    this.pushEvent(event, payload).catch(() => {})
   },
 
   autosizeElements() {
@@ -90,6 +99,15 @@ export default app => ({
 
   updated() {
     this.autosizeElements()
+  },
+
+  // The server's side of this editor is new (a deploy, say) and knows of no
+  // block they are in. They need not touch it again to be seen there.
+  reconnected() {
+    const target = document.activeElement
+    if (!this._handleBlockPresence || !this.el.contains(target)) return
+    this._lastPresencePush = 0
+    this._handleBlockPresence({ target })
   },
 
   destroyed() {

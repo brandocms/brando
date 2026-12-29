@@ -880,8 +880,9 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       click(colleague, c.uids.text, "duplicate_block")
       await(fn -> length(shown_children(view, c.uids.box)) == 4 end)
       pick(view, c.plain)
-      assert [text, _copy, team, _new, table] = shown_children(view, c.uids.box)
+      assert [text, _copy, team, new, table] = shown_children(view, c.uids.box)
       assert [text, team, table] == [c.uids.text, c.uids.team, c.uids.table]
+      assert_push_event(view, "b:visit_block", %{uid: ^new})
     end
 
     test "at the end goes last, and so does one above a block that is gone", c do
