@@ -405,6 +405,51 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert related_titles(c.article) == ["Coast"]
       assert status(proposal) == "applied"
     end
+
+    # The revision and the entry agree on an empty list, which says nothing of
+    # what the proposal cleared
+    test "of such a receipt are not taken from a revision that is as the entry is now", c do
+      {:ok, article} = SyncTest.create_article(article_params("Imported"), c.user)
+      insert_related!(article, c.identity)
+      target = {Article, article.id}
+
+      proposal = apply!([%SetFields{target: target, fields: %{title: "Cleared", related_entries: []}}], c.user)
+      assert related_titles(article) == []
+      legacy!(proposal)
+
+      assert {:error, message} = Proposals.undo(proposal.id, c.user)
+      assert message =~ "not stored in full"
+      assert Repo.get!(Article, article.id).title == "Cleared"
+      assert status(proposal) == "applied"
+    end
+
+    test "of an entry such a proposal created are not deleted with it", c do
+      create =
+        &%CreateEntry{schema: Article, ref: "news", fields: Map.take(article_params(&1), [:title, :slug, :language])}
+
+      [kept, plain] = for title <- ["Kept", "Plain"], do: apply!([create.(title)], c.user)
+      for proposal <- [kept, plain], do: legacy!(proposal)
+      created = &Repo.get!(Receipt, &1.id).mappings["created"]["news"]
+      insert_related!(%{id: created.(kept)}, c.identity)
+
+      assert {:error, message} = Proposals.undo(kept.id, c.user)
+      assert message =~ "Kept"
+      assert related_titles(%{id: created.(kept)}) == ["Identity"]
+      assert status(kept) == "applied"
+
+      assert {:ok, _} = Proposals.undo(plain.id, c.user)
+      refute Repo.get(Article, created.(plain))
+    end
+  end
+
+  defp article_params(title),
+    do: %{title: title, slug: "undo-#{System.unique_integer([:positive])}", language: "en", status: "published"}
+
+  # As an import or a script writes a row: no revision
+  defp insert_related!(article, page) do
+    {:ok, identifier} = Brando.Content.get_identifier(Page, page)
+    %{related: related, related_key: key} = Article.__schema__(:association, :related_entries)
+    Repo.insert!(struct!(related, [{key, article.id}, {:identifier_id, identifier.id}, {:sequence, 0}]))
   end
 
   defp related(c, pages),

@@ -28,7 +28,8 @@ defmodule Brando.Content.Proposals.Baseline do
   has the fingerprint of the entry the proposal was applied to: the active
   revision can be older than the entry, after an import for one. Neither
   fingerprint speaks for what the snapshot leaves out, so an undo that needs
-  it is refused.
+  it is refused, and so is one that would delete a created entry with rows in it
+  (`unrecorded_rows?/3`).
   """
   import Ecto.Query, only: [from: 2]
 
@@ -114,7 +115,11 @@ defmodule Brando.Content.Proposals.Baseline do
     :ok
   end
 
-  @doc "Whether `entry`, saved under `key`, is as the proposal of `receipt` left it, lists included."
+  @doc """
+  Whether `entry`, saved under `key`, is as the proposal of `receipt` left it,
+  lists included. A receipt from before `brando_260` does not say of the lists:
+  see `unrecorded_rows?/3`.
+  """
   @spec unchanged?(undo(), Receipt.t(), String.t(), struct()) :: boolean()
   def unchanged?(undo, %Receipt{} = receipt, key, entry) do
     Transfer.entry_fingerprint?(entry, receipt.after[key]["fingerprint"]) and
@@ -122,6 +127,22 @@ defmodule Brando.Content.Proposals.Baseline do
         nil -> true
         fingerprint -> entry |> complete() |> EntryCodec.fingerprint?(fingerprint)
       end
+  end
+
+  @doc """
+  Whether `entry`, which the proposal created, holds rows the receipt does not
+  cover (`unchanged?/4`): they can be later work, which deleting it would take.
+  """
+  @spec unrecorded_rows?(undo(), String.t(), struct()) :: boolean()
+  def unrecorded_rows?(undo, "new:" <> _ = key, entry), do: is_nil(undo.saved[key]) and rows?(complete(entry))
+  def unrecorded_rows?(_undo, _key, _entry), do: false
+
+  # Rows embedded in the entry are in its fields; what those own is not
+  defp rows?(%schema{} = record) do
+    Enum.any?(content(schema), fn name ->
+      rows = List.wrap(Map.get(record, name))
+      if name in schema.__schema__(:associations), do: rows != [], else: Enum.any?(rows, &rows?/1)
+    end)
   end
 
   @doc """
@@ -133,15 +154,18 @@ defmodule Brando.Content.Proposals.Baseline do
   def source(undo, %Receipt{} = receipt, key, %schema{id: id} = entry, operations) do
     before = receipt.before[key] || %{}
     fields = changed_fields(operations, {schema, id})
-    unverified = Enum.reject(fields, &is_map_key(before["entry"] || %{}, &1))
 
     with false <- Enum.any?(fields, &sensitive?(schema, &1)),
          :error <- from_document(undo.documents[key], entry),
-         :error <- from_revision(before, unverified, entry) do
-      from_snapshot(before, unverified, entry)
+         # The revision and the snapshot are checked against a fingerprint of
+         # what the snapshot holds. A list it leaves out is anyone's guess, also
+         # when the revision and the entry agree on it.
+         true <- Enum.all?(fields, &is_map_key(before["entry"] || %{}, &1)),
+         :error <- from_revision(before, entry) do
+      from_snapshot(before, entry)
     else
-      true -> :error
-      found -> found
+      {:ok, source} -> {:ok, source}
+      _ -> :error
     end
   end
 
@@ -168,25 +192,22 @@ defmodule Brando.Content.Proposals.Baseline do
   end
 
   # What the revision holds past what is fingerprinted, such as a list, may be
-  # older than the entry was. It is left out, and the entry keeps what it has:
-  # refused when the proposal may have changed that (`unverified`).
-  defp from_revision(%{"revision" => number, "fingerprint" => fingerprint}, unverified, %schema{id: id} = entry)
-       when is_integer(number) do
+  # older than the entry was. It is left out.
+  defp from_revision(%{"revision" => number, "fingerprint" => fingerprint}, %schema{id: id}) when is_integer(number) do
     with {:ok, {_revision, {_number, revision}}} <- Revisions.get_revision(schema, id, number),
          verified = Map.drop(revision, schema.__schema__(:associations) -- block_associations(schema)),
-         true <- Transfer.entry_fingerprint?(verified, fingerprint),
-         true <- same?(unverified, revision, complete(entry)) do
+         true <- Transfer.entry_fingerprint?(verified, fingerprint) do
       {:ok, restorable(verified)}
     else
       _ -> :error
     end
   end
 
-  defp from_revision(_before, _unverified, _entry), do: :error
+  defp from_revision(_before, _entry), do: :error
 
   # What the entry still has is left out: a snapshot drops some keys of a map
   # field, such as `updated_at`.
-  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, [], %schema{} = entry) do
+  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, %schema{} = entry) do
     before = snapshot |> to_struct(schema) |> only(snapshot)
     current = Params.snapshot(entry)
 
@@ -202,7 +223,7 @@ defmodule Brando.Content.Proposals.Baseline do
       :error
   end
 
-  defp from_snapshot(_before, _unverified, _entry), do: :error
+  defp from_snapshot(_before, _entry), do: :error
 
   # The fields and associations of `target` the operations may have changed. A
   # translation is saved from its pending version, which can hold any.
@@ -219,11 +240,6 @@ defmodule Brando.Content.Proposals.Baseline do
   # Changed fields are named by strings, and may name no field
   defp sensitive?(schema, name),
     do: Enum.any?(schema.__schema__(:fields), &(to_string(&1) == name and Sensitive.field?(schema, &1)))
-
-  defp same?(names, revision, entry) do
-    [revision, entry] = Enum.map([revision, entry], &(&1 |> EntryCodec.snapshot() |> Map.take(names)))
-    Enum.all?(names, &is_map_key(revision, &1)) and revision == entry
-  end
 
   @doc """
   `entry` with everything it owns loaded, in a stable order: rows without an

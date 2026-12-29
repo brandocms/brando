@@ -45,6 +45,11 @@ msgstr "%{entries} er endret etter at forslaget ble utført. Å angre ville over
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
+msgid "%{entries}: the proposal is from before changes to lists were kept, so undo cannot tell whether content has been added to this entry since. Nothing was changed. Delete it by hand if it should go."
+msgstr "%{entries}: forslaget er fra før endringer i lister ble lagret, så det er ikke mulig å se om noe er lagt til i oppføringen siden. Ingenting ble endret. Slett den for hånd hvis den skal bort."
+
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
 msgid "%{entries}: what the proposal replaced is not stored in full, so undo cannot put it back exactly. Nothing was changed. Set it back by hand, or restore an earlier revision."
 msgstr "%{entries}: det forslaget erstattet, er ikke lagret i sin helhet, så det kan ikke settes nøyaktig tilbake. Ingenting ble endret. Sett det tilbake for hånd, eller gjenopprett en tidligere revisjon."
 

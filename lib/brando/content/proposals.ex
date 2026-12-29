@@ -4310,6 +4310,7 @@ defmodule Brando.Content.Proposals do
     entries = Map.new(saved, fn {key, schema, entry_id} -> {key, load!({schema, entry_id}, actor)} end)
     undo = Baseline.undo(receipt)
     ensure_unchanged_since_apply!(entries, receipt, undo)
+    ensure_created_recorded!(entries, undo)
     sources = undo_sources!(entries, record, receipt, undo, user)
 
     Enum.each(saved, &undo_entry!(&1, sources, receipt, user))
@@ -4394,6 +4395,24 @@ defmodule Brando.Content.Proposals do
             entries: Enum.join(changed, ", ")
           )
         )
+  end
+
+  # Whether an entry the proposal created got rows in a list since, a receipt
+  # from an earlier version does not say.
+  defp ensure_created_recorded!(entries, undo) do
+    case for {key, entry} <- entries, Baseline.unrecorded_rows?(undo, key, entry), do: Catalog.describe(entry).title do
+      [] ->
+        :ok
+
+      titles ->
+        Error.fail!(
+          dgettext(
+            "content_proposals",
+            "%{entries}: the proposal is from before changes to lists were kept, so undo cannot tell whether content has been added to this entry since. Nothing was changed. Delete it by hand if it should go.",
+            entries: Enum.join(titles, ", ")
+          )
+        )
+    end
   end
 
   # How each entry the proposal changed was before, found for all of them

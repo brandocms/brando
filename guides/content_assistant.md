@@ -628,8 +628,10 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
   for undo is saved on top of it. Set the entry back by hand, or restore the
   revision from before the proposal.
 - **The proposal was applied before `brando_260`** and what is stored of an
-  entry is not certain to be how it was. The message names the entry. Restore
-  one of its revisions, or set it back by hand.
+  entry is not certain to be how it was, such as a list the proposal changed.
+  The message names the entry. Restore one of its revisions, or set it back by
+  hand. An entry such a proposal created is not deleted if it has content in a
+  list, which may be added since.
 - **The proposal set a field the Blueprint redacts.** Its earlier value is not
   kept with the proposal.
 - **It replaced an image's file**, which has no undo.
