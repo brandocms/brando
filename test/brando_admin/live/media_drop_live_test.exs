@@ -170,6 +170,28 @@ defmodule BrandoAdmin.MediaDropLiveTest do
     assert component(view, BlockField).assigns.media_drop_pending |> Map.keys() == [second.uid]
   end
 
+  # The browser waits to hand over a file whose child is not drawn yet.
+  test "a child that is deleted before its file is handed over is said to be gone",
+       %{conn: conn, page: page, row: row, current_user: user} do
+    Brando.Test.insert_block(page, row, user: user)
+    view = open(conn, page)
+
+    drop(view, root_uid(view), ~w(image image))
+    assert_reply(view, %{children: [first, second]})
+
+    Phoenix.LiveView.send_update(view.pid, BlockField,
+      id: field_id(view),
+      event: "block_op",
+      op: {:delete, first.uid}
+    )
+
+    assert_push_event(view, "b:media_drop_gone", %{uids: [gone]})
+    assert gone == first.uid
+
+    edit(view, second.uid, "Another change")
+    refute_push_event(view, "b:media_drop_gone", %{})
+  end
+
   test "a child changed since the drop stays when its upload fails, and the editor is told",
        %{conn: conn, page: page, row: row, current_user: user} do
     Brando.Test.insert_block(page, row, user: user)

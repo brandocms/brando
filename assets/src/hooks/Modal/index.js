@@ -1,4 +1,5 @@
 import { motionDuration } from '../../motion'
+import { visits } from '../Form/visitBlock'
 
 /**
  * Modal hook — keyboard and screen-reader behaviour for `Content.modal/1`.
@@ -142,6 +143,7 @@ export default app => ({
     // may already be gone (focus sits on <body>); `focusOpened` fills that in
     // once LiveView has restored it.
     this.opener = this.openerCandidate() || this.opener
+    this.visitsBefore = visits
 
     // LiveView restores focus after patches, and JS.focus repeats on its
     // second frame (e.g. closing an action menu). Follow that restoration so
@@ -220,7 +222,8 @@ export default app => ({
         // A contextual menu closes as it opens a nested panel. Its action is now
         // hidden, so return to the disclosure that still exposes that action.
         const target = opener.getClientRects().length ? opener : opener.closest('details')?.querySelector('summary')
-        target?.focus()
+        // The page stays at a block it has gone to since (the one just added).
+        target?.focus({ preventScroll: visits !== this.visitsBefore })
       }
     })
   },

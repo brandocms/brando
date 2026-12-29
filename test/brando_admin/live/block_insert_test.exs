@@ -63,6 +63,7 @@ defmodule BrandoAdmin.BlockInsertTest do
     view |> element("#base-#{uid} .block-plus") |> render_click()
     pick(view, module)
     [new] = roots(view) -- before
+    assert_push_event(view, "b:visit_block", %{uid: ^new})
     EditSessionEditors.type(view, new, text)
   end
 
