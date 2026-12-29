@@ -176,8 +176,8 @@ export default function fieldPresence(hook) {
       clearMarks(hook.js(), userId)
     },
 
-    // No word comes of who leaves while the connection is lost. Who is still in
-    // a block shows again as they move.
+    // No word comes of who leaves while the connection is lost. Who is still
+    // here says where they are again when this form is back.
     disconnected() {
       places.forEach((place, userId) => {
         place.here = false

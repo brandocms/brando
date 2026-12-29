@@ -101,6 +101,15 @@ export default () => ({
     this.autosizeElements()
   },
 
+  // The server's side of this editor is new (a deploy, say) and knows of no
+  // block they are in. They need not touch it again to be seen there.
+  reconnected() {
+    const target = document.activeElement
+    if (!this._handleBlockPresence || !this.el.contains(target)) return
+    this._lastPresencePush = 0
+    this._handleBlockPresence({ target })
+  },
+
   destroyed() {
     autosize.destroy(this.autosized)
     pending.went(this.el, this._uid)
