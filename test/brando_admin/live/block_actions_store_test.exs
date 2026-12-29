@@ -973,6 +973,41 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  for level <- [:root, :child], shared <- [true, false] do
+    @tag level: level, shared: shared
+    test "refs taken from the module again are a #{level}'s own, shared text #{if shared, do: "on", else: "off"}", c do
+      refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "More"}})]
+      module = Fixtures.module!(c.current_user, "Two texts", "{% ref refs.body %}{% ref refs.more %}", refs: refs)
+
+      [fetched, one, all] =
+        for sequence <- 2..4 do
+          params = %{"module_id" => module.id, "refs" => [text_params("<p>Body</p>")]}
+
+          if c.level == :root,
+            do: insert_root!(c.current_user, c.page, sequence, Map.put(params, "uid", uid())).uid,
+            else: c |> in_container!(params) |> elem(1)
+        end
+
+      view = open(c)
+      ask = fn uid, event, params -> view |> with_target(block_cid(view, uid)) |> render_click(event, params) end
+      ask.(fetched, "fetch_missing_refs", %{})
+      ask.(one, "reset_ref", %{"id" => "body"})
+      ask.(all, "reset_refs", %{})
+      save(view)
+
+      texts = fn uid -> Map.new(refs_of(uid), fn {name, ref} -> {name, ref.text} end) end
+      assert texts.(fetched) == %{"body" => "<p>Body</p>", "more" => "More"}
+      assert texts.(one) == %{"body" => "Default"}
+      assert texts.(all) == %{"body" => "Default", "more" => "More"}
+
+      # In the module's order, and the module keeps its own
+      form = if c.level == :root, do: ~w(entry_block block refs), else: ~w(child_block refs)
+      shown = c |> open() |> render() |> form_params("##{hd(form)}_form-#{all}") |> get_in(form)
+      assert for(index <- ~w(0 1), do: get_in(shown, [index | ~w(data data text)])) == ~w(Default More)
+      assert Repo.preload(module, :refs, force: true).refs == module.refs
+    end
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")

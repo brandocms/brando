@@ -1,0 +1,1 @@
+- "Reset", "Reset all block refs" and "Fetch missing refs" on a block no longer make the entry fail to save with "uid has already been taken". The refs come back in the order the module has them.
