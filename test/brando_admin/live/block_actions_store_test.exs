@@ -543,6 +543,47 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  describe "a module picked for a place" do
+    test "above a root block goes above it, wherever it is by then", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      view |> element("#base-block-#{c.uids.other} > .block-plus-wrapper .block-plus") |> render_click()
+      click(colleague, c.uids.box, "duplicate_block")
+      await(fn -> length(roots(view)) == 3 end)
+      pick(view, c.plain)
+      assert [box, _copy, _new, other] = roots(view)
+      assert {box, other} == {c.uids.box, c.uids.other}
+    end
+
+    test "above a block in a block goes above it, wherever it is by then", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      view |> element("#base-block-#{c.uids.table} > .block-plus-wrapper .block-plus") |> render_click()
+      click(colleague, c.uids.text, "duplicate_block")
+      await(fn -> length(shown_children(view, c.uids.box)) == 4 end)
+      pick(view, c.plain)
+      assert [text, _copy, team, _new, table] = shown_children(view, c.uids.box)
+      assert [text, team, table] == [c.uids.text, c.uids.team, c.uids.table]
+    end
+
+    test "at the end goes last, and so does one above a block that is gone", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      view |> element("#block-#{c.uids.box} > .block-plus-wrapper .block-plus") |> render_click()
+      click(colleague, c.uids.table, "duplicate_block")
+      await(fn -> length(shown_children(view, c.uids.box)) == 4 end)
+      pick(view, c.plain)
+      assert [text, team, table, _copy, _new] = before = shown_children(view, c.uids.box)
+      assert [text, team, table] == [c.uids.text, c.uids.team, c.uids.table]
+
+      view |> element("#base-block-#{team} > .block-plus-wrapper .block-plus") |> render_click()
+      click(colleague, team, "delete_block")
+      await(fn -> team not in shown_children(view, c.uids.box) end)
+      pick(view, c.plain)
+      assert Enum.drop(shown_children(view, c.uids.box), -1) == before -- [team]
+    end
+  end
+
   for level <- [:root, :entry] do
     @tag level: level
     test "a #{level} collapsed with its own button and expanded from the menu stays expanded", c do
@@ -675,6 +716,11 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   defp block_cid(view, uid), do: cid_of(view, ~s(form[id$="_block_form-#{uid}"]))
   defp choice(module), do: ~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])
 
+  defp pick(view, module) do
+    view |> element(choice(module)) |> render_click()
+    settle(view)
+  end
+
   defp drag(uid, parent, old, new), do: %{"id" => nil, "uid" => uid, "old" => old, "new" => new, "parent_uid" => parent}
 
   defp assert_shown_as_saved(c, view, names) do
@@ -743,6 +789,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   defp shown_children(view, uid), do: attributes(view, ~s([id^=child-][data-parent_uid="#{uid}"]), "data-uid")
   defp shown_name(view, uid), do: view |> shown(uid) |> get_in(@name)
   defp shown(view, uid), do: view |> render() |> form_params("#child_block_form-#{uid}")
+  defp roots(view), do: attributes(view, "#block-field-blocks > .entry-block", "data-uid")
 
   defp attributes(view, selector, name),
     do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)

@@ -97,7 +97,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       module_set: socket.assigns.slot_module_set,
       collection: true,
       type: :module,
-      sequence: length(socket.assigns.block_list),
+      sequence: :end,
       parent_uid: socket.assigns.uid
     )
 
@@ -727,11 +727,12 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:cont, socket}
   end
 
-  # Where the picker puts a block: after the blocks in this one, or above it
+  # Where the picker puts a block: after the blocks in this one, or above it.
+  # The block field finds the place once a module is picked.
   defp insert_place(%{assigns: assigns}, into?) do
     if into?,
-      do: {assigns.uid, length(assigns.block_list)},
-      else: {assigns.parent_uid, assigns.list_index}
+      do: {assigns.uid, :end},
+      else: {assigns.parent_uid, {:above, assigns.uid}}
   end
 
   ## Block config

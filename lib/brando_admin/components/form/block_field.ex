@@ -500,9 +500,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # A module picked for a place under `parent_uid`
   def update(%{event: "insert_block", parent_uid: parent_uid} = message, socket) when is_binary(parent_uid) do
-    %{sequence: at, module_id: module_id, type: type} = message
+    %{sequence: place, module_id: module_id, type: type} = message
     %{current_user: user, block_module: block_module} = socket.assigns
     {origin, id} = reference = Brando.Content.SharedLibrary.reference(module_id)
+    {parent_uid, at} = find_place(socket, parent_uid, place)
 
     if takes_module?(stored_block(socket, parent_uid), origin, id) do
       block_cs = build_block(reference, user.id, nil, block_module, type)
@@ -515,18 +516,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # INSERT ROOT BLOCK
-  def update(%{event: "insert_block", sequence: sequence, module_id: module_id}, socket) do
-    sequence = (is_integer(sequence) && sequence) || String.to_integer(sequence)
-    {:ok, insert_root_module(socket, module_id, sequence)}
+  def update(%{event: "insert_block", sequence: place, module_id: module_id}, socket) do
+    {nil, at} = find_place(socket, nil, place)
+    {:ok, insert_root_module(socket, module_id, at)}
   end
 
-  def update(%{event: "insert_container", sequence: sequence}, socket) do
+  def update(%{event: "insert_container", sequence: place}, socket) do
     block_module = socket.assigns.block_module
     user_id = socket.assigns.current_user.id
     parent_id = nil
     source = socket.assigns.block_module
     empty_block_cs = build_container(user_id, parent_id, source)
-    sequence = (is_integer(sequence) && sequence) || String.to_integer(sequence)
+    {nil, sequence} = find_place(socket, nil, place)
 
     entry_block_cs =
       block_module
@@ -551,14 +552,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> then(&{:ok, &1})
   end
 
-  def update(%{event: "insert_fragment", sequence: sequence}, socket) do
+  def update(%{event: "insert_fragment", sequence: place}, socket) do
     block_module = socket.assigns.block_module
     user_id = socket.assigns.current_user.id
     parent_id = nil
     source = socket.assigns.block_module
     empty_block_cs = build_fragment(user_id, parent_id, source)
 
-    sequence = (is_integer(sequence) && sequence) || String.to_integer(sequence)
+    {nil, sequence} = find_place(socket, nil, place)
 
     entry_block_cs =
       block_module
@@ -2216,6 +2217,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp siblings(socket, nil), do: socket.assigns.block_ops.order
   defp siblings(socket, parent_uid), do: Map.get(socket.assigns.block_ops.child_order, parent_uid, [])
 
+  # Where the picker puts a block, `{parent_uid, index}`, found in the store
+  # when the pick is made: others can have changed the blocks there since it
+  # was opened. One picked for the place above a block that is gone goes last.
+  defp find_place(socket, parent_uid, {:above, uid}) do
+    ops = socket.assigns.block_ops
+
+    # A block picked for the root is a root block, one for a parent a child
+    if Ops.known?(ops, uid) and is_nil(ops.parents[uid]) == is_nil(parent_uid),
+      do: {ops.parents[uid], index(socket, uid)},
+      else: find_place(socket, parent_uid, :end)
+  end
+
+  defp find_place(socket, parent_uid, :end), do: {parent_uid, length(siblings(socket, parent_uid))}
+  defp find_place(_socket, parent_uid, at) when is_integer(at), do: {parent_uid, at}
+
   # Where the block `uid` is among its siblings
   defp index(socket, uid) do
     parent_uid = socket.assigns.block_ops.parents[uid]
@@ -3516,7 +3532,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       filter: %{parent_id: nil, namespace: module_set},
       module_set: module_set,
       type: :module,
-      sequence: length(socket.assigns.block_ops.order) + 1,
+      sequence: :end,
       parent_uid: nil
     )
 
