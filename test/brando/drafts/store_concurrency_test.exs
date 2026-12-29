@@ -382,6 +382,15 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert possibly_saved(%{c.new | entry_id: article.id}) == %{"title" => true, "subtitle" => false}
     end
 
+    test "restoring the new entry in another tab waits for the save, and finds the draft with the entry", c do
+      store(c.new, [edit("title", "New", 1)])
+      [offer] = Drafts.Store.offers(identity(c.new))
+      save = hold(fn -> c.save.("one") end)
+      restore = waiter(fn -> Drafts.take(offer, Ecto.UUID.generate()) end)
+      assert {:ok, _} = commit(save)
+      assert {:error, :taken} = Task.await(restore)
+    end
+
     test "a write sent before the save finds the entry it created deleted", c do
       assert {:ok, article} = c.save.("one")
       delete = hold(fn -> Brando.SyncTest.delete_article(article.id) end)

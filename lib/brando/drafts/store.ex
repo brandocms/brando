@@ -60,8 +60,9 @@ defmodule Brando.Drafts.Store do
         }
 
   @typedoc """
-  Why nothing was stored: another session has the draft (`:taken`), it is
-  closed, its entry, owner or content is gone, or the database failed.
+  Why nothing was stored: another session has the draft, or has saved the new
+  entry it was offered for (`:taken`), it is closed, its entry, owner or
+  content is gone, or the database failed.
   """
   @type refusal :: :taken | :closed | :entry_deleted | :owner_deleted | :content_replaced | :failed
 
@@ -425,7 +426,7 @@ defmodule Brando.Drafts.Store do
       authorized!(offered)
       # Its edits name rows of content that is gone
       hold_content!(offered)
-      writable!(lock_headers([offered.id])[offered.id], offered)
+      hold_offered!(offered)
       update_header(offered.id, writer: writer)
       [draft] = with_edits([Repo.get!(RecoveryDraft, offered.id, @no_log)])
       draft
@@ -459,13 +460,22 @@ defmodule Brando.Drafts.Store do
     result =
       transaction(what, fn ->
         authorized!(offered)
-        writable!(lock_headers([offered.id])[offered.id], offered)
+        hold_offered!(offered)
         fun.()
       end)
 
     with {:ok, _result} <- result, do: :ok
   end
 
+  # Still what was offered, and authorized. The first save of a new entry
+  # leaves its draft the writer, and it belongs to that entry then.
+  defp hold_offered!(offered) do
+    header = lock_headers([offered.id])[offered.id]
+    writable!(header, offered)
+    unless header.entry_id == offered.entry_id, do: Repo.rollback(:taken)
+  end
+
+  # Before the locks on the draft: it reads the entry
   defp authorized!(offered) do
     unless Access.authorized?(Access.identity(offered)), do: Repo.rollback(:forbidden)
   end

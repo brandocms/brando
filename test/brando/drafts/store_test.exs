@@ -392,6 +392,22 @@ defmodule Brando.Drafts.StoreTest do
       assert Drafts.saved_entry(refused) == article.id
     end
 
+    test "takes the draft from another tab's offer of a new entry", c do
+      store(c.new, [edit("title", "New", 1)])
+      [offer] = Drafts.Store.offers(identity(c.new))
+      assert {:ok, article} = c.changeset |> Drafts.first_save(flush(c.new, [])) |> Repo.insert()
+
+      for change <- [&Drafts.take(&1, Ecto.UUID.generate()), &Drafts.discard/1, &Drafts.dismiss/1],
+          do: assert({:error, :taken} = change.(offer))
+
+      assert %{status: :open, writer: writer, dismissed_at: nil} = header(c.new)
+      assert writer == c.new.writer
+
+      # It is offered with the entry now
+      assert [offer] = Drafts.Store.offers(%{identity(c.new) | entry_id: article.id})
+      assert {:ok, _} = Drafts.take(offer, Ecto.UUID.generate())
+    end
+
     test "that is refused takes no ID, and can be sent again", c do
       store(c.new, [edit("title", "New", 1)])
       refuse = &Ecto.Changeset.prepare_changes(&1, fn changeset -> Ecto.Changeset.add_error(changeset, :title, "no") end)
