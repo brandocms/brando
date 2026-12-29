@@ -3911,6 +3911,10 @@ site `acme`.
      here: schedule it again. An entry's `publish_at` and `unpublish_at` are
      carried out by `Brando.Worker.ScheduledPublishingSweep`, in Production
      and in Staging.
+   * A revision naming a field or an option that no code here has, a damaged
+     one, and one a newer Brando release stored stay in the history, but can't
+     be opened, compared or restored here: they hold the source's user ids.
+     A pending translation like that is computed again from its source entry.
    * Forms that email their recipients on a submission start sending from
      here once visitors reach the site. Check the addresses.
    * Images and files stored on a CDN stay in the source's bucket and were

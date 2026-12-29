@@ -96,9 +96,10 @@ beside its ID.
 
 `get_revision/3` returns `:error` for a number that doesn't exist, and
 `{:error, {:revision, reason}}` for a snapshot it can't read. The reason is
-`:invalid_snapshot` for damaged data or another entry's, and
-`{:newer_format, version}` for one a newer Brando release stored, which is
-intact and opens in that release.
+`:invalid_snapshot` for damaged data, another entry's, or a revision that came
+with a [site moved from another installation](tenancy_and_environments.md#move-a-standalone-site-onto-a-multi-site-installation)
+and couldn't be read then, and `{:newer_format, version}` for one a newer Brando
+release stored, which is intact and opens in that release.
 
 The metadata page is newest first, defaults to 50 rows, and caps its limit at
 200. An entry with no inactive history makes `selected` nil; show an empty state

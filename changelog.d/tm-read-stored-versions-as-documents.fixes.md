@@ -13,3 +13,5 @@
 - Undoing a proposal is refused once another environment's content has been copied over the one it was applied in.
 
 - The review of an applied proposal says when what an entry held before cannot be read, instead of showing the changes against the entry as it is now.
+
+- A revision that importing another installation's site can't read is never restored with that installation's users, and an entry's list of users is mapped to the users here.
