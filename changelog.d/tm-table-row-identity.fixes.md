@@ -27,3 +27,5 @@
 - The first row another editor adds to an empty table shows in the live preview when you type in it.
 
 - A ref or variable added to a block outside the editor stays when an editor with unsaved changes in the block saves.
+
+- Typing in another field of a block whose table has saved rows no longer reloads the entry's form.

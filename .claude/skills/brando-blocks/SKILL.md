@@ -257,7 +257,9 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
 - `Block.TableRows` has the rows of a block's form and their keys (`keys/1`,
   `row-<sync uid>`), which name them to uploads, pickers and `owned_row_media`,
   and in the id of the `RenderVar` in each cell. None of it changes when a save
-  gives the row an id.
+  gives the row an id. Read the rows with `entries/1`, never as
+  `form[:table_rows].value`: with no change in any row that is what the browser
+  posted, a map by index.
 - `TableRows.settle/4` runs on `validate_block` params before the cast. The browser
   posts every row it shows, so what differs from the form's rows happened since it
   was rendered: a row it leaves out is put back, a saved row that is gone is

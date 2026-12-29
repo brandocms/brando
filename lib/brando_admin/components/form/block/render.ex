@@ -3067,21 +3067,15 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   attr :source_locked, :boolean, default: false
 
   def table(assigns) do
-    table_rows_value = assigns.block_data[:table_rows].value
-
-    valid? =
-      table_rows_value not in [[], "", nil] &&
-        !is_struct(table_rows_value, Ecto.Association.NotLoaded)
-
-    # without the saved rows the editor removed, which the value still holds
-    row_keys = if valid?, do: assigns.block_data.source |> TableRows.entries() |> TableRows.keys(), else: []
+    # not the field's value: that is what the browser posted when no row has
+    # a change, and holds the saved rows the editor removed
+    rows = TableRows.entries(assigns.block_data.source)
 
     assigns =
       assign_derived(assigns, [:block_data],
-        valid?: valid?,
-        columns: if(valid?, do: table_columns(table_rows_value), else: []),
-        row_keys: row_keys,
-        row_count: length(row_keys),
+        columns: table_columns(rows),
+        row_keys: TableRows.keys(rows),
+        row_count: length(rows),
         known: TableRows.known(assigns.block_data.source),
         session: TableRows.session(assigns.form_id)
       )
@@ -3103,7 +3097,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               by when the form comes back (`TableRows.settle/4`) --%>
         <input type="hidden" name={"#{@block_data.name}[known_table_rows]"} value={@known} />
         <input type="hidden" name={"#{@block_data.name}[table_rows_session]"} value={@session} />
-        <%= if !@valid? do %>
+        <%= if @row_count == 0 do %>
           <div class="block-instructions">
             <p>
               {gettext("This block implements tabular data, but the table is empty.")}<br />
@@ -3227,23 +3221,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   end
 
   # A table's headings are its first row's variables, which every row repeats
+  defp table_columns([]), do: []
+
   defp table_columns([first_row | _]) do
-    first_row
-    |> table_row_vars()
-    |> Enum.map(fn var ->
-      %{
-        label: Brando.Type.I18nString.localized(field_value(var, :label)) || field_value(var, :key),
-        type: to_string(field_value(var, :type))
-      }
-    end)
+    for var <- Changeset.get_assoc(first_row, :vars, :struct),
+        do: %{label: Brando.Type.I18nString.localized(var.label) || var.key, type: to_string(var.type)}
   end
-
-  defp table_row_vars(%Ecto.Changeset{} = row), do: row |> Ecto.Changeset.get_assoc(:vars, :struct) |> List.wrap()
-  defp table_row_vars(%{vars: vars}) when is_list(vars), do: vars
-  defp table_row_vars(_row), do: []
-
-  defp field_value(%Ecto.Changeset{} = changeset, key), do: Ecto.Changeset.get_field(changeset, key)
-  defp field_value(%{} = var, key), do: Map.get(var, key)
 
   attr :block_data, :any, required: true
   attr :module_datasource_module_label, :string, required: true
