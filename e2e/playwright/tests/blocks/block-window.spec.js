@@ -36,11 +36,17 @@ const open = async (page, fixture = 'long-entry') => {
   await visit(page)
 }
 
-// Everything within a screen of this one is there.
-const settled = page => page.waitForFunction(placeholder => ![...document.querySelectorAll(placeholder)].some(el => {
-  const [box] = el.getClientRects()
-  return box && box.bottom > -window.innerHeight * 0.9 && box.top < window.innerHeight * 1.9
-}), PLACEHOLDER)
+// Everything within a screen of this one is there, or within the height of a
+// drawer, which scrolls on its own.
+const settled = (page, drawer) => page.waitForFunction(([placeholder, drawer]) => {
+  const { top, bottom, height } = drawer
+    ? document.querySelector(drawer).getBoundingClientRect()
+    : { top: 0, bottom: window.innerHeight, height: window.innerHeight }
+  return ![...document.querySelectorAll(placeholder)].some(el => {
+    const [box] = el.getClientRects()
+    return box && box.bottom > top - height * 0.9 && box.top < bottom + height * 0.9
+  })
+}, [PLACEHOLDER, drawer])
 
 const save = async page => {
   await page.keyboard.press('ControlOrMeta+s')
@@ -49,6 +55,22 @@ const save = async page => {
 
 const top = locator => locator.evaluate(el => Math.round(el.getBoundingClientRect().top))
 const scrollTo = (locator, at = 'center') => locator.evaluate((el, at) => el.scrollIntoView({ block: at, behavior: 'instant' }), at)
+
+// Goes up a step at a time. The block in the middle of the screen is where it was
+// once the blocks above it have been drawn.
+const scrollsUp = async (page, drawer) => {
+  for (let step = 0; step < 12; step++) {
+    const place = await page.evaluateHandle(drawer => {
+      (drawer ? document.querySelector(drawer) : window).scrollBy(0, -400)
+      return [...document.querySelectorAll(drawer ? `${drawer} [data-uid]` : '.entry-block')]
+        .find(el => el.getBoundingClientRect().bottom > window.innerHeight / 2)
+    }, drawer)
+    const before = await top(place)
+    await settled(page, drawer)
+    await syncLV(page)
+    expect(Math.abs(await top(place) - before)).toBeLessThanOrEqual(1)
+  }
+}
 
 const openOutline = async page => {
   await page.getByRole('button', { name: 'Oppsett', exact: true }).first().click()
@@ -100,20 +122,36 @@ test.describe('A long entry', () => {
       await open(page)
       await scrollTo(block(page, 40), 'end')
       await settled(page)
-
-      for (let step = 0; step < 12; step++) {
-        const place = await page.evaluateHandle(() => {
-          window.scrollBy(0, -400)
-          return [...document.querySelectorAll('.entry-block')].find(el => el.getBoundingClientRect().bottom > window.innerHeight / 2)
-        })
-        const before = await top(place)
-        await settled(page)
-        await syncLV(page)
-        expect(Math.abs(await top(place) - before)).toBeLessThanOrEqual(1)
-      }
+      await scrollsUp(page)
       await expect(placeholders(page)).not.toHaveCount(0)
     })
   }
+
+  test('what is on the screen stays there in a tab that does not edit', async ({ page }) => {
+    await open(page)
+    const second = await page.context().newPage()
+    await second.setViewportSize({ width: 1440, height: 800 })
+    await visit(second)
+    await expect(second.getByTestId('tab-notice')).toBeVisible()
+    await scrollTo(block(second, 40), 'end')
+    await settled(second)
+    await scrollsUp(second)
+    await second.close()
+  })
+
+  test('what is in a drawer stays where it is while blocks are drawn above it, and so does the page', async ({ page }) => {
+    await open(page, 'long-footnote')
+    // As in Safari, which holds on to nothing by itself
+    await page.addStyleTag({ content: '* { overflow-anchor: none }' })
+    await page.locator('.tiptap-footnote').click()
+    const drawer = '.block-slot-drawer.visible .block-slot-content'
+    await expect(page.locator(drawer)).toBeVisible()
+    await scrollTo(block(page, 40), 'end')
+    await settled(page, drawer)
+    const still = await page.evaluate(() => window.scrollY)
+    await scrollsUp(page, drawer)
+    expect(await page.evaluate(() => window.scrollY)).toBe(still)
+  })
 
   test('a visit goes all the way, past blocks that are not there yet', async ({ page }) => {
     await withRealMotion(page)
@@ -389,5 +427,25 @@ test.describe('A long entry', () => {
     await expect(alert).toBeVisible()
     await alert.getByRole('button', { name: 'OK', exact: true }).click()
     await expect(block(page, 50).locator('.field-error')).toBeInViewport()
+  })
+
+  test('a refused save shows why in a block that is there, which a colleague changed', async ({ page, secondUserPage }) => {
+    await open(page, 'long-container')
+    await visit(secondUserPage)
+    const size = block(secondUserPage, 5).locator('.variable', { hasText: 'Alignment' }).locator('input[type="hidden"][name$="[value]"]').first()
+    await size.evaluate(input => {
+      input.value = 'gone'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await syncLV(secondUserPage)
+
+    const changed = block(page, 5).locator('.variable', { hasText: 'Alignment' })
+    await expect(changed.locator('input[type="hidden"][name$="[value]"]').first()).toHaveValue('gone')
+    await expect(changed.locator('.field-error')).toHaveCount(0)
+    await page.getByTestId('submit').click()
+    const alert = page.locator('dialog.admin-dialog')
+    await expect(alert).toBeVisible()
+    await alert.getByRole('button', { name: 'OK', exact: true }).click()
+    await expect(changed.locator('.field-error')).toBeInViewport()
   })
 })

@@ -244,3 +244,51 @@ test('a page that comes back wants what was typed in, then the focus, then the s
   assert.deepEqual(uids.slice(0, 4), ['typed', 'focused', 'seen', 'm0'])
   assert.equal(uids.length, 40)
 })
+
+test('the block in the middle of the screen is held where it is, on the page and in a drawer', async () => {
+  const { expect, expected, patchStarts, patchEnds } = await load('hooks/BlockWindow/place.js')
+  const scrolled = []
+  const scrolls = (name, el) => Object.assign(el, { scrollBy: ({ top, behavior }) => scrolled.push([name, top, behavior]) })
+  scrolls('page', window)
+  document.body = {}
+  // Longer than itself, but nothing scrolls it
+  const frame = { scrollHeight: 900, clientHeight: 800, overflowY: 'hidden', parentElement: document.body }
+  const content = scrolls('drawer', { scrollHeight: 900, clientHeight: 600, overflowY: 'auto', parentElement: frame })
+  globalThis.getComputedStyle = el => el
+
+  // `[top, bottom]` before the patch and after it, in the order of the page
+  const patch = (...blocks) => {
+    let at = 0
+    const els = blocks.map(([before, after, drawer]) => ({
+      parentElement: drawer ? content : frame,
+      closest: () => drawer || null,
+      getBoundingClientRect: () => { const [top, bottom] = [before, after][at] || [0, 0]; return { top, bottom } },
+      getClientRects: () => [before, after][at] ? [1] : [],
+    }))
+    document.querySelectorAll = () => els
+    patchStarts()
+    at = 1
+    patchEnds()
+    return scrolled.splice(0)
+  }
+  const above = [[-300, 100], [-300, 500]]
+
+  assert.deepEqual(patch(above, [[100, 700], [500, 1100]]), [], 'nothing is on its way')
+  expect('blocks')
+  assert.deepEqual(patch(above, [[100, 700], [500, 1100]]), [['page', 400, 'instant']])
+  assert.deepEqual(patch([[-900, 700], [-900, 1100]], above, [[100, 700], [500, 1100]]), [['page', 400, 'instant']],
+    'the block, not the container around it')
+  assert.deepEqual(patch([[-900, 700], [-900, 1200]], [[-300, 390], [-300, 890]], [[410, 700], [910, 1200]]), [['page', 500, 'instant']],
+    'between two, the one below: the one above can grow')
+  assert.deepEqual(patch([[-100, 900], [-100, 1300]], [[600, 900], [1000, 1300]]), [],
+    'the block itself, where it has its own content there')
+  assert.deepEqual(patch([[0, 0], [0, 0]], [[500, 700], [800, 1000]]), [['page', 300, 'instant']], 'one that is not shown')
+  assert.deepEqual(patch([[100, 700], null]), [], 'one the patch hides')
+
+  const drawer = {}
+  assert.deepEqual(patch([[100, 700], [120, 720]], [...above, drawer], [[100, 700], [500, 1100], drawer]),
+    [['page', 20, 'instant'], ['drawer', 400, 'instant']])
+
+  expected('blocks')
+  assert.deepEqual(patch(above, [[100, 700], [500, 1100]]), [])
+})

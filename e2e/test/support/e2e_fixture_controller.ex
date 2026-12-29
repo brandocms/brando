@@ -385,6 +385,14 @@ defmodule E2EFixtureController do
     user
   end
 
+  # Page 1 with a text whose footnote holds 40 texts, numbered likewise
+  defp build_scenario("long-footnote") do
+    user = get_admin_user()
+    notes = for n <- 1..40, do: user |> note_text(n) |> numbered(n)
+    add_numbered_root(1, noted_block(user, 100, notes))
+    user
+  end
+
   # Page 1 with a container that holds 60 headings, numbered likewise
   defp build_scenario("long-container") do
     user = get_admin_user()
@@ -686,14 +694,17 @@ defmodule E2EFixtureController do
   defp numbered_block(user, n), do: module_block(user, "Rich Text Article", refs: %{"content" => "<p>Text #{n}</p>"})
   defp heading_block(user, n), do: module_block(user, "Styled Header", refs: %{"h1" => "Heading #{n}"})
 
-  defp noted_block(user, n) do
+  defp note_text(user, n), do: module_block(user, "Note text", refs: %{"text" => "<p>Note #{n}</p>"})
+
+  defp noted_block(user, n), do: noted_block(user, n, [note_text(user, n)])
+
+  defp noted_block(user, n, notes) do
     note = Utils.generate_uid()
-    text = module_block(user, "Note text", refs: %{"text" => "<p>Note #{n}</p>"})
 
     slot =
       :footnote
       |> Brando.Content.BlockSlots.build("text", "Footnotes", Pages.Page.Blocks, user.id, note)
-      |> Ecto.Changeset.put_assoc(:children, [text])
+      |> Ecto.Changeset.put_assoc(:children, notes)
 
     marker = ~s(<sup data-footnote-uid="#{note}">•</sup> <span data-type="jump-anchor" id="here-#{n}">here</span>)
 
