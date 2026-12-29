@@ -368,6 +368,23 @@ defmodule E2EFixtureController do
     user
   end
 
+  # Page 1 with 40 more blocks than it has, numbered in their descriptions: a
+  # heading ("Heading 1"), then a text ("Text 2") and so on. The 10th and the
+  # 30th are texts with a footnote and an anchor, and the 39th is a container
+  # with a team of two in it.
+  defp build_scenario("long-entry") do
+    user = get_admin_user()
+    for n <- 1..40, do: add_numbered_root(n, numbered_block(user, n))
+    user
+  end
+
+  # Page 1 with a container that holds 60 headings, numbered likewise
+  defp build_scenario("long-container") do
+    user = get_admin_user()
+    add_numbered_root(1, container_block(user, for(n <- 1..60, do: numbered(heading_block(user, n), n))))
+    user
+  end
+
   defp build_scenario("frontend-edit-planted") do
     plant_frontend_edit_lookalikes()
   end
@@ -639,6 +656,63 @@ defmodule E2EFixtureController do
   end
 
   defp build_scenario(name), do: raise(CaseClauseError, term: name)
+
+  defp numbered_block(user, n) when n in [10, 30] do
+    note = Utils.generate_uid()
+    text = module_block(user, "Note text", refs: %{"text" => "<p>Note #{n}</p>"})
+
+    slot =
+      :footnote
+      |> Brando.Content.BlockSlots.build("text", "Footnotes", Pages.Page.Blocks, user.id, note)
+      |> Ecto.Changeset.put_assoc(:children, [text])
+
+    marker = ~s(<sup data-footnote-uid="#{note}">•</sup> <span data-type="jump-anchor" id="here-#{n}">here</span>)
+
+    user
+    |> module_block("Article with notes", refs: %{"text" => "<p>Text #{n}#{marker}</p>"})
+    |> Ecto.Changeset.put_assoc(:children, [slot])
+  end
+
+  defp numbered_block(user, 39) do
+    members =
+      for name <- ["John Doe", "Jane Doe"] do
+        user |> module_block("Team Member", vars: %{"member_name" => name}) |> Ecto.Changeset.put_change(:type, :module_entry)
+      end
+
+    team = module_block(user, "Team Section", [])
+    container_block(user, [Ecto.Changeset.put_assoc(team, :children, members)])
+  end
+
+  defp numbered_block(user, n) when rem(n, 2) == 1, do: heading_block(user, n)
+  defp numbered_block(user, n), do: module_block(user, "Rich Text Article", refs: %{"content" => "<p>Text #{n}</p>"})
+  defp heading_block(user, n), do: module_block(user, "Styled Header", refs: %{"h1" => "Heading #{n}"})
+
+  defp module_block(user, name, content) do
+    import Ecto.Query, only: [from: 2]
+
+    from(m in Brando.Content.Module, where: fragment("?->>'en' = ?", m.name, ^name))
+    |> Repo.one!()
+    |> Brando.Content.Seed.block(user, content)
+    |> Ecto.Changeset.change(source: Pages.Page.Blocks)
+  end
+
+  defp container_block(user, children) do
+    %Brando.Content.Block{children: []}
+    |> Ecto.Changeset.change(
+      type: :container,
+      uid: Utils.generate_uid(),
+      source: Pages.Page.Blocks,
+      creator_id: user.id
+    )
+    |> Ecto.Changeset.put_assoc(:children, children)
+  end
+
+  defp numbered(block, n), do: Ecto.Changeset.change(block, description: "Nr. #{n}", sequence: n)
+
+  defp add_numbered_root(n, block) do
+    block = block |> numbered(n) |> Repo.insert!()
+    Repo.insert!(%Pages.Page.Blocks{entry_id: 1, block_id: block.id, sequence: n})
+  end
 
   # Three seeded modules: one the release changes, one changed here since the
   # release's version was applied, one changed on both sides

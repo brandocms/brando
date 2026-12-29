@@ -10,6 +10,8 @@ import WorkStatusHook from './hooks/WorkStatus'
 import AssetFolderDropHook from './hooks/AssetFolderDrop'
 import BlockFieldHook from './hooks/BlockField'
 import BlockHook from './hooks/Block'
+import BlockPlaceholderHook from './hooks/BlockPlaceholder'
+import BlockWindowHook from './hooks/BlockWindow'
 import CalendarHook from './hooks/Calendar'
 import CodeEditorHook from './hooks/CodeEditor'
 import CommandPaletteHook from './hooks/CommandPalette'
@@ -95,6 +97,8 @@ export default (app) => {
     'Brando.AssetFolderDrop': AssetFolderDropHook(app),
     'Brando.BlockField': BlockFieldHook(app),
     'Brando.Block': BlockHook(app),
+    'Brando.BlockPlaceholder': BlockPlaceholderHook(app),
+    'Brando.BlockWindow': BlockWindowHook(app),
     'Brando.Calendar': CalendarHook(app),
     'Brando.CodeEditor': CodeEditorHook(app),
     'Brando.CommandPalette': CommandPaletteHook(app),

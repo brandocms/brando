@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify'
 import { defaultCapabilities } from '../../config'
 import { isAllowedUri, linkRel } from '../../urlPolicy'
+import { waitingAnchors, waitingNotes } from '../../waiting'
 
 const attributes = ['href', 'target', 'rel', 'title', 'class', 'id', 'style', 'start', 'data-type', 'data-identifier-id', 'data-footnote-uid', 'alt']
 const tags = ['p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 's', 'strike', 'u', 'code', 'pre', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'sub', 'sup', 'ul', 'ol', 'li', 'hr', 'table', 'tbody', 'thead', 'tr', 'th', 'td', 'img']
@@ -40,8 +41,8 @@ export default class HTMLInputParser {
       table.replaceWith(...rows); fallback = true
     })
     doc.body.querySelectorAll('img').forEach(node => { node.replaceWith(doc.createTextNode(node.alt || '')); fallback = true })
-    const anchorIds = new Set([...this.scope?.querySelectorAll('[id]') || []].map(node => node.id))
-    const noteIds = new Set([...this.scope?.querySelectorAll('[data-footnote-uid]') || []].map(node => node.dataset.footnoteUid))
+    const anchorIds = new Set([...[...this.scope?.querySelectorAll('[id]') || []].map(node => node.id), ...waitingAnchors(this.scope)])
+    const noteIds = new Set([...[...this.scope?.querySelectorAll('[data-footnote-uid]') || []].map(node => node.dataset.footnoteUid), ...waitingNotes(this.scope)])
     doc.body.querySelectorAll('*').forEach(node => {
       if (!node.isConnected) return
       const tag = node.tagName.toLowerCase()

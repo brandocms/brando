@@ -15,10 +15,18 @@ export const renumberFootnotes = (element) => {
   const scope = element.closest('.blocks-wrapper') || element
   const labels = readFootnoteLabels(element)
   const numbers = new Map()
-  scope.querySelectorAll('.tiptap-footnote').forEach(marker => {
-    const uid = marker.dataset.footnoteUid
+  const numberOf = uid => {
     if (!numbers.has(uid)) numbers.set(uid, numbers.size + 1)
-    const number = numbers.get(uid)
+    return numbers.get(uid)
+  }
+  // The notes of blocks that are not on the page yet count too: what stands in
+  // for the blocks lists them (`BlockField.Placeholder`).
+  scope.querySelectorAll('.tiptap-footnote, [data-block-placeholder][data-notes]').forEach(marker => {
+    if (marker.dataset.notes) {
+      marker.dataset.notes.split(' ').forEach(numberOf)
+      return
+    }
+    const number = numberOf(marker.dataset.footnoteUid)
     marker.textContent = String(number)
     marker.dataset.number = String(number)
     marker.setAttribute('aria-label', labels.numbered.replace('%{number}', String(number)))

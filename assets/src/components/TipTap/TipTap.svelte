@@ -12,6 +12,7 @@
   import HTMLInputParser from './extensions/PasteCleaner/HTMLInputParser'
   import Icon from '../Icon/Icon.svelte'
   import { captureRange, mapRange } from './selection'
+  import { waitingAnchors } from './waiting'
   import { proposalExtension, proposalKey } from './aiProposal'
 
   let { content = '', collaboration, extensions, styles = '[]', onFocus, onBlur, onToggleLink, onToggleButton, onEditorCreated, tiptapInput,
@@ -104,7 +105,7 @@
     const value = anchorId.trim()
     const old = editor.getAttributes('jumpAnchor').id
     const scope = element.closest('.blocks-wrapper') || document
-    const duplicates = [...scope.querySelectorAll('[id]')].some(node => node.id === value && (!element.contains(node) || old !== value))
+    const duplicates = [...scope.querySelectorAll('[id]')].some(node => node.id === value && (!element.contains(node) || old !== value)) || waitingAnchors(scope).includes(value)
     if (!value || /[\s\u0000-\u001f\u007f]/u.test(value) || duplicates || !anchorRange?.valid) { anchorError = labels.anchorInvalid; return }
     editor.chain().focus().setTextSelection({ from: anchorRange.from, to: anchorRange.to }).extendMarkRange('jumpAnchor').setJumpAnchor({ id: value }).run(); closeMenus()
   }

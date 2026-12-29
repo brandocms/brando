@@ -1,0 +1,69 @@
+/* What stands in for a block that is not on the page yet
+   (`BlockField.Placeholder`): the block's header, on a frame of about the
+   height a block has. The gap over it is where the "+" goes. The browser draws
+   the block before the editor gets to it, so this is seen on a fast scroll. */
+.block-placeholder {
+  display: block;
+  width: 100%;
+  height: 320px;
+  margin: 1rem 0 0;
+  padding: 46px 0 0;
+  border: 0;
+  background: none;
+  color: var(--brando-ink);
+  text-align: left;
+  cursor: pointer;
+
+  &.is-collapsed,
+  &.is-deactivated {
+    height: 84px;
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    > .block-placeholder-frame {
+      outline: 2px solid var(--brando-accent);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.block-placeholder-frame {
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--brando-line);
+  border-radius: 12px;
+  background-color: var(--brando-surface);
+}
+
+.block-placeholder-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  background-color: var(--brando-surface-hover);
+  color: var(--brando-muted);
+  font-family: var(--brando-font-mono);
+  font-size: var(--brando-text-2xs);
+  text-transform: uppercase;
+  white-space: nowrap;
+
+  > * {
+    flex: none;
+  }
+
+  > .block-type {
+    font-weight: bold;
+  }
+
+  > .block-name,
+  > .description {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

@@ -148,7 +148,8 @@ export default app => ({
       this._linkRequest = crypto.randomUUID()
       const attrs = editor.getAttributes('link')
       const scope = this.el.closest('.blocks-wrapper') || this._input.form || this.el
-      const anchors = [...scope.querySelectorAll('[data-type="jump-anchor"][id], [data-block-anchor]')].map(el => el.id || el.dataset.blockAnchor).filter(Boolean)
+      const anchors = [...scope.querySelectorAll('[data-type="jump-anchor"][id], [data-block-anchor], [data-block-placeholder][data-anchors]')]
+        .flatMap(el => el.dataset.anchors ? JSON.parse(el.dataset.anchors) : el.id || el.dataset.blockAnchor).filter(Boolean)
       this.pushEditorEvent('tiptap_link_dialog', {
         current_href: attrs.href || '', current_target: attrs.target ?? null, current_rel: attrs.rel || '', current_class: attrs.class || '',
         current_identifier_id: attrs['data-identifier-id'] || null, mark_type: markType, tiptap_id: this.el.id, request_id: this._linkRequest,

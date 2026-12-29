@@ -20,7 +20,8 @@
 //
 // `then(null)` says the page has nothing to show for the uid. For a block that
 // is not there, the visit stands, and goes on once it is drawn
-// (`brando:block-mounted`, which the Block and BlockSlot hooks send).
+// (`brando:block-mounted`, which the Block and BlockSlot hooks send). One the
+// page has a placeholder for, alone or with the block it is in, is asked for.
 //
 //   inside   open the block itself too, for something in it
 //   ref      the uid of the ref in the block that holds it, to open as well
@@ -68,8 +69,10 @@ document.addEventListener('compositionend', () => { composing = null }, true)
 export default function visitBlock(uid, then, { inside = false, ref, drawers = true, focus = false } = {}) {
   return startVisit(async signal => {
     let block = findBlock(uid)
-    if (!block) {
+    const missing = !block
+    if (missing) {
       then?.(null)
+      askFor(uid, signal)
       await blockMounted(uid, signal)
       block = findBlock(uid)
       if (signal.aborted || !block) return
@@ -84,7 +87,8 @@ export default function visitBlock(uid, then, { inside = false, ref, drawers = t
     if (signal.aborted) return
     // A patch can have drawn it anew meanwhile.
     if (shown && !shown.isConnected) shown = findBlock(uid)
-    if (shown) await arrive(shown, then?.(shown), signal)
+    // To a block that was not there it is a jump: the way there is not drawn.
+    if (shown) await arrive(shown, then?.(shown), signal, missing)
     else then?.(null)
   }, focus)
 }
@@ -114,6 +118,19 @@ export function expectVisit() {
 // patch that draws it: what awaits this goes on when the whole patch is in.
 export function blockMounted(uid, signal) {
   return next(document, 'brando:block-mounted', signal, ({ detail }) => detail.uid === uid)
+}
+
+// The placeholder that stands for the block can come after the visit has begun:
+// with the blocks of a long entry, or when a colleague adds a block. It says so
+// in the middle of a patch.
+function askFor(uid, signal) {
+  const ask = () => signal.aborted || document
+    .querySelector(`[data-block-placeholder][data-blocks~="${CSS.escape(uid)}"]`)
+    ?.dispatchEvent(new CustomEvent('brando:show-block', { bubbles: true, detail: { uid } }))
+  document.addEventListener('brando:block-placeholder', ({ detail }) => {
+    if (detail.blocks.includes(uid)) Promise.resolve().then(ask)
+  }, { signal })
+  ask()
 }
 
 function startVisit(run, givesFocus = false) {
@@ -305,8 +322,8 @@ function askToOpen(drawer, opening, closing, signal) {
   })
 }
 
-async function arrive(block, place, signal) {
-  const { to, align = 'start', instant, focus } = (await place) || {}
+async function arrive(block, place, signal, jump = false) {
+  const { to, align = 'start', instant = jump, focus } = (await place) || {}
   if (signal.aborted) return
   const target = to?.getClientRects().length ? to : block
   const behavior = instant || prefersReducedMotion() ? 'instant' : 'smooth'

@@ -4,7 +4,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Placeholder do
   (`BlockField.Window`): one button, in the wrapper the block will have, with
   its name, its description, how many blocks are in it and whether it is
   deactivated. The browser asks for the block as the editor gets near it
-  (`assets/src/hooks/BlockPlaceholder`), so the button is seldom seen. Reaching
+  (`assets/src/hooks/BlockWindow`), so the button is seldom seen. Reaching
   it with the keyboard brings the block.
 
   Code that reads the page for blocks finds here what the block and those in
@@ -167,13 +167,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Placeholder do
       data-notes={@block.notes}
       data-anchors={@block.anchors}
     >
-      <span class="block-placeholder-header">
-        <span class="block-type">{@block.kind} |</span>
-        <span :if={@block.name} class="block-name">{@block.name}</span>
-        <span :if={!@block.active?}>&lt;{gettext("Deactivated")}&gt;</span>
-        <span :if={@block.description} class="description">{@block.description}</span>
-        <span :if={@block.count > 0} class="block-placeholder-count">
-          {ngettext("%{count} block", "%{count} blocks", @block.count)}
+      <span class="block-placeholder-frame">
+        <span class="block-placeholder-header">
+          <span class="block-type">{@block.kind} |</span>
+          <span :if={@block.name} class="block-name">{@block.name}</span>
+          <span :if={!@block.active?}>&lt;{gettext("Deactivated")}&gt;</span>
+          <span :if={@block.description} class="description">{@block.description}</span>
+          <span :if={@block.count > 0}>{ngettext("%{count} block", "%{count} blocks", @block.count)}</span>
         </span>
       </span>
     </button>
