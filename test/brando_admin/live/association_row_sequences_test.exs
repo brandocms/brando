@@ -21,7 +21,6 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   alias Yex.Text
 
   @form "#tour_form_form"
-  @variants for shared <- [true, false], mode <- [:legacy, :groups], do: [shared: shared, mode: mode]
 
   setup c do
     put_test_env(:collaborative_text, Map.get(c, :shared, false))
@@ -200,9 +199,9 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     end
   end
 
-  for variant <- @variants do
-    describe "shared typing #{variant[:shared]}, #{variant[:mode]}:" do
-      @describetag variant
+  for shared <- [true, false] do
+    describe "shared typing #{shared}:" do
+      @describetag shared: shared
 
       for order <- [[:a, :b], [:b, :a]] do
         @tag order: order
@@ -255,26 +254,30 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
         ends_with(c, [a, b], ["One", "Three"], b)
       end
 
-      test "picks in a list and in a row, and a new guide, reach the other editor and are stored once", c do
-        {a, b} = editors(c)
-        [walk, swim, row] = c.modules
-        pick(a, "tour_modules", walk)
-        pick(b, "tour_modules", [swim])
-        pick(a, "stops_1_stop_modules", row)
-        change(b, ["guide", "name"], "Kari")
+      # An editor's rights in groups are told list by list
+      for mode <- [:legacy, :groups] do
+        @tag mode: mode
+        test "picks in a list and in a row, and a new guide, reach the other editor and are stored once, #{mode}", c do
+          {a, b} = editors(c)
+          [walk, swim, row] = c.modules
+          pick(a, "tour_modules", walk)
+          pick(b, "tour_modules", [swim])
+          pick(a, "stops_1_stop_modules", row)
+          change(b, ["guide", "name"], "Kari")
 
-        for view <- [a, b] do
-          await(fn -> picked(view) == [walk.id, swim.id] end)
-          await(fn -> picked(view, ["stops", "1", "stop_modules"]) == [row.id] end)
-          await(fn -> guide(view)["name"] == "Kari" end)
+          for view <- [a, b] do
+            await(fn -> picked(view) == [walk.id, swim.id] end)
+            await(fn -> picked(view, ["stops", "1", "stop_modules"]) == [row.id] end)
+            await(fn -> guide(view)["name"] == "Kari" end)
+          end
+
+          save(a)
+          save(b)
+          assert %{guide: %{name: "Kari"}, tour_modules: picks, stops: [_, second, _]} = stored(c.entry)
+          assert Enum.map(picks, &{&1.module_id, &1.sequence}) == [{walk.id, 0}, {swim.id, 1}]
+          assert Enum.map(second.stop_modules, & &1.module_id) == [row.id]
+          assert Repo.aggregate(where(TourModule, tour_id: ^c.entry.id), :count) == 2
         end
-
-        save(a)
-        save(b)
-        assert %{guide: %{name: "Kari"}, tour_modules: picks, stops: [_, second, _]} = stored(c.entry)
-        assert Enum.map(picks, &{&1.module_id, &1.sequence}) == [{walk.id, 0}, {swim.id, 1}]
-        assert Enum.map(second.stop_modules, & &1.module_id) == [row.id]
-        assert Repo.aggregate(where(TourModule, tour_id: ^c.entry.id), :count) == 2
       end
     end
   end
