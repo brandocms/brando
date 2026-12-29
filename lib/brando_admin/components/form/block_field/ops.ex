@@ -2263,16 +2263,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp present_row_names(state, uid) do
     case state.diffs |> Map.get(uid, %{}) |> table_rows(uid in state.order) do
       nil -> saved_row_names(state, uid)
-      rows -> row_names(rows)
+      rows -> every_row_name(rows, state, uid)
     end
   end
 
-  defp saved_row_names(state, uid) do
-    rows = state |> saved_table_rows(uid) |> List.wrap() |> row_names()
+  defp saved_row_names(state, uid),
+    do: state |> saved_table_rows(uid) |> List.wrap() |> every_row_name(state, uid)
+
+  # A saved row can be there by its id alone
+  defp every_row_name(rows, state, uid) do
+    names = row_names(rows)
 
     for {{"table_rows", sync_uid}, id} <- Map.get(state.rel_ids, uid, %{}),
-        MapSet.member?(rows, {"id", to_string(id)}),
-        into: rows,
+        MapSet.member?(names, {"id", to_string(id)}),
+        into: names,
         do: {"sync_uid", sync_uid}
   end
 

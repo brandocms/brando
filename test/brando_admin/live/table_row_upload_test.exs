@@ -487,6 +487,26 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
+  defp entry(c), do: Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+
+  # Bob comes back as a new database row with the name the removed one had
+  test "a row a revision brought back survives the next change to the rows", c do
+    {a, b} = two_editors(c)
+    {:ok, _} = Brando.Revisions.create_revision(entry(c), c.current_user)
+    remove_row(a, c, 1)
+    save_and_stay(a)
+    shows(b, c, ~w(Alice))
+    set(b, c.uid, name_path(0), "Alicia")
+    shows(a, c, ~w(Alicia))
+
+    {:ok, _} = Brando.Revisions.set_entry_to_revision(Page, c.page.id, 0, c.current_user)
+    for view <- [a, b], do: shows(view, c, ~w(Alicia Bob))
+    add_row(a, c, 2, "Carol")
+    for view <- [a, b], do: shows(view, c, ~w(Alicia Bob Carol))
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carol", nil}]
+  end
+
   test "a row stored without a sync uid gets one, and an upload started before finds it", c do
     Repo.update_all(Brando.Content.TableRow, set: [sync_uid: nil])
     view = open(c)
