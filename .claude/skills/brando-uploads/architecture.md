@@ -74,8 +74,9 @@ before the manager hook mounts is buffered and flushed on mount. `enqueue` adds 
    target becomes an `:error` item per file.
 3. Single-asset kinds (`entry_field`, `entry_var`, `block_var`, `block_ref_picture`,
    `block_ref_file`, `block_ref_video`, and `file_replace`) reject more than one file.
-   A new upload to the same destination marks earlier items `superseded`; a
-   superseded item still stores its asset but is not delivered.
+   A new upload to the same destination, in a row the same row (`row_key`), marks
+   earlier items `superseded`; a superseded item still stores its asset but is not
+   delivered.
 4. Each file runs `initiate/4` (or `Brando.Files.Replacement.initiate/3` for
    `file_replace`) inside `Brando.Authorization.Media.with_intent/3`.
 5. The reply holds one decision per file: `{index, ref, transport: "server"}`,
@@ -200,7 +201,7 @@ A string-keyed map that rides the trigger dataset, the intake event, the item, t
 | `expected_asset_id` | selection the upload replaces; a stale completion leaves a newer selection alone |
 | `ref` | client correlation token echoed to transformers and conversations |
 | `file_id` | file being replaced (`file_replace`) |
-| `row_key` | key of the subform row or block table row the target is in (`SubformHelpers.row_key/1`); `path` names the row by index, and the delivery finds it by this key after a reorder |
+| `row_key` | key of the subform row (`SubformHelpers.row_key/1`) or block table row (`Block.TableRows.keys/1`) the target is in; `path` names the row by index, and the delivery finds it by this key after a reorder |
 | `scope_token` | signed authorization scope (added by the bridge) |
 
 `config_target` resolves strictly through `Brando.Assets.ConfigTarget` (Blueprint
@@ -280,10 +281,10 @@ subscribe to their own `deliver_topic` the same way.
   `b:toast`), when the row is gone. A key that names no row is gone: every row
   gets a key when it is added or copied (`SubformHelpers.new_row/1`), so a
   keyless row at the index is another row. A save while the file uploads gives
-  a new row an id: the form (subform rows) and each `Block` taking its saved
-  form (table rows; the save's blocks come from the edit session without keys)
-  send `{:saved_row_keys, %{new_key => "id-…"}}`, and the LiveView's delivery
-  hook renames the target's `row_key` before delivering. A provider video from
+  a new row an id: the form sends `{:saved_row_keys, %{new_key => "id-…"}}`,
+  and the LiveView's delivery hook renames the target's `row_key` before
+  delivering. A block's table row keeps its key (its sync uid) through the
+  save, in every editor's form. A provider video from
   a row's drawer completes through `deliver_uploaded_video/3`, which finds the
   row by the drawer's `row_key` too. Input names stay positional (#3160).
 - **Gallery fields** (`input/gallery.ex`): `kind: "entry_field_gallery"`; delivery

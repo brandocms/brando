@@ -29,7 +29,7 @@ defmodule Brando.Content.Transfer.Recovery do
 
   defp scrub(value, uids) when is_map(value) do
     value
-    |> Map.drop(~w(id entry_id parent_id block_id table_row_id module_version))
+    |> Map.drop(~w(id entry_id parent_id block_id table_row_id module_version sync_uid))
     |> Map.new(fn
       {"gallery", snapshot} -> {"gallery", snapshot}
       {"uid", uid} -> {"uid", Map.get(uids, uid, Brando.Utils.generate_uid())}
