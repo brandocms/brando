@@ -5,3 +5,6 @@
 - An upload into an embedded row that a colleague moved or saved meanwhile arrives in that row.
 
 - Settings screens open in two tabs or by two editors share their fields as entry forms do.
+
+- Saving the identity stores opening hours for the days someone has entered them for, and no longer 09:00–17:00 for every day. A closed day keeps its hours.
+  An identity saved as a local business, restaurant, art gallery or employment agency can hold hours nobody entered. Check them under Identity, as they are published as structured data.

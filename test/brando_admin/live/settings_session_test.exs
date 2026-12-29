@@ -111,8 +111,43 @@ defmodule BrandoAdmin.SettingsSessionTest do
     assert %{legal_name: "MyApp AS", price_range: "$$", vat_id: "NO 999", area_served: ["Norway"]} =
              stored = Repo.reload!(english).type_config
 
-    assert stored.opening_hours_specification["monday"] == hours["monday"]
+    # The other six days have no hours
+    assert stored.opening_hours_specification == hours
     for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] == "NO 999" end)
+  end
+
+  defp hours(e), do: value(e, "type_config")["opening_hours_specification"]
+  defp stored_hours(entry), do: Repo.reload!(entry).type_config.opening_hours_specification
+
+  test "the hours of a day are stored when someone enters them" do
+    {english, a, _} = identity_with(%Identity.TypeConfig{vat_id: "NO 999"})
+    days = ~w(friday monday saturday sunday thursday tuesday wednesday)
+    assert Enum.sort(Map.keys(hours(a))) == days
+    for day <- days, do: assert(%{"opens" => "", "closes" => "", "closed" => "false"} = hours(a)[day])
+
+    type(a, "name", "MyApp")
+    save(a)
+    assert %{name: "MyApp", type_config: %{vat_id: "NO 999"}} = Repo.reload!(english)
+    assert stored_hours(english) == %{}
+
+    for {name, time} <- [{"opens", "10:00"}, {"closes", "16:00"}],
+        do: type(a, ["type_config", "opening_hours_specification", "monday", name], time)
+
+    type(a, ["type_config", "opening_hours_specification", "sunday", "closed"], "true")
+    save(a)
+    monday = %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"}
+    assert stored_hours(english) == %{"monday" => monday, "sunday" => %{"closed" => "true"}}
+    assert unsaved(english) == []
+
+    # A day keeps its hours while it is closed
+    type(a, ["type_config", "opening_hours_specification", "monday", "closed"], "true")
+    type(a, "name", "MyApp, later")
+    save(a)
+    assert stored_hours(english)["monday"] == %{monday | "closed" => "true"}
+    assert %{"opens" => "10:00", "closes" => "16:00"} = hours(open("identity", "identity"))["monday"]
+    type(a, ["type_config", "opening_hours_specification", "monday", "closed"], "false")
+    save(a)
+    assert stored_hours(english)["monday"] == monday
   end
 
   test "a save that leaves the identity's settings for its type alone waits for no other save of them" do
