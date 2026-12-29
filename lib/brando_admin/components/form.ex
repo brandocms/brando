@@ -8362,7 +8362,7 @@ defmodule BrandoAdmin.Components.Form do
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     # The other tabs read the entry back: once all of the save is written.
     {socket, baseline} = announce_save(socket, entry, save)
-    socket = remember_saved_rows(socket, save.changeset, entry)
+    socket = remember_saved_rows(socket, save, entry)
 
     mutation_message =
       Brando.Gettext
@@ -8663,7 +8663,7 @@ defmodule BrandoAdmin.Components.Form do
     {socket, stale?} = after_translation_save(socket, schema, entry)
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     {socket, baseline} = announce_save(socket, entry, save)
-    socket = remember_saved_rows(socket, save.changeset, entry)
+    socket = remember_saved_rows(socket, save, entry)
     send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
 
     finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, stale?, save))
@@ -11639,12 +11639,15 @@ defmodule BrandoAdmin.Components.Form do
   # told its row is gone rather than placed by position. A block's table
   # rows come from the block's own form (`Block`, `"replace_form"`): the
   # save's blocks are built from the edit session, without the rows' keys.
+  # An embedded row is told by the id reserved for it, wherever the context
+  # has put it.
   #
   # The form keeps them too: an upload that finished while the save ran is
   # already waiting in the LiveView's mailbox, ahead of the message to
   # `Hooks`, and is delivered naming the new key (`saved_row_key/2`).
-  defp remember_saved_rows(socket, changeset, entry) do
-    keys = changeset |> saved_row_keys(entry) |> Map.new()
+  defp remember_saved_rows(socket, %{changeset: changeset, prepared: prepared}, entry) do
+    changeset = %{changeset | changes: Map.drop(changeset.changes, EntryRows.fields(socket))}
+    keys = changeset |> saved_row_keys(entry) |> Map.new() |> Map.merge(EntryRows.saved_keys(socket, prepared))
     if keys != %{}, do: send(self(), {:saved_row_keys, keys})
     assign(socket, :saved_row_keys, Map.merge(socket.assigns[:saved_row_keys] || %{}, keys))
   end

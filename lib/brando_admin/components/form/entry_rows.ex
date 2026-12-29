@@ -750,6 +750,25 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     if key, do: put_ids(row, schema.__schema__(:embeds), list ++ [key], ids, names), else: row
   end
 
+  @doc """
+  The key each new row of `changeset`, a save's, had, and the one it is
+  stored under (`reserve/2`): an upload that began in the row names the first.
+  The key of a one-to-one row is only its own within its field, and the form
+  finds that one by it (`row_path/3`).
+  """
+  def saved_keys(socket, %Changeset{} = changeset),
+    do: for(field <- fields(socket), pair <- named_ids(changeset.changes[field]), into: %{}, do: pair)
+
+  defp named_ids(rows) when is_list(rows) do
+    own = for %Changeset{changes: %{id: id}} = row <- rows, key = row_name(row), do: {key, "id-#{id}"}
+    own ++ Enum.flat_map(rows, &named_ids/1)
+  end
+
+  defp named_ids(%Changeset{changes: changes, data: %schema{}}),
+    do: Enum.flat_map(schema.__schema__(:embeds), &named_ids(changes[&1]))
+
+  defp named_ids(_), do: []
+
   @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`."
   def named(socket, %Changeset{changes: changes}, entry) do
     for {field, %{cardinality: :many}} <- lists(socket),

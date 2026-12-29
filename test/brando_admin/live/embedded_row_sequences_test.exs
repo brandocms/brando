@@ -367,6 +367,27 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert hd(covers(c.entry)) == {"Four", c.image.id}
     end
 
+    @tag sections: []
+    test "arrives in its own new row after the site's code has sorted them", c do
+      {a, _} = editors(c)
+      add(a)
+      add(a)
+      change(a, heading(0), "Zebra")
+      change(a, heading(1), "Apple")
+      upload = upload(a, 0)
+
+      prepare(a, fn changeset ->
+        update_in(changeset.changes.sections, &Enum.sort_by(&1, fn row -> Ecto.Changeset.get_field(row, :heading) end))
+      end)
+
+      save(a)
+      assert stored_headings(c.entry) == ["Apple", "Zebra"]
+      send(a.pid, {:asset_ready, upload, c.image})
+      await(fn -> Enum.any?(posted(a), &(&1["cover_id"] == to_string(c.image.id))) end)
+      save(a)
+      assert covers(c.entry) == [{"Apple", nil}, {"Zebra", c.image.id}]
+    end
+
     test "goes nowhere when the row is gone", c do
       {a, b} = editors(c)
       upload = upload(b, 1)
