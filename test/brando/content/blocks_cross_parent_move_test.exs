@@ -549,9 +549,15 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
   test "a value typed in a moved child that its definition refuses stops the save" do
     user = Factory.insert(:random_user)
     page = Factory.insert(:page, creator: user)
-    module = module_with_vars!(user, [%{type: "date", key: "day", label: "Day"}, %{type: "color", key: "tint", label: "Tint"}])
+
+    module =
+      module_with_vars!(user, [%{type: "date", key: "day", label: "Day"}, %{type: "color", key: "tint", label: "Tint"}])
+
     vars = [{"day", :date, "1980-01-01"}, {"tint", :color, "not a colour"}]
-    vars = for {key, type, value} <- vars, do: %{key: key, label: %{"en" => key}, type: type, value: value, creator_id: user.id}
+
+    vars =
+      for {key, type, value} <- vars,
+          do: %{key: key, label: %{"en" => key}, type: type, value: value, creator_id: user.id}
 
     insert_containers(page, user, %{
       uid: "childD",
