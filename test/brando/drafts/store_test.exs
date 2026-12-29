@@ -240,13 +240,29 @@ defmodule Brando.Drafts.StoreTest do
     test "edits restored from a draft someone else has taken since are not stored twice", c do
       store(c.draft, [edit("title", "A", 1)])
       mine = draft(c.page, c.owner)
-      [offer] = Drafts.Store.offers(identity(c.draft))
+      store(mine, [edit("subtitle", "Mine", 9)])
+      offer = Enum.find(Drafts.Store.offers(identity(c.draft)), &(&1.id == c.draft.id))
       {:ok, taken} = Drafts.take(offer, mine.writer)
-      {:ok, _} = Drafts.take(taken, Ecto.UUID.generate())
+      {:ok, theirs} = Drafts.take(taken, Ecto.UUID.generate())
+      source = c.draft.id
 
-      assert {:error, :taken} = store(mine, [edit("title", "A", 10)], moved: %{c.draft.id => [["title"]]})
-      assert header(mine) == nil
+      own = edit("subtitle", "Mine too", 11)
+      moved = %{source => [["title"]]}
+
+      # The session keeps its own draft, and learns which one it no longer has
+      assert {:error, {:not_moved, ^source, :taken}} = store(mine, [edit("title", "A", 10), own], moved: moved)
+      assert values(mine) == %{"subtitle" => "Mine"}
       assert values(c.draft) == %{"title" => "A"}
+
+      assert :ok = Drafts.discard(theirs)
+      assert {:error, {:not_moved, ^source, :closed}} = store(mine, [edit("title", "A", 10), own], moved: moved)
+
+      assert {:ok, :open} = store(mine, [own])
+      assert values(mine) == %{"subtitle" => "Mine too"}
+
+      # A draft of its own that is closed is said as before
+      {:ok, :settled} = Drafts.settle(mine, [settled("subtitle", 11)])
+      assert {:error, :closed} = store(mine, [edit("title", "A", 12)], moved: moved)
     end
 
     test "discarding is for good, and only of what was shown", c do

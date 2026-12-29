@@ -62,9 +62,18 @@ defmodule Brando.Drafts.Store do
   @typedoc """
   Why nothing was stored: another session has the draft, or has saved the new
   entry it was offered for (`:taken`), it is closed, its entry, owner or
-  content is gone, or the database failed.
+  content is gone, or the database failed. `:not_moved` names a draft in
+  `moved` that this session no longer has, and why: its own edits can be
+  stored without that move.
   """
-  @type refusal :: :taken | :closed | :entry_deleted | :owner_deleted | :content_replaced | :failed
+  @type refusal ::
+          :taken
+          | :closed
+          | :entry_deleted
+          | :owner_deleted
+          | :content_replaced
+          | :failed
+          | {:not_moved, Ecto.UUID.t(), :taken | :closed}
 
   @header RecoveryDraft.__schema__(:fields) -- [:payload]
   @belongs [:owner_id, :scope, :entry_type, :form_name, :content_id]
@@ -110,7 +119,7 @@ defmodule Brando.Drafts.Store do
   end
 
   defp write_flush(draft, flush, headers) do
-    for {id, addresses} <- flush.moved, do: move!(headers[id], addresses, draft)
+    for {id, addresses} <- flush.moved, do: move!(headers[id], id, addresses, draft)
     write_edits(draft.id, flush.edits)
     close_if_empty(draft.id, :settled)
   end
@@ -210,13 +219,17 @@ defmodule Brando.Drafts.Store do
     |> Map.new(&{&1.id, &1})
   end
 
-  defp writable!(nil, _draft), do: Repo.rollback(:closed)
-  defp writable!(%{status: status}, _draft) when status != :open, do: Repo.rollback(:closed)
-
   defp writable!(header, draft) do
-    unless header.writer == draft.writer and Map.take(header, @belongs) == Map.take(draft, @belongs),
-      do: Repo.rollback(:taken)
+    with {:error, reason} <- writable(header, draft), do: Repo.rollback(reason)
   end
+
+  defp writable(%{status: :open} = header, draft) do
+    if header.writer == draft.writer and Map.take(header, @belongs) == Map.take(draft, @belongs),
+      do: :ok,
+      else: {:error, :taken}
+  end
+
+  defp writable(_closed_or_gone, _draft), do: {:error, :closed}
 
   defp insert!(draft) do
     # With an entry it would be a second receipt of the first save
@@ -258,10 +271,10 @@ defmodule Brando.Drafts.Store do
   end
 
   # Sent again after its reply was lost, the move has been made already
-  defp move!(%{status: :moved, next_id: id}, _addresses, %{id: id}), do: :ok
+  defp move!(%{status: :moved, next_id: id}, _source_id, _addresses, %{id: id}), do: :ok
 
-  defp move!(source, addresses, draft) do
-    writable!(source, draft)
+  defp move!(source, source_id, addresses, draft) do
+    with {:error, reason} <- writable(source, draft), do: Repo.rollback({:not_moved, source_id, reason})
     empty(from(e in RecoveryEdit, where: e.draft_id == ^source.id and e.address in ^addresses))
     update_header(source.id, next_id: draft.id)
     close_if_empty(source.id, :moved)
