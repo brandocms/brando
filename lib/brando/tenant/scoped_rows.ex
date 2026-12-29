@@ -51,10 +51,10 @@ defmodule Brando.Tenant.ScopedRows do
   @spec delete([String.t()]) :: :ok
   def delete(prefixes) when is_list(prefixes) do
     prefixes = Enum.filter(prefixes, &Tenant.valid_prefix?/1)
-    # A write of unsaved work holds its environment's row before its draft's
-    # (`Brando.Drafts.Store`). Taken in that order here too, it commits before
-    # this deletes, or finds the environment gone.
-    Registry.lock_environments(prefixes)
+    # A write of unsaved work holds its environment's content before its draft's
+    # row (`Brando.Drafts.Store`). Taken in that order here too, it commits
+    # before this deletes, or finds the environment gone.
+    Registry.lock_content(prefixes)
     delete_rows(prefixes)
     :ok
   end

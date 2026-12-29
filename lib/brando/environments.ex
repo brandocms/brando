@@ -1067,7 +1067,7 @@ defmodule Brando.Environments do
     with true <- Schema.exists?(source_prefix),
          true <- Schema.exists?(target_prefix),
          :ok <- schema_cloner().clone_schema(target_prefix, archive_prefix),
-         :ok <- replace_content(target, source_prefix, target_prefix, archive_prefix, opts) do
+         :ok <- replace_content(source_prefix, target_prefix, archive_prefix, opts) do
       log =
         log_operation!(site.id, :copy,
           source_environment_id: source.id,
@@ -1095,9 +1095,9 @@ defmodule Brando.Environments do
   # new, whose IDs may be other entries'. The content gets its new name before
   # the old is dropped, so a write of that work finds one or the other, and
   # the old name again when it is still, or once more, the old content.
-  defp replace_content(target, source_prefix, target_prefix, archive_prefix, opts) do
+  defp replace_content(source_prefix, target_prefix, archive_prefix, opts) do
     {:ok, content_id} = Registry.content_id(target_prefix)
-    :ok = Registry.put_content_id(target, Ecto.UUID.generate())
+    :ok = Registry.put_content_id(target_prefix, Ecto.UUID.generate())
 
     result =
       with :ok <- Schema.drop(target_prefix),
@@ -1106,12 +1106,12 @@ defmodule Brando.Environments do
     case result do
       :ok -> :ok
       {:error, {:copy_failed, _reason, {:error, _not_recovered}}} -> result
-      {:error, _reason} -> put_content_back(target, content_id, result)
+      {:error, _reason} -> put_content_back(target_prefix, content_id, result)
     end
   end
 
-  defp put_content_back(target, content_id, result) do
-    :ok = Registry.put_content_id(target, content_id)
+  defp put_content_back(target_prefix, content_id, result) do
+    :ok = Registry.put_content_id(target_prefix, content_id)
     result
   end
 

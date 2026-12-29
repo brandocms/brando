@@ -154,7 +154,7 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
   end
 
   # An account's own record is in every environment, so dropping the schema
-  # does not keep a write of its form waiting: the environment's row does
+  # does not keep a write of its form waiting: the lock on its content does
   test "a write the environment's deletion waited for goes with it", c do
     account = draft(c.owner, c.owner, content_id: c.draft.content_id)
     delete = fn -> Environments.delete_environment(c.staging, actor: :system) end

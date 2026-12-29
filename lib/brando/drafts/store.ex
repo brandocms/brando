@@ -21,9 +21,9 @@ defmodule Brando.Drafts.Store do
 
   Every transaction here, a save, a deletion and an environment copy take
   what they need in one order: the entry's row (a new entry's table), the
-  environment's row, the owner's, the new entry's advisory lock, then drafts
-  by ID. A write therefore commits before what removes or replaces its
-  entry, or finds it gone.
+  environment's content (`Brando.Tenant.Registry.lock_content/1`), the owner's
+  row, the new entry's advisory lock, then drafts by ID. A write therefore
+  commits before what removes or replaces its entry, or finds it gone.
 
   ## Values
 
