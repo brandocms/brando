@@ -179,7 +179,8 @@ defmodule Brando.Galleries do
   def unsaved_copy(%Gallery{id: id, gallery_objects: objects} = gallery, id) when is_list(objects) do
     copies =
       Enum.with_index(objects, fn object, index ->
-        Ecto.put_meta(%{object | id: nil, gallery_id: nil, sequence: index}, state: :built)
+        new = %{object | id: nil, gallery_id: nil, sequence: index, inserted_at: nil, updated_at: nil}
+        Ecto.put_meta(new, state: :built)
       end)
 
     {:ok, %Gallery{config_target: gallery.config_target, gallery_objects: copies}}

@@ -72,9 +72,7 @@ defmodule E2EFixtureController do
     section =
       Brando.Content.Module
       |> Repo.get_by!(class: "team-section")
-      |> Ecto.Changeset.change(
-        code: ~s(<section b-tpl="team-section"><h2>{{ entry.title }}</h2>{{ content }}</section>)
-      )
+      |> Ecto.Changeset.change(code: ~s(<section b-tpl="team-section"><h2>{{ entry.title }}</h2>{{ content }}</section>))
       |> Repo.update!()
 
     Brando.Cache.Query.evict(section)
@@ -89,8 +87,7 @@ defmodule E2EFixtureController do
             "no" => "%{name}, %{index} av %{count}"
           }
         },
-        code:
-          "<h3>{{ t.member | interpolate: name: member_name, index: forloop.index, count: forloop.count }}</h3>"
+        code: "<h3>{{ t.member | interpolate: name: member_name, index: forloop.index, count: forloop.count }}</h3>"
       )
       |> Repo.update!()
 
@@ -276,6 +273,10 @@ defmodule E2EFixtureController do
 
   defp build_scenario("gallery-repeated-image") do
     create_repeated_gallery_page()
+  end
+
+  defp build_scenario("gallery-in-container") do
+    create_contained_gallery_page()
   end
 
   defp build_scenario("gallery-video-playback") do
@@ -1342,8 +1343,7 @@ defmodule E2EFixtureController do
         class: "frontend-edit-headline",
         namespace: %{"en" => "Content"},
         help_text: %{},
-        code:
-          ~s(<div class="fe-block"><h2 class="fe-headline">{{ headline }}</h2>{% ref refs.body %}</div>),
+        code: ~s(<div class="fe-block"><h2 class="fe-headline">{{ headline }}</h2>{% ref refs.body %}</div>),
         refs: [
           %Brando.Content.Ref{
             name: "body",
@@ -1686,10 +1686,8 @@ defmodule E2EFixtureController do
     context = %Tools.Context{actor: user, origin: :mcp, client: "Claude Code"}
 
     for {title, uri, new_title, summary} <- [
-          {"MCP review", "mcp-review", "MCP review, from Claude Code",
-           "Retitle the MCP review page"},
-          {"MCP rejected", "mcp-rejected", "Should not be applied",
-           "Retitle the MCP rejected page"}
+          {"MCP review", "mcp-review", "MCP review, from Claude Code", "Retitle the MCP review page"},
+          {"MCP rejected", "mcp-rejected", "Should not be applied", "Retitle the MCP rejected page"}
         ] do
       {:ok, page} =
         Pages.create_page(
@@ -1891,8 +1889,7 @@ defmodule E2EFixtureController do
         "uid" => "swap",
         "texts" => %{
           "h1" => "Why work with us?",
-          "p" =>
-            "We work with students, designers, companies and schools that want to shape design practice."
+          "p" => "We work with students, designers, companies and schools that want to shape design practice."
         }
       },
       %{"op" => "delete_block", "target" => target, "block_uid" => old}
@@ -1937,10 +1934,9 @@ defmodule E2EFixtureController do
 
     targets =
       for {page, members} <- [
-            {{"Strategy", "projects/category/strategy-and-positioning-for-growing-companies",
-              "en", :published}, ["Example Hotel", "Aker"]},
-            {{"Strategi", "prosjekter/kategori/strategi", "no", :published},
+            {{"Strategy", "projects/category/strategy-and-positioning-for-growing-companies", "en", :published},
              ["Example Hotel", "Aker"]},
+            {{"Strategi", "prosjekter/kategori/strategi", "no", :published}, ["Example Hotel", "Aker"]},
             {{"Branding", "projects/category/branding", "en", :draft}, ["Example Hotel"]}
           ] do
         team_page!(user, section, member, page, members)
@@ -2257,6 +2253,38 @@ defmodule E2EFixtureController do
     insert_gallery_page("Repeated gallery", "repeated-gallery", objects, overrides)
   end
 
+  # A page with a gallery block of two images in the first of two containers,
+  # and a heading in the second.
+  defp create_contained_gallery_page do
+    objects =
+      for sequence <- 0..1 do
+        {_filename, image} = create_directory_avatar()
+        %Brando.Galleries.GalleryObject{image_id: image.id, sequence: sequence}
+      end
+
+    user = get_admin_user()
+    title = %{"type" => "string", "key" => "title", "label" => "Title", "placement" => "content", "value" => "Album"}
+    album = objects |> gallery_block([]) |> Map.put("vars", [title])
+    heading = %{"type" => "module", "module_id" => Repo.get_by!(Brando.Content.Module, class: "styled-header").id}
+    page = insert_gallery_page!("Contained gallery", "contained-gallery")
+
+    for {child, sequence} <- Enum.with_index([album, heading]) do
+      [box, child] =
+        for params <- [%{"type" => "container"}, child] do
+          Map.merge(params, %{
+            "uid" => Utils.generate_uid(),
+            "creator_id" => user.id,
+            "source" => to_string(Pages.Page.Blocks)
+          })
+        end
+
+      insert_page_block!(page, Map.put(box, "children", [child]), sequence)
+    end
+
+    {:ok, _} = Blocks.render_entry(Pages.Page, page.id)
+    user
+  end
+
   # A gallery block's video with Loop set On and Controls Off; the rest are
   # Default (#4020)
   defp create_gallery_video_page do
@@ -2289,58 +2317,57 @@ defmodule E2EFixtureController do
 
   defp insert_gallery_page(title, uri, gallery_objects, overrides) do
     user = get_admin_user()
-    module = Repo.get_by!(Brando.Content.Module, class: "gallery-controls")
-
-    gallery =
-      Repo.insert!(%Brando.Galleries.Gallery{
-        config_target: "ref:gallery",
-        gallery_objects: gallery_objects
-      })
-
-    page =
-      Repo.insert!(%Pages.Page{
-        title: title,
-        uri: uri,
-        language: :en,
-        status: :published,
-        template: "default.html",
-        creator_id: user.id
-      })
+    page = insert_gallery_page!(title, uri)
 
     block =
-      %Brando.Content.Block{}
-      |> Brando.Content.Block.recursive_block_changeset(
-        %{
-          "uid" => Utils.generate_uid(),
-          "type" => "module",
-          "module_id" => module.id,
-          "source" => to_string(Pages.Page.Blocks),
-          "creator_id" => user.id,
-          "refs" => [
-            %{
-              "uid" => Utils.generate_uid(),
-              "name" => "gallery",
-              "description" => "Image gallery",
-              "gallery_id" => gallery.id,
-              "data" => %{
-                "type" => "gallery",
-                "data" => %{"gallery_object_overrides" => overrides}
-              }
-            }
-          ]
-        },
-        user
-      )
-      |> Repo.insert!()
+      Map.merge(gallery_block(gallery_objects, overrides), %{
+        "uid" => Utils.generate_uid(),
+        "source" => to_string(Pages.Page.Blocks),
+        "creator_id" => user.id
+      })
 
-    Repo.insert!(%Pages.Page.Blocks{
-      entry_id: page.id,
-      block_id: block.id,
-      sequence: 0
-    })
-
+    insert_page_block!(page, block, 0)
     {:ok, _} = Blocks.render_entry(Pages.Page, page.id)
     user
+  end
+
+  defp insert_gallery_page!(title, uri) do
+    Repo.insert!(%Pages.Page{
+      title: title,
+      uri: uri,
+      language: :en,
+      status: :published,
+      template: "default.html",
+      creator_id: get_admin_user().id
+    })
+  end
+
+  # The content of a "Gallery with Controls" block
+  defp gallery_block(gallery_objects, overrides) do
+    gallery = Repo.insert!(%Brando.Galleries.Gallery{config_target: "ref:gallery", gallery_objects: gallery_objects})
+
+    %{
+      "type" => "module",
+      "module_id" => Repo.get_by!(Brando.Content.Module, class: "gallery-controls").id,
+      "refs" => [
+        %{
+          "uid" => Utils.generate_uid(),
+          "name" => "gallery",
+          "description" => "Image gallery",
+          "gallery_id" => gallery.id,
+          "data" => %{"type" => "gallery", "data" => %{"gallery_object_overrides" => overrides}}
+        }
+      ]
+    }
+  end
+
+  defp insert_page_block!(page, params, sequence) do
+    block =
+      %Brando.Content.Block{}
+      |> Brando.Content.Block.recursive_block_changeset(params, get_admin_user())
+      |> Repo.insert!()
+
+    Repo.insert!(%Pages.Page.Blocks{entry_id: page.id, block_id: block.id, sequence: sequence})
   end
 
   defp create_rich_text_vars_page do
@@ -2456,8 +2483,7 @@ defmodule E2EFixtureController do
         [
           {"Campaign launch", "campaign-launch", :published},
           {"Destination page", "destination-page", :published},
-          {"Autumn collection: the people, places and stories behind it", "autumn-collection",
-           :draft}
+          {"Autumn collection: the people, places and stories behind it", "autumn-collection", :draft}
         ],
         fn {title, uri, status} ->
           page =
@@ -2504,9 +2530,7 @@ defmodule E2EFixtureController do
       |> Brando.Content.Block.recursive_block_changeset(params, user)
       |> Repo.insert!()
 
-    Repo.insert!(
-      struct(Pages.Page.Blocks, %{entry_id: source.id, block_id: block.id, sequence: 0})
-    )
+    Repo.insert!(struct(Pages.Page.Blocks, %{entry_id: source.id, block_id: block.id, sequence: 0}))
 
     previous =
       params
@@ -2597,9 +2621,7 @@ defmodule E2EFixtureController do
           refs: [picture.("detail", "Detail", detail_below, 0)]
         })
 
-      Repo.insert!(
-        struct(Pages.Page.Blocks, %{entry_id: page.id, block_id: story.id, sequence: 1})
-      )
+      Repo.insert!(struct(Pages.Page.Blocks, %{entry_id: page.id, block_id: story.id, sequence: 1}))
     end
 
     # A placement-only alt text change should appear next to its image.
@@ -3463,9 +3485,7 @@ defmodule E2EFixtureController do
         )
         |> Repo.insert!()
 
-      Repo.insert!(
-        struct(Article.Blocks, %{entry_id: article.id, block_id: block.id, sequence: sequence})
-      )
+      Repo.insert!(struct(Article.Blocks, %{entry_id: article.id, block_id: block.id, sequence: sequence}))
     end
 
     add_sync_block.(source, "Første avsnitt", 0)
@@ -3908,9 +3928,7 @@ defmodule E2EFixtureController do
     tenant = MCP.tenant(nil, nil)
 
     :ok =
-      MCP.put_figma_token(tenant, "figd_e2e-pasted-token-7d3f", admin,
-        expires_on: Date.add(Date.utc_today(), 60)
-      )
+      MCP.put_figma_token(tenant, "figd_e2e-pasted-token-7d3f", admin, expires_on: Date.add(Date.utc_today(), 60))
 
     :ok =
       Brando.Figma.OAuth.put_app(
@@ -3927,8 +3945,7 @@ defmodule E2EFixtureController do
       Repo.update_all(MCP.setting_query(tenant),
         set: [
           figma_oauth_access_token: Brando.Crypto.encrypt("e2e-access", context.(:access_token)),
-          figma_oauth_refresh_token:
-            Brando.Crypto.encrypt("e2e-refresh", context.(:refresh_token)),
+          figma_oauth_refresh_token: Brando.Crypto.encrypt("e2e-refresh", context.(:refresh_token)),
           figma_oauth_expires_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
           figma_oauth_handle: "Ada Designer",
           figma_oauth_connected_at: DateTime.utc_now(),
@@ -4101,9 +4118,7 @@ defmodule E2EFixtureController do
             )
 
           copy
-          |> Ecto.Changeset.change(
-            updated_at: DateTime.add(draft.updated_at, -index * 60, :second)
-          )
+          |> Ecto.Changeset.change(updated_at: DateTime.add(draft.updated_at, -index * 60, :second))
           |> Repo.update!()
         end)
     end

@@ -1020,6 +1020,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  # Taken away since it was saved: the ref's id for it goes with it
+  defp keep_gallery(%{"gallery_id" => id} = ref, changed) when id not in [nil, ""],
+    do: if(MapSet.member?(changed, ref["uid"]), do: %{ref | "gallery_id" => nil}, else: ref)
+
   defp keep_gallery(ref, _changed), do: ref
 
   @doc """

@@ -48,6 +48,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
   alias Brando.EditSession
+  alias Brando.Galleries
   alias Brando.Images.Focal
   alias Brando.Tracing
   alias Brando.Utils
@@ -3125,7 +3126,7 @@ defmodule BrandoAdmin.Components.Form.Block do
           gallery_objects: [Map.put(new_gallery_object, :sequence, 0)]
         }
 
-        Changeset.put_assoc(ref_changeset, :gallery, new_gallery)
+        put_ref_gallery(ref_changeset, new_gallery)
 
       gallery ->
         current_gallery_objects =
@@ -3139,7 +3140,7 @@ defmodule BrandoAdmin.Components.Form.Block do
           gallery_objects: sequence_gallery_objects(new_gallery_objects)
         }
 
-        Changeset.put_assoc(ref_changeset, :gallery, updated_gallery)
+        put_ref_gallery(ref_changeset, updated_gallery)
     end
   end
 
@@ -3156,7 +3157,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         updated_objects = Enum.reject(existing_objects, &(Map.get(&1, id_field) == media_id))
 
         if updated_objects == [] do
-          Changeset.put_assoc(ref_changeset, :gallery, nil)
+          put_ref_gallery(ref_changeset, nil)
         else
           updated_gallery = %{
             id: Map.get(gallery, :id),
@@ -3164,7 +3165,7 @@ defmodule BrandoAdmin.Components.Form.Block do
             gallery_objects: sequence_gallery_objects(updated_objects)
           }
 
-          Changeset.put_assoc(ref_changeset, :gallery, updated_gallery)
+          put_ref_gallery(ref_changeset, updated_gallery)
         end
     end
   end
@@ -3194,7 +3195,7 @@ defmodule BrandoAdmin.Components.Form.Block do
           gallery_objects: sequence_gallery_objects(updated_objects)
         }
 
-        Changeset.put_assoc(ref_changeset, :gallery, updated_gallery)
+        put_ref_gallery(ref_changeset, updated_gallery)
     end
   end
 
@@ -3222,7 +3223,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         gallery_objects: sequence_gallery_objects(updated_objects)
       }
 
-      {Changeset.put_assoc(ref_changeset, :gallery, updated_gallery),
+      {put_ref_gallery(ref_changeset, updated_gallery),
        replace_gallery_object_override(block_changeset, media_keys, index, {:image, new_image.id})}
     else
       {ref_changeset, block_changeset}
@@ -3288,6 +3289,17 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp retarget_gallery_override(%{} = override, media_type, new_id_str) do
     Map.merge(override, %{object_id: new_id_str, object_type: media_type})
   end
+
+  # The rows of a gallery that is not saved, or shown as one (a moved block's,
+  # `BlockField.show_galleries/1`), have no ids to match the new ones by, and a
+  # ref that is not saved has nothing but its `gallery_id` to let go of one by.
+  defp put_ref_gallery(%{data: %{gallery: %{id: nil}}} = ref_changeset, gallery),
+    do: put_ref_gallery(%{ref_changeset | data: %{ref_changeset.data | gallery: nil}}, gallery)
+
+  defp put_ref_gallery(%{data: %{id: nil}} = ref_changeset, nil),
+    do: ref_changeset |> Changeset.put_assoc(:gallery, nil) |> Changeset.put_change(:gallery_id, nil)
+
+  defp put_ref_gallery(ref_changeset, gallery), do: Changeset.put_assoc(ref_changeset, :gallery, gallery)
 
   defp sequence_gallery_objects(gallery_objects) do
     gallery_objects
@@ -3411,7 +3423,8 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   defp preserve_gallery_object(obj) do
-    Map.take(obj, [:id, :image_id, :video_id, :gallery_id, :sequence, :creator_id])
+    obj
+    |> Galleries.slim_gallery_object()
     |> maybe_add_association(:image, obj)
     |> maybe_add_association(:video, obj)
   end

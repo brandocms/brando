@@ -113,7 +113,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
+  alias Brando.Content.Ref
   alias Brando.EditSession
+  alias Brando.Galleries
   alias Brando.Tracing
   alias BrandoAdmin.Components.AIAction
   alias BrandoAdmin.Components.Form.Block
@@ -633,6 +635,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
                 base
                 |> module.changeset(params, user_id, true)
                 |> BlockIdentity.keep_entry_block(identities, restored)
+                |> show_galleries(user_id)
                 |> Params.snapshot()
 
               full = Map.update!(full, "block", &Params.overlay_block(&1, forms))
@@ -1482,7 +1485,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       socket
       |> materialize_base_struct(uid)
       |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
-      |> without_params()
+      |> as_shown(socket)
       |> to_form(as: "entry_block", id: "entry_block_form-#{uid}")
 
     socket =
@@ -1814,11 +1817,38 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # A moved child mounts with the identity a save would write.
     socket
     |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
-    |> without_params()
+    |> as_shown(socket)
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
-  defp without_params(changeset), do: map_changesets(changeset, &%{&1 | params: nil})
+  # What a form is made of. Without params: they say what the changes do, and a
+  # block casts the forms of the blocks in it once more, over them.
+  defp as_shown(changeset, socket),
+    do: changeset |> map_changesets(&%{&1 | params: nil}) |> show_galleries(socket.assigns.current_user.id)
+
+  # A ref of a block moved to another parent has only the id of a gallery that
+  # was not changed (`Ops.moved_params/2`). In a form it also has what the
+  # gallery holds, for the editor to see and change: as the ref's data, so it
+  # is no change by itself. Nor is the creator the next event gives an object
+  # without one. A save must not have it, as it would write the block another
+  # gallery.
+  defp show_galleries(changeset, user_id) do
+    map_changesets(changeset, fn
+      %{data: %Ref{id: nil, gallery: %Ecto.Association.NotLoaded{}}, changes: %{gallery_id: id} = changes} = ref
+      when not is_nil(id) and not is_map_key(changes, :gallery) ->
+        case Galleries.unsaved_copy(nil, id) do
+          {:ok, gallery} ->
+            objects = Enum.map(gallery.gallery_objects, &%{&1 | creator_id: &1.creator_id || user_id})
+            %{ref | data: %{ref.data | gallery: %{gallery | gallery_objects: objects}}}
+
+          {:error, _gone} ->
+            ref
+        end
+
+      changeset ->
+        changeset
+    end)
+  end
 
   # A row a copy holds and the entry no longer has is cast as a new one. Its
   # params still say the id it had, and a form with it posts a saved row's
@@ -2193,7 +2223,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
 
       {:ok, child} = build_child_changeset(moved_socket, uid)
-      moved = moved_child_changeset(child, socket.assigns.current_user.id)
+      moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket)
       show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket
