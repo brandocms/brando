@@ -1,4 +1,4 @@
-defmodule Brando.Migrations.Brando260AddEntryRecoveryTest do
+defmodule Brando.Migrations.Brando261AddEntryRecoveryTest do
   # Not async: its DDL locks public.environments until the test ends, so tests beside it that use
   # tenancy would wait
   use Brando.ConnCase
@@ -11,7 +11,7 @@ defmodule Brando.Migrations.Brando260AddEntryRecoveryTest do
   alias Brando.Drafts
   alias Brando.Tenant.Registry
 
-  @file_name "brando_260_add_entry_recovery.exs"
+  @file_name "brando_261_add_entry_recovery.exs"
   @tables ["entry_recovery_drafts", "entry_recovery_edits"]
 
   defp definitions(table),
@@ -21,24 +21,24 @@ defmodule Brando.Migrations.Brando260AddEntryRecoveryTest do
     {:ok, site} =
       Registry.create_site(%{
         name: "Upgrade",
-        key: "upgrade-260",
+        key: "upgrade-261",
         languages: ["en"],
         default_language: "en",
         status: :active
       })
 
     for key <- keys, do: {:ok, _} = Registry.create_environment(site, %{name: key, key: key, live: key == "production"})
-    for key <- keys, do: "tenant_upgrade-260_#{key}"
+    for key <- keys, do: "tenant_upgrade-261_#{key}"
   end
 
-  defp before_260 do
+  defp before_261 do
     query!("DROP TABLE public.entry_recovery_edits, public.entry_recovery_drafts")
     query!("ALTER TABLE public.environments DROP COLUMN content_id")
   end
 
   test "adds the drafts and a name for each environment's content, and rolls back" do
     expected = Enum.map(@tables, &definitions/1)
-    before_260()
+    before_261()
     prefixes = environments!(["production", "staging"])
 
     version = up(@file_name)
@@ -50,8 +50,8 @@ defmodule Brando.Migrations.Brando260AddEntryRecoveryTest do
 
     # The previous release creates environments without the column
     query!("INSERT INTO public.environments (site_id, name, key, live, inserted_at, updated_at)
-            SELECT id, 'Old', 'old', false, now(), now() FROM public.sites WHERE key = 'upgrade-260'")
-    assert {:ok, <<_::binary-size(36)>>} = Registry.content_id("tenant_upgrade-260_old")
+            SELECT id, 'Old', 'old', false, now(), now() FROM public.sites WHERE key = 'upgrade-261'")
+    assert {:ok, <<_::binary-size(36)>>} = Registry.content_id("tenant_upgrade-261_old")
 
     down(@file_name, version)
 
@@ -61,7 +61,7 @@ defmodule Brando.Migrations.Brando260AddEntryRecoveryTest do
 
   test "unsaved copies stop expiring, whatever lifetime they had, and closed ones do not" do
     user = Brando.Factory.insert(:random_user)
-    before_260()
+    before_261()
 
     copy = fn attrs ->
       {:ok, copy} =
@@ -86,7 +86,7 @@ defmodule Brando.Migrations.Brando260AddEntryRecoveryTest do
   end
 
   test "rolling back is refused while a draft holds unsaved work, and names none of it" do
-    before_260()
+    before_261()
     version = up(@file_name)
     owner = Brando.Factory.insert(:random_user)
     draft = draft(Brando.Factory.insert(:page), owner)

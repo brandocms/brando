@@ -1,4 +1,4 @@
-defmodule Brando.Repo.Migrations.Brando260AddEntryRecovery do
+defmodule Brando.Repo.Migrations.Brando261AddEntryRecovery do
   use Ecto.Migration
 
   # Unsaved work, one draft per account, named form, entry and edit session:

@@ -575,7 +575,7 @@ sender first, before the first compile.
   check with `Brando.Plug.Lockdown.authorize_session/1`. Recompile the
   router with the plug in the public pipeline. Keep configured locks
   through the [rollout](installation.md#upgrading-a-site-with-lockdown).
-- **Recovery copies.** Apply `brando_260_add_entry_recovery` in all
+- **Recovery copies.** Apply `brando_261_add_entry_recovery` in all
   applications before starting the new release. Unsaved recovery copies no
   longer expire, those from before the upgrade included. Remove
   `:draft_retention_days` and `:resolved_draft_retention_days` from
