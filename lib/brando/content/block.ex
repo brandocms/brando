@@ -302,12 +302,38 @@ defmodule Brando.Content.Block do
   end
 
   defp cast_table_rows(changeset, user, definitions) do
-    cast_assoc(changeset, :table_rows,
+    changeset
+    |> cast_assoc(:table_rows,
       with: &table_row_changeset(&1, &2, &3, user, definitions.rows),
       drop_param: :drop_table_row_ids,
       sort_param: :sort_table_row_ids
     )
+    |> own_row_sync_uids()
   end
+
+  # A sync uid names one of the block's rows: a new row does not take one
+  # that a row the block keeps, or a new row before it, has. (The changes are
+  # edited in place: `put_change/3` would cast the relation again.)
+  defp own_row_sync_uids(%{changes: %{table_rows: rows}} = changeset) do
+    kept = for row <- rows, row.action not in [:insert, :replace], do: row_sync_uid(row)
+
+    {rows, _taken} =
+      Enum.map_reduce(rows, MapSet.new(kept), fn
+        %{action: :insert} = row, taken ->
+          uid = row_sync_uid(row)
+
+          if MapSet.member?(taken, uid),
+            do: {Ecto.Changeset.force_change(row, :sync_uid, Brando.Utils.generate_uid()), taken},
+            else: {row, MapSet.put(taken, uid)}
+
+        row, taken ->
+          {row, taken}
+      end)
+
+    put_in(changeset.changes.table_rows, rows)
+  end
+
+  defp own_row_sync_uids(changeset), do: changeset
 
   def table_row_changeset(table_row, attrs, position, user, definitions \\ VarGuard.no_definitions()) do
     attrs = drop_vanished_rows(attrs, table_row, [:vars])
@@ -324,12 +350,18 @@ defmodule Brando.Content.Block do
     |> change(sequence: position)
   end
 
-  defp put_table_row_sync_uid(changeset) do
-    case Ecto.Changeset.get_field(changeset, :sync_uid) do
-      nil -> put_change(changeset, :sync_uid, Brando.Utils.generate_uid())
-      _ -> changeset
+  # A new row is the one its params name, through every cast from the one
+  # that adds it to the save. A saved row's sync uid is its own, once it is
+  # stored with one.
+  defp put_table_row_sync_uid(%{params: params} = changeset) do
+    cond do
+      row_sync_uid(changeset) -> changeset
+      valid_uid?(params["sync_uid"]) -> put_change(changeset, :sync_uid, params["sync_uid"])
+      true -> put_change(changeset, :sync_uid, Brando.Utils.generate_uid())
     end
   end
+
+  defp row_sync_uid(row), do: Ecto.Changeset.get_field(row, :sync_uid)
 
   def block_identifier_changeset(block_identifier, attrs, position, _user) do
     block_identifier

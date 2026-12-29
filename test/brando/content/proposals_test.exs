@@ -1467,6 +1467,9 @@ defmodule Brando.Content.ProposalsTest do
       block = load(c.work, c.user).entry_blocks |> List.last() |> Map.get(:block)
       rows = Enum.map(block.table_rows, fn row -> Map.new(row.vars, &{&1.key, &1.value || &1.value_boolean}) end)
       assert rows == [%{"day" => "Monday", "open" => true}, %{"day" => "Sunday", "open" => false}]
+      # an editor's form names a row by it from the first render
+      assert [monday, sunday] = Enum.map(block.table_rows, & &1.sync_uid)
+      assert is_binary(monday) and is_binary(sunday) and monday != sunday
 
       bad = [%SetBlockTable{target: target, block_uid: c.intro_uid, rows: [%{day: "x"}]}]
       assert {:ok, %{problems: [%{code: :unsupported_value}]}} = Proposals.propose(bad, c.user)

@@ -16,6 +16,9 @@ defmodule Mix.Tasks.Brando.MigrateToTenant do
 
       mix brando.migrate_to_tenant --site-key=my-site --move
 
+  Either way the editors' unsaved work moves with the content: recovery drafts
+  and copies are offered on the new site, not on the installation it came from.
+
   Moving is a catalog operation, so it does not rewrite table data and is
   therefore constant-time regardless of installation size. It leaves no legacy
   rows behind, so take a restorable backup first.
@@ -211,10 +214,11 @@ defmodule Mix.Tasks.Brando.MigrateToTenant do
 
   defp incomplete_remedy(site_key, :media) do
     """
-    To finish, fix the cause, then copy the media and
-    create Staging:
+    To finish, fix the cause, then give the editors'
+    unsaved work to the site, copy the media and create Staging:
 
         mix run -e 'site = Brando.Tenant.Registry.get_site_by_key("#{site_key}")
+          :ok = Brando.Drafts.change_scope("tenant_#{site_key}_production")
           :ok = #{inspect(media_migrator())}.migrate(site)
           #{create_staging_command()}
           #{copy_staging_command()}'

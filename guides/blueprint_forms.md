@@ -152,6 +152,15 @@ a revision as a working copy stay in the editor for the next save. This
 also applies when the editor takes over the working copy in another tab
 or restores it after reloading.
 
+A row someone adds to a table in a block is there for everyone at once.
+Others can type in it, pick or upload an image, file or video for it, move
+it and save it before the editor who added it has saved. Removing a row
+stands: typing that reaches the server afterwards does not bring it back,
+and an upload that finishes afterwards stays in the library. A form that
+comes back after a lost connection or a server restart keeps the rows its
+editor removed or moved without saving, and leaves out rows others have
+deleted in the meantime.
+
 ### Rows stored in the entry
 
 In an `embeds_many` or `embeds_one`, every row and every input in it is an

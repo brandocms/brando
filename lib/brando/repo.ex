@@ -131,6 +131,23 @@ defmodule Brando.Repo do
     repo().update_all(queryable, updates, put_prefix(opts, queryable))
   end
 
+  @doc """
+  Takes the next ID of `schema`'s table from its sequence, for a row to be
+  inserted with it. `nil` when no sequence gives the table's IDs.
+  """
+  @spec next_id(module()) :: integer() | nil
+  def next_id(schema) do
+    prefix = schema.__schema__(:prefix) || Brando.Tenant.current_prefix() || "public"
+
+    table =
+      Enum.map_join([prefix, schema.__schema__(:source)], ".", &("\"" <> String.replace(&1, "\"", "\"\"") <> "\""))
+
+    %{rows: [[id]]} =
+      Ecto.Adapters.SQL.query!(repo(), "SELECT nextval(pg_get_serial_sequence($1, 'id'))", [table])
+
+    id
+  end
+
   @after_commit :brando_repo_after_commit
   @transaction_values :brando_repo_transaction_values
 

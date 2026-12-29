@@ -488,6 +488,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert carried.order == ["a", "b"]
     end
 
+    # A change alone would be stored as a new ref without a name
+    test "a ref the other writer took goes with the change in it, one it added stays" do
+      rows = fn ids ->
+        refs = for id <- ids, do: %{id: id, uid: "r#{id}"}
+        Ops.from_entry_blocks([put_in(entry_block("a", 1, 10), [:block, :refs], refs)])
+      end
+
+      {old_base, new_base} = {rows.([7, 8]), rows.([8, 9])}
+      names = [%{"id" => 7}, %{"id" => 8}]
+      change = &{:set_field, "a", ["block", {:at, "refs", {"id", &1}, names}, "description"], "editor", nil}
+      refs = &(&1 |> Ops.materialize_root("a") |> elem(1) |> get_in(["block", "refs"]))
+      expected = [%{"id" => 8, "description" => "editor"}, %{"id" => 9}]
+
+      {carried, []} = old_base |> apply!(change.(7)) |> apply!(change.(8)) |> Ops.carry(old_base, new_base)
+      assert refs.(carried) == expected
+
+      # and when the changes arrive after the write
+      assert new_base |> apply!(change.(7)) |> apply!(change.(8)) |> refs.() == expected
+    end
+
     # `{:carry, state, base}` (a rejoin, a recovery copy) lands on live
     # session state, where a root can hold another editor's changes: an
     # `:update` replaced the root's whole diff, so those changes went without
@@ -564,7 +584,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       live = apply!(base, {:set_field, "b", ["block", "table_rows"], {:list, rows_then, rows_then ++ [added]}, 0})
 
       held = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5}]}}})
-      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [hd(rows_then), added]
+      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [%{"id" => 5}, added]
     end
 
     # A gallery's objects sit under a map in a ref, so a diff holds them

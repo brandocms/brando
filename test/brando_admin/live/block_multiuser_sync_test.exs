@@ -91,26 +91,10 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
   end
 
   test "undo during the first save keeps the new table row's identity across a peer's save", c do
-    template = Repo.insert!(%Brando.Content.TableTemplate{uid: Brando.Utils.generate_uid(), name: "Names"})
-
-    Repo.insert!(%Brando.Content.Var{
-      type: :string,
-      key: "name",
-      label: %{"en" => "Name"},
-      table_template_id: template.id,
-      sequence: 0
-    })
-
-    table =
-      Fixtures.module!(c.user, "Names", "{% for row in table_rows %}{{ row.name }}{% endfor %}",
-        table_template_id: template.id
-      )
-
     a = create(c.conn)
-    uid = insert(a, table)
-    a |> element("#block-#{uid} [data-testid=add-table-row]") |> render_click()
-    settle(a)
-    set(a, uid, ["entry_block", "block", "table_rows", "0", "vars", "0", "value"], "Alba")
+    uid = insert(a, table(c.user))
+    add_row(a, uid)
+    set(a, uid, name_path(0), "Alba")
 
     token = collect(a)
     delete_block(a, uid)
@@ -128,6 +112,182 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert {saved.id, saved.sync_uid} == {original.id, original.sync_uid}
     assert [%{value: "Alba"}] = saved.vars
     assert hd(saved.vars).id == hd(original.vars).id
+  end
+
+  test "a new table row edited and moved during the first save is the one that save wrote", c do
+    a = create(c.conn)
+    uid = insert(a, table(c.user))
+
+    # the rows hold the same value until the save has read them
+    for n <- 0..1 do
+      add_row(a, uid)
+      set(a, uid, name_path(n), "Alba")
+    end
+
+    keys = row_keys(a, uid)
+    token = collect(a)
+    set(a, uid, name_path(1), "Beta")
+    set(a, uid, ~w(entry_block block sort_table_row_ids), ["1", "0"])
+    page = finish_create(a, token)
+    assert [alba, beta] = saved_rows(page)
+    assert [{"Alba", _}, {"Alba", _}] = [names(alba), names(beta)]
+
+    b = open(c.other_conn, page)
+    assert row_keys(b, uid) == Enum.reverse(keys)
+    save(b)
+
+    assert [saved_beta, saved_alba] = saved_rows(page)
+    assert names(saved_beta) == {"Beta", elem(names(beta), 1)}
+    assert names(saved_alba) == names(alba)
+    assert {saved_beta.id, saved_beta.sync_uid} == {beta.id, beta.sync_uid}
+    assert {saved_alba.id, saved_alba.sync_uid} == {alba.id, alba.sync_uid}
+  end
+
+  # The browser sent the typing before it heard that the entry was saved: the
+  # form has the saved rows by then, and the inputs still name them as new
+  test "typing sent while the first save writes is saved in the rows it wrote", c do
+    a = create(c.conn)
+    text = insert(a, header(c.user))
+    type(a, text, "Alpha")
+    uid = insert(a, table(c.user))
+
+    for {name, n} <- Enum.with_index(~w(Alba Beta)) do
+      add_row(a, uid)
+      set(a, uid, name_path(n), name)
+    end
+
+    token = collect(a)
+    html = render(a)
+    save = html |> form_params("#page_form_form") |> put_in(["page", "status"], "draft") |> Plug.Conn.Query.encode()
+
+    typed =
+      for {uid, path, value} <- [{uid, name_path(0), "Albany"}, {text, text_path(), "Alphabet"}] do
+        params = html |> form_params("#entry_block_form-#{uid}") |> put_in(path, value) |> Map.put("_target", path)
+        {cid_of(a, "#entry_block_form-#{uid}"), Plug.Conn.Query.encode(params)}
+      end
+
+    form = cid_of(a, "#page_form-el")
+
+    queue_events(a, fn push ->
+      push.(form, "hook", "save_form", %{"token" => token, "form" => save})
+      for {cid, params} <- typed, do: push.(cid, "form", "validate_block", params)
+    end)
+
+    "/admin/pages/update/" <> id = assert_patch(a)
+    page = Repo.get!(Brando.Pages.Page, id)
+
+    written = fn ->
+      for %{block: block} <- rows(page), do: {Enum.map(block.table_rows, &{&1.id, names(&1)}), block.refs}
+    end
+
+    assert [{[], [ref]}, {[{alba, {"Alba", alba_cell}}, beta], []}] = written.()
+
+    save(a)
+    assert [{[], [saved_ref]}, {[{^alba, {"Albany", ^alba_cell}}, ^beta], []}] = written.()
+    assert {saved_ref.id, saved_ref.data.data.text} == {ref.id, "Alphabet"}
+  end
+
+  test "new table rows keep their identity through a refused first save and the retry", c do
+    a = create(c.conn)
+    uid = insert(a, table(c.user))
+
+    for n <- 0..1 do
+      add_row(a, uid)
+      set(a, uid, name_path(n), "Alba")
+    end
+
+    keys = row_keys(a, uid)
+    # the page's title is required
+    a |> form("#page_form_form", %{"page" => %{"title" => ""}}) |> render_change()
+    token = collect(a)
+    push_save(a, "page_form", %{"token" => token}, &put_in(&1, ["page", "status"], "draft"))
+    assert Repo.all(Brando.Pages.Page) == []
+    set(a, uid, name_path(1), "Beta")
+    assert row_keys(a, uid) == keys
+
+    a |> form("#page_form_form", %{"page" => %{"title" => "Names"}}) |> render_change()
+    page = finish_create(a, collect(a))
+    assert Enum.map(saved_rows(page), &{"row-#{&1.sync_uid}", hd(&1.vars).value}) == Enum.zip(keys, ~w(Alba Beta))
+  end
+
+  test "a colleague types in a new table row of a child block, which is saved once", c do
+    section = Fixtures.module!(c.user, "Team Section", "<section>{{ content }}</section>", multi: true)
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Table")
+    row = insert_row!(c, page, section, nil)
+    child = insert_row!(c, page, table(c.user, parent_id: section.id), row)
+    a = open(c.conn, page)
+    b = open(c.other_conn, page)
+
+    add_row(a, child.uid)
+    await(fn -> length(row_keys(b, child.uid)) == 1 end)
+    set_child(b, child.uid, ~w(child_block table_rows 0 vars 0 value), "Alba")
+    await(fn -> child_names(a, child.uid) == ["Alba"] end)
+    set_child(a, child.uid, ~w(child_block table_rows 0 vars 0 value), "Beta")
+    await(fn -> child_names(b, child.uid) == ["Beta"] end)
+    [key] = row_keys(a, child.uid)
+    assert row_keys(b, child.uid) == [key]
+
+    save(b)
+    assert [%{block: %{children: [%{table_rows: [saved]}]}}] = rows(page)
+    assert {"row-#{saved.sync_uid}", hd(saved.vars).value} == {key, "Beta"}
+  end
+
+  test "a child block's form that comes back after a restart keeps its removed and moved rows", c do
+    section = Fixtures.module!(c.user, "Team Section", "<section>{{ content }}</section>", multi: true)
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Restart")
+    row = insert_row!(c, page, section, nil)
+    child = insert_row!(c, page, table(c.user, parent_id: section.id), row)
+    a = open(c.conn, page)
+
+    for {name, n} <- Enum.with_index(~w(Alba Beta Cora)) do
+      add_row(a, child.uid)
+      set_child(a, child.uid, ~w(child_block table_rows #{n} vars 0 value), name)
+    end
+
+    a |> with_target(cid_of(a, "#page_form-el")) |> render_hook("save_redirect_target", %{})
+    a |> form("#page_form_form") |> render_submit()
+    assert_push_event(a, "b:submit", %{}, 5_000)
+    a |> form("#page_form_form") |> render_submit()
+
+    set_child(a, child.uid, ~w(child_block drop_table_row_ids), ["0"])
+    set_child(a, child.uid, ~w(child_block sort_table_row_ids), ["1", "0"])
+    set_child(a, child.uid, ~w(child_block table_rows 1 vars 0 value), "Bella")
+    params = a |> render() |> recovery_params("#child_block_form-#{child.uid}")
+
+    kill_live(a)
+    a = open(c.conn, page)
+    assert child_names(a, child.uid) == ~w(Alba Beta Cora)
+    # as the browser has it: `render_change/2` would add the form's own inputs
+    form = cid_of(a, "#child_block_form-#{child.uid}")
+    queue_events(a, & &1.(form, "form", "validate_block", Plug.Conn.Query.encode(params)))
+    await(fn -> child_names(a, child.uid) == ~w(Cora Bella) end)
+
+    save(a)
+    assert [%{block: %{children: [%{table_rows: saved}]}}] = rows(page)
+    assert saved |> Enum.sort_by(& &1.sequence) |> Enum.map(&hd(&1.vars).value) == ~w(Cora Bella)
+  end
+
+  test "the first row a colleague puts in a table is in the preview when the other types in it", c do
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Preview Table")
+    %{uid: uid} = insert_row!(c, page, table(c.user), nil)
+    a = open(c.conn, page)
+    b = open(c.other_conn, page)
+    open_preview(b)
+
+    add_row(a, uid)
+    await(fn -> length(row_keys(b, uid)) == 1 end)
+    set(b, uid, name_path(0), "Alba")
+    await(fn -> preview_shows?(uid, "Alba") end)
+  end
+
+  # A block of the preview that changed, among the updates it was sent
+  defp preview_shows?(uid, text) do
+    receive do
+      %Phoenix.Socket.Broadcast{event: "update_block", payload: %{uid: ^uid, rendered_html: html}} ->
+        html =~ text or preview_shows?(uid, text)
+    after
+      0 -> false
+    end
   end
 
   test "a child moved during the first save stays in its new row when the old one is deleted", c do
@@ -180,6 +340,59 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     Fixtures.module!(user, "Styled Header", "{% ref refs.h1 %}",
       refs: [Fixtures.ref("h1", %{type: "header", data: %{text: "Header Text", level: 1}})]
     )
+  end
+
+  defp table(user, opts \\ []) do
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: Brando.Utils.generate_uid(), name: "Names"})
+
+    Repo.insert!(%Brando.Content.Var{
+      type: :string,
+      key: "name",
+      label: %{"en" => "Name"},
+      table_template_id: template.id,
+      sequence: 0
+    })
+
+    Fixtures.module!(
+      user,
+      "Names",
+      "{% for row in block.table_rows %}{{ row.name }}{% endfor %}",
+      [table_template_id: template.id] ++ opts
+    )
+  end
+
+  defp add_row(view, uid) do
+    view |> element("[data-block-uid='#{uid}'] [data-testid=add-table-row]") |> render_click()
+    settle(view)
+  end
+
+  defp name_path(row), do: ~w(entry_block block table_rows #{row} vars 0 value)
+
+  defp row_keys(view, uid) do
+    view
+    |> render()
+    |> Floki.parse_document!()
+    |> Floki.attribute("#block-#{uid}-table-frame [data-table-row-key]", "data-table-row-key")
+  end
+
+  defp saved_rows(page) do
+    [%{block: %{table_rows: table_rows}}] = rows(page)
+    Enum.sort_by(table_rows, & &1.sequence)
+  end
+
+  # A row's name and the id of the cell that holds it
+  defp names(%{vars: [cell]}), do: {cell.value, cell.id}
+
+  defp child_params(view, uid), do: view |> render() |> form_params("#child_block_form-#{uid}")
+
+  defp set_child(view, uid, path, value) do
+    params = view |> child_params(uid) |> put_in(path, value) |> Map.put("_target", path)
+    view |> element("#child_block_form-#{uid}") |> render_change(params)
+  end
+
+  defp child_names(view, uid) do
+    rows = view |> child_params(uid) |> get_in(~w(child_block table_rows))
+    for {_index, row} <- Enum.sort(rows || %{}), do: get_in(row, ~w(vars 0 value))
   end
 
   defp team(user) do

@@ -319,23 +319,61 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
     assert stored(dir) == ["photo.jpg"]
   end
 
+  # The rows of a table all hold the same variables
+  test "uploads into one variable of two rows both arrive, and a new one replaces its row's", c do
+    manager = mount_manager(c.conn, c.page)
+    body = File.read!(@fixture)
+    topic = "form:#{Ecto.UUID.generate()}"
+    Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
+
+    portrait = fn row_key ->
+      %{
+        "kind" => "entry_var",
+        "component_id" => "block-table",
+        "row_key" => row_key,
+        "var_key" => "portrait",
+        "path" => [],
+        "asset_type" => "image",
+        "config_target" => "default",
+        "deliver_topic" => topic
+      }
+    end
+
+    uploads =
+      for {name, row_key} <- [{"alice.jpg", "row-alice"}, {"bob.jpg", "row-bob"}, {"bob-2.jpg", "row-bob"}],
+          do: {intake(manager, name, byte_size(body), "image/jpeg", portrait.(row_key)), name}
+
+    for {ref, name} <- uploads, do: transfer(manager, ref, name, body, "image/jpeg")
+
+    arrived =
+      for _ <- 1..2 do
+        assert_receive {:asset_ready, %{"row_key" => row_key}, image}
+        {row_key, Path.basename(image.path)}
+      end
+
+    assert arrived == [{"row-alice", "alice.jpg"}, {"row-bob", "bob-2.jpg"}]
+    refute_receive {:asset_ready, _target, _asset}, 100
+  end
+
   defp mount_manager(conn, page) do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     find_live_child(view, "brando-upload-manager-lv")
   end
 
-  defp intake(manager, filename, size, type) do
+  defp intake(manager, filename, size, type, target \\ nil) do
     before = manager |> items() |> Map.keys() |> MapSet.new()
+
+    meta_image = %{
+      "kind" => "entry_field",
+      "field" => "meta_image",
+      "asset_type" => "image",
+      "config_target" => "default",
+      "deliver_topic" => "form:#{Ecto.UUID.generate()}"
+    }
 
     render_hook(manager, "intake", %{
       "files" => [%{"index" => 0, "name" => filename, "size" => size, "type" => type}],
-      "target" => %{
-        "kind" => "entry_field",
-        "field" => "meta_image",
-        "asset_type" => "image",
-        "config_target" => "default",
-        "deliver_topic" => "form:#{Ecto.UUID.generate()}"
-      }
+      "target" => target || meta_image
     })
 
     [ref] = manager |> items() |> Map.keys() |> Enum.reject(&MapSet.member?(before, &1))

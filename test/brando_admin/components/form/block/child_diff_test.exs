@@ -96,17 +96,17 @@ defmodule BrandoAdmin.Components.Form.Block.ChildDiffTest do
     end
   end
 
-  test "a moved child accepts only its own table row identities, each once", ctx do
+  test "a moved child's table rows keep the sync uids they are posted with, each once", ctx do
     rows = for uid <- ~w(first second), do: %TableRow{sync_uid: uid, vars: []}
     moved = %{ctx.child | id: nil, table_rows: rows}
     socket = socket_for(Changeset.change(moved), ctx.entry_block.entry, ctx.user)
 
-    posted = for uid <- ~w(second second forged), do: %{"sync_uid" => uid}
+    posted = for uid <- ["second", "second", "first", "--><script>"], do: %{"sync_uid" => uid}
     {socket, _op} = validate(socket, "table_rows", %{"table_rows" => posted})
-    [kept, duplicate, unknown] = Changeset.get_field(socket.assigns.form.source, :table_rows)
-    assert kept.sync_uid == "second"
+    [kept, duplicate, first, malformed] = Changeset.get_field(socket.assigns.form.source, :table_rows)
+    assert {kept.sync_uid, first.sync_uid} == {"second", "first"}
     refute duplicate.sync_uid in [nil, "first", "second"]
-    refute unknown.sync_uid in [nil, "first", "second", "forged", duplicate.sync_uid]
+    refute malformed.sync_uid in [nil, "first", "second", "--><script>", duplicate.sync_uid]
   end
 
   test "two sequential edits on a persisted child both survive", ctx do

@@ -301,7 +301,7 @@ defmodule Brando.Content.SharedLibrary do
         lock_entry(kind, id, prefix)
 
         with %{} = override <- get_override(kind, id, prefix, lock: true),
-             {:ok, _deleted} <- Repo.delete(override, prefix: prefix) do
+             {:ok, _deleted} <- delete_override(override, prefix) do
           override_changed(prefix, kind, id)
         else
           nil -> Repo.rollback(:not_customized)
@@ -325,7 +325,7 @@ defmodule Brando.Content.SharedLibrary do
 
       with override when not is_nil(override) <- get_override(kind, id, prefix, lock: true),
            shared when not is_nil(shared) <- get_public(kind, id),
-           {:ok, _deleted} <- Repo.delete(override, prefix: prefix),
+           {:ok, _deleted} <- delete_override(override, prefix),
            {:ok, replacement} <- create_override(kind, shared, prefix, user, override.uid) do
         override_changed(prefix, kind, id)
         replacement
@@ -335,6 +335,10 @@ defmodule Brando.Content.SharedLibrary do
       end
     end)
   end
+
+  # A container's or palette's has a form of its own, with unsaved work
+  defp delete_override(override, prefix),
+    do: Tenant.with_prefix(prefix, fn -> override |> Brando.Drafts.delete_with_drafts() |> Repo.delete() end)
 
   @doc "Acknowledges the current shared version without replacing local changes."
   def dismiss_update(kind, id, %Site{} = site, prefix, user \\ :system) when kind in @kinds do

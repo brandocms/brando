@@ -3283,7 +3283,7 @@ defmodule Brando.Content.Proposals do
         op.rows
         |> Enum.with_index()
         |> Enum.map(fn {row, sequence} ->
-          %{sequence: sequence, vars: Enum.map(vars, &table_var(&1, row))}
+          %{sync_uid: Brando.Utils.generate_uid(), sequence: sequence, vars: Enum.map(vars, &table_var(&1, row))}
         end)
 
       Changeset.put_assoc(block, :table_rows, rows)

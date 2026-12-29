@@ -89,22 +89,76 @@ defmodule Brando.Content.BlockAuditTest do
 
   test "a block a recovery copy mentions is not removable", c do
     loose = block()
+    insert_copy(c, loose, "public")
+    assert %{status: :held_by_draft} = tree(BlockAudit.scan(), loose)
+  end
 
+  defp insert_copy(c, block, scope) do
     Repo.insert!(%EntryDraft{
       id: Ecto.UUID.generate(),
-      scope: "public",
+      scope: scope,
       owner_id: c.user.id,
       entry_type: "Elixir.Brando.Pages.Page",
       entry_id: c.page.id,
       form_name: "page_form",
       generation: 1,
       base_fingerprint: "x",
-      payload: %{"blocks" => [%{"uid" => loose.uid}]},
+      payload: %{"blocks" => [%{"uid" => block.uid}]},
       checksum: "x",
       expires_at: DateTime.add(DateTime.utc_now(), 3600)
     })
+  end
 
-    assert %{status: :held_by_draft} = tree(BlockAudit.scan(), loose)
+  test "a block an unsaved edit is in, or holds, is not removable until the edit is gone", c do
+    import Brando.Test.RecoveryDrafts
+
+    [edited, inserted, other] = for _ <- 1..3, do: block()
+    draft = draft(c.page, c.user)
+
+    edits = [
+      edit("text", "Hello", 1, address: ["blocks", edited.uid, "text"]),
+      edit("block", %{"uid" => inserted.uid}, 2)
+    ]
+
+    {:ok, :open} = store(draft, edits)
+
+    scan = BlockAudit.scan()
+    assert %{status: :held_by_draft} = tree(scan, edited)
+    assert %{status: :held_by_draft} = tree(scan, inserted)
+    assert %{status: :removable} = tree(scan, other)
+    assert scan.checked.drafts == 1
+
+    {:ok, :settled} = Brando.Drafts.settle(draft, edits)
+    assert %{status: :removable} = tree(BlockAudit.scan(), edited)
+  end
+
+  # A copy of an environment has the same blocks, by the same uids
+  test "unsaved work on another site or on replaced content holds no block here, nor does what was settled", c do
+    import Brando.Test.RecoveryDrafts
+
+    [elsewhere, replaced, settled] = for _ <- 1..3, do: block()
+    insert_copy(c, elsewhere, "tenant_other_production")
+
+    for {block, attrs} <- [
+          {elsewhere, scope: "tenant_other_production"},
+          {replaced, content_id: Ecto.UUID.generate()}
+        ] do
+      other = Repo.insert!(draft(c.page, c.user, attrs))
+
+      Repo.insert!(
+        edit("text", "Hello", 1, draft_id: other.id, address: ["blocks", block.uid], updated_at: DateTime.utc_now())
+      )
+    end
+
+    draft = draft(c.page, c.user)
+    edit = edit("text", "Hello", 1, address: ["blocks", settled.uid])
+    {:ok, :open} = store(draft, [edit, edit("title", "Typed", 2)])
+    assert %{status: :held_by_draft} = tree(BlockAudit.scan(), settled)
+    {:ok, :open} = Brando.Drafts.settle(draft, [edit])
+
+    scan = BlockAudit.scan()
+    for block <- [elsewhere, replaced, settled], do: assert(%{status: :removable} = tree(scan, block))
+    assert scan.checked.drafts == 1
   end
 
   test "remove archives the tree and deletes it with its records; restore puts it back", c do

@@ -150,7 +150,14 @@ download. Restoring loads the copy into the editor as unsaved changes; blocks
 whose module definitions have changed incompatibly are held back for review,
 and **Restore compatible content** loads the rest. **Continue without
 restoring** dismisses the prompt; the copies stay reachable through **Recovery
-copies** until they expire. A successful Save resolves the matching copies.
+copies**. A successful Save resolves the matching copies.
+
+A copy with unsaved work does not expire. It stays until an editor saves or
+discards it, also after the prompt was dismissed and while the entry is in the
+trash, and an image, video or file it holds counts as in use. It is deleted with
+its entry once that is deleted permanently, with its editor's account when that
+is purged, and with its environment or site. When an environment is copied over
+another, work on entries the copy doesn't have is kept for 30 more days.
 
 If an image, file, video or gallery selected in the copy is in the trash or
 has been deleted, the recovery panel lists where it was used. Each affected
@@ -181,19 +188,9 @@ with edits made offline after another tab took over does not apply them:
 they become a recovery copy, which the editing tab offers. Other editors'
 tabs are unaffected; several editors work on one entry together as before.
 
-The `DraftPurger` Oban job runs daily at 04:15 UTC and deletes expired copies.
-Unresolved copies expire after `:draft_retention_days` (default 30); saved,
-discarded or resolved copies after `:resolved_draft_retention_days`
-(default 7):
-
-```elixir
-config :brando,
-  draft_retention_days: 30,
-  resolved_draft_retention_days: 7
-```
-
-The values are read when a copy is written or closed, so changing them affects
-new expiry dates only.
+The `DraftPurger` Oban job runs daily at 04:15 UTC and deletes copies that were
+saved or discarded a week ago or more, and unsaved ones whose entry no longer
+exists: one deleted before its copies went with it, or by the site's own code.
 
 ## Retention
 

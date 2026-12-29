@@ -198,6 +198,33 @@ defmodule Brando.Content.UsageTest do
     refute discarded.id in used
   end
 
+  test "an asset an unsaved edit holds is used until the edit is saved or discarded" do
+    import Brando.Test.RecoveryDrafts
+
+    user = Factory.insert(:random_user)
+    [in_field, in_block, in_payload, saved] = for _ <- 1..4, do: Factory.insert(:image)
+    draft = %{draft(Factory.insert(:page), user) | payload: %{"modules" => [%{"image_id" => in_payload.id}]}}
+
+    {:ok, :open} =
+      store(draft, [
+        edit("meta_image_id", in_field.id, 1),
+        edit("block", %{"refs" => [%{"image_id" => in_block.id}]}, 2),
+        edit("image_id", saved.id, 3),
+        settled("image_id", 3)
+      ])
+
+    [offer] = Brando.Drafts.Store.offers(identity(draft))
+    :ok = Brando.Drafts.dismiss(offer)
+    held = MapSet.new([in_field.id, in_block.id, in_payload.id])
+
+    used = :image |> Usage.used_ids() |> MapSet.new()
+    assert MapSet.subset?(held, used)
+    refute saved.id in used
+
+    :ok = Brando.Drafts.discard(offer)
+    assert MapSet.disjoint?(held, MapSet.new(Usage.used_ids(:image)))
+  end
+
   test "a module's or table template's default value is a use, though not shown in Used in" do
     module = Factory.insert(:module)
     template = Brando.Repo.insert!(%Brando.Content.TableTemplate{uid: Brando.Utils.generate_uid(), name: "Prices"})

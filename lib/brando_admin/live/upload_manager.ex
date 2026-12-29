@@ -1083,7 +1083,8 @@ defmodule BrandoAdmin.UploadManager do
   end
 
   defp destination_key(target) do
-    key = Map.take(target, ~w(deliver_topic kind component_id var_key field path asset_type))
+    # Rows of a table hold the same variables: the row's key tells them apart
+    key = Map.take(target, ~w(deliver_topic kind component_id row_key var_key field path asset_type))
     if target["kind"] in ["entry_field", "entry_field_gallery"], do: Map.delete(key, "component_id"), else: key
   end
 

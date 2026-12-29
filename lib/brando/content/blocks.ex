@@ -2960,14 +2960,12 @@ defmodule Brando.Content.Blocks do
     vars = table_row_struct.vars
 
     table_row_struct
-    |> Map.merge(%{id: nil, block_id: nil, vars: []})
+    # a row of its own, named as one added with Add row is
+    |> Map.merge(%{id: nil, sync_uid: Utils.generate_uid(), block_id: nil, vars: []})
     |> put_in([Access.key(:__meta__), Access.key(:state)], :built)
     |> Changeset.change()
     |> Map.put(:action, :insert)
     |> duplicate_vars(vars, user_id)
-    # A key of its own, as a row added with Add row has, so an upload into
-    # the copy's row reaches it after a reorder (`Block.Render.table/1`)
-    |> BrandoAdmin.Components.Form.Input.SubformHelpers.new_row()
   end
 
   def duplicate_refs(changeset, %Ecto.Association.NotLoaded{}, _) do
