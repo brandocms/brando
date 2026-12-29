@@ -48,6 +48,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   #   isn't the entry's (a transformer's card)
 
   # data owner, :any — the same for any row, nil on the entry itself
+  # data only_row, :string — its key, when it is the row of a one-to-one field
   # data placements, :list — the pictures (`Media.placements/1`)
   # data preview_layout, :atom — the view the admin shows, :grid or :list. Starts
   #   at the blueprint's `layout:` and follows the view switch; never saved.
@@ -106,12 +107,15 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   end
 
   # The row the gallery is in: the fields that lead to it, and its key
-  defp assign_owner(%{assigns: %{row: {_, _} = row}} = socket), do: assign(socket, :owner, row)
+  defp assign_owner(%{assigns: %{row: {_, _} = row}} = socket), do: assign(socket, owner: row, only_row: nil)
 
+  # The rows of a list say their keys in the page. The one of a one-to-one field
+  # doesn't, and can be another by the time an upload lands.
   defp assign_owner(%{assigns: %{field: %{form: form}}} = socket) do
     path = Utils.get_path_from_field_name(form.name)
     fields = Enum.filter(path, &is_atom/1)
-    assign(socket, :owner, if(fields != [], do: {fields, SubformHelpers.path_row_key(form, path)}))
+    key = SubformHelpers.path_row_key(form, path)
+    assign(socket, owner: if(fields != [], do: {fields, key}), only_row: if(fields == path, do: key))
   end
 
   # The open caption or alt text stays with its picture, wherever that is now
@@ -166,7 +170,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
             data-asset-type="image"
             data-field={@field.field}
             data-path={Jason.encode!(if @owner, do: elem(@owner, 0), else: [])}
-            data-row-key={@owner && elem(@owner, 1)}
+            data-row-key={@only_row}
             data-config-target={@config_target}
             data-folder-browser="true"
             data-click-mode="trigger"

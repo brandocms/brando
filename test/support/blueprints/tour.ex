@@ -114,6 +114,25 @@ defmodule Brando.RowsTest.Tour do
 
             input :label, :text
             input :minutes, :number
+            input :photos, :gallery
+          end
+        end
+      end
+    end
+
+    # The stops' galleries are locked
+    form :locked_photos do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :stops do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :label, :text
+            input :photos, :gallery, readonly: true
           end
         end
       end

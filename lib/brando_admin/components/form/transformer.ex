@@ -21,6 +21,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.EntryRows
+  alias BrandoAdmin.Components.Form.Input.Gallery.Media
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.Subform
@@ -345,8 +346,11 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     refused = for {column, _} <- row.errors, name <- [to_string(column), "_unused_#{column}"], do: name
     raw = Map.take(row.params || %{}, refused)
 
+    galleries =
+      for field <- Registers.galleries(module), do: row |> SubformHelpers.current_entries(field) |> Media.placements()
+
     {item.dom_id, Map.take(item.entry, drawn_fields(row, module)), row.errors, raw, item.assets, item.pending,
-     item.replacing}
+     item.replacing, galleries}
   end
 
   # Not what a cast makes up for a new row, another time each time (a uid), nor
@@ -521,6 +525,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
                     video_field={@video_field}
                     relation_module={@relation_module}
                     myself={@myself}
+                    form_id={@form_id}
+                    relation_key={@relation_key}
                     current_user={@current_user}
                   />
                 </div>
@@ -579,6 +585,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
               video_field={@video_field}
               relation_module={@relation_module}
               myself={@myself}
+              form_id={@form_id}
+              relation_key={@relation_key}
               current_user={@current_user}
             />
           </Content.modal>
@@ -827,6 +835,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
           type={input.type}
           current_user={@current_user}
           target={@myself}
+          form_id={input.type == :gallery && @form_id}
+          row={{[@relation_key], @item.key}}
         />
       </div>
     </div>

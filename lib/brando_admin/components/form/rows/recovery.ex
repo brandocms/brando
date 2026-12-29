@@ -23,6 +23,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows, as: Registers
+  alias Brando.Galleries.GalleryObject
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.Rows.Changes
   alias BrandoAdmin.Components.Form.Rows.Grants
@@ -308,7 +310,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   # and what was typed offline. TODO: remove in 0.56
   def page_edits(ctx, params, nil, offline, opts) do
     known = page(ctx, nil)
-    params = part_nameless(ctx, params)
+    params = ctx |> part_nameless(params) |> name_pictures(ctx, Map.to_list(ctx.grants.lists), [])
     typed = for path <- offline, %{key: {:leaf, _, _, _}} = edit <- Changes.event(known, params, path, opts), do: edit
     compared = Changes.event(known, params, nil, Keyword.put(opts, :shown, opened(ctx)))
 
@@ -346,6 +348,75 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
         reduce: params do
       params -> put_in(params[name][index], Map.put(row, "id", "gone-#{index}"))
     end
+  end
+
+  # Such a page names a picture that isn't stored by its image or video alone.
+  # Every page that has it gives it the same key, so it is put in once. When the
+  # gallery holds another use of it by now, nothing tells which of them the
+  # page has, and the gallery stays as it is.
+  defp name_pictures(params, ctx, lists, above) when is_map(params) do
+    for {field, spec} <- lists, name = Atom.to_string(field), %{} = rows <- [params[name]], reduce: params do
+      params ->
+        list = above ++ [field]
+
+        rows =
+          cond do
+            spec.schema == GalleryObject ->
+              name_pictures(rows, ctx, list)
+
+            spec.cardinality == :one ->
+              name_pictures_in(rows, ctx, spec, list, only_row(ctx, list, rows))
+
+            true ->
+              Map.new(rows, fn {n, row} -> {n, name_pictures_in(row, ctx, spec, list, param_key(ctx, list, row))} end)
+          end
+
+        Map.put(params, name, rows)
+    end
+  end
+
+  defp name_pictures(params, _, _, _), do: params
+
+  defp name_pictures_in(row, ctx, spec, list, key),
+    do: name_pictures(row, ctx, Enum.map(Grants.nested(spec), &{&1, Grants.spec_in(spec, &1)}), list ++ [key || ""])
+
+  defp name_pictures(rows, ctx, list) do
+    held =
+      for {key, _} = held <- Rows.rows(ctx, list),
+          media = media(&Rows.value(ctx, list, held, :"#{&1}_id")),
+          do: {key, media}
+
+    posted = for {_, row} <- rows, key = param_key(ctx, list, row), do: key
+
+    {rows, _} =
+      rows
+      |> Enum.sort_by(fn {index, _} -> Integer.parse(index) end)
+      |> Enum.map_reduce(%{}, fn {index, row}, uses ->
+        media = is_map(row) && is_nil(param_key(ctx, list, row)) && media(&row["#{&1}_id"])
+
+        if media do
+          key = "new-page-#{media}-#{uses[media] || 0}"
+          other? = Enum.any?(held, fn {at, used} -> used == media and at not in [key | posted] end)
+          {{index, Map.put(row, if(other?, do: "id", else: "_key"), key)}, Map.update(uses, media, 1, &(&1 + 1))}
+        else
+          {{index, row}, uses}
+        end
+      end)
+
+    Map.new(rows)
+  end
+
+  defp media(value) do
+    Enum.find_value(~w(image video), fn type ->
+      id = value.(type)
+      if id not in [nil, ""], do: "#{type}-#{id}"
+    end)
+  end
+
+  defp param_key(ctx, list, row), do: Registers.canonical_row(list, SubformHelpers.param_key(row), ctx.names)
+
+  defp only_row(ctx, list, row) do
+    param_key(ctx, list, row) || Enum.find_value(Rows.rows(ctx, list), &elem(&1, 0)) || Rows.implicit_key(ctx, list)
   end
 
   defp told?(ctx, %{key: {:member, list, row, _}} = edit, added),
@@ -400,13 +471,29 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
          false <- in_session?(ctx, key) do
       case {operation["op"], posted} do
         {"type", %{^key => value}} -> typed_over(ctx, key, Map.put(operation, "value", value))
-        {"type", _} -> []
+        {"type", _} -> if(unset?(ctx, key, posted), do: [Map.put(operation, "value", nil)], else: [])
+        {"add", _} -> if(shows?(ctx, key, posted), do: [operation], else: [])
         _ -> [operation]
       end
     else
       _ -> []
     end
   end
+
+  # A picture on the page has an image or a video. One in a transformer's card
+  # isn't among the inputs, and nothing says which it was.
+  defp shows?(ctx, {:member, list, row, _}, posted) do
+    not picture?(ctx, list) or
+      Enum.any?([:image_id, :video_id], &(posted[Registers.leaf(list, row, &1)] not in [nil, ""]))
+  end
+
+  # A setting its editor has taken off a picture isn't on the page any more
+  defp unset?(ctx, {:leaf, list, row, {_, _}}, posted),
+    do: picture?(ctx, list) and is_map_key(posted, Registers.leaf(list, row, :image_id))
+
+  defp unset?(_, _, _), do: false
+
+  defp picture?(ctx, list), do: Rows.spec(ctx, list).schema == GalleryObject
 
   # What the row started with, sent back as it was, is not typed
   defp typed_over(ctx, {_, list, _, name} = key, %{"value" => value} = operation) do
