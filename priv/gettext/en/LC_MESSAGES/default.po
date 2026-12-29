@@ -1969,6 +1969,16 @@ msgstr ""
 msgid "A new secret replaces this one at once; update the receiver straight after."
 msgstr ""
 
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "A newer release of Brando stored this revision, and this one cannot read it. It has not been changed."
+msgstr ""
+
+#: lib/brando/translations.ex
+#, elixir-autogen, elixir-format
+msgid "A newer release of Brando stored this translation's changes from its source, and this one cannot read them. Nothing has been lost: open the translation in the newer release, or save the source again."
+msgstr ""
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "A newer version of this proposal arrived. This one can no longer be applied."
@@ -23310,6 +23320,11 @@ msgstr ""
 msgid "The revision could not be activated. %{reasons}. Load it, correct this and save it."
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "The revision could not be activated: a block it holds is gone, or belongs to another entry by now. Nothing was changed."
+msgstr ""
+
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "The revision was not saved. Please try again."
@@ -23570,6 +23585,11 @@ msgstr ""
 #: lib/brando/forms/messages.ex
 #, elixir-autogen, elixir-format
 msgid "The spam check failed. Reload the page and try again."
+msgstr ""
+
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "The stored content of this revision is damaged and cannot be read."
 msgstr ""
 
 #: lib/brando_admin/components/form/meta_drawer.ex
@@ -24531,11 +24551,6 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "This revision could not be loaded."
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
 msgid "This revision has a colour that is not a valid colour. It was left empty: pick the colour again."
 msgid_plural "This revision has %{count} colours that are not valid colours. They were left empty: pick the colours again."
 msgstr[0] ""
@@ -24544,6 +24559,11 @@ msgstr[1] ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "This revision no longer exists."
+msgstr ""
+
+#: lib/brando/revisions.ex
+#, elixir-autogen, elixir-format
+msgid "This revision was imported from another installation and names something this one lacks. It cannot be read."
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex

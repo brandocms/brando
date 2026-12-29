@@ -509,8 +509,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
 
         {:noreply, assign(socket, :preview_revision, revision_number)}
 
-      {:error, _reason} ->
-        {:noreply, alert_error(socket, gettext("This revision could not be loaded."))}
+      {:error, {:revision, reason}} ->
+        {:noreply, alert_error(socket, Brando.Revisions.unreadable_message(reason))}
 
       :error ->
         {:noreply, alert_error(socket, gettext("This revision no longer exists."))}
@@ -583,6 +583,15 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
 
   defp activation_error(_socket, {:module_in_trash, refusal}),
     do: Brando.Content.module_in_trash_message(refusal, :revision)
+
+  defp activation_error(_socket, {:revision, {:missing_block, _id}}),
+    do:
+      gettext(
+        "The revision could not be activated: a block it holds is gone, or belongs to another entry by now. Nothing was changed."
+      )
+
+  defp activation_error(_socket, {:revision, reason}) when reason != :not_found,
+    do: Brando.Revisions.unreadable_message(reason)
 
   defp activation_error(_socket, _reason), do: gettext("The revision could not be activated.")
 
@@ -783,11 +792,12 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     do: gettext("The active revision cannot be scheduled.")
 
   defp schedule_error(:revision_not_found), do: gettext("This revision no longer exists.")
+  defp schedule_error({:revision, reason}), do: Brando.Revisions.unreadable_message(reason)
   defp schedule_error(_reason), do: gettext("Scheduled publishing could not be updated.")
 
   defp cleared_colors(socket, revision_number) do
-    case Brando.Revisions.get_revision(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
-      {:ok, {_revision, {_revision_id, decoded_entry}}} -> decoded_entry |> Brando.Color.clear_invalid() |> elem(1)
+    case Brando.Revisions.get_document(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
+      {:ok, {_revision, document}} -> document |> Brando.Color.clear_invalid() |> elem(1)
       _ -> []
     end
   end

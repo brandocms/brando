@@ -11,6 +11,12 @@ defmodule Brando.Translations.Labels do
   """
   use Gettext, backend: Brando.Gettext
 
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Module
+  alias Brando.Content.SharedLibrary
+  alias Brando.Repo
+  alias Brando.Tenant
   alias Brando.Translations.Sync
 
   @typedoc """
@@ -34,22 +40,26 @@ defmodule Brando.Translations.Labels do
         do: Enum.map(schema.__blocks_fields__(), &:"entry_#{&1.name}"),
         else: []
 
-    fields
-    |> Enum.flat_map(fn field ->
-      case Map.get(payload, field) do
-        joins when is_list(joins) ->
-          blocks = Enum.map(joins, & &1.block)
-          identities = Sync.block_identities(blocks)
-          blocks |> Enum.flat_map(&walk/1) |> Enum.map(&{identities[&1.uid], &1})
+    blocks =
+      Enum.flat_map(fields, fn field ->
+        case Map.get(payload, field) do
+          joins when is_list(joins) ->
+            blocks = Enum.map(joins, & &1.block)
+            identities = Sync.block_identities(blocks)
+            blocks |> Enum.flat_map(&walk/1) |> Enum.map(&{identities[&1.uid], &1})
 
-        _ ->
-          []
-      end
-    end)
-    |> Map.new(fn {identity, block} ->
+          _ ->
+            []
+        end
+      end)
+
+    names = module_names(for {_identity, block} <- blocks, uniq: true, do: module_reference(block))
+
+    Map.new(blocks, fn {identity, block} ->
       vars = if is_list(block.vars), do: block.vars, else: []
       links = if is_list(block.block_identifiers), do: Enum.map(block.block_identifiers, & &1.identifier_id), else: []
-      {identity, %{uid: block.uid, module_name: module_name(block), vars: vars, identifier_ids: links, block: block}}
+      name = localized(names[module_reference(block)])
+      {identity, %{uid: block.uid, module_name: name, vars: vars, identifier_ids: links, block: block}}
     end)
   end
 
@@ -141,18 +151,28 @@ defmodule Brando.Translations.Labels do
   defp block_part(["identifier_metas" | _]), do: [gettext("Related entries")]
   defp block_part(_rest), do: []
 
-  # A block the pending version added has no module preloaded; its name is
-  # looked up by id.
-  defp module_name(%{module: %{name: name}}), do: localized(name)
-
-  defp module_name(%{module_id: id} = block) when is_integer(id) do
-    case Brando.Content.fetch_module(id, block.module_origin || :local) do
-      %{name: name} -> localized(name)
-      _ -> gettext("Block")
-    end
+  # A shared module and the site's own can have the same id. Without a site there
+  # is no shared library.
+  defp module_reference(%{module_id: id} = block) do
+    shared? = block.module_origin == :shared and is_binary(Tenant.current_prefix())
+    {if(shared?, do: :shared, else: :local), id}
   end
 
-  defp module_name(_block), do: gettext("Block")
+  # One in the trash still names its blocks
+  defp module_names(references) do
+    ids = for {origin, id} <- references, is_integer(id), do: {origin, id}
+
+    ids
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.flat_map(fn
+      {:local, ids} ->
+        Repo.all(from(m in Module, where: m.id in ^ids, select: {{:local, m.id}, m.name}))
+
+      {:shared, ids} ->
+        for {id, module} <- SharedLibrary.shared_for_current_tenant(:module, ids), do: {{:shared, id}, module.name}
+    end)
+    |> Map.new()
+  end
 
   defp localized(name) when is_map(name),
     do: name[Gettext.get_locale(Brando.Gettext)] || name["en"] || name |> Map.values() |> List.first()
