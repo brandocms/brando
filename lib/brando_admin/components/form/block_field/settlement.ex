@@ -375,13 +375,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # The rows a list had when somebody changed it: what it lacks of them, they
-  # took out. The session knows only the block's own lists of rows as they were:
-  # one in a row, a gallery's pictures, is theirs as it is, as in `Ops.carry/4`.
+  # took out. The session knows only some of a block's own lists as they were
+  # (`Ops.row_order`). Any other, such as a gallery's pictures, is theirs as it
+  # is, as in `Ops.carry/4`.
   defp known_rows(before, trees, uid) do
     fn list ->
-      case {trees[:before], list} do
-        {%{^uid => block}, _} -> rows_at(block, list)
-        {_, [key]} -> before.row_order |> Map.get(uid, %{}) |> Map.get(key, []) |> Enum.map(&%{"id" => &1})
+      case {trees[:before], before.row_order[uid], list} do
+        {%{^uid => block}, _, _} -> rows_at(block, list)
+        {_, %{} = known, [key]} when is_map_key(known, key) -> Enum.map(known[key], &%{"id" => &1})
         _ -> rows_at(trees.stored[uid], list)
       end
     end
@@ -438,22 +439,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # A list is put together first, with the rows somebody added.
   defp changes(left, diff, known_rows, stored) do
     lists = left |> Map.keys() |> Enum.map(&list_of(&1, diff)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
-    in_list = &Enum.filter(left, fn {address, _} -> address == &1 or added_to?(address, &1, stored) end)
+    in_list? = &(&1 == &2 or added_to?(&1, &2, left, stored))
 
     from_lists =
       for list <- Enum.sort_by(lists, &length/1),
           {:ok, path} <- [path(list, stored)],
           do:
-            {path, list_change(list, diff, known_rows.(list), stored), Map.new(in_list.(list), &stored_name(&1, stored))}
+            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored),
+             for(part <- left, in_list?.(elem(part, 0), list), into: %{}, do: stored_name(part, left, stored))}
 
     from_fields =
       for {address, operations} <- left,
-          not Enum.any?(lists, &(address == &1 or added_to?(address, &1, stored))),
+          not Enum.any?(lists, &in_list?.(address, &1)),
           {:ok, path} <- [path(address, stored)],
           {:ok, value} <- [Ops.fetch_part(diff, address)],
-          do: {path, value, Map.new([stored_name({address, operations}, stored)])}
+          do: {of_kind(path, address, diff), value, Map.new([stored_name({address, operations}, left, stored)])}
 
     from_lists ++ from_fields
+  end
+
+  # What is in a ref's data is of the kind the data has now, which can be
+  # somebody else's choice: as any other kind the cast would leave it out
+  defp of_kind(path, address, diff) do
+    with index when index != nil <- Enum.find_index(path, &match?({:map, "data", %{}}, &1)),
+         {:ok, kind} <- Ops.fetch_part(diff, Enum.take(address, index + 1) ++ ["type"]) do
+      List.update_at(path, index, fn {:map, key, stored} -> {:map, key, Map.put(stored, "type", kind)} end)
+    else
+      _ -> path
+    end
   end
 
   # The list whose rows or order a part is about, when its rows have names
@@ -471,17 +484,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
          else: (_ -> nil)
   end
 
-  # In a row the list has beside the stored ones
-  defp added_to?(address, list, stored) do
+  # In a row the list has beside the stored ones. One of them can have the
+  # same name: a picture taken out of a gallery and added again.
+  defp added_to?(address, list, left, stored) do
     row = Enum.take(address, length(list))
     {last, above} = List.pop_at(row, -1)
-    is_tuple(last) and above ++ [elem(last, 0)] == list and Ops.fetch_part(stored, row) == :error
+
+    is_tuple(last) and above ++ [elem(last, 0)] == list and
+      (is_map_key(left, row) or Ops.fetch_part(stored, row) == :error)
   end
 
   defp list_change(list, diff, was, stored) do
     key = List.last(list)
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
+
+    names = Enum.map(rows, &Ops.row_key(&1, key))
+
+    # Rows that can't be told apart, a picture added twice or a text stored
+    # before it had a name, were set whole and are again
+    if names != Enum.uniq(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
+      do: rows,
+      else: changed_rows(rows, was, now, key)
+  end
+
+  defp changed_rows(rows, was, now, key) do
     names = &Enum.map(&1, fn row -> Ops.identity_only(row, key) end)
 
     mine =
@@ -530,7 +557,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp path([key | rest], %{} = stored, path, level), do: path(rest, stored[key], [key | path], level)
   defp path([_ | _] = rest, _stored, path, _level), do: {:ok, Enum.reverse(path) ++ rest}
 
-  defp stored_name({address, operations}, stored) do
+  defp stored_name({address, operations}, left, stored) do
+    if Enum.any?(
+         1..length(address)//1,
+         &(is_tuple(Enum.at(address, &1 - 1)) and is_map_key(left, Enum.take(address, &1)))
+       ),
+       do: {address, operations},
+       else: {stored_name(address, stored), operations}
+  end
+
+  defp stored_name(address, stored) do
     {names, _} =
       Enum.map_reduce(address, stored, fn
         {key, name} = step, %{} = stored ->
@@ -546,7 +582,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
           {step, nil}
       end)
 
-    {names, operations}
+    names
   end
 
   ## Proof

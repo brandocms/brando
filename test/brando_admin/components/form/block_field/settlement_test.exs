@@ -6,12 +6,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.BlockIdentifier
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
   alias Brando.EditSession.Data
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
+  alias Brando.Villain.Blocks.GalleryBlock
+  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -444,6 +447,77 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     asked = refs.([{nil, "s2"}, {nil, "s1"}])
     stored = refs.([{2, "s1"}, {3, "s2"}])
     assert {[], _state} = after_save([{reset, by(:ann)}], refs.([{1, "r1"}]), asked, asked, stored)
+  end
+
+  test "a removed entry of a selection is removed again after a working copy's save" do
+    rows = [entry_block("a", 1, block_identifiers: for(id <- [1, 2], do: %BlockIdentifier{id: id, identifier_id: id}))]
+    [one, two] = for id <- [1, 2], do: %{"id" => id, "identifier_id" => id}
+
+    for {now, left} <- [{[two], [2]}, {[], []}] do
+      state =
+        after_copy(
+          [{{:set_field, "a", ["block", "block_identifiers"], {:list, [one, two], now}, nil}, by(:ann)}],
+          [],
+          rows,
+          rows
+        )
+
+      assert Enum.map(state.diffs["a"]["block"]["block_identifiers"], & &1["id"]) == left
+    end
+  end
+
+  test "a gallery with a picture added twice has what was changed in the others" do
+    gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
+    rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+    twice = [%{"id" => 1, "image_id" => 10, "config" => %{"alt" => "Alt"}}, %{"image_id" => 20}, %{"image_id" => 20}]
+    state = after_copy([{{:set_field, "a", path, twice, nil}, by(:ann)}], [], rows, rows)
+    assert [%{"gallery" => %{"gallery_objects" => ^twice}}] = state.diffs["a"]["block"]["refs"]
+  end
+
+  # What names a picture that is not saved is what it shows
+  test "a picture taken out of a gallery and added again is another one" do
+    gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}, %GalleryObject{id: 2, image_id: 20}]}
+    rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+    [one, two] = for {id, image} <- [{1, 10}, {2, 20}], do: %{"id" => id, "image_id" => image}
+
+    ops = [
+      {{:set_field, "a", path, {:list, [one, two], [two]}, nil}, by(:ann, 1)},
+      {{:set_field, "a", path, {:list, [two], [two, %{"image_id" => 10}]}, nil}, by(:bob, 1)}
+    ]
+
+    state = after_copy(ops, [], rows, rows)
+    assert [%{"gallery" => %{"gallery_objects" => objects}}] = state.diffs["a"]["block"]["refs"]
+    assert Enum.map(objects, &{&1["id"], &1["image_id"] || 20}) == [{2, 20}, {nil, 10}]
+    assert who(state, "a") == [:bob]
+  end
+
+  # A gallery's texts had no names once
+  test "texts that are stored without names are set whole, by everybody who changed one" do
+    text = &%GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: &3}
+    data = &%GalleryBlock{type: "gallery", data: %GalleryBlock.Data{gallery_object_overrides: &1}}
+    rows = &[entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", data: data.(&1)}])]
+    before = rows.([text.(nil, "1", "One"), text.(nil, "2", "Two")])
+
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "data", %{}}, "data"]
+
+    named =
+      for {uid, id, title} <- [{"g1", "1", "By Ann"}, {"g2", "2", "Two"}],
+          do: %{"uid" => uid, "object_id" => id, "title" => title}
+
+    title = path ++ [{:at, "gallery_object_overrides", {"uid", "g2"}, []}, "title"]
+
+    ops = [
+      {{:set_field, "a", path ++ ["gallery_object_overrides"], named, nil}, by(:ann)},
+      {{:set_field, "a", title, "By Bob", nil}, by(:bob)}
+    ]
+
+    asked = rows.([text.("g1", "1", "By Ann"), text.("g2", "2", "By Bob")])
+    {_left, state} = after_save(ops, before, asked, before, before)
+    [ref] = state.diffs["a"]["block"]["refs"]
+    assert for(row <- ref["data"]["data"]["gallery_object_overrides"], do: row["title"]) == ["By Ann", "By Bob"]
+    assert who(state, "a") == [:ann, :bob]
   end
 
   test "a selection's metas set whole are set whole again" do
