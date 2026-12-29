@@ -381,17 +381,7 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     params = %{"config_target" => "default", "gallery_objects" => [%{"image_id" => one.id}]}
     {:ok, gallery} = Brando.Galleries.create_gallery(params, c.current_user)
 
-    add = fn image ->
-      fn view, uid ->
-        deliver(~s([data-kind="block_var_gallery"]), image).(view, uid)
-
-        await(fn ->
-          [%{"vars" => [%{"album" => album}]}] = content(view, uid)
-          to_string(image.id) in album
-        end)
-      end
-    end
-
+    add = fn image -> &add_to_variable(&1, &2, image) end
     %{block: var_block(c, "gallery", %{"gallery_id" => gallery.id}), before: add.(two), change: add.(three)}
   end
 
@@ -802,6 +792,15 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     shown = length(attributes(view, "#block-#{uid} .gallery-object", "id"))
     BlockMedia.deliver(view, uid, "block_ref_gallery", image)
     await(fn -> length(attributes(view, "#block-#{uid} .gallery-object", "id")) == shown + 1 end)
+  end
+
+  defp add_to_variable(view, uid, image) do
+    BlockMedia.deliver(view, uid, ~s([data-kind="block_var_gallery"]), image)
+
+    await(fn ->
+      [%{"vars" => [%{"album" => album}]}] = content(view, uid)
+      to_string(image.id) in album
+    end)
   end
 
   defp drop_image(view, uid, index),

@@ -2566,37 +2566,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # are named as the list has them, the nth use of an image as the nth there.
   defp name_as_held(before, after_list, current, "gallery_objects" = key) do
     held = Map.new(with_uses(current), fn {object, use} -> {use, object} end)
-    [in_current, in_op] = Enum.map([current, before ++ after_list], &row_ids/1)
-
-    rename = fn {object, use} ->
-      case {row_id(object), held[use]} do
-        {nil, %{"id" => id}} when id not in [nil, ""] ->
-          if to_string(id) in in_op, do: object, else: Map.put(object, "id", id)
-
-        {id, %{} = same} when not is_nil(id) ->
-          if id in in_current or row_id(same), do: object, else: Map.delete(object, "id")
-
-        _ ->
-          object
-      end
-    end
-
-    renamed = before |> with_uses() |> Enum.map(rename)
+    ids = {row_ids(current), row_ids(before ++ after_list)}
+    renamed = for {object, use} <- with_uses(before), do: name_object(object, held[use], ids)
     names = before |> Enum.map(&row_key(&1, key)) |> Enum.zip(renamed) |> Map.new()
 
     after_list =
-      Enum.map(with_uses(after_list), fn {object, _use} = added ->
+      for {object, use} <- with_uses(after_list) do
         case names[row_key(object, key)] do
-          nil -> rename.(added)
-          %{"id" => id} -> Map.put(object, "id", id)
-          _without -> Map.delete(object, "id")
+          nil -> name_object(object, held[use], ids)
+          known -> put_id_of(object, known)
         end
-      end)
+      end
 
     {renamed, after_list}
   end
 
   defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
+
+  # `same` is what the current list has for the object's use of its image
+  defp name_object(object, nil, _ids), do: object
+
+  defp name_object(object, same, {in_current, in_op}) do
+    case {row_id(object), row_id(same)} do
+      {nil, id} when not is_nil(id) -> if id in in_op, do: object, else: put_id_of(object, same)
+      {id, nil} when not is_nil(id) -> if id in in_current, do: object, else: put_id_of(object, same)
+      _ -> object
+    end
+  end
+
+  defp put_id_of(object, %{"id" => id}), do: Map.put(object, "id", id)
+  defp put_id_of(object, _without), do: Map.delete(object, "id")
 
   # Each gallery object with the image or video it shows, and which use of it in
   # the list it is.
