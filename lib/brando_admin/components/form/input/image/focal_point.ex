@@ -2,17 +2,16 @@ defmodule BrandoAdmin.Components.Form.Input.Image.FocalPoint do
   @moduledoc false
   use BrandoAdmin, :live_component
 
+  # A click is shown at once, and stays until another point comes from outside:
+  # an image form's own is an input like the others, which a colleague can
+  # change too. The hidden inputs are read when the form is saved, so an old
+  # point in them would be saved over a newer one.
   def update(%{image: %{image: image}, form_id: form_id, form_name: form_name}, socket) do
-    image_identifier = image_identifier(image)
-    %{x: incoming_x, y: incoming_y} = Brando.Images.Focal.of(image)
+    %{x: x, y: y} = Brando.Images.Focal.of(image)
+    given = {image_identifier(image), x, y}
+    socket = assign(socket, form_id: form_id, form_name: form_name, image_identifier: image_identifier(image))
 
-    socket =
-      socket
-      |> assign(:form_id, form_id)
-      |> assign(:form_name, form_name)
-      |> maybe_assign_image_state(image_identifier, incoming_x, incoming_y)
-
-    {:ok, socket}
+    {:ok, if(socket.assigns[:given] == given, do: socket, else: assign(socket, given: given, x: x, y: y))}
   end
 
   def render(assigns) do
@@ -36,21 +35,6 @@ defmodule BrandoAdmin.Components.Form.Input.Image.FocalPoint do
 
   def handle_event("update_focal_point", %{"x" => x, "y" => y}, socket) do
     {:noreply, assign(socket, x: x, y: y)}
-  end
-
-  defp maybe_assign_image_state(socket, image_identifier, incoming_x, incoming_y) do
-    previous_identifier = socket.assigns[:image_identifier]
-
-    socket =
-      if previous_identifier != image_identifier do
-        socket
-        |> assign(:x, incoming_x)
-        |> assign(:y, incoming_y)
-      else
-        socket
-      end
-
-    assign(socket, :image_identifier, image_identifier)
   end
 
   defp image_identifier(%{id: id}) when not is_nil(id), do: to_string(id)

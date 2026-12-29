@@ -83,7 +83,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket)
       state = ctx.state
       rev = Rows.event_rev(params) || state.rev
-      opts = [source: :input, identity: identity, shown: Rows.shown(ctx, rev)]
+      opts = [source: :input, identity: identity, shown: Rows.shown(ctx, rev), user_id: user_id(socket)]
 
       edits =
         if target == :other, do: Changes.event(ctx, params, [], opts), else: Changes.event(ctx, params, target, opts)
@@ -221,7 +221,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
       # A component can write a list or an input this form doesn't have. Only
       # this form saves that.
-      _ when source == :input ->
+      _ when source in [:input, :derived] ->
         :refused
 
       :locked when source == :default ->
@@ -308,7 +308,11 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   def dress(changeset, {ctx, projected, purpose}) do
     changeset = Rows.dress(changeset, ctx, projected)
-    if purpose == :collect, do: Rows.drop_unchanged(changeset, ctx, Map.keys(projected)), else: changeset
+    fields = Map.keys(projected)
+
+    if purpose == :collect,
+      do: changeset |> Rows.keep_ids(fields) |> Rows.drop_unchanged(ctx, fields),
+      else: changeset
   end
 
   @doc """
@@ -804,17 +808,40 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   defp named_ids(_), do: []
 
-  @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`."
-  def named(socket, %Changeset{changes: changes}, entry) do
-    for field <- fields(socket),
-        rows = List.wrap(changes[field]),
-        stored = List.wrap(Map.get(entry, field)),
-        Enum.any?(stored, &is_nil(Map.get(&1, :id))),
-        keys = for(row <- rows, row.action not in [:replace, :delete], do: row_name(row)),
-        length(keys) == length(stored) and nil not in keys and keys != [Registers.only_key()],
-        into: %{},
-        do: {[field], {Registers.digest(stored), keys}}
+  @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`, by address."
+  def named(socket, %Changeset{} = changeset, entry),
+    do: name_lists(%{}, {changeset, entry}, fields(socket), [], context(socket).names)
+
+  defp name_lists(named, {%Changeset{changes: changes}, owner}, fields, parent, names) do
+    Enum.reduce(fields, named, fn field, named ->
+      list = parent ++ [field]
+      stored = List.wrap(Map.get(owner, field))
+      rows = for row <- List.wrap(changes[field]), row.action not in [:replace, :delete], do: row
+      keys = Enum.map(rows, &Registers.canonical_row(list, SubformHelpers.row_key(&1), names))
+      ids? = Enum.all?(stored, &Map.get(&1, :id))
+      pairs = if ids?, do: by_id(rows, keys, stored), else: by_place(rows, keys, stored)
+
+      named =
+        if ids? or pairs == [] or keys == [Registers.only_key()],
+          do: named,
+          else: Map.put(named, list, {Registers.digest(stored), keys})
+
+      Enum.reduce(pairs, named, fn {key, %{data: %schema{}} = row, stored}, named ->
+        name_lists(named, {row, stored}, schema.__schema__(:embeds), list ++ [key], names)
+      end)
+    end)
   end
+
+  # The context can have sorted the rows, or left some out
+  defp by_id(rows, keys, stored) do
+    written = for {row, key} <- Enum.zip(rows, keys), key, into: %{}, do: {row_id(row), {key, row}}
+    for %{id: id} = held <- stored, {key, row} <- List.wrap(written[id]), do: {key, row, held}
+  end
+
+  defp by_place(rows, keys, stored),
+    do: if(length(rows) == length(stored) and nil not in keys, do: Enum.zip([keys, rows, stored]), else: [])
+
+  defp row_id(%Changeset{changes: changes, data: data}), do: changes[:id] || Map.get(data, :id)
 
   @doc "`entry` with its rows by the names this form knows (`Registers.read/2`)."
   def read(socket, entry, registers \\ %{}) do

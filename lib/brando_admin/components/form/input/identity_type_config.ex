@@ -134,6 +134,8 @@ defmodule BrandoAdmin.Components.Form.Input.IdentityTypeConfig do
     """
   end
 
+  # A day is empty until someone enters its hours, and keeps them while it is
+  # closed: its inputs are read-only then, as disabled ones are not submitted.
   defp opening_hours_row(assigns) do
     spec_field = assigns.config[:opening_hours_specification]
     current_specs = spec_field.value || %{}
@@ -143,8 +145,8 @@ defmodule BrandoAdmin.Components.Form.Input.IdentityTypeConfig do
     assigns =
       assigns
       |> assign(:spec_name, spec_field.name)
-      |> assign(:opens, Map.get(day_data, "opens", "09:00"))
-      |> assign(:closes, Map.get(day_data, "closes", "17:00"))
+      |> assign(:opens, day_data["opens"])
+      |> assign(:closes, day_data["closes"])
       |> assign(:closed, closed)
 
     ~H"""
@@ -157,7 +159,7 @@ defmodule BrandoAdmin.Components.Form.Input.IdentityTypeConfig do
           type="time"
           name={"#{@spec_name}[#{@day_key}][opens]"}
           value={@opens}
-          disabled={@closed}
+          readonly={@closed}
           class="text time-input"
         />
         <span class="time-separator">&ndash;</span>
@@ -165,7 +167,7 @@ defmodule BrandoAdmin.Components.Form.Input.IdentityTypeConfig do
           type="time"
           name={"#{@spec_name}[#{@day_key}][closes]"}
           value={@closes}
-          disabled={@closed}
+          readonly={@closed}
           class="text time-input"
         />
       </div>

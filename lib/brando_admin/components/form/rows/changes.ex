@@ -26,7 +26,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   custom control, a save). Such an event is compared with what its browser
   had drawn, and only what differs is a change.
 
-    * an input: that input alone. Every other posted value is an echo;
+    * an input: that input alone, and a slug the browser wrote for it. Every
+      other posted value is an echo;
     * a list's drop or sort param: the rows it takes out or moves, told by the
       keys posted at those positions. A row it doesn't list was added since;
     * a drop param sent along with something else: a row on its way out.
@@ -70,11 +71,40 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp row_input(ctx, list, spec, {row, params}, [name | rest] = path, opts) do
     if column = column(spec, name),
-      do: leaf(ctx, list, row, language(spec, column, rest), params[name], opts),
+      do:
+        leaf(ctx, list, row, language(spec, column, rest), params[name], opts) ++
+          slugs(ctx, list, spec, {row, params}, column, opts),
       else: inside(ctx, list ++ [row], spec, params, path, opts)
   end
 
   defp row_input(_, _, _, _, _, _), do: []
+
+  # A slug has no event of its own while it follows its source. As with the
+  # entry's own (`SharedText.Inputs`), one that is stored, that someone wrote
+  # or that is a colleague's stays.
+  defp slugs(ctx, list, spec, {row, params}, source, opts) do
+    for {slug, %{type: :slug} = input} <- spec.inputs,
+        source in List.wrap(input.opts[:source]),
+        {:ok, value} <- [Map.fetch(params, Atom.to_string(slug))],
+        key = Registers.leaf(list, row, slug),
+        {current, order} <- [followed(ctx, key, opts[:user_id])],
+        not same?(spec, slug, value, current),
+        do: ctx |> leaf_edit(list, row, slug, value, Keyword.put(opts, :source, :derived)) |> Map.put(:order, order)
+  end
+
+  defp followed(ctx, key, user_id) do
+    case ctx.registers[key] do
+      nil ->
+        if Registers.stored(ctx.read, key) in [nil, "", :unloaded], do: {nil, nil}
+
+      %{pending?: true, value: value, order: order, operation: %{author_id: ^user_id, source: source}}
+      when value in [nil, ""] or source == :derived ->
+        {value, order}
+
+      _ ->
+        nil
+    end
+  end
 
   defp inside(ctx, row, spec, params, path, opts) do
     nested = for field <- spec.schema.__schema__(:embeds), list = row ++ [field], do: {list, Rows.spec(ctx, list), params}
@@ -341,7 +371,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         _, _, own -> own
       end)
 
-    edits = changeset(ctx, changeset, known, opts)
+    edits = changeset(ctx, changeset, known, Keyword.put(opts, :own, own))
 
     # Another row in a one-to-one field takes out the one there is
     replacing =
@@ -349,7 +379,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
           Rows.spec(ctx, list).cardinality == :one and List.wrap(shown[Registers.order(list)]) != [],
           do: list ++ [row]
 
-    Enum.filter(edits, &(told?(&1, shown) and not Enum.any?(replacing, fn row -> in_row?(&1.key, row) end)))
+    # Without an id it would be written over one started since, under its name
+    started =
+      for {{:order, list, _, _} = key, [row]} <- shown,
+          Rows.spec(ctx, list).cardinality == :one and own[key] in [nil, []],
+          do: list ++ [row]
+
+    left = replacing ++ started
+    Enum.filter(edits, &(told?(&1, shown) and not Enum.any?(left, fn row -> in_row?(&1.key, row) end)))
   end
 
   defp told?(%{key: {:member, _, _, _}, value: value}, _), do: value == :present
@@ -405,30 +442,44 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp name_list(rows, ctx, list, shown, opts) do
     spec = Rows.spec(ctx, list)
     key = &Registers.canonical_row(list, SubformHelpers.row_key(&1), ctx.names)
-    taken = for row <- rows, not gone?(row), key = key.(row), into: MapSet.new(), do: key
+    rows = Enum.with_index(rows)
+    present = Enum.reject(rows, fn {row, _} -> gone?(row) end)
+    taken = for {row, _} <- present, key = key.(row), into: MapSet.new(), do: key
 
-    {rows, _} =
-      rows
-      |> Enum.with_index()
-      |> Enum.map_reduce(taken, fn {row, index}, taken ->
-        name = key.(row)
-
-        cond do
-          gone?(row) ->
-            {row, taken}
-
-          name ->
-            {name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts), taken}
-
-          true ->
-            name = same_row(row, spec, list, shown, taken) || new_key(ctx, spec, list, index, opts)
-            row = %{row | params: Map.put(row.params || %{}, "_key", name)}
-            {name_rows(row, ctx, spec.schema.__schema__(:embeds), list ++ [name], shown, opts), MapSet.put(taken, name)}
-        end
+    {names, taken} =
+      Enum.map_reduce(present, taken, fn {row, index}, taken ->
+        name = key.(row) || same_row(row, spec, list, shown, taken)
+        {{index, name}, if(name, do: MapSet.put(taken, name), else: taken)}
       end)
 
-    rows
+    known = names |> changed_rows(spec, list, taken, opts[:own]) |> Map.new()
+    names = Map.new(present, fn {_, index} -> {index, known[index] || new_key(ctx, spec, list, index, opts)} end)
+    embeds = spec.schema.__schema__(:embeds)
+
+    Enum.map(rows, fn
+      {row, index} when is_map_key(names, index) ->
+        row = %{row | params: Map.put(row.params || %{}, "_key", names[index])}
+        name_rows(row, ctx, embeds, list ++ [names[index]], shown, opts)
+
+      {row, _} ->
+        row
+    end)
   end
+
+  # Nothing tells which row without an id a component changed on an entry of
+  # its own (`unbased/3`), and the one it was isn't taken out. With as many
+  # rows as there were, those that hold what none of them did are the ones
+  # that are missing, in their order.
+  defp changed_rows(names, %{schema: schema}, list, taken, %{} = own) do
+    before = own[Registers.order(list)] || []
+    unnamed = for {index, nil} <- names, do: index
+
+    if schema.__schema__(:primary_key) == [] and length(names) >= length(before),
+      do: names ++ Enum.zip(unnamed, Enum.reject(before, &MapSet.member?(taken, &1))),
+      else: names
+  end
+
+  defp changed_rows(names, _, _, _, _), do: names
 
   defp gone?(row), do: row.action in [:replace, :delete] or Map.get(row.changes, :marked_as_deleted) == true
 

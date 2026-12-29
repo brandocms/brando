@@ -13,6 +13,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddRowstestBrochures do
       add :sections, :jsonb
       add :feature, :jsonb
       add :terms, :jsonb
+      add :chapters, :jsonb
     end
   end
 end

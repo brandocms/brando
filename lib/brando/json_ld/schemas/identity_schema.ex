@@ -158,12 +158,12 @@ defmodule Brando.JSONLD.Schema.IdentitySchema do
   Builds `openingHoursSpecification` from structured opening hours data.
 
   Input format: `%{"monday" => %{"opens" => "09:00", "closes" => "17:00", "closed" => "false"}, ...}`
-  Days with `"closed" => "true"` are excluded from the output.
+  Days that are closed or lack a time are excluded from the output.
   """
   def build_opening_hours(%{opening_hours_specification: specs})
       when is_map(specs) and map_size(specs) > 0 do
     specs
-    |> Enum.reject(fn {_day, data} -> Map.get(data, "closed") in [true, "true"] end)
+    |> Enum.filter(fn {_day, data} -> open?(data) end)
     |> Enum.map(fn {day_key, data} ->
       %{
         "@type": "OpeningHoursSpecification",
@@ -179,6 +179,9 @@ defmodule Brando.JSONLD.Schema.IdentitySchema do
   end
 
   def build_opening_hours(_), do: nil
+
+  defp open?(data),
+    do: data["closed"] not in [true, "true"] and data["opens"] not in [nil, ""] and data["closes"] not in [nil, ""]
 
   # Google reads latitude and longitude as numbers; the attributes are decimals.
   defp build_geo(%{geo_latitude: lat, geo_longitude: lng})

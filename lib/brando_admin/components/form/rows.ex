@@ -494,6 +494,26 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp record(_, related, id, records), do: records[{related, id}] || Brando.Repo.get(related, id)
 
   @doc """
+  `changeset`, a save's, with the ids of the stored rows it holds inside one
+  without an id. Ecto makes new rows of them all (`starts_over?/2`).
+  """
+  def keep_ids(%Changeset{} = changeset, fields) do
+    Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
+      case changes do
+        %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, &keep_id/1))
+        %{^field => %Changeset{} = row} -> put_in(changeset.changes[field], keep_id(row))
+        _ -> changeset
+      end
+    end)
+  end
+
+  defp keep_id(%Changeset{action: action, data: %schema{} = data, params: params} = row) do
+    held = if action == :insert and is_nil(stored_id(data)), do: params["id"]
+    row = if held, do: Changeset.cast(row, %{"id" => held}, schema.__schema__(:primary_key)), else: row
+    keep_ids(row, schema.__schema__(:embeds))
+  end
+
+  @doc """
   `changeset`, a save's, without the lists in `fields` it would store as they
   are. A cast makes new rows of those without an id, and Ecto writes a list
   with a new row whatever the row holds. A row that another replaces with the
@@ -504,11 +524,14 @@ defmodule BrandoAdmin.Components.Form.Rows do
     %{changeset | changes: Map.drop(changeset.changes, unchanged)}
   end
 
-  defp stored_rows?(ctx, list), do: Enum.map(rows(ctx, list), &elem(&1, 0)) == stored_keys(ctx, list)
+  # Also those of the lists inside them
+  defp stored_rows?(ctx, list) do
+    keys = Enum.map(rows(ctx, list), &elem(&1, 0))
+    nested = for row <- keys, field <- spec(ctx, list).schema.__schema__(:embeds), do: list ++ [row, field]
+    keys == stored_keys(ctx, list) and Enum.all?(nested, &stored_rows?(ctx, &1))
+  end
 
-  # With an id Ecto tells itself that a one-to-one row is unchanged
-  defp unchanged?(%Changeset{} = row, %schema{} = stored),
-    do: schema.__schema__(:primary_key) == [] and unchanged?([row], [stored])
+  defp unchanged?(%Changeset{} = row, %_{} = stored), do: unchanged?([row], [stored])
 
   defp unchanged?([_ | _] = rows, [_ | _] = stored) do
     rows = Enum.reject(rows, &(&1.action in [:replace, :delete]))

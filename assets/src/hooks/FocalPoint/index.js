@@ -18,6 +18,10 @@ export default app => ({
       this.el.dataset.y = y
       this.movePoint(this.el, x, y)
       this.pushEventTo(this.el, 'update_focal_point', { x, y, field })
+      // A form takes a change for the input that is named with it
+      const inputs = [...this.el.querySelectorAll('input[type="hidden"]')]
+      inputs.forEach((input, i) => { input.value = [x, y][i] })
+      inputs.forEach(input => input.dispatchEvent(new Event('input', { bubbles: true })))
     })
   },
 
