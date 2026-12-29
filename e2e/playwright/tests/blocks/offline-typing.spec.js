@@ -25,7 +25,7 @@ const save = async page => {
 const values = locator => locator.evaluateAll(inputs => inputs.map(input => input.value))
 
 const addBlock = async (page, namespace, module) => {
-  await page.getByRole('button', { name: namespace, exact: true }).click()
+  await page.getByRole('button', { name: namespace }).click()
   await expect(page.locator('.module-picker-namespace.active')).toContainText(namespace)
   await page.getByRole('button', { name: module }).click()
 }

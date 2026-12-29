@@ -309,10 +309,30 @@ defmodule Brando.EditSession.Flush do
   end
 
   defp run(session, work, covers) do
-    context = Tenant.capture_context(fn -> perform(work, session.recovery.state.writer) end)
+    pid = self()
+    context = Tenant.capture_context(fn -> perform(work, session.recovery.state.writer, pid) end)
     task = Task.Supervisor.async_nolink(@tasks, context)
     job = %{task: task, work: work, covers: covers}
     put(session, %{session.recovery | job: job, started_at: System.monotonic_time(:millisecond)})
+  end
+
+  # What is left of a browser test that is over has no database any more
+  defp perform(work, writer, session) do
+    case {allow_sandbox(session, self()), work} do
+      {:not_found, {:store, flushes}} -> Map.new(flushes, &{&1.draft.id, {:error, :content_replaced}})
+      {:not_found, {:take_over, writers}} -> Enum.map(writers, fn _writer -> {:ok, []} end)
+      _ -> perform(work, writer)
+    end
+  end
+
+  @doc """
+  Gives `pid` the database `parent` has on the server of the browser tests,
+  where each test is in an SQL sandbox of its own, which a process of the server's
+  does not inherit. `:not_found` when the test is over.
+  """
+  def allow_sandbox(parent, pid) do
+    if Application.get_env(Brando.otp_app(), :sql_sandbox, false),
+      do: Ecto.Adapters.SQL.Sandbox.allow(Brando.Repo.repo(), parent, pid)
   end
 
   defp perform({:take_over, writers}, writer), do: Enum.map(writers, &Drafts.take_over(&1, writer))
@@ -443,7 +463,7 @@ defmodule Brando.EditSession.Flush do
 
   defp finish_rest(session) do
     {flushes, _state} = plan(session)
-    if flushes != [], do: perform({:store, flushes}, session.recovery.state.writer)
+    if flushes != [], do: perform({:store, flushes}, session.recovery.state.writer, self())
   end
 
   ## What the forms hear

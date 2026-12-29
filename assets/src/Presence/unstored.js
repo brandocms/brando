@@ -77,7 +77,9 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
 
 const TABLE_ROW = { selector: '[data-table-row-key]', key: 'tableRowKey' }
 
-const isBlock = form => form.getAttribute('phx-change') === 'validate_block'
+// The block a form is of. (`data-block-uid` around an input can be its ref's.)
+const blockOf = form => form.getAttribute('phx-change') === 'validate_block'
+  ? form.getAttribute('id').match(/_block_form-(.+)$/)?.[1] : null
 
 function place(input, main) {
   const { form, name, type } = input
@@ -95,7 +97,7 @@ function place(input, main) {
     return { form: 'main', rows: rowKeys(input), key: ['main', names, name.replace(/\[\d+\]/g, '[]')] }
   }
 
-  const uid = isBlock(form) && input.closest('[data-block-uid]')?.dataset.blockUid
+  const uid = blockOf(form)
   if (!uid) return null
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
   const change = listChange(input, TABLE_ROW)
@@ -127,7 +129,7 @@ export default function unstored(main) {
 
   const placeOf = input => {
     const known = places.get(input)
-    if (known?.name === input.name) return known.place
+    if (known && known.name === input.name) return known.place
     const found = place(input, main())
     const kept = found && { ...found, key: JSON.stringify(found.key) }
     places.set(input, { name: input.name, place: kept })
@@ -168,7 +170,7 @@ export default function unstored(main) {
         const entry = entries.get(placeOf(input)?.key)
         if (entry) entry.sent = number
       } else {
-        const uid = form === main() ? 'main' : form.querySelector('[data-block-uid]')?.dataset.blockUid ?? form.closest('[data-block-uid]')?.dataset.blockUid
+        const uid = form === main() ? 'main' : blockOf(form)
         for (const entry of entries.values()) if (entry.form === uid) entry.sent = number
       }
     },

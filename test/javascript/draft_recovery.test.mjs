@@ -77,10 +77,10 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
 function form(name, block) {
   const el = {
     name, brandoInputRevision: 0, elements: [],
-    getAttribute: attribute => (attribute === 'phx-change' ? (block ? 'validate_block' : 'validate') : null),
+    getAttribute: attribute => ({
+      id: block ? `child_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
+    })[attribute],
     querySelectorAll: () => [],
-    querySelector: () => null,
-    closest: () => (block ? { dataset: { blockUid: block, blockField: 'page[blocks]' } } : null),
   }
   el.elements.namedItem = () => null
   return el
@@ -89,7 +89,7 @@ function form(name, block) {
 const input = (owner, name, block) => ({
   name, value: '', type: 'text', form: owner, dataset: {},
   hasAttribute: () => false,
-  closest: selector => (block && selector !== '[data-row-key]' ? { dataset: { blockUid: block, blockField: 'page[blocks]' } } : null),
+  closest: selector => (block && selector !== '[data-row-key]' ? { dataset: { blockField: 'page[blocks]' } } : null),
 })
 
 test('a page where nothing was typed says so when it is back, and warns of nothing', t => {

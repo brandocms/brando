@@ -131,6 +131,41 @@ defmodule BrandoAdmin.CreationSessionTest do
     await(fn -> flush_all() == :ok and stored_edits(c.current_user) == %{} end)
   end
 
+  test "saving and closing leaves nothing unsaved", c do
+    flush_all()
+    assert stored_edits(c.current_user) != %{}
+    push_save(c.a, "page_form", %{}, &put_in(&1, ["page", "status"], "draft"))
+    assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+    push_save(c.a, "page_form", %{"token" => token}, &put_in(&1, ["page", "status"], "draft"))
+    assert_redirect(c.a, 5_000)
+    flush_all()
+    assert stored_edits(c.current_user) == %{}
+  end
+
+  for restored? <- [false, true] do
+    test "a page that is saved and kept open says that nothing is unsaved (restored #{restored?})", c do
+      flush_all()
+
+      view =
+        if unquote(restored?) do
+          kill_live(c.a)
+          view = create(c.conn)
+          view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+          await(fn -> uids(view) == [c.one, c.two] end)
+          flush_all()
+          settle(view)
+          view
+        else
+          c.a
+        end
+
+      save(view)
+      settle(view)
+      await(fn -> flush_all() == :ok and has_element?(view, "[data-testid=draft-status]", "No unsaved changes") end)
+    end
+  end
+
   test "a creation's session that dies takes no block with it", c do
     ref = session(c.a)
     pid = EditSession.whereis(ref)

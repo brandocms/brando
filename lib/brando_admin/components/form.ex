@@ -3780,6 +3780,7 @@ defmodule BrandoAdmin.Components.Form do
     socket
     |> apply_remote(changes)
     |> FrontendEditor.unless_frontend(&Drafts.init/1)
+    |> Drafts.joined()
     |> assign(:draft_token, Drafts.token(socket))
     |> take_waiting()
   end
@@ -7987,7 +7988,7 @@ defmodule BrandoAdmin.Components.Form do
     # others' sessions keep this save's new blocks as unsaved, and their next
     # save inserts them again.
     if save.save_redirect_target in [:listing, :new] and not SharedText.copy?(socket),
-      do: EditSession.saved(entry, left_in_session(save))
+      do: EditSession.saved(entry, left_in_session(save), SharedText.session_ref(socket.assigns))
 
     maybe_redirected_socket =
       case save.save_redirect_target do
@@ -8827,7 +8828,8 @@ defmodule BrandoAdmin.Components.Form do
 
         # The entry is saved: the edit session moves onto it now, not when
         # the prompt is answered, which may be never.
-        unless SharedText.copy?(socket), do: EditSession.saved(saved, left_in_session(save))
+        unless SharedText.copy?(socket),
+          do: EditSession.saved(saved, left_in_session(save), SharedText.session_ref(socket.assigns))
 
         socket
         |> assign(:processing, false)
@@ -8922,11 +8924,13 @@ defmodule BrandoAdmin.Components.Form do
 
         SharedText.restored(socket, source, addresses ++ rows)
 
+        # Drawn in this event: a rich text of a page that is back takes what the
+        # answer to its recovery puts in its input (`reconnected` in
+        # assets/src/hooks/TipTap), and keeps its cursor if that is what it shows
         socket
-        |> apply_remote(changes ++ row_changes, :edit)
+        |> apply_remote(changes ++ row_changes)
         |> Drafts.taken(source, 1 + map_size(blocks))
         |> Drafts.unavailable_assets(unavailable)
-        |> force_svelte_remounts(:all)
         |> Drafts.dirty()
 
       :error ->
@@ -9104,13 +9108,28 @@ defmodule BrandoAdmin.Components.Form do
       {socket, apart}
     else
       shown = socket.assigns.form.source
-      {:noreply, socket} = input |> TypedInput.event(socket.assigns.singular) |> validate(socket, false)
+      event = TypedInput.event(input, socket.assigns.singular)
+      {:noreply, socket} = event |> with_shown(socket) |> validate(socket, false)
       socket = keep_unposted(socket, shown, hd(input.path))
       if typed_in?(socket, address, input), do: {socket, apart}, else: {socket, typed_edit(input) ++ apart}
     end
   end
 
-  # The input comes alone. What else the form holds that no session has stays.
+  # The page's own event would have the form's other inputs too, as they are
+  defp with_shown(event, %{assigns: %{schema: schema, singular: singular} = assigns} = socket) do
+    lists = Enum.map(EntryRows.fields(socket) ++ collection_fields(schema), &to_string/1)
+    shown = schema |> Drafts.main_params(assigns.form_blueprint, assigns.form.source) |> Map.drop(lists)
+
+    Map.update!(event, singular, fn typed ->
+      Map.merge(shown, typed, fn
+        # the languages of a field
+        _field, %{} = shown, %{} = typed -> Map.merge(shown, typed)
+        _field, _shown, typed -> typed
+      end)
+    end)
+  end
+
+  # Pictures have no inputs of their own to come along
   defp keep_unposted(%{assigns: %{schema: schema, form: %{source: source}}} = socket, shown, posted) do
     lists = EntryRows.fields(socket)
     fields = collection_fields(schema) -- lists

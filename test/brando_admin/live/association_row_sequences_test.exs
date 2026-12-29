@@ -741,11 +741,11 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   end
 
   describe "a page that comes back when the session is gone" do
-    defp reconnect(view, c, captured) do
+    defp reconnect(view, c, captured, form \\ nil) do
       flush_all()
       kill_live(view)
       stop_session(c.entry)
-      view = open(c.conns.a, c.entry)
+      view = open(c.conns.a, c.entry, form)
       view |> target() |> render_hook("recover_form", captured)
       view
     end
@@ -772,6 +772,20 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       assert stored_labels(c.entry) == ["One", "Between, by A", "Two", "Three"]
       assert [%{module_id: id}] = stored(c.entry).tour_modules
       assert id == walk.id
+    end
+
+    test "gives back what was typed on a card, where the card is stored", c do
+      a = open(c.conns.a, c.entry, "cards")
+      type_note(a, 1, %{"en" => "", "no" => ""}, %{"en" => "On the second card"})
+      b = open(c.conns.b, c.entry)
+      move(b, [2, 0, 1])
+      await(fn -> Enum.map(notes(a), & &1["en"]) == ["", "", "On the second card"] end)
+      kill_live(b)
+
+      a = reconnect(a, c, a |> render() |> recovery_params(@form), "cards")
+      assert Enum.map(notes(a), & &1["en"]) == ["", "On the second card", ""]
+      save(open(c.conns.third, c.entry))
+      assert Enum.map(stored(c.entry).stops, & &1.note["en"]) == [nil, "On the second card", nil]
     end
 
     test "gives back its new rows, and takes back nothing saved since", c do

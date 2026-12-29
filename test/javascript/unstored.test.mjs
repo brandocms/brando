@@ -9,9 +9,9 @@ import unstored, { rowKeys, unstoredOn, forget } from '../../assets/src/Presence
 function form({ block } = {}) {
   const el = {
     elements: [],
-    getAttribute: name => (name === 'phx-change' ? (block ? 'validate_block' : 'validate') : null),
-    querySelector: () => null,
-    closest: () => (block ? { dataset: { blockUid: block } } : null),
+    getAttribute: name => ({
+      id: block ? `entry_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
+    })[name],
   }
   el.elements.namedItem = name => {
     const found = el.elements.filter(input => input.name === name)
@@ -30,13 +30,19 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
   const el = {
     name, value, type, checked, form: owner,
     hasAttribute: attribute => attribute === 'phx-change' && own,
-    closest: selector => (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: owner.block, blockField: 'page[blocks]' } } : null),
+    closest: selector => (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
   }
   owner.elements.push(el)
   return el
 }
 
 const again = buffer => buffer.again().inputs.map(({ form, rows, name, value }) => ({ form, rows, name, value }))
+
+test('typing in what is no input, a rich text is one, holds nothing', () => {
+  const buffer = unstored(() => form())
+  buffer.typed({ dataset: {} }, 's:1')
+  assert.equal(buffer.waiting, false)
+})
 
 test('an input is held from its first keystroke until the push that carried it is stored', () => {
   const main = form()

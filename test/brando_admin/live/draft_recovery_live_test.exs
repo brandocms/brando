@@ -282,6 +282,26 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       assert stored_edits(user) == %{}
     end
 
+    test "has what a new page starts with, and can be saved", %{conn: conn} do
+      view = mount(conn)
+      html = type(view, %{"uri" => "autumn-campaign"})
+      kill_live(view)
+
+      view = mount(conn)
+
+      typed =
+        for {name, value} <- [title: "Autumn campaign", meta_title: "Autumn"], do: typed_input("page[#{name}]", value)
+
+      page_returns(view, html, "page_form", typed)
+      assert has_element?(view, "input[name='page[status]'][value=draft][checked]")
+      assert field(view, "template") == "default.html"
+      save(view)
+      assert_redirect(view, 5_000)
+
+      assert %{title: "Autumn campaign", meta_title: "Autumn", status: :draft, template: "default.html"} =
+               Repo.get_by!(Page, uri: "autumn-campaign")
+    end
+
     test "finds the entry its first save made, though it never heard so", %{conn: conn, current_user: user} do
       view = mount(conn)
       html = type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})

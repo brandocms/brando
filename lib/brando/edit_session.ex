@@ -248,7 +248,9 @@ defmodule Brando.EditSession do
   def join_text(ref, opts) do
     # The writes are made for the forms: a test's database is found by who called
     opts = Keyword.put(opts, :callers, [self() | Process.get(:"$callers", [])])
-    join_session(ref, {:join_text, self(), opts})
+    joined = join_session(ref, {:join_text, self(), opts})
+    with {:ok, pid, _epoch, _values} <- joined, do: Flush.allow_sandbox(self(), pid)
+    joined
   end
 
   defp join_session(ref, message, retry? \\ true) do
@@ -509,12 +511,16 @@ defmodule Brando.EditSession do
   The pending version is unset (`Data.reset_version/1`): the editor leaves
   without loading what its save left pending, and the next form to decide
   loads it.
-  """
-  @spec saved(struct(), %{optional(atom()) => Settlement.left()}) :: :ok
-  def saved(%_{} = entry, left \\ %{}) do
-    rebase_all(entry, :own_save, left)
 
-    case whereis(ref_for(entry)) do
+  `ref` is the form's session: the first save of a new entry was made in the
+  creation's.
+  """
+  @spec saved(struct(), %{optional(atom()) => Settlement.left()}, ref() | nil) :: :ok
+  def saved(%_{} = entry, left \\ %{}, ref \\ nil) do
+    ref = ref || ref_for(entry)
+    rebase_all(entry, :own_save, left, ref)
+
+    case whereis(ref) do
       pid when is_pid(pid) -> GenServer.cast(pid, {:reset_version, self()})
       _ -> :ok
     end
@@ -575,8 +581,8 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp rebase_all(%schema{id: id} = entry, mode, left \\ %{}) do
-    if pid = whereis(ref_for(entry)) do
+  defp rebase_all(%schema{id: id} = entry, mode, left \\ %{}, ref \\ nil) do
+    if pid = whereis(ref || ref_for(entry)) do
       case mode do
         {:carry, %{fields: fields, blocks: blocks}} ->
           sync_outside_text(pid, entry, {:working_copy, fields})

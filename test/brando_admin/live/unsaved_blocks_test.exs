@@ -119,6 +119,38 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     end
   end
 
+  test "typing that is back before a long entry's blocks have loaded waits for them", c do
+    page = page_of(c.current_user, c.body, 21)
+    view = open(c.conn, page)
+    html = leave(view, page, :restart)
+    typed = html |> uids_in() |> Map.new(&{&1, "<p>Offline #{&1}</p>"}) |> Map.take(uids_in(html) |> Enum.take(3))
+    test = self()
+
+    put_test_env(:form_load_gate, fn _key ->
+      send(test, {:loading, self()})
+      receive do: (:load -> :ok), after: (5_000 -> :ok)
+    end)
+
+    {:ok, view, _html} = live(c.conn, "/admin/pages/update/#{page.id}")
+    assert_receive {:loading, load}
+
+    page_returns(
+      view,
+      html,
+      "page_form",
+      for({uid, text} <- typed, do: typed_in_block(html, uid, "blocks", text_path(), text))
+    )
+
+    send(load, :load)
+    render_async(view, 5_000)
+    await_selector(view, "[data-block-uid]")
+    settle(view)
+    for {uid, text} <- typed, do: assert(shown_text(view, uid) == text)
+
+    save(view)
+    assert page |> saved() |> Map.new() |> Map.take(Map.keys(typed)) == typed
+  end
+
   # The page of an editor who loses the connection, as it was. A colleague's
   # page keeps the session, or it dies when it has stored the work.
   defp leave(view, page, back) do

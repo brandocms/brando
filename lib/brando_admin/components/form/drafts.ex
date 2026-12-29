@@ -129,6 +129,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def dirty(socket), do: socket
 
+  @doc "The form has joined a session, another than the one its status is about: the new one says what is unsaved."
+  def joined(%{assigns: %{draft: %{status: status}}} = socket) when status != :ready,
+    do: tap(socket, &SharedText.received(&1, nil))
+
+  def joined(socket), do: socket
+
   @doc "What the session says of its writes (`Brando.EditSession.Flush`), for the form and its page."
   def stored(socket, %{number: number} = event) when is_integer(number) do
     kept = SharedText.kept_inputs(socket)
