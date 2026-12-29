@@ -6,8 +6,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   A browser sends whole lists, by position, as it last drew them, which can
   be behind the form. So nothing here reads a list as the rows there are
   now. An event names one input (`event/4`), and a component's changeset is
-  compared with the form it was built on (`changeset/4`). Rows are told by
-  the keys sent with them.
+  compared with the form it was built on (`changeset/4`), or with its own
+  entry when it doesn't say (`unbased/3`). Rows are told by the keys sent
+  with them.
   """
 
   alias Brando.EditSession.Rows, as: Registers
@@ -323,6 +324,39 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     |> Enum.sort_by(fn {list, _} -> {length(list), list} end)
     |> Enum.flat_map(fn {list, rows} -> list_changes(ctx, list, rows, shown, now, opts) end)
   end
+
+  @doc """
+  The same for a changeset that doesn't say what the form showed. What it
+  changes is told from the entry it is built on, which can be older than the
+  form's: the rows it adds and the values it changes. A row it lacks, or has
+  in another place, can be a colleague's doing.
+  """
+  def unbased(ctx, %Ecto.Changeset{data: data} = changeset, opts) do
+    shown = Rows.canonical(ctx.state.shown, ctx.names)
+    own = data |> Ecto.Changeset.change() |> Rows.snapshot(ctx.grants.lists, ctx.names)
+
+    known =
+      Map.merge(shown, own, fn
+        {:order, _, _, _}, shown, own -> Enum.uniq(own ++ List.wrap(shown))
+        _, _, own -> own
+      end)
+
+    edits = changeset(ctx, changeset, known, opts)
+
+    # Another row in a one-to-one field takes out the one there is
+    replacing =
+      for %{key: {:member, list, row, _}, value: :present} <- edits,
+          Rows.spec(ctx, list).cardinality == :one and List.wrap(shown[Registers.order(list)]) != [],
+          do: list ++ [row]
+
+    Enum.filter(edits, &(told?(&1, shown) and not Enum.any?(replacing, fn row -> in_row?(&1.key, row) end)))
+  end
+
+  defp told?(%{key: {:member, _, _, _}, value: value}, _), do: value == :present
+  defp told?(%{key: {:leaf, _, _, _} = key, value: value}, shown), do: value != shown[key]
+  defp told?(edit, _), do: edit[:move?] != true
+
+  defp in_row?({_, list, row, _}, address), do: List.starts_with?(list ++ [row], address)
 
   defp list_changes(ctx, list, rows, shown, now, opts) do
     before = shown[Registers.order(list)] || []

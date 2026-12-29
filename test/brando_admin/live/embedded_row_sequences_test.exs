@@ -780,6 +780,69 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One by B", "Two", "Three"])
       assert hd(stored(c.entry)).pages == 7
     end
+
+    # Such a changeset says nothing of what the form showed
+    test "built on its own entry leaves the lists it doesn't change alone", c do
+      {a, b} = editors(c)
+      remove(b, 1)
+      add(b)
+      change(b, heading(2), "Four by B")
+      change(b, heading(0), "One by B")
+      move(b, [2, 0, 1])
+      await(fn -> headings(a) == ["Four by B", "One by B", "Three"] end)
+      hand_back(a, Ecto.Changeset.change(c.entry, title: "Title by A"))
+      for view <- [a, b], do: await(fn -> params(view)["brochure"]["title"] == "Title by A" end)
+      ends_with(c, [a, b], ["Four by B", "One by B", "Three"])
+    end
+
+    test "built on its own entry adds rows and changes values, and removes and moves nothing", c do
+      {a, b} = editors(c)
+      add(b)
+      change(b, heading(3), "Four by B")
+      change(b, heading(1), "Two by B")
+      remove(b, 2)
+      save(b)
+      await(fn -> headings(a) == ["One", "Two by B", "Four by B"] end)
+
+      # Three is gone by now, Four is not in it, and One and Two have changed places
+      [one, two, three] = c.entry.sections
+      one = Ecto.Changeset.change(one, heading: "One by A")
+      rows = [two, one, three, %RowsTest.Section{heading: "New by A"}]
+      hand_back(a, c.entry |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:sections, rows))
+      await(fn -> hd(headings(a)) == "One by A" end)
+      assert Enum.sort(headings(a)) == ["Four by B", "New by A", "One by A", "Two by B"]
+      assert Enum.filter(headings(a), &(&1 != "New by A")) == ["One by A", "Two by B", "Four by B"]
+      ends_with(c, [a, b], headings(a))
+      assert unsaved(c.entry) == []
+    end
+
+    @tag feature: %{title: "Feature"}
+    test "built on its own entry changes a one-to-one row, and never replaces or clears it", c do
+      {a, b} = editors(c)
+      own = &(c.entry |> Ecto.Changeset.change(title: &1) |> Ecto.Changeset.put_embed(:feature, &2))
+      hand_back(a, own.("One", nil))
+      hand_back(a, own.("Two", %{title: "Feature by A"}))
+      feature = fn view -> params(view)["brochure"]["feature"]["title"] end
+      for view <- [a, b], do: await(fn -> feature.(view) == "Feature by A" end)
+      save(b)
+      assert %{id: id, title: "Feature by A"} = Repo.reload!(c.entry).feature
+      assert id == c.entry.feature.id
+      assert unsaved(c.entry) == []
+    end
+
+    test "built on its own entry leaves a one-to-one row it has another for", c do
+      terms = Ecto.UUID.generate()
+      write_outside(c.entry, terms: %RowsTest.Terms{id: terms, signed_by: "Signed before"})
+      {a, b} = editors(c, "terms")
+      own = c.entry |> Ecto.Changeset.change(title: "Title by A")
+      hand_back(a, Ecto.Changeset.put_embed(own, :terms, %RowsTest.Terms{signed_by: "Signed by A"}))
+      await(fn -> params(b)["brochure"]["title"] == "Title by A" end)
+      for view <- [a, b], do: assert(params(view)["brochure"]["terms"]["signed_by"] == "Signed before")
+      change(b, ["terms", "accepted"], "true")
+      save(b)
+      assert %{title: "Title by A", terms: %{id: ^terms, signed_by: "Signed before"}} = Repo.reload!(c.entry)
+      assert unsaved(c.entry) == []
+    end
   end
 
   describe "after the session has died" do

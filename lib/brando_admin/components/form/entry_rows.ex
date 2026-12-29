@@ -102,7 +102,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   so what was added, typed or moved since stays. Returns the socket alone:
   `changes/2` puts the result in the form.
 
-  The changeset carries that (`Rows.base/1`). `{row, base}` names a row put
+  The changeset carries that (`Rows.base/1`), unless a component built it on
+  an entry of its own (`Changes.unbased/3`). `{row, base}` names a row put
   into the latest form from an earlier copy, and what the form showed then.
   """
   def take_changeset(socket, %Changeset{} = changeset, source, replaced \\ nil) do
@@ -110,8 +111,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       socket
     else
       ctx = context(socket)
-      shown = built_on(Rows.base(changeset) || ctx.state.shown, ctx, replaced)
-      edits = Changes.changeset(ctx, changeset, shown, source: source)
+
+      edits =
+        case Rows.base(changeset) do
+          nil -> Changes.unbased(ctx, changeset, source: source)
+          base -> Changes.changeset(ctx, changeset, built_on(base, ctx, replaced), source: source)
+        end
 
       socket
       |> put_state(Rows.keep_records(ctx.state, changeset, lists(socket)))
