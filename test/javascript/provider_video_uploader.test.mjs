@@ -66,3 +66,15 @@ test('a finished upload says which row it was for, if it was for one', async () 
     { request_ref: 'b', upload_token: 'for b' }
   ])
 })
+
+test('the next video is sent when the one before it is aborted', async () => {
+  const hook = uploader()
+  await enqueue(hook, ['a', 'b'])
+  assert.deepEqual(transfers.map(({ requestRef }) => requestRef), ['a'])
+  hook.el.dispatchEvent(new CustomEvent('brando:abort-video', { detail: { ref: 'a' } }))
+  await turn()
+
+  assert.equal(transfers[0].aborted, true)
+  assert.deepEqual(transfers.map(({ requestRef }) => requestRef), ['a', 'b'])
+  assert.deepEqual(sent('upload_error'), [])
+})

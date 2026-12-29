@@ -264,7 +264,13 @@ export default function providerVideoUploader({ label, startTransfer }) {
             onError: settle((error) => this.reportError(requestRef, file, error)),
           })
 
-          this.activeUploads.set(requestRef, upload)
+          // An aborted transfer reports nothing, and has left its slot
+          this.activeUploads.set(requestRef, {
+            abort() {
+              upload.abort()
+              resolve()
+            },
+          })
         })
       } catch (error) {
         console.error(`${label} upload error:`, error)
