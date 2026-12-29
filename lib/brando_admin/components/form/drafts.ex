@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias Brando.Drafts.Modules
   alias Brando.Drafts.Params
   alias Brando.Drafts.Restore
+  alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
@@ -739,7 +740,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # A working copy is this editor's alone
   defp own_blocks(%{state: state}, _user_id), do: state
-  defp own_blocks(%{left: left, rows: rows}, user_id), do: Settlement.state(rows, Settlement.own(left, user_id))
+  defp own_blocks(%{left: left, rows: rows}, user_id), do: Settlement.state(rows, OwnWork.of(left, rows, user_id))
 
   defp resolve_saved_copy(draft, generation) do
     Drafts.resolve(draft.identity, draft.id, generation, compact: true)

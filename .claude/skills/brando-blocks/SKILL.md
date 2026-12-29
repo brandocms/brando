@@ -57,6 +57,8 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 | `lib/brando_admin/components/form/block/render.ex` | `Block.Render`: block markup, `block/1` with its `carried_config` |
 | `lib/brando_admin/components/form/block_field/ops.ex` | `BlockField.Ops`: the pure op reducer and materialization |
 | `lib/brando_admin/components/form/block_field/replica.ex` | `BlockField.Replica`: the field's replica of the edit session |
+| `lib/brando_admin/components/form/block_field/settlement.ex` | `BlockField.Settlement`: what a save left unsaved, made again |
+| `lib/brando_admin/components/form/block_field/own_work.ex` | `BlockField.OwnWork`: one account's part of that |
 | `lib/brando/edit_session.ex` | `Brando.EditSession`: one process per open entry, orders and broadcasts ops |
 | `lib/brando_admin/components/form/block_field/module_picker.ex` | Module picker modal |
 
@@ -817,7 +819,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   again as the ops an editor sends: a saved block put under another parent is a new row there
   (`Ops.moved_params/2`), so it goes whole, never as a bare `{:move_to_parent, ...}`. Work whose
   block, or the parent it was put in, is gone from the rows is a conflict of the rebase, and
-  comes back as a kept copy (above). Tests:
+  comes back as a kept copy (above). What goes in a copy of one account's is told leaf by leaf
+  (`BlockField.OwnWork.of/3`), never by the op or the block it is in: nothing else may decide
+  what of the unsaved work somebody gets to see. Tests:
   `test/brando_admin/live/block_settlement_test.exs`, `unsaved_block_moves_test.exs` and
   `working_copy_session_test.exs` there; `Brando.TwoArticleEditors` puts a test in the
   article's context.

@@ -154,14 +154,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp marked(state, uid, part), do: %{uid => Map.take(Ops.marks(state, uid), [part])}
 
-  @doc "`left` without the work of others than `user_id`."
-  @spec own(left(), term()) :: left()
-  def own(left, user_id) do
-    Enum.filter(left, fn {_op, authors} ->
-      Enum.any?(authors, fn {_uid, marks} -> user_id in Authors.accounts(marks) end)
-    end)
-  end
-
   @doc "`rows`, saved entry blocks, with what is left unsaved made again on them."
   @spec state([struct()], left()) :: Ops.t()
   def state(rows, left) do

@@ -261,6 +261,49 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "one") == [c.bob.id]
   end
 
+  # The saver's own copy, written as the form closes
+  defp copied_blocks(c, user) do
+    assert [copy] = copies(c.article, user)
+    copy.payload["blocks"]["blocks"]
+  end
+
+  defp insert_text(view, c) do
+    known = state(c.article).order
+    blocks(view, event: "insert_block", sequence: 1, module_id: c.text_module.id)
+    await(fn -> length(state(c.article).order) > length(known) end)
+    [uid] = state(c.article).order -- known
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
+    uid
+  end
+
+  test "the saver's recovery copy has nothing others wrote in a block that is left out", c do
+    [anns, bobs] = for view <- [c.a, c.b], do: insert_text(view, c)
+    describe(c.a, anns, "Ann in hers")
+    type(c.b, anns, "<p>Bob in Ann's</p>")
+    describe(c.b, bobs, "Bob in his")
+    type(c.a, bobs, "<p>Ann in Bob's</p>")
+    describe(c.b, "two", "Bob in a saved one")
+    await(fn -> shown_text(c.a, anns) == "<p>Bob in Ann's</p>" and description(c.a, "two") == "Bob in a saved one" end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
+
+    copied = copied_blocks(c, c.ann)
+    refute inspect(copied, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
+    by_uid = Map.new(copied, &{&1["block"]["uid"], &1["block"]})
+    assert %{"description" => "Ann in hers", "module_id" => module_id, "refs" => [%{"name" => "body"}]} = by_uid[anns]
+    assert module_id == c.text_module.id
+
+    assert %{"module_id" => ^module_id, "refs" => [%{"data" => %{"data" => %{"text" => "<p>Ann in Bob's</p>"}}}]} =
+             by_uid[bobs]
+
+    # everybody's is still in the session
+    assert unsaved(c.article, anns) == Enum.sort([c.ann.id, c.bob.id])
+    await(fn -> shown_text(c.b, bobs) == "<p>Ann in Bob's</p>" and shown_text(c.b, anns) == "<p>Bob in Ann's</p>" end)
+  end
+
   describe "a context that gives the entry back without its blocks" do
     setup c do
       giving_back(c.a, &Repo.get!(Article, &1.id))
