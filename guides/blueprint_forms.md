@@ -565,9 +565,9 @@ Every input type reads these:
   values, so a required locked input left empty fails the save. A
   `has_one` or `embeds_one` row the save replaces (one sent with another
   id, unless the relation is `on_replace: :update`) is a new row. Editors
-  still add, remove and reorder rows, a transformer's too. A locked input whose field is itself an embed or a relation
-  of the row (other than a media input) is kept from changing, and a new
-  row has it empty. An `embeds_many` whose embedded schema has no primary
+  still add, remove and reorder rows, a transformer's too. A locked input
+  whose field is itself an embed or a relation of the row (other than a
+  media input) is kept from changing, and a new row has it empty. An `embeds_many` whose embedded schema has no primary
   key gives a save nothing to tell its rows apart by: a locked input in
   it is shown locked but saved as sent, and the form warns when it
   compiles (`mix brando.doctor` warns too, also when the Blueprint did
@@ -1508,11 +1508,15 @@ must be a module. The component receives `field`, `subform`, `label`,
 component.
 
 An input you post belongs to the row the page drew at its index, also when the
-rows have moved since. The hidden inputs
-`<.inputs_for>` adds tell which row that is, so if you pass `skip_hidden`,
-render them inside the row. A row you post without them, among rows that have
-them, is a new row in that place. Move and remove rows with the relation's sort
-and drop params.
+rows have moved since. The hidden inputs `<.inputs_for>` adds tell which row
+that is, so if you pass `skip_hidden`, render them inside the row. A row you
+post without them, among rows that have them, is a new row in that place. Move
+and remove rows with the relation's sort and drop params. If rows can be
+dragged, give each an `id` (`"#{row.id}-entry"`), so that the row being dragged
+stays itself when a colleague's change arrives.
+
+An input can have a name that is no field of the row's schema, if the row's own
+`changeset` makes fields of it. The form keeps those fields, not the input.
 
 An event changes the input it names. One that your component or its script
 writes, such as the hidden one of a picker, needs an `input` event of its own:
