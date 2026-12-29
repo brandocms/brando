@@ -177,8 +177,8 @@ importers:
         specifier: 0.1.0-beta.2
         version: 0.1.0-beta.2
       '@brandocms/vite-plugin-europacss':
-        specifier: 0.1.0-beta.2
-        version: 0.1.0-beta.2(vite@8.3.3)
+        specifier: 0.1.0-beta.3
+        version: 0.1.0-beta.3(vite@8.3.3)
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.1
         version: 7.3.1(svelte@5.57.2)(vite@8.3.3)
@@ -196,8 +196,18 @@ packages:
     engines: {node: ^22.12.0 || >=24.0.0}
     hasBin: true
 
+  '@brandocms/europacss-cli@0.1.0-beta.3':
+    resolution: {integrity: sha512-5+k/021EDCqBxfx1iFAq8GpP/gJqiLksyIu9cm8zLak+L3PeMWvw9WMRpvFUAjg4CL9LlnE41wZrV9ZLYi+uFA==}
+    engines: {node: ^22.12.0 || >=24.0.0}
+    hasBin: true
+
   '@brandocms/europacss-darwin-arm64@0.1.0-beta.2':
     resolution: {integrity: sha512-d6I6NQWBAkhwxZHKwn7d6MkpDx4MKCohbULRzm0cZtp+uR+4vEOaDy+K+QUB1XFASRHgXOjmnd8BGugxzsYmLw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@brandocms/europacss-darwin-arm64@0.1.0-beta.3':
+    resolution: {integrity: sha512-ob9fsDzuRLom8u0X7/6io0V3pjUf04aqFvFFTeQc70649nMWW2qi9n+/4/R3LuXNYURWc4kfkvdDvKLC0w8i+A==}
     cpu: [arm64]
     os: [darwin]
 
@@ -206,8 +216,19 @@ packages:
     cpu: [x64]
     os: [darwin]
 
+  '@brandocms/europacss-darwin-x64@0.1.0-beta.3':
+    resolution: {integrity: sha512-p/cmpAkyT5pxa7SpXZfz73fR4xr9+d+m41NKNuZKcE86KUHkY83EO+8OtdwRDuP9S57WRG9wfcVXCBNpIjIgcg==}
+    cpu: [x64]
+    os: [darwin]
+
   '@brandocms/europacss-linux-arm64-gnu@0.1.0-beta.2':
     resolution: {integrity: sha512-DamxUHOwoR8vOKKmQd1srNI+ig0n+Phl5CuKyjBjdZikYRc0HRhwDWogxZ5DM2lZMo7vumpULZcJ/Zi17dz96Q==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@brandocms/europacss-linux-arm64-gnu@0.1.0-beta.3':
+    resolution: {integrity: sha512-qjgdr3iqFa/7bGzqcwQWpoGoZX2qng4CAPJYQILZbXDuvvURwhfCL6aHyjnzQeUw6zi9O9yz8XifiWwfAC620g==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
@@ -218,8 +239,20 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@brandocms/europacss-linux-arm64-musl@0.1.0-beta.3':
+    resolution: {integrity: sha512-z4Ph7OZyL8EyNS/tm4QsplehNVtVbbYOa8BzTGhiAXFjN4Wd3HgV6roYIOFqH6OoCcLZQ2jnitYVjg4HuUFHlw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
   '@brandocms/europacss-linux-x64-gnu@0.1.0-beta.2':
     resolution: {integrity: sha512-7leEfseaHFZBPoDN1baD8qSm0ulXee8NtMmp9CaDiBbdMaClyXrn9asdS06/o+/hCGSrSTHVhwz9macQEWsXBw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@brandocms/europacss-linux-x64-gnu@0.1.0-beta.3':
+    resolution: {integrity: sha512-vFeeDJjfvunmem7AUy81vZ7syJgmh+0i4U3/gFxfm8cofpXGr6VFfPTsCh4W/v/g6pyXJ9Ozof8u9iOkrHAPjQ==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
@@ -230,16 +263,27 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@brandocms/europacss-linux-x64-musl@0.1.0-beta.3':
+    resolution: {integrity: sha512-8c5hOHSorzMEcl+0riv1uTMUSybQzNy1U/33jyLJTsaSv/GnicagALKcwbU3yHkVKhRITx9uGuoVoocTJ6JLbg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
   '@brandocms/europacss-win32-x64@0.1.0-beta.2':
     resolution: {integrity: sha512-tWds/cbZ5IWIoRGMeVvrb97Rj2AGu4YAp0xUBngTJK654LOxSgVUEe9KoP6zOS9owfAYJwhnnua7CwERJ+x8tA==}
+    cpu: [x64]
+    os: [win32]
+
+  '@brandocms/europacss-win32-x64@0.1.0-beta.3':
+    resolution: {integrity: sha512-XRSg/S5GD1HahTVX2HHK5pDd7bREOUASmPLJVz0SjtM7EebOjb2SuRSJ3xVySRDhK+wSIkWfNWUNJjt9jYGK0Q==}
     cpu: [x64]
     os: [win32]
 
   '@brandocms/jupiter@5.0.0-beta.24':
     resolution: {integrity: sha512-qRI4wyMUsMpEF5WQ2AbHW88mwn0VQylMlHlShWgkWOhrhTfaNBhDUKrBDjRu+0TqhU5I6jiqDs44t+z6McnpGg==}
 
-  '@brandocms/vite-plugin-europacss@0.1.0-beta.2':
-    resolution: {integrity: sha512-aSiqIa338t+OXjQ52azUfkOqSUF+wYTBkmX3PKiyFP7MQJKJ3+dFtraQhZUnTc9/eH+Ced2F5uRGO9or/mtgdQ==}
+  '@brandocms/vite-plugin-europacss@0.1.0-beta.3':
+    resolution: {integrity: sha512-dMwTHLd5up/1WMsOezdZ1wlhbTVJCv/2kU+VCm1g931A0yfmfDZXjCQGhscBg198CvxDOaAut6w/Hbmn9lCF6g==}
     engines: {node: ^22.12.0 || >=24.0.0}
     peerDependencies:
       vite: ^6.4.3 || ^8.3.0
@@ -662,25 +706,56 @@ snapshots:
       '@brandocms/europacss-linux-x64-musl': 0.1.0-beta.2
       '@brandocms/europacss-win32-x64': 0.1.0-beta.2
 
+  '@brandocms/europacss-cli@0.1.0-beta.3':
+    optionalDependencies:
+      '@brandocms/europacss-darwin-arm64': 0.1.0-beta.3
+      '@brandocms/europacss-darwin-x64': 0.1.0-beta.3
+      '@brandocms/europacss-linux-arm64-gnu': 0.1.0-beta.3
+      '@brandocms/europacss-linux-arm64-musl': 0.1.0-beta.3
+      '@brandocms/europacss-linux-x64-gnu': 0.1.0-beta.3
+      '@brandocms/europacss-linux-x64-musl': 0.1.0-beta.3
+      '@brandocms/europacss-win32-x64': 0.1.0-beta.3
+
   '@brandocms/europacss-darwin-arm64@0.1.0-beta.2':
+    optional: true
+
+  '@brandocms/europacss-darwin-arm64@0.1.0-beta.3':
     optional: true
 
   '@brandocms/europacss-darwin-x64@0.1.0-beta.2':
     optional: true
 
+  '@brandocms/europacss-darwin-x64@0.1.0-beta.3':
+    optional: true
+
   '@brandocms/europacss-linux-arm64-gnu@0.1.0-beta.2':
+    optional: true
+
+  '@brandocms/europacss-linux-arm64-gnu@0.1.0-beta.3':
     optional: true
 
   '@brandocms/europacss-linux-arm64-musl@0.1.0-beta.2':
     optional: true
 
+  '@brandocms/europacss-linux-arm64-musl@0.1.0-beta.3':
+    optional: true
+
   '@brandocms/europacss-linux-x64-gnu@0.1.0-beta.2':
+    optional: true
+
+  '@brandocms/europacss-linux-x64-gnu@0.1.0-beta.3':
     optional: true
 
   '@brandocms/europacss-linux-x64-musl@0.1.0-beta.2':
     optional: true
 
+  '@brandocms/europacss-linux-x64-musl@0.1.0-beta.3':
+    optional: true
+
   '@brandocms/europacss-win32-x64@0.1.0-beta.2':
+    optional: true
+
+  '@brandocms/europacss-win32-x64@0.1.0-beta.3':
     optional: true
 
   '@brandocms/jupiter@5.0.0-beta.24':
@@ -694,9 +769,9 @@ snapshots:
       - react
       - react-dom
 
-  '@brandocms/vite-plugin-europacss@0.1.0-beta.2(vite@8.3.3)':
+  '@brandocms/vite-plugin-europacss@0.1.0-beta.3(vite@8.3.3)':
     dependencies:
-      '@brandocms/europacss-cli': 0.1.0-beta.2
+      '@brandocms/europacss-cli': 0.1.0-beta.3
       vite: 8.3.3
 
   '@jridgewell/gen-mapping@0.3.13':
