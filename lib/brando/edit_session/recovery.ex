@@ -1,0 +1,529 @@
+defmodule Brando.EditSession.Recovery do
+  @moduledoc """
+  What an edit session has stored of its editors' unsaved work, and what is
+  still to be stored. Pure: the session gives it the work there is now, writes
+  the flushes it answers with (`Brando.Drafts.store/1`) and reports how that
+  went.
+
+  ## Work
+
+  `entry_work/2` reads it from the entry's registers, as a map from account
+  and named form to that account's own edits by address:
+
+  | Edit | Address | Value |
+  | --- | --- | --- |
+  | A field | `["title"]`, `["title", "en"]` | `%{"title" => raw}`, `%{"title" => %{"en" => raw}}` |
+  | A row added or removed | `["rows", "member", …list, row]` | `%{"op" => "add", "after" => row, "at" => n}` or `%{"op" => "remove"}` |
+  | Rows moved | `["rows", "order", …list]` | `%{"moves" => [[row, after]]}` |
+  | A row's input | `["rows", "leaf", …list, row, column]`, with a language after it | `%{"cover_id" => raw}` |
+  | A block | `["blocks", field, uid]` | `BrandoAdmin.Components.Form.BlockField.Recovery` |
+
+  Text merged from several editors is the work of each of them. Everything
+  else is that of whoever changed it last. A place is told by a row that is
+  stored or the author's own: a colleague's unsaved one can be gone when the
+  work is applied again.
+
+  ## Drafts
+
+  Each account has one draft per named form. An edit whose `mark` has changed
+  since it was last seen gets the next operation number. One that is no longer
+  there has been saved or taken back, and its address is emptied. A draft
+  without edits is closed, and the next edit starts another that goes on from
+  it.
+
+  Numbers are given here and not when an edit is written, so that a save can
+  name what it collected before that is stored (`collected/3`).
+  """
+
+  alias Brando.Drafts
+  alias Brando.Drafts.Params
+  alias Brando.Drafts.RecoveryDraft
+  alias Brando.Drafts.RecoveryEdit
+  alias Brando.EditSession.Rows
+  alias Brando.EditSession.Text
+
+  defstruct writer: nil, next: 1, drafts: %{}
+
+  @type account :: {owner_id :: term(), form_name :: String.t()}
+  @type address :: [String.t()]
+  @typedoc """
+  One edit as it is now. `mark` changes with it. `read` gives its value, the
+  stored value it was made over and its label, and is asked only for an edit
+  that is to be written.
+  """
+  @type edit :: %{mark: term(), streams: map(), read: (-> {map(), String.t() | nil, String.t() | nil})}
+  @type work :: %{optional(account()) => %{optional(address()) => edit()}}
+  @type t :: %__MODULE__{writer: Ecto.UUID.t(), next: pos_integer(), drafts: %{optional(account()) => map()}}
+
+  @doc "Nothing is stored yet by the session with the token `writer`."
+  @spec new(Ecto.UUID.t()) :: t()
+  def new(writer \\ Ecto.UUID.generate()), do: %__MODULE__{writer: writer}
+
+  @doc "The draft each account's work goes to."
+  @spec draft_ids(t()) :: %{optional(account()) => Ecto.UUID.t()}
+  def draft_ids(%__MODULE__{drafts: drafts}), do: Map.new(drafts, fn {account, draft} -> {account, draft.id} end)
+
+  @doc "The draft of `account`, which has one from now on."
+  @spec draft_id(t(), account()) :: {Ecto.UUID.t(), t()}
+  def draft_id(%__MODULE__{} = recovery, account) do
+    draft = draft(recovery, account)
+    {draft.id, put_in(recovery.drafts[account], draft)}
+  end
+
+  defp draft(recovery, account), do: Map.get_lazy(recovery.drafts, account, fn -> new_draft(nil) end)
+
+  defp new_draft(continues),
+    do: %{id: Ecto.UUID.generate(), continues: continues, held: %{}, payload: %{}, moves: %{}}
+
+  @doc """
+  Gives every edit of `work` that has changed the next operation number, and
+  lets go of what is gone and was never written.
+  """
+  @spec number(t(), work()) :: t()
+  def number(%__MODULE__{} = recovery, work) do
+    accounts = Enum.uniq(Map.keys(work) ++ Map.keys(recovery.drafts))
+
+    Enum.reduce(accounts, recovery, fn account, recovery ->
+      edits = Map.get(work, account, %{})
+      draft = draft(recovery, account)
+      kept = Map.filter(draft.held, fn {address, held} -> is_map_key(edits, address) or written?(held) end)
+
+      {held, next} =
+        edits
+        |> Enum.sort_by(&elem(&1, 0))
+        |> Enum.reduce({kept, recovery.next}, fn {address, %{mark: mark}}, {held, next} ->
+          case held do
+            %{^address => %{mark: ^mark}} ->
+              {held, next}
+
+            _ ->
+              previous = held[address] || %{written: nil}
+
+              {Map.put(held, address, %{operation: next, mark: mark, written: previous.written, refused?: false}),
+               next + 1}
+          end
+        end)
+
+      if held == %{} and not is_map_key(recovery.drafts, account),
+        do: recovery,
+        else: %{recovery | next: next, drafts: Map.put(recovery.drafts, account, %{draft | held: held})}
+    end)
+  end
+
+  # Stored, or on its way: what it holds has to be emptied when the edit goes
+  defp written?(%{written: written}), do: written != nil
+
+  @doc """
+  What is to be written for `work`: a flush per draft with changes, for
+  `Brando.Drafts.store/1`. `header` holds what the drafts of the session have
+  in common, `payloads` what each account's draft says beside its edits.
+  """
+  @spec plan(t(), work(), map(), %{optional(account()) => map()}) :: {[map()], t()}
+  def plan(%__MODULE__{} = recovery, work, header, payloads \\ %{}) do
+    recovery = number(recovery, work)
+
+    Enum.flat_map_reduce(recovery.drafts, recovery, fn {account, draft}, recovery ->
+      edits = edits(draft, Map.get(work, account, %{}))
+      moves = moves(draft)
+      payload = Map.get(payloads, account, %{})
+
+      if edits == [] and moves == %{} do
+        {[], recovery}
+      else
+        held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
+        flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
+        flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
+        {[flush], put_in(recovery.drafts[account], %{draft | held: held})}
+      end
+    end)
+  end
+
+  defp header(header, recovery, {owner_id, form_name}, draft, payload) do
+    changed? = payload != draft.payload
+
+    struct!(
+      RecoveryDraft,
+      Map.merge(header, %{
+        id: draft.id,
+        owner_id: owner_id,
+        form_name: form_name,
+        writer: recovery.writer,
+        payload: if(changed?, do: payload),
+        payload_operation: if(changed?, do: recovery.next)
+      })
+    )
+  end
+
+  defp edits(draft, work) do
+    for {address, held} <- draft.held, edit <- edit(address, held, work[address]), do: edit
+  end
+
+  defp edit(_address, %{refused?: true}, _work), do: []
+  defp edit(address, %{operation: operation}, nil), do: [%RecoveryEdit{address: address, operation: operation}]
+  defp edit(_address, %{operation: operation, written: operation}, _work), do: []
+
+  defp edit(address, %{operation: operation}, %{read: read, streams: streams}) do
+    {value, base, label} = read.()
+    [%RecoveryEdit{address: address, operation: operation, value: value, base: base, label: label, streams: streams}]
+  end
+
+  # Of the drafts this one goes on from, only what the session holds
+  defp moves(draft) do
+    for {source, addresses} <- draft.moves,
+        held = Enum.filter(addresses, &match?(%{^&1 => %{refused?: false}}, draft.held)),
+        held != [],
+        into: %{},
+        do: {source, held}
+  end
+
+  @doc """
+  How writing `flush` went. A draft the store closed is empty. One that is
+  gone, or that another session has, takes nothing more: what that flush held
+  is let go, and only a later edit starts another draft.
+
+  Returns whether the account's work is stored, is to be written again, or can
+  never be (`:refused`), when its entry, account or content is gone.
+  """
+  @spec done(t(), map(), {:ok, :open | :settled} | {:error, term()}) :: {:stored | :retry | :refused, t()}
+  def done(%__MODULE__{} = recovery, %{account: account, draft: %{id: id}} = flush, result) do
+    case {recovery.drafts[account], result} do
+      {%{id: ^id} = draft, result} -> done(recovery, account, draft, flush, result)
+      _ -> {:stored, recovery}
+    end
+  end
+
+  defp done(recovery, account, draft, flush, {:ok, :settled}) do
+    held = settled(draft, flush)
+    # What was typed meanwhile is written to the next one
+    held = Map.new(held, fn {address, held} -> {address, %{held | written: nil}} end)
+    {:stored, put_in(recovery.drafts[account], %{new_draft(id_of(flush)) | held: held})}
+  end
+
+  defp done(recovery, account, draft, flush, {:ok, :open}) do
+    moves =
+      for {source, addresses} <- draft.moves,
+          left = addresses -- Map.get(flush.moved, source, []),
+          left != [],
+          into: %{},
+          do: {source, left}
+
+    draft = %{draft | held: settled(draft, flush), continues: nil, payload: flush.payload, moves: moves}
+    {:stored, put_in(recovery.drafts[account], draft)}
+  end
+
+  # Another session has the draft those edits were restored from, or it is
+  # closed: they are this session's all the same
+  defp done(recovery, account, draft, flush, {:error, {:not_moved, source, _reason}}) do
+    draft = %{not_written(draft, flush) | moves: Map.delete(draft.moves, source)}
+    {:retry, put_in(recovery.drafts[account], draft)}
+  end
+
+  defp done(recovery, account, draft, flush, {:error, reason}) when reason in [:closed, :taken] do
+    {:stored, put_in(recovery.drafts[account], %{new_draft(nil) | held: refused(draft, flush)})}
+  end
+
+  defp done(recovery, account, draft, flush, {:error, :failed}),
+    do: {:retry, put_in(recovery.drafts[account], not_written(draft, flush))}
+
+  defp done(recovery, account, draft, flush, {:error, _gone}),
+    do: {:refused, put_in(recovery.drafts[account], %{new_draft(nil) | held: refused(draft, flush)})}
+
+  defp id_of(%{draft: %{id: id}}), do: id
+
+  # An emptied address is let go, unless there is an edit of it again
+  defp settled(draft, flush) do
+    Enum.reduce(flush.edits, draft.held, fn %{address: address, operation: operation, value: value}, held ->
+      case held do
+        %{^address => %{operation: ^operation}} when is_nil(value) -> Map.delete(held, address)
+        _ -> held
+      end
+    end)
+  end
+
+  defp refused(draft, flush) do
+    for {address, held} <- draft.held, into: %{} do
+      sent? = Enum.any?(flush.edits, &(&1.address == address and &1.operation == held.operation))
+      {address, %{held | written: nil, refused?: held.refused? or sent? or held.written == held.operation}}
+    end
+  end
+
+  # Written again, whether or not it arrived: the store keeps the latest
+  # operation of an address, and no edit has number 0
+  defp not_written(draft, flush),
+    do: Enum.reduce(flush.edits, draft, fn %{address: address}, draft -> put_in(draft.held[address].written, 0) end)
+
+  @doc """
+  The operations a save collected, for `Brando.Drafts.collect/2`: the edits of
+  `work` at the addresses `written?` names, stored or not. `account`, the one
+  that saves, is named also when nothing of it was collected.
+  """
+  @spec collected(t(), work(), map(), account(), (address() -> boolean())) :: {[map()], t()}
+  def collected(%__MODULE__{} = recovery, work, header, account, written?) do
+    {_id, recovery} = recovery |> number(work) |> draft_id(account)
+
+    flushes =
+      for {owner, draft} <- recovery.drafts,
+          edits = collected_edits(draft, Map.get(work, owner, %{}), written?),
+          edits != [] or owner == account,
+          do: %{draft: header(header, recovery, owner, draft, draft.payload), edits: edits}
+
+    {flushes, recovery}
+  end
+
+  defp collected_edits(draft, work, written?) do
+    for {address, %{operation: operation, refused?: false}} <- draft.held,
+        is_map_key(work, address) and written?.(address),
+        do: %RecoveryEdit{address: address, operation: operation}
+  end
+
+  @doc """
+  The edits at `addresses` came from the draft `source`, which this session
+  has taken (`Brando.Drafts.take/2`): the flush that stores them empties them
+  there.
+  """
+  @spec moved(t(), account(), Ecto.UUID.t(), [address()]) :: t()
+  def moved(%__MODULE__{} = recovery, account, source, addresses) do
+    draft = draft(recovery, account)
+    draft = %{draft | moves: Map.update(draft.moves, source, addresses, &Enum.uniq(&1 ++ addresses))}
+    put_in(recovery.drafts[account], draft)
+  end
+
+  @doc "Whether something of `account` is still to be written."
+  @spec unwritten?(t(), account()) :: boolean()
+  def unwritten?(%__MODULE__{drafts: drafts}, account) do
+    case drafts do
+      %{^account => %{held: held}} ->
+        Enum.any?(held, fn {_, held} -> not held.refused? and held.written != held.operation end)
+
+      _ ->
+        false
+    end
+  end
+
+  ## The entry's fields and rows
+
+  @doc """
+  The unsaved work in the entry's registers. `forms` says which named form an
+  account last edited in, for a contributor to text another account typed in
+  last.
+  """
+  @spec entry_work(Text.t() | nil, map()) :: work()
+  def entry_work(text, forms \\ %{})
+  def entry_work(nil, _forms), do: %{}
+
+  def entry_work(%Text{fields: fields}, forms) do
+    rows = Rows.registers(fields)
+
+    for {{:entry, key}, %{operation: operation} = field} <- fields,
+        Text.pending?(field) and field.value != field.initial,
+        author <- authors(key, field, operation),
+        not went_along?(rows, key, author),
+        reduce: %{} do
+      work ->
+        account = {author, form_name(author, operation, forms)}
+        edit = edit(rows, key, field, author)
+        Map.update(work, account, %{address(key) => edit}, &Map.put(&1, address(key), edit))
+    end
+  end
+
+  # An order is stored by who moved which row. Where an added row goes is
+  # said by the row.
+  defp authors({:order, _, _, _}, field, _operation), do: (field[:moved] || %{}) |> Map.values() |> Enum.uniq() |> known()
+
+  defp authors(_key, field, operation),
+    do: known([operation.author_id | Map.keys(field[:contributors] || %{})])
+
+  defp known(authors), do: Enum.reject(authors, &is_nil/1)
+
+  @doc "The name a draft has for the form `author` made `operation` in."
+  def form_name(author, operation, forms) do
+    form = if operation[:author_id] == author, do: operation[:form]
+    to_string(form || forms[author] || operation[:form] || :default)
+  end
+
+  # Text in a row its author has removed went with it
+  defp went_along?(rows, {:leaf, list, row, _}, author), do: removed_by?(rows, list, row, author)
+  defp went_along?(_rows, _key, _author), do: false
+
+  defp removed_by?(rows, list, row, author) do
+    case {rows[Rows.member(list, row)], Enum.split(list, -2)} do
+      {%{value: :absent, operation: %{author_id: ^author}}, _} -> true
+      {_, {[], _}} -> false
+      {_, {outer, [owner, _]}} -> removed_by?(rows, outer, owner, author)
+    end
+  end
+
+  defp edit(rows, key, field, author) do
+    streams = for {{^author, stream}, sequence} <- field[:sequences] || %{}, into: %{}, do: {stream, sequence}
+
+    %{
+      mark: {field.order, field[:observed], field[:moved], field[:row_id], place(rows, key, author)},
+      streams: streams,
+      read: fn -> {value(rows, key, field, author), checksum(field.initial), field[:label]} end
+    }
+  end
+
+  @doc "The address of a register."
+  @spec address(atom() | tuple()) :: address()
+  def address({kind, list, row, name}) when kind in [:member, :order, :leaf],
+    do: ["rows", to_string(kind)] ++ plain(list) ++ List.wrap(row) ++ leaf(name)
+
+  def address({field, language}), do: [to_string(field), language]
+  def address(field), do: [to_string(field)]
+
+  defp plain(list), do: Enum.map(list, &to_string/1)
+  defp leaf(nil), do: []
+  defp leaf({column, language}), do: [to_string(column), language]
+  defp leaf(column), do: [to_string(column)]
+
+  defp value(rows, {:member, _, _, _} = key, field, author) do
+    case field.value do
+      :absent ->
+        %{"op" => "remove"}
+
+      _ ->
+        {anchor, at} = place(rows, key, author)
+        added = %{"op" => "add", "after" => anchor, "at" => at}
+        if field[:row_id], do: Map.put(added, "id", field.row_id), else: added
+    end
+  end
+
+  defp value(rows, {:order, list, _, _}, field, author) do
+    moves = for {row, ^author} <- field[:moved] || %{}, do: row
+
+    placed =
+      for row <- List.wrap(field.value), row in moves do
+        {anchor, _at} = place(rows, Rows.member(list, row), author)
+        [row, anchor]
+      end
+
+    %{"moves" => placed}
+  end
+
+  defp value(_rows, {:leaf, _, _, name}, field, _author), do: named(name, field.value)
+  defp value(_rows, key, field, _author), do: named(key, field.value)
+
+  # Under the column's name, where a search for the media in use finds it
+  defp named({column, language}, value), do: %{to_string(column) => %{language => Params.snapshot(value)}}
+  defp named(column, value), do: %{to_string(column) => Params.snapshot(value)}
+
+  # The nearest row before it that will be there: one that is stored, or the
+  # author's own
+  defp place(rows, {:member, list, row, _}, author) do
+    order = List.wrap(rows[Rows.order(list)][:value])
+    before = Enum.take_while(order, &(&1 != row))
+    anchor = before |> Enum.reverse() |> Enum.find(&lasting?(rows[Rows.member(list, &1)], author))
+    {anchor, length(before)}
+  end
+
+  defp place(_rows, _key, _author), do: nil
+
+  defp lasting?(nil, _author), do: true
+  defp lasting?(%{value: :absent}, _author), do: false
+  defp lasting?(%{operation: %{author_id: author}}, author), do: true
+  defp lasting?(field, _author), do: not Text.pending?(field)
+
+  @doc "What tells one stored value from another, however it was typed or loaded."
+  @spec checksum(term()) :: String.t()
+  def checksum(value) do
+    case Params.snapshot(value) do
+      nil -> Drafts.checksum("")
+      value -> Drafts.checksum(value)
+    end
+  end
+
+  @doc """
+  The other names the rows of `text` can have by the time a draft is applied:
+  an added row has the id reserved for it once it is saved, and rows without
+  ids are named by what is stored.
+  """
+  @spec names(Text.t() | nil) :: [[term()]]
+  def names(nil), do: []
+
+  def names(%Text{fields: fields}) do
+    names = fields |> Rows.registers() |> Rows.names()
+    aliases = for {{list, name}, row} <- names.aliases, do: [plain(list), row, name]
+    only = for {list, row} <- names.only, do: [plain(list), row, Rows.only_key()]
+    Enum.sort(aliases ++ only)
+  end
+
+  ## What a draft gives back
+
+  @doc """
+  The edits of a draft as they are applied again:
+
+    * `:fields` — `{address, field, language, value}`;
+    * `:rows` — the work `BrandoAdmin.Components.Form.Rows.Recovery` applies,
+      each operation with the `"address"` it came from, the rows outside in and
+      in the order they had;
+    * `:blocks` — by block field, the edit of each block by its uid.
+  """
+  @spec given([RecoveryEdit.t()], map() | nil) :: %{fields: [tuple()], rows: map(), blocks: map()}
+  def given(edits, payload) do
+    groups = Enum.group_by(edits, &kind(&1.address))
+
+    %{
+      fields: Enum.map(groups[:field] || [], &field/1),
+      rows: %{"own" => rows(groups[:rows] || []), "names" => List.wrap((payload || %{})["names"])},
+      blocks:
+        for %{address: ["blocks", field, uid]} = edit <- groups[:block] || [], reduce: %{} do
+          blocks -> Map.update(blocks, field, %{uid => edit}, &Map.put(&1, uid, edit))
+        end
+    }
+  end
+
+  defp kind(["rows", _, _ | _]), do: :rows
+  defp kind(["blocks", _, _]), do: :block
+  defp kind(address) when length(address) in [1, 2], do: :field
+  defp kind(_address), do: :unknown
+
+  defp field(%{address: [field], value: value} = edit), do: {edit.address, field, nil, value[field]}
+
+  defp field(%{address: [field, language], value: value} = edit),
+    do: {edit.address, field, language, (value[field] || %{})[language]}
+
+  defp rows(edits) do
+    edits
+    |> Enum.flat_map(&operations/1)
+    |> Enum.sort_by(fn operation -> {length(operation["list"]), operation["list"], rank(operation), operation["at"]} end)
+  end
+
+  defp rank(%{"op" => "add"}), do: 0
+  defp rank(%{"op" => "move"}), do: 1
+  defp rank(%{"op" => "type"}), do: 2
+  defp rank(%{"op" => "remove"}), do: 3
+
+  defp operations(%{address: ["rows", "member" | path], value: value} = edit) do
+    {list, [row]} = Enum.split(path, -1)
+    [value |> Map.take(["op", "after", "at"]) |> Map.merge(%{"list" => list, "row" => row, "address" => edit.address})]
+  end
+
+  defp operations(%{address: ["rows", "order" | list], value: %{"moves" => moves}} = edit) do
+    for {[row, anchor], at} <- Enum.with_index(moves),
+        do: %{"op" => "move", "list" => list, "row" => row, "after" => anchor, "at" => at, "address" => edit.address}
+  end
+
+  # A list's address has an odd number of steps
+  defp operations(%{address: ["rows", "leaf" | path], value: value} = edit) do
+    {list, [row, column | language]} = Enum.split(path, if(rem(length(path), 2) == 1, do: -2, else: -3))
+
+    {name, value} =
+      case language do
+        [] -> {column, value[column]}
+        [language] -> {[column, language], (value[column] || %{})[language]}
+      end
+
+    operation = %{
+      "op" => "type",
+      "list" => list,
+      "row" => row,
+      "name" => name,
+      "value" => value,
+      "address" => edit.address
+    }
+
+    [if(edit.label, do: Map.put(operation, "label", edit.label), else: operation)]
+  end
+
+  defp operations(_edit), do: []
+end
