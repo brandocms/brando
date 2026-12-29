@@ -116,12 +116,12 @@ defmodule Brando.EditSession.Entry do
       previous = text && text.fields[id]
       retired = text && text.retired[edit.key]
       op = operation(client, edit.key, edit.identity, edit.source)
-      edit = placed(edit, previous)
+      edit = placed(edit, previous, client)
 
       with true <- current?(previous, edit, client),
            true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
-        field = next.fields[id] |> moved(edit, previous, op) |> accept(op, epoch, retired) |> mark_discarded(edit.source)
+        field = next.fields[id] |> moved(edit, previous, op) |> accept(op, epoch, retired) |> mark_discarded(edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
         _ -> acc
@@ -152,10 +152,15 @@ defmodule Brando.EditSession.Entry do
 
   defp named(edit, _), do: edit
 
-  defp placed(%{place: place, base: base} = edit, previous),
+  defp placed(%{place: place, base: base} = edit, previous, _),
     do: Map.put(edit, :value, Rows.place(previous[:value], base, place))
 
-  defp placed(edit, _), do: edit
+  # Only the rows this editor moved go back. The order also has the places of
+  # rows not stored yet, and what others have moved.
+  defp placed(%{key: {:order, _, _, _}, source: :discard, value: stored} = edit, %{value: value} = previous, client),
+    do: %{edit | value: Rows.put_back(value, stored, for({row, id} <- previous[:moved] || %{}, id == client.user_id, do: row))}
+
+  defp placed(edit, _, _), do: edit
 
   defp moved(field, %{place: {row, _}, move?: true}, previous, op) do
     earlier = if previous && Text.pending?(previous), do: previous[:moved]
@@ -196,8 +201,23 @@ defmodule Brando.EditSession.Entry do
     end)
   end
 
-  defp mark_discarded(field, :discard), do: Map.put(%{field | initial: field.value}, :saved_rev, field.rev)
-  defp mark_discarded(field, _), do: field
+  defp mark_discarded(field, %{source: :discard}, client) do
+    case Map.reject(field[:moved] || %{}, fn {_, id} -> id == client.user_id end) do
+      theirs when theirs == %{} ->
+        field |> Map.delete(:moved) |> Map.merge(%{initial: field.value, saved_rev: field.rev})
+
+      # What is left of the order is the work of those who moved the others
+      theirs ->
+        Map.merge(field, %{moved: theirs, operation: %{field.operation | author_id: theirs |> Map.values() |> hd()}})
+    end
+  end
+
+  defp mark_discarded(field, _, _), do: field
+
+  # Loading a synchronized translation discards just the editor's own
+  # pending edits, and only if they have not been superseded in the meantime.
+  defp current?(field, %{source: :discard, order: expected}, client),
+    do: not is_nil(field) and field[:order] == expected and field.operation.author_id == client.user_id
 
   # A row is added once and stays removed until someone undoes that. Asking
   # for what a register holds already changes nothing.
@@ -212,11 +232,6 @@ defmodule Brando.EditSession.Entry do
 
   defp current?(field, %{key: {:order, _, _, _}, value: value, initial: initial}, _),
     do: value != if(field, do: field.value, else: initial)
-
-  # Loading a synchronized translation discards just the editor's own
-  # pending typing, and only if it has not been superseded in the meantime.
-  defp current?(field, %{source: :discard, order: expected}, client),
-    do: not is_nil(field) and field[:order] == expected and field.operation.author_id == client.user_id
 
   # Restore a hidden action only into an empty session field. A live
   # operation the recovering form cannot see must survive the restore.

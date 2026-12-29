@@ -517,9 +517,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       read = EntryRows.read(socket, entry)
 
       edits =
-        for {key, %{pending?: true, operation: op, order: order}} <- visible(member, member.operations),
+        for {key, %{pending?: true, operation: op, order: order} = held} <- visible(member, member.operations),
             op.author_id == member.user.id,
-            value <- [Text.stored(read, key)],
+            value <- [discarded(Text.stored(read, key), key, held)],
             value != :unloaded,
             is_row_key(key) or Inputs.shareable?(member, key, value),
             do: %{key: key, value: value, initial: value, source: :discard, identity: nil, order: order}
@@ -529,6 +529,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     socket
   end
+
+  # Nothing is stored of an input in a row that isn't
+  defp discarded(:unloaded, key, held) when is_row_key(key), do: held.initial
+  defp discarded(stored, _, _), do: stored
 
   defp authorized(socket, member), do: authorized(socket, member, socket.assigns[:entry] || member.entry)
 
