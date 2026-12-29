@@ -1164,8 +1164,20 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       b = open(log_in_user(Phoenix.ConnTest.build_conn(), reader), c.entry)
       change(b, heading(0), "One by B")
       await(fn -> hd(headings(a)) == "One by B" end)
-      Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: reader.id))
-      change(b, heading(1), "Two by B")
+
+      # B's view sends B away with the first message it gets from then on
+      path = ["brochure" | heading(1)]
+      typed = b |> params() |> put_in(path, "Two by B") |> Map.put("_target", path) |> with_operation(b)
+      form = cid_of(b, "#brochure_form-el")
+      Process.flag(:trap_exit, true)
+      gone = Process.monitor(b.pid)
+
+      queue_last_events(b, fn push ->
+        Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: reader.id))
+        push.(form, "hook", "validate", typed)
+      end)
+
+      assert_receive {:DOWN, ^gone, _, _, {:shutdown, {:redirect, _}}}
       settle(a)
       assert headings(a) == ["One by B", "Two", "Three"]
     end

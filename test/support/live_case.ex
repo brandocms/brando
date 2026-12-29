@@ -325,6 +325,12 @@ defmodule Brando.LiveCase do
 
   @doc "Queues events before the view can handle the first, then resumes it and waits for the updates."
   def queue_events(view, events) do
+    queue_last_events(view, events)
+    settle(view)
+  end
+
+  @doc "The same for events that end the view, which has no updates to wait for."
+  def queue_last_events(view, events) do
     push = fn cid, type, event, value ->
       send(view.pid, %Phoenix.Socket.Message{
         topic: "lv:" <> view.id,
@@ -343,8 +349,6 @@ defmodule Brando.LiveCase do
     after
       :sys.resume(view.pid)
     end
-
-    settle(view)
   end
 
   @doc """

@@ -1,4 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { replies } from '../../test-support/latency'
 import { syncLV } from '../../utils'
 
 async function factory(page, schema, attributes) {
@@ -131,5 +132,41 @@ test.describe('Multi-select reordering', () => {
     await expect(persistedLabels.nth(0)).toContainText('Category C')
     await expect(persistedLabels.nth(1)).toContainText('Category A')
     await expect(persistedLabels.nth(2)).toContainText('Category B')
+  })
+
+  // The row shows a click at once, and says by that what the next one means:
+  // the answer to the first one comes before the form has drawn its pick.
+  test('an option clicked again before its pick is drawn is not picked', async ({ page }) => {
+    const socket = await replies(page)
+    await page.goto(`/admin/projects/projects/update/${project.id}`)
+    await syncLV(page)
+    await page.locator('#project_project_categories-field-base').getByRole('button', { name: 'Select' }).click()
+    await syncLV(page)
+    const option = name => page.getByRole('checkbox', { name })
+
+    socket.hold()
+    const reply = socket.replyTo('select_option')
+    const answered = socket.received(reply)
+    await option('Category B').click()
+    await answered
+    socket.releaseThrough(reply)
+    await expect(option('Category B')).toHaveClass(/\boption-selected\b/)
+    await expect(option('Category B')).not.toHaveClass(/phx-click-loading/)
+    await expect(option('Category B')).not.toBeChecked()
+    await option('Category B').click()
+    await expect(option('Category B')).not.toHaveClass(/\boption-selected\b/)
+    await option('Category C').click()
+    socket.release()
+
+    const selected = page.locator('#project_project_categories-selected-options .selected-label')
+    await expect(selected).toContainText(['Category C'])
+    await expect(option('Category B')).not.toBeChecked()
+    await page.getByRole('button', { name: 'OK' }).click()
+    await page.getByTestId('submit').click()
+    await expect(page).toHaveURL(/\/admin\/projects\/projects(\?|$)/)
+    await page.goto(`/admin/projects/projects/update/${project.id}`)
+    await syncLV(page)
+    await expect(selected).toHaveCount(1)
+    await expect(selected).toContainText(['Category C'])
   })
 })

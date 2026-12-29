@@ -68,6 +68,8 @@ export default () => ({
   mounted() {
     this.timers = {}
     this.pending = {}
+    // The inputs typed in since their field was last sent
+    this.edited = {}
 
     this.onEvent = (e) => {
       const input = e.target
@@ -81,6 +83,7 @@ export default () => ({
       // Capture at the edit, before another field's reply can patch the row.
       // Coalescing by the top-level field keeps sibling translations together.
       const params = fieldParams(this.el, field)
+      ;(this.edited[field] ||= new Set()).add(input.name)
       const push = () => this.publishField(field, params)
 
       clearTimeout(this.timers[field])
@@ -139,10 +142,15 @@ export default () => ({
   publishField(field, params) {
     clearTimeout(this.timers[field])
     delete this.pending[field]
+    // The field goes whole, and `edited` says which of its inputs, a language
+    // each, are more than an echo of what the row showed
+    const edited = [...(this.edited[field] || [])]
+    delete this.edited[field]
     this.pushEventTo(this.el.dataset.target, 'update_field', {
       dom_id: this.el.dataset.domId,
       field,
-      params
+      params,
+      edited
     })
   },
 

@@ -10,6 +10,25 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   cards of uploads still running are the component's (`:waiting`,
   `:replacing`). They are in no document, preview or save until the file lands.
 
+  ## Uploads
+
+  A file is told by the `ref` its browser gave it. Whichever way it travels,
+  the upload manager or straight to a provider, it changes a row once, when it
+  has arrived (`deliver/4`):
+
+  | The file | Kept in | Arrives | Fails | Its card is removed, or gets another file |
+  | --- | --- | --- | --- | --- |
+  | has a card and no row | `:waiting` | adds the card's row, named by the ref (`EntryRows.upload_key/1`), after the row before it | the card says so | dropped |
+  | has arrived, and its row isn't drawn yet | `:waiting`, with the row's `:key` | nothing | nothing | the row goes |
+  | replaces the asset of a card's row | `:replacing`, by the row's name | the row gets it | the row keeps what it has, and an alert says so | dropped |
+  | is dropped | the entry's document | nothing | an alert | |
+  | is unknown: the form has mounted again | nowhere | the row that travels with it (`row_key`) gets it, if it is there. Without one it adds a row | an alert | |
+
+  A row's name is the same before and after its first save, its key is not
+  (`SubformHelpers.row_name/1`).
+
+  ## Styles
+
   Supports three transformer styles:
   - `{:transformer, :image_field}` — image-only (backward compatible)
   - `{:transformer, [:image_field]}` — image-only (list syntax)
@@ -142,7 +161,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # since is in the entry's document, where `drop_uploads/2` put it.
   defp deliver(socket, _, nil, _), do: socket
 
-  defp deliver(socket, %{asset: asset} = delivery, asset_field, asset) do
+  defp deliver(socket, delivery, asset_field, asset) do
     socket = keep_media(socket, asset)
     ref = delivery[:ref]
 
@@ -150,15 +169,26 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       {:pending, upload} ->
         add_upload_row(socket, upload, asset_field, asset)
 
-      {:replacing, key} ->
-        socket |> put_replacement(key, ref, asset_field, asset) |> stop_replacing(key)
+      {:replacing, name} ->
+        socket |> put_replacement(name, ref, asset_field, asset) |> stop_replacing(name) |> redraw()
 
       nil ->
-        if delivery[:row_key] && ref not in socket.assigns.cancelled_refs,
-          do: put_replacement(socket, delivery.row_key, ref, asset_field, asset),
-          else: append_asset_row(socket, ref, asset_field, asset)
+        cond do
+          delivery[:row_key] && ref not in socket.assigns.cancelled_refs ->
+            put_replacement(socket, delivery.row_key, ref, asset_field, asset)
+
+          # A page from before an upgrade doesn't say which row its video is
+          # for, and that version put the video in the row at once
+          match?(%Brando.Videos.Video{}, asset) and held?(socket, asset_field, asset) ->
+            socket
+
+          true ->
+            append_asset_row(socket, ref, asset_field, asset)
+        end
     end
   end
+
+  defp held?(socket, field, %{id: id}), do: Enum.any?(socket.assigns.items, &(Map.get(&1.entry, :"#{field}_id") == id))
 
   # --- Initialization ---
 
@@ -230,7 +260,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       for %Changeset{} = row <-
             assigns.field.form.source |> SubformHelpers.current_entries(assigns.relation_key) |> List.wrap(),
           key = SubformHelpers.row_key(row) do
-        dom_id = dom_id(BrandoAdmin.Components.Form.Rows.name(row) || key)
+        dom_id = row |> SubformHelpers.row_name() |> dom_id()
         row_item(socket, row, {key, dom_id}, held[dom_id])
       end
 
@@ -254,7 +284,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
         {field, row_asset(entry, field, assigns.media, held && held.assets[field])}
       end)
 
-    new_item(dom_id, Map.merge(entry, assets), key: key, row: row, assets: assets, replacing: assigns.replacing[key])
+    replacing = assigns.replacing[SubformHelpers.row_name(row)]
+    new_item(dom_id, Map.merge(entry, assets), key: key, row: row, assets: assets, replacing: replacing)
   end
 
   # The asset a row names in `field`: the latest copy seen, the preload when
@@ -935,7 +966,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   def handle_event("add_entry", _, socket) do
     row = socket |> build_default(nil) |> SubformHelpers.new_row()
-    {:noreply, edit_rows(socket, [{:insert, row, last_key(socket)}])}
+    {:noreply, edit_rows(socket, [{:insert, row, last_key(socket.assigns.items)}])}
   end
 
   # The client has sorted the batch by filename and validated it against the
@@ -974,7 +1005,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   def handle_event("register_replacement", %{"dom_id" => dom_id, "file" => file}, socket) do
     with %{} = state <- upload_state(file),
          %{pending: nil} = item <- find_item(socket, dom_id) do
-      {:noreply, socket |> drop_uploads([item]) |> update(:replacing, &Map.put(&1, item.key, state)) |> redraw()}
+      name = SubformHelpers.row_name(item.row)
+      {:noreply, socket |> drop_uploads([item]) |> update(:replacing, &Map.put(&1, name, state)) |> redraw()}
     else
       _ -> {:noreply, socket}
     end
@@ -990,7 +1022,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
          socket
          |> abort_upload(ref)
          |> update(:cancelled_refs, &MapSet.put(&1, ref))
-         |> stop_replacing(item.key)
+         |> stop_replacing(SubformHelpers.row_name(item.row))
          |> redraw()}
 
       _ ->
@@ -1090,6 +1122,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       when is_binary(params) do
     case Plug.Conn.Query.decode(params) do
       %{"transformer_item" => %{^field => value}} ->
+        value = edited_languages(socket, field, value, event["edited"])
         handle_event("update_field", event |> Map.delete("params") |> Map.put("value", value), socket)
 
       _ ->
@@ -1135,14 +1168,13 @@ defmodule BrandoAdmin.Components.Form.Transformer do
          ) do
       {:ok, %{video: video} = result} ->
         Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Videos.video_topic(video.id), link: true)
-        socket = place_video_upload(socket, request_ref, video)
 
+        # The video exists now, but the transfer is what takes time, and can
+        # fail: no row has it before the browser reports success.
         {:noreply,
-         push_event(
-           socket,
-           "video_upload_url_ready",
-           ProviderVideoUpload.ready_payload(result, user, filename, request_ref)
-         )}
+         socket
+         |> update_upload(request_ref, &%{&1 | status: :uploading})
+         |> push_event("video_upload_url_ready", ProviderVideoUpload.ready_payload(result, user, filename, request_ref))}
 
       {:error, reason} ->
         message = upload_error_message(reason)
@@ -1167,11 +1199,19 @@ defmodule BrandoAdmin.Components.Form.Transformer do
      })}
   end
 
+  # Status updates arrive via PubSub when the webhook fires, so the placeholder
+  # can retire here.
   def handle_event("video_upload_complete", params, socket) do
-    # Status updates arrive via PubSub when the webhook fires, so the
-    # placeholder can retire here.
-    result = ProviderVideoUpload.complete(ProviderVideoUpload.actor(socket), params)
-    {:noreply, finish_video_upload(socket, Map.get(params, "request_ref"), result)}
+    ref = params["request_ref"]
+
+    case ProviderVideoUpload.complete(ProviderVideoUpload.actor(socket), params) do
+      {:ok, video} ->
+        {:noreply, deliver(socket, %{ref: ref, row_key: params["row_key"]}, socket.assigns.video_field, video)}
+
+      failed ->
+        message = ProviderVideoUpload.complete_error_message(failed)
+        {:reply, %{error: message}, fail_pending_upload(socket, ref, message)}
+    end
   end
 
   def handle_event(
@@ -1203,7 +1243,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   as a KeyError from deep inside render rather than anywhere near the cause.
 
     * `entry` - the row's struct as the form has it, with its assets
-    * `key` - the row's key, nil for a placeholder
+    * `key` - the row's key, nil for a placeholder until its file has landed
     * `row` - the row's changeset, which its inputs draw. A placeholder's is the
       row it will add
     * `pending` - upload placeholder state, or nil for a row
@@ -1229,13 +1269,9 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   defp find_item(socket, dom_id), do: Enum.find(socket.assigns.items, &(&1.dom_id == dom_id))
 
-  # The key of the last row before `dom_id`, nil when there is none
-  defp row_before(socket, dom_id) do
-    socket.assigns.items |> Enum.take_while(&(&1.dom_id != dom_id)) |> Enum.reject(& &1.pending) |> List.last() |> key()
-  end
-
-  defp last_key(socket), do: socket.assigns.items |> Enum.reject(& &1.pending) |> List.last() |> key()
-  defp key(item), do: item && item.key
+  # The key of the last row in `items`, nil when there is none. A placeholder
+  # whose file has landed has its row, though the form hasn't drawn it yet.
+  defp last_key(items), do: items |> Enum.reverse() |> Enum.find_value(& &1.key)
 
   # The order of the rows is the form's. A placeholder follows the card it was
   # put after.
@@ -1245,7 +1281,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     socket
     |> update(:waiting, fn uploads -> Enum.map(uploads, &%{&1 | after: Map.get(after_card, &1.dom_id, &1.after)}) end)
     |> redraw()
-    |> edit_rows([{:reorder, for(%{pending: nil, key: key} <- items, do: key)}])
+    |> edit_rows([{:reorder, for(%{key: key} when key != nil <- items, do: key)}])
   end
 
   # --- Placeholder helpers ---
@@ -1325,7 +1361,13 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   defp add_upload_row(socket, upload, asset_field, asset) do
     row = named_row(upload.row, upload.pending.ref, asset_field, asset)
-    edit_rows(socket, [{:insert, row, row_before(socket, upload.dom_id)}])
+    above = Enum.take_while(socket.assigns.items, &(&1.dom_id != upload.dom_id))
+    landed = &if(&1.dom_id == upload.dom_id, do: %{&1 | key: SubformHelpers.row_key(row)}, else: &1)
+
+    socket
+    |> edit_rows([{:insert, row, last_key(above)}])
+    |> update(:waiting, &Enum.map(&1, landed))
+    |> redraw()
   end
 
   # A delivery with no placeholder to fill — an upload the batch never
@@ -1333,7 +1375,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # asset on the floor.
   defp append_asset_row(socket, ref, asset_field, asset) do
     row = socket |> build_default(asset) |> named_row(ref, asset_field, asset)
-    edit_rows(socket, [{:insert, row, last_key(socket)}])
+    edit_rows(socket, [{:insert, row, last_key(socket.assigns.items)}])
   end
 
   # Named by the upload, the row is added once, however often it is delivered
@@ -1342,60 +1384,22 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     if ref, do: %{row | params: Map.put(row.params, "_key", EntryRows.upload_key(ref))}, else: row
   end
 
-  # The Video row exists now, but the transfer is what takes time — the
-  # placeholder keeps its progress bar until the browser reports success.
-  defp place_video_upload(socket, request_ref, video) do
-    video_field = socket.assigns.video_field
-    socket = keep_media(socket, video)
-
-    case find_upload(socket, request_ref) do
-      {:replacing, key} ->
-        socket
-        |> put_replacement(key, request_ref, video_field, video)
-        |> update(:replacing, &Map.update!(&1, key, fn state -> %{state | status: :uploading} end))
-        |> redraw()
-
-      {:pending, _} ->
-        update_upload(socket, request_ref, &(&1 |> Map.put(:status, :uploading) |> Map.put(:asset, video)))
-
-      nil ->
-        append_asset_row(socket, request_ref, video_field, video)
-    end
-  end
-
-  defp finish_video_upload(socket, ref, result) do
-    case {find_upload(socket, ref), result} do
-      {{:pending, %{pending: %{asset: video}} = upload}, _} ->
-        add_upload_row(socket, upload, socket.assigns.video_field, video)
-
-      {{:replacing, key}, _} ->
-        socket |> stop_replacing(key) |> redraw()
-
-      # Its placeholder went with a remount
-      {nil, {:ok, video}} ->
-        socket |> keep_media(video) |> append_asset_row(ref, socket.assigns.video_field, video)
-
-      _ ->
-        socket
-    end
-  end
-
   # Where an upload's ref is waited on: a placeholder of its own, or an existing
   # entry the file was dropped on to replace its asset.
   defp find_upload(_socket, nil), do: nil
 
   defp find_upload(%{assigns: %{waiting: uploads, replacing: replacing}}, ref) do
-    replaced = for {key, %{ref: ^ref}} <- replacing, do: {:replacing, key}
+    replaced = for {name, %{ref: ^ref}} <- replacing, do: {:replacing, name}
     Enum.find_value(uploads, List.first(replaced), &(&1.pending.ref == ref && {:pending, &1}))
   end
 
-  defp stop_replacing(socket, key), do: update(socket, :replacing, &Map.delete(&1, key))
+  defp stop_replacing(socket, name), do: update(socket, :replacing, &Map.delete(&1, name))
 
   # A row someone else removed takes its upload along
   defp stop_replacing_gone(%{assigns: %{replacing: replacing}} = socket, _) when replacing == %{}, do: socket
 
   defp stop_replacing_gone(%{assigns: %{replacing: replacing}} = socket, rows) do
-    gone = Map.drop(replacing, Enum.map(rows, & &1.key))
+    gone = Map.drop(replacing, Enum.map(rows, &SubformHelpers.row_name(&1.row)))
     drop_refs(socket, for({_, %{ref: ref}} <- gone, do: ref))
   end
 
@@ -1404,8 +1408,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       {:pending, _} ->
         socket |> update(:waiting, &update_waiting(&1, ref, fun)) |> redraw()
 
-      {:replacing, key} ->
-        socket |> update(:replacing, &Map.update!(&1, key, fun)) |> redraw()
+      {:replacing, name} ->
+        socket |> update(:replacing, &Map.update!(&1, name, fun)) |> redraw()
 
       nil ->
         socket
@@ -1425,7 +1429,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   defp fail_pending_upload(socket, ref, message) do
     case find_upload(socket, ref) do
       {:pending, _} -> update_upload(socket, ref, &%{&1 | status: :error, error: message})
-      {:replacing, key} -> socket |> stop_replacing(key) |> redraw() |> alert_upload_failure(message)
+      {:replacing, name} -> socket |> stop_replacing(name) |> redraw() |> alert_upload_failure(message)
       nil -> alert_upload_failure(socket, message)
     end
   end
@@ -1467,6 +1471,26 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     Enum.find(assigns.subform.sub_fields, fn input ->
       to_string(input.name) == field and input.name not in skip and input.type not in [:image, :video]
     end)
+  end
+
+  # A field in several languages is sent with all of them. Those that nobody
+  # typed in (`names` are the inputs someone did) can be a colleague's by now.
+  defp edited_languages(%{assigns: assigns}, field, %{} = values, [_ | _] = names) do
+    with %{name: name} <- editable_field(assigns, field),
+         Brando.Type.I18nString <- Registers.type(assigns.relation_module, name) do
+      Map.take(values, for(input <- names, is_binary(input), language <- input_language(input, field), do: language))
+    else
+      _ -> values
+    end
+  end
+
+  defp edited_languages(_, _, value, _), do: value
+
+  defp input_language(input, field) do
+    case Plug.Conn.Query.decode(input) do
+      %{"transformer_item" => %{^field => %{} = languages}} -> Map.keys(languages)
+      _ -> []
+    end
   end
 
   defp maybe_warn_about_pending(socket, []), do: socket

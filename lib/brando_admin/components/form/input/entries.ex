@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   alias Brando.Blueprint.Identifier
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Content.Identifier, as: IdentifierRow
+  alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
@@ -396,7 +397,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
           data-id={identifier.id}
           data-label={Brando.Content.Identifier.title_text(identifier)}
           class={["identifier", "selectable", selected && "selected"]}
-          phx-click={JS.push("select_identifier", value: %{id: identifier.id}, target: @target)}
+          phx-click={JS.push("select_identifier", value: %{id: identifier.id, pick: not selected}, target: @target)}
           phx-value-param={identifier.id}
         >
           <IdentifierRow.content identifier={identifier} selectable selected={selected}>
@@ -441,7 +442,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   # and lists again here if what the editor may read can have changed since
   # (`read_key/0`). In a subform row, only while the input still serves the
   # row the picker opened on: another editor can replace a one-to-one row.
-  def handle_event("select_identifier", %{"id" => identifier_id}, socket) do
+  def handle_event("select_identifier", %{"id" => identifier_id} = params, socket) do
     socket = refresh_filters(socket, Keyword.get(socket.assigns.opts, :sources))
 
     cond do
@@ -455,7 +456,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
         {:noreply, push_event(socket, "b:alert", alert)}
 
       Enum.any?(socket.assigns.available_identifiers, &(to_string(&1.id) == to_string(identifier_id))) ->
-        select_identifier(socket, identifier_id)
+        select_identifier(socket, identifier_id, params)
 
       true ->
         {:noreply, socket}
@@ -479,14 +480,20 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     end
   end
 
-  defp select_identifier(socket, identifier_id) do
+  defp select_identifier(socket, identifier_id, params) do
     %{field: field, join_schema: join_schema, max_length: max_length} = socket.assigns
     rows = selected_rows(field)
     picked = Enum.filter(rows, &(to_string(Changeset.get_field(&1, :identifier_id)) == to_string(identifier_id)))
 
+    pick? = SubformHelpers.pick?(params, picked != [])
+
     cond do
+      # Also one picked just now, which the form hasn't drawn yet
+      not pick? ->
+        {:noreply, unpick(socket, picked, [EntryRows.pick_key(identifier_id)])}
+
       picked != [] ->
-        {:noreply, unpick(socket, picked)}
+        {:noreply, socket}
 
       length(rows) >= max_length ->
         alert = %{
@@ -505,8 +512,8 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     end
   end
 
-  defp unpick(socket, rows) do
-    SubformHelpers.edit_list(socket, [{:unpick, Enum.map(rows, fn row -> SubformHelpers.row_key(row) end)}])
+  defp unpick(socket, rows, keys \\ []) do
+    SubformHelpers.edit_list(socket, [{:unpick, Enum.map(rows, fn row -> SubformHelpers.row_key(row) end) ++ keys}])
     socket
   end
 

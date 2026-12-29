@@ -95,6 +95,23 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
     assert html(socket) =~ "Bold, Italic"
   end
 
+  # Another editor can have made the same choice since the browser drew the row
+  test "a click on an option does what the browser showed it would, once" do
+    options = for value <- ~w(red green), do: %{label: value, value: value}
+    field = %Var{link_identifier_schemas: ~w(red)} |> Changeset.change() |> Component.to_form(as: "entry")
+    props = %{id: "tags", field: field[:link_identifier_schemas], opts: [options: options]}
+    {:ok, socket} = MultiSelect.update(props, mount())
+
+    click = fn value, pick ->
+      elem(MultiSelect.handle_event("select_option", %{"value" => value, "pick" => pick}, socket), 1)
+    end
+
+    assert click.("red", "true").assigns.selected_options == ~w(red)
+    assert click.("green", "true").assigns.selected_options == ~w(red green)
+    assert click.("red", false).assigns.selected_options == []
+    assert click.("green", false).assigns.selected_options == ~w(red)
+  end
+
   test "transformer selections survive intermediate echoes and take later external changes" do
     options = for value <- ~w(red green blue), do: %{label: value, value: value}
 
