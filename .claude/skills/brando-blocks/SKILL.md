@@ -739,8 +739,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   BlockFields leave the entry's session for the copy's (`SharedText.open_copy/2`,
   `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
   the ids of those operations (`:replaced`, their checksums in a recovery copy), never with
-  a process or a revision number of the session: a reload, a restart or another tab taking
-  over has the same boundary. When the copy is saved, or its revision activated,
+  a process or a revision number of the session: a reload or another tab taking over has the
+  same boundary. A server restart does not for the blocks: a colleague's page sends its
+  changes again as new operations, which count as made since. When the copy is saved, or its revision activated,
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both
   sessions from the one write: what it left goes in a recovery copy of its own. A synchronized translation's pending

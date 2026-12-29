@@ -73,6 +73,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   ones the blocks held. Its save settles those there too, and leaves what others
   have done since. A recovery copy of a working copy names them, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
+  A server restart moves it for the blocks: another editor's page sends its
+  changes again as new operations, which the copy did not replace.
   """
   def open_copy(socket, copy \\ nil) do
     replaced =
