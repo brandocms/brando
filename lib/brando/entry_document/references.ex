@@ -212,7 +212,7 @@ defmodule Brando.EntryDocument.References do
   # comes with the entry it is in, which the viewer may read
   defp readable(schema, ids) do
     if Catalog.schema(schema),
-      do: for({_schema, id} <- Boundary.readable_entries(for id <- ids, do: {schema, id}), do: id),
+      do: ids |> Enum.map(&{schema, &1}) |> Boundary.readable_entries() |> Enum.map(&elem(&1, 1)),
       else: ids
   end
 
