@@ -356,4 +356,39 @@ test.describe('Going to a block', () => {
       expect(await scrollY()).toBe(place)
     })
   }
+
+  // The rich text editor sets its focus on a later frame when it is asked to.
+  test('a field entered as a text binds keeps the focus', async ({ page }) => {
+    const socket = await replies(page)
+    await post(page, '/e2e/collaborative-text/on')
+    await openEditor(page)
+    await page.locator('.live-preview-toggle').click()
+    await page.locator('.preview-choice').first().click()
+    await waitForPreviewReady(page)
+    await page.getByRole('button', { name: '375px' }).click()
+    await expect(page.locator('.live-preview')).toHaveCSS('width', '375px')
+    const intro = article(page).locator('.block-vars [data-name="TipTap"]')
+
+    const binding = socket.sent(message => message.includes('"shared_text"'))
+    socket.hold()
+    await clickPreviewContent(getPreviewFrame(page).locator('[b-tpl="rich-text"] .intro'))
+    await binding
+    await page.evaluate(() => {
+      const nextFrame = window.requestAnimationFrame
+      const held = []
+      window.requestAnimationFrame = callback => held.push(callback)
+      window.releaseFrames = () => new Promise(resolve => {
+        window.requestAnimationFrame = nextFrame
+        held.forEach(callback => nextFrame(callback))
+        nextFrame(() => nextFrame(resolve))
+      })
+    })
+    socket.release()
+    await expect(intro.locator('[contenteditable="true"]')).toHaveCount(1)
+    await nameField(page).click()
+    const place = await page.evaluate(() => window.scrollY)
+    await page.evaluate(() => window.releaseFrames())
+    await expect(nameField(page)).toBeFocused()
+    expect(await page.evaluate(() => window.scrollY)).toBe(place)
+  })
 })

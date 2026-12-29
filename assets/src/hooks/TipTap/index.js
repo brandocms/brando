@@ -65,7 +65,8 @@ export default app => ({
   activate(event, action, signal) {
     if (this._destroyed || this.locked()) return
     if (this._editor) {
-      this._editor.commands.focus()
+      if (signal) this.focusNow()
+      else this._editor.commands.focus()
       action?.()
       return
     }
@@ -77,6 +78,14 @@ export default app => ({
     this._preview.destroy()
     this._preview = null
     this.mount()
+  },
+
+  // For a visit, which has scrolled. The editor's own focus command scrolls
+  // too, and waits another frame, in which the editor can have gone elsewhere.
+  focusNow(selection) {
+    const { view, state } = this._editor
+    if (selection) view.dispatch(state.tr.setSelection(selection))
+    view.focus()
   },
 
   // "Add note" on selected text: the panel opens a composer for it, and once
@@ -186,12 +195,13 @@ export default app => ({
             this.updateFootnoteNumbers()
             if (this._activating) {
               this._activating = false
-              const { aborted } = this._activateSignal || {}
+              const signal = this._activateSignal
               this._activateSignal = null
-              if (!this.locked() && !aborted) {
+              if (!this.locked() && !signal?.aborted) {
                 const point = this._activatePoint
                 const position = point && editor.view.posAtCoords({ left: point.left, top: editor.view.dom.getBoundingClientRect().top + point.offset })
-                editor.commands.focus(position?.pos ?? 'start')
+                if (signal) this.focusNow(Selection.atStart(editor.state.doc))
+                else editor.commands.focus(position?.pos ?? 'start')
                 this._activateAction?.()
               }
               this._activateAction = null

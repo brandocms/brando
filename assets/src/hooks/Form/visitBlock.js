@@ -30,7 +30,7 @@
 // a visit returns.
 import { prefersReducedMotion } from '../../motion'
 
-const OWN_INPUT = ['wheel', 'touchmove', 'pointerdown', 'keydown']
+const OWN_INPUT = ['wheel', 'touchmove', 'pointerdown', 'keydown', 'compositionstart']
 const SLOT = '[data-block-slot]'
 
 let current = null

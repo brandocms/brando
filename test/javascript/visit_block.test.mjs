@@ -222,6 +222,14 @@ test('a text that binds first keeps its visit until it has the focus', async () 
   assert.equal(signals[0].aborted, false)
   input('wheel')
   assert.equal(signals[0].aborted, true)
+
+  // Composing elsewhere, as typing there, comes with no key of its own on
+  // every keyboard.
+  visitBlock('a', () => ({ focus: text }))
+  await settle()
+  assert.equal(signals[1].aborted, false)
+  input('compositionstart')
+  assert.equal(signals[1].aborted, true)
 })
 
 // A module in a collapsed container, with a region (or a footnote) whose
