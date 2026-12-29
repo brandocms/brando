@@ -517,8 +517,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       read = EntryRows.read(socket, entry)
 
       edits =
-        for {key, %{pending?: true, operation: op, order: order} = held} <- visible(member, member.operations),
-            op.author_id == member.user.id,
+        for {key, %{pending?: true, order: order} = held} <- visible(member, member.operations),
+            Entry.takes_back?(held, member.user.id),
             value <- [discarded(Text.stored(read, key), key, held)],
             value != :unloaded,
             is_row_key(key) or Inputs.shareable?(member, key, value),

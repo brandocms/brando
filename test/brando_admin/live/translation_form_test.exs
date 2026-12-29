@@ -1599,9 +1599,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert shown_quotes(other) == ["One by other", "Two by view"]
     end
 
-    # Which quotes there are and their order go back as what was typed does
-    test "loading the session's version takes back the quotes the editor added, removed and moved, and only those",
-         %{conn: conn} = c do
+    # `other` has typed in the first of three quotes when `view` saves, and is
+    # behind the version `third` since
+    defp open_behind_in_quotes(%{conn: conn} = c) do
       quotes = for text <- ["En", "To", "Tre"], do: %{text: text}
       attrs = %{title: "Sitater", slug: "sitater", language: "no", status: "published", year: 2020, quotes: quotes}
       {:ok, source} = SyncTest.create_article(attrs, c.current_user)
@@ -1620,24 +1620,43 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, "input[name='article[year]'][value='2030']")
       third = Translations.get_pending_version(Article, target.id)
       await_selector(other, "#translation-panel [data-translation-behind]")
+      {view, other, third}
+    end
 
-      control = fn view, name, value ->
-        path = ["article", name]
-        params = view |> render() |> form_params("#article_form_form") |> put_in(path, value) |> Map.put("_target", path)
-        form = with_target(view, cid_of(view, "#article_form-el"))
-        render_hook(form, "validate", with_operation(params, view))
-      end
+    defp control_quotes(view, name, value) do
+      path = ["article", name]
+      params = view |> render() |> form_params("#article_form_form") |> put_in(path, value) |> Map.put("_target", path)
+      form = with_target(view, cid_of(view, "#article_form-el"))
+      render_hook(form, "validate", with_operation(params, view))
+    end
+
+    # Which quotes there are and their order go back as what was typed does
+    test "loading the session's version takes back the quotes the editor added, removed and moved, and only those", c do
+      {view, other, third} = open_behind_in_quotes(c)
 
       # The colleague moves the last quote to the top, before and after which
       # the other editor changes the list
-      control.(other, "drop_quotes_ids", ["1", ""])
+      control_quotes(other, "drop_quotes_ids", ["1", ""])
       await(fn -> shown_quotes(view) == ["One by other", "Tre"] end)
-      control.(view, "sort_quotes_ids", ["1", "0"])
+      control_quotes(view, "sort_quotes_ids", ["1", "0"])
       await(fn -> shown_quotes(other) == ["Tre", "One by other"] end)
       other |> element("#article_quotes-table .add-entry-button") |> render_click()
       type_quote(other, 2, "Four by other")
-      control.(other, "sort_quotes_ids", ["2", "0", "1"])
+      control_quotes(other, "sort_quotes_ids", ["2", "0", "1"])
       await(fn -> shown_quotes(view) == ["Four by other", "Tre", "One by other"] end)
+
+      load_session_version(other)
+      await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")
+      for view <- [view, other], do: await(fn -> shown_quotes(view) == ["Tre", "One by other", "To"] end)
+    end
+
+    test "loading the session's version takes back the editor's move though a colleague has moved another quote since",
+         c do
+      {view, other, third} = open_behind_in_quotes(c)
+      control_quotes(other, "sort_quotes_ids", ["1", "0", "2"])
+      await(fn -> shown_quotes(view) == ["To", "One by other", "Tre"] end)
+      control_quotes(view, "sort_quotes_ids", ["2", "0", "1"])
+      await(fn -> shown_quotes(other) == ["Tre", "To", "One by other"] end)
 
       load_session_version(other)
       await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")

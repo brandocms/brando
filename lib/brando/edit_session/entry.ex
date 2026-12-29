@@ -76,11 +76,17 @@ defmodule Brando.EditSession.Entry do
   end
 
   # The last operation identifies a write. Every contributor to a
-  # shared text since the last save can recover its merged value.
-  def authored?(%{pending?: true, operation: op} = held, user_id),
-    do: op.author_id == user_id or is_map_key(held[:contributors] || %{}, user_id)
+  # shared text since the last save can recover its merged value, and
+  # everyone who has moved a row of a list their move.
+  def authored?(%{pending?: true, operation: _} = held, user_id),
+    do: takes_back?(held, user_id) or is_map_key(held[:contributors] || %{}, user_id)
 
   def authored?(_, _), do: false
+
+  # Whether going back to what is stored takes something of this editor's out
+  # of the register: the last edit, or in an order a move, whoever moved last.
+  def takes_back?(%{operation: op} = held, user_id),
+    do: op.author_id == user_id or Enum.any?(held[:moved] || %{}, fn {_, id} -> id == user_id end)
 
   # No order or authorship is assigned for a redelivered Yjs update.
   def bound(text, {:entry, key} = id, client, epoch, identity) when not is_tuple(key) or tuple_size(key) != 3 do
@@ -219,7 +225,7 @@ defmodule Brando.EditSession.Entry do
   # Loading a synchronized translation discards just the editor's own
   # pending edits, and only if they have not been superseded in the meantime.
   defp current?(field, %{source: :discard, order: expected}, client),
-    do: not is_nil(field) and field[:order] == expected and field.operation.author_id == client.user_id
+    do: not is_nil(field) and field[:order] == expected and takes_back?(field, client.user_id)
 
   # A row is added once and stays removed until someone undoes that. Asking
   # for what a register holds already changes nothing.

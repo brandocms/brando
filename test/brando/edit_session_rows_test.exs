@@ -199,8 +199,8 @@ defmodule Brando.EditSession.RowsTest do
       read = Text.reading(held, stored)
 
       edits =
-        for {key, %{pending?: true, operation: %{author_id: author}, order: order}} <- Entry.project(held),
-            author == client.user_id,
+        for {key, %{pending?: true, order: order} = register} <- Entry.project(held),
+            Entry.takes_back?(register, client.user_id),
             value = Text.stored(read, key),
             do: %{key: key, value: value, initial: value, source: :discard, identity: nil, order: order}
 
@@ -225,6 +225,18 @@ defmodule Brando.EditSession.RowsTest do
       text = discard(both, both, @alice, stored)
       assert shown(text, stored) == [{"id-3", "Three"}, {"id-1", "One"}, {"id-2", "Two"}]
       assert %{pending?: true, moved: %{"id-3" => 21}} = order(text)
+      refute Entry.authored?(order(text), @alice.user_id)
+    end
+
+    test "takes back the editor's own move after a colleague's later one", %{stored: stored} do
+      both = nil |> edit(move("id-1", "id-3", @seen)) |> edit(move("id-3", nil, ["id-2", "id-3", "id-1"]), @bob)
+      assert shown(both, stored) == [{"id-3", "Three"}, {"id-2", "Two"}, {"id-1", "One"}]
+      assert Entry.authored?(order(both), @alice.user_id)
+
+      text = discard(both, both, @alice, stored)
+      assert shown(text, stored) == [{"id-3", "Three"}, {"id-1", "One"}, {"id-2", "Two"}]
+      assert %{pending?: true, moved: %{"id-3" => 21} = moved, operation: %{author_id: 21}} = order(text)
+      assert map_size(moved) == 1
       refute Entry.authored?(order(text), @alice.user_id)
     end
 
