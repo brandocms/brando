@@ -188,6 +188,29 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert {"row-#{saved.sync_uid}", hd(saved.vars).value} == {key, "Beta"}
   end
 
+  test "the first row a colleague puts in a table is in the preview when the other types in it", c do
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Preview Table")
+    %{uid: uid} = insert_row!(c, page, table(c.user), nil)
+    a = open(c.conn, page)
+    b = open(c.other_conn, page)
+    open_preview(b)
+
+    add_row(a, uid)
+    await(fn -> length(row_keys(b, uid)) == 1 end)
+    set(b, uid, name_path(0), "Alba")
+    await(fn -> preview_shows?(uid, "Alba") end)
+  end
+
+  # A block of the preview that changed, among the updates it was sent
+  defp preview_shows?(uid, text) do
+    receive do
+      %Phoenix.Socket.Broadcast{event: "update_block", payload: %{uid: ^uid, rendered_html: html}} ->
+        html =~ text or preview_shows?(uid, text)
+    after
+      0 -> false
+    end
+  end
+
   test "a child moved during the first save stays in its new row when the old one is deleted", c do
     {section, member} = team(c.user)
     a = create(c.conn)
@@ -254,7 +277,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     Fixtures.module!(
       user,
       "Names",
-      "{% for row in table_rows %}{{ row.name }}{% endfor %}",
+      "{% for row in block.table_rows %}{{ row.name }}{% endfor %}",
       [table_template_id: template.id] ++ opts
     )
   end

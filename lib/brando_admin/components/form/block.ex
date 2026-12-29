@@ -497,6 +497,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> watch_carried_var_videos()
     |> assign(:form_is_new, false)
     |> assign(:form_has_changes, false)
+    # another editor can have added the first one: the preview reads them
+    |> assign(:has_vars?, block_has_vars?(block_cs))
+    |> assign(:has_table_rows?, block_has_table_rows?(block_cs))
     |> assign(:active, Changeset.get_field(block_cs, :active))
     |> assign(:deleted, Changeset.get_field(block_cs, :marked_as_deleted))
     |> replace_children(block_cs, msg)
