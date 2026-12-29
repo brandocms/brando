@@ -348,14 +348,14 @@ defmodule Brando.Drafts.StoreTest do
     end
   end
 
+  defp new_article(owner) do
+    params = %{title: "New", slug: "new-#{System.unique_integer([:positive])}", language: "en", status: "draft"}
+    Article.changeset(%Article{}, params, owner)
+  end
+
   describe "a first save" do
     setup c do
       {:ok, new: draft(Article, c.owner), changeset: new_article(c.owner)}
-    end
-
-    defp new_article(owner) do
-      params = %{title: "New", slug: "new-#{System.unique_integer([:positive])}", language: "en", status: "draft"}
-      Article.changeset(%Article{}, params, owner)
     end
 
     test "leaves the entry's ID on the draft, where a repeated one finds it", c do
@@ -499,6 +499,36 @@ defmodule Brando.Drafts.StoreTest do
 
       assert {:ok, _} = Brando.SyncTest.delete_article(article.id)
       assert header(draft) == nil
+    end
+
+    for stored? <- [true, false] do
+      test "a write from before the first save does not bring a deleted entry back (#{if stored?, do: "stored", else: "nothing stored"})",
+           c do
+        new = draft(Article, c.owner)
+        payload = %{"modules" => ["html"]}
+        if unquote(stored?), do: store(%{new | payload: payload}, [edit("title", "Secret", 1, label: "Secret")])
+
+        assert {:ok, article} =
+                 c.owner |> new_article() |> Drafts.first_save(flush(new, [settled("title", 1)])) |> Repo.insert()
+
+        assert {:ok, _} = Brando.SyncTest.delete_article(article.id)
+
+        # Collected before the save, when the entry had no ID
+        assert {:error, :entry_deleted} = store(%{new | payload: payload}, [edit("title", "Secret", 2)])
+        assert Drafts.Store.offers(identity(new)) == []
+
+        # What refuses it holds nothing, and goes as other closed drafts do
+        assert [marker] = Repo.all(from(d in RecoveryDraft, where: d.entry_type == ^to_string(Article)))
+        assert %{status: :discarded, entry_id: id, payload: payload, closed_at: %DateTime{}} = marker
+        assert {id, payload} == {article.id, %{}}
+        assert Repo.all(from(e in Drafts.RecoveryEdit, where: e.draft_id == ^marker.id)) == []
+
+        Drafts.purge()
+        assert header(marker)
+        marker |> Ecto.Changeset.change(closed_at: DateTime.add(DateTime.utc_now(), -91, :day)) |> Repo.update!()
+        Drafts.purge()
+        assert header(marker) == nil
+      end
     end
 
     test "a video loses them, deleted here or at its provider first", c do

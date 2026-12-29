@@ -274,26 +274,29 @@ defmodule Brando.Drafts do
   Deletes every account's drafts and copies of the entries `ids` of `schema`,
   in the transaction that deletes the entries for good, once their rows are
   locked. A write waiting for one then finds it gone, and a deletion that
-  rolls back leaves the drafts.
+  rolls back leaves the drafts. What refuses a write that names no entry yet
+  stays for as long as other closed drafts (`Brando.Drafts.Store.delete/1`).
   """
   @spec entries_deleted(module(), [term()]) :: :ok
   def entries_deleted(schema, ids) do
     # An ID of another type has no drafts
     ids = Enum.filter(ids, &is_integer/1)
-    if ids != [], do: Enum.each([RecoveryDraft, EntryDraft], &delete_for_entries(&1, schema, ids))
+
+    if ids != [] do
+      Store.delete(of_entries(RecoveryDraft, schema, ids))
+      Repo.delete_all(of_entries(EntryDraft, schema, ids))
+    end
+
     :ok
   end
 
-  defp delete_for_entries(source, schema, ids) do
+  defp of_entries(source, schema, ids) do
     query = from(d in source, where: d.entry_type == ^to_string(schema) and d.entry_id in ^ids)
 
     # Every site's accounts edit the same record of a shared schema
-    query =
-      if schema.__schema__(:prefix) == "public",
-        do: query,
-        else: from(d in query, where: d.scope == ^scope())
-
-    Repo.delete_all(query)
+    if schema.__schema__(:prefix) == "public",
+      do: query,
+      else: from(d in query, where: d.scope == ^scope())
   end
 
   @doc "`entry` as a changeset whose delete takes its drafts and copies with it, in one transaction."

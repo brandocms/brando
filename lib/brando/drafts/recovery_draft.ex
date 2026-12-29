@@ -6,6 +6,7 @@ defmodule Brando.Drafts.RecoveryDraft do
     * `creation_id`: the new entry the form was opened for, until its first
       save names the entry. With an `entry_id` the row is that save's
       receipt, so a repeated first save finds the entry (`Brando.Drafts.Store.first_save/2`).
+      It outlives the entry, closed and empty.
     * `content_id`: the content the work was done on
       (`Brando.Tenant.Registry.content_id/2`). Work on content an environment
       copy has replaced is for review only.

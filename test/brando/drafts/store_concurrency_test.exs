@@ -339,6 +339,15 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert header(c.new).entry_id == article.id
     end
 
+    test "a write sent before the save finds the entry it created deleted", c do
+      assert {:ok, article} = c.save.("one")
+      delete = hold(fn -> Brando.SyncTest.delete_article(article.id) end)
+      write = waiter(fn -> store(c.new, [edit("title", "New", 1)]) end)
+      assert {:ok, _} = commit(delete)
+      assert {:error, :entry_deleted} = Task.await(write)
+      assert [%{status: :discarded}] = drafts_of(c.owner)
+    end
+
     test "a write that is storing the draft gets the receipt", c do
       write = hold(fn -> store(c.new, [edit("title", "New", 1)]) end)
       save = waiter(fn -> c.save.("one") end)

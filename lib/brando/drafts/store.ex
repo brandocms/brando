@@ -121,9 +121,11 @@ defmodule Brando.Drafts.Store do
     hold_owner!(draft)
     hold_creation(draft)
 
-    # Its first save can have committed since the flush was collected
+    # Its first save can have committed since the flush was collected, and the
+    # entry have been deleted since
     case created_entry(schema, draft) do
       nil -> draft
+      :deleted -> Repo.rollback(:entry_deleted)
       id -> %{draft | entry_id: id}
     end
   end
@@ -180,8 +182,8 @@ defmodule Brando.Drafts.Store do
     )
   end
 
-  # The entry the first save of a creation wrote. A receipt counts only for
-  # the content it was written for, and while the entry is there.
+  # The entry the first save of a creation wrote, by the receipt it left for
+  # this content, or `:deleted` when the entry is no longer there
   defp created_entry(schema, %{creation_id: creation_id, scope: scope, content_id: content_id}) do
     receipt =
       Repo.one(
@@ -192,11 +194,9 @@ defmodule Brando.Drafts.Store do
         @no_log
       )
 
-    with {entry_id, ^content_id} <- receipt,
-         true <- hold_entry(schema, entry_id, :share, scope) do
-      entry_id
-    else
-      _ -> nil
+    case receipt do
+      {entry_id, ^content_id} -> if hold_entry(schema, entry_id, :share, scope), do: entry_id, else: :deleted
+      _none -> nil
     end
   end
 
@@ -344,6 +344,21 @@ defmodule Brando.Drafts.Store do
 
   defp empty(query),
     do: Repo.update_all(query, [set: [value: nil, base: nil, label: nil, collected: nil]], @no_log)
+
+  @doc """
+  Deletes the drafts in `query`, whose entry is deleted, and returns how many.
+  The receipt of a first save stays, closed and with nothing of the draft's:
+  a write from before that save names no entry, and must find it deleted.
+  """
+  @spec delete(Ecto.Query.t()) :: non_neg_integer()
+  def delete(query) do
+    closed = [status: :discarded, closed_at: DateTime.utc_now(), payload: %{}]
+    receipts = from(d in query, where: not is_nil(d.creation_id), select: d.id)
+    {kept, ids} = Repo.update_all(receipts, [set: closed], @no_log)
+    Repo.delete_all(from(e in RecoveryEdit, where: e.draft_id in ^ids), @no_log)
+    {deleted, _} = Repo.delete_all(from(d in query, where: is_nil(d.creation_id)), @no_log)
+    kept + deleted
+  end
 
   @doc """
   The account's open drafts for this form and entry, newest first, with their
@@ -535,8 +550,11 @@ defmodule Brando.Drafts.Store do
 
   defp create_once(changeset, schema, flush) do
     case created_entry(schema, flush.draft) do
-      nil -> reserve(changeset, schema, flush)
-      id -> Changeset.add_error(changeset, :id, "has already been saved", validation: :first_save, entry_id: id)
+      id when is_integer(id) ->
+        Changeset.add_error(changeset, :id, "has already been saved", validation: :first_save, entry_id: id)
+
+      _none ->
+        reserve(changeset, schema, flush)
     end
   end
 
