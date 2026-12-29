@@ -880,6 +880,31 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert Map.new(refs, &{&1.name, &1.data.data.text}) == %{"body" => "<p>Typed</p>", "more" => "<p>More</p>"}
   end
 
+  # Typed on through a save: the page sends the block as it was before the save
+  # gave its rows ids, once or more, and then as it is after
+  for level <- [:root, :child], times <- [1, 2] do
+    @tag level: level, times: times
+    test "a new #{level} typed in all through its first save keeps one of each ref (#{times} sent before)", c do
+      view = open(c)
+      list = if c.level == :root, do: ".blocks-content", else: "#block-#{c.uids.box}"
+      view |> element("#{list} > .block-plus-wrapper .block-plus") |> render_click()
+      pick(view, c.plain)
+      new = List.last(if c.level == :root, do: roots(view), else: shown_children(view, c.uids.box))
+      path = if c.level == :root, do: ~w(entry_block block refs 0 data data text), else: @body
+      before = for n <- 1..c.times, do: posted(view, new, path, "<p>During #{n}</p>")
+      save_and_stay(view)
+      later = posted(view, new, path, "<p>During, and after</p>")
+      form = block_cid(view, new)
+
+      queue_events(view, fn push -> for params <- before ++ [later], do: push.(form, "form", "validate_block", params) end)
+
+      save(view)
+
+      assert [%{refs: [_only]} = block] = c.page |> saved() |> Enum.flat_map(&tree/1) |> Enum.filter(&(&1.uid == new))
+      assert text(block) == "<p>During, and after</p>"
+    end
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")
@@ -1085,6 +1110,12 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     selector = "##{form}_form-#{uid}"
     params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
     view |> element(selector) |> render_change(params)
+  end
+
+  # What the page would send now for such a change
+  defp posted(view, uid, [form | _] = path, value) do
+    params = view |> render() |> form_params("##{form}_form-#{uid}") |> put_in(path, value)
+    params |> Map.put("_target", path) |> Plug.Conn.Query.encode()
   end
 
   defp type_shared(view, uid, path, text) do

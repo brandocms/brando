@@ -832,7 +832,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp restore_media(params, applied, socket, target) do
     params
     |> restore_programmatic_ref_media(applied)
-    |> restore_unposted_refs(applied)
+    |> restore_unposted_refs(applied, socket)
     |> restore_var_media(applied, socket.assigns[:owned_var_media], target)
     |> restore_row_media(socket, target)
   end
@@ -960,17 +960,32 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # for a ref the module shows only sometimes (`Render.carried_refs/1`), nor
   # for some of what others hold, so the rest comes from the form. A ref is
   # never removed on the page.
-  defp restore_unposted_refs(params, %{refs: [_ | _] = refs}) do
+  defp restore_unposted_refs(params, %{refs: [_ | _] = refs}, socket) do
     posted = if is_map(params["refs"]), do: params["refs"], else: %{}
-    restored = refs |> Enum.with_index() |> Enum.reduce(posted, &restore_unposted_ref/2)
+    saved = saved_ref_names(socket)
+    restored = refs |> Enum.with_index() |> Enum.reduce(posted, &restore_unposted_ref(&1, &2, saved))
     if restored == %{}, do: params, else: Map.put(params, "refs", restored)
   end
 
-  defp restore_unposted_refs(params, _applied), do: params
+  defp restore_unposted_refs(params, _applied, _socket), do: params
 
-  defp restore_unposted_ref({ref, index}, posted) do
-    case {Enum.find(posted, &posted_ref?(&1, ref, index)), ref.id} do
+  # The page posts a saved ref by its id alone, and can have an id this form has
+  # not: what was typed while a save gave the ref its row, and handled after it,
+  # puts the ref in the form without one again.
+  defp saved_ref_names(%{assigns: %{form: form, belongs_to: belongs_to}}) do
+    case Block.get_block_changeset(form.source, belongs_to).data.refs do
+      refs when is_list(refs) ->
+        for %{id: id, name: name} when not is_nil(id) <- refs, into: %{}, do: {to_string(id), name}
+
+      _not_loaded ->
+        %{}
+    end
+  end
+
+  defp restore_unposted_ref({ref, index}, posted, saved) do
+    case {Enum.find(posted, &posted_ref?(&1, ref, index, saved)), ref.id} do
       {{key, params}, nil} ->
+        params = if is_map_key(saved, params["id"]), do: params, else: Map.delete(params, "id")
         Map.put(posted, key, ref |> unposted_fields(params) |> Map.merge(params) |> restore_object_configs(ref.gallery))
 
       {{key, params}, _saved} ->
@@ -984,13 +999,17 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     end
   end
 
-  # The block's settings, when open, post an index for each ref and no name
-  defp posted_ref?({key, %{} = params}, %{id: nil, name: name}, index) do
-    params["id"] in [nil, ""] and (params["name"] == name or (params["name"] == nil and key == to_string(index)))
+  # By its place when there is no telling its name: the block's settings, when
+  # open, post an index for each ref and nothing else
+  defp posted_ref?({key, %{} = params}, %{id: nil, name: name}, index, saved) do
+    case params["name"] || saved[params["id"]] do
+      nil -> key == to_string(index)
+      posted -> posted == name
+    end
   end
 
-  defp posted_ref?({_key, %{} = params}, %{id: id}, _index), do: params["id"] == to_string(id)
-  defp posted_ref?(_row, _ref, _index), do: false
+  defp posted_ref?({_key, %{} = params}, %{id: id}, _index, _saved), do: params["id"] == to_string(id)
+  defp posted_ref?(_row, _ref, _index, _saved), do: false
 
   # Its content is posted whole, or not at all
   defp unposted_fields(ref, params) do
