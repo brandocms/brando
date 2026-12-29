@@ -2,10 +2,296 @@ defmodule Brando.EntryDocumentTest do
   # How a stored version of an entry is written, read and compared
   use Brando.ConnCase, async: true
 
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.Content.Transfer.Catalog
+  alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
+  alias Brando.Images.Image
   alias Brando.Pages.Page
   alias Brando.Repo
+  alias Brando.Revisions
+  alias Brando.StoredVersions, as: Stored
+  alias Brando.SyncTest.Article
+
+  # A type of a site's own, whose values are any Erlang term
+  defmodule Term do
+    @moduledoc false
+    use Ecto.Type
+
+    def type, do: :binary
+    def cast(term), do: {:ok, term}
+    def dump(term), do: {:ok, :erlang.term_to_binary(term)}
+    def load(binary), do: {:ok, :erlang.binary_to_term(binary)}
+    def equal?(one, other), do: one === other
+  end
+
+  defmodule Station do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "EntryDocumentTest",
+      schema: "Station",
+      singular: "station",
+      plural: "stations",
+      gettext_module: Brando.Gettext
+
+    table "document_stations"
+    identifier false
+    persist_identifier false
+
+    attributes do
+      attribute :title, :string
+      attribute :headline, :i18n_string
+      attribute :price, :decimal
+      attribute :offset, :float
+      attribute :measured_at, :utc_datetime_usec
+      attribute :reading, Brando.EntryDocumentTest.Term
+      attribute :password_hash, :string
+    end
+  end
+
+  describe "a document" do
+    setup do
+      article = fn -> Stored.article_id() |> then(&Repo.get!(Article, &1)) |> EntryCodec.preload() end
+      %{user: Stored.insert!(), load: article}
+    end
+
+    test "holds what the entry owns, and the ids of the rest", c do
+      assert {:ok, document} = c.load.() |> EntryDocument.encode() |> EntryDocument.decode(Article, Stored.article_id())
+
+      assert document.cover_id == Stored.image_id(0)
+      for key <- [:cover, :creator, :alternates], do: refute(is_map_key(document, key))
+      [%{block: story}, %{block: %{table_rows: [%{vars: [_, _]}, _]}}] = document.entry_blocks
+      for key <- [:module, :palette, :parent], do: refute(is_map_key(story, key))
+      assert [%{refs: [%{data: %{data: %{text: "<p>Barn</p>"}}}]}] = story.children
+      assert [%{image_id: harbour}, %{image_id: beach}, %{image_id: harbour}] = document.photos.gallery_objects
+      assert [harbour, beach] == [Stored.image_id(0), Stored.image_id(1)]
+      assert [%{gallery: %{gallery_objects: [_]}, entry_blocks: []}] = document.author.links
+      assert EntryDocument.differing(document, c.load.()) == []
+    end
+
+    test "is refused by a release from before documents, and one of a later format by this", c do
+      <<"brando:entry", 1, rest::binary>> = binary = EntryDocument.encode(c.load.())
+      assert_raise ArgumentError, fn -> :erlang.binary_to_term(binary) end
+      assert_raise ArgumentError, fn -> Brando.Utils.binary_to_term(binary) end
+
+      later = <<"brando:entry", 2, rest::binary>>
+      assert EntryDocument.decode(later, Article, Stored.article_id()) == {:error, {:newer_format, 2}}
+      assert EntryDocument.read(later, trusted: false) == {:error, {:newer_format, 2}}
+    end
+
+    test "is refused when its bytes are damaged, or another entry's", c do
+      binary = EntryDocument.encode(c.load.())
+      size = byte_size(binary)
+
+      for at <- [0, 20, 60, div(size, 2), size - 1] do
+        <<byte, rest::binary>> = binary_part(binary, at, size - at)
+        damaged = binary_part(binary, 0, at) <> <<rem(byte + 1, 256)>> <> rest
+        assert {at, EntryDocument.decode(damaged, Article, Stored.article_id())} == {at, {:error, :invalid_snapshot}}
+      end
+
+      for bytes <- [binary_part(binary, 0, 100), "brando:entry", "", <<131, 104, 3>>],
+          do: assert(EntryDocument.decode(bytes) == {:error, :invalid_snapshot})
+
+      assert EntryDocument.decode(binary, Article, Stored.translation_id()) == {:error, :invalid_snapshot}
+      assert EntryDocument.decode(binary, Page, Stored.article_id()) == {:error, :invalid_snapshot}
+    end
+  end
+
+  describe "names this release does not have" do
+    test "are read in what this installation stored, and not in what comes from elsewhere" do
+      bytes = Stored.read("revision.etf")
+      assert EntryDocument.read(bytes, trusted: false) == {:error, :invalid_snapshot}
+      assert EntryDocument.rewrite(bytes, & &1) == {:error, :invalid_snapshot}
+      assert {:ok, %Article{title: "Kysten"}} = EntryDocument.decode(bytes)
+    end
+
+    # A term says how large it is, and is not decoded to find out
+    test "are not made of a term that would fill the memory" do
+      name = "gone_#{System.unique_integer([:positive])}"
+      large = fn size -> <<131, 80, size::32, :zlib.compress(<<119, byte_size(name), name::binary>>)::binary>> end
+
+      assert EntryDocument.read(large.(65 * 1024 * 1024)) == {:error, :invalid_snapshot}
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+      assert {:ok, 0, gone} = EntryDocument.read(large.(byte_size(name) + 2))
+      assert Atom.to_string(gone) == name
+    end
+  end
+
+  describe "values" do
+    setup do
+      Repo.repo().query!("""
+      CREATE TABLE document_stations (id bigserial PRIMARY KEY, title text, headline jsonb, price numeric,
+        "offset" double precision, measured_at timestamp(6), reading bytea, password_hash text)
+      """)
+
+      reading = {:wind, %{1 => "one", "one" => 1, one: 1.0}, <<255, 0, 254>>, [1 | 2]}
+
+      station =
+        Repo.insert!(%Station{
+          title: "Ona",
+          headline: %{"no" => "Fyret", "en" => "The lighthouse"},
+          price: Decimal.new("10.500"),
+          offset: -0.0,
+          measured_at: ~U[2026-12-01 12:00:00.123456Z],
+          reading: reading,
+          password_hash: "secret"
+        })
+
+      %{station: station, reading: reading, user: Brando.Factory.insert(:random_user)}
+    end
+
+    for documents? <- [false, true] do
+      test "come back as they were stored#{if documents?, do: ", from a document"}", c do
+        put_test_env(:store_entry_documents, unquote(documents?))
+        {:ok, %{revision: number}} = Revisions.create_revision(c.station, c.user)
+
+        c.station
+        |> Ecto.Changeset.change(title: "Runde", headline: %{}, price: Decimal.new("10.5"), offset: 0.0)
+        |> Ecto.Changeset.change(measured_at: ~U[2026-12-01 12:00:00.123000Z], reading: nil, password_hash: "changed")
+        |> Repo.update!()
+
+        # The stations have no context to render them
+        Oban.Testing.with_testing_mode(:manual, fn ->
+          assert {:ok, _} = Revisions.set_entry_to_revision(Station, c.station.id, number, c.user)
+        end)
+
+        restored = Repo.get!(Station, c.station.id)
+        assert restored == c.station
+        assert {Decimal.to_string(restored.price), restored.reading} == {"10.500", c.reading}
+        assert <<restored.offset::float>> == <<-0.0::float>>
+      end
+    end
+
+    test "that are no data are refused, naming the field", c do
+      for value <- [&String.upcase/1, self(), make_ref(), {:nested, [%{in: self()}]}] do
+        assert_raise ArgumentError, ~r/:reading.* of Brando.EntryDocumentTest.Station holds a value/, fn ->
+          EntryDocument.encode(%{c.station | reading: value})
+        end
+      end
+    end
+
+    test "that a Blueprint keeps from an editor are left out of what a receipt keeps, only", c do
+      hash = fn opts ->
+        c.station |> EntryDocument.encode(opts) |> EntryDocument.decode() |> elem(1) |> Map.get(:password_hash)
+      end
+
+      assert {hash.([]), hash.(withhold: true)} == {"secret", nil}
+    end
+  end
+
+  describe "the records an entry refers to" do
+    setup do
+      %{user: Stored.insert!(), document: Stored.read("plain.etf") |> EntryDocument.decode() |> elem(1)}
+    end
+
+    test "are as they are now, and nil when they are gone, with the id kept", c do
+      Repo.update_all(from(i in Image, where: i.id == ^Stored.image_id(0)), set: [path: "moved.jpg"])
+      Repo.delete_all(from(i in Image, where: i.id == ^Stored.image_id(1)))
+
+      article = EntryDocument.with_references(c.document)
+      assert %{cover: %{path: "moved.jpg"}, author: %{portrait: nil, portrait_id: id}} = article
+      assert id == Stored.image_id(1)
+      [%{block: %{refs: refs, module: %{class: "story"}, vars: vars}} | _] = article.entry_blocks
+      assert %{image: nil, image_id: ^id} = Enum.find(refs, &(&1.name == "picture"))
+      assert %{identifier: %{title: "Related"}} = Enum.find(vars, &(&1.key == "more"))
+    end
+
+    # As the entry itself is read, whichever site the version was stored in
+    test "are read in as many queries for many rows as for few", c do
+      [first, second] = c.document.items
+      few = queries(fn -> EntryDocument.with_references(c.document) end)
+      items = for n <- 1..40, do: %{Enum.at([first, second], rem(n, 2)) | id: n}
+      [story | rest] = c.document.entry_blocks
+      stories = for n <- 1..40, do: put_in(story.block.uid, "story-#{n}")
+
+      assert queries(fn -> EntryDocument.with_references(%{c.document | items: items}) end) == few
+      assert queries(fn -> EntryDocument.with_references(%{c.document | entry_blocks: stories ++ rest}) end) == few
+    end
+
+    test "are only those the viewer may read, with groups", c do
+      alias Brando.Authorization.{Boundary, Catalog, Groups, Scope}
+
+      put_test_env(:authorization_mode, :groups)
+      {:ok, _} = Brando.Authorization.Migration.run()
+      owner = Scope.standalone(c.user)
+
+      [viewer, librarian] =
+        for schemas <- [[Article], [Article, Image]] do
+          user = Brando.Factory.insert(:random_user, role: :user)
+          keys = ["brando.admin.access" | Enum.map(schemas, &Catalog.get(:read, &1).key)]
+          {:ok, group} = Groups.create(owner, %{name: "Reads #{length(schemas)}"}, keys)
+          {:ok, :ok} = Groups.add_member(owner, group.id, user.id)
+          user
+        end
+
+      as = fn user -> Boundary.with_scope(Scope.standalone(user), fn -> EntryDocument.with_references(c.document) end) end
+      assert %{cover: nil, cover_id: id, items: [%{cover: nil}, _]} = as.(viewer)
+      assert id == Stored.image_id(0)
+      assert %{cover: %{path: "harbour.jpg"}} = as.(librarian)
+      assert %{cover: %{path: "harbour.jpg"}} = EntryDocument.with_references(c.document)
+    end
+  end
+
+  describe "comparing documents from before and after a field" do
+    setup do
+      Stored.insert!()
+      %{document: Stored.read("plain.etf") |> EntryDocument.decode() |> elem(1)}
+    end
+
+    test "leaves out what either lacks, in rows and blocks too", c do
+      [%{block: story} = link | rest] = c.document.entry_blocks
+      [item | _] = c.document.items
+      older = %{Map.drop(c.document, [:subtitle, :quotes]) | items: [Map.delete(item, :link)]}
+      older = %{older | entry_blocks: [%{link | block: Map.drop(story, [:anchor, :palette_id])} | rest]}
+
+      newer =
+        put_in(
+          %{c.document | subtitle: "Ny", items: [%{item | link: "/ny"}]},
+          [Access.key(:entry_blocks), Access.at(0), Access.key(:block), Access.key(:anchor)],
+          "ny"
+        )
+
+      [one, other] = EntryDocument.comparable([older, newer])
+      assert one == other
+      assert %{title: "Kysten", year: 2026} = one
+      for key <- [:subtitle, :quotes], do: refute(is_map_key(other, key))
+
+      # What both hold still counts
+      [one, other] = EntryDocument.comparable([older, %{newer | title: "Fjellet"}])
+      assert EntryDocument.differing(one, other) == [:title]
+    end
+
+    test "fills what one lacks from the entry, row by row, and else as a new record", c do
+      [first, second] = c.document.items
+
+      older = %{
+        Map.drop(c.document, [:subtitle, :quotes])
+        | items: [Map.delete(second, :link), Map.delete(%{first | uid: "other", id: 1}, :link)]
+      }
+
+      filled = EntryDocument.fill(older, c.document)
+      assert %{subtitle: "Langs havet", quotes: [%{text: "Sitat"}], items: [%{link: "/1"}, %{link: nil}]} = filled
+      assert %{subtitle: nil, quotes: [], items: [%{link: nil, label: "Nytt punkt"}, _]} = EntryDocument.fill(older)
+    end
+  end
+
+  defp queries(fun) do
+    counter = :counters.new(1, [])
+    handler = make_ref()
+    event = Repo.repo().config()[:telemetry_prefix] ++ [:query]
+    test = self()
+    count = fn _, _, _, _ -> if test in [self() | Process.get(:"$callers", [])], do: :counters.add(counter, 1, 1) end
+    :ok = :telemetry.attach(handler, event, count, nil)
+
+    try do
+      fun.()
+      :counters.get(counter, 1)
+    after
+      :telemetry.detach(handler)
+    end
+  end
 
   defmodule Heading do
     @moduledoc false
