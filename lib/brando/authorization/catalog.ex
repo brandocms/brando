@@ -110,10 +110,9 @@ defmodule Brando.Authorization.Catalog do
 
       permission ->
         conflicts =
-          schemas()
-          |> Enum.filter(fn schema ->
-            schema != subject and schema not in @internal_schemas and resource_key(schema) == permission.resource
-          end)
+          schemas_by_key()
+          |> Map.get(permission.resource, [])
+          |> List.delete(subject)
           |> Enum.flat_map(&for_schema/1)
 
         validate!([permission | operations() ++ conflicts])
@@ -176,6 +175,32 @@ defmodule Brando.Authorization.Catalog do
   def schemas do
     Enum.uniq(Brando.Blueprint.brando_blueprints() ++ Brando.Blueprint.app_blueprints(Brando.RuntimeConfig.get(:otp_app)))
   end
+
+  # Which schemas have a resource key, for `get/2`: every permission check asks,
+  # some hundred of them for one admin page, and reading the key of every schema
+  # takes far longer than the rest of the check. It follows from the code alone, not
+  # from groups or sites, so it is kept until the application's modules are others
+  # or one of the schemas is compiled again.
+  defp schemas_by_key do
+    modules = :application.get_key(Brando.RuntimeConfig.get(:otp_app), :modules)
+
+    with {^modules, versions, by_key} <- :persistent_term.get({__MODULE__, :schemas_by_key}, nil),
+         true <- Enum.all?(versions, fn {schema, version} -> version(schema) == version end) do
+      by_key
+    else
+      _ -> read_schemas_by_key(modules)
+    end
+  end
+
+  defp read_schemas_by_key(modules) do
+    schemas = schemas()
+    by_key = schemas |> Enum.reject(&(&1 in @internal_schemas)) |> Enum.group_by(&resource_key/1)
+    :persistent_term.put({__MODULE__, :schemas_by_key}, {modules, Enum.map(schemas, &{&1, version(&1)}), by_key})
+    by_key
+  end
+
+  # Loads a module the code reloader has purged, and is nil for one that is gone
+  defp version(schema), do: if(Code.ensure_loaded?(schema), do: :erlang.get_module_info(schema, :md5))
 
   @doc "Resolves a schema name against registered resources only."
   def schema(name) when is_binary(name), do: Enum.find(schemas(), &(to_string(&1) == name and for_schema(&1) != []))
