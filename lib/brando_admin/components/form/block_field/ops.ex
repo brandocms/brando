@@ -826,7 +826,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   `"block" -> "children"` is rebuilt recursively from `child_order` (any
   `"children"`/`"sequence"` keys inside stored diffs are discarded), db ids
   are re-attached so `cast_assoc` matches existing rows. Untouched persisted
-  blocks materialize as id+sequence-only params — empty updates, no SQL.
+  blocks materialize as id+sequence-only params — empty updates, no SQL. So
+  does one moved from another parent, whose row the cast does not find:
+  `BlockField.fill_moved/3` makes it whole.
 
   Returns `{:error, {:unknown_uid, uid}}` for uids outside `order`.
   """
@@ -861,10 +863,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   The child equivalent of `materialize_root/2`. Used by a move to another
   parent, which has to show the child there: the store is the only place that
-  holds the child's *current*
-  content, since the source parent only ever keeps a mount-time seed form
-  (`@children_forms`) and the child's own live_component is destroyed by the
-  move (its id embeds the parent's id, so a new parent means a new CID).
+  holds the child's *current* content, since the source parent only ever keeps
+  a mount-time seed form (`@children_forms`) and the child's own
+  live_component is destroyed by the move (its id embeds the parent's id, so a
+  new parent means a new CID).
 
   Returns `{:error, {:unknown_uid, uid}}` for uids the store doesn't know,
   and for roots — those go through `materialize_root/2`.
