@@ -562,7 +562,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def main_params(schema, blueprint, changeset) do
     allowed = Enum.map(schema.__schema__(:fields), &to_string/1) ++ input_names(blueprint)
-    parts = Enum.map(blueprint.blocks, &:"entry_#{&1.name}") ++ Enum.map(blueprint.transformers, &elem(&1, 0))
+    parts = Enum.map(blueprint.blocks, &:"entry_#{&1.name}")
 
     changeset
     |> without_part_rows(parts)
@@ -571,8 +571,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     |> Map.drop(Enum.map([:id, :creator_id, :deleted_at | parts], &to_string/1))
   end
 
-  # Blocks and transformers supply their own snapshots. Skip both the loaded
-  # rows and their edits, then still drop any raw input restored for errors.
+  # Blocks supply their own snapshots. Skip both the loaded rows and their
+  # edits, then still drop any raw input restored for errors.
   defp without_part_rows(%Ecto.Changeset{data: %_{} = data} = cs, parts) do
     fields = Enum.filter(parts, &match?({_, %{cardinality: :many}}, cs.types[&1]))
     # Keep the iteration order of changes: a picked asset and its FK can write the same key.
@@ -591,16 +591,27 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     do: saved_payload(blueprint, entry, schema.changeset(entry, %{}, user))
 
   defp saved_payload(blueprint, %schema{} = entry, saved) do
+    blocks =
+      Map.new(blueprint.blocks, fn field ->
+        {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
+      end)
+
+    payload(blueprint, main_params(schema, blueprint, saved), blocks)
+  end
+
+  @doc """
+  The payload of a copy with the fields `main` (`main_params/2`) and `blocks`.
+  A list that `blueprint` draws with a transformer has a heading of its own in
+  the comparison, so it is kept beside the others.
+  """
+  def payload(blueprint, main, blocks) do
+    transformers = Enum.map(blueprint.transformers, fn {name, _, _} -> to_string(name) end)
+
     %{
-      "main" => main_params(schema, blueprint, saved),
-      "blocks" =>
-        Map.new(blueprint.blocks, fn field ->
-          {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
-        end),
-      "transformers" =>
-        Map.new(blueprint.transformers, fn {name, _, _} ->
-          {to_string(name), Params.snapshot(Map.get(entry, name) || [])}
-        end)
+      "main" => Map.drop(main, transformers),
+      "blocks" => blocks,
+      "transformers" => Map.take(main, transformers),
+      "modules" => Modules.manifest(blocks)
     }
   end
 

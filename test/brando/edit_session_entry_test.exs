@@ -203,10 +203,10 @@ defmodule Brando.EditSession.EntryTest do
 
   test "a refused outside value cannot replace a bound field or enter the next save" do
     for kind <- [:rich, :plain] do
-      ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
-      {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, rich: [:body])
-      {:ok, _} = EditSession.text(pid, {:bind, {:entry, :body}, kind, "<p>Safe</p>"})
-      restored = %{body: "<script>bad()</script>"}
+      ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]))
+      {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, rich: [:subtitle])
+      {:ok, _} = EditSession.text(pid, {:bind, {:entry, :subtitle}, kind, "<p>Safe</p>"})
+      restored = %Brando.SyncTest.Article{subtitle: "<script>bad()</script>"}
       {:verify, read} = EditSession.text(pid, {:saved, restored, :outside})
       :ok = EditSession.text(pid, {:saved, restored, :outside, %{}, {:verified, read}})
       assert %{} == :sys.get_state(pid).text.fields

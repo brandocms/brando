@@ -160,7 +160,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     # The version changes nothing yet: the form opens as it was saved, not
     # with the version loaded as unsaved changes.
     refute has_element?(view, ".translation-summary", "The changes from the source are in the form")
-    refute_push_event(view, "b:draft-dirty", _, 200)
+    assert Brando.Test.EditSessionFlushes.drafts(user) == []
 
     # Marked reviewed, the title is done; the block's text stays open.
     view
@@ -2690,9 +2690,9 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
   end
 
   # 2. The session ended while the editor was away: the reconnected form
-  # loads the version over the typing LiveView replayed, and the block
-  # fields take it whatever they hold (no `joined_with_work?`).
-  test "a reconnect after the session ended, with block typing replayed, saves the version's structure",
+  # loads the version over the typing that comes back with the page, and the
+  # block fields take it whatever they hold (no `joined_with_work?`).
+  test "a reconnect after the session ended, with block typing that comes back, saves the version's structure",
        %{conn: conn} = c do
     c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
     translate(c.target, ["First paragraph", "Second paragraph"])
@@ -2706,14 +2706,8 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     view = open_version(conn, c.target.id, version)
     Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
     html = render(view)
-    main = form_params(html, "#article_form_form")
-    block = form_params(html, "#entry_block_form-#{uid}")
-    ref = Brando.EditSession.ref(Article, c.target.id, "en")
-    session = Brando.EditSession.whereis(ref)
-    # what the BlockField hook keeps in sessionStorage: the roots it shows
-    # and their forms
-    {:ok, %{state: %{order: root_uids}}} = Brando.EditSession.fetch(session, :blocks)
-    forms = Map.new(root_uids, &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
+    Brando.Test.EditSessionFlushes.flush_all()
+    session = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
     monitor = Process.monitor(session)
     kill_live(view)
     assert_receive {:DOWN, ^monitor, :process, _, _}
@@ -2723,33 +2717,15 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     pid = view.pid
     assert_receive {:translation_apply, ^pid, update}
 
-    # As it mounts, the BlockField hook sends the roots the new render
-    # lacks (the version's new block), before the form loads the version
-    # again (`maybeRecoverBlocks`); LiveView replays the forms.
-    current = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
-    missing = root_uids -- current
-    assert missing != []
     refute has_element?(view, "input[name='translation_review[version_id]']")
-
-    view
-    |> with_target("[phx-hook='Brando.BlockField']")
-    |> render_hook("recover_blocks", %{
-      "rootUids" => root_uids,
-      "currentUids" => current,
-      "missingUids" => missing,
-      "forms" => Map.take(forms, Enum.map(missing, &"entry_block_form-#{&1}")),
-      "childOrder" => %{}
-    })
-
-    view |> element("#article_form_form") |> render_change(main)
-    view |> element("#entry_block_form-#{uid}") |> render_change(Map.put(block, "_target", @text))
+    page_returns(view, html, "article_form", [typed_in_block(html, uid, "blocks", @text, "Typed paragraph, on")])
 
     Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, update)
     await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-    await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph" end)
+    await(fn -> Brando.EditSessionEditors.shown_text(view, uid) == "Typed paragraph, on" end)
     save(view)
 
     saved = assert_follows_source(c, version)
-    assert texts(saved) == ["Typed paragraph", "Nytt avsnitt"]
+    assert texts(saved) == ["Typed paragraph, on", "Nytt avsnitt"]
   end
 end

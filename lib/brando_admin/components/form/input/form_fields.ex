@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
 
   @widths [:full, :half, :third, :fourth]
@@ -318,8 +319,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
                 and the field would then fall back to the stale posted param. --%>
           <input :if={entry} type="hidden" name={field_form[:width].name} value={entry.saved_width} />
           <input :if={entry} type="hidden" name={field_form[:new_row].name} value={to_string(entry.saved_new_row)} />
-          <input type="hidden" name={field_form[:id].name} value={field_form[:id].value} />
-          <input type="hidden" name={field_form[:_persistent_id].name} value={field_form.index} />
+          <Subform.row_inputs row={field_form} />
           <input type="hidden" name={field_form[:uid].name} value={field_form[:uid].value} />
           <input type="hidden" name={"#{@field.form.name}[sort_fields_ids][]"} value={field_form.index} />
         </.inputs_for>

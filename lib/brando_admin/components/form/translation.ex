@@ -31,7 +31,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
-  alias Brando.Drafts.Modules
   alias Brando.Drafts.Params
   alias Brando.EditSession
   alias Brando.Translations
@@ -457,21 +456,11 @@ defmodule BrandoAdmin.Components.Form.Translation do
         {to_string(field.name), Params.snapshot(Map.get(payload, :"entry_#{field.name}") || [])}
       end)
 
-    transformers =
-      Map.new(blueprint.transformers, fn {name, _, _} ->
-        {to_string(name), Params.snapshot(Map.get(payload, name) || [])}
-      end)
-
     draft = %{
       format_version: 1,
       schema_version: Brando.Blueprint.Snapshot.get_current_version(schema),
       base_fingerprint: Brando.Drafts.fingerprint(entry),
-      payload: %{
-        "main" => Drafts.main_params(schema, blueprint, Ecto.Changeset.change(payload)),
-        "blocks" => blocks,
-        "transformers" => transformers,
-        "modules" => Modules.manifest(blocks)
-      }
+      payload: Drafts.payload(blueprint, Drafts.main_params(schema, blueprint, Ecto.Changeset.change(payload)), blocks)
     }
 
     # A block whose module no longer fits it (a leftover var or ref, a

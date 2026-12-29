@@ -83,10 +83,10 @@ defmodule Brando.TransformerForms do
   end
 
   @doc "The label a row shows."
-  def shown_label(item), do: Map.merge(Map.new(Map.take(item.source, [:label])), item.changes)[:label]
+  def shown_label(item), do: Map.get(item.entry, :label)
 
   @doc "The rows the transformer shows: label, and id once saved."
-  def shown(form), do: Enum.map(transformer(form).items, &{shown_label(&1), if(!&1.is_new, do: &1.source.id)})
+  def shown(form), do: Enum.map(transformer(form).items, &{shown_label(&1), &1.entry.id})
 
   @doc "The form's params as the browser sends them, with `changes` (`{path, value}`) put in."
   def browser_form(%{view: view, id: id}, changes) do

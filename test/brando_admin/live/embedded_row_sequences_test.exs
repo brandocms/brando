@@ -7,7 +7,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   # behind the form.
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
   import Brando.EditSessionRejoin, only: [hold: 1, release: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -215,23 +215,6 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp ids_differ?(rows), do: rows |> Enum.map(& &1.id) |> then(&(Enum.uniq(&1) == &1 and nil not in &1))
 
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
-
-  # `calls` reach the session in this order, though none has been answered
-  defp in_order(entry, calls) do
-    pid = session(entry)
-    :sys.suspend(pid)
-
-    tasks =
-      for call <- calls do
-        {:message_queue_len, waiting} = Process.info(pid, :message_queue_len)
-        task = Task.async(call)
-        await(fn -> match?({:message_queue_len, n} when n > waiting, Process.info(pid, :message_queue_len)) end)
-        task
-      end
-
-    :sys.resume(pid)
-    Task.await_many(tasks)
-  end
 
   for variant <- @variants do
     describe "shared typing #{variant[:shared]}, #{variant[:mode]}:" do
@@ -570,7 +553,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       test = self()
 
       :sys.replace_state(view.pid, fn state ->
-        Process.put({RowsTest, at}, fn changeset ->
+        Process.put({:rows_test, at}, fn changeset ->
           send(test, {:writing, view.pid})
 
           receive do
@@ -746,7 +729,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
     defp prepare(view, fun) do
       :sys.replace_state(view.pid, fn state ->
-        Process.put({RowsTest, :prepare_update}, fun)
+        Process.put({:rows_test, :prepare_update}, fun)
         state
       end)
     end

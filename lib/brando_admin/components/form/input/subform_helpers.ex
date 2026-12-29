@@ -65,16 +65,11 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   @doc """
   Applies `op` to the relation's current entries (`apply_op/2`). A one-to-one
   relation with no row yet is shown as a new row, which is not in the
-  changeset. A selection or replacement from that row (a new row has no
-  key) makes it the relation's row.
+  changeset. A replacement from that row (a new row has no key) makes it the
+  relation's row.
   """
   def apply_relation_op(%Changeset{} = changeset, field_name, op) do
     case {current_entries(changeset, field_name), op} do
-      # inputs_for runs the child changeset for an implicit row. Keep the
-      # defaults it generated, but never overwrite a row already edited.
-      {[], {:put_selection, nil, field, entries, %Changeset{} = initial}} ->
-        if one?(changeset, field_name), do: put_entries(initial, field, entries), else: :stale
-
       {[], {:replace, nil, entry}} ->
         if one?(changeset, field_name), do: entry, else: :stale
 
@@ -116,11 +111,21 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def row_key(_entry), do: nil
 
   @doc """
+  The key of a row as the browser sends it: a saved row by its id, a new one by
+  its `_key`.
+  """
+  def param_key(%{"id" => id}) when is_binary(id) and id != "", do: "id-" <> id
+  def param_key(%{"id" => id}) when is_integer(id), do: "id-#{id}"
+  def param_key(%{@key => key}) when is_binary(key) and key != "", do: key
+  def param_key(_row), do: nil
+
+  @doc """
   What stays the same of a row while its editors have it open: its key, and
   after its first save the key it had before. The browser tells by it that an
   input is still in the row it was in.
   """
-  def row_name(%Phoenix.HTML.Form{source: source} = form), do: Rows.name(source) || row_key(form)
+  def row_name(%Phoenix.HTML.Form{source: source}), do: row_name(source)
+  def row_name(row), do: Rows.name(row) || row_key(row)
 
   @doc """
   The media record a row's changeset holds under `field`, nil when it isn't
@@ -139,6 +144,10 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   """
   def row_keys(%Changeset{} = changeset, field_name),
     do: changeset |> current_entries(field_name) |> List.wrap() |> Enum.map(&row_key/1)
+
+  @doc "What stays the same of each of those rows (`row_name/1`): a component drawn for one follows it by this."
+  def row_names(%Changeset{} = changeset, field_name),
+    do: changeset |> current_entries(field_name) |> List.wrap() |> Enum.map(&row_name/1)
 
   @doc """
   The key of the row `form` is, when `path` (the field's, from its form's
@@ -162,31 +171,6 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   end
 
   def name_implicit(row, _field), do: row
-
-  @doc """
-  `rows` paired with `saved`, the same rows as a save returned or reloaded
-  them; [] when `saved` is not `rows` one for one, in order.
-  """
-  def saved_pairs(rows, saved) when is_list(rows) and is_list(saved) do
-    pairs = Enum.zip(rows, saved)
-    if length(rows) == length(saved) and Enum.all?(pairs, &same_saved_row?/1), do: pairs, else: []
-  end
-
-  defp same_saved_row?({%Changeset{data: data} = row, saved}),
-    do: is_nil(saved_key(data)) or row_key(row) == row_key(saved)
-
-  defp same_saved_row?({row, saved}), do: row_key(row) == row_key(saved)
-
-  @doc """
-  `[{new key, saved key}]` when `row` was new and `saved` is the row the
-  save made of it: an upload started in the row names its new key.
-  """
-  def saved_row_key(row, saved) do
-    with "new-" <> _ = key <- row_key(row),
-         "id-" <> _ = saved_key <- row_key(saved),
-         do: [{key, saved_key}],
-         else: (_ -> [])
-  end
 
   @doc "Whether `key` is a new row's, which the row renders as its hidden `_key` input."
   def new_key?("new-" <> _), do: true
@@ -289,7 +273,6 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
           {:append, [term()]}
           | {:insert, String.t() | nil, non_neg_integer(), term()}
           | {:replace, String.t(), term()}
-          | {:put_selection, String.t() | nil, atom(), [Changeset.t()], Changeset.t() | nil}
           | {:delete, String.t()}
           | {:reorder, [String.t()], boolean()}
           | {:update, ([term()] -> [term()])}
@@ -297,15 +280,11 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   @doc """
   Applies `op` to `entries`, the relation's current entries. Returns the new
   list, or `:stale` when the row it names is not there any more. A
-  one-to-one relation's entry is a single row, which a row's own
-  entries input or multi-select can change.
+  one-to-one relation's entry is a single row.
   """
   @spec apply_op([term()] | Changeset.t(), op()) :: [term()] | Changeset.t() | :stale
   def apply_op(%Changeset{} = entry, {:replace, key, new_entry}),
     do: if(row_key(entry) == key, do: new_entry, else: :stale)
-
-  def apply_op(%Changeset{} = entry, {:put_selection, key, field, selected, _initial}),
-    do: if(row_key(entry) == key, do: put_entries(entry, field, selected), else: :stale)
 
   def apply_op(%Changeset{}, _op), do: :stale
 
@@ -319,9 +298,6 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   def apply_op(entries, {:replace, key, entry}),
     do: with_row(entries, key, &List.replace_at(entries, &1, entry))
-
-  def apply_op(entries, {:put_selection, key, field, selected, _initial}),
-    do: with_row(entries, key, fn index -> List.update_at(entries, index, &put_entries(&1, field, selected)) end)
 
   def apply_op(entries, {:delete, key}), do: with_row(entries, key, &List.delete_at(entries, &1))
 
@@ -357,6 +333,32 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   end
 
   @doc """
+  Sends `ops` on the rows of `field`, an input's own list, to the form that has
+  them (`BrandoAdmin.Components.Form.EntryRows.edit/3`). In a subform's row
+  they go by way of the subform, which knows whose row it is.
+  """
+  def edit_list(%{assigns: %{field: field, subform_id: subform_id}}, ops) when not is_nil(subform_id),
+    do:
+      Phoenix.LiveView.send_update(BrandoAdmin.Components.Form.Subform,
+        id: subform_id,
+        action: :edit_rows,
+        field: field,
+        ops: ops
+      )
+
+  def edit_list(%{assigns: %{field: field}}, ops), do: edit_rows(field.form.source.data.__struct__, field.field, ops)
+
+  @doc "The same for the list `field`, or `{field, key, nested}`, of an entry of `schema`."
+  def edit_rows(schema, field, ops) do
+    Phoenix.LiveView.send_update(BrandoAdmin.Components.Form,
+      id: "#{schema.__naming__().singular}_form",
+      action: :edit_rows,
+      field: field,
+      ops: ops
+    )
+  end
+
+  @doc """
   Sends `op` for the subform's relation to the form that owns the changeset.
   `socket` is the subform component's; the relation is its `subform.name`
   unless `field:` names another.
@@ -371,8 +373,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
       field: field_name,
       op: op,
       # What the form showed when it drew this subform's copy of its rows
-      base: Rows.base(socket.assigns.field.form),
-      remote: Keyword.get(opts, :remote, false)
+      base: Rows.base(socket.assigns.field.form)
     )
 
     {:noreply, socket}

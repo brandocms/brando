@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Input
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
   alias Phoenix.HTML
@@ -954,6 +955,12 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                             skip_presence
                           >
                             <.inputs_for :let={opt} field={@var[:options]}>
+                              <input
+                                :if={SubformHelpers.new_row_key(opt)}
+                                type="hidden"
+                                name={opt[:_key].name}
+                                value={SubformHelpers.new_row_key(opt)}
+                              />
                               <%!-- `.input-group` is the hook's sortable selector and
                                 `.sort-handle` the handle it looks for — there was
                                 no handle, so options could not be reordered. --%>

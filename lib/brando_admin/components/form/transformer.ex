@@ -3,10 +3,12 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   Stream-based transformer component for managing has_many associations
   with bulk media uploads (images and/or videos).
 
-  Unlike the changeset-based Subform approach, this component:
-  - Owns its items as a LiveView stream (no `inputs_for`)
-  - Does not touch the parent form changeset during editing
-  - Collects data at save time via the signal-and-collect pattern
+  Its cards are the form's rows (`BrandoAdmin.Components.Form.Rows`), drawn as
+  a LiveView stream. It keeps no rows of its own: what an editor does to a card
+  goes to the form by the row's key (`EntryRows.edit/3`), and the form's next
+  render brings the rows back, a colleague's changes among them. Only the
+  cards of uploads still running are the component's (`:waiting`,
+  `:replacing`). They are in no document, preview or save until the file lands.
 
   Supports three transformer styles:
   - `{:transformer, :image_field}` — image-only (backward compatible)
@@ -15,13 +17,16 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   """
   use BrandoAdmin, :live_component
 
+  alias Brando.EditSession.Rows, as: Registers
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form.EntryRows
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.Subform
   alias BrandoAdmin.Components.Form.Visibility
-
-  import Ecto.Changeset, only: [change: 2]
+  alias BrandoAdmin.LiveView.Form.ProcessingWatch
+  alias Ecto.Changeset
 
   use Gettext, backend: Brando.Gettext
 
@@ -33,151 +38,34 @@ defmodule BrandoAdmin.Components.Form.Transformer do
      socket
      |> assign(:initialized?, false)
      |> assign(:items, [])
+     |> assign(:waiting, [])
+     |> assign(:replacing, %{})
+     |> assign(:cancelled_refs, MapSet.new())
+     |> assign(:media, %{})
      |> assign(:open_entries, MapSet.new())
      |> assign(:picking_dom_id, nil)
      |> assign(:editing_dom_id, nil)
-     |> assign(:sent_dom_ids, [])
-     |> assign(:base_ids, [])
-     |> assign(:dropped_refs, MapSet.new())
      |> assign(:upload_errors, [])}
   end
 
   # --- Update handlers ---
 
-  def update(%{event: "capture_draft", capture_id: id, reply_to: target}, socket) do
-    data =
-      socket.assigns.items
-      |> Enum.reject(& &1.pending)
-      |> Enum.with_index()
-      |> Enum.map(fn {item, idx} ->
-        item.source
-        |> Brando.Drafts.Params.snapshot()
-        |> Map.merge(Brando.Drafts.Params.snapshot(item.changes))
-        |> Map.put("sequence", idx)
-      end)
+  # The rows were replaced (a recovery copy, a revision), and with them what
+  # the uploads were for
+  def update(%{event: "drop_uploads"}, socket), do: {:ok, socket |> drop_uploads(socket.assigns.items) |> redraw()}
 
-    send_update(target,
-      event: "draft_part",
-      capture_id: id,
-      kind: :transformer,
-      field: socket.assigns.relation_key,
-      data: data
-    )
+  # Placeholders have no asset yet, so they are not saved. Saving mid batch
+  # keeps everything already delivered and leaves the rest uploading —
+  # dropping them silently would look like data loss, so say so.
+  def update(%{event: "saving"}, socket), do: {:ok, maybe_warn_about_pending(socket, socket.assigns.waiting)}
 
-    {:ok, socket}
-  end
+  # A card shows its asset's new copy: edited, or processed. This is what swaps
+  # the "Processing" card for the real thumbnail.
+  def update(%{event: event, image: image}, socket) when event in ["image_updated", "image_processed"],
+    do: {:ok, socket |> keep_media(image) |> redraw()}
 
-  def update(%{event: "restore_draft", field: field}, socket) do
-    socket |> drop_uploads(socket.assigns.items) |> assign(:field, field) |> initialize()
-  end
-
-  def update(%{event: "fetch_transformer_data", tag: tag}, socket) do
-    items = socket.assigns.items
-    relation_key = socket.assigns.relation_key
-    form_id = socket.assigns.form_id
-
-    # Placeholders have no asset yet, so they cannot be persisted. Saving mid
-    # batch keeps everything already delivered and leaves the rest uploading —
-    # dropping them silently would look like data loss, so say so.
-    {pending, ready} = Enum.split_with(items, & &1.pending)
-
-    # Build save-time data: changesets for existing records, maps for new
-    save_data =
-      ready
-      |> Enum.with_index()
-      |> Enum.map(fn {item, idx} ->
-        fields_with_sequence = Map.put(item.changes, :sequence, idx)
-
-        if item.is_new do
-          Map.merge(item.source, fields_with_sequence)
-        else
-          change(item.source, fields_with_sequence)
-        end
-      end)
-
-    send_update(BrandoAdmin.Components.Form,
-      id: form_id,
-      event: "provide_transformer_data",
-      transformer_field: relation_key,
-      transformer_data: save_data,
-      tag: tag
-    )
-
-    # A comparison may collect a different set of rows while a save
-    # waits for the browser. Keep the IDs of the rows the save received.
-    socket = if match?({:impact, _}, tag), do: socket, else: assign(socket, :sent_dom_ids, Enum.map(ready, & &1.dom_id))
-    {:ok, maybe_warn_about_pending(socket, pending)}
-  end
-
-  # A save that stays on the form wrote the rows this transformer sent last,
-  # in the order sent: `written`, as the save returned them. Each item sent
-  # becomes its written row: one added here is no longer new, so the next
-  # save updates it, or leaves it alone when nothing changed, rather than
-  # deleting it and inserting a copy. Changes made since the rows were sent
-  # stay. Rows that don't line up with what was sent are left as they are.
-  #
-  # `rows` are the rows the entry holds after the save, read back. Another
-  # editor's save that landed after this transformer sent its rows (the
-  # Form takes no other save while its own runs) can have changed values
-  # this save left alone: an item stores the row read back with its id. It
-  # can also have added rows or removed some: the items take them, on the
-  # written rows as their base, as after any other editor's save
-  # (`entry_saved_elsewhere`).
-  def update(%{event: "entry_saved", rows: rows} = assigns, socket) do
-    written = Enum.sort_by(assigns[:written] || rows, &Map.get(&1, :sequence))
-    {written_items, taken?} = written_items(socket.assigns, written)
-    read = Map.new(rows, &{&1.id, &1})
-    items = Enum.map(written_items, &read_back(&1, read, socket.assigns.asset_fields))
-    fields = socket.assigns.relation_module.__schema__(:fields)
-
-    # A listing draws the row it gets (its id, say): a row that was new and is
-    # now saved is drawn again, under the DOM id it has, and so is a row
-    # another editor's save changed after this save wrote it. Rows that were
-    # saved before keep their cards, and with them what the browser put on a
-    # card (a drop highlight, a drag in progress).
-    socket =
-      for {item, {as_written, _written}, before} <- Enum.zip([items, written_items, socket.assigns.items]),
-          (before.is_new and not item.is_new) or drawn(item, fields) != drawn(as_written, fields),
-          reduce: socket do
-        acc -> stream_insert(acc, :transformer_items, stream_entry(item))
-      end
-
-    socket =
-      socket
-      |> assign(:items, items)
-      |> assign(:sent_dom_ids, [])
-      |> put_base_ids(taken?, written)
-
-    {:ok, if(taken? and row_ids(rows) != row_ids(written), do: take_saved_rows(socket, rows), else: socket)}
-  end
-
-  # Another editor saved the entry, and the Form took the save
-  # (`take_saved_entry`): these are the rows the entry holds now. The items
-  # become those rows, with this editor's unsaved changes kept (`base_ids`
-  # are the rows the items were built on, to tell them): a row it added, a
-  # value it changed and has not saved (over the saved value, as an entry
-  # field this editor changed keeps its value), a row it removed, and its
-  # order when it reordered the rows. A row only the save has goes after the
-  # row it follows there. A row the save removed goes, with any change made
-  # to it here. With no unsaved change here, the items are the saved rows
-  # as they are, and the next save leaves them alone.
-  def update(%{event: "entry_saved_elsewhere"}, %{assigns: %{initialized?: false}} = socket), do: {:ok, socket}
-
-  def update(%{event: "entry_saved_elsewhere", rows: rows}, socket), do: {:ok, take_saved_rows(socket, rows)}
-
-  def update(%{event: "image_updated", image: image}, socket) do
-    update_item_asset(socket, socket.assigns.image_field, image)
-  end
-
-  # Delivered by the form's pending-image registry once processing finishes —
-  # this is what swaps the "Processing" card for the real thumbnail.
-  def update(%{event: "image_processed", image: image}, socket) do
-    update_item_asset(socket, socket.assigns.image_field, image)
-  end
-
-  def update(%{event: "video_updated", video: video}, socket) do
-    update_item_asset(socket, socket.assigns.video_field, video)
-  end
+  def update(%{event: event, video: video}, socket) when event in ["video_updated", "video_processed"],
+    do: {:ok, socket |> keep_media(video) |> redraw()}
 
   # A video uploaded in the picker goes to the row it was uploaded for
   # (`pick_context`), if the row still shows what it showed then; the editor
@@ -187,9 +75,9 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     shown = current_asset_id(socket, dom_id, field)
 
     with true <- Brando.Uploads.AssetIntent.current_selection?(assigns[:expected_asset_id], shown),
-         index when is_integer(index) <- Enum.find_index(socket.assigns.items, &(&1.dom_id == dom_id)),
+         %{} = item <- find_item(socket, dom_id),
          {:ok, video} <- Brando.Videos.get_video(id) do
-      socket = put_item_asset(socket, index, field, video)
+      socket = put_item_asset(socket, item, field, video)
       {:ok, if(socket.assigns.picking_dom_id == dom_id, do: assign(socket, :picking_dom_id, nil), else: socket)}
     else
       _ -> {:ok, socket}
@@ -218,20 +106,18 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # component's input necessarily sits inside the entry form, which belongs to
   # the Form component. A component-local upload preflights correctly and then
   # crashes on the first progress tick with an unknown upload ref.
-  def update(%{event: "upload_complete", asset: %Brando.Videos.Video{} = video} = assigns, socket) do
-    deliver(socket, Map.get(assigns, :ref), socket.assigns.video_field, video, &append_video_item/2)
-  end
+  def update(%{event: "upload_complete", asset: %Brando.Videos.Video{} = video} = assigns, socket),
+    do: {:ok, deliver(socket, assigns, socket.assigns.video_field, video)}
 
-  def update(%{event: "upload_complete", asset: %Brando.Images.Image{} = image} = assigns, socket) do
-    deliver(socket, Map.get(assigns, :ref), socket.assigns.image_field, image, &append_image_item/2)
-  end
+  def update(%{event: "upload_complete", asset: %Brando.Images.Image{} = image} = assigns, socket),
+    do: {:ok, deliver(socket, assigns, socket.assigns.image_field, image)}
 
   def update(assigns, socket) do
     read_generation = socket.assigns[:read_generation]
     socket = assign(socket, assigns)
 
     if socket.assigns.initialized? do
-      {:ok, redraw_for_reads(socket, read_generation)}
+      {:ok, socket |> redraw() |> redraw_for_reads(read_generation)}
     else
       initialize(socket)
     end
@@ -249,58 +135,34 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   defp redraw_for_reads(socket, _previous), do: socket
 
-  # A file for a card that stopped waiting for it (`drop_uploads/2`) is left
-  # out.
-  defp deliver(socket, ref, asset_field, asset, append_fun) do
-    dropped? = MapSet.member?(socket.assigns.dropped_refs, ref)
+  # An upload fills the placeholder it was registered under, or replaces the
+  # asset of the card it was dropped on. After a remount neither is here any
+  # more: the row an upload adds is named by its ref, and the one it replaces
+  # an asset in travels with it (`row_key`). Whether the card has been removed
+  # since is in the entry's document, where `drop_uploads/2` put it.
+  defp deliver(socket, _, nil, _), do: socket
 
-    case find_upload(socket.assigns.items, ref) do
-      nil when dropped? -> {:ok, update(socket, :dropped_refs, &MapSet.delete(&1, ref))}
-      nil -> {:ok, append_fun.(socket, asset)}
-      {index, :pending} -> {:ok, resolve_pending_item(socket, index, asset_field, asset)}
-      {index, :replacing} -> {:ok, resolve_replacement(socket, index, asset_field, asset)}
-    end
-  end
+  defp deliver(socket, %{asset: asset} = delivery, asset_field, asset) do
+    socket = keep_media(socket, asset)
+    ref = delivery[:ref]
 
-  defp update_item_asset(socket, nil, _asset), do: {:ok, socket}
+    case find_upload(socket, ref) do
+      {:pending, upload} ->
+        add_upload_row(socket, upload, asset_field, asset)
 
-  defp update_item_asset(socket, asset_key, asset) do
-    items = socket.assigns.items
-    asset_id_key = :"#{asset_key}_id"
+      {:replacing, key} ->
+        socket |> put_replacement(key, ref, asset_field, asset) |> stop_replacing(key)
 
-    case Enum.find_index(
-           items,
-           &(Map.get(&1.source, asset_id_key) == asset.id ||
-               Map.get(&1.changes, asset_id_key) == asset.id)
-         ) do
       nil ->
-        {:ok, socket}
-
-      idx ->
-        item = Enum.at(items, idx)
-
-        updated_source =
-          if item.is_new, do: item.source, else: Map.put(item.source, asset_key, asset)
-
-        updated_item = %{
-          item
-          | source: updated_source,
-            assets: Map.put(item.assets, asset_key, asset)
-        }
-
-        updated_items = List.replace_at(items, idx, updated_item)
-
-        {:ok,
-         socket
-         |> assign(:items, updated_items)
-         |> stream_insert(:transformer_items, stream_entry(updated_item))}
+        if delivery[:row_key] && ref not in socket.assigns.cancelled_refs,
+          do: put_replacement(socket, delivery.row_key, ref, asset_field, asset),
+          else: append_asset_row(socket, ref, asset_field, asset)
     end
   end
 
   # --- Initialization ---
 
   defp initialize(socket) do
-    streamed? = socket.assigns.initialized?
     field = socket.assigns.field
     subform = socket.assigns.subform
 
@@ -314,21 +176,6 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     # Determine which asset fields are images and which are videos
     {image_field, image_cfg} = resolve_asset_field(relation_module, asset_fields, :image)
     {video_field, video_cfg} = resolve_asset_field(relation_module, asset_fields, :video)
-
-    # Get existing items from the changeset. A recovery copy restored or
-    # handed over by another tab (`restore_draft`) holds each row the editor
-    # removed as a changeset `cast_assoc` marked for removal, put first: it
-    # is no row here, so the next save deletes it, and the other rows keep
-    # the copy's order.
-    existing =
-      field.form.source
-      |> Ecto.Changeset.get_assoc(subform.name)
-      |> List.wrap()
-      |> Enum.reject(&(&1.action in [:replace, :delete]))
-
-    items = Enum.map(existing, &recovery_item(&1, asset_fields))
-
-    stream_entries = Enum.map(items, &stream_entry/1)
 
     image_max_size = (image_cfg && Brando.Utils.try_path(image_cfg, [:size_limit])) || 4_000_000
 
@@ -344,38 +191,195 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       video_cfg &&
         Brando.Uploads.video_upload_available?(%{video_cfg | upload_strategy: upload_strategy})
 
+    socket =
+      socket
+      |> assign(:initialized?, true)
+      |> assign(:relation_key, subform.name)
+      |> assign(:image_field, image_field)
+      |> assign(:video_field, video_field)
+      |> assign(:image_cfg, image_cfg)
+      |> assign(:video_cfg, video_cfg)
+      |> assign(:asset_fields, asset_fields)
+      |> assign(:relation_module, relation_module)
+      |> assign(:sequenced?, sequenced?(relation, relation_module))
+      |> assign(:upload_strategy, upload_strategy)
+      |> assign(:video_upload_available?, video_upload_available?)
+      |> assign(:add_entry?, Map.get(subform, :add_entry, true))
+      |> assign(:layout, if(subform.listing, do: Map.get(subform, :layout, :list), else: :list))
+      |> assign(:image_max_size, image_max_size)
+      |> assign(:video_max_size, video_max_size(video_cfg))
+      |> stream_configure(:transformer_items, dom_id: & &1.id)
+
+    items = cards(socket)
+
     {:ok,
      socket
-     |> assign(:initialized?, true)
      |> assign(:items, items)
-     |> assign(:base_ids, base_ids(Map.get(field.form.data, subform.name), items))
-     |> assign(:relation_key, subform.name)
-     |> assign(:image_field, image_field)
-     |> assign(:video_field, video_field)
-     |> assign(:image_cfg, image_cfg)
-     |> assign(:video_cfg, video_cfg)
-     |> assign(:asset_fields, asset_fields)
-     |> assign(:relation_module, relation_module)
-     |> assign(:relation_type, relation.type)
-     |> assign(:sequenced?, sequenced?(relation, relation_module))
-     |> assign(:upload_strategy, upload_strategy)
-     |> assign(:video_upload_available?, video_upload_available?)
-     |> assign(:add_entry?, Map.get(subform, :add_entry, true))
-     |> assign(:layout, if(subform.listing, do: Map.get(subform, :layout, :list), else: :list))
-     |> assign(:image_max_size, image_max_size)
-     |> assign(:video_max_size, video_max_size(video_cfg))
-     |> configure_stream(streamed?)
-     |> stream(:transformer_items, stream_entries, reset: true)}
+     |> stream(:transformer_items, Enum.map(items, &stream_entry/1))
+     |> watch_processing()}
   end
 
-  # Without this the stream prefixes its DOM ids ("transformer_items-<id>"),
-  # and every handler that looks an entry up by the dom_id the markup sent
-  # back — toggle, remove, field edits, reorder — silently matches nothing.
-  # Once only: a restored copy (`restore_draft`) initializes the items again,
-  # and LiveView refuses to configure a stream already streamed.
-  defp configure_stream(socket, true = _streamed?), do: socket
-  defp configure_stream(socket, false), do: stream_configure(socket, :transformer_items, dom_id: & &1.id)
+  # --- Cards ---
 
+  # The form's rows as cards, each with the upload that replaces its asset, and
+  # the placeholders where they were dropped
+  defp cards(%{assigns: assigns} = socket) do
+    held = Map.new(assigns.items, &{&1.dom_id, &1})
+
+    rows =
+      for %Changeset{} = row <-
+            assigns.field.form.source |> SubformHelpers.current_entries(assigns.relation_key) |> List.wrap(),
+          key = SubformHelpers.row_key(row) do
+        dom_id = dom_id(BrandoAdmin.Components.Form.Rows.name(row) || key)
+        row_item(socket, row, {key, dom_id}, held[dom_id])
+      end
+
+    Enum.reduce(assigns.waiting, rows, &place_upload/2)
+  end
+
+  # A placeholder goes when its row has come
+  defp place_upload(upload, cards) do
+    case Enum.find_index(cards, &(&1.dom_id == upload.after)) do
+      nil when is_nil(upload.after) -> [upload | cards]
+      nil -> cards ++ [upload]
+      index -> List.insert_at(cards, index + 1, upload)
+    end
+  end
+
+  defp row_item(%{assigns: assigns}, row, {key, dom_id}, held) do
+    entry = Changeset.apply_changes(row)
+
+    assets =
+      Map.new(assigns.asset_fields, fn field ->
+        {field, row_asset(entry, field, assigns.media, held && held.assets[field])}
+      end)
+
+    new_item(dom_id, Map.merge(entry, assets), key: key, row: row, assets: assets, replacing: assigns.replacing[key])
+  end
+
+  # The asset a row names in `field`: the latest copy seen, the preload when
+  # that is the one named, or read
+  defp row_asset(entry, field, media, held) do
+    %{owner_key: key, related: related} = entry.__struct__.__schema__(:association, field)
+    id = Map.get(entry, key)
+
+    cond do
+      is_nil(id) -> nil
+      asset = media[{related, id}] -> asset
+      match?(%{id: ^id}, Map.get(entry, field)) -> Map.get(entry, field)
+      match?(%{id: ^id}, held) -> held
+      true -> Brando.Repo.get(related, id)
+    end
+  end
+
+  defp keep_media(socket, %schema{id: id} = asset), do: update(socket, :media, &Map.put(&1, {schema, id}, asset))
+
+  @doc "A card's DOM id: the same from the row is added until it goes, also through its first save."
+  def dom_id("id-" <> id), do: "transformer-item-#{id}"
+  def dom_id(key), do: "transformer-item-#{key}"
+
+  # Only the cards that changed are drawn again. The others keep what the
+  # browser put on them: an open field with the focus in it, a drop highlight,
+  # a drag in progress.
+  defp redraw(%{assigns: %{initialized?: false}} = socket), do: socket
+
+  defp redraw(%{assigns: %{items: before}} = socket) do
+    rows = cards(%{socket | assigns: %{socket.assigns | waiting: []}})
+    come = MapSet.new(rows, & &1.dom_id)
+    uploads = Enum.reject(socket.assigns.waiting, &(&1.dom_id in come))
+    items = Enum.reduce(uploads, rows, &place_upload/2)
+    shown = MapSet.new(items, & &1.dom_id)
+
+    socket
+    |> assign(items: items, waiting: uploads)
+    |> stop_replacing_gone(rows)
+    |> update(:open_entries, &MapSet.intersection(&1, shown))
+    |> update(:editing_dom_id, &if(&1 in shown, do: &1))
+    |> update(:picking_dom_id, &if(&1 in shown, do: &1))
+    |> draw(before, items)
+    |> watch_processing()
+  end
+
+  # A listing that reads its neighbours (`listing_context`) is stale as soon as
+  # any entry changes, and LiveView only re-renders a stream entry that is
+  # inserted again — so put them all back.
+  defp draw(%{assigns: %{subform: %{listing_context: true}, relation_module: module}} = socket, before, items) do
+    if Enum.map(before, &drawn(&1, module)) == Enum.map(items, &drawn(&1, module)),
+      do: socket,
+      else: stream(socket, :transformer_items, Enum.map(items, &stream_entry/1), reset: true)
+  end
+
+  defp draw(%{assigns: %{relation_module: module}} = socket, before, items) do
+    held = Map.new(before, &{&1.dom_id, &1})
+    order = Enum.map(items, & &1.dom_id)
+    kept = Enum.filter(Map.keys(held), &(&1 in order))
+    gone = Enum.reject(before, &(&1.dom_id in kept))
+    before = Enum.map(before, & &1.dom_id)
+    moved = MapSet.new(Registers.moves(before, order), &elem(&1, 0))
+
+    socket = Enum.reduce(gone, socket, &stream_delete(&2, :transformer_items, stream_entry(&1)))
+
+    items
+    |> Enum.with_index()
+    |> Enum.reduce(socket, fn {item, index}, socket ->
+      entry = stream_entry(item)
+
+      cond do
+        item.dom_id in moved ->
+          socket |> stream_delete(:transformer_items, entry) |> stream_insert(:transformer_items, entry, at: index)
+
+        not is_map_key(held, item.dom_id) ->
+          stream_insert(socket, :transformer_items, entry, at: index)
+
+        drawn(held[item.dom_id], module) != drawn(item, module) ->
+          stream_insert(socket, :transformer_items, entry)
+
+        true ->
+          socket
+      end
+    end)
+  end
+
+  # What a card draws. An input that didn't cast shows what was typed.
+  defp drawn(%{row: row} = item, module) do
+    refused = for {column, _} <- row.errors, name <- [to_string(column), "_unused_#{column}"], do: name
+    raw = Map.take(row.params || %{}, refused)
+
+    {item.dom_id, Map.take(item.entry, drawn_fields(row, module)), row.errors, raw, item.assets, item.pending,
+     item.replacing}
+  end
+
+  # Not what a cast makes up for a new row, another time each time (a uid), nor
+  # the numbers and stamps a save gives the rows
+  defp drawn_fields(row, module) do
+    params = Map.keys(row.params || %{})
+    made_up = for {column, _} <- row.changes, to_string(column) not in params, do: column
+    module.__schema__(:fields) -- [:sequence, :inserted_at, :updated_at | made_up]
+  end
+
+  defp watch_processing(%{assigns: %{items: items, image_field: image, video_field: video}} = socket) do
+    socket
+    |> ProcessingWatch.watch(__MODULE__, :image, for(item <- items, image, do: item.assets[image]))
+    |> ProcessingWatch.watch(__MODULE__, :video, for(item <- items, video, do: item.assets[video]))
+  end
+
+  # What an editor did, on the form's rows by their keys
+  defp edit_rows(socket, ops) do
+    send_update(BrandoAdmin.Components.Form,
+      id: socket.assigns.form_id,
+      action: :edit_rows,
+      field: socket.assigns.relation_key,
+      ops: ops
+    )
+
+    socket
+  end
+
+  # `stream_configure`: without it the stream prefixes its DOM ids
+  # ("transformer_items-<id>"), and every handler that looks an entry up by the
+  # dom_id the markup sent back — toggle, remove, field edits, reorder —
+  # silently matches nothing.
+  #
   # Mirrors Brando.Uploads' resolution so the browser can reject an oversized
   # file before it registers a placeholder for it.
   defp video_max_size(nil), do: nil
@@ -477,6 +481,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
                 ]}
                 data-id={dom_id}
                 data-replace-dom-id={is_nil(entry.item.pending) && dom_id}
+                data-row-key={entry.item.key}
                 data-replace-label={gettext("Drop to replace")}
               >
                 <div class="subform-tools">
@@ -635,24 +640,15 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   defp item_listing(assigns) do
     item = assigns.item
-    data = resolve_item_data(item)
-    image = assigns.image_field && resolve_asset(item, data, assigns.image_field)
-    video = assigns.video_field && resolve_asset(item, data, assigns.video_field)
-
-    entry =
-      listing_entry(data, assigns.relation_module, [
-        {assigns.image_field, image},
-        {assigns.video_field, video}
-      ])
 
     assigns =
       assigns
-      |> assign(:image, image)
-      |> assign(:video, video)
-      |> assign(:entry, entry)
+      |> assign(:image, assigns.image_field && item.assets[assigns.image_field])
+      |> assign(:video, assigns.video_field && item.assets[assigns.video_field])
+      |> assign(:entry, item.entry)
       |> assign(:pending, item.pending)
-      |> assign(:replacing, Map.get(item, :replacing))
-      |> assign(:listing_assigns, listing_assigns(entry, item.dom_id, assigns.myself, assigns.context))
+      |> assign(:replacing, item.replacing)
+      |> assign(:listing_assigns, listing_assigns(item.entry, item.dom_id, assigns.myself, assigns.context))
 
     ~H"""
     <div :if={@pending} class="subform-listing pending-listing">
@@ -740,26 +736,17 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # The saved-to-be entries in order (placeholders have no asset yet and are
   # left out, as at save), and each one's position among them. Only built when
   # the subform asks for it: every entry then re-renders on every change.
-  defp listing_context(%{subform: %{listing: listing, listing_context: true}, items: items} = assigns)
+  defp listing_context(%{subform: %{listing: listing, listing_context: true}, items: items})
        when not is_nil(listing) do
     ready = Enum.reject(items, & &1.pending)
 
     %{
-      entries: Enum.map(ready, &item_entry(&1, assigns)),
+      entries: Enum.map(ready, & &1.entry),
       index: ready |> Enum.with_index() |> Map.new(fn {item, index} -> {item.dom_id, index} end)
     }
   end
 
   defp listing_context(_assigns), do: nil
-
-  defp item_entry(item, %{relation_module: relation_module, image_field: image_field, video_field: video_field}) do
-    data = resolve_item_data(item)
-
-    listing_entry(data, relation_module, [
-      {image_field, image_field && resolve_asset(item, data, image_field)},
-      {video_field, video_field && resolve_asset(item, data, video_field)}
-    ])
-  end
 
   @doc """
   A click that sets one field on one transformer entry, for buttons in a
@@ -780,12 +767,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   defp item_fields(assigns) do
     item = assigns.item
-    data = resolve_item_data(item)
-
-    # A row not saved yet holds a plain map, which `change/2` refuses; its
-    # fields are drawn from a struct of the related schema, as its listing is.
-    changeset = data |> item_struct(assigns.relation_module) |> change(item.changes)
-    form = Phoenix.HTML.FormData.to_form(changeset, as: "transformer_item", id: item.dom_id)
+    form = Phoenix.HTML.FormData.to_form(item.row, as: "transformer_item", id: item.dom_id)
 
     # Asset fields get their own picker row rather than a regular input — the
     # standard image/video inputs bind to a changeset field path, and a
@@ -796,8 +778,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       assigns
       |> assign(:item_form, form)
       |> assign(:skip_fields, skip_fields)
-      |> assign(:image_asset, assigns.image_field && resolve_asset(item, data, assigns.image_field))
-      |> assign(:video_asset, assigns.video_field && resolve_asset(item, data, assigns.video_field))
+      |> assign(:image_asset, assigns.image_field && item.assets[assigns.image_field])
+      |> assign(:video_asset, assigns.video_field && item.assets[assigns.video_field])
 
     ~H"""
     <div class="transformer-assets">
@@ -861,7 +843,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
     heading = gettext("Edit %{singular}", singular: singular)
 
-    case item && item |> resolve_item_data() |> Map.get(:title) do
+    case item && Map.get(item.entry, :title) do
       title when is_binary(title) and title != "" -> "#{heading}: #{title}"
       _ -> heading
     end
@@ -952,41 +934,23 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   end
 
   def handle_event("add_entry", _, socket) do
-    subform = socket.assigns.subform
-    entry_data = resolve_parent_entry(socket)
-    default_map = build_default(subform, socket.assigns.relation_module, entry_data, nil)
-    dom_id = "transformer-item-new-#{System.unique_integer([:positive])}"
-
-    item = new_item(dom_id, default_map)
-
-    {:noreply,
-     socket
-     |> update(:items, &(&1 ++ [item]))
-     |> stream_insert(:transformer_items, stream_entry(item))
-     |> notify_relation_change()}
+    row = socket |> build_default(nil) |> SubformHelpers.new_row()
+    {:noreply, edit_rows(socket, [{:insert, row, last_key(socket)}])}
   end
 
   # The client has sorted the batch by filename and validated it against the
   # configs advertised on the hook element. Placeholders go in immediately so
   # the whole drop is visible — and ordered — before a single byte lands.
   def handle_event("register_batch", %{"files" => files}, socket) when is_list(files) do
-    subform = socket.assigns.subform
-    relation_module = socket.assigns.relation_module
-    entry_data = resolve_parent_entry(socket)
+    last = List.last(socket.assigns.items)
 
-    placeholders =
+    {uploads, _} =
       files
-      |> Enum.map(&build_placeholder(&1, subform, relation_module, entry_data))
+      |> Enum.map(&build_placeholder(&1, build_default(socket, nil)))
       |> Enum.reject(&is_nil/1)
+      |> Enum.map_reduce(last && last.dom_id, &{%{&1 | after: &2}, &1.dom_id})
 
-    socket =
-      Enum.reduce(placeholders, socket, fn item, acc ->
-        acc
-        |> update(:items, &(&1 ++ [item]))
-        |> stream_insert(:transformer_items, stream_entry(item))
-      end)
-
-    {:noreply, socket}
+    {:noreply, socket |> update(:waiting, &(&1 ++ uploads)) |> redraw()}
   end
 
   # Files the browser refused before registering them (wrong type, too large).
@@ -1009,14 +973,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # they have nothing to replace yet.
   def handle_event("register_replacement", %{"dom_id" => dom_id, "file" => file}, socket) do
     with %{} = state <- upload_state(file),
-         index when is_integer(index) <-
-           Enum.find_index(socket.assigns.items, &(&1.dom_id == dom_id && is_nil(&1.pending))) do
-      item = Enum.at(socket.assigns.items, index)
-
-      {:noreply,
-       socket
-       |> drop_uploads([item])
-       |> update_item(index, &%{&1 | replacing: state})}
+         %{pending: nil} = item <- find_item(socket, dom_id) do
+      {:noreply, socket |> drop_uploads([item]) |> update(:replacing, &Map.put(&1, item.key, state)) |> redraw()}
     else
       _ -> {:noreply, socket}
     end
@@ -1026,26 +984,25 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # when it lands, nothing is waiting for it, so the card keeps its asset and
   # the delivered file is appended as a new entry instead of being lost.
   def handle_event("cancel_replacement", %{"dom_id" => dom_id}, socket) do
-    case Enum.find_index(socket.assigns.items, &(&1.dom_id == dom_id)) do
-      nil ->
-        {:noreply, socket}
-
-      index ->
-        item = Enum.at(socket.assigns.items, index)
-
+    case find_item(socket, dom_id) do
+      %{replacing: %{ref: ref}} = item ->
         {:noreply,
          socket
-         |> maybe_abort_pending_upload(item)
-         |> update_item(index, &%{&1 | replacing: nil})}
+         |> abort_upload(ref)
+         |> update(:cancelled_refs, &MapSet.put(&1, ref))
+         |> stop_replacing(item.key)
+         |> redraw()}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
   # --- Asset selection ---
   #
-  # Transformer items live outside the parent changeset, so the regular asset
-  # inputs cannot bind to them. The pickers can: they take an arbitrary
-  # event_target, and the selection is written into the item exactly the way an
-  # upload writes into it.
+  # A card's inputs are not the main form's, so the regular asset inputs
+  # cannot bind to them. The pickers can: they take an arbitrary event_target,
+  # and the selection is written to the row exactly the way an upload is.
 
   def handle_event("pick_asset", %{"dom_id" => dom_id, "kind" => "image"}, socket) do
     relation_module = socket.assigns.relation_module
@@ -1081,9 +1038,9 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   def handle_event("clear_asset", %{"dom_id" => dom_id, "kind" => kind}, socket) do
     field = asset_field_for(socket, kind)
 
-    case Enum.find_index(socket.assigns.items, &(&1.dom_id == dom_id)) do
+    case find_item(socket, dom_id) do
       nil -> {:noreply, socket}
-      index -> {:noreply, put_item_asset(socket, index, field, nil)}
+      item -> {:noreply, put_item_asset(socket, item, field, nil)}
     end
   end
 
@@ -1102,64 +1059,27 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   end
 
   def handle_event("remove_entry", %{"dom_id" => dom_id}, socket) do
-    items = socket.assigns.items
-
-    case Enum.find(items, &(&1.dom_id == dom_id)) do
+    case find_item(socket, dom_id) do
       nil ->
         {:noreply, socket}
 
       item ->
-        updated_items = Enum.reject(items, &(&1.dom_id == dom_id))
-
-        {:noreply,
-         socket
-         |> assign(:items, updated_items)
-         |> stream_delete(:transformer_items, stream_entry(item))
-         |> drop_uploads([item])
-         |> notify_relation_change()}
+        socket = drop_uploads(socket, [item])
+        {:noreply, if(item.pending, do: redraw(socket), else: edit_rows(socket, [{:remove, item.key}]))}
     end
   end
 
   def handle_event("sort_by_filename", _, socket) do
-    items = socket.assigns.items
-    image_field = socket.assigns.image_field
-
-    sorted =
-      Enum.sort_by(items, fn item ->
-        data = resolve_item_data(item)
-
-        if image_field do
-          image = Map.get(data, image_field)
-          (image && Map.get(image, :path, "")) || ""
-        else
-          ""
-        end
-      end)
-
-    {:noreply,
-     socket
-     |> assign(:items, sorted)
-     |> stream(:transformer_items, Enum.map(sorted, &stream_entry/1), reset: true)
-     |> notify_relation_change()}
+    field = socket.assigns.image_field
+    path = fn item -> (field && item.assets[field] && Map.get(item.assets[field], :path)) || "" end
+    {:noreply, socket.assigns.items |> Enum.sort_by(path) |> then(&reorder(socket, &1))}
   end
 
+  # Each id names a card. One the client didn't name came since, and keeps its
+  # place.
   def handle_event("sequenced_subform", %{"ids" => ids}, socket) do
-    items = socket.assigns.items
-
-    # Each ID names the first matching row, even when the client repeats it.
-    by_id = Enum.reduce(items, %{}, &Map.put_new(&2, &1.dom_id, &1))
-    ordered = for id <- ids, item = by_id[id], do: item
-
-    # Keep omitted rows in order, including any distinct row sharing a named ID.
-    named = Map.new(ordered, &{&1.dom_id, &1})
-    unnamed = Enum.reject(items, &(named[&1.dom_id] === &1))
-    reordered = ordered ++ unnamed
-
-    {:noreply,
-     socket
-     |> assign(:items, reordered)
-     |> stream(:transformer_items, Enum.map(reordered, &stream_entry/1), reset: true)
-     |> notify_relation_change()}
+    items = for id <- Enum.uniq(ids), item = find_item(socket, id), do: item
+    {:noreply, reorder(socket, items)}
   end
 
   def handle_event("validate", _params, socket), do: {:noreply, socket}
@@ -1177,28 +1097,13 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     end
   end
 
-  # Sent by the `Brando.TransformerFields` hook around an entry's inputs. The
-  # value is cast here, because saving applies the changes with `change/2`,
-  # which doesn't: a size would otherwise reach the database as "large"
-  # rather than `:large`. Only the subform's own fields are accepted.
-  def handle_event(
-        "update_field",
-        %{"dom_id" => dom_id, "field" => field, "value" => value},
-        socket
-      ) do
-    items = socket.assigns.items
-
+  # Sent by the `Brando.TransformerFields` hook around an entry's inputs, and
+  # by `set_field/4`. The form casts the raw value with the rest of the row.
+  # Only the subform's own fields are accepted.
+  def handle_event("update_field", %{"dom_id" => dom_id, "field" => field, "value" => value}, socket) do
     with %{name: name} <- editable_field(socket.assigns, field),
-         idx when is_integer(idx) <- Enum.find_index(items, &(&1.dom_id == dom_id)) do
-      item = Enum.at(items, idx)
-      cast = socket.assigns.relation_module |> struct() |> Ecto.Changeset.cast(%{name => value}, [name])
-      updated_item = %{item | changes: Map.put(item.changes, name, Ecto.Changeset.get_field(cast, name))}
-
-      {:noreply,
-       socket
-       |> assign(:items, List.replace_at(items, idx, updated_item))
-       |> stream_insert(:transformer_items, stream_entry(updated_item))
-       |> notify_relation_change()}
+         %{pending: nil, key: key} <- find_item(socket, dom_id) do
+      {:noreply, edit_rows(socket, [{:put, key, %{name => value}}])}
     else
       _ -> {:noreply, socket}
     end
@@ -1263,12 +1168,10 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   end
 
   def handle_event("video_upload_complete", params, socket) do
-    # Video uploaded to provider. The item was already created in
-    # get_video_upload_url. Status updates arrive via PubSub when the webhook
-    # fires, so the placeholder can retire here.
-    ProviderVideoUpload.complete(ProviderVideoUpload.actor(socket), params)
-
-    {:noreply, clear_pending_upload(socket, Map.get(params, "request_ref"))}
+    # Status updates arrive via PubSub when the webhook fires, so the
+    # placeholder can retire here.
+    result = ProviderVideoUpload.complete(ProviderVideoUpload.actor(socket), params)
+    {:noreply, finish_video_upload(socket, Map.get(params, "request_ref"), result)}
   end
 
   def handle_event(
@@ -1292,8 +1195,6 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   # Video PubSub updates are routed via live_view/form.ex hooks → update(%{event: "video_updated"})
 
-  # --- Image upload handling ---
-
   # --- Items ---
 
   @doc """
@@ -1301,295 +1202,65 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   goes through here: hand-written literals drift, and a missing key surfaces
   as a KeyError from deep inside render rather than anywhere near the cause.
 
-    * `source` - the struct (existing row) or map (unsaved) the entry wraps
-    * `changes` - inline field edits, merged over source at save
-    * `pending` - upload placeholder state, or nil once the asset lands
+    * `entry` - the row's struct as the form has it, with its assets
+    * `key` - the row's key, nil for a placeholder
+    * `row` - the row's changeset, which its inputs draw. A placeholder's is the
+      row it will add
+    * `pending` - upload placeholder state, or nil for a row
     * `replacing` - upload state for a file dropped on an existing entry to
       replace its asset; the entry keeps its asset until it lands
-    * `assets` - render-only resolved assets; never merged into save data
+    * `assets` - the assets of its fields, by field
+    * `after` - the DOM id of the card a placeholder was dropped after
 
-  Options: `:is_new` (default `true`), `:pending`, `:replacing` and `:assets`.
+  Options: `:key`, `:row`, `:pending`, `:replacing` and `:assets`.
   """
-  def new_item(dom_id, source, opts \\ []) do
+  def new_item(dom_id, entry, opts \\ []) do
     %{
       dom_id: dom_id,
-      source: source,
-      changes: %{},
-      is_new: Keyword.get(opts, :is_new, true),
+      entry: entry,
+      key: Keyword.get(opts, :key),
+      row: Keyword.get(opts, :row),
       pending: Keyword.get(opts, :pending),
       replacing: Keyword.get(opts, :replacing),
-      assets: Keyword.get(opts, :assets, %{})
+      assets: Keyword.get(opts, :assets, %{}),
+      after: nil
     }
   end
 
-  @doc """
-  Rebuilds an item from a recovered changeset, keeping invalid params as
-  inline changes so the user's input survives.
+  defp find_item(socket, dom_id), do: Enum.find(socket.assigns.items, &(&1.dom_id == dom_id))
 
-  A saved row keeps the row as source, and the recovered values that differ
-  from it are its changes, as an editor's edits are: they stay this editor's
-  when another editor's save brings the row again (`entry_saved_elsewhere`).
-  Unsaved rows get a plain map as source. Assets for `asset_fields` are
-  resolved from the restored foreign keys for display only, as they may
-  differ from the saved row's preloads.
-  """
-  def recovery_item(cs, asset_fields) do
-    entry = Ecto.Changeset.apply_changes(cs)
-
-    {source, recovered} =
-      cond do
-        is_nil(entry.id) ->
-          {entry
-           |> Map.from_struct()
-           |> Map.delete(:__meta__)
-           |> Map.reject(fn {_, v} -> match?(%Ecto.Association.NotLoaded{}, v) end), %{}}
-
-        cs.data.id == entry.id ->
-          {cs.data, Map.take(entry, Map.keys(cs.changes))}
-
-        true ->
-          {entry, %{}}
-      end
-
-    # Restored FKs may differ from the saved row's preloaded assets. Resolve
-    # those for display without putting asset structs into the save params.
-    assets = Map.new(asset_fields, &{&1, row_asset(entry, &1)})
-
-    invalid = Map.new(cs.errors, fn {key, _} -> {key, cs.params && cs.params[to_string(key)]} end)
-
-    new_item("transformer-item-#{entry.id || Ecto.UUID.generate()}", source, is_new: is_nil(entry.id))
-    |> Map.put(:changes, Map.merge(recovered, invalid))
-    |> Map.put(:assets, assets)
+  # The key of the last row before `dom_id`, nil when there is none
+  defp row_before(socket, dom_id) do
+    socket.assigns.items |> Enum.take_while(&(&1.dom_id != dom_id)) |> Enum.reject(& &1.pending) |> List.last() |> key()
   end
 
-  # The asset a row names in `field`: its preload when that is the one named,
-  # otherwise read
-  defp row_asset(row, field) do
-    assoc = row.__struct__.__schema__(:association, field)
-    id = Map.get(row, assoc.owner_key)
-    asset = Map.get(row, field)
-    if id && match?(%{id: ^id}, asset), do: asset, else: id && Brando.Repo.get(assoc.related, id)
-  end
+  defp last_key(socket), do: socket.assigns.items |> Enum.reject(& &1.pending) |> List.last() |> key()
+  defp key(item), do: item && item.key
 
-  defp new_item_dom_id, do: "transformer-item-new-#{System.unique_integer([:positive])}"
-
-  # What an item's card draws: a save that changed none of it leaves the
-  # card as it is (`entry_saved_elsewhere`).
-  defp drawn(item, fields),
-    do: {item.dom_id, Map.take(resolve_item_data(item), fields), item.assets, item.pending, item.replacing}
-
-  # The listing is drawn again only when another editor's save changed what
-  # it draws: a save of other fields (a title) leaves the cards as they are,
-  # and with them what the browser put on a card (a drop highlight, a drag
-  # in progress). The Form gets the list either way, as it rebuilt its
-  # entry on the save, without this editor's unsaved rows; its recovery copy
-  # is out of date only when the items hold some (`edited?`).
-  defp redraw_taken(socket, true = _redraw?, edited?),
-    do:
-      socket
-      |> stream(:transformer_items, Enum.map(socket.assigns.items, &stream_entry/1), reset: true)
-      |> notify_relation_change(edited?)
-
-  defp redraw_taken(socket, false, edited?), do: send_relation_change(socket, edited?)
-
-  # The item as its saved row. The assets it shows stay as they are: the row
-  # may come without them preloaded.
-  defp saved_item(item, row, asset_fields) do
-    data = resolve_item_data(item)
-    assets = Map.new(asset_fields, &{&1, resolve_asset(item, data, &1)})
-    %{item | source: row, is_new: false, assets: assets}
-  end
-
-  # The item with only the changes it holds unsaved: a value its source
-  # holds already was saved (the changes stay after a save, `saved_item/3`).
-  defp unsaved_item(%{is_new: true} = item), do: item
-
-  defp unsaved_item(item),
-    do: %{item | changes: Map.reject(item.changes, fn {key, value} -> Map.get(item.source, key) == value end)}
-
-  # The assets an item shows that this editor picked or uploaded and has
-  # not saved.
-  defp own_assets(item, asset_fields) do
-    for field <- asset_fields, Map.has_key?(item.changes, :"#{field}_id"), into: %{} do
-      {field, Map.get(item.assets, field)}
-    end
-  end
-
-  # The items as the rows written for them, each with its written row (nil
-  # for an item not sent), and whether every row written is one: none
-  # change when a row doesn't line up with what was sent.
-  defp written_items(%{items: items, sent_dom_ids: sent, asset_fields: asset_fields}, written) do
-    saved = if length(written) == length(sent), do: Map.new(Enum.zip(sent, written)), else: %{}
-
-    lined_up? =
-      Enum.all?(items, fn item ->
-        case Map.fetch(saved, item.dom_id) do
-          {:ok, row} -> item.is_new or row.id == item.source.id
-          :error -> true
-        end
-      end)
-
-    if lined_up?,
-      do:
-        {Enum.map(items, fn item ->
-           case Map.fetch(saved, item.dom_id) do
-             {:ok, row} -> {saved_item(item, row, asset_fields), row}
-             :error -> {item, nil}
-           end
-         end), map_size(saved) == length(written)},
-      else: {Enum.map(items, &{&1, nil}), false}
-  end
-
-  # The item as its written row, stored as the row read back with its id
-  # (`read`): another editor's save can have changed it after this save sent
-  # its rows. A change it holds that is the written value, where the row
-  # read back has another, was saved before and left alone by this save:
-  # the other editor's value is newer. So is an asset the row read back
-  # names in place of the written one, unless the item holds one picked
-  # since.
-  defp read_back({item, nil}, _read, _asset_fields), do: item
-
-  defp read_back({item, written}, read, asset_fields) do
-    case Map.fetch(read, written.id) do
-      {:ok, row} ->
-        changes =
-          Map.reject(item.changes, fn {key, value} ->
-            Map.get(written, key) == value and Map.get(row, key) != value
-          end)
-
-        assets =
-          for field <- asset_fields,
-              key = row.__struct__.__schema__(:association, field).owner_key,
-              Map.get(row, key) != Map.get(written, key) and not Map.has_key?(changes, key),
-              into: item.assets,
-              do: {field, row_asset(row, field)}
-
-        %{item | source: row, changes: changes, assets: assets}
-
-      :error ->
-        item
-    end
-  end
-
-  # The items on the saved rows of another editor's save
-  # (`entry_saved_elsewhere`)
-  defp take_saved_rows(socket, rows) do
-    %{items: items, base_ids: base, asset_fields: asset_fields} = socket.assigns
-    rows = Enum.sort_by(rows, &Map.get(&1, :sequence))
-    items = Enum.map(items, &unsaved_item/1)
-    by_held_id = Map.new(for item <- items, not item.is_new, do: {item.source.id, item})
-    by_id = Map.new(rows, &{&1.id, &1})
-
-    taken =
-      Enum.map(saved_order(items, base, rows), fn id ->
-        row = Map.fetch!(by_id, id)
-        fresh = recovery_item(change(row, %{}), asset_fields)
-
-        case Map.fetch(by_held_id, id) do
-          {:ok, item} -> %{item | source: row, assets: Map.merge(fresh.assets, own_assets(item, asset_fields))}
-          :error -> fresh
-        end
-      end)
-
-    dropped = Enum.reject(items, &(&1.is_new or Map.has_key?(by_id, &1.source.id)))
-    items = with_own_new_items(taken, items)
-    shown = MapSet.new(items, & &1.dom_id)
-    fields = socket.assigns.relation_module.__schema__(:fields)
-    redraw? = Enum.map(items, &drawn(&1, fields)) != Enum.map(socket.assigns.items, &drawn(&1, fields))
+  # The order of the rows is the form's. A placeholder follows the card it was
+  # put after.
+  defp reorder(socket, items) do
+    after_card = items |> Enum.map(& &1.dom_id) |> then(&Enum.zip(&1, [nil | &1])) |> Map.new()
 
     socket
-    |> drop_uploads(dropped)
-    |> assign(:items, items)
-    |> assign(:base_ids, Enum.map(rows, & &1.id))
-    |> update(:open_entries, &MapSet.intersection(&1, shown))
-    |> update(:editing_dom_id, &if(MapSet.member?(shown, &1), do: &1))
-    |> update(:picking_dom_id, &if(MapSet.member?(shown, &1), do: &1))
-    |> redraw_taken(redraw?, unsaved_rows?(items, rows))
-  end
-
-  # Whether the items differ from the saved rows: a row added, removed,
-  # moved, changed or with an upload in progress
-  defp unsaved_rows?(items, rows) do
-    Enum.any?(items, &(&1.is_new or &1.replacing != nil or unsaved_item(&1).changes != %{})) or
-      Enum.map(items, & &1.source.id) != Enum.map(rows, & &1.id)
-  end
-
-  defp row_ids(rows), do: MapSet.new(rows, & &1.id)
-
-  # The rows the items are built on (`entry_saved_elsewhere`): the saved
-  # ones, once every row lined up
-  defp put_base_ids(socket, true = _taken?, rows), do: assign(socket, :base_ids, Enum.map(rows, & &1.id))
-  defp put_base_ids(socket, false = _taken?, _rows), do: socket
-
-  # The saved rows the items are built on: a recovered copy's items can
-  # differ from them (`entry_saved_elsewhere`)
-  defp base_ids(rows, _items) when is_list(rows), do: Enum.map(rows, & &1.id)
-  defp base_ids(_rows, items), do: for(item <- items, not item.is_new, do: item.source.id)
-
-  # The ids of the saved rows the items take, in order: less the rows this
-  # editor removed (from `base`, the rows the items were built on), in its
-  # order if it reordered them, with the rows only the save has after the
-  # row they follow there.
-  defp saved_order(items, base, rows) do
-    saved_ids = Enum.map(rows, & &1.id)
-    held = for item <- items, not item.is_new, do: item.source.id
-    removed = base -- held
-
-    if Enum.filter(held, &(&1 in base)) == Enum.filter(base, &(&1 in held)) do
-      Enum.reject(saved_ids, &(&1 in removed))
-    else
-      held
-      |> Enum.filter(&(&1 in saved_ids))
-      |> insert_after_predecessors(Enum.reject(saved_ids, &(&1 in held or &1 in removed)), saved_ids)
-    end
-  end
-
-  # The rows this editor added, among the taken rows, each after the item it
-  # followed here.
-  defp with_own_new_items(taken, items) do
-    own_new = Enum.filter(items, & &1.is_new)
-    by_dom_id = Map.new(taken ++ own_new, &{&1.dom_id, &1})
-
-    taken
-    |> Enum.map(& &1.dom_id)
-    |> insert_after_predecessors(Enum.map(own_new, & &1.dom_id), Enum.map(items, & &1.dom_id))
-    |> Enum.map(&Map.fetch!(by_dom_id, &1))
-  end
-
-  # `list` with each of `added` placed after its nearest predecessor in
-  # `order` that `list` holds (first when none), and after the entries
-  # right behind it that `order` doesn't have: the other editor's.
-  defp insert_after_predecessors(list, added, order) do
-    known = MapSet.new(order)
-
-    Enum.reduce(added, list, fn key, acc ->
-      predecessor = order |> Enum.take_while(&(&1 != key)) |> Enum.reverse() |> Enum.find(&(&1 in acc))
-      start = if predecessor, do: Enum.find_index(acc, &(&1 == predecessor)) + 1, else: 0
-      {head, tail} = Enum.split(acc, start)
-      {passed, rest} = Enum.split_while(tail, &(not MapSet.member?(known, &1)))
-      head ++ passed ++ [key | rest]
-    end)
+    |> update(:waiting, fn uploads -> Enum.map(uploads, &%{&1 | after: Map.get(after_card, &1.dom_id, &1.after)}) end)
+    |> redraw()
+    |> edit_rows([{:reorder, for(%{pending: nil, key: key} <- items, do: key)}])
   end
 
   # --- Placeholder helpers ---
 
   @doc """
   Builds a placeholder item for a dropped file, or `nil` when the file
-  description cannot be tracked safely.
+  description cannot be tracked safely. `row` is the row the file adds.
 
   A placeholder is an ordinary item carrying a `pending` map. It renders as a
-  queued card, is skipped at save time, and becomes a real item the moment its
-  asset id lands — the position it was given on drop never changes.
+  queued card, and becomes a row of the form the moment its asset lands, on
+  the card and in the place it was given on drop.
   """
-  def build_placeholder(file, subform, relation_module, entry_data) do
-    case upload_state(file) do
-      nil ->
-        nil
-
-      state ->
-        new_item("transformer-item-pending-#{state.ref}", build_default(subform, relation_module, entry_data, nil),
-          pending: state
-        )
+  def build_placeholder(file, %Changeset{} = row) do
+    if state = upload_state(file) do
+      state.ref |> EntryRows.upload_key() |> dom_id() |> new_item(Changeset.apply_changes(row), row: row, pending: state)
     end
   end
 
@@ -1617,46 +1288,12 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   defp parse_size(size) when is_integer(size), do: size
   defp parse_size(_), do: nil
 
-  # What a `listing:` component receives as `entry`.
-  #
-  # An unsaved item carries a plain map as its source, because that map is what
-  # `put_assoc` casts at save time — but a listing component should never have to
-  # know that. It always gets a struct of the related schema, with the resolved
-  # assets attached, so `entry.image` works the same for a row loaded from the
-  # database and a file dropped a second ago.
-  defp listing_entry(data, relation_module, assets) do
-    entry = item_struct(data, relation_module)
-
-    Enum.reduce(assets, entry, fn
-      {nil, _asset}, acc -> acc
-      {field, asset}, acc -> Map.put(acc, field, asset)
-    end)
-  end
-
-  defp item_struct(data, _relation_module) when is_struct(data), do: data
-  defp item_struct(data, relation_module), do: struct(relation_module, data)
-
-  # An item's asset can come from three places: a preloaded association on an
-  # existing row, an upload delivery, or a picker selection. The last two land in
-  # `assets`, which therefore wins — including when it holds an explicit nil from
-  # a cleared field.
-  defp resolve_asset(item, data, field) do
-    case Map.fetch(item.assets, field) do
-      {:ok, asset} -> asset
-      :error -> Map.get(data, field)
-    end
-  end
-
   defp asset_field_for(socket, "image"), do: socket.assigns.image_field
   defp asset_field_for(socket, "video"), do: socket.assigns.video_field
 
   defp current_asset_id(socket, dom_id, field) do
-    socket.assigns.items
-    |> Enum.find(&(&1.dom_id == dom_id))
-    |> case do
-      nil -> nil
-      item -> item |> resolve_item_data() |> Map.get(:"#{field}_id")
-    end
+    item = find_item(socket, dom_id)
+    item && item.entry |> Map.get(:"#{field}_id")
   end
 
   # A picked asset lands on the item the same way an uploaded one does, so both
@@ -1668,183 +1305,129 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   defp select_asset(socket, field, asset) do
     dom_id = socket.assigns.picking_dom_id
 
-    case Enum.find_index(socket.assigns.items, &(&1.dom_id == dom_id)) do
+    case find_item(socket, dom_id) do
       nil -> assign(socket, :picking_dom_id, nil)
-      index -> socket |> put_item_asset(index, field, asset) |> assign(:picking_dom_id, nil)
+      item -> socket |> put_item_asset(item, field, asset) |> assign(:picking_dom_id, nil)
     end
   end
 
-  defp put_item_asset(socket, index, field, asset) do
-    socket
-    |> do_put_item_asset(index, field, asset)
-    |> notify_relation_change()
+  defp put_item_asset(socket, item, field, asset) do
+    socket = if asset, do: keep_media(socket, asset), else: socket
+    edit_rows(socket, [{:put, item.key, %{"#{field}_id" => asset && asset.id}}])
   end
 
-  # The listing shows `assets`, and the id goes into `changes`. An existing
-  # row's source is the persisted struct the save diffs against
-  # (`change(source, changes)`) — writing the new id into it as well made the
-  # change invisible and the save a no-op, so the asset was never replaced. New
-  # entries are plain maps merged at save, so they take it directly.
-  defp do_put_item_asset(socket, index, field, asset) do
-    update_item(socket, index, fn item ->
-      id = asset && asset.id
-      key = :"#{field}_id"
+  # An entry holds an image or a video. Dropping one kind on an entry of the
+  # other swaps it, rather than leaving both set.
+  defp put_replacement(socket, key, ref, asset_field, asset) do
+    others = for field <- socket.assigns.asset_fields, field != asset_field, into: %{}, do: {"#{field}_id", nil}
+    edit_rows(socket, [{:deliver, key, ref, Map.put(others, "#{asset_field}_id", asset.id)}])
+  end
 
-      %{
-        item
-        | source: if(item.is_new, do: Map.put(item.source, key, id), else: item.source),
-          changes: Map.put(item.changes, key, id),
-          assets: Map.put(item.assets, field, asset)
-      }
-    end)
+  defp add_upload_row(socket, upload, asset_field, asset) do
+    row = named_row(upload.row, upload.pending.ref, asset_field, asset)
+    edit_rows(socket, [{:insert, row, row_before(socket, upload.dom_id)}])
+  end
+
+  # A delivery with no placeholder to fill — an upload the batch never
+  # registered, or one from before a remount. Add it rather than dropping the
+  # asset on the floor.
+  defp append_asset_row(socket, ref, asset_field, asset) do
+    row = socket |> build_default(asset) |> named_row(ref, asset_field, asset)
+    edit_rows(socket, [{:insert, row, last_key(socket)}])
+  end
+
+  # Named by the upload, the row is added once, however often it is delivered
+  defp named_row(row, ref, asset_field, asset) do
+    row = row |> Changeset.put_change(:"#{asset_field}_id", asset.id) |> SubformHelpers.new_row()
+    if ref, do: %{row | params: Map.put(row.params, "_key", EntryRows.upload_key(ref))}, else: row
   end
 
   # The Video row exists now, but the transfer is what takes time — the
   # placeholder keeps its progress bar until the browser reports success.
   defp place_video_upload(socket, request_ref, video) do
     video_field = socket.assigns.video_field
-    relation_module = socket.assigns.relation_module
-    subform = socket.assigns.subform
-    entry_data = resolve_parent_entry(socket)
+    socket = keep_media(socket, video)
 
-    video_id_key = :"#{video_field}_id"
-
-    case find_upload(socket.assigns.items, request_ref) do
-      {index, :replacing} ->
+    case find_upload(socket, request_ref) do
+      {:replacing, key} ->
         socket
-        |> do_put_item_asset(index, video_field, video)
-        |> clear_other_asset(index, video_field)
-        |> update_item(index, &%{&1 | replacing: %{&1.replacing | status: :uploading}})
+        |> put_replacement(key, request_ref, video_field, video)
+        |> update(:replacing, &Map.update!(&1, key, fn state -> %{state | status: :uploading} end))
+        |> redraw()
+
+      {:pending, _} ->
+        update_upload(socket, request_ref, &(&1 |> Map.put(:status, :uploading) |> Map.put(:asset, video)))
 
       nil ->
-        default_map =
-          subform
-          |> build_default(relation_module, entry_data, nil)
-          |> Map.put(video_id_key, video.id)
+        append_asset_row(socket, request_ref, video_field, video)
+    end
+  end
 
-        item = new_item(new_item_dom_id(), default_map)
+  defp finish_video_upload(socket, ref, result) do
+    case {find_upload(socket, ref), result} do
+      {{:pending, %{pending: %{asset: video}} = upload}, _} ->
+        add_upload_row(socket, upload, socket.assigns.video_field, video)
 
+      {{:replacing, key}, _} ->
+        socket |> stop_replacing(key) |> redraw()
+
+      # Its placeholder went with a remount
+      {nil, {:ok, video}} ->
+        socket |> keep_media(video) |> append_asset_row(ref, socket.assigns.video_field, video)
+
+      _ ->
         socket
-        |> update(:items, &(&1 ++ [item]))
-        |> stream_insert(:transformer_items, stream_entry(item))
-
-      {index, :pending} ->
-        update_item(socket, index, fn item ->
-          %{
-            item
-            | source: Map.put(item.source, video_id_key, video.id),
-              pending: %{item.pending | status: :uploading}
-          }
-        end)
     end
   end
 
   # Where an upload's ref is waited on: a placeholder of its own, or an existing
   # entry the file was dropped on to replace its asset.
-  defp find_upload(_items, nil), do: nil
+  defp find_upload(_socket, nil), do: nil
 
-  defp find_upload(items, ref) do
-    Enum.find_value(Enum.with_index(items), fn {item, index} ->
-      cond do
-        match?(%{ref: ^ref}, item.pending) -> {index, :pending}
-        match?(%{ref: ^ref}, Map.get(item, :replacing)) -> {index, :replacing}
-        true -> nil
-      end
-    end)
+  defp find_upload(%{assigns: %{waiting: uploads, replacing: replacing}}, ref) do
+    replaced = for {key, %{ref: ^ref}} <- replacing, do: {:replacing, key}
+    Enum.find_value(uploads, List.first(replaced), &(&1.pending.ref == ref && {:pending, &1}))
   end
 
-  defp resolve_replacement(socket, index, asset_field, asset) do
-    socket
-    |> do_put_item_asset(index, asset_field, asset)
-    |> clear_other_asset(index, asset_field)
-    |> update_item(index, &%{&1 | replacing: nil})
-    |> notify_relation_change()
+  defp stop_replacing(socket, key), do: update(socket, :replacing, &Map.delete(&1, key))
+
+  # A row someone else removed takes its upload along
+  defp stop_replacing_gone(%{assigns: %{replacing: replacing}} = socket, _) when replacing == %{}, do: socket
+
+  defp stop_replacing_gone(%{assigns: %{replacing: replacing}} = socket, rows) do
+    gone = Map.drop(replacing, Enum.map(rows, & &1.key))
+    drop_refs(socket, for({_, %{ref: ref}} <- gone, do: ref))
   end
 
-  # An entry holds an image or a video. Dropping one kind on an entry of the
-  # other swaps it, rather than leaving both set.
-  defp clear_other_asset(socket, index, asset_field) do
-    other =
-      case asset_field do
-        field when field == socket.assigns.image_field -> socket.assigns.video_field
-        _ -> socket.assigns.image_field
-      end
+  defp update_upload(socket, ref, fun) do
+    case find_upload(socket, ref) do
+      {:pending, _} ->
+        socket |> update(:waiting, &update_waiting(&1, ref, fun)) |> redraw()
 
-    item = Enum.at(socket.assigns.items, index)
+      {:replacing, key} ->
+        socket |> update(:replacing, &Map.update!(&1, key, fun)) |> redraw()
 
-    if other && item |> resolve_item_data() |> Map.get(:"#{other}_id") do
-      do_put_item_asset(socket, index, other, nil)
-    else
-      socket
-    end
-  end
-
-  defp update_item(socket, index, fun) do
-    items = socket.assigns.items
-    updated_item = items |> Enum.at(index) |> fun.()
-
-    socket
-    |> assign(:items, List.replace_at(items, index, updated_item))
-    |> stream_insert(:transformer_items, stream_entry(updated_item))
-  end
-
-  defp resolve_pending_item(socket, index, asset_field, asset) do
-    socket
-    |> do_resolve_pending_item(index, asset_field, asset)
-    |> notify_relation_change()
-  end
-
-  defp do_resolve_pending_item(socket, index, asset_field, asset) do
-    update_item(socket, index, fn item ->
-      %{
-        item
-        | source: Map.put(item.source, :"#{asset_field}_id", asset.id),
-          assets: Map.put(item.assets, asset_field, asset),
-          pending: nil
-      }
-    end)
-  end
-
-  defp clear_pending_upload(socket, ref) do
-    case find_upload(socket.assigns.items, ref) do
-      nil -> socket
-      {index, key} -> update_item(socket, index, &Map.put(&1, key, nil))
-    end
-  end
-
-  defp progress_pending_upload(socket, ref, percentage) do
-    case find_upload(socket.assigns.items, ref) do
       nil ->
         socket
-
-      {index, key} ->
-        update_item(socket, index, fn item ->
-          Map.update!(item, key, &%{&1 | status: :uploading, progress: clamp(percentage)})
-        end)
     end
   end
+
+  defp update_waiting(uploads, ref, fun) do
+    for upload <- uploads,
+        do: if(upload.pending.ref == ref, do: %{upload | pending: fun.(upload.pending)}, else: upload)
+  end
+
+  defp progress_pending_upload(socket, ref, percentage),
+    do: update_upload(socket, ref, &%{&1 | status: :uploading, progress: clamp(percentage)})
 
   # A failed replacement leaves the entry as it was, so the failure is a toast
   # rather than a failed card.
   defp fail_pending_upload(socket, ref, message) do
-    case find_upload(socket.assigns.items, ref) do
-      nil ->
-        alert_upload_failure(socket, message)
-
-      {index, :pending} ->
-        mark_failed(socket, index, message)
-
-      {index, :replacing} ->
-        socket
-        |> update_item(index, &%{&1 | replacing: nil})
-        |> alert_upload_failure(message)
+    case find_upload(socket, ref) do
+      {:pending, _} -> update_upload(socket, ref, &%{&1 | status: :error, error: message})
+      {:replacing, key} -> socket |> stop_replacing(key) |> redraw() |> alert_upload_failure(message)
+      nil -> alert_upload_failure(socket, message)
     end
-  end
-
-  defp mark_failed(socket, index, message) do
-    update_item(socket, index, fn item ->
-      %{item | pending: %{item.pending | status: :error, error: message}}
-    end)
   end
 
   # No placeholder to attach the failure to — fall back to a toast rather than
@@ -1857,24 +1440,23 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     })
   end
 
-  defp maybe_abort_pending_upload(socket, %{pending: %{ref: ref}}) do
-    push_event(socket, "transformer:abort_upload", %{ref: ref})
-  end
+  defp abort_upload(socket, ref), do: push_event(socket, "transformer:abort_upload", %{ref: ref})
 
-  defp maybe_abort_pending_upload(socket, %{replacing: %{ref: ref}}) do
-    push_event(socket, "transformer:abort_upload", %{ref: ref})
-  end
+  # Cards that stop waiting for their upload: removed, given a second file, or
+  # replaced by a restored copy. The upload stops, and if it lands anyway, it
+  # adds no row. That is kept in the entry's document, so it holds after a
+  # remount too.
+  defp drop_uploads(socket, items),
+    do: drop_refs(socket, for(item <- items, %{ref: ref} <- [item.pending, item.replacing], do: ref))
 
-  defp maybe_abort_pending_upload(socket, _item), do: socket
+  defp drop_refs(socket, []), do: socket
 
-  # Cards that stop waiting for their upload: removed by the editor or by
-  # another editor's save (`entry_saved_elsewhere`), given a second file, or
-  # rebuilt from a restored recovery copy. The upload stops, and if it lands
-  # anyway, it adds no row (`deliver/5`).
-  defp drop_uploads(socket, items) do
-    for item <- items, %{ref: ref} <- [item.pending, Map.get(item, :replacing)], reduce: socket do
-      acc -> acc |> maybe_abort_pending_upload(item) |> update(:dropped_refs, &MapSet.put(&1, ref))
-    end
+  defp drop_refs(socket, refs) do
+    refs
+    |> Enum.reduce(socket, &abort_upload(&2, &1))
+    |> update(:waiting, &Enum.reject(&1, fn item -> item.pending.ref in refs end))
+    |> update(:replacing, &Map.reject(&1, fn {_, %{ref: ref}} -> ref in refs end))
+    |> edit_rows(Enum.map(refs, &{:drop_upload, &1}))
   end
 
   # The field an `update_field` may change: one of the subform's inputs, and
@@ -1884,61 +1466,6 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
     Enum.find(assigns.subform.sub_fields, fn input ->
       to_string(input.name) == field and input.name not in skip and input.type not in [:image, :video]
-    end)
-  end
-
-  # The transformer deliberately keeps its items out of the parent changeset
-  # until save — but live preview renders from the form's entry, so without this
-  # it shows the relation as it was on mount. Push the current list whenever the
-  # list itself changes (order, membership, fields, assets); not on progress ticks.
-  # Recovery also needs this signal: transformer rows live outside the main form.
-  defp notify_relation_change(socket, draft_dirty? \\ true),
-    do: socket |> restream_listing_context() |> send_relation_change(draft_dirty?)
-
-  defp send_relation_change(socket, draft_dirty?) do
-    form_id = socket.assigns[:form_id]
-
-    if form_id do
-      send_update(BrandoAdmin.Components.Form,
-        id: form_id,
-        event: "update_entry_relation",
-        path: [socket.assigns.relation_key],
-        draft_dirty: draft_dirty?,
-        updated_relation: relation_entries(socket)
-      )
-    end
-
-    socket
-  end
-
-  # A listing that reads its neighbours (`listing_context`) is stale as soon as
-  # any entry changes, and LiveView only re-renders a stream entry that is
-  # inserted again — so put them all back.
-  defp restream_listing_context(%{assigns: %{subform: %{listing_context: true}, items: items}} = socket) do
-    stream(socket, :transformer_items, Enum.map(items, &stream_entry/1), reset: true)
-  end
-
-  defp restream_listing_context(socket), do: socket
-
-  # Placeholders carry no asset yet, so they would render as holes in the
-  # preview. They are excluded here for the same reason they are at save time.
-  defp relation_entries(socket) do
-    image_field = socket.assigns.image_field
-    video_field = socket.assigns.video_field
-    relation_module = socket.assigns.relation_module
-
-    socket.assigns.items
-    |> Enum.reject(& &1.pending)
-    |> Enum.with_index()
-    |> Enum.map(fn {item, index} ->
-      data = resolve_item_data(item)
-
-      data
-      |> listing_entry(relation_module, [
-        {image_field, image_field && resolve_asset(item, data, image_field)},
-        {video_field, video_field && resolve_asset(item, data, video_field)}
-      ])
-      |> Map.put(:sequence, index)
     end)
   end
 
@@ -1970,43 +1497,11 @@ defmodule BrandoAdmin.Components.Form.Transformer do
 
   # --- Helpers ---
 
-  defp resolve_item_data(%{source: source, changes: changes, is_new: false}) do
-    struct(source.__struct__, Map.merge(Map.from_struct(source), changes))
-  end
-
-  defp resolve_item_data(%{source: source, changes: changes, is_new: true}) do
-    Map.merge(source, changes)
-  end
-
-  defp resolve_parent_entry(socket) do
-    changeset = socket.assigns.field.form.source
-    Ecto.Changeset.apply_changes(changeset)
-  end
-
-  defp append_video_item(socket, video), do: append_asset_item(socket, socket.assigns.video_field, video)
-
-  defp append_image_item(socket, image), do: append_asset_item(socket, socket.assigns.image_field, image)
-
-  # A delivery with no placeholder to fill — an upload the batch never
-  # registered. Append it rather than dropping the asset on the floor.
-  defp append_asset_item(socket, nil, _asset), do: socket
-
-  defp append_asset_item(socket, asset_field, asset) do
-    default_map =
-      socket.assigns.subform
-      |> build_default(
-        socket.assigns.relation_module,
-        resolve_parent_entry(socket),
-        asset
-      )
-      |> Map.put(:"#{asset_field}_id", asset.id)
-
-    item = new_item(new_item_dom_id(), default_map)
-
-    socket
-    |> update(:items, &(&1 ++ [item]))
-    |> stream_insert(:transformer_items, stream_entry(item))
-    |> notify_relation_change()
+  # The new row an upload of `asset`, or the Add button, starts with
+  defp build_default(%{assigns: assigns}, asset) do
+    entry = Changeset.apply_changes(assigns.field.form.source)
+    values = build_default(assigns.subform, assigns.relation_module, entry, asset)
+    assigns.relation_module |> struct() |> Changeset.change(values) |> Map.put(:action, :insert)
   end
 
   @doc """
@@ -2033,9 +1528,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
     |> atom_keys(relation_module)
   end
 
-  # A Blueprint `default` may have string keys, as params do. The new row is
-  # shown with `struct/2`, which drops them, and saved with `put_assoc`, which
-  # raises on them, so they become the schema's field names; an atom key wins.
+  # A Blueprint `default` may have string keys, as params do. A changeset
+  # takes none, so they become the schema's field names; an atom key wins.
   defp atom_keys(map, relation_module) do
     fields = relation_module |> struct() |> Map.keys() |> Map.new(&{to_string(&1), &1})
     {strings, atoms} = Map.split_with(map, fn {key, _} -> is_binary(key) end)

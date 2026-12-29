@@ -40,6 +40,7 @@ defmodule Brando.Translations do
   alias Brando.Translations.Sync
   alias Brando.Translations.WorkItem
   alias Brando.Utils
+  alias BrandoAdmin.Components.Form.Drafts, as: FormDrafts
   alias Ecto.Changeset
 
   # A work item as it is carried, resolved and opened again
@@ -3010,27 +3011,18 @@ defmodule Brando.Translations do
   # saved translation.
   defp payload_changeset(schema, saved, payload, user) do
     blueprint = schema.__form__(:default)
+    main = FormDrafts.main_params(schema, blueprint, Changeset.change(payload))
 
     blocks =
       Map.new(blueprint.blocks, fn field ->
         {to_string(field.name), Brando.Drafts.Params.snapshot(Map.get(payload, :"entry_#{field.name}") || [])}
       end)
 
-    transformers =
-      Map.new(blueprint.transformers, fn {name, _, _} ->
-        {to_string(name), Brando.Drafts.Params.snapshot(Map.get(payload, name) || [])}
-      end)
-
     draft = %{
       format_version: 1,
       schema_version: Brando.Blueprint.Snapshot.get_current_version(schema),
       base_fingerprint: Brando.Drafts.fingerprint(saved),
-      payload: %{
-        "main" => BrandoAdmin.Components.Form.Drafts.main_params(schema, blueprint, Changeset.change(payload)),
-        "blocks" => blocks,
-        "transformers" => transformers,
-        "modules" => Brando.Drafts.Modules.manifest(blocks)
-      }
+      payload: FormDrafts.payload(blueprint, main, blocks)
     }
 
     # A block whose module no longer matches it would be left out, and with

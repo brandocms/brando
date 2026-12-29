@@ -279,17 +279,10 @@ defmodule Brando.EditSession.Text do
     end
   end
 
-  # A retry sees the scoped read, which can lack a subform the original
-  # writer loaded. Only refresh those with a binding, including late binds.
-  def verification(seen, latest, entry, :outside, text) do
-    loaded =
-      case seen do
-        {:verified, request} -> request.loaded
-        _ -> loaded_associations(entry)
-      end
-
-    %{seen: latest, loaded: loaded, associations: bound_associations(text, loaded)}
-  end
+  # An outside writer's struct says nothing sure of the rows of an
+  # association. A read has to load those an editor has touched.
+  def verification(_, latest, entry, :outside, text),
+    do: %{seen: latest, schema: entry.__struct__, associations: associations(text, entry)}
 
   # Keep the writer's own leaves if another save invalidates the read.
   def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
@@ -299,21 +292,19 @@ defmodule Brando.EditSession.Text do
   def verification(_, latest, entry, {:save, versions, _}, text),
     do: %{seen: latest, written: written(reading(text, entry), versions)}
 
-  # An outside writer's struct can have loaded an association whose rows
-  # hold a binding. A read refreshes just those.
-  defp bound_associations(nil, _), do: []
+  defp associations(nil, _), do: []
 
-  defp bound_associations(text, loaded),
-    do: for({:entry, {field, _, _}} <- Map.keys(text.fields), field in loaded, uniq: true, do: field)
+  defp associations(text, %schema{}) do
+    for({:entry, key} <- Map.keys(text.fields), is_row_key(key), uniq: true, do: Rows.field(key))
+    |> Enum.filter(&(&1 in schema.__schema__(:associations)))
+  end
 
   # A read is authoritative only until the next write. Every field an editor
   # touched needs one, as the writer's own struct can hold stale columns.
   def verify?({:working_copy, _}, {:verified, %{seen: seen}}, current, _), do: seen != current
   def verify?({:working_copy, _}, _, _, _), do: true
 
-  def verify?(:outside, {:verified, request}, current, text),
-    do: request.seen != current or bound_associations(text, request.loaded -- request.associations) != []
-
+  def verify?(:outside, {:verified, request}, current, text), do: request.seen != current or untold?(text, request)
   def verify?(:outside, _, _, text), do: entry_fields?(text)
   def verify?(_, {:verified, %{seen: seen}}, current, _), do: seen != current
   def verify?({:save, _, _}, seen, current, text), do: seen != current or entry_fields?(text)
@@ -321,10 +312,11 @@ defmodule Brando.EditSession.Text do
   defp entry_fields?(nil), do: false
   defp entry_fields?(text), do: Enum.any?(text.fields, &match?({{:entry, _}, _}, &1))
 
-  defp loaded_associations(%schema{} = entry),
-    do: Enum.filter(schema.__schema__(:associations), &Ecto.assoc_loaded?(Map.fetch!(entry, &1)))
+  # An editor touched another list while the read was made
+  defp untold?(nil, _), do: false
 
-  defp loaded_associations(_), do: []
+  defp untold?(text, %{schema: schema, associations: read}),
+    do: associations(text, struct(schema)) -- read != []
 
   def written(entry, versions, _names \\ nil) do
     for {key, version} <- versions,
@@ -571,19 +563,6 @@ defmodule Brando.EditSession.Text do
 
   def stored(%Rows.Read{} = read, key) when is_row_key(key), do: Rows.stored(read, key)
   def stored(%Rows.Read{entry: entry}, key), do: stored(entry, key)
-
-  def stored(entry, {field, key, leaf}) do
-    case Map.get(entry, field) do
-      %Ecto.Association.NotLoaded{} ->
-        :unloaded
-
-      rows ->
-        case Enum.find(List.wrap(rows), &("id-#{&1.id}" == key)) do
-          nil -> :removed
-          row -> Map.get(row, leaf) || ""
-        end
-    end
-  end
 
   def stored(entry, {key, language}) do
     case Brando.Type.I18nString.cast(Map.get(entry, key)) do

@@ -14,8 +14,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   alias Brando.EditSession.Rows, as: Registers
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
-  alias BrandoAdmin.Components.Form.PendingRows
   alias BrandoAdmin.Components.Form.Rows
+  alias BrandoAdmin.Components.Form.Rows.Grants
 
   # A row can also say itself that it goes (`@allow_mark_as_deleted`)
   @deleted "marked_as_deleted"
@@ -56,6 +56,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp targeted(_, _, _, _), do: []
 
+  # The entries a many_to_many points to are one input, their ids
+  defp input(ctx, list, %{kind: :links} = spec, params, _, opts), do: compared(ctx, list, spec, params, opts)
+
   # One input, in the row its position names in this very event
   defp input(ctx, list, spec, params, path, opts) do
     with {{above, row, params}, path} <- posted_row(ctx, list, spec, params, path, opts),
@@ -70,11 +73,17 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     do: if(deleted?(params), do: [remove(ctx, list, row, [])], else: [])
 
   defp row_input(ctx, list, spec, {row, params}, [name | rest] = path, opts) do
-    if column = column(spec, name),
-      do:
+    cond do
+      column = column(spec, name) ->
         leaf(ctx, list, row, language(spec, column, rest), params[name], opts) ++
-          slugs(ctx, list, spec, {row, params}, column, opts),
-      else: inside(ctx, list ++ [row], spec, params, path, opts)
+          slugs(ctx, list, spec, {row, params}, column, opts)
+
+      is_map_key(unknown(spec, params), name) ->
+        changed_leaves(ctx, list, spec, row, derived_leaves(spec, params), opts[:shown] || %{}, opts)
+
+      true ->
+        inside(ctx, list ++ [row], spec, params, path, opts)
+    end
   end
 
   defp row_input(_, _, _, _, _, _), do: []
@@ -107,7 +116,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   end
 
   defp inside(ctx, row, spec, params, path, opts) do
-    nested = for field <- spec.schema.__schema__(:embeds), list = row ++ [field], do: {list, Rows.spec(ctx, list), params}
+    nested = for field <- Grants.nested(spec), list = row ++ [field], do: {list, Rows.spec(ctx, list), params}
     dropped = for {list, spec, params} <- nested, edit <- dropped(ctx, list, spec, params, opts), do: edit
     targeted(ctx, nested, path, opts) ++ dropped
   end
@@ -160,17 +169,23 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   # What a rich text editor sent is stored as browsers parse it, the same
   # for everyone. What it may not hold is left for the form to refuse.
   defp accepted(ctx, list, column, value) do
-    with %{inputs: %{^column => %{type: :rich_text}}} <- Rows.spec(ctx, list),
+    spec = Rows.spec(ctx, list)
+
+    with %{inputs: %{^column => %{type: :rich_text}}} <- spec,
          {:ok, clean} <- Brando.RichText.sanitize_html(value) do
       clean
     else
-      _ -> value
+      _ -> if gallery?(spec, column), do: Registers.posted_gallery(value), else: value
     end
   end
 
-  # The row a one-to-one field shows before there is one starts with the
-  # first thing typed in it.
-  defp start(ctx, list, row, opts) do
+  defp gallery?(%{schema: schema}, column), do: is_map_key(Registers.galleries(schema), column)
+
+  @doc """
+  The row a one-to-one field shows before there is one starts with the first
+  thing typed in it.
+  """
+  def start(ctx, list, row, opts) do
     if row && known?(ctx, list, row), do: [], else: started(ctx, list, row, opts)
   end
 
@@ -244,11 +259,17 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     for {row, anchor} <- Registers.moves(drawn, to), do: move(ctx, list, row, anchor, opts)
   end
 
+  # A record is linked or it isn't
+  defp compare_row(ctx, list, %{kind: :links}, {row, above}, _, shown, opts) do
+    if row in (shown[Registers.order(list)] || []), do: [], else: insert(ctx, list, row, above, opts)
+  end
+
   # A row the browser hadn't drawn from here can only be one a component of
   # the site's own made up. It is a new row, where the browser has it.
   defp compare_row(ctx, list, spec, {row, above}, params, shown, opts) do
     edits =
-      compare_leaves(ctx, list, spec, row, params, shown, opts) ++ compare_nested(ctx, list, spec, row, params, opts)
+      changed_leaves(ctx, list, spec, row, posted_leaves(spec, params), shown, opts) ++
+        compare_nested(ctx, list, spec, row, params, opts)
 
     drawn? = row in (shown[Registers.order(list)] || []) or known?(ctx, list, row)
 
@@ -260,15 +281,15 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     end
   end
 
-  defp compare_leaves(ctx, list, spec, row, params, shown, opts) do
-    for {name, value} <- posted_leaves(spec, params),
+  defp changed_leaves(ctx, list, spec, row, posted, shown, opts) do
+    for {name, value} <- posted,
         not same?(spec, name, value, shown[Registers.leaf(list, row, name)]),
         edit <- leaf(ctx, list, row, name, nested_value(name, value), opts),
         do: edit
   end
 
   defp compare_nested(ctx, list, spec, row, params, opts) do
-    for field <- spec.schema.__schema__(:embeds),
+    for field <- Grants.nested(spec),
         address = list ++ [row, field],
         edit <- compared(ctx, address, Rows.spec(ctx, address), params, opts),
         do: edit
@@ -280,16 +301,45 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp nested_value(_, value), do: value
 
   defp posted_leaves(spec, params) do
-    for {name, value} <- params,
-        column = column(spec, name),
-        leaf <- column_leaves(Registers.type(spec.schema, column), column, value),
-        do: leaf
+    own =
+      for {name, value} <- params,
+          column = column(spec, name),
+          leaf <- column_leaves(Registers.type(spec.schema, column), column, value),
+          do: leaf
+
+    own ++ derived_leaves(spec, params)
   end
 
-  defp column_leaves(I18nString, column, values) when is_map(values),
-    do: Enum.map(values, fn {language, value} -> {{column, language}, value} end)
+  # A component of the site's own can have inputs that only the row's
+  # changeset knows. They stand for the columns it makes of them.
+  defp derived_leaves(spec, params) do
+    unknown = unknown(spec, params)
 
-  defp column_leaves(I18nString, _, _), do: []
+    if unknown == %{},
+      do: [],
+      else: cast_leaves(spec, params) -- cast_leaves(spec, Map.drop(params, Map.keys(unknown)))
+  end
+
+  defp cast_leaves(%{schema: schema, columns: columns}, params),
+    do: schema |> struct() |> schema.changeset(params) |> Rows.values(columns)
+
+  defp unknown(%{any?: true, schema: schema} = spec, params) when is_map(params) do
+    nested =
+      for field <- Grants.nested(spec), %{sort: sort, drop: drop} <- [Grants.spec_in(spec, field)], do: [sort, drop]
+
+    known = Enum.flat_map([:fields, :virtual_fields, :associations, :embeds], &schema.__schema__/1)
+    names = [@deleted | Enum.map(known, &Atom.to_string/1)] ++ List.flatten(nested)
+
+    if function_exported?(schema, :changeset, 2),
+      do: Map.reject(params, fn {name, _} -> name in names or String.starts_with?(name, "_") end),
+      else: %{}
+  end
+
+  defp unknown(_, _), do: %{}
+
+  defp column_leaves(I18nString, column, value),
+    do: Enum.map(Registers.languages(value), fn {language, value} -> {{column, language}, value} end)
+
   defp column_leaves(_, column, value), do: [{column, value}]
 
   @doc "Every input value of the posted lists, by register key."
@@ -308,7 +358,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp posted_values(ctx, list, spec, key, row) do
     own = for {name, value} <- posted_leaves(spec, row), do: {Registers.leaf(list, key, name), value}
 
-    Enum.reduce(spec.schema.__schema__(:embeds), own, fn field, own ->
+    Enum.reduce(Grants.nested(spec), own, fn field, own ->
       address = list ++ [key, field]
       own ++ posted(ctx, address, Rows.spec(ctx, address), row)
     end)
@@ -316,6 +366,18 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   @doc "Whether an input that shows `shown` sends `posted` back."
   def same?(spec, name, posted, shown) do
+    if gallery?(spec, name), do: placed(posted) == placed(shown), else: same_value?(spec, name, posted, shown)
+  end
+
+  # A gallery's own settings and ids are no edit of its pictures
+  defp placed(%{"gallery_objects" => objects} = gallery) do
+    objects = if is_list(objects), do: objects, else: Registers.posted_gallery(gallery)["gallery_objects"]
+    for object <- objects, do: {object["image_id"], object["video_id"], object["config"] || %{}}
+  end
+
+  defp placed(_), do: []
+
+  defp same_value?(spec, name, posted, shown) do
     text(posted) == text(shown) or cast_same?(Registers.type(spec.schema, Registers.column(name)), posted, shown)
   end
 
@@ -453,18 +515,32 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
       end)
 
     known = names |> changed_rows(spec, list, taken, opts[:own]) |> Map.new()
-    names = Map.new(present, fn {_, index} -> {index, known[index] || new_key(ctx, spec, list, index, opts)} end)
-    embeds = spec.schema.__schema__(:embeds)
+    names = Map.new(present, fn {_, index} = row -> {index, known[index] || new_key(ctx, spec, list, row, opts)} end)
 
     Enum.map(rows, fn
       {row, index} when is_map_key(names, index) ->
         row = %{row | params: Map.put(row.params || %{}, "_key", names[index])}
-        name_rows(row, ctx, embeds, list ++ [names[index]], shown, opts)
+        nested = Grants.nested(spec)
+        row |> own_rows(names[index], nested) |> name_rows(ctx, nested, list ++ [names[index]], shown, opts)
 
       {row, _} ->
         row
     end)
   end
+
+  # The rows that a new row's default holds are as new as the row
+  defp own_rows(%Ecto.Changeset{data: data} = row, "new-" <> _, fields) do
+    held =
+      for field <- fields,
+          rows when rows != nil <- [Map.get(data, field)],
+          Ecto.assoc_loaded?(rows),
+          into: %{},
+          do: {field, if(is_list(rows), do: Enum.map(rows, &Ecto.Changeset.change/1), else: Ecto.Changeset.change(rows))}
+
+    %{row | changes: Map.merge(held, row.changes)}
+  end
+
+  defp own_rows(row, _, _), do: row
 
   # Nothing tells which row without an id a component changed on an entry of
   # its own (`unbased/3`), and the one it was isn't taken out. With as many
@@ -494,21 +570,136 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp new_key(ctx, %{cardinality: :one}, list, _, _), do: Rows.implicit_key(ctx, list)
 
-  defp new_key(_, _, _, index, opts) do
-    case opts[:names] do
-      nil -> SubformHelpers.generate_row_key()
+  defp new_key(ctx, spec, list, {row, index}, opts) do
+    cond do
+      pick = picked(ctx, spec, list, spec.pick && Rows.values(row, [spec.pick])) -> pick
       # Every form that opens with these rows calls them the same
-      prefix -> "new-#{prefix}-#{index}"
+      prefix = opts[:names] -> "new-#{prefix}-#{index}"
+      true -> SubformHelpers.generate_row_key()
     end
+  end
+
+  @doc """
+  The key of a pick: the stored row that points to the same, or a name made of
+  what it points to. So two editors who pick one entry at once have picked
+  the same row.
+  """
+  def picked(_, _, _, nil), do: nil
+
+  def picked(ctx, spec, list, [{_, value}]) do
+    if value not in [nil, ""] do
+      value = to_string(value)
+      stored = with rows when is_atom(rows) <- Registers.stored_rows(ctx.entry, list, ctx.names), do: []
+      points? = fn {_, row} -> to_string(Registers.input(row, spec.pick)) == value end
+      with nil <- Enum.find_value(stored, &(points?.(&1) && elem(&1, 0))), do: "new-pick-#{value}"
+    end
+  end
+
+  ## A component's own edits
+
+  @doc "One op of a component on `list` (`EntryRows.edit/3`), as edits."
+  def op(ctx, list, op, opts)
+  def op(ctx, list, {:insert, row, :last}, opts), do: added(ctx, list, row, List.last(keys(ctx, list)), opts)
+  def op(ctx, list, {:insert, row, anchor}, opts), do: added(ctx, list, row, name(ctx, list, anchor), opts)
+  def op(ctx, list, {:pick, row}, opts), do: op(ctx, list, {:insert, row, :last}, opts)
+  def op(ctx, list, {:unpick, rows}, opts), do: Enum.flat_map(rows, &op(ctx, list, {:remove, &1}, opts))
+  def op(ctx, list, {:remove, row}, opts), do: for(row <- present(ctx, list, row), do: remove(ctx, list, row, opts))
+
+  def op(ctx, list, {:reorder, rows}, opts),
+    do: reordered(ctx, list, keys(ctx, list), rows |> Enum.map(&name(ctx, list, &1)) |> Enum.uniq(), opts)
+
+  def op(ctx, list, {:put, row, values}, opts),
+    do: Enum.flat_map(present(ctx, list, row), &put(ctx, list, &1, values, opts))
+
+  def op(ctx, list, {:deliver, row, ref, values}, opts),
+    do: if(dropped?(ctx, list, ref), do: [], else: op(ctx, list, {:put, row, values}, opts))
+
+  def op(_, list, {:drop_upload, ref}, opts), do: [member(list, upload_key(ref), :absent, :present, opts)]
+
+  defp keys(ctx, list), do: for({key, _} <- Rows.rows(ctx, list), do: key)
+  defp name(ctx, list, row), do: Registers.canonical_row(list, row, ctx.names)
+  defp present(ctx, list, row), do: Enum.filter(keys(ctx, list), &(&1 == name(ctx, list, row)))
+
+  @doc "The key of the row an upload adds, whichever form it lands in, and however often."
+  def upload_key(ref), do: "new-upload-#{ref}"
+
+  defp dropped?(ctx, list, ref), do: match?(%{value: :absent}, ctx.registers[Registers.member(list, upload_key(ref))])
+
+  # The named rows take the places they have between them
+  defp reordered(ctx, list, keys, rows, opts) do
+    named = Enum.filter(rows, &(&1 in keys))
+
+    {order, _} =
+      Enum.map_reduce(keys, named, fn
+        key, [next | rest] = left -> if key in named, do: {next, rest}, else: {key, left}
+        key, [] -> {key, []}
+      end)
+
+    for {row, anchor} <- Registers.moves(keys, order), do: move(ctx, list, row, anchor, opts)
+  end
+
+  defp put(ctx, list, row, values, opts) do
+    spec = Rows.spec(ctx, list)
+    opts = Keyword.put(opts, :source, :input)
+
+    for {name, value} <- values,
+        {column, value} <- posted_leaves(spec, %{to_string(name) => value}),
+        edit <- leaf(ctx, list, row, column, nested_value(column, value), opts),
+        do: edit
+  end
+
+  # A row that is there already, picked again or delivered twice, keeps what
+  # it has.
+  defp added(ctx, list, %Ecto.Changeset{} = changeset, anchor, opts) do
+    spec = Rows.spec(ctx, list)
+    [row] = name_list([changeset], ctx, list, %{}, opts)
+    key = SubformHelpers.row_key(row)
+    now = Rows.snapshot_row(row, list, key, ctx.grants.lists, ctx.names)
+    added? = is_map_key(ctx.registers, Registers.member(list, key)) or stored?(ctx, list, key)
+
+    cond do
+      List.keymember?(Rows.rows(ctx, list), key, 0) ->
+        []
+
+      added? and (spec.pick || spec.kind == :links) ->
+        insert(ctx, list, key, anchor, opts)
+
+      added? ->
+        []
+
+      true ->
+        insert(ctx, list, key, anchor, opts) ++
+          starting_leaves(ctx, list, key, now, opts) ++ nested(ctx, list, key, now, opts)
+    end
+  end
+
+  defp starting_leaves(ctx, list, row, now, opts) do
+    for {{:leaf, ^list, ^row, name} = leaf, value} <- now,
+        value != starting_value(ctx, list, row, name, leaf, [], %{}),
+        do: leaf_edit(ctx, list, row, name, value, starting(opts))
+  end
+
+  defp nested(ctx, list, row, now, opts) do
+    for({{:order, inner, _, _}, rows} <- now, inner != list, List.starts_with?(inner, list ++ [row]), do: {inner, rows})
+    |> Enum.sort_by(fn {inner, _} -> {length(inner), inner} end)
+    |> Enum.flat_map(fn {inner, rows} -> list_changes(ctx, inner, rows, %{}, now, opts) end)
   end
 
   ## Edits
 
   @doc "`row` goes in after the row `anchor`, first when nil."
   def insert(ctx, list, row, anchor, opts) do
+    spec = Rows.spec(ctx, list)
     member = member(list, row, :present, :absent, opts)
 
-    if Rows.spec(ctx, list).cardinality == :many,
+    # Picking what was taken out is a choice made again. An added row, by
+    # contrast, stays removed.
+    member =
+      if spec.pick || spec.kind == :links,
+        do: Map.merge(member, %{undo?: true, initial: if(stored?(ctx, list, row), do: :present, else: :absent)}),
+        else: member
+
+    if spec.cardinality == :many,
       do: [member, order(ctx, list, row, anchor, opts)],
       else: [member]
   end
@@ -566,6 +757,11 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp indexed(_), do: []
 
   # The rows a list, one-to-one or not, was posted with
+  defp listed(%{kind: :links} = spec, params) do
+    ids = List.wrap(params[Atom.to_string(spec.field)])
+    for {id, index} <- Enum.with_index(ids), id not in [nil, ""], do: {to_string(index), %{"id" => to_string(id)}}
+  end
+
   defp listed(spec, params) do
     rows = params[Atom.to_string(spec.field)]
     rows = if spec.cardinality == :one, do: [{"0", rows}], else: indexed(rows)
@@ -582,7 +778,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   defp keyed(ctx, list, spec, params, opts) do
     rows =
       for {index, row} <- listed(spec, params),
-          do: {index, Registers.canonical_row(list, PendingRows.param_key(row), ctx.names), row}
+          do: {index, Registers.canonical_row(list, SubformHelpers.param_key(row), ctx.names), row}
 
     if Enum.all?(rows, &elem(&1, 1)), do: rows, else: number_keys(ctx, list, spec, rows, opts[:shown])
   end
@@ -643,7 +839,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
           do: {list, row, column}
 
     nested =
-      for field <- spec.schema.__schema__(:embeds),
+      for field <- Grants.nested(spec),
           address = list ++ [row, field],
           used <- used_rows(ctx, address, Rows.spec(ctx, address), params, opts),
           do: used

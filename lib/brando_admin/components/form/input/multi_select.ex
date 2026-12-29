@@ -12,7 +12,9 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.CreateEntry
   alias BrandoAdmin.Components.Form.Input.Options
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
 
   # prop form, :form
@@ -275,6 +277,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      socket
      |> assign_new(:inner_block, fn -> nil end)
      |> assign_new(:subform_id, fn -> nil end)
+     |> assign_new(:form_id, fn -> nil end)
      |> assign(:open, false)
      |> assign(:wrapped_labels, false)
      |> assign(:initial_run, true)
@@ -286,44 +289,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   def update(%{action: :force_refresh_options}, socket) do
     {:ok, update_input_options(socket)}
-  end
-
-  # Apply remote multi-select changes — rebuild selected options from received IDs
-  def update(%{event: "apply_remote_selections", selected_ids: selected_ids}, socket) do
-    relation_key = socket.assigns.relation_key
-    relation = socket.assigns.relation
-    option_lookup = socket.assigns.option_lookup
-    field = socket.assigns.field
-    sequenced? = socket.assigns.sequenced?
-
-    module = field.form.data.__struct__
-    %{opts: %{module: rel_module}} = Brando.Blueprint.Relations.__relation__(module, field.field)
-
-    # Build new changesets and structs from the selected IDs
-    {selected_options, selected_options_structs} =
-      selected_ids
-      |> Enum.with_index()
-      |> Enum.reduce({[], []}, fn {id, idx}, {cs_acc, struct_acc} ->
-        new_rel =
-          rel_module
-          |> struct!()
-          |> Changeset.change([{relation_key, id}])
-          |> Map.put(:action, :insert)
-          |> maybe_change_sequence?(idx, sequenced?)
-
-        assoc_data = find_option_entry(option_lookup, id)
-
-        struct =
-          new_rel
-          |> Changeset.apply_changes()
-          |> maybe_add_relation(relation, assoc_data)
-
-        {cs_acc ++ [new_rel], struct_acc ++ [struct]}
-      end)
-
-    socket
-    |> propagate_has_many_update(selected_options, selected_options_structs, true)
-    |> then(&{:ok, &1})
   end
 
   def update(assigns, socket) do
@@ -561,12 +526,9 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     Changeset.get_assoc(changeset, field.field, :struct)
   end
 
-  defp get_selected_options(changeset, field, :has_many) do
-    Changeset.get_assoc(changeset, field.field)
-  end
-
-  defp get_selected_options(changeset, field, {:subform, :has_many}) do
-    Changeset.get_assoc(changeset, field.field)
+  # Without the rows a save takes out
+  defp get_selected_options(changeset, field, relation_type) when relation_type in [:has_many, {:subform, :has_many}] do
+    SubformHelpers.current_entries(changeset, field.field)
   end
 
   defp get_selected_options(changeset, field, :embeds_many) do
@@ -767,10 +729,14 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
             >
               <.get_label opt={opt} />
 
-              <input type="hidden" name={selected_option[:id].name} value={selected_option[:id].value} />
-              <input type="hidden" name={selected_option[:_persistent_id].name} value={selected_option.index} />
+              <Subform.row_inputs row={selected_option} />
               <%= if @sequenced? && @sequenced?.sort_param do %>
-                <input type="hidden" name={"#{@field.form.name}[#{@sequenced?.sort_param}][]"} value={selected_option.index} />
+                <input
+                  type="hidden"
+                  name={"#{@field.form.name}[#{@sequenced?.sort_param}][]"}
+                  value={selected_option.index}
+                  data-sort-input
+                />
               <% end %>
               <Input.input :for={efield <- @relation_fields} type={:hidden} field={selected_option[efield]} />
             </.selected_label>
@@ -994,7 +960,11 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   def selected_label(%{relation_type: relation_type} = assigns)
       when relation_type in [:has_many, {:subform, :has_many}] do
     ~H"""
-    <div :if={Changeset.get_change(@selected_option.source, :marked_as_deleted) in [false, nil]} class="selected-label">
+    <div
+      :if={Changeset.get_change(@selected_option.source, :marked_as_deleted) in [false, nil]}
+      id={"#{@selected_option.id}-selected"}
+      class="selected-label"
+    >
       <div class="selected-label-text">
         {render_slot(
           @inner_block,
@@ -1197,7 +1167,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   def handle_event("toggle_modal", _, socket) do
     was_open = socket.assigns.open
     socket = Options.toggle(socket, &open_options/1)
-    if was_open, do: socket |> broadcast_field_focus(false) |> request_field_ship()
+    if was_open, do: broadcast_field_focus(socket, false)
     {:noreply, socket}
   end
 
@@ -1277,101 +1247,18 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         %{assigns: %{relation_type: relation_type}} = socket
       )
       when relation_type in [:has_many, {:subform, :has_many}] do
-    form = socket.assigns.field.form
-    field = socket.assigns.field
-    changeset = form.source
-    module = form.data.__struct__
-    sequenced? = socket.assigns.sequenced?
-    selected_options_structs = socket.assigns.selected_options_structs
-
-    %{opts: %{module: rel_module}} = Brando.Blueprint.Relations.__relation__(module, field.field)
-
-    relation_type = socket.assigns.relation_type
     relation_fk = socket.assigns.relation_key
-    relation = socket.assigns.relation
-    selected_options = get_selected_options(changeset, field, relation_type)
 
-    exists_at_idx =
-      Enum.find_index(
-        selected_options,
-        &(to_string(Changeset.get_field(&1, relation_fk)) == value &&
-            Changeset.get_change(&1, :marked_as_deleted) != true)
-      )
-
-    {selected_options_structs, selected_options} =
-      if exists_at_idx do
-        {to_delete, rest} = List.pop_at(selected_options, exists_at_idx)
-
-        updated_selected_options =
-          if to_delete.data.id do
-            List.replace_at(
-              selected_options,
-              exists_at_idx,
-              to_delete
-              |> Changeset.change(marked_as_deleted: true)
-              |> Map.put(:action, :delete)
-            )
-          else
-            rest
-          end
-
-        # we can't trust the index here since we might have
-        # deleted changesets in the `selected_options` list.
-
-        updated_selected_options_structs =
-          Enum.reject(selected_options_structs, &(to_string(Map.get(&1, relation_fk)) == value))
-
-        {updated_selected_options_structs, updated_selected_options}
-      else
-        sequence_count = Enum.count(selected_options)
-
-        new_rel =
-          rel_module
-          |> struct!()
-          |> Changeset.change([{relation_fk, value}])
-          |> Map.put(:action, :insert)
-          |> maybe_change_sequence?(sequence_count, sequenced?)
-
-        assoc_data = find_option_entry(socket.assigns.option_lookup, value)
-
-        selected_option_struct =
-          new_rel
-          |> Changeset.apply_changes()
-          |> maybe_add_relation(relation, assoc_data)
-
-        {selected_options_structs ++ [selected_option_struct], selected_options ++ [new_rel]}
-      end
-
-    socket
-    |> propagate_has_many_update(selected_options, selected_options_structs)
-    |> then(&{:noreply, &1})
+    case Enum.filter(selected_rows(socket), &(to_string(Changeset.get_field(&1, relation_fk)) == value)) do
+      [] -> {:noreply, pick(socket, picked_row(socket, value))}
+      rows -> {:noreply, unpick(socket, rows)}
+    end
   end
 
   def handle_event("clear_invalid_options", _, %{assigns: %{relation_type: rt}} = socket)
       when rt in [:has_many, {:subform, :has_many}] do
-    %{field: field, option_lookup: opts, relation_key: rk, relation_type: rt} = socket.assigns
-    selected = get_selected_options(field.form.source, field, rt)
-
-    {updated, updated_structs} =
-      Enum.reduce(selected, {[], socket.assigns.selected_options_structs}, fn opt, {acc, structs} ->
-        already_deleted? = Changeset.get_change(opt, :marked_as_deleted) == true
-        valid? = already_deleted? or not is_nil(get_opt(opt, opts, rk, rt))
-
-        cond do
-          valid? ->
-            {acc ++ [opt], structs}
-
-          opt.data.id ->
-            deleted = opt |> Changeset.change(marked_as_deleted: true) |> Map.put(:action, :delete)
-            fk_val = to_string(Changeset.get_field(opt, rk))
-            {acc ++ [deleted], Enum.reject(structs, &(to_string(Map.get(&1, rk)) == fk_val))}
-
-          true ->
-            {acc, structs}
-        end
-      end)
-
-    {:noreply, propagate_has_many_update(socket, updated, updated_structs)}
+    %{option_lookup: opts, relation_key: rk} = socket.assigns
+    {:noreply, unpick(socket, Enum.filter(selected_rows(socket), &is_nil(get_opt(&1, opts, rk, rt))))}
   end
 
   def handle_event("clear_invalid_options", _, socket) do
@@ -1388,26 +1275,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   def handle_event("reset", _, %{assigns: %{relation_type: relation_type}} = socket)
       when relation_type in [:has_many, {:subform, :has_many}] do
-    # Reset must go through the form changeset — select_option rebuilds its list
-    # from the changeset, so only clearing the local assigns brings everything back.
-    %{field: field} = socket.assigns
-    selected_options = get_selected_options(field.form.source, field, relation_type)
-
-    updated_selected_options =
-      Enum.reduce(selected_options, [], fn opt, acc ->
-        cond do
-          Changeset.get_change(opt, :marked_as_deleted) == true ->
-            acc ++ [opt]
-
-          opt.data.id ->
-            acc ++ [opt |> Changeset.change(marked_as_deleted: true) |> Map.put(:action, :delete)]
-
-          true ->
-            acc
-        end
-      end)
-
-    {:noreply, propagate_has_many_update(socket, updated_selected_options, [])}
+    {:noreply, unpick(socket, selected_rows(socket))}
   end
 
   def handle_event("reset", _, %{assigns: %{input_options: input_options}} = socket) do
@@ -1434,54 +1302,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   defp open_options(socket), do: socket |> update_input_options() |> broadcast_field_focus()
-
-  defp request_field_ship(socket) do
-    field = socket.assigns.field
-    entry_id = Changeset.get_field(field.form.source, :id)
-    current_user = socket.assigns[:current_user]
-
-    if entry_id do
-      # Ship scalar field changes via the Form component
-      form_id = socket.assigns[:form_id] || BrandoAdmin.Utils.derive_form_id(field.form.name)
-
-      if form_id do
-        send_update_after(
-          BrandoAdmin.Components.Form,
-          [id: form_id, event: "ship_field_changes"],
-          200
-        )
-      end
-
-      # For has_many multi-selects, broadcast the selected values directly
-      # so the receiver's multi-select can rebuild its state
-      relation_type = socket.assigns.relation_type
-
-      if relation_type in [:has_many, {:subform, :has_many}] && current_user &&
-           Boundary.may_update?(current_user, field.form.data) do
-        selected_ids = selected_ids(socket)
-
-        Phoenix.PubSub.broadcast(
-          Brando.pubsub(),
-          Brando.Tenant.Topic.entry("field_sync", field.form.data.__struct__, entry_id),
-          {:multi_select_changed,
-           %{
-             field: field.field,
-             component_id: socket.assigns.id,
-             selected_ids: selected_ids,
-             user_id: current_user.id,
-             tab: BrandoAdmin.Presence.tab()
-           }}
-        )
-      end
-    end
-  end
-
-  # The rows marked to be removed stay in the list until the save.
-  defp selected_ids(%{assigns: %{selected_options: options, relation_key: relation_key}}) do
-    for option <- options,
-        not marked_as_deleted?(option),
-        do: option |> Changeset.get_field(relation_key) |> to_string()
-  end
 
   # Others see the field as locked while the options are open; closing them
   # (`open?` false) releases it.
@@ -1529,73 +1349,52 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp remember_selection(socket, _field), do: socket
 
-  # `remote?`: the picks are another editor's (`apply_remote_selections`).
-  defp propagate_has_many_update(socket, selected_options, selected_options_structs, remote? \\ false) do
-    %{field: field, subform_id: subform_id, on_change: on_change, relation: relation, relation_type: relation_type} =
-      socket.assigns
+  defp selected_rows(%{assigns: %{field: field, relation_type: relation_type}}),
+    do: get_selected_options(field.form.source, field, relation_type)
 
-    form = field.form
-    changeset = form.source
+  # The row a pick adds, with the entry it points to for the live preview
+  defp picked_row(%{assigns: assigns} = socket, value) do
+    %{field: field, relation: relation, relation_key: relation_key, option_lookup: option_lookup} = assigns
+    %{opts: %{module: module}} = Brando.Blueprint.Relations.__relation__(field.form.data.__struct__, field.field)
 
-    path =
-      if subform_id do
-        socket.assigns.path ++ [field.field]
-      else
-        [field.field]
-      end
+    module
+    |> struct!()
+    |> maybe_add_relation(relation, find_option_entry(option_lookup, value))
+    |> Changeset.change([{relation_key, value}])
+    |> Map.put(:action, :insert)
+    |> maybe_change_sequence?(length(selected_rows(socket)), assigns.sequenced?)
+  end
 
-    # A subform passes its rows' inputs no `on_change`: the picks reach the
-    # form through the row's subform below.
-    if relation && on_change do
-      on_change.(%{
-        event: "update_entry_relation",
-        path: path,
-        force_live_preview_update: true,
-        updated_relation: selected_options_structs
-      })
-    end
+  defp pick(socket, row), do: send_picks(socket, [{:pick, row}], &(&1 ++ [row]))
 
-    # Validation may already have changed a sibling input before its
-    # patch reaches this picker. Let the form put just the selection on
-    # its current changeset, including in the row identified by its key.
-    if subform_id do
-      send_update(BrandoAdmin.Components.Form.Subform,
-        id: subform_id,
-        action: :put_selection,
-        field: field,
-        entries: selected_options,
-        remote: remote?
-      )
-    else
-      on_change.(%{
-        action: :update_changeset,
-        path: path,
-        selection: {field.field, selected_options},
-        # Standalone pickers also use this callback.
-        changeset: update_relation(changeset, field.field, selected_options, relation_type),
-        remote: remote?
-      })
+  defp unpick(socket, rows) do
+    send_picks(socket, [{:unpick, Enum.map(rows, &SubformHelpers.row_key/1)}], fn selected ->
+      Enum.flat_map(selected, fn row ->
+        cond do
+          row not in rows -> [row]
+          row.data.id -> [row |> Changeset.change(marked_as_deleted: true) |> Map.put(:action, :delete)]
+          true -> []
+        end
+      end)
+    end)
+  end
+
+  # An entry's form puts just this choice (`ops`) on the rows it has by then,
+  # among those other editors have picked meanwhile. A picker in a view of its
+  # own gives its `on_change` the changeset with the choice made.
+  defp send_picks(socket, ops, select) do
+    case socket.assigns do
+      %{form_id: nil, subform_id: nil, on_change: on_change, field: field} when is_function(on_change, 1) ->
+        changeset = field.form.source
+        selected = changeset |> Changeset.get_assoc(field.field) |> select.()
+        changeset = Changeset.put_assoc(changeset, field.field, selected)
+        on_change.(%{action: :update_changeset, path: [field.field], changeset: changeset})
+
+      _ ->
+        SubformHelpers.edit_list(socket, ops)
     end
 
     socket
-    |> assign(:selected_options, selected_options)
-    |> assign(:selected_options_structs, selected_options_structs)
-    |> assign_label()
-  end
-
-  defp update_relation(changeset, field, updated_relation, relation_type)
-       when relation_type in [:has_many, :many_to_many, {:subform, :has_many}] do
-    # TODO: Implement :update_relation support for multi_select (already works in select.ex).
-    # The `update_relation: {relation_field, fetcher_fn}` opt is assigned but unused here.
-    # For a :has_many through a join table (e.g. article_contributors -> contributors),
-    # we should fetch and put the full "through" structs on the changeset, similar to how
-    # select.ex uses the fetcher_fn to update the belongs_to relation after selection.
-
-    Changeset.put_assoc(changeset, field, updated_relation)
-  end
-
-  defp update_relation(changeset, field, updated_relation, :embeds_many) do
-    Changeset.put_embed(changeset, field, updated_relation)
   end
 
   defp maybe_change_sequence?(changeset, _, false) do

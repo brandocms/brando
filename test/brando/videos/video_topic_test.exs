@@ -264,7 +264,8 @@ defmodule Brando.Videos.VideoTopicTest do
         Tenant.with_prefix(other, fn -> ProviderUpdate.update_video(foreign, %{status: :ready}) end)
         render(view)
         render(view)
-        assert shown_clip(view, video_id) == nil
+        assert %{title: title, status: :uploading} = shown_clip(view, video_id)
+        assert title == own.title
 
         Tenant.with_prefix(prefix, fn -> ProviderUpdate.update_video(own, %{status: :processing}) end)
         await(fn -> match?(%Video{status: :processing}, shown_clip(view, video_id)) end)
@@ -297,7 +298,7 @@ defmodule Brando.Videos.VideoTopicTest do
     view
     |> transformer()
     |> Map.fetch!(:items)
-    |> Enum.find(&(Map.get(&1.source, :clip_id) == video_id))
+    |> Enum.find(&(&1.entry.clip_id == video_id))
     |> Map.fetch!(:assets)
     |> Map.get(:clip)
   end

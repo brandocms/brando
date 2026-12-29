@@ -589,16 +589,17 @@ defmodule Brando.Images.DeliveryTest do
     page = Factory.insert(:page, creator: user)
     original = Factory.insert(:image, creator: user, status: :processed)
 
-    for i <- 0..9 do
-      Repo.insert!(%Var{
-        page_id: page.id,
-        type: :image,
-        key: "photo_#{i}",
-        label: %{"en" => "Photo #{i}"},
-        sequence: i,
-        image_id: original.id
-      })
-    end
+    vars =
+      for i <- 0..9 do
+        Repo.insert!(%Var{
+          page_id: page.id,
+          type: :image,
+          key: "photo_#{i}",
+          label: %{"en" => "Photo #{i}"},
+          sequence: i,
+          image_id: original.id
+        })
+      end
 
     saved_ids = from v in Var, where: v.page_id == ^page.id, order_by: v.sequence, select: v.image_id
     page_render = [worker: Brando.Worker.EntryRenderer, args: %{schema: to_string(Page), entry_id: page.id}]
@@ -609,7 +610,7 @@ defmodule Brando.Images.DeliveryTest do
       replacements =
         for i <- 0..9 do
           image = upload(cfg)
-          replace_page_image(view, i, original.id, image)
+          replace_page_image(view, i, Enum.at(vars, i), image)
           generate(image)
           assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :image_delivery, with_safety: false)
           assert Repo.get!(Images.Image, image.id).cdn
@@ -627,12 +628,12 @@ defmodule Brando.Images.DeliveryTest do
     end)
   end
 
-  defp replace_page_image(view, index, original_id, image) do
+  defp replace_page_image(view, index, var, image) do
     target = %{
       "kind" => "entry_var",
-      "component_id" => "page_vars-render-var-#{index}",
-      "var_key" => "photo_#{index}",
-      "expected_asset_id" => original_id
+      "component_id" => "page_vars-render-var-id-#{var.id}",
+      "var_key" => var.key,
+      "expected_asset_id" => var.image_id
     }
 
     send(view.pid, {:asset_ready, target, image})

@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Components.Form.UnsavedRows do
   @moduledoc """
-  This editor's own unsaved work in the entry's embedded rows
+  This editor's own unsaved work in the entry's rows
   (`Rows.Recovery`), where the form keeps it, takes it back and shows what
   has no row any more: recovery copies (`Form.Drafts`), a form LiveView
   recovered after a reconnect, and the notice `Form.LooseRows` draws.
@@ -234,7 +234,9 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
 
   defp row_schema(schema, fields) do
     Enum.reduce(fields, schema, fn field, schema ->
-      schema.__schema__(:embed, Enum.find(schema.__schema__(:embeds), &(Atom.to_string(&1) == field))).related
+      lists = schema.__schema__(:embeds) ++ schema.__schema__(:associations)
+      list = Enum.find(lists, &(Atom.to_string(&1) == field))
+      (schema.__schema__(:embed, list) || schema.__schema__(:association, list)).related
     end)
   end
 

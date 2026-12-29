@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   @moduledoc """
-  An editor's own unsaved work in the embedded rows, applied again: the rows
+  An editor's own unsaved work in the entry's rows, applied again: the rows
   they added, removed or moved, and the inputs they typed in. A draft holds it
   (`Brando.EditSession.Recovery`), and `edits/3` makes it again on the rows there
   are by then.
@@ -130,7 +130,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
   defp address(_, list, []), do: {:ok, list}
 
   defp address(ctx, list, [row, field | nested]) when is_binary(row) do
-    with field when field != nil <- known(Rows.spec(ctx, list).schema.__schema__(:embeds), field),
+    with field when field != nil <- known(Grants.nested(Rows.spec(ctx, list)), field),
          do: address(ctx, list ++ [Registers.canonical_row(list, row, ctx.names), field], nested)
   end
 

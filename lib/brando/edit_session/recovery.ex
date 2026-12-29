@@ -350,7 +350,6 @@ defmodule Brando.EditSession.Recovery do
     rows = Rows.registers(fields)
 
     for {{:entry, key}, %{operation: operation} = field} <- fields,
-        not match?({_field, _row, _leaf}, key),
         Text.pending?(field) and changed?(field),
         author <- authors(key, field, operation),
         not went_along?(rows, key, author),
@@ -412,8 +411,6 @@ defmodule Brando.EditSession.Recovery do
     do: ["rows", to_string(kind)] ++ plain(list) ++ List.wrap(row) ++ leaf(name)
 
   def address({field, language}), do: [to_string(field), language]
-  # The text of an association's row, which no draft holds
-  def address({field, row, leaf}), do: [to_string(field), row, inspect(leaf)]
   def address(field), do: [to_string(field)]
 
   defp plain(list), do: Enum.map(list, &to_string/1)

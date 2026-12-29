@@ -15,29 +15,30 @@ const TYPED = /^(text|search|url|email|number|tel)$/
 const CUSTOM_DEBOUNCE = 300
 
 // A code editor can receive an earlier edit after it has new local text.
-// Track what this row actually published. Another field's push can keep
-// the patch locked past the reply, so forget the value only on unlock.
+// Track what this row actually published. The form draws an edit after the
+// push has its reply, in a message of its own, and can draw several at once.
+// So a value is expected until it, or one published after it, has come back.
 export function trackFieldEdits(input) {
   const row = input.closest('[phx-hook="Brando.TransformerFields"]')
   if (!row) return
-  const sent = new Map()
-  const onPush = ({ target, detail: { payload, lockComplete } }) => {
+  let sent = []
+  const onPush = ({ target, detail: { payload } }) => {
     if (target !== row || !payload?.params || payload.field !== input.name.match(FIELD)?.[1]) return
     const value = new URLSearchParams(payload.params).get(input.name)
     if (value === null) return
     // Ecto tests String.trim_leading(value) for emptiness. A blank edit
     // can come back as nil (data-value=""), but indentation survives.
-    const echoes = /^\p{White_Space}+$/u.test(value) ? [value, ''] : [value]
-    for (const echo of echoes) {
-      sent.set(echo, lockComplete)
-      lockComplete.then(() => {
-        if (sent.get(echo) === lockComplete) sent.delete(echo)
-      })
-    }
+    sent.push(/^\p{White_Space}+$/u.test(value) ? [value, ''] : [value])
   }
   row.addEventListener('phx:push:update_field', onPush)
   return {
-    has: value => sent.has(value),
+    // Whether `value`, new from the server, is an edit made here. Any other
+    // is someone else's, and stands over what was published before it.
+    returned: value => {
+      const at = sent.findIndex(echoes => echoes.includes(value))
+      sent = at < 0 ? [] : sent.slice(at + 1)
+      return at >= 0
+    },
     destroy: () => row.removeEventListener('phx:push:update_field', onPush),
   }
 }

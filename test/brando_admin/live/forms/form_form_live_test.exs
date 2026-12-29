@@ -90,7 +90,13 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
       |> put_in(["form", "fields", index, "key"], "service")
       |> put_in(["form", "fields", index, "option_rows", "0", "label"], "Website")
 
-    view |> element("#form_form_form") |> render_change(params)
+    # The browser names each input as it changes
+    for input <- [["key"], ["option_rows", "0", "label"]],
+        do:
+          view
+          |> element("#form_form_form")
+          |> render_change(Map.put(params, "_target", ["form", "fields", index | input]))
+
     save(view)
 
     service = form.id |> load() |> Map.fetch!(:fields) |> Enum.find(&(&1.key == "service"))

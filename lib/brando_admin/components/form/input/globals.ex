@@ -31,7 +31,8 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
      socket
      |> assign(assigns)
      |> assign(:empty_subform, empty_subform)
-     |> assign(:row_keys, SubformHelpers.row_keys(assigns.field.form.source, assigns.subform.name))}
+     |> assign(:row_keys, SubformHelpers.row_keys(assigns.field.form.source, assigns.subform.name))
+     |> assign(:row_names, SubformHelpers.row_names(assigns.field.form.source, assigns.subform.name))}
   end
 
   def render(assigns) do
@@ -44,7 +45,11 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
             <div class="subform-empty">&rarr; {gettext("No associated entries")}</div>
           <% else %>
             <Primitives.inputs_for_poly :let={var} field={@field}>
-              <div class="subform-entry flex-row" data-id={Enum.at(@row_keys, var.index)}>
+              <div
+                id={"#{@field.id}-entry-#{Enum.at(@row_names, var.index)}"}
+                class="subform-entry flex-row"
+                data-id={Enum.at(@row_keys, var.index)}
+              >
                 <input
                   :if={SubformHelpers.new_key?(Enum.at(@row_keys, var.index))}
                   type="hidden"
@@ -67,7 +72,7 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
 
                 <.live_component
                   module={RenderVar}
-                  id={"#{@field.id}-render-var-#{var.index}"}
+                  id={"#{@field.id}-render-var-#{Enum.at(@row_names, var.index)}"}
                   var={var}
                   render={:all}
                   form_id={@form_id}

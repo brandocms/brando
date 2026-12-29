@@ -109,7 +109,9 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       assert items["0"]["cover_id"] == to_string(c.second.id)
       assert items["1"]["cover_id"] == ""
       assert items["2"]["cover_id"] == to_string(c.first.id)
-      assert has_element?(view, ~s(#article_items_0_cover-media[data-asset-id="#{c.second.id}"]))
+      # The row keeps the number its inputs had before it moved
+      number = items["0"]["_persistent_id"]
+      assert has_element?(view, ~s(#article_items_#{number}_cover-media[data-asset-id="#{c.second.id}"]))
       assert has_element?(view, @notice, "Items 1 › Cover")
       assert has_element?(view, @notice, "Items 2 › Cover")
 
@@ -594,44 +596,27 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
     assert hd(hd(child.table_rows).vars).image_id == nil
   end
 
-  test "the tab taking over a row takes its other edits but leaves its deleted video out", c do
+  @tag state: :deleted
+  test "a draft's row takes its other edits and leaves a video that is gone out", c do
     video = Factory.insert(:video)
     row = Repo.insert!(%ArticleItem{article_id: c.article.id, sequence: 0, clip_id: video.id})
     picked = Factory.insert(:video, remote_id: "replacement")
+    {view, _} = live_form(c.conn, "/admin/articles/update/#{c.article.id}", "article_form")
 
-    [a, b] =
-      for tab <- ~w(tab-a tab-b) do
-        params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+    for {field, value} <- [{"clip_id", to_string(picked.id)}, {"label", "Kept"}] do
+      path = ["article", "items", "0", field]
+      params = view |> render() |> form_params(@form) |> put_in(path, value) |> Map.put("_target", path)
+      view |> element(@form) |> render_change(params)
+    end
 
-        {view, _} =
-          c.conn |> put_connect_params(params) |> live_form("/admin/articles/update/#{c.article.id}", "article_form")
-
-        view
-      end
-
-    main =
-      params(a)
-      |> put_in(~w(items 0 clip_id), to_string(picked.id))
-      |> put_in(~w(items 0 label), "Handed over")
-
-    Repo.delete!(picked)
-    b |> element("button[phx-click=brando_tab_claim]") |> render_click()
-    assert_push_event(a, "b:draft-release", %{}, 5000)
-
-    a
-    |> with_target(cid_of(a, "#article_form-el"))
-    |> render_hook(
-      "draft_capture",
-      %{"main" => Plug.Conn.Query.encode(%{"article" => main}), "blocks" => %{}, "generation" => 1, "request_id" => 1}
-    )
-
-    await_selector(b, @notice)
-    assert has_element?(b, @notice, "Items 1 › Clip")
-    assert params(b)["items"]["0"]["clip_id"] == to_string(video.id)
-    assert params(b)["items"]["0"]["label"] == "Handed over"
-    b |> form(@form, article: %{title: "Recovered"}) |> render_change()
-    [saved] = validate_and_save(b, c.article).items
-    assert {saved.id, saved.clip_id, saved.label} == {row.id, video.id, "Handed over"}
+    id = stored_draft(c, view)
+    kill_live(view)
+    view = open_copy(%{c | picked: picked}, id, :default)
+    assert has_element?(view, @notice, "Items 1 › Clip")
+    assert params(view)["items"]["0"]["clip_id"] == to_string(video.id)
+    assert params(view)["items"]["0"]["label"] == "Kept"
+    [saved] = validate_and_save(view, c.article).items
+    assert {saved.id, saved.clip_id, saved.label} == {row.id, video.id, "Kept"}
   end
 
   defp save_block(c, block) do

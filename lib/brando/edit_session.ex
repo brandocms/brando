@@ -601,8 +601,8 @@ defmodule Brando.EditSession do
   end
 
   # The writer's struct can have stale embeds or, after a concurrent
-  # commit, stale scalars. Refresh what the scoped query actually loads,
-  # including bound associations the writer had loaded. Keep virtual fields.
+  # commit, stale scalars. Refresh what the scoped query actually loads, and
+  # the associations whose rows an editor has touched. Keep virtual fields.
   defp sync_outside_text(pid, entry, mode) do
     case text(pid, {:saved, entry, mode}) do
       {:verify, request} -> verify_outside_text(pid, entry, mode, request)
@@ -613,12 +613,23 @@ defmodule Brando.EditSession do
   defp verify_outside_text(pid, %schema{id: id} = entry, mode, request) do
     with %^schema{} = stored <- schema |> Boundary.query(schema) |> Brando.Repo.get(id),
          true <- ref_for(stored) == ref_for(entry),
-         stored = Brando.Repo.preload(stored, Map.get(request, :associations, [])),
+         stored = Brando.Repo.preload(stored, preloads(schema, Map.get(request, :associations, []))),
          fields = schema.__schema__(:query_fields) ++ schema.__schema__(:associations),
          current = Map.merge(entry, Map.take(stored, fields)),
          {:verify, retry} <- text(pid, {:saved, current, mode, %{}, {:verified, request}}) do
       verify_outside_text(pid, entry, mode, retry)
     end
+  end
+
+  # As a form reads them: in their order, with the rows in them
+  defp preloads(schema, associations) do
+    declared =
+      Map.new(Brando.Blueprint.preloads_for(schema), fn
+        {name, _} = preload -> {name, preload}
+        name -> {name, name}
+      end)
+
+    Enum.map(associations, &Map.get(declared, &1, &1))
   end
 
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)

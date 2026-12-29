@@ -265,9 +265,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert Brando.Repo.get!(Page, c.page.id).title == "Om oss"
   end
 
-  # Picks made with the options still open have not synced: the tab that
-  # takes over gets them from the copy the other tab handed over.
-  test "the tab that takes over gets the relations that don't sync from the handed-over copy", c do
+  test "the tab that takes over has the picks made with the options still open", c do
     alias Brando.Content.ModuleSet
 
     hero = Factory.insert(:module, name: "Hero", namespace: "general")
@@ -288,12 +286,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
     b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
     assert_released(a)
-    main = a |> render() |> form_params("#module_set_form_form") |> Plug.Conn.Query.encode()
-
-    a
-    |> with_target(cid_of(a, "#module_set_form-el"))
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => "r1"})
-
+    hand_typing(a, "module_set_form", [])
     await_mode(b, :editing)
     settle(b)
 

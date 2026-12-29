@@ -31,7 +31,6 @@ defmodule Brando.Drafts.MediaTest do
       |> then(&Brando.Blueprint.Relations.run_cast_relation(relation, &1, nil))
 
     assert changeset.errors[:tags]
-    assert :tags in BrandoAdmin.Components.Form.RelationRows.fields(TaggedEntry, [])
     captured = Params.snapshot(changeset) |> Map.take(Map.keys(params))
     assert captured == params
     assert Restore.reconcile(captured, entry) == params

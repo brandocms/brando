@@ -46,62 +46,56 @@ defmodule BrandoAdmin.PageVarsTest do
       })
 
       {view, html} = live_form(conn, path)
-      captured = recovery_params(html, "#page_form_form")
       kill_live(view)
 
       var |> Ecto.Changeset.change(value: "<p>Saved</p>") |> Repo.update!()
       {view, _html} = live_form(conn, path)
-      %{view: view, captured: captured}
+      %{view: view, html: html, key: "id-#{var.id}"}
     end
 
-    defp recover(view, params) do
-      view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("recover_form", params)
+    defp recover(view, html, typed \\ []) do
+      page_returns(view, html, "page_form", typed)
       view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars", "0", "value"])
     end
 
     defp reconnect(view, context) do
-      params = view |> render() |> recovery_params("#page_form_form")
+      Brando.Test.EditSessionFlushes.flush_all()
+      html = render(view)
       kill_live(view)
       {view, _html} = live_form(context.conn, context.path)
-      {view, recover(view, params)}
+      {view, recover(view, html)}
     end
 
-    test "blank option translations don't make an untouched page conflict", %{view: view, captured: captured} do
-      label = get_in(captured, ["page", "vars", "1", "options", "0", "label"])
-      assert %{"en" => "Grid", "no" => ""} = label
-      captured = put_in(captured, ["page", "vars", "1", "options", "0", "label", "_unused_no"], "")
-      assert recover(view, captured) == "<p>Saved</p>"
-      refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    test "an untouched page shows what was saved meanwhile", %{view: view, html: html} do
+      assert recover(view, html) == "<p>Saved</p>"
     end
 
-    test "a field edited offline stays local even if it matches the old text", %{view: view, captured: captured} = c do
-      edited = Map.put(captured, "__offline_edits", "page[vars][0][value]")
-      assert recover(view, edited) == "<p>Before</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    test "a field edited offline keeps its text, whatever it is", %{view: view, html: html} = c do
+      assert recover(view, html, [typed("page[vars][0][value]", "<p>Before</p>", rows: [c.key])]) == "<p>Before</p>"
 
-      # A second disconnect starts a fresh list of offline edits.
+      # It is this editor's own from here, also after the next disconnect
       {view, text} = reconnect(view, c)
       assert text == "<p>Before</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
-
-      view |> element(~s([data-testid="saved-elsewhere"] button), "Keep my version") |> render_click()
-      {view, text} = reconnect(view, c)
-      assert text == "<p>Before</p>"
-      refute has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+      save(view)
+      assert [%Var{value: "<p>Before</p>"}, _] = saved_vars(c.page)
     end
 
-    test "a translated option is a local edit", %{view: view, captured: captured} do
-      edited = put_in(captured, ["page", "vars", "1", "options", "0", "label", "no"], "Rutenett")
-      assert recover(view, edited) == "<p>Before</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
-      params = form_params(render(view), "#page_form_form")
-      assert get_in(params, ["page", "vars", "1", "options", "0", "label", "no"]) == "Rutenett"
+    test "an option translated offline stays beside what was saved", %{view: view, html: html} = c do
+      path = ["page", "vars", "1", "options", "0", "label", "no"]
+      # The option has no key of its own in the page
+      typed = %{typed("page[vars][1][options][0][label][no]", "Rutenett") | "rows" => nil}
+
+      assert recover(view, html, [typed]) == "<p>Saved</p>"
+      assert view |> render() |> form_params("#page_form_form") |> get_in(path) == "Rutenett"
+      save(view)
+      assert [%Var{value: "<p>Saved</p>"}, %Var{options: [%{label: label}]}] = saved_vars(c.page)
+      assert label == %{"en" => "Grid", "no" => "Rutenett"}
     end
 
-    test "a local edit stays in the form for the editor to settle", %{view: view, captured: captured} do
-      edited = put_in(captured, ["page", "vars", "0", "value"], "<p>Mine</p>")
-      assert recover(view, edited) == "<p>Mine</p>"
-      assert has_element?(view, ~s([data-testid="saved-elsewhere"][data-field="vars"]))
+    test "what was typed before the connection was lost comes back", %{view: view} = c do
+      params = view |> render() |> form_params("#page_form_form") |> put_in(["page", "vars", "0", "value"], "<p>Mine</p>")
+      view |> element("#page_form_form") |> render_change(Map.put(params, "_target", ["page", "vars", "0", "value"]))
+      assert {_, "<p>Mine</p>"} = reconnect(view, c)
     end
   end
 

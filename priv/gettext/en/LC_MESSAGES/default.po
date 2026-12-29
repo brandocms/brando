@@ -3453,11 +3453,6 @@ msgstr ""
 msgid "Another operation blocked the live switch. Review the changes and try again."
 msgstr ""
 
-#: lib/brando_admin/components/form/saved_elsewhere.ex
-#, elixir-autogen, elixir-format
-msgid "Another tab or editor saved %{field}"
-msgstr ""
-
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "Any number of options"
@@ -11852,11 +11847,6 @@ msgstr ""
 msgid "Keep mine"
 msgstr ""
 
-#: lib/brando_admin/components/form/saved_elsewhere.ex
-#, elixir-autogen, elixir-format
-msgid "Keep my version"
-msgstr ""
-
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Keep operation"
@@ -19713,11 +19703,6 @@ msgctxt "environment archive"
 msgid "Saved before a live switch"
 msgstr ""
 
-#: lib/brando_admin/components/form/saved_elsewhere.ex
-#, elixir-autogen, elixir-format
-msgid "Saved elsewhere"
-msgstr ""
-
 #: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
@@ -23336,7 +23321,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/input/entries.ex
 #, elixir-autogen, elixir-format
-msgid "The row was saved or moved"
+msgid "The row was replaced"
 msgstr ""
 
 #: lib/brando_admin/components/form/loose_rows.ex
@@ -25933,11 +25918,6 @@ msgstr ""
 msgid "Use the release’s version"
 msgstr ""
 
-#: lib/brando_admin/components/form/saved_elsewhere.ex
-#, elixir-autogen, elixir-format
-msgid "Use the saved version"
-msgstr ""
-
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
 msgid "Use the site's build"
@@ -27024,11 +27004,6 @@ msgstr ""
 #: lib/brando/frontend_edit/text.ex
 #, elixir-autogen, elixir-format
 msgid "You can’t edit this"
-msgstr ""
-
-#: lib/brando_admin/components/form/saved_elsewhere.ex
-#, elixir-autogen, elixir-format
-msgid "You changed it too. The form shows your version, and saving replaces the saved one with it."
 msgstr ""
 
 #: lib/brando_admin/authorization/events.ex

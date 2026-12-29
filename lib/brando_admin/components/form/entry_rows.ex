@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Components.Form.EntryRows do
   @moduledoc """
-  The entry form's embedded lists. The Form calls this module where it takes
+  The entry form's lists of rows. The Form calls this module where it takes
   an event or a component's changes (`take_event/4`, `take_changeset/3`),
   where it casts (`put_params/4`, `changes/2`) and where it draws
   (`drawn/2`). What the rows are is decided in `Form.Rows`, and in the
@@ -13,6 +13,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   import Brando.EditSession.RowKey
   import Phoenix.Component, only: [assign: 3]
 
+  alias Brando.Content.Var
   alias Brando.EditSession
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows, as: Registers
@@ -27,10 +28,18 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   alias BrandoAdmin.Components.Form.Visibility
   alias Ecto.Changeset
 
-  @doc "The entry's embedded lists, by field (`Rows.Grants.lists/2`)."
+  @doc "The entry's lists, by field (`Rows.Grants.lists/2`)."
   def lists(%{assigns: %{row_lists: lists}}), do: lists
   def lists(%{assigns: %{schema: schema} = assigns}), do: Grants.lists(schema, assigns[:form_blueprint])
   def lists(%{assigns: %{form: form} = assigns}), do: Grants.lists(form.source.data.__struct__, assigns[:form_blueprint])
+
+  @doc "The names of the sort and drop params of the list `field`, if it is one."
+  def control_params(socket, field) do
+    case lists(socket) do
+      %{^field => %{sort: sort, drop: drop}} -> [sort, drop]
+      _ -> []
+    end
+  end
 
   def fields(socket), do: socket |> lists() |> Map.keys()
   def field?(socket, field), do: is_map_key(lists(socket), field)
@@ -103,7 +112,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   `changes/2` puts the result in the form.
 
   The changeset carries that (`Rows.base/1`), unless a component built it on
-  an entry of its own (`Changes.unbased/3`). `{row, base}` names a row put
+  an entry of its own (`Changes.unbased/3`). `{key, base}` names a row put
   into the latest form from an earlier copy, and what the form showed then.
   """
   def take_changeset(socket, %Changeset{} = changeset, source, replaced \\ nil) do
@@ -145,10 +154,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp built_on(shown, ctx, {key, %{} = then}) do
     shown = Rows.canonical(shown, ctx.names)
 
-    then
-    |> Rows.canonical(ctx.names)
-    |> Map.filter(fn {{_, list, row, _}, _} -> in_row?(list, row, key, ctx.names) end)
-    |> then(&Map.merge(shown, &1))
+    copied? = fn {{_, list, row, _}, _} -> in_row?(list, row, key, ctx.names) end
+    Map.merge(shown, then |> Rows.canonical(ctx.names) |> Map.filter(copied?))
   end
 
   defp built_on(shown, ctx, _), do: Rows.canonical(shown, ctx.names)
@@ -179,6 +186,98 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       put_state(socket, %{Rows.keep_records(ctx.state, changeset, lists(socket)) | layer: layer})
     end
   end
+
+  @doc """
+  What a component did to the rows of `field`, by their keys. Each op is applied
+  to the rows as they are by then:
+
+    * `{:insert, row, anchor}`: a new row, a changeset, after the row `anchor`,
+      first when nil and last when `:last`. Its `_key` names it, if it has one;
+    * `{:remove, key}`;
+    * `{:reorder, keys}`: the rows named, in that order. One that isn't named
+      was added since, and stays where it is;
+    * `{:put, key, values}`: raw values by column. An input's name can be given
+      in place of the column, as a component has it;
+    * `{:drop_upload, ref}`: the card an upload was for is gone. The row that
+      `upload_key/1` names never comes;
+    * `{:deliver, key, ref, values}`: what the upload `ref` puts in the row
+      `key`, unless its card is gone;
+    * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back.
+
+  `field` can be `{field, key, nested}`, the list `nested` in the row `key`.
+  """
+  def edit(socket, field, ops) do
+    Enum.reduce(ops, socket, fn op, socket ->
+      socket = start_row(socket, field, op)
+      ctx = context(socket)
+
+      case list_at(ctx, field) do
+        nil ->
+          socket
+
+        list ->
+          socket |> use_inputs(ctx, list, op) |> keep_records(op) |> submit(Changes.op(ctx, list, op, source: :action))
+      end
+    end)
+  end
+
+  # An input an editor has been in shows its error
+  defp use_inputs(socket, ctx, list, {:put, key, values}) do
+    row = Registers.canonical_row(list, key, ctx.names)
+    names = Enum.map(values, fn {name, _} -> to_string(name) end)
+    use_columns(socket, for(column <- Rows.spec(ctx, list).columns, to_string(column) in names, do: {list, row, column}))
+  end
+
+  defp use_inputs(socket, _, _, _), do: socket
+
+  # What a new row points to, as the component that made it has loaded it
+  defp keep_records(socket, {:insert, row, _}), do: put_state(socket, Rows.keep_records(state(socket), [row]))
+  defp keep_records(socket, {:pick, row}), do: put_state(socket, Rows.keep_records(state(socket), [row]))
+  defp keep_records(socket, _), do: socket
+
+  @doc """
+  A save asks for every input of the rows in `fields`, whose browser doesn't
+  send them with the form: they show their errors from here on.
+  """
+  def use_rows(socket, fields) do
+    ctx = context(socket)
+
+    used =
+      for field <- fields,
+          spec = ctx.grants.lists[field],
+          {row, _} <- Rows.rows(ctx, [field]),
+          {column, _} <- spec.inputs,
+          do: {[field], row, column}
+
+    use_columns(socket, used)
+  end
+
+  defp use_columns(socket, used),
+    do: put_state(socket, Map.update!(state(socket), :used, &MapSet.union(&1, MapSet.new(used))))
+
+  # A choice in a one-to-one row that nobody has started starts it
+  defp start_row(socket, {field, key, _}, op) when elem(op, 0) in [:insert, :pick] do
+    ctx = context(socket)
+
+    submit(
+      socket,
+      if(is_map_key(ctx.grants.lists, field), do: Changes.start(ctx, [field], key, source: :action), else: [])
+    )
+  end
+
+  defp start_row(socket, _, _), do: socket
+
+  defp list_at(ctx, {field, key, nested}) do
+    with list when list != nil <- Rows.locate(ctx, [field], key),
+         row = Registers.canonical_row(list, key, ctx.names),
+         inner = list ++ [row, nested],
+         %{} <- Rows.spec(ctx, inner),
+         do: inner
+  end
+
+  defp list_at(ctx, field), do: if(is_map_key(ctx.grants.lists, field), do: [field])
+
+  defdelegate upload_key(ref), to: Changes
 
   @doc "One row's change, by the row's key (`Changes`)."
   def submit(socket, []), do: socket
@@ -219,12 +318,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp located(_ctx, edit, _user_id), do: edit
 
   @doc "`edits` without those this editor may not make here."
-  def allowed(socket, ctx, edits), do: Enum.reject(edits, &(sharing(ctx.grants, rich(socket), &1) == :refused))
-  defp shareable?(socket, ctx, edit), do: sharing(ctx.grants, rich(socket), edit) == :shared
+  def allowed(socket, ctx, edits), do: Enum.reject(edits, &(sharing(ctx, rich(socket), &1) == :refused))
+  defp shareable?(socket, ctx, edit), do: sharing(ctx, rich(socket), edit) == :shared
 
   # What goes to the session is checked as a typed field is. A default is the
   # server's value, so a lock on its input doesn't keep it back.
-  defp sharing(grants, rich, %{key: {kind, _, _, _} = key, source: source} = edit) do
+  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit),
+    do: if(Rows.unloaded?(ctx, list), do: :refused, else: granted(ctx.grants, rich, edit))
+
+  defp granted(grants, rich, %{key: {kind, _, _, _} = key, source: source} = edit) do
     case Grants.access(grants, key) do
       access when access in [:write, :server] ->
         if kind != :leaf or Text.safe?(key, edit.value, rich), do: :shared, else: :private
@@ -299,18 +401,23 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket, opts)
       ctx = if purpose == :collect, do: ctx, else: %{ctx | state: Rows.number_rows(ctx)}
       projected = Rows.project(ctx, purpose)
-      posted = Enum.flat_map(lists, fn {field, spec} -> [Atom.to_string(field), spec.sort, spec.drop] end)
+      rows = Map.new(projected, fn {field, rows} -> {Atom.to_string(field), rows} end)
+      params = socket |> drop_params(params) |> Map.merge(rows)
 
-      params =
-        params |> Map.drop(posted) |> Map.merge(Map.new(projected, fn {field, rows} -> {Atom.to_string(field), rows} end))
-
-      {params, {ctx, projected, purpose}}
+      {params, {ctx, projected, purpose, socket.assigns[:current_user]}}
     end
   end
 
+  @doc "`params` without the entry's lists, and their sort and drop params."
+  def drop_params(socket, params) when is_map(params), do: Map.drop(params, posted(socket))
+  def drop_params(_, params), do: params
+
+  defp posted(socket),
+    do: Enum.flat_map(lists(socket), fn {field, spec} -> [Atom.to_string(field), spec.sort, spec.drop] end)
+
   @doc "`entry` as what `put_params/4` gives is cast on (`Rows.base_entry/2`)."
   def base_entry(entry, nil), do: entry
-  def base_entry(entry, {ctx, _, _}), do: Rows.base_entry(ctx, entry)
+  def base_entry(entry, {ctx, _, _, _}), do: Rows.base_entry(ctx, entry)
 
   @doc "The stored rows of every list, as what `changes/2` gives is cast on."
   def base_lists(socket) do
@@ -322,8 +429,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   def dress(changeset, nil), do: changeset
 
-  def dress(changeset, {ctx, projected, purpose}) do
-    changeset = Rows.dress(changeset, ctx, projected)
+  def dress(changeset, {ctx, projected, purpose, user}) do
+    changeset = changeset |> Rows.cast_rest(ctx, projected, user) |> Rows.dress(ctx, projected, purpose)
     fields = Map.keys(projected)
 
     if purpose == :collect,
@@ -358,7 +465,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       changeset
     else
       ctx = context(socket)
-      Rows.dress(changeset, %{ctx | state: Rows.number_rows(ctx)}, projected)
+
+      changeset
+      |> Rows.cast_rest(ctx, projected, socket.assigns[:current_user])
+      |> Rows.dress(%{ctx | state: Rows.number_rows(ctx)}, projected)
     end
   end
 
@@ -371,16 +481,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   on it and on its rows. A cast knows only its own.
   """
   def keep_errors(changeset, %Changeset{} = refused, socket),
-    do: keep_errors(changeset, refused, Map.keys(lists(socket)), [], context(socket).names)
+    do: keep_errors(changeset, refused, Map.values(lists(socket)), [], context(socket).names)
 
-  defp keep_errors(%Changeset{} = changeset, refused, fields, parent, names) do
+  defp keep_errors(%Changeset{} = changeset, refused, specs, parent, names) do
     changeset = %{changeset | errors: changeset.errors ++ (refused.errors -- changeset.errors), valid?: false}
 
-    Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
+    Enum.reduce(specs, changeset, fn %{field: field} = spec, %{changes: changes} = changeset ->
       list = parent ++ [field]
       key = &Registers.canonical_row(list, SubformHelpers.row_key(&1), names)
       refused = for %Changeset{valid?: false} = row <- List.wrap(refused.changes[field]), into: %{}, do: {key.(row), row}
-      keep = &keep_row_errors(&1, refused[key.(&1)], list ++ [key.(&1)], names)
+      keep = &keep_row_errors(&1, refused[key.(&1)], spec, list ++ [key.(&1)], names)
 
       case changes do
         %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, keep))
@@ -390,10 +500,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end)
   end
 
-  defp keep_row_errors(row, nil, _, _), do: row
+  defp keep_row_errors(row, nil, _, _, _), do: row
+  defp keep_row_errors(row, refused, spec, address, names), do: keep_errors(row, refused, specs_in(spec), address, names)
 
-  defp keep_row_errors(%{data: %schema{}} = row, refused, address, names),
-    do: keep_errors(row, refused, schema.__schema__(:embeds), address, names)
+  defp specs_in(spec), do: Enum.map(Grants.nested(spec), &Grants.spec_in(spec, &1))
 
   ## Drawing
 
@@ -496,7 +606,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   defp named_field(spec, name),
-    do: Enum.find(spec.columns ++ spec.schema.__schema__(:embeds), &(Atom.to_string(&1) == name))
+    do: Enum.find(spec.columns ++ Grants.nested(spec), &(Atom.to_string(&1) == name))
 
   @no_row 1_000_000
 
@@ -558,14 +668,14 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     if field?(socket, field) do
       ctx = context(socket)
       fields = Enum.filter(path, &is_atom/1)
-      embeds = fields |> Enum.scan([], &(&2 ++ [&1])) |> Enum.take_while(&Grants.spec(ctx.grants.lists, &1))
+      lists = fields |> Enum.scan([], &(&2 ++ [&1])) |> Enum.take_while(&Grants.spec(ctx.grants.lists, &1))
 
-      case Rows.locate(ctx, List.last(embeds), key) do
+      case Rows.locate(ctx, List.last(lists), key) do
         nil ->
           :gone
 
         list ->
-          {:ok, list_path(ctx, list, Registers.canonical_row(list, key, ctx.names)) ++ Enum.drop(fields, length(embeds))}
+          {:ok, list_path(ctx, list, Registers.canonical_row(list, key, ctx.names)) ++ Enum.drop(fields, length(lists))}
       end
     else
       :other
@@ -719,19 +829,42 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          {list, {row, _} = held, column} <- resolve_leaf(ctx, [field], path, List.wrap(rows)),
          key = Registers.leaf(list, row, column),
          :write <- Grants.access(ctx.grants, key),
-         %{type: type} when type in [:text, :textarea, :email, :url, :phone, :slug, :rich_text] <-
-           Rows.spec(ctx, list).inputs[column],
-         :string <- Registers.type(Rows.spec(ctx, list).schema, column) do
-      value =
-        with nil <- Rows.leaves(ctx, list, held)[column][:value], :unloaded <- Registers.stored(ctx.read, key), do: nil
-
-      {:ok, {:entry, key}, if(type == :rich_text, do: :rich, else: :plain), value, nil}
+         spec = Rows.spec(ctx, list),
+         kind when kind != nil <- text_kind(spec, column, &column_value(ctx, list, held, &1)),
+         :string <- Registers.type(spec.schema, column) do
+      {:ok, {:entry, key}, kind, column_value(ctx, list, held, column), nil}
     else
       _ -> :error
     end
   end
 
   def resolve(_, _, _, _), do: :error
+
+  # A variable's value has the input of its type
+  defp text_kind(%{schema: Var}, :value, get) do
+    case {get.(:placement), get.(:type)} do
+      {"hidden", _} -> nil
+      {_, "rich_text"} -> :rich
+      {_, type} when type in ["text", "string"] -> :plain
+      _ -> nil
+    end
+  end
+
+  defp text_kind(spec, column, _) do
+    case spec.inputs[column] do
+      %{type: :rich_text} -> :rich
+      %{type: type} when type in [:text, :textarea, :email, :url, :phone, :slug] -> :plain
+      _ -> nil
+    end
+  end
+
+  # What the row has in `column`: typed, stored, or neither yet
+  defp column_value(ctx, list, {row, _} = held, column) do
+    case Rows.leaves(ctx, list, held) do
+      %{^column => %{value: value}} -> value
+      _ -> with :unloaded <- Registers.stored(ctx.read, Registers.leaf(list, row, column)), do: nil
+    end
+  end
 
   defp resolve_leaf(ctx, list, path, rows) do
     spec = Rows.spec(ctx, list)
@@ -770,16 +903,51 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   anyone can read it. They go into the changeset the context gets alone.
   """
   def reserve(socket, %Changeset{} = changeset) do
-    fields = fields(socket)
-    wanted = Enum.reduce(fields, %{}, &added_rows(&2, changeset, [&1], context(socket).names))
+    ctx = context(socket)
+    specs = Map.values(lists(socket))
+    added = added_rows(changeset, specs, [], ctx.names)
 
-    if wanted == %{} do
+    ids =
+      for {{list, row}, %{data: %schema{}}} <- added,
+          id = reserved(ctx, list, row) || new_id(schema),
+          do: {{list, row}, id}
+
+    if ids == [] do
       {socket, changeset}
     else
-      {socket, held} = SharedText.reserve_rows(socket, wanted)
+      {socket, held} = SharedText.reserve_rows(socket, Map.new(ids))
       ids = for {{:member, list, row, _}, %{row_id: id}} <- held, into: %{}, do: {{list, row}, id}
-      {socket, put_ids(changeset, fields, [], ids, context(socket).names)}
+      {socket, put_ids(changeset, specs, [], ids, context(socket).names)}
     end
+  end
+
+  defp reserved(ctx, list, row), do: ctx.registers[Registers.member(list, row)][:row_id]
+
+  # A row with neither a UUID nor a number from its table's sequence gets its
+  # id from the write (`learn_ids/3`)
+  defp new_id(schema) do
+    case schema.__schema__(:autogenerate_id) do
+      {:id, _, :binary_id} -> Ecto.UUID.generate()
+      {:id, _, :id} -> Brando.Repo.next_id(schema)
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The ids that the write of `changeset` as `entry` gave to the added rows that
+  had none reserved. They are told by their places, so a list the context has
+  made longer or shorter tells none.
+  """
+  def learn_ids(socket, %Changeset{} = changeset, entry) do
+    ids =
+      for {list, _, _, pairs} <- written(socket, changeset, entry),
+          {key, row, stored} <- pairs,
+          is_nil(row_id(row)),
+          id = Map.get(stored, :id),
+          into: %{},
+          do: {{list, key}, id}
+
+    if ids == %{}, do: socket, else: socket |> SharedText.reserve_rows(ids) |> elem(0)
   end
 
   @doc "Ids kept by a form in no session."
@@ -790,37 +958,34 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     {put_state(socket, %{state | local: Map.merge(state.local, held)}), held}
   end
 
-  # A stored row can hold an added one, so every row is looked through
-  defp added_rows(added, %Changeset{changes: changes}, list, names) do
-    for %Changeset{action: action, data: %schema{} = data} = row <- changes |> Map.get(List.last(list)) |> List.wrap(),
+  # The added rows of `owner`, by their list and key. A stored row can hold
+  # one, so every row is looked through.
+  defp added_rows(%Changeset{changes: changes}, specs, parent, names) do
+    for spec <- specs,
+        list = parent ++ [spec.field],
+        %Changeset{action: action, data: data} = row <- changes |> Map.get(spec.field) |> List.wrap(),
         action not in [:replace, :delete],
         key = Registers.canonical_row(list, SubformHelpers.row_key(row), names),
-        reduce: added do
-      added ->
-        added? = action == :insert and generated?(schema, data, row)
-        added = if added?, do: Map.put(added, {list, key}, Ecto.UUID.generate()), else: added
-        Enum.reduce(schema.__schema__(:embeds), added, &added_rows(&2, row, list ++ [key, &1], names))
-    end
+        added <- [
+          if(action == :insert and is_nil(Map.get(data, :id)) and not is_map_key(row.changes, :id),
+            do: {{list, key}, row}
+          )
+          | added_rows(row, specs_in(spec), list ++ [key], names)
+        ],
+        added != nil,
+        do: added
   end
 
-  defp row_name(%Changeset{params: %{"_key" => key}}), do: key
-  defp row_name(_), do: nil
-
-  defp generated?(schema, data, row),
-    do:
-      match?({:id, _, :binary_id}, schema.__schema__(:autogenerate_id)) and is_nil(Map.get(data, :id)) and
-        not is_map_key(row.changes, :id)
-
-  defp put_ids(changeset, fields, parent, ids, names) do
-    Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
+  defp put_ids(changeset, specs, parent, ids, names) do
+    Enum.reduce(specs, changeset, fn %{field: field} = spec, %{changes: changes} = changeset ->
       list = parent ++ [field]
 
       case changes do
         %{^field => rows} when is_list(rows) ->
-          put_in(changeset.changes[field], Enum.map(rows, &put_id(&1, list, ids, names)))
+          put_in(changeset.changes[field], Enum.map(rows, &put_id(&1, spec, list, ids, names)))
 
         %{^field => %Changeset{} = row} ->
-          put_in(changeset.changes[field], put_id(row, list, ids, names))
+          put_in(changeset.changes[field], put_id(row, spec, list, ids, names))
 
         _ ->
           changeset
@@ -828,53 +993,53 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end)
   end
 
-  defp put_id(%Changeset{action: action, data: %schema{}} = row, list, ids, names) do
+  defp put_id(%Changeset{action: action} = row, spec, list, ids, names) do
     key = Registers.canonical_row(list, SubformHelpers.row_key(row), names)
     id = action == :insert && ids[{list, key}]
     row = if id, do: Changeset.put_change(row, :id, id), else: row
-    if key, do: put_ids(row, schema.__schema__(:embeds), list ++ [key], ids, names), else: row
+    if key, do: put_ids(row, specs_in(spec), list ++ [key], ids, names), else: row
   end
 
   @doc """
-  The key each new row of `changeset`, a save's, had, and the one it is
-  stored under (`reserve/2`): an upload that began in the row names the first.
-  The key of a one-to-one row is only its own within its field, and the form
-  finds that one by it (`row_path/3`).
+  The key each new row of `changeset`, a save's, had, and the one it is stored
+  under (`reserve/2`, `learn_ids/3`): an upload that began in the row names the
+  first. The key of a one-to-one row is only its own within its field, and the
+  form finds that one by it (`row_path/3`).
   """
-  def saved_keys(socket, %Changeset{} = changeset),
-    do: for(field <- fields(socket), pair <- named_ids(changeset.changes[field]), into: %{}, do: pair)
+  def saved_keys(socket, %Changeset{} = changeset) do
+    ctx = context(socket)
 
-  defp named_ids(rows) when is_list(rows) do
-    own = for %Changeset{changes: %{id: id}} = row <- rows, key = row_name(row), do: {key, "id-#{id}"}
-    own ++ Enum.flat_map(rows, &named_ids/1)
+    for {{list, row}, _} <- added_rows(changeset, Map.values(lists(socket)), [], ctx.names),
+        id = reserved(ctx, list, row),
+        into: %{},
+        do: {row, "id-#{id}"}
   end
 
-  defp named_ids(%Changeset{changes: changes, data: %schema{}}),
-    do: Enum.flat_map(schema.__schema__(:embeds), &named_ids(changes[&1]))
-
-  defp named_ids(_), do: []
-
   @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`, by address."
-  def named(socket, %Changeset{} = changeset, entry),
-    do: name_lists(%{}, {changeset, entry}, fields(socket), [], context(socket).names)
+  def named(socket, %Changeset{} = changeset, entry) do
+    for {list, keys, stored, [_ | _]} <- written(socket, changeset, entry),
+        not Enum.all?(stored, &Map.get(&1, :id)),
+        keys != [Registers.only_key()],
+        into: %{},
+        do: {list, {Registers.digest(stored), keys}}
+  end
 
-  defp name_lists(named, {%Changeset{changes: changes}, owner}, fields, parent, names) do
-    Enum.reduce(fields, named, fn field, named ->
+  # The rows `changeset` wrote as `entry`, list by list: the list's address,
+  # their keys, what is stored, and `{key, row, stored row}` for each it can
+  # tell
+  defp written(socket, changeset, entry),
+    do: written({changeset, entry}, Map.values(lists(socket)), [], context(socket).names)
+
+  defp written({%Changeset{changes: changes}, owner}, specs, parent, names) do
+    Enum.flat_map(specs, fn %{field: field} = spec ->
       list = parent ++ [field]
-      stored = List.wrap(Map.get(owner, field))
+      stored = with %Ecto.Association.NotLoaded{} <- Map.get(owner, field), do: []
+      stored = List.wrap(stored)
       rows = for row <- List.wrap(changes[field]), row.action not in [:replace, :delete], do: row
       keys = Enum.map(rows, &Registers.canonical_row(list, SubformHelpers.row_key(&1), names))
-      ids? = Enum.all?(stored, &Map.get(&1, :id))
-      pairs = if ids?, do: by_id(rows, keys, stored), else: by_place(rows, keys, stored)
-
-      named =
-        if ids? or pairs == [] or keys == [Registers.only_key()],
-          do: named,
-          else: Map.put(named, list, {Registers.digest(stored), keys})
-
-      Enum.reduce(pairs, named, fn {key, %{data: %schema{}} = row, stored}, named ->
-        name_lists(named, {row, stored}, schema.__schema__(:embeds), list ++ [key], names)
-      end)
+      pairs = if Enum.all?(rows, &row_id/1), do: by_id(rows, keys, stored), else: by_place(rows, keys, stored)
+      inside = fn {key, row, held} -> written({row, held}, specs_in(spec), list ++ [key], names) end
+      [{list, keys, stored, pairs} | Enum.flat_map(pairs, inside)]
     end)
   end
 
