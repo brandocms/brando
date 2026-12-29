@@ -575,6 +575,12 @@ sender first, before the first compile.
   check with `Brando.Plug.Lockdown.authorize_session/1`. Recompile the
   router with the plug in the public pipeline. Keep configured locks
   through the [rollout](installation.md#upgrading-a-site-with-lockdown).
+- **Recovery copies.** Apply `brando_260_add_entry_recovery` in all
+  applications before starting the new release. Unsaved recovery copies no
+  longer expire, those from before the upgrade included. Remove
+  `:draft_retention_days` and `:resolved_draft_retention_days` from
+  `config :brando`: they do nothing. Rolling the migration back is refused
+  while its tables hold unsaved work.
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`
@@ -1417,9 +1423,9 @@ Brando.Worker.OrphanedRowsPurge.report()
 
 `:environments` lists scopes that match no registered environment and no schema,
 with their rows per table. A scope is found by the tenant prefix stored in form
-submissions, entry drafts or guidance versions. Assistant conversations, proposals
-and receipts store a digest instead, which includes the database's host and port,
-so the rows of a deleted site with no trace in those three tables stay, and so do
+submissions, unsaved work on entries or guidance versions. Assistant conversations,
+proposals and receipts store a digest instead, which includes the database's host and
+port, so the rows of a deleted site with no trace in those tables stay, and so do
 rows written before the database moved. To delete those listed:
 
 ```elixir

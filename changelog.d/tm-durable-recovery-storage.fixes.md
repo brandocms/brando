@@ -1,0 +1,1 @@
+- Deleting an entry permanently deletes every editor's recovery copies of it, and a copy that arrives late does not bring one back.

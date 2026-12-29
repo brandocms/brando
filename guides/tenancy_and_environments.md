@@ -336,7 +336,7 @@ also that `execute/1` does not receive the migration prefix the way
 `Brando.Tenant.SharedTables` is the single source of truth. Registry,
 authentication, session, and migration-history tables stay in `public`
 permanently, as do authorization, which shared library items each site
-enables, entry drafts, the content assistant's guidance, conversations and
+enables, unsaved work on entries, the content assistant's guidance, conversations and
 proposals, content transfer receipts, form submissions, Markdown webhook
 deliveries, connected AI tools (MCP), each site's usage, when each static
 environment's content last changed and the installation's encryption marker
@@ -350,7 +350,8 @@ site_enabled_modules  site_enabled_containers  site_enabled_palettes
 users  users_tokens  user_tokens  user_sites  users_passkeys
 users_security  users_recovery_codes  users_security_events  users_security_policy
 authorization_groups  authorization_group_permissions  authorization_user_groups
-authorization_legacy_mappings  authorization_audit_events  entry_drafts
+authorization_legacy_mappings  authorization_audit_events
+entry_drafts  entry_recovery_drafts  entry_recovery_edits
 ai_conversations  ai_messages  ai_runs  ai_guidance_versions
 content_proposals  content_proposal_receipts  content_transfer_receipts
 forms_submissions  markdown_webhook_deliveries
@@ -2067,7 +2068,7 @@ delete returns
 the schema is still there and those hosts are bound to no environment.
 
 Deleting an environment deletes its rows in the shared tables too: form
-submissions, entry drafts, assistant conversations, guidance versions, content
+submissions, unsaved work on entries, assistant conversations, guidance versions, content
 proposals and transfer receipts. Those of an environment that was once live go
 with it, so export the submissions you want to keep first. Deleting a site does
 the same for all its environments. Conversations, guidance, proposals and receipts
@@ -3665,8 +3666,10 @@ the first active superuser should not own the new site. The task:
 4. copies only matching table data with `pg_dump` and `psql`;
 5. copies classic local media into `media/{site_key}` without deleting the
    legacy media tree;
-6. creates Staging as a complete copy of Production; and
-7. removes the entire partial site if data, media, or Staging creation fails
+6. creates Staging as a complete copy of Production;
+7. gives the editors' unsaved work (recovery copies) to Production, so it is
+   offered on the new site and no longer on the original; and
+8. removes the entire partial site if data, media, or Staging creation fails
    (with `--move`, only when the move itself fails; see below).
 
 If **Password protection** is on in Utilities, the new site receives its
@@ -3704,7 +3707,7 @@ were. `public` is left with the same tables, empty, still serving as the
 structural template for the next site or environment.
 
 Once the move has committed, the site's Production schema holds the only
-copy of the content. If a later step fails (the media copy, or creating
+copy of the content, and the editors' unsaved work goes to it at once. If a later step fails (the media copy, or creating
 Staging), the task keeps the site and its schema, says which step failed and
 that the content now lives in `tenant_{site_key}_production`, and prints the
 commands that finish the remaining steps. It does the same when the move
