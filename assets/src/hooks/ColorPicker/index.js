@@ -4,13 +4,11 @@ import pendingChange, { FLUSH_EVENT } from '../Form/pendingChange'
 
 export default app => ({
   mounted() {
-    // are we creating an entry? if so, set defaults if we have
     this.picker = null
     const observer = new MutationObserver(mutations => {
       mutations.forEach(mutation => {
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-color') {
-          const currentColor = this.el.dataset.color || this.el.dataset.default
-          this.setColor(currentColor)
+          this.setColor(this.el.dataset.color)
         }
 
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-opacity') {
@@ -50,7 +48,7 @@ export default app => ({
       this.picker = null
     }
 
-    const initialColor = this.el.dataset.color || this.el.dataset.default
+    const initialColor = this.el.dataset.color
     const opacity = this.el.hasAttribute('data-opacity')
     const inputTarget = Dom.find(this.el.dataset.input)
     const isGlobal = inputTarget.form?.id.startsWith('global-set-form-')

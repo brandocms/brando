@@ -115,6 +115,14 @@ defmodule BrandoAdmin.Components.Form.InputTest do
         assert Floki.attribute(doc, "[data-color]", "data-color") == [color]
       end
     end
+
+    test "leaves a field empty that was cleared" do
+      form = %TestEntry{title: "#00ff00"} |> cast(%{"title" => ""}, [:title]) |> to_form(as: :entry)
+      html = render_component(&Input.color/1, field: form[:title], label: "Color", opts: [default: "#ff0000"])
+      doc = Floki.parse_document!(html)
+      assert Floki.attribute(doc, "input[type=hidden]", "value") in [[], [""]]
+      assert Floki.attribute(doc, "[phx-hook='Brando.ColorPicker']", "data-color") == []
+    end
   end
 
   describe "radios/1" do

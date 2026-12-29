@@ -219,6 +219,27 @@ defmodule Brando.RowsTest.Brochure do
       end
     end
 
+    # Colours that start with one
+    form :colors do
+      redirect_on_save fn _socket, _entry, _type -> "/admin" end
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :subtitle, :color, default: "#ff0000"
+
+          inputs_for :sections do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :heading, :text
+            input :target, :color, default: "#00ff00"
+          end
+        end
+      end
+    end
+
     # Rows without an id, inside rows with and without one
     form :nested do
       redirect_on_save fn _socket, _entry, _type -> "/admin" end

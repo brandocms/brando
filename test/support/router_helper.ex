@@ -585,6 +585,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/brochures/update/:entry_id/terms", BrandoAdmin.RowsTest.BrochureFormLive, :terms
     live "/brochures/update/:entry_id/nested", BrandoAdmin.RowsTest.BrochureFormLive, :nested
     live "/brochures/update/:entry_id/slugs", BrandoAdmin.RowsTest.BrochureFormLive, :slugs
+    live "/brochures/update/:entry_id/colors", BrandoAdmin.RowsTest.BrochureFormLive, :colors
     live "/rich-notes/update/:entry_id", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :default
     live "/rich-notes/update/:entry_id/omitted", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :omitted
     live "/rich-notes/update/:entry_id/plain", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :plain

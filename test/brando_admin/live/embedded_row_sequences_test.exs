@@ -1360,6 +1360,28 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  describe "a colour that starts with one" do
+    @describetag sections: [%{heading: "One"}, %{heading: "Two", target: "#112233"}]
+
+    defp colors(view), do: [params(view)["brochure"]["subtitle"] | Enum.map(posted(view), & &1["target"])]
+
+    test "has it until someone picks or clears it", c do
+      {a, b} = editors(c, "colors")
+      change(a, ["title"], "Title by A")
+      change(a, heading(0), "One by A")
+      for view <- [a, b], do: assert(colors(view) == ["#ff0000", "#00ff00", "#112233"])
+      change(b, ["subtitle"], "")
+      change(b, ["sections", "1", "target"], "")
+      for view <- [a, b], do: await(fn -> colors(view) == ["", "#00ff00", ""] end)
+      change(b, heading(1), "Two by B")
+      for view <- [a, b], do: await(fn -> List.last(headings(view)) == "Two by B" end)
+      for view <- [a, b], do: assert(colors(view) == ["", "#00ff00", ""])
+      save(a)
+      assert [%{target: "#00ff00"}, %{target: nil}] = stored(c.entry)
+      assert Repo.reload!(c.entry).subtitle == nil
+    end
+  end
+
   # As in the entry's own inputs: what the form doesn't show isn't saved
   test "what was typed in an input the row then hides waits until it is shown again", c do
     {a, b} = editors(c)

@@ -109,8 +109,8 @@ defmodule BrandoAdmin.Components.Form.Input do
       |> assign(:opacity, Keyword.get(assigns.opts, :opacity, false))
       |> assign(:picker, Keyword.get(assigns.opts, :picker, true))
       |> assign(:palette_id, Keyword.get(assigns.opts, :palette_id))
-      |> assign(:default, Keyword.get(assigns.opts, :default))
 
+    assigns = assign(assigns, :value, color_value(assigns.field, Keyword.get(assigns.opts, :default)))
     assigns = assign_new(assigns, :palette_colors, fn -> palette_colors(assigns.palette_id) end)
 
     ~H"""
@@ -127,14 +127,13 @@ defmodule BrandoAdmin.Components.Form.Input do
         id={"#{@field.id}-color-picker"}
         phx-hook="Brando.ColorPicker"
         data-input={"##{@field.id}"}
-        data-color={@field.value || @default}
+        data-color={@value}
         data-opacity={@opacity}
         data-picker={@picker}
         data-palette={@palette_colors}
-        data-default={@default}
       >
         <div class="picker">
-          <.input type={:hidden} field={@field} value={@field.value || @default} />
+          <.input type={:hidden} field={@field} value={@value} />
           <div id={"#{@field.id}-color-picker-target"} phx-update="ignore" class="picker-target">
             <div class="circle-and-hex">
               <span class="circle tiny"></span>
@@ -149,6 +148,12 @@ defmodule BrandoAdmin.Components.Form.Input do
     </Primitives.field_base>
     """
   end
+
+  # The default is for a field nobody has been in. One that was cleared is empty.
+  defp color_value(%FormField{value: nil, field: name, form: %{params: params}}, default),
+    do: if(is_map(params) and is_map_key(params, to_string(name)), do: nil, else: default)
+
+  defp color_value(field, _), do: field.value
 
   @doc false
   def palette_colors(palette_id) when palette_id in [nil, ""], do: nil
