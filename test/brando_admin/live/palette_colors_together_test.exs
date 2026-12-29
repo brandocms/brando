@@ -106,4 +106,12 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     save(c.b)
     assert stored(c.palette) == ["Sand", "Clay"]
   end
+
+  test "nothing of a color is unsaved once it is saved", c do
+    rename(c.a, 1, "Paper by A")
+    save(c.a)
+    assert stored(c.palette) == ["Ink", "Paper by A", "Sea"]
+    operations = c.palette |> EditSession.ref_for() |> EditSession.whereis() |> EditSession.text(:operations)
+    assert for({key, %{pending?: true}} <- operations, do: key) == []
+  end
 end

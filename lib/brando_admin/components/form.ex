@@ -5034,8 +5034,9 @@ defmodule BrandoAdmin.Components.Form do
   # earlier read is retried, and the next writer of a list may go on.
   # Publish the save only after the callbacks.
   defp record_written_rows(socket, entry, save) do
-    save = SharedText.accepted_versions(socket, save, entry)
+    # A list without row ids goes by its new names from here on
     save = Map.put(save, :named, EntryRows.named(socket, Map.get(save, :prepared, save.changeset), entry))
+    save = SharedText.accepted_versions(socket, save, entry)
     SharedText.record_written(socket, save, entry)
     save
   end

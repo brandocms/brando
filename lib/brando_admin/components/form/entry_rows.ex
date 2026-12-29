@@ -565,7 +565,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     if versions == %{} do
       %{}
     else
-      registers = context(socket).registers
+      registers = Registers.name_positions(context(socket).registers, save[:named] || %{})
       ctx = %{before: Registers.read(save.changeset.data, registers), returned: Registers.read(entry, registers)}
       asked = Rows.snapshot(save.changeset, lists(socket), Registers.names(registers))
       Map.filter(versions, fn {key, _} -> accepted?(key, ctx, asked, save) end)

@@ -153,6 +153,14 @@ defmodule Brando.EditSession.Rows do
   def keep_named(newer, older),
     do: ((newer || []) ++ (older || [])) |> Enum.uniq_by(&elem(&1, 0)) |> Enum.take(8)
 
+  @doc "`registers` with what a save called the positions it wrote, `%{list => {digest, keys}}`."
+  def name_positions(registers, named) do
+    Enum.reduce(named, registers, fn {list, positions}, registers ->
+      named = keep_named([positions], registers[order(list)][:named])
+      Map.update(registers, order(list), %{named: named}, &Map.put(&1, :named, named))
+    end)
+  end
+
   @doc "The key of position `index` in a list whose stored rows have `digest`."
   def position_key(digest, index), do: "new-at-#{digest}-#{index}"
 
