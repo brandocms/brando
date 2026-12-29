@@ -371,7 +371,7 @@ defmodule E2EFixtureController do
   # Page 1 with 40 more blocks than it has, numbered in their descriptions: a
   # heading ("Heading 1"), then a text ("Text 2") and so on. The 4th is an image
   # without one, the 25th and the 38th are texts with a footnote and an anchor,
-  # and the 39th is a container with a team of two in it.
+  # and the 39th is a collapsed container with a team of two and such a text.
   defp build_scenario("long-entry") do
     user = get_admin_user()
     for n <- 1..40, do: add_numbered_root(n, numbered_block(user, n))
@@ -657,7 +657,29 @@ defmodule E2EFixtureController do
 
   defp build_scenario(name), do: raise(CaseClauseError, term: name)
 
-  defp numbered_block(user, n) when n in [25, 38] do
+  defp numbered_block(user, n) when n in [25, 38], do: noted_block(user, n)
+
+  defp numbered_block(user, 39) do
+    members =
+      for name <- ["John Doe", "Jane Doe"] do
+        user
+        |> module_block("Team Member", vars: %{"member_name" => name})
+        |> Ecto.Changeset.put_change(:type, :module_entry)
+      end
+
+    team = module_block(user, "Team Section", [])
+
+    user
+    |> container_block([Ecto.Changeset.put_assoc(team, :children, members), noted_block(user, 39)])
+    |> Ecto.Changeset.put_change(:collapsed, true)
+  end
+
+  defp numbered_block(user, 4), do: module_block(user, "Single Image with Caption", [])
+  defp numbered_block(user, n) when rem(n, 2) == 1, do: heading_block(user, n)
+  defp numbered_block(user, n), do: module_block(user, "Rich Text Article", refs: %{"content" => "<p>Text #{n}</p>"})
+  defp heading_block(user, n), do: module_block(user, "Styled Header", refs: %{"h1" => "Heading #{n}"})
+
+  defp noted_block(user, n) do
     note = Utils.generate_uid()
     text = module_block(user, "Note text", refs: %{"text" => "<p>Note #{n}</p>"})
 
@@ -672,21 +694,6 @@ defmodule E2EFixtureController do
     |> module_block("Article with notes", refs: %{"text" => "<p>Text #{n}#{marker}</p>"})
     |> Ecto.Changeset.put_assoc(:children, [slot])
   end
-
-  defp numbered_block(user, 39) do
-    members =
-      for name <- ["John Doe", "Jane Doe"] do
-        user |> module_block("Team Member", vars: %{"member_name" => name}) |> Ecto.Changeset.put_change(:type, :module_entry)
-      end
-
-    team = module_block(user, "Team Section", [])
-    container_block(user, [Ecto.Changeset.put_assoc(team, :children, members)])
-  end
-
-  defp numbered_block(user, 4), do: module_block(user, "Single Image with Caption", [])
-  defp numbered_block(user, n) when rem(n, 2) == 1, do: heading_block(user, n)
-  defp numbered_block(user, n), do: module_block(user, "Rich Text Article", refs: %{"content" => "<p>Text #{n}</p>"})
-  defp heading_block(user, n), do: module_block(user, "Styled Header", refs: %{"h1" => "Heading #{n}"})
 
   defp module_block(user, name, content) do
     import Ecto.Query, only: [from: 2]

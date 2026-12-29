@@ -204,14 +204,14 @@ test.describe('A long entry', () => {
     expect(Math.abs(await page.evaluate(() => window.scrollY) - still)).toBeLessThan(200)
   })
 
-  test('a link to a footnote opens its drawer in a block that was not there', async ({ page }) => {
+  test('a link to a footnote opens its drawer in a collapsed container that was not there', async ({ page }) => {
     await open(page)
-    const blocks = (await placeholders(page).filter({ hasText: 'Nr. 38' }).getAttribute('data-blocks')).split(' ')
+    const blocks = (await placeholders(page).filter({ hasText: 'Nr. 39' }).getAttribute('data-blocks')).split(' ')
     await page.goto(`/admin/pages/update/1?block=${blocks.at(-1)}`)
     const drawer = page.locator('.block-slot-drawer.visible')
     await expect(drawer).toBeVisible()
     await expect(drawer.locator(`#base-block-${blocks.at(-1)}`)).toHaveClass(/is-deep-linked/)
-    await expect(drawer).toContainText('Note 38')
+    await expect(drawer).toContainText('Note 39')
   })
 
   test('footnote numbers and anchors count blocks that are not there', async ({ page }) => {
