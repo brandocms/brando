@@ -87,19 +87,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp change(c, n, state) do
     who = Enum.random(state.accounts)
+    op = draw(c, state, :rand.uniform(20), "#{who}! #{n}")
+    both? = match?({:set_field, _uid, _path, <<_::binary>>, _rev}, op) and :rand.uniform(4) == 1
+    by = Authors.operation(who, :default, "#{who}:#{n}")
 
-    case draw(c, state, "#{who}! #{n}") do
-      nil ->
-        state
-
-      op ->
-        both? = elem(op, 0) == :set_field and is_binary(elem(op, 3)) and :rand.uniform(4) == 1
-        by = Authors.operation(who, :default, "#{who}:#{n}")
-
-        case Ops.apply_op(state.ops, op, if(both?, do: {:merged, by}, else: by)) do
-          {:ok, ops} -> state |> Map.update!(:log, &[{who, op} | &1]) |> changed(leaves(c, ops), ops, who, op, both?)
-          {:error, _} -> state
-        end
+    with true <- op != nil, {:ok, ops} <- Ops.apply_op(state.ops, op, if(both?, do: {:merged, by}, else: by)) do
+      state |> Map.update!(:log, &[{who, op} | &1]) |> changed(leaves(c, ops), ops, who, op, both?)
+    else
+      _ -> state
     end
   end
 
@@ -135,21 +130,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     %{state | ops: ops, was: now, owners: owners, binned: binned}
   end
 
-  defp draw(c, state, tag) do
-    uid = some_block(state)
+  # What an editor does next, by the number `n` out of 20
+  defp draw(c, state, n, tag) when n <= 9, do: edit(c, state, some_block(state), tag)
+  defp draw(c, state, n, tag) when n <= 12, do: rows_edit(c, state, some_block(state), tag)
+  defp draw(c, state, 13, _tag), do: insert(c, state, nil)
+  defp draw(c, state, 14, _tag), do: insert(c, state, random(containers(c, state)))
+  defp draw(_c, %{ops: ops}, 15, _tag), do: {:move, random(ops.order), position(ops.order)}
+  defp draw(c, state, n, _tag) when n in [16, 17], do: move(c, state)
+  defp draw(_c, state, 18, _tag), do: {:delete, some_block(state)}
 
-    case :rand.uniform(20) do
-      n when n <= 9 -> edit(c, state, uid, tag)
-      n when n <= 12 -> rows_edit(c, state, uid, tag)
-      13 -> insert(c, state, nil)
-      14 -> insert(c, state, random(containers(c, state)))
-      15 -> {:move, random(state.ops.order), position(state.ops.order)}
-      16 -> with uid when uid != nil <- random(containers(c, state)), do: {:reorder_children, uid, shuffled(state, uid)}
-      n when n <= 18 -> move(c, state)
-      19 -> {:delete, uid}
-      20 -> with {_uid, snapshot} <- random(Map.to_list(state.ops.bins)), do: {:restore, snapshot}
-    end
-  end
+  defp draw(c, state, 19, _tag),
+    do: with(uid when uid != nil <- random(containers(c, state)), do: {:reorder_children, uid, shuffled(state, uid)})
+
+  defp draw(_c, state, 20, _tag),
+    do: with({_uid, snapshot} <- random(Map.to_list(state.ops.bins)), do: {:restore, snapshot})
 
   # Often the one that was changed last: that is where two accounts meet
   defp some_block(%{ops: ops, log: log}) do
@@ -288,21 +282,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp another(_struct, :video_id, value, _tag, c), do: random(c.videos -- [value])
   defp another(_struct, :file_id, value, _tag, c), do: random(c.files -- [value])
 
-  defp another(%schema{}, field, value, tag, _c) do
-    case schema.__schema__(:type, field) do
-      :boolean -> not (value || false)
-      :integer -> :rand.uniform(1000) + 1000
-      :id -> :rand.uniform(1000) + 1000
-      :map -> %{"alt" => tag}
-      {:array, :string} -> [tag]
-      {:array, _} -> schema |> Ecto.Enum.values(field) |> Enum.take_random(2)
-      {:parameterized, {Ecto.Enum, _}} -> random(Ecto.Enum.values(schema, field) -- [value])
-      _text -> if :rand.uniform(6) == 1, do: nil, else: tag
-    end
-  end
+  defp another(%schema{}, field, value, tag, _c),
+    do: of_type(schema.__schema__(:type, field), {schema, field}, value, tag)
 
   # An entry's own data, and the metas of an entry
   defp another(%{}, _field, _value, tag, _c), do: tag
+
+  defp of_type(:boolean, _field, value, _tag), do: not (value || false)
+  defp of_type(type, _field, _value, _tag) when type in [:integer, :id], do: :rand.uniform(1000) + 1000
+  defp of_type(:map, _field, _value, tag), do: %{"alt" => tag}
+  defp of_type({:array, :string}, _field, _value, tag), do: [tag]
+  defp of_type({:array, _}, {schema, field}, _value, _tag), do: schema |> Ecto.Enum.values(field) |> Enum.take_random(2)
+
+  defp of_type({:parameterized, {Ecto.Enum, _}}, {schema, field}, value, _tag),
+    do: random(Ecto.Enum.values(schema, field) -- [value])
+
+  defp of_type(_text, _field, _value, tag), do: if(:rand.uniform(6) == 1, do: nil, else: tag)
 
   # The lists of a block, each with something to do to its rows
   defp lists(c, block, tag) do
@@ -524,22 +519,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp expected({uid, address} = part, [{_, _} | _] = names, state, own?) when is_list(address) do
     if listed?(part) do
       {key, above} = address |> Enum.drop(-1) |> List.pop_at(-1)
-
-      names
-      |> Enum.filter(fn name ->
-        row = above ++ [{key, name}]
-        in_row? = fn {at, address} -> at == uid and is_list(address) and List.starts_with?(address, row) end
-
-        name in Map.get(state.saved, part, []) or
-          Enum.any?(state.owners, fn {part, _} -> in_row?.(part) and own?.(part) end)
-      end)
-      |> filled()
+      saved = Map.get(state.saved, part, [])
+      names |> Enum.filter(&(&1 in saved or in_row?(state, {uid, above ++ [{key, &1}]}, own?))) |> filled()
     else
       names
     end
   end
 
   defp expected(_part, now, _state, _own?), do: now
+
+  defp in_row?(state, {uid, row}, own?) do
+    Enum.any?(state.owners, fn {{at, address} = part, _} ->
+      at == uid and is_list(address) and List.starts_with?(address, row) and own?.(part)
+    end)
+  end
+
   defp filled(names), do: if(names != [], do: names)
 
   defp differ(what, one, other) do
@@ -599,27 +593,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # Rows that can't be told apart are one value
   defp rows_in(rows, address, key, galleries) do
-    fields = if galleries, do: @names[key] || [], else: ["id" | @names[key] || []]
-    names = for row <- rows, do: Enum.find_value(fields, &(row[&1] && {&1, row[&1]}))
+    names = names(rows, key, galleries)
 
     if nil in names or names != Enum.uniq(names) do
       [{address, Enum.map(rows, &(&1 |> leaves_in([], galleries) |> Map.new()))}]
     else
-      {_key, above} = List.pop_at(address, -1)
-
-      [
-        {address ++ [:rows], names}
-        | for(
-            {row, name} <- Enum.zip(rows, names),
-            leaf <- [{[], true} | leaves_in(row, [], galleries)],
-            do: {above ++ [{key, name}] ++ elem(leaf, 0), elem(leaf, 1)}
-          )
-      ]
+      above = Enum.drop(address, -1)
+      in_rows = Enum.zip_with(rows, names, &[{[{key, &2}], true} | leaves_in(&1, [{key, &2}], galleries)])
+      # Refs are read in the order of their module, whatever order they are in
+      listed = if key == "refs", do: Enum.sort(names), else: names
+      [{address ++ [:rows], listed} | for({below, value} <- Enum.concat(in_rows), do: {above ++ below, value})]
     end
   end
 
-  # A gallery in a moved block is there by its id alone
-  defp with_gallery(%{"gallery" => %{"id" => _}} = params, _galleries), do: Map.delete(params, "gallery_id")
+  defp names(rows, key, galleries) do
+    fields = Map.get(@names, key, [])
+    fields = if galleries, do: fields, else: ["id" | fields]
+    for row <- rows, do: Enum.find_value(fields, &(row[&1] && {&1, row[&1]}))
+  end
+
+  # A gallery in a moved block is there by its id alone. One that was taken out
+  # is there as none, beside the id it had.
+  defp with_gallery(%{"gallery" => _} = params, _galleries), do: Map.delete(params, "gallery_id")
 
   defp with_gallery(%{"gallery_id" => id} = params, galleries)
        when is_map_key(galleries, id) and (is_map_key(params, "data") or is_map_key(params, "key")),

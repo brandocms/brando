@@ -228,10 +228,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp without_failing(state, uid, root) do
     changed = for block <- [uid | Ops.descendants(state, uid)], state.diffs[block] not in [nil, %{}], do: block
 
-    Enum.find_value(changed ++ [changed], fn blocks ->
-      state = blocks |> List.wrap() |> Enum.reduce(state, &without_work(&2, &1))
-      if Ops.known?(state, uid), do: attempt("a block", nil, fn -> root.(state, uid) end)
-    end)
+    (Enum.map(changed, &[&1]) ++ [changed])
+    |> Stream.map(fn blocks -> Enum.reduce(blocks, state, &without_work(&2, &1)) end)
+    |> Stream.filter(&Ops.known?(&1, uid))
+    |> Enum.find_value(fn state -> attempt("a block", nil, fn -> root.(state, uid) end) end)
   end
 
   defp without_work(state, uid) do

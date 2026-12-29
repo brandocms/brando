@@ -389,6 +389,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {%{parents: %{"x" => "a"}}, ["x"]} = rebased(ops, [], rows, two(~w(x), []) |> List.delete_at(1))
       assert {_state, ["x"]} = rebased(ops, [], rows, two([], []))
     end
+
+    test "is named: a block that is gone, moved into a new one" do
+      rows = two(~w(x), [])
+      ops = [{{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)}, {drag(rows, "x", "n"), by(:bob, 2)}]
+      assert {%{order: ~w(a b n), parents: parents}, ["x"]} = rebased(ops, [], rows, two([], []))
+      assert parents == %{}
+    end
   end
 
   describe "a context that gives the entry back without its blocks" do
