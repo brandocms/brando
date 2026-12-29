@@ -627,6 +627,9 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
   overwrite that. This includes an edit saved while undo runs; one that waits
   for undo is saved on top of it. Set the entry back by hand, or restore the
   revision from before the proposal.
+- **An entry cannot come back as it was.** Another entry has taken its address,
+  or an image, page or tag it had is deleted. The message names the fields. Free
+  the address, or set the entry back by hand.
 - **The proposal was applied before `brando_260`** and what is stored of an
   entry is not certain to be how it was, such as a list the proposal changed.
   The message names the entry. Restore one of its revisions, or set it back by

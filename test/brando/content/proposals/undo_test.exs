@@ -8,6 +8,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.Baseline
   alias Brando.Content.Proposals.CreateEntry
   alias Brando.Content.Proposals.DeleteBlock
   alias Brando.Content.Proposals.InsertBlock
@@ -39,6 +40,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   alias Brando.Revisions.Revision
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.SyncTest.ArticleAuthorLink
   alias Brando.TranslationFixtures
   alias Brando.Translations
 
@@ -261,6 +263,29 @@ defmodule Brando.Content.Proposals.UndoTest do
       refute stored(Page, c.work.id, c.user) == before
       assert {:ok, _} = Proposals.undo(proposal.id, c.user)
       assert stored(Page, c.work.id, c.user) == before
+    end
+
+    # As a proposal leaves them, with no `sync_uid`, and as a script can: a save
+    # gives a row one, and stores an empty text as none
+    test "in rows a save completes", c do
+      table = Brando.Utils.generate_uid()
+      rows = &%SetBlockTable{target: c.target, block_uid: table, rows: for(day <- &1, do: %{day: day})}
+      insert = %InsertBlock{target: c.target, module: kinds!(c.user).table.id, uid: table}
+      apply!([insert, rows.(["Monday", "Sunday"])], c.user)
+      %{id: second} = Repo.get_by!(Brando.Content.Block, uid: c.second)
+      Repo.update_all(from(v in Var, where: v.block_id == ^second), set: [value: ""])
+
+      days = fn ->
+        [%{"block" => %{"table_rows" => rows}}] =
+          Enum.filter(stored(Page, c.page.id, c.user)["entry_blocks"], &(&1["block"]["uid"] == table))
+
+        for %{"vars" => vars} <- rows, %{"key" => "day", "value" => day} <- vars, do: day
+      end
+
+      proposal = apply!([rows.(["Friday"])], c.user)
+      assert days.() == ["Friday"]
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert days.() == ["Monday", "Sunday"]
     end
 
     test "after an import, which adds no revision", c do
@@ -510,6 +535,77 @@ defmodule Brando.Content.Proposals.UndoTest do
     assert open_work(target.id) == work
   end
 
+  describe "a one-to-one row whose own rows own a gallery and a list" do
+    setup c do
+      for page <- [c.identity, c.naming], do: {:ok, _} = Brando.Content.create_identifier(Page, page)
+      {:ok, article} = SyncTest.create_article(%{article_params("Hotel") | language: "no"}, c.user)
+      %{article: article, link: hotel_link!(article, c)}
+    end
+
+    test "is left as it is by an undo of another field", c do
+      before = owned(c.article.id)
+      proposal = apply!([%SetFields{target: {Article, c.article.id}, fields: %{title: "Renamed"}}], c.user)
+
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert owned(c.article.id) == before
+      assert Repo.get!(ArticleAuthorLink, c.link.id)
+    end
+
+    # No proposal writes such a row yet; the document holds it, and is put back as deep
+    test "is put back with them", c do
+      before = owned(c.article.id)
+      %{document: document} = Article |> Repo.get!(c.article.id) |> Baseline.document()
+      {:ok, document} = Revisions.decode_snapshot(document, Article, c.article.id)
+
+      {:ok, naming} = Brando.Content.get_identifier(Page, c.naming)
+      [related] = Repo.preload(c.link, :related_entries).related_entries
+      Repo.update!(Ecto.Changeset.change(related, identifier_id: naming.id))
+      Repo.update!(Ecto.Changeset.change(c.link, label: "Annex", gallery_id: nil))
+      Repo.insert!(%ArticleAuthorLink{author_id: c.link.author_id, label: "Boathouse"})
+
+      assert {:ok, _} = Revisions.set_entry_to_snapshot(Article, c.article.id, document, c.user)
+      assert owned(c.article.id) == before
+
+      Repo.delete!(Repo.get!(ArticleAuthorLink, c.link.id))
+      assert {:ok, _} = Revisions.set_entry_to_snapshot(Article, c.article.id, document, c.user)
+      assert owned(c.article.id) == before
+    end
+
+    # A restore writes the blocks of the entry, not those of its rows
+    test "is not put back without the blocks it had", c do
+      %{id: block_id} = Repo.get_by!(Brando.Content.Block, uid: c.first)
+      Repo.insert!(%ArticleAuthorLink.Blocks{entry_id: c.link.id, block_id: block_id, sequence: 0})
+      %{document: document} = Article |> Repo.get!(c.article.id) |> Baseline.document()
+      {:ok, document} = Revisions.decode_snapshot(document, Article, c.article.id)
+
+      Repo.delete!(Repo.get!(ArticleAuthorLink, c.link.id))
+      without = owned(c.article.id)
+
+      assert {:error, {:not_put_back, [:author]}} =
+               Revisions.set_entry_to_snapshot(Article, c.article.id, document, c.user)
+
+      assert owned(c.article.id) == without
+    end
+  end
+
+  defp hotel_link!(article, c) do
+    gallery = Brando.Factory.insert(:gallery, gallery_objects: [gallery_object(c)])
+
+    %{links: [link]} =
+      Repo.insert!(%SyncTest.ArticleAuthor{
+        article_id: article.id,
+        name: "Example Author",
+        links: [%ArticleAuthorLink{label: "Example Hotel", gallery_id: gallery.id}]
+      })
+
+    {:ok, identifier} = Brando.Content.get_identifier(Page, c.identity)
+    related = %ArticleAuthorLink.RelatedEntriesIdentifier{parent_id: link.id, identifier_id: identifier.id, sequence: 0}
+    Repo.insert!(related)
+    link
+  end
+
+  defp gallery_object(c), do: Brando.Factory.build(:gallery_object, image: c.image, creator: c.user)
+
   defp open_work(id) do
     for %{resolved_at: nil} = item <- Translations.get_pending_version(Article, id).work_items, do: {item.kind, item.path}
   end
@@ -555,6 +651,89 @@ defmodule Brando.Content.Proposals.UndoTest do
 
       Repo.delete_all(from(r in revisions(c.page.id), where: r.revision == ^revision.revision))
       assert_refused(proposal, c)
+    end
+  end
+
+  describe "undo never puts something else in place of what was there" do
+    test "an address another page has taken since", c do
+      %{uri: uri} = Repo.get!(Page, c.page.id)
+      proposal = apply!([%SetFields{target: c.target, fields: %{title: "Moved", uri: uri <> "-moved"}}], c.user)
+      other = Brando.Factory.insert(:page, creator: c.user, title: "Newcomer", uri: uri)
+
+      message = assert_refused(proposal, c)
+      assert message =~ "Moved"
+      assert message =~ "URI"
+
+      # And undone once the address is free
+      set!(other.id, uri: uri <> "-other")
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert %{title: "Coast", uri: ^uri} = Repo.get!(Page, c.page.id)
+    end
+
+    test "an image and a parent page deleted since", c do
+      [parent, next_parent] = for title <- ["Old", "New"], do: Brando.Factory.insert(:page, creator: c.user, title: title)
+      image = Brando.Factory.insert(:image, creator_id: c.user.id)
+
+      for {before, fields, delete, label} <- [
+            {[meta_image_id: image.id], %{meta_image_id: {:image, c.image.id}}, image, "Sharing image"},
+            {[parent_id: parent.id], %{parent_id: next_parent.id}, parent, "Parent"}
+          ] do
+        set!(c.page.id, before)
+        proposal = apply!([%SetFields{target: c.target, fields: fields}], c.user)
+        Repo.delete!(delete)
+        assert assert_refused(proposal, c) =~ label
+      end
+    end
+
+    test "an entry in a list deleted since", c do
+      {:ok, article} = SyncTest.create_article(article_params("Article"), c.user)
+      {:ok, identifier} = Brando.Content.create_identifier(Page, c.identity)
+      insert_related!(article, c.identity)
+      fields = %{title: "Renamed", related_entries: []}
+      proposal = apply!([%SetFields{target: {Article, article.id}, fields: fields}], c.user)
+      Repo.delete!(identifier)
+
+      assert {:error, message} = Proposals.undo(proposal.id, c.user)
+      assert message =~ "Renamed cannot be put back"
+      assert message =~ "Related entries"
+      assert %{title: "Renamed"} = Repo.get!(Article, article.id)
+      assert status(proposal) == "applied"
+    end
+
+    test "an image in a block deleted since", c do
+      image = Brando.Factory.insert(:image, creator_id: c.user.id)
+      uid = Brando.Utils.generate_uid()
+      insert = %InsertBlock{target: c.target, module: c.case_module.id, uid: uid, media: %{cover: {:image, image.id}}}
+      apply!([insert], c.user)
+
+      media = %SetBlockMedia{target: c.target, block_uid: uid, ref: "cover", asset: {:image, c.image.id}}
+      proposal = apply!([media], c.user)
+      Repo.delete!(image)
+      assert_refused(proposal, c)
+    end
+
+    # Stored before colours were checked
+    test "a colour that is none, which the proposal did not touch", c do
+      module =
+        ProposalFixtures.module!(c.user, "Band", "<div>{{ tone }}</div>{% ref refs.body %}",
+          refs: [ProposalFixtures.ref("body", %{type: "text", data: %{text: "Default"}})],
+          vars: [%{type: "color", key: "tone", label: %{"en" => "Tone", "no" => "Tone"}, value: "#ffffff"}]
+        )
+
+      uid = Brando.Utils.generate_uid()
+      apply!([%InsertBlock{target: c.target, module: module.id, uid: uid}], c.user)
+      Repo.update_all(from(v in Var, where: v.key == "tone" and not is_nil(v.block_id)), set: [value: "seagreen;"])
+      before = stored(Page, c.page.id, c.user)
+
+      for operation <- [
+            %SetFields{target: c.target, fields: %{title: "Coast in May"}},
+            %SetBlockText{target: c.target, block_uid: c.first, ref: "body", text: "<p>Changed</p>"},
+            %SetBlockText{target: c.target, block_uid: uid, ref: "body", text: "<p>Changed</p>"}
+          ] do
+        proposal = apply!([operation], c.user)
+        assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+        assert stored(Page, c.page.id, c.user) == before
+      end
     end
   end
 

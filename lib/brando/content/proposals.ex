@@ -4274,9 +4274,11 @@ defmodule Brando.Content.Proposals do
 
   Refused, with nothing changed, when an entry has been edited since the
   proposal was applied — undo would overwrite that work — or when a receipt
-  from an earlier version does not hold how an entry was. The entries are
-  checked with their locks held, taken in the order `apply/4` takes them. All
-  entries are put back or none, and editors hear of it once it is committed.
+  from an earlier version does not hold how an entry was. Refused too when an
+  entry would come back with something else than it had, such as another
+  address, its own being taken since. The entries are checked with their locks
+  held, taken in the order `apply/4` takes them. All entries are put back or
+  none, and editors hear of it once it is committed.
   """
   @spec undo(Ecto.UUID.t(), term()) :: {:ok, Receipt.t()} | {:error, String.t()}
   def undo(id, actor) do
@@ -4313,7 +4315,7 @@ defmodule Brando.Content.Proposals do
     ensure_created_recorded!(entries, undo)
     sources = undo_sources!(entries, record, receipt, undo, user)
 
-    Enum.each(saved, &undo_entry!(&1, sources, receipt, user))
+    Enum.each(saved, &undo_entry!(&1, entries, sources, receipt, user))
     delete_emptied_groups!(receipt)
 
     record |> Changeset.change(status: "undone") |> Repo.update!()
@@ -4415,7 +4417,7 @@ defmodule Brando.Content.Proposals do
     end
   end
 
-  # How each entry the proposal changed was before, found for all of them
+  # What each entry the proposal changed held before, found for all of them
   # before any is written. A locked field it wrote takes the role that wrote it;
   # one it took from a translation's source does not.
   defp undo_sources!(entries, record, receipt, undo, user) do
@@ -4456,7 +4458,7 @@ defmodule Brando.Content.Proposals do
 
   defp writes_locked?(_op, _user), do: false
 
-  defp undo_entry!({"new:" <> ref, schema, entry_id}, _sources, receipt, user) do
+  defp undo_entry!({"new:" <> ref, schema, entry_id}, _entries, _sources, receipt, user) do
     case receipt.mappings["translations"][ref] do
       nil -> delete_entry!(schema, entry_id, user)
       group -> delete_translation!(schema, entry_id, group, user)
@@ -4464,8 +4466,8 @@ defmodule Brando.Content.Proposals do
   end
 
   # A translation's answered work is opened again once its text is back.
-  defp undo_entry!({key, schema, entry_id}, sources, receipt, user) do
-    restore!(schema, entry_id, Map.fetch!(sources, key), user)
+  defp undo_entry!({key, schema, entry_id}, entries, sources, receipt, user) do
+    restore!(Map.fetch!(entries, key), Map.fetch!(sources, key), user)
 
     case (receipt.mappings["translated"] || %{})[key] do
       [_ | _] = items -> {:ok, _} = Translations.reopen_work(schema, entry_id, items)
@@ -4517,13 +4519,34 @@ defmodule Brando.Content.Proposals do
     )
   end
 
-  defp restore!(schema, id, source, user) do
-    case Brando.Revisions.set_entry_to_snapshot(schema, id, source, user) do
+  defp restore!(%schema{id: id} = entry, source, user) do
+    # A refusal rolls back: nothing is read after it
+    title = Catalog.describe(entry).title
+
+    case set_to_snapshot(schema, id, source, user) do
       {:ok, _entry} -> :ok
+      {:error, {:not_put_back, fields}} -> Error.fail!(not_put_back(title, schema, fields))
       {:error, {:module_in_trash, refusal}} -> Error.fail!(Brando.Content.module_in_trash_message(refusal, :revision))
       {:error, %Changeset{} = changeset} -> Error.fail!(translate_failed(changeset))
       {:error, reason} -> Error.fail!(dgettext("content_proposals", "Undo failed: %{reason}", reason: inspect(reason)))
     end
+  end
+
+  # What a row referred to is gone, and the row has no validation for it
+  defp set_to_snapshot(schema, id, source, user) do
+    Brando.Revisions.set_entry_to_snapshot(schema, id, source, user)
+  rescue
+    _ in Ecto.ConstraintError -> {:error, {:not_put_back, Map.keys(source) -- [:__struct__, :__meta__, :id]}}
+  end
+
+  defp not_put_back(title, schema, fields) do
+    dgettext(
+      "content_proposals",
+      "%{entry} cannot be put back as it was. This would come out differently: %{fields}. Another entry may have taken the value, or what it referred to may be deleted. Nothing was changed.",
+      entry: title,
+      fields:
+        Enum.map_join(fields, ", ", &Transfer.Labels.field(schema, String.replace_prefix(to_string(&1), "entry_", "")))
+    )
   end
 
   defp delete_entry!(schema, id, user) do

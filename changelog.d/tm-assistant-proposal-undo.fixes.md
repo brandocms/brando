@@ -3,6 +3,8 @@
   In a release, run `bin/my_app eval "MyApp.ReleaseTasks.migrate()"` from the new release.
   A proposal applied before the upgrade can still be undone when what its receipt holds is certain to be how the entry was. Otherwise undo is refused and names the entry: set it back by hand, or restore one of its revisions.
 
+- Undoing a proposal is refused, and nothing changed, when an entry cannot come back as it was: another entry has taken its address, or an image or page it referred to is deleted. The message names the fields.
+
 - Undoing a proposal that translated a field its form locks takes the role that may change that field.
 
 - Undoing a proposal no longer overwrites an edit saved while it ran: undo is refused and the edit stays.

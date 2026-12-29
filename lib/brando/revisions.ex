@@ -26,6 +26,8 @@ defmodule Brando.Revisions do
   alias Brando.Cache
   alias Brando.Content
   alias Brando.Content.BlockIdentity
+  alias Brando.Content.Proposals.Baseline
+  alias Brando.Content.Transfer.EntryCodec
   alias Brando.Query
   alias Brando.Repo
   alias Brando.Revisions.Revision
@@ -481,10 +483,14 @@ defmodule Brando.Revisions do
   Restore an entry to `snapshot`, a copy of it kept outside the revisions
   (`Brando.Content.Proposals.Baseline`): `decode_snapshot/3` gives it.
 
+  It is put back exactly or not at all. When the entry would come out holding
+  something else, `{:error, {:not_put_back, fields}}` names what: an address
+  another entry has taken since, a reference to a record that is gone.
+
   As `set_entry_to_revision/5`, except that:
 
     * a field or an association the snapshot does not hold keeps what the entry
-      has now;
+      has now, and a colour that is not valid is left as it is stored;
     * a block whose row is gone comes back as a new row, under its uid;
     * its blocks keep the module version they had, instead of being synced to
       their modules;
@@ -522,9 +528,13 @@ defmodule Brando.Revisions do
         lock_entry!(entry_schema, entry_id)
 
         {target_entry, revision} = fetch.()
-        target_entry = if revision, do: target_entry, else: unlink_gone_blocks(entry_schema, target_entry)
-        target_entry = clear_invalid_colors(target_entry, entry_schema, entry_id)
-        current_entry = load_for_restore(entry_schema, entry_id)
+
+        target_entry =
+          if revision,
+            do: clear_invalid_colors(target_entry, entry_schema, entry_id),
+            else: unlink_gone_blocks(entry_schema, target_entry)
+
+        current_entry = load_for_restore(entry_schema, entry_id, revision)
 
         # An entry in the trash is not published (the scheduled revision's
         # job is cancelled). Read under the lock, so trashing can't slip in.
@@ -535,7 +545,7 @@ defmodule Brando.Revisions do
 
         current_entry =
           if restore_missing_block_links!(entry_schema, entry_id, target_entry),
-            do: load_for_restore(entry_schema, entry_id),
+            do: load_for_restore(entry_schema, entry_id, revision),
             else: current_entry
 
         # A snapshot is put back whole; the caller answers for who may
@@ -553,6 +563,7 @@ defmodule Brando.Revisions do
              {:ok, updated_entry} <- Query.update(changeset),
              {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),
              {:ok, updated_entry} <- recompute_derived(updated_entry),
+             :ok <- check_put_back(target_entry, revision),
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
@@ -621,6 +632,25 @@ defmodule Brando.Revisions do
   defp load_for_restore(entry_schema, entry_id),
     do: entry_schema |> Repo.get!(entry_id) |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema))
 
+  # A snapshot holds everything the entry owns, the rows of its rows too, and
+  # is cast onto the same. A revision holds what the preloads name.
+  defp load_for_restore(entry_schema, entry_id, nil),
+    do: entry_schema |> load_for_restore(entry_id) |> EntryCodec.preload()
+
+  defp load_for_restore(entry_schema, entry_id, _revision), do: load_for_restore(entry_schema, entry_id)
+
+  # What a snapshot holds is there now, or nothing is restored. On the way it
+  # can become something else: an address that is taken gets a number, and a
+  # reference that is gone keeps the one the entry has.
+  defp check_put_back(%entry_schema{id: id} = snapshot, nil) do
+    case Baseline.differing(snapshot, Baseline.complete(Repo.get!(entry_schema, id))) do
+      [] -> :ok
+      fields -> {:error, {:not_put_back, fields}}
+    end
+  end
+
+  defp check_put_back(_target_entry, _revision), do: :ok
+
   # A block of a module in the trash that the entry does not hold now does
   # not come back (`Content.Blocks.guard_written_modules/2`). Checked
   # against the entry before the restore reattaches the detached blocks it
@@ -636,14 +666,13 @@ defmodule Brando.Revisions do
   # behind them; none shows a revision's old settings while it counts as
   # current. A snapshot's are put back at the version they had, also one
   # behind its module. The entry comes back as stored, for whoever has it open.
-  defp settle_blocks(entry_schema, entry, target_entry, revision) do
-    restored = index_blocks(entry_schema, target_entry)
+  defp settle_blocks(entry_schema, entry, target_entry, nil) do
+    restore_module_versions(index_blocks(entry_schema, entry), index_blocks(entry_schema, target_entry))
+    {:ok, load_for_restore(entry_schema, entry.id)}
+  end
 
-    settled =
-      if revision,
-        do: Content.Blocks.sync_restored_blocks(entry, restored),
-        else: restore_module_versions(index_blocks(entry_schema, entry), restored)
-
+  defp settle_blocks(entry_schema, entry, target_entry, _revision) do
+    settled = Content.Blocks.sync_restored_blocks(entry, index_blocks(entry_schema, target_entry))
     {:ok, if(settled == [], do: entry, else: load_for_restore(entry_schema, entry.id))}
   end
 
@@ -664,8 +693,6 @@ defmodule Brando.Revisions do
 
     for {version, ids} <- Enum.group_by(changed, &elem(&1, 0), &elem(&1, 1)),
         do: Repo.update_all(from(b in Content.Block, where: b.id in ^ids), set: [module_version: version])
-
-    changed
   end
 
   # A page's trail is computed from its parents, not content of the revision:

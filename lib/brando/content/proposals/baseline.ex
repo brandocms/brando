@@ -148,25 +148,29 @@ defmodule Brando.Content.Proposals.Baseline do
   end
 
   @doc """
-  The entry as it was before the proposal of `receipt` changed it, for
-  `Brando.Revisions.set_entry_to_snapshot/4`, or `:error` when nothing stored
-  is certain to be that. `entry` is the entry as the proposal left it.
+  What the entry held before the proposal of `receipt` that it no longer does,
+  for `Brando.Revisions.set_entry_to_snapshot/4`, or `:error` when nothing
+  stored is certain to be how it was. `entry` is the entry as the proposal left
+  it. What the proposal left alone is not put back, so it stays as it is stored.
   """
   @spec source(undo(), Receipt.t(), String.t(), struct(), [struct()]) :: {:ok, struct()} | :error
   def source(undo, %Receipt{} = receipt, key, %schema{id: id} = entry, operations) do
     before = receipt.before[key] || %{}
+    entry = complete(entry)
     fields = changed_fields(operations, {schema, id})
 
-    with false <- Enum.any?(fields, &sensitive?(schema, &1)),
-         :error <- from_document(undo.documents[key], entry),
-         # The revision and the snapshot are checked against a fingerprint of
-         # what the snapshot holds. A list it leaves out is anyone's guess, also
-         # when the revision and the entry agree on it.
-         true <- Enum.all?(fields, &is_map_key(before["entry"] || %{}, &1)),
-         :error <- from_revision(before, entry) do
-      from_snapshot(before, entry)
-    else
-      {:ok, source} -> {:ok, source}
+    source =
+      with false <- Enum.any?(fields, &sensitive?(schema, &1)),
+           :error <- from_document(undo.documents[key], entry),
+           # The revision and the snapshot are checked against a fingerprint of
+           # what the snapshot holds. A list it leaves out is anyone's guess, also
+           # when the revision and the entry agree on it.
+           true <- Enum.all?(fields, &is_map_key(before["entry"] || %{}, &1)),
+           :error <- from_revision(before, entry),
+           do: from_snapshot(before, entry)
+
+    case source do
+      {:ok, before} -> {:ok, Map.take(before, [:__struct__, :__meta__, :id | differing(before, entry)])}
       _ -> :error
     end
   end
@@ -177,7 +181,7 @@ defmodule Brando.Content.Proposals.Baseline do
     with true <- digest(encoded) == digest,
          {:ok, document} <- Revisions.decode_snapshot(encoded, schema, id),
          true <- EntryCodec.fingerprint?(document, fingerprint),
-         true <- MapSet.subset?(withheld_rows(document), withheld_rows(complete(entry))) do
+         true <- MapSet.subset?(withheld_rows(document), withheld_rows(entry)) do
       {:ok, document}
     else
       _ -> :error
@@ -207,15 +211,9 @@ defmodule Brando.Content.Proposals.Baseline do
 
   defp from_revision(_before, _entry), do: :error
 
-  # What the entry still has is left out: a snapshot drops some keys of a map
-  # field, such as `updated_at`.
-  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, %schema{} = entry) do
+  defp from_snapshot(%{"entry" => %{} = snapshot, "fingerprint" => fingerprint}, %schema{}) do
     before = snapshot |> to_struct(schema) |> only(snapshot)
-    current = Params.snapshot(entry)
-
-    if Transfer.entry_fingerprint?(before, fingerprint),
-      do: {:ok, only(before, Map.reject(snapshot, fn {key, value} -> current[key] == value end))},
-      else: :error
+    if Transfer.entry_fingerprint?(before, fingerprint), do: {:ok, before}, else: :error
   rescue
     error ->
       Logger.warning(
@@ -242,6 +240,64 @@ defmodule Brando.Content.Proposals.Baseline do
   # Changed fields are named by strings, and may name no field
   defp sensitive?(schema, name),
     do: Enum.any?(schema.__schema__(:fields), &(to_string(&1) == name and Sensitive.field?(schema, &1)))
+
+  @doc """
+  The fields and associations of `expected` that `entry` (`complete/1`) holds
+  something else in. What `expected` does not hold is not compared. Rows are, by
+  their place and what they hold: one put back is a new row, with new ids.
+  """
+  @spec differing(struct(), struct()) :: [atom()]
+  def differing(%schema{} = expected, %schema{} = entry) do
+    {:row, expected} = held(expected, nil)
+    {:row, held} = held(entry, nil)
+
+    differing =
+      for {name, value} <- expected, not same?({:row, %{name => value}}, {:row, held}), do: {to_string(name), name}
+
+    differing |> Map.new() |> EntryCodec.without_derived(entry) |> Map.values()
+  end
+
+  defp same?({:row, expected}, {:row, held}),
+    do: Enum.all?(expected, fn {name, value} -> is_map_key(held, name) and same?(value, held[name]) end)
+
+  defp same?([_ | _] = expected, [_ | _] = held),
+    do: length(expected) == length(held) and expected |> Enum.zip(held) |> Enum.all?(fn {a, b} -> same?(a, b) end)
+
+  defp same?(expected, held), do: expected == held
+
+  # What `record`, a row of a `holder`, holds: values as in a snapshot, and rows
+  # without their ids, those of the rows they are in, who made them, and the
+  # numbers behind their order.
+  defp held(%schema{} = record, holder) do
+    associations = Enum.filter(schema.__schema__(:associations), &restored?(schema, &1, Map.get(record, &1)))
+
+    links =
+      for name <- schema.__schema__(:associations),
+          %Ecto.Association.BelongsTo{} = association <- [schema.__schema__(:association, name)],
+          association.related == holder or name in associations,
+          do: association.owner_key
+
+    left_out = if holder, do: [:id, :creator_id, :sequence | links], else: links
+
+    values =
+      record
+      |> Map.take((schema.__schema__(:fields) ++ associations) -- left_out)
+      # A row from before rows had one gets one when it is written
+      |> Map.reject(fn {name, value} -> name in [:uid, :sync_uid] and is_nil(value) end)
+
+    {:row, Map.new(values, fn {name, value} -> {name, held(name, value, schema)} end)}
+  end
+
+  # An empty text is saved as none
+  defp held(name, "", schema), do: held(name, nil, schema)
+
+  defp held(name, value, schema) do
+    case value do
+      [%_{} | _] = rows -> Enum.map(rows, &held(name, &1, schema))
+      %type{} -> if schema?(type), do: held(value, schema), else: Params.snapshot(%{name => value})
+      _ -> Params.snapshot(%{name => value})
+    end
+  end
 
   @doc """
   `entry` with everything it owns loaded, in a stable order: rows without an
@@ -292,7 +348,7 @@ defmodule Brando.Content.Proposals.Baseline do
   # out too, what is not loaded, and the records it only refers to by id (a
   # block's module, a picture's image).
   defp restorable(%schema{} = record) do
-    if function_exported?(schema, :__schema__, 1) do
+    if schema?(schema) do
       fields = Enum.filter(Map.keys(record), &Sensitive.field?(schema, &1))
       left_out = Enum.reject(schema.__schema__(:associations), &restored?(schema, &1, Map.get(record, &1)))
       :maps.map(fn _key, value -> restorable(value) end, Map.drop(record, fields ++ left_out))
@@ -315,6 +371,8 @@ defmodule Brando.Content.Proposals.Baseline do
         true
     end
   end
+
+  defp schema?(module), do: function_exported?(module, :__schema__, 1)
 
   defp digest(document), do: :sha256 |> :crypto.hash(document) |> Base.encode16(case: :lower)
 
