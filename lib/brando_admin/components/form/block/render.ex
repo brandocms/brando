@@ -1635,7 +1635,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   the params alone, so identity-only inputs would blank every field, and its
   `data` is a polymorphic embed whose shape is the whole nested block editor.
   It is not posted at all. The server puts it back from the block's form before
-  the cast (`Events.restore_unposted_refs/3`), as it does what `ref/1` does not
+  the cast (`Events.restore_unposted_refs/2`), as it does what `ref/1` does not
   post of the others.
 
   > #### Known gap {: .warning}

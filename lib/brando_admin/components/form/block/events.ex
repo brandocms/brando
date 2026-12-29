@@ -832,7 +832,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp restore_media(params, applied, socket, target) do
     params
     |> restore_programmatic_ref_media(applied)
-    |> restore_unposted_refs(applied, socket)
+    |> restore_unposted_refs(applied)
     |> restore_var_media(applied, socket.assigns[:owned_var_media], target)
     |> restore_row_media(socket, target)
   end
@@ -958,58 +958,49 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # of it. One without an id, in a block that is new, a copy or moved to
   # another parent, is made anew from what was posted. The page has no fields
   # for a ref the module shows only sometimes (`Render.carried_refs/1`), nor
-  # for some of what others hold, so the rest comes from the form. A ref is
-  # never removed on the page.
-  defp restore_unposted_refs(params, %{refs: [_ | _] = refs}, socket) do
-    posted = if is_map(params["refs"]), do: params["refs"], else: %{}
-    saved = saved_ref_names(socket)
-    restored = refs |> Enum.with_index() |> Enum.reduce(posted, &restore_unposted_ref(&1, &2, saved))
-    if restored == %{}, do: params, else: Map.put(params, "refs", restored)
+  # for some of what others hold, so the rest comes from the form. What the page
+  # sent before it heard of the save that gave the refs their ids gets them here.
+  #
+  # A ref is never removed on the page: one the form has stays, and one posted
+  # by an id the form does not have is gone (a reset, here or by another editor).
+  defp restore_unposted_refs(params, %{refs: refs}) when is_list(refs) do
+    posted = if is_map(params["refs"]), do: Map.filter(params["refs"], &is_map(elem(&1, 1))), else: %{}
+    {restored, left} = refs |> Enum.with_index() |> Enum.reduce({%{}, posted}, &restore_unposted_ref/2)
+    # An unsaved one the form lost with its process
+    unsaved = Map.filter(left, fn {_index, ref} -> blank?(ref["id"]) and not blank?(ref["name"]) end)
+    Map.put(params, "refs", Map.merge(unsaved, restored))
   end
 
-  defp restore_unposted_refs(params, _applied, _socket), do: params
+  defp restore_unposted_refs(params, _applied), do: params
 
-  # The page posts a saved ref by its id alone, and can have an id this form has
-  # not: what was typed while a save gave the ref its row, and handled after it,
-  # puts the ref in the form without one again.
-  defp saved_ref_names(%{assigns: %{form: form, belongs_to: belongs_to}}) do
-    case Block.get_block_changeset(form.source, belongs_to).data.refs do
-      refs when is_list(refs) ->
-        for %{id: id, name: name} when not is_nil(id) <- refs, into: %{}, do: {to_string(id), name}
+  defp restore_unposted_ref({ref, index}, {restored, posted}) do
+    case Enum.find(posted, &posted_ref?(&1, ref, index)) do
+      {key, params} ->
+        {Map.put(restored, key, restore_ref(params, ref)), Map.delete(posted, key)}
 
-      _not_loaded ->
-        %{}
+      nil ->
+        params = if ref.id, do: %{"id" => to_string(ref.id)}, else: ref_snapshot(ref)
+        {Map.put(restored, unused_index(Map.merge(posted, restored), index), params), posted}
     end
   end
 
-  defp restore_unposted_ref({ref, index}, posted, saved) do
-    case {Enum.find(posted, &posted_ref?(&1, ref, index, saved)), ref.id} do
-      {{key, params}, nil} ->
-        params = if is_map_key(saved, params["id"]), do: params, else: Map.delete(params, "id")
-        Map.put(posted, key, ref |> unposted_fields(params) |> Map.merge(params) |> restore_object_configs(ref.gallery))
-
-      {{key, params}, _saved} ->
-        Map.put(posted, key, restore_object_configs(params, ref.gallery))
-
-      {nil, nil} ->
-        Map.put(posted, unused_index(posted, index), ref_snapshot(ref))
-
-      {nil, _saved} ->
-        posted
+  # The block's settings, when open, post an index for each ref and nothing else
+  defp posted_ref?({key, params}, %{id: id, name: name}, index) do
+    cond do
+      not blank?(params["id"]) -> params["id"] == to_string(id)
+      name_posted = params["name"] -> name_posted == name
+      true -> key == to_string(index)
     end
   end
 
-  # By its place when there is no telling its name: the block's settings, when
-  # open, post an index for each ref and nothing else
-  defp posted_ref?({key, %{} = params}, %{id: nil, name: name}, index, saved) do
-    case params["name"] || saved[params["id"]] do
-      nil -> key == to_string(index)
-      posted -> posted == name
-    end
-  end
+  defp restore_ref(params, ref) do
+    params =
+      if blank?(params["id"]),
+        do: ref |> unposted_fields(params) |> Map.merge(params) |> Map.put("id", ref.id && to_string(ref.id)),
+        else: params
 
-  defp posted_ref?({_key, %{} = params}, %{id: id}, _index, _saved), do: params["id"] == to_string(id)
-  defp posted_ref?(_row, _ref, _index, _saved), do: false
+    restore_gallery(params, ref.gallery)
+  end
 
   # Its content is posted whole, or not at all
   defp unposted_fields(ref, params) do
@@ -1024,20 +1015,30 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     if is_map_key(posted, key), do: unused_index(posted, index + 1), else: key
   end
 
-  # Nor does the page post an unsaved gallery object's own settings
-  defp restore_object_configs(%{"gallery" => %{"gallery_objects" => %{} = posted}} = params, %{gallery_objects: held})
+  # Nor does the page post an unsaved gallery object's own settings, or the ids a
+  # save has given a gallery since
+  defp restore_gallery(%{"gallery" => %{"gallery_objects" => %{} = posted}} = params, %{gallery_objects: held} = gallery)
        when is_list(held) do
-    configs =
-      for {%{id: nil} = object, index} <- Enum.with_index(held),
+    objects =
+      for {object, index} <- Enum.with_index(held),
           row = posted[to_string(index)],
           is_map(row) and Enum.all?([:image_id, :video_id], &(row[to_string(&1)] == to_string(Map.get(object, &1)))),
           into: %{},
-          do: {to_string(index), Map.put_new(row, "config", object.config)}
+          do: {to_string(index), restore_object(row, object)}
 
-    put_in(params, ["gallery", "gallery_objects"], Map.merge(posted, configs))
+    params = put_in(params, ["gallery", "gallery_objects"], Map.merge(posted, objects))
+
+    if gallery.id && blank?(params["gallery"]["id"]),
+      do: params |> put_in(["gallery", "id"], to_string(gallery.id)) |> Map.delete("gallery_id"),
+      else: params
   end
 
-  defp restore_object_configs(params, _gallery), do: params
+  defp restore_gallery(params, _gallery), do: params
+
+  defp restore_object(row, %{id: nil, config: config}), do: Map.put_new(row, "config", config)
+  defp restore_object(row, %{id: id}), do: if(blank?(row["id"]), do: Map.put(row, "id", to_string(id)), else: row)
+
+  defp blank?(value), do: value in [nil, ""]
 
   defp restore_replaced_identifier(block_identifiers, identifier_id, replaced_changeset) do
     Enum.map(block_identifiers, fn block_identifier ->
