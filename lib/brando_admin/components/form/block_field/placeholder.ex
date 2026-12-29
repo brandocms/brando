@@ -154,11 +154,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Placeholder do
   attr :uid, :string, required: true
   attr :block, :map, required: true, doc: "from `describe/1`"
 
+  # Safari's Tab passes a button by, unless the page itself gives it a place in
+  # the tab order.
   def placeholder(assigns) do
     ~H"""
     <button
       id={"placeholder-#{@uid}"}
       type="button"
+      tabindex="0"
       class={["block-placeholder", !@block.active? && "is-deactivated", @block.collapsed? && "is-collapsed"]}
       phx-hook="Brando.BlockPlaceholder"
       data-block-placeholder={@uid}
