@@ -2186,15 +2186,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     send_update(Block, [id: component_id(ops, parent_uid), event: "insert_child", form: form, at: at] ++ opts)
   end
 
-  # A new block at `at` under `parent_uid`
+  # A new block at `at` under `parent_uid`, which another editor can have
+  # removed since the picker was opened
   defp insert_child(socket, parent_uid, block_cs, form, at) do
     uid = Changeset.get_field(block_cs, :uid)
-    socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, Ops.block_diff_params(block_cs)})
 
-    if Ops.known?(socket.assigns.block_ops, uid) do
-      show_child(socket.assigns.block_ops, parent_uid, form, at, scroll?: true)
+    if Ops.known?(socket.assigns.block_ops, parent_uid) do
+      socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, Ops.block_diff_params(block_cs)})
+      ops = socket.assigns.block_ops
+      if Ops.known?(ops, uid), do: show_child(ops, parent_uid, form, at, scroll?: true)
       refresh_live_preview(socket)
     else
+      send(self(), {:toast, gettext("Another editor removed the block you were changing.")})
       socket
     end
   end

@@ -24269,7 +24269,7 @@ msgstr "Denne mappen er for stor. Velg en mindre mappe med opptil 200 Markdown-f
 msgid "This footnote could not be found in this field."
 msgstr "Denne fotnoten ble ikke funnet i dette feltet."
 
-#: lib/brando_admin/components/form/block.ex
+#: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This footnote could not be found. Its marker may have been pasted without its content."
 msgstr "Denne fotnoten ble ikke funnet. Markøren kan ha blitt limt inn uten innholdet."
@@ -24397,7 +24397,7 @@ msgstr "Modulen er endret i admin etter at filen ble importert, så neste lagrin
 msgid "This module is also a file"
 msgstr "Denne modulen finnes også som fil"
 
-#: lib/brando_admin/components/form/block.ex
+#: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This module is not available in this collection."
 msgstr "Denne modulen er ikke tilgjengelig i denne samlingen."

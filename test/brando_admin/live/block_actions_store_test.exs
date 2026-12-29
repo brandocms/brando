@@ -216,6 +216,21 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       assert text(pasted) == "<p>Last</p>"
     end
 
+    test "takes nothing once a colleague has removed it, and the editor is told", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      view |> element("#block-#{c.uids.box} > .block-plus-wrapper .block-plus") |> render_click()
+      click(colleague, c.uids.box, "delete_block")
+      await(fn -> not has_element?(view, "#base-#{c.uids.box}") end)
+
+      view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.plain.id}"])) |> render_click()
+      assert_receive %Broadcast{event: "toast", payload: %{payload: "Another editor removed the block" <> _}}
+      save(view)
+      assert [%{uid: other}] = saved(c.page)
+      assert other == c.uids.other
+    end
+
     test "has its blocks reordered from the outline, and the move undone", c do
       view = open(c)
       unmount_block(view, c.uids.box)
@@ -258,6 +273,16 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       assert c.page |> saved() |> team_names() == ["Bob typed"]
     end
+  end
+
+  test "the picker offers a container and a fragment only for a place at the root", c do
+    view = open(c)
+    offered = fn -> attributes(view, ".module-picker-extras button", "phx-click") |> length() end
+
+    view |> element("#block-#{c.uids.box} > .block-plus-wrapper .block-plus") |> render_click()
+    assert offered.() == 0
+    view |> element("#base-block-#{c.uids.box} > .block-plus-wrapper .block-plus") |> render_click()
+    assert offered.() == 2
   end
 
   describe "collapsing from the field's menu" do
