@@ -17,6 +17,17 @@ function scrollToNode(node, offsetY = 0) {
   window.scrollTo({ top: Math.max(top, 0), behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
 }
 
+// The error of a field the form does not draw is rendered hidden: it has no
+// place to scroll to and no control to focus.
+const shownErrors = within => Array.from(within.querySelectorAll('.field-error')).filter(error => !error.closest('[hidden]'))
+
+// The control an error is about. A radio group carries the error for its radios
+// and takes no focus itself.
+const controlOf = error => {
+  const invalid = error.closest('.field-wrapper')?.querySelector('[aria-invalid="true"]')
+  return (invalid?.matches('[role="radiogroup"]') && invalid.querySelector('input[type="radio"]:not(:disabled)')) || invalid
+}
+
 export default app => ({
   mounted() {
     console.log('==> Brando/Admin mounted.')
@@ -59,10 +70,19 @@ export default app => ({
       window.open(url, '_blank', 'noopener')
     })
 
-    this.handleEvent('b:scroll_to_first_error', () => {
-      // The error of a field the form does not draw is rendered hidden: it
-      // has no place to scroll to and no control to focus.
-      const firstError = Array.from(Dom.all('.field-error')).find(($error) => !$error.closest('[hidden]'))
+    this.handleEvent('b:scroll_to_first_error', ({ block: uid }) => {
+      const [firstError] = shownErrors(document)
+      // The entry's own fields come first. Then the first block the save
+      // refused, which can be one that is not on the page yet.
+      const inBlock = firstError?.closest('.base-block')
+      const block = firstError && !inBlock ? null : uid || inBlock?.dataset.blockUid
+      if (block) {
+        visitBlock(block, at => {
+          const error = at && shownErrors(at)[0]
+          return error && { to: error, focus: controlOf(error) }
+        }, { inside: true, focus: true })
+        return
+      }
       if (!firstError) return
 
       // Scrolling alone leaves a keyboard or screen-reader user wherever they
@@ -70,19 +90,7 @@ export default app => ({
       // is wrong. Put the caret in the offending control instead; its
       // `aria-describedby` points back at this message, so it is read out on
       // arrival.
-      const wrapper = firstError.closest('.field-wrapper')
-      const invalid = wrapper && wrapper.querySelector('[aria-invalid="true"]')
-      // A radio group carries the error for its radios and takes no focus
-      // itself.
-      const control =
-        (invalid?.matches('[role="radiogroup"]') && invalid.querySelector('input[type="radio"]:not(:disabled)')) ||
-        invalid
-
-      const block = firstError.closest('.base-block')
-      if (block) {
-        visitBlock(block.dataset.blockUid, at => at && { to: firstError, focus: control }, { inside: true, focus: !!control })
-        return
-      }
+      const control = controlOf(firstError)
 
       // A negative offset stops short of the field and leaves it clear of
       // the top edge.

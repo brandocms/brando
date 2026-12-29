@@ -257,6 +257,46 @@ defmodule BrandoAdmin.BlockWindowTest do
     end
   end
 
+  describe "a refused save" do
+    test "names the first block it refused, which shows its error when it is drawn", c do
+      sized =
+        Fixtures.module!(c.current_user, "Sized", "{{ size }}",
+          vars: [
+            %{
+              type: "select",
+              key: "size",
+              label: "Size",
+              value: "half",
+              options: [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
+            }
+          ]
+        )
+
+      size = %{"type" => "select", "key" => "size", "label" => "Size", "value" => "half"}
+      options = [%{"label" => "Half", "value" => "half"}, %{"label" => "Full", "value" => "full"}]
+      sizes = fn uid -> %{"uid" => uid, "module_id" => sized.id, "vars" => [Map.put(size, "options", options)]} end
+      texts!(c, 20)
+      [box, one, two] = uids(3)
+      roots!(c, [container(box, [sizes.(one), sizes.(two)])])
+
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      show(colleague, [one, two])
+      set(colleague, two, @name, "gone")
+      await(fn -> Enum.any?(session(c).diffs, fn {uid, _diff} -> uid == two end) end)
+
+      view |> element("#page_form_form") |> render_submit()
+      assert_push_event(view, "b:submit", %{}, 5_000)
+      view |> element("#page_form_form") |> render_submit()
+      assert_push_event(view, "b:scroll_to_first_error", %{block: ^two}, 5_000)
+
+      show(view, [two])
+      assert attributes(view, "#block-#{two} .field-error", "class") == ["field-error"]
+      assert attributes(view, "#block-#{one} .field-error", "class") == []
+      assert typed(view, two, @name) == "gone"
+    end
+  end
+
   describe "what a placeholder says" do
     test "follows collapsing and moving blocks nobody has drawn", c do
       texts!(c, 20)
@@ -328,6 +368,12 @@ defmodule BrandoAdmin.BlockWindowTest do
   defp colleague(c) do
     user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+  end
+
+  defp session(c) do
+    session = Brando.EditSession.whereis(Brando.EditSession.ref_for(c.page))
+    {:ok, %{state: state}} = Brando.EditSession.fetch(session, :blocks)
+    state
   end
 
   # As the page asks, and hears when they are there

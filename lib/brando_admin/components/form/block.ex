@@ -1793,8 +1793,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     {drawn, waiting} =
       Enum.split_with(children, &(Window.mounts?(mounts, extract_uid(&1)) or child_field(&1, :type) == :slot))
 
-    children_forms =
-      Map.new(drawn, &{extract_uid(&1), to_change_form(&1, %{}, current_user_id)})
+    children_forms = Map.new(drawn, &{extract_uid(&1), child_seed(&1, current_user_id)})
 
     socket
     |> assign(:children_forms, children_forms)
@@ -2802,6 +2801,19 @@ defmodule BrandoAdmin.Components.Form.Block do
       id: "child_block_form-#{uid}"
     )
   end
+
+  @doc "The form a block in another mounts from: `child` is its row, or its changes."
+  def child_seed(child, user_id), do: child |> show_errors() |> to_change_form(%{}, user_id, action(child))
+
+  @doc """
+  A changeset whose errors show, if it has any: a form has those of a changeset
+  with an action, and an unused one has none.
+  """
+  def show_errors(%Changeset{valid?: false, action: nil} = changeset), do: %{changeset | action: :validate}
+  def show_errors(changeset), do: changeset
+
+  defp action(%Changeset{valid?: false}), do: :validate
+  defp action(_child), do: nil
 
   # The block's header already says what the datasource shows; its entries
   # are left out of the module's preview.

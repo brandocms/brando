@@ -10160,8 +10160,34 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:active_tab, tab_with_first_error)
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
     |> push_event("b:alert", %{title: error_title, html: error_msg, type: "error"})
-    |> push_event("b:scroll_to_first_error", %{})
+    # The page goes to the first error it shows in an entry field, else to this
+    # block, which it may have to bring first (`BlockField.Window`).
+    |> push_event("b:scroll_to_first_error", %{block: first_invalid_block(changeset, form)})
   end
+
+  # The uid of the first block with an error of its own, in the order the page
+  # shows them
+  defp first_invalid_block(changeset, form) do
+    Enum.find_value(form.blocks, fn %{name: name} ->
+      changeset |> get_change(:"entry_#{name}") |> List.wrap() |> Enum.find_value(&invalid_block/1)
+    end)
+  end
+
+  defp invalid_block(%Changeset{valid?: true}), do: nil
+  defp invalid_block(%Changeset{action: action}) when action in [:replace, :delete], do: nil
+  defp invalid_block(%Changeset{changes: %{block: %Changeset{} = block}}), do: invalid_block(block)
+
+  defp invalid_block(%Changeset{errors: errors, changes: changes} = block) do
+    {children, own} = Map.pop(changes, :children, [])
+
+    if errors != [] or not Enum.all?(Map.values(own), &valid_change?/1),
+      do: get_field(block, :uid),
+      else: Enum.find_value(children, &invalid_block/1)
+  end
+
+  defp valid_change?(%Changeset{valid?: valid?}), do: valid?
+  defp valid_change?(changes) when is_list(changes), do: Enum.all?(changes, &valid_change?/1)
+  defp valid_change?(_value), do: true
 
   # The fields `changeset` refuses, apart from those in a `one_of` or
   # `exactly_one_of` set, as `{drawn, undrawn}` by `form`.

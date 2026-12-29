@@ -850,7 +850,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp initialize_blocks(socket, assigns) do
     socket
-    # Until the field opens (`open_window/2`)
+    # Until the field opens (`open_window/2`). One that starts over draws what
+    # it had: LiveView can still have those blocks (`"remount"`).
+    |> assign(:redrawn, Map.keys(socket.assigns[:seed_forms] || %{}))
     |> assign(seed_forms: nil, mounts: %{}, placeholders: %{})
     |> assign_ops(Ops.from_entry_blocks(assigns.entry_blocks || []))
     # Bare id, not a selector — consumed by `data-ui-modal-show`.
@@ -884,8 +886,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp open_window(socket, false), do: socket
 
   defp open_window(%{assigns: %{focus: nil}} = socket, true) do
-    %{block_ops: ops, window: window} = socket.assigns
-    socket |> assign(:seed_forms, %{}) |> draw_roots(ops.order, Window.first(ops, window))
+    %{block_ops: ops, window: window, redrawn: redrawn} = socket.assigns
+    mounts = ops |> Window.first(window) |> MapSet.union(MapSet.new(redrawn))
+    socket |> assign(:seed_forms, %{}) |> draw_roots(ops.order, mounts)
   end
 
   defp open_window(socket, true), do: socket |> assign(:seed_forms, %{}) |> place_roots()
@@ -965,10 +968,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     children = children_by_parent(socket.assigns.block_ops, root, uids)
 
     if children != [] do
-      block = shown_root(socket, root)
+      form = stored_form(socket, saved_ops(socket), root)
+      user_id = socket.assigns.current_user.id
 
+      # What the root would mount them from now
       for {parent, uids} <- children do
-        forms = Map.new(uids, &{&1, block |> find_in(&1) |> Block.to_change_form(%{}, socket.assigns.current_user.id)})
+        forms = Map.new(uids, &{&1, form.source |> block_changeset(root, &1) |> Block.child_seed(user_id)})
         send_to_block(socket, parent, event: "show_children", forms: forms, mounts: mounts)
       end
     end
@@ -1030,12 +1035,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp as_saved?(socket, saved, root),
     do: Ops.known?(saved, root) and Ops.changed_roots(saved, socket.assigns.block_ops, [root]) == []
 
+  # What a root mounts from
   defp stored_form(socket, saved, root) do
     if as_saved?(socket, saved, root) do
       %{block_module: block_module, current_user: user} = socket.assigns
       to_change_form(block_module, materialize_base_struct(socket, root), %{}, user.id)
     else
-      materialized_form(socket, socket.assigns.block_ops, root)
+      materialized_form(socket, socket.assigns.block_ops, root, errors: true)
     end
   end
 
@@ -1988,18 +1994,33 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # dropped: a form reads a field from `params` before `data`, so a mounted
   # block would otherwise take its untouched children as raw param maps
   # (`block[:children].value`) instead of the rows.
-  defp materialized_form(socket, %Ops{} = ops, root_uid) do
+  defp materialized_form(socket, %Ops{} = ops, root_uid, opts \\ []) do
     # A moved child mounts with the identity a save would write.
     socket
     |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
-    |> as_shown(socket)
+    |> as_shown(socket, opts)
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
   # What a form is made of. Without params: they say what the changes do, and a
   # block casts the forms of the blocks in it once more, over them.
-  defp as_shown(changeset, socket),
-    do: changeset |> map_changesets(&%{&1 | params: nil}) |> show_galleries(socket.assigns.current_user.id)
+  #
+  # With `errors:`, its invalid fields show theirs. An error shows at an input
+  # that has been used, one there are params for, and a block that is drawn
+  # because a save refused it has never been typed in here.
+  defp as_shown(changeset, socket, opts \\ []) do
+    {params, changeset} =
+      if opts[:errors], do: {&invalid_params/1, Block.show_errors(changeset)}, else: {fn _changeset -> nil end, changeset}
+
+    changeset |> map_changesets(&%{&1 | params: params.(&1)}) |> show_galleries(socket.assigns.current_user.id)
+  end
+
+  defp invalid_params(%{errors: []}), do: nil
+
+  defp invalid_params(%{errors: errors, params: params}) do
+    invalid = Map.take(params || %{}, Enum.map(errors, fn {field, _error} -> to_string(field) end))
+    if invalid != %{}, do: Map.reject(invalid, fn {_field, value} -> is_map(value) or is_list(value) end)
+  end
 
   # A ref of a block moved to another parent has only the id of a gallery that
   # was not changed (`Ops.moved_params/2`). In a form it also has what the
