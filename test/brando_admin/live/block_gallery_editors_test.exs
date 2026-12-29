@@ -11,6 +11,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
   alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
+  alias BrandoAdmin.Components.Form
 
   @gallery ~w(entry_block block refs 0 gallery)
 
@@ -77,6 +78,74 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       post(b, c, put_in(drawn, @gallery ++ ["drop_gallery_object_ids"], ["", "2"]), ["drop_gallery_object_ids"])
       for view <- [a, b], do: await(fn -> Enum.sort(shown(view, c)) == [a: "0", b: "1", c: ""] end)
     end
+  end
+
+  # A new block's pictures have no ids until it is saved, so only their texts
+  # tell the two uses of the image apart
+  describe "in a new block with an image twice," do
+    @describetag album: "aba"
+
+    setup c do
+      {a, b} = editors(c)
+      hook_block(a, c, "duplicate_block", %{})
+      copy = %{c | uid: hd(blocks(a) -- [c.uid])}
+      await_selector(b, "#block-#{copy.uid} .gallery-object")
+      assert shown(a, copy) == [a: "0", b: "1", a: "2"]
+      %{a: a, b: b, copy: copy}
+    end
+
+    for {theirs, shown} <- [
+          {{:drag, 2, 0}, [d: "2", a: "0", b: "1"]},
+          {{:drop, 0}, [b: "1", d: "2"]},
+          {{:drop, 2}, [a: "0", b: "1"]}
+        ] do
+      @tag theirs: theirs, shown: shown
+      test "a copy from the image editor goes to the use it was made from (#{inspect(theirs)} since)",
+           %{copy: copy} = c do
+        hook(c.a, copy, "open_image_editor", %{"image_id" => to_string(image(c, "a").id), "index" => 2})
+
+        # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
+        %{edit_image: %{block_target: {module, id}} = edit} = component(c.a, Form)
+        edit = Map.take(edit, [:old_image_id, :gallery_object])
+        change(c.b, copy, c.theirs)
+        await(fn -> shown(c.a, copy) == shown(c.b, copy) end)
+        reply = [id: id, event: "image_editor_new_copy", new_image: image(c, "d")] ++ Map.to_list(edit)
+        Phoenix.LiveView.send_update(c.a.pid, module, reply)
+        for view <- [c.a, c.b], do: await(fn -> shown(view, copy) == c.shown end)
+        ends_with(copy, c.a, c.shown)
+      end
+    end
+
+    test "an open popover stays with its use of the image", %{copy: copy} = c do
+      id = to_string(image(c, "a").id)
+      hook(c.a, copy, "open_text_editor", %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption"})
+      change(c.b, copy, {:drag, 2, 0})
+      await(fn -> shown(c.a, copy) == [a: "2", a: "0", b: "1"] end)
+
+      # Sent before the browser drew the change
+      params = %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption", "value" => "<p>Typed</p>"}
+      hook(c.a, copy, "save_object_text", params)
+      for view <- [c.a, c.b], do: await(fn -> shown(view, copy) == [a: "<p>Typed</p>", a: "0", b: "1"] end)
+    end
+  end
+
+  # The page says what it showed at the click (`b:media-picker:click`)
+  @tag album: "aba"
+  test "a click in the picker changes nothing when a colleague has made the same choice since", c do
+    {a, b} = editors(c)
+
+    click = fn view, letter, pick ->
+      hook(view, c, "select_image", %{"id" => to_string(image(c, letter).id), "pick" => pick})
+    end
+
+    click.(b, "c", "true")
+    await(fn -> length(shown(a, c)) == 4 end)
+    click.(a, "c", "true")
+    assert shown(a, c) == [a: "0", b: "1", a: "2", c: ""]
+    click.(b, "a", "false")
+    await(fn -> length(shown(a, c)) == 2 end)
+    click.(a, "a", "false")
+    for view <- [a, b], do: await(fn -> shown(view, c) == [b: "1", c: ""] end)
   end
 
   ## The block
@@ -146,16 +215,34 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     settle(view)
   end
 
-  defp hook(view, event, params) do
-    view |> with_target(cid_of(view, ".gallery-upload-wrapper")) |> render_click(event, params)
+  defp hook(view, c, event, params) do
+    [id] =
+      view |> render() |> Floki.parse_document!() |> Floki.attribute("#block-#{c.uid} .gallery-upload-wrapper", "id")
+
+    view |> with_target(cid_of(view, "##{id}")) |> render_click(event, params)
     settle(view)
+  end
+
+  defp hook_block(view, c, event, params) do
+    view |> with_target(cid_of(view, form(c))) |> render_click(event, params)
+    settle(view)
+  end
+
+  defp blocks(view) do
+    for id <- view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^=entry_block_form-]", "id"),
+        do: String.replace_prefix(id, "entry_block_form-", "")
+  end
+
+  defp component(view, module) do
+    {components, _, _} = :sys.get_state(view.pid).components
+    Enum.find_value(components, fn {_cid, {held, _, assigns, _, _}} -> held == module && assigns end)
   end
 
   # An upload
   defp change(view, c, {:add, letter}), do: BlockMedia.deliver(view, c.uid, "block_ref_gallery", image(c, letter))
 
   # In the picker
-  defp change(view, c, {:pick, letter}), do: hook(view, "select_image", %{"id" => to_string(image(c, letter).id)})
+  defp change(view, c, {:pick, letter}), do: hook(view, c, "select_image", %{"id" => to_string(image(c, letter).id)})
 
   defp change(view, c, {:drop, index}) do
     path = ["drop_gallery_object_ids"]

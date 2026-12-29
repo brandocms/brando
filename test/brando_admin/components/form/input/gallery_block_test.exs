@@ -941,7 +941,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert assigns.action == :set_edit_image_from_block
       assert assigns.old_image_id == image_id
       target = assigns.gallery_object
-      assert target == %{gallery_object_id: second.id, placement: {:image, to_string(image_id), 1}}
+      assert %{gallery_object_id: id, placement: {:image, _, 1}} = target
+      assert id == second.id
 
       {:ok, socket} =
         GalleryBlock.update(
