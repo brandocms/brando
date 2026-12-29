@@ -21,10 +21,12 @@ defmodule Brando.EditSessionTest do
 
   defp new_ref, do: EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
 
-  # An editor in its own process: joins, applies its own ops optimistically
-  # (`Replica`), casts them, and applies whatever the session broadcasts.
+  # An editor in its own process, with an account of its own: joins, applies its
+  # own ops optimistically (`Replica`), casts them, and applies whatever the
+  # session broadcasts.
   defp editor(ref, base \\ rows(), opts \\ []) do
     test = self()
+    opts = Keyword.put_new_lazy(opts, :user_id, fn -> System.unique_integer([:positive]) end)
 
     pid =
       spawn_link(fn ->
@@ -183,6 +185,26 @@ defmodule Brando.EditSessionTest do
       assert replica.pending == []
     end
 
+    test "the session and every editor say the same about whose work it is" do
+      ref = new_ref()
+      {ann, _} = editor(ref, rows(), user_id: :ann, form: :default)
+      {bob, _} = editor(ref, rows(), user_id: :bob, form: :short)
+
+      send(ann, {:local, anchor("a", "ann")})
+      send(ann, {:local, {:insert, "n", :end, %{}}})
+      settled(ann, ref)
+      settled(bob, ref)
+      send(bob, {:local, {:set_field, "n", ["block", "anchor"], "bob", 0}})
+
+      assert {shown, state} = settled(bob, ref)
+      assert shown == state
+      assert {^state, ^state} = settled(ann, ref)
+      assert [%{author_id: :ann, form: :default, id: first}] = Ops.marks(state, "a")[["block", "anchor"]]
+      assert [%{author_id: :ann, id: second}] = Ops.marks(state, "n").inserted
+      assert [%{author_id: :bob, form: :short}] = Ops.marks(state, "n")[["block", "anchor"]]
+      assert first != second
+    end
+
     test "a field this editor set keeps its value until the session confirms it" do
       path = ["block", "anchor"]
       replica = Replica.new(%{}, %{session: self(), epoch: 1, rev: 0, state: rows()}, nil)
@@ -316,7 +338,7 @@ defmodule Brando.EditSessionTest do
 
       data = Data.mark_save(data, @field, :client, 0)
       {:ok, data} = Data.apply_op(data, @field, {:update, "b", %{"block" => %{"anchor" => "y"}}})
-      assert [{2, _op}] = data.fields[@field].log
+      assert [{2, _op, _by}] = data.fields[@field].log
 
       {:ok, data, []} = Data.rebase(data, @field, rows(), {:after, 1, :client})
       assert data.fields[@field].log == []
@@ -1360,7 +1382,7 @@ defmodule Brando.EditSessionTest do
     test "an editor whose own process wrote outside the editor is asked too" do
       ref = new_ref()
       Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()}, user_id: 1)
       EditSession.submit(info.session, @field, anchor("b", "my work"), 1)
       assert_receive {:edit_session, @field, %{kind: :op}}
       me = self()
@@ -1373,7 +1395,7 @@ defmodule Brando.EditSessionTest do
     test "when nobody can bring the work back, those it concerns are told at once" do
       ref = new_ref()
       Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()}, user_id: 1)
       EditSession.submit(info.session, @field, anchor("b", "my work"), 1)
       assert_receive {:edit_session, @field, %{kind: :op}}
       me = self()

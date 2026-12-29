@@ -6314,6 +6314,7 @@ defmodule BrandoAdmin.Components.Form do
             block_module={block_module}
             block_field={block_field}
             form_name={@fields_seed.form.name}
+            named_form={@form_blueprint.name}
             opts={field_opts}
             hidden={block_field in @hidden_block_fields}
             id={"#{@id}-blocks-#{block_field}"}

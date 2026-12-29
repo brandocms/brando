@@ -100,6 +100,10 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     state
   end
 
+  # The accounts whose unsaved work a block holds
+  def authors(page, uid),
+    do: page |> session_state() |> Ops.marks(uid) |> BlockField.Authors.accounts() |> Enum.sort()
+
   # Save and close rebases the session too. Without it the other editor's
   # session would keep the new block as unsaved and every later save of theirs
   # would fail with "uid has already been taken".
@@ -413,6 +417,32 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     save_write(a)
     await(fn -> Map.new(texts(c.identity))[new] == "<p>typed while saving</p>" end)
     assert Process.alive?(a.pid)
+    assert block_count(new) == 1
+  end
+
+  # The deleted block's snapshot predates the save that gave it its rows. Put
+  # back as it was then, the next save would insert it again, and be refused.
+  test "undoing a delete made while a save ran brings the saved block back, not a new one", c do
+    a = open(c.conn, c.identity)
+    insert_block(a, c, 0)
+    await(fn -> new_uid(a, c.uids) != nil end)
+    new = new_uid(a, c.uids)
+    type(a, new, "<p>saved</p>")
+    stay(a)
+    save_read(a)
+
+    Phoenix.LiveView.send_update(a.pid, BlockField, id: @block_field, event: "delete_block", uid: new)
+    a |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+    await_selector(a, "#entry_block_form-#{new}")
+    save_write(a)
+    await(fn -> shows_saved?(a, new) end)
+    assert session_state(c.identity).statuses[new] == :persisted
+
+    type(a, new, "<p>after the undo</p>")
+    stay(a)
+    save_read(a)
+    save_write(a)
+    await(fn -> Map.new(texts(c.identity))[new] == "<p>after the undo</p>" end)
     assert block_count(new) == 1
   end
 
@@ -949,6 +979,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     await(fn -> session_state(c.identity).statuses[kept] == :inserted end)
     await(fn -> shown_text(a, kept) == "<p>B's work, B gone</p>" end)
     assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
+
+    # A's page put it back, and it is still B's work alone
+    assert authors(c.identity, kept) == [c.other.id]
   end
 
   # Two editors in one block that another write removes: one of them brings

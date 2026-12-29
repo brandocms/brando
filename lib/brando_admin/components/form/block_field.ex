@@ -111,6 +111,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.AIAction
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.BlockField.AssistantHint
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Outline
@@ -358,7 +359,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # (`keep_saved`, `Form.Translation.restore_changeset/1`).
   def update(%{event: "restore_draft", source: :translation, changesets: changesets, entry_blocks: originals}, socket) do
     held = Enum.reject(changesets, &(&1.action == :replace))
-    {:ok, restore_draft(socket, held, originals, place?: true)}
+    {:ok, restore_draft(socket, held, originals, place?: true, source: :translation)}
   end
 
   def update(%{event: "restore_draft", changesets: changesets, entry_blocks: originals}, socket),
@@ -974,6 +975,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     join_opts = [
       user_id: user.id,
+      form: socket.assigns.named_form,
       read_only: read_only?(socket),
       changed: Keyword.get(opts, :changed, []),
       unconfirmed: opts[:unconfirmed],
@@ -1123,6 +1125,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp keyed(%{assigns: %{edit_session: %Replica{}, block_ops: ops}}, op), do: Ops.keyed(ops, op)
   defp keyed(_socket, op), do: op
 
+  # Whose work this editor's next op is, by the name the session gives it.
+  # Without a session the field names it, for the one it joins with it.
+  defp next_operation(%{assigns: %{edit_session: %Replica{} = replica}}), do: Replica.next_by(replica)
+  defp next_operation(socket), do: own_operation(socket)
+
+  defp own_operation(%{assigns: %{current_user: user, named_form: form}}),
+    do: Authors.operation(user.id, form, Ecto.UUID.generate())
+
   # Someone who may not change the entry follows the others but sends nothing.
   defp submit_to_session(%{assigns: %{edit_session: %Replica{read_only: true}}} = socket, _op), do: socket
 
@@ -1270,6 +1280,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # not read, or render, as a root of its own.
   # A copy of a new block the session has in another version (`copy?`)
   # goes right after it, whole: the session's block stays as it is.
+  #
+  # The copy is the work of those whose work it holds, not of the editor who
+  # brings it back (`Ops.copied_authors/4`).
   defp rescue_payload(socket, %Ops{} = old, %Ops{} = new, %{copy?: true, group: group, kept: kept}, _worked) do
     with true <- Ops.known?(old, group) and Ops.known?(new, group),
          %{} = block <- rescued_block(socket, old, group) do
@@ -1335,13 +1348,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp place_rescued(socket, old, group, block, parent, kept, at \\ :end)
 
-  defp place_rescued(_socket, _old, _group, block, parent, kept, at) when is_binary(parent),
-    do: {:child, parent, block, at, kept}
+  defp place_rescued(socket, old, group, block, parent, kept, at) when is_binary(parent),
+    do: {:child, parent, block, rescued_authors(socket, old, group, block), at, kept}
 
   defp place_rescued(socket, old, group, block, nil, kept, at) do
     with %{} = entry_block <- rescued_params(socket, old, group),
-         do: {:root, Map.put(entry_block, "block", block), at, kept}
+         do: {:root, Map.put(entry_block, "block", block), rescued_authors(socket, old, group, block), at, kept}
   end
+
+  defp rescued_authors(socket, old, group, block), do: Ops.copied_authors(old, group, block, &saved_block(socket, &1))
 
   defp rescued_block(socket, old, uid) do
     case rescued_params(socket, old, uid) do
@@ -1496,10 +1511,28 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # well, get new ones. Nothing else changes: a `"uid"` inside a ref's data
   # is the data's own, except footnote markers in its text, which name the
   # blocks of the copy by their new uids (as a duplicate's do).
-  defp rename_copy(%{"uid" => uid} = block, kept) do
+  defp rename_copy(%{"uid" => uid} = block, authors, kept) do
     suffix = String.replace_prefix(kept, uid, "")
     mapping = block |> subtree_uids() |> Map.new(&{&1, &1 <> suffix})
-    block |> rename_block(suffix) |> remap_copy_markers(mapping)
+    copy = rename_block(block, suffix)
+    {remap_copy_markers(copy, mapping), rename_authors(authors, block, copy)}
+  end
+
+  # The copy's blocks and their refs have uids of their own
+  defp rename_authors(authors, %{"uid" => uid} = block, copy) do
+    refs = [block, copy] |> Enum.map(&Enum.map(&1["refs"] || [], fn ref -> ref["uid"] end)) |> Enum.zip() |> Map.new()
+
+    marks =
+      Authors.rename(authors[uid] || %{}, fn
+        _above, "refs", {"uid", ref} -> {"uid", refs[ref] || ref}
+        _above, _key, identity -> identity
+      end)
+
+    [block["children"] || [], copy["children"] || []]
+    |> Enum.zip()
+    |> Enum.reduce(authors |> Map.delete(uid) |> Map.put(copy["uid"], marks), fn {child, child_copy}, authors ->
+      rename_authors(authors, child, child_copy)
+    end)
   end
 
   defp subtree_uids(%{"uid" => uid} = block),
@@ -1539,9 +1572,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
   end
 
-  defp reinsert(socket, {:root, params, at, kept}) do
-    params = Map.update!(params, "block", &rename_copy(&1, kept))
-    uid = params["block"]["uid"]
+  defp reinsert(socket, {:root, params, authors, at, kept}) do
+    {block, authors} = rename_copy(params["block"], authors, kept)
+    params = Map.put(params, "block", block)
+    uid = block["uid"]
+    authors = Map.update!(authors, uid, &Authors.from_entry_block/1)
 
     form =
       socket
@@ -1553,16 +1588,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket =
       socket
       |> put_seed_form(uid, form)
-      |> apply_block_op({:insert, uid, position(socket, nil, at), params}, :replay)
+      |> apply_block_op({:insert, uid, position(socket, nil, at), params, authors}, :replay)
 
     {socket, uid}
   end
 
   # Under a block that is still there: its root shows it once it has it.
-  defp reinsert(socket, {:child, parent, block, at, kept}) do
-    block = rename_copy(block, kept)
+  defp reinsert(socket, {:child, parent, block, authors, at, kept}) do
+    {block, authors} = rename_copy(block, authors, kept)
     uid = block["uid"]
-    socket = apply_block_op(socket, {:insert_child, parent, uid, position(socket, parent, at), block}, :replay)
+    socket = apply_block_op(socket, {:insert_child, parent, uid, position(socket, parent, at), block, authors}, :replay)
 
     socket =
       if Ops.known?(socket.assigns.block_ops, uid),
@@ -1750,8 +1785,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # remove blocks compare every root. A child inserted under another parent
   # (`move_child`) changes the root it left too, which `shown` still has it
   # under.
-  defp hint_uids({:insert_child, parent_uid, uid, _at, _params}, %Ops{} = shown),
-    do: Enum.uniq([parent_uid | List.wrap(shown.parents[uid])])
+  defp hint_uids(op, %Ops{} = shown) when elem(op, 0) == :insert_child,
+    do: Enum.uniq([elem(op, 1) | List.wrap(shown.parents[elem(op, 2)])])
 
   defp hint_uids(op, _shown), do: hint_uids(op)
 
@@ -1945,8 +1980,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # Seed from the saved entry, then replay a complete replacement through the
     # reducer. This retains owned IDs and deletion tombstones for the next save.
     # The result reaches the session (and the other editors) as one
-    # `{:replace_state, ops}` op.
+    # `{:replace_state, ops}` op. What the copy has otherwise than the saved
+    # entry is the work of the editor who restores it, and nobody's when a
+    # pending translation is loaded.
     ops = Ops.from_entry_blocks(originals)
+
+    by =
+      if opts[:source] == :translation, do: Authors.operation(nil, nil, Ecto.UUID.generate()), else: own_operation(socket)
 
     forms =
       Enum.map(changesets, fn cs ->
@@ -1957,12 +1997,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     wanted = Enum.map(forms, &elem(&1, 0))
 
     ops =
-      Enum.reduce(ops.order -- wanted, ops, fn uid, acc ->
-        {:ok, next} = Ops.apply_op(acc, {:delete, uid})
-        next
-      end)
+      Enum.reduce(ops.order -- wanted, ops, fn uid, acc -> next!(acc, {:delete, uid}, by) end)
 
-    saved = Map.new(originals, &{&1.block.uid, &1})
+    saved = Map.new(originals, &{&1.block.uid, saved_params(&1, socket)})
     copied = Enum.map(forms, fn {uid, form} -> {uid, Brando.Drafts.Params.snapshot(form.source)} end)
 
     ops =
@@ -1970,15 +2007,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         cond do
           # A block the copy holds as it is saved is no change: in a shared
           # session it must not overwrite what others did to it.
-          unchanged?(saved[uid], params, socket) -> acc
-          Ops.known?(acc, uid) -> next!(acc, {:update, uid, params})
-          true -> next!(acc, {:insert, uid, :end, params})
+          saved[uid] == params -> acc
+          Ops.known?(acc, uid) -> next!(acc, {:update, uid, params}, by)
+          true -> next!(acc, {:insert, uid, :end, params}, by)
         end
       end)
 
-    {:ok, ops} = Ops.apply_op(ops, {:reorder, wanted})
+    ops = next!(ops, {:reorder, wanted}, by)
     tree = Enum.reduce(copied, %{}, fn {uid, params}, acc -> copied_children(acc, uid, params["block"]) end)
-    ops = if opts[:place?], do: place_as_copied(ops, Enum.map(copied, &elem(&1, 0)), tree), else: ops
+    ops = if opts[:place?], do: place_as_copied(ops, Enum.map(copied, &elem(&1, 0)), tree, by), else: ops
+    ops = Ops.mark_changes(ops, saved |> Map.values() |> Enum.reduce(%{}, &params_by_uid(&2, &1["block"])), by)
     socket = assign(socket, :restored_blocks, %{})
 
     case socket.assigns[:edit_session] do
@@ -2020,8 +2058,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # now (`Ops.apply_op/2`): one moved to another parent since stayed there,
   # one added since stayed too. So the children are put in the copy's
   # parents and order, top down, and the ones it does not have go.
-  defp place_as_copied(ops, roots, tree) do
-    ops = Enum.reduce(roots, ops, &place_children(&2, &1, tree))
+  defp place_as_copied(ops, roots, tree, by) do
+    ops = Enum.reduce(roots, ops, &place_children(&2, &1, tree, by))
     in_copy = tree |> Map.values() |> List.flatten() |> MapSet.new()
 
     leftover =
@@ -2032,7 +2070,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           do: child
 
     # a leftover's descendants go with it
-    Enum.reduce(leftover, ops, fn uid, acc -> if Ops.known?(acc, uid), do: next!(acc, {:delete, uid}), else: acc end)
+    Enum.reduce(leftover, ops, fn uid, acc -> if Ops.known?(acc, uid), do: next!(acc, {:delete, uid}, by), else: acc end)
   end
 
   # Tell each shown parent to let go of the children `new_parent` (a uid's
@@ -2074,18 +2112,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp copied_children(tree, parent, _block), do: Map.put(tree, parent, [])
 
-  defp place_children(ops, parent, tree) do
+  defp place_children(ops, parent, tree, by) do
     uids = Enum.filter(Map.get(tree, parent, []), &Ops.known?(ops, &1))
 
     ops =
       uids
       |> Enum.with_index()
       |> Enum.reduce(ops, fn {uid, at}, acc ->
-        if acc.parents[uid] == parent, do: acc, else: next!(acc, {:move_to_parent, uid, parent, at})
+        if acc.parents[uid] == parent, do: acc, else: next!(acc, {:move_to_parent, uid, parent, at}, by)
       end)
 
-    ops = next!(ops, {:reorder_children, parent, uids})
-    Enum.reduce(uids, ops, &place_children(&2, &1, tree))
+    ops = next!(ops, {:reorder_children, parent, uids}, by)
+    Enum.reduce(uids, ops, &place_children(&2, &1, tree, by))
   end
 
   # Each of the revision's blocks as a change to the row it has now. A
@@ -2139,17 +2177,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp detach_session(socket), do: assign(socket, :edit_session, :detached)
 
-  defp next!(ops, op) do
-    {:ok, next} = Ops.apply_op(ops, op)
+  defp next!(ops, op, by) do
+    {:ok, next} = Ops.apply_op(ops, op, by)
     next
   end
 
-  defp unchanged?(nil, _params, _socket), do: false
-
-  defp unchanged?(row, params, socket) do
+  defp saved_params(row, socket) do
     saved = to_change_form(socket.assigns.block_module, row, %{}, socket.assigns.current_user.id)
-    Brando.Drafts.Params.snapshot(saved.source) == params
+    Brando.Drafts.Params.snapshot(saved.source)
   end
+
+  defp params_by_uid(blocks, %{"uid" => uid} = block),
+    do: Enum.reduce(block["children"] || [], Map.put(blocks, uid, block), &params_by_uid(&2, &1))
 
   defp restore_into_session(socket, ops, base) do
     op = {:carry, ops, base}
@@ -2250,7 +2289,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp put_moved_child(socket, cs, uid, {from_uid, dragged_from}, parent_uid, at) do
     shown = socket.assigns.block_ops
     moved = moved_child_changeset(cs, socket.assigns.current_user.id)
-    moved_socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, Ops.block_diff_params(moved)})
+    params = Ops.block_diff_params(moved)
+    # What the child holds stays its authors'. The move is this editor's.
+    authors = Ops.moved_authors(shown, uid, params, &saved_block(socket, &1))
+    moved_socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, params, authors})
 
     if moved_socket.assigns.block_ops.parents[uid] == parent_uid do
       for parent <- Enum.uniq([from_uid, dragged_from]), parent && parent != parent_uid && Ops.known?(shown, parent) do
@@ -2337,15 +2379,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # existing ids instead of inserting duplicates. Children live anywhere in the
   # tree, hence the walk; an unsaved child has no row and gets a fresh base.
   defp child_base_struct(socket, uid) do
-    socket.assigns.entry_blocks
-    |> List.wrap()
-    |> Enum.map(& &1.block)
-    |> find_block_by_uid(uid)
-    |> case do
-      nil -> %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
-      block -> block
-    end
+    saved_block(socket, uid) ||
+      %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
   end
+
+  defp saved_block(socket, uid),
+    do: socket.assigns.entry_blocks |> List.wrap() |> Enum.map(& &1.block) |> find_block_by_uid(uid)
 
   defp find_block_by_uid(blocks, uid) do
     Enum.find_value(blocks, fn
@@ -2730,7 +2769,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     op = keyed(socket, op)
     shown = socket.assigns.block_ops
 
-    case Ops.apply_op(shown, op) do
+    case Ops.apply_op(shown, op, next_operation(socket)) do
       {:ok, ops_state} ->
         send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty")
         # The frontend editor's own edits, not ones synced from other editors.

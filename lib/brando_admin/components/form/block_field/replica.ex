@@ -15,9 +15,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
   the session will apply them in. So every editor converges on the session's
   order, while its own typing never waits for a round trip.
 
+  Each of this editor's ops has the name the session gives it (`by/2`), so
+  what the replica shows says whose work it holds as the session does.
+
   Pure: the BlockField does the messaging and the rendering.
   """
 
+  alias Brando.EditSession
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
 
   require Logger
@@ -28,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
             epoch: nil,
             rev: 0,
             seq: 0,
+            by: nil,
             confirmed: nil,
             pending: [],
             read_only: false
@@ -39,6 +45,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
           epoch: integer() | nil,
           rev: non_neg_integer(),
           seq: non_neg_integer(),
+          by: map() | nil,
           confirmed: Ops.t() | nil,
           pending: [{non_neg_integer(), Ops.op()}],
           read_only: boolean()
@@ -46,9 +53,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
 
   @doc "A replica of a session that answered a join with `info`."
   @spec new(map(), map(), reference() | nil) :: t()
-  def new(ref, %{session: session, epoch: epoch, rev: rev, state: state}, monitor) do
-    %__MODULE__{session: session, monitor: monitor, ref: ref, epoch: epoch, rev: rev, confirmed: state}
+  def new(ref, %{session: session, epoch: epoch, rev: rev, state: state} = info, monitor) do
+    %__MODULE__{session: session, monitor: monitor, ref: ref, epoch: epoch, rev: rev, by: info[:by], confirmed: state}
   end
+
+  @doc "This editor's op `seq`, as the session records whose it is (`Brando.EditSession.operation/2`)."
+  @spec by(t(), non_neg_integer()) :: Authors.by()
+  def by(%__MODULE__{by: nil}, _seq), do: nil
+  def by(%__MODULE__{by: by}, seq), do: EditSession.operation(by, seq)
+
+  @doc "The same for the op it makes next (`local/2`)."
+  @spec next_by(t()) :: Authors.by()
+  def next_by(%__MODULE__{seq: seq} = replica), do: by(replica, seq + 1)
 
   @doc """
   The blocks this editor's unconfirmed ops changed: the ones they name
@@ -77,11 +93,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
 
   @doc "What the editor shows: the confirmed state with the pending ops on top."
   @spec displayed(t()) :: Ops.t()
-  def displayed(%__MODULE__{confirmed: confirmed, pending: pending}), do: replay(confirmed, pending)
-
-  defp replay(state, pending) do
-    Enum.reduce(pending, state, fn {_seq, op}, acc ->
-      case Ops.apply_op(acc, op) do
+  def displayed(%__MODULE__{confirmed: confirmed, pending: pending} = replica) do
+    Enum.reduce(pending, confirmed, fn {seq, op}, acc ->
+      case Ops.apply_op(acc, op, by(replica, seq)) do
         {:ok, acc} -> acc
         # The session will reject it as well, and say so.
         {:error, _} -> acc
@@ -120,8 +134,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
 
   def receive_op(%__MODULE__{}, _message), do: :stale
 
-  defp apply_broadcast(replica, %{rev: rev, op: op, origin: origin}) do
-    case Ops.apply_op(replica.confirmed, op) do
+  defp apply_broadcast(replica, %{rev: rev, op: op, origin: origin} = message) do
+    case Ops.apply_op(replica.confirmed, op, message[:by]) do
       {:ok, confirmed} ->
         settle(%{replica | confirmed: confirmed, rev: rev}, own_seq(origin))
 

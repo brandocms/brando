@@ -16,8 +16,9 @@ defmodule Brando.EditSession.Data do
     name and order, which the state keeps only for blocks with unsaved
     work.
   * `state` — `base` plus every unsaved op, in session order.
-  * `log` — ops applied while a save is in flight, newest first, so that the
-    save's rebase can replay what arrived after the saver read the state.
+  * `log` — ops applied while a save is in flight, newest first and each with
+    whose it is, so that the save's rebase can replay what arrived after the
+    saver read the state.
     Work a rejoining editor carried in (`merge_held/4`) is logged as
     `{:merge_held, held, held_base}`, replayed the same way. Empty while
     nobody is saving.
@@ -41,6 +42,7 @@ defmodule Brando.EditSession.Data do
   same version (`take_version/3`).
   """
 
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
 
   require Logger
@@ -181,8 +183,8 @@ defmodule Brando.EditSession.Data do
 
   # What a mark's rebase replays: kept only while a save is in flight.
   defp log(%{marks: marks}, _rev, _op) when marks == %{}, do: []
-  defp log(%{log: log}, rev, op) when is_function(op, 0), do: [{rev, op.()} | log]
-  defp log(%{log: log}, rev, op), do: [{rev, op} | log]
+  defp log(%{log: log}, rev, op) when is_function(op, 0), do: [{rev, op.(), nil} | log]
+  defp log(%{log: log}, rev, {op, by}), do: [{rev, op, by} | log]
 
   defp new_field(base, state), do: %{base: base, state: state, rev: 0, log: [], marks: %{}, seqs: %{}}
 
@@ -194,6 +196,11 @@ defmodule Brando.EditSession.Data do
       _ -> 0
     end
   end
+
+  @doc "`client` is a new replica of `field`, whose ops are counted from the start."
+  @spec reset_seq(t(), field(), term()) :: t()
+  def reset_seq(%__MODULE__{} = data, field, client),
+    do: update_field(data, field, fn entry -> %{entry | seqs: Map.delete(entry.seqs, client)} end)
 
   @doc "Note that `client`'s op `seq` for `field` was handled, applied or not."
   @spec note_seq(t(), field(), term(), non_neg_integer()) :: t()
@@ -224,14 +231,15 @@ defmodule Brando.EditSession.Data do
   op is what replicas apply. A rejected op changes nothing.
 
   An op that raises is rejected as well: one malformed op must not take the
-  session, and with it every editor's unsaved work, down.
+  session, and with it every editor's unsaved work, down. `by` is who made it
+  (`Ops.apply_op/3`).
   """
-  @spec apply_op(t(), field(), Ops.op(), {term(), non_neg_integer()} | nil) :: {:ok, t()} | {:error, term()}
-  def apply_op(%__MODULE__{} = data, field, op, origin \\ nil) do
+  @spec apply_op(t(), field(), Ops.op(), {term(), non_neg_integer()} | nil, Authors.by()) :: {:ok, t()} | {:error, term()}
+  def apply_op(%__MODULE__{} = data, field, op, origin \\ nil, by \\ nil) do
     with %{} = entry <- Map.get(data.fields, field, {:error, {:unknown_field, field}}),
-         {:ok, state} <- safe_apply(entry.state, op) do
+         {:ok, state} <- safe_apply(entry.state, op, by) do
       rev = entry.rev + 1
-      data = put_field(data, field, %{entry | state: state, rev: rev, log: log(entry, rev, op)})
+      data = put_field(data, field, %{entry | state: state, rev: rev, log: log(entry, rev, {op, by})})
 
       case origin do
         {client, seq} -> {:ok, note_seq(data, field, client, seq)}
@@ -240,8 +248,8 @@ defmodule Brando.EditSession.Data do
     end
   end
 
-  defp safe_apply(state, op) do
-    Ops.apply_op(state, op)
+  defp safe_apply(state, op, by) do
+    Ops.apply_op(state, op, by)
   rescue
     error ->
       Logger.error("[EditSession] op #{inspect(elem(op, 0))} raised: " <> Exception.message(error))
@@ -355,7 +363,7 @@ defmodule Brando.EditSession.Data do
       {^rev, _at} ->
         state =
           entry.log
-          |> Enum.filter(fn {op_rev, _op} -> op_rev > rev end)
+          |> Enum.filter(fn {op_rev, _op, _by} -> op_rev > rev end)
           |> Enum.reverse()
           |> Enum.reduce(saved_state(new_base, entry), &replay/2)
 
@@ -380,7 +388,7 @@ defmodule Brando.EditSession.Data do
 
   # An op that no longer applies is an insert the save already made or a
   # delete of a row it already removed: its effect is in the rows.
-  defp replay({_rev, {:merge_held, held, held_base}}, state) do
+  defp replay({_rev, {:merge_held, held, held_base}, _by}, state) do
     held |> Ops.carry(held_base, state, lists: :merge) |> elem(0)
   rescue
     error ->
@@ -388,8 +396,8 @@ defmodule Brando.EditSession.Data do
       state
   end
 
-  defp replay({_rev, op}, state) do
-    case safe_apply(state, op) do
+  defp replay({_rev, op, by}, state) do
+    case safe_apply(state, op, by) do
       {:ok, state} -> state
       {:error, _} -> state
     end
@@ -405,7 +413,7 @@ defmodule Brando.EditSession.Data do
 
   defp prune(%{marks: marks, log: log} = entry) do
     oldest = marks |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.min()
-    %{entry | log: Enum.filter(log, fn {rev, _} -> rev > oldest end)}
+    %{entry | log: Enum.filter(log, fn {rev, _, _} -> rev > oldest end)}
   end
 
   defp expire_marks(marks, now) do

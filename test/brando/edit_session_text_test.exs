@@ -81,6 +81,28 @@ defmodule Brando.EditSessionTextTest do
     end
   end
 
+  test "a block's text is the work of everyone who typed in it, however often an update is delivered" do
+    rows = Ops.from_entry_blocks([%{id: 1, block: %{uid: "a", id: 10, children: []}}])
+    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
+    key = {:block, :blocks, "a", ["anchor"]}
+    path = ["block", "anchor"]
+
+    join = fn user ->
+      Task.async(fn ->
+        {:ok, pid, _, _} = EditSession.join_text(ref, user_id: user)
+        {:ok, _} = EditSession.join(ref, :blocks, {rows, rows}, user_id: user)
+        {:ok, field} = EditSession.text(pid, {:bind, key, :plain, "Text", path})
+        update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, to_string(user))
+        for _ <- 1..2, do: :ok = EditSession.text(pid, {:update, key, field.name, update, path})
+        {:ok, %{state: state}} = EditSession.fetch(pid, :blocks)
+        {for(%{author_id: id} <- Ops.marks(state, "a")[path], do: id), state.diffs["a"]["block"]["anchor"]}
+      end)
+    end
+
+    assert Task.await(join.(:ann)) == {[:ann], "annText"}
+    assert Task.await(join.(:bob)) == {[:bob, :ann], "bobannText"}
+  end
+
   test "a field cannot write another root, carry pending deletes, or format plain text" do
     {:ok, title, text} = Text.bind(Text.new(), @key, :plain, "Title")
     {:ok, other, text} = Text.bind(text, {:entry, :uri}, :plain, "address")

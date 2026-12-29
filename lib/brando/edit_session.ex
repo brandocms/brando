@@ -77,6 +77,7 @@ defmodule Brando.EditSession do
   alias Brando.EditSession.Rows
   alias Brando.EditSession.Text
   alias Brando.Tenant
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Phoenix.PubSub
 
@@ -154,7 +155,8 @@ defmodule Brando.EditSession do
   replica re-seeds after the session died.
 
   Returns `{:ok, info}` with `:session`, its `:id`, `:epoch`, `:rev`, `:state`,
-  `:seq` (the last of the caller's ops the session handled) and `:seeded?`.
+  `:seq` (the last of the caller's ops the session handled), `:by` (what
+  `operation/2` names the caller's ops with) and `:seeded?`.
   Work the caller holds beyond its rows is carried onto the session's state
   (a replica coming back after a crash). When the caller's rows are not the
   ones the session is built on, `{:error, :base_mismatch}`, unless
@@ -164,7 +166,8 @@ defmodule Brando.EditSession do
 
   Options:
 
-    * `:user_id` — for the session's own bookkeeping;
+    * `:user_id`, `:form` — the account, and the name of its form: whose
+      work the caller's ops are (`operation/2`);
     * `:rebase` — see above;
     * `:held_base` — the rows `state` was built on, when the caller read its
       rows again before joining;
@@ -273,6 +276,16 @@ defmodule Brando.EditSession do
   """
   @spec submit(pid(), term(), Ops.op(), non_neg_integer()) :: :ok
   def submit(session, field, op, seq), do: GenServer.cast(session, {:op, self(), field, op, seq})
+
+  @doc """
+  Op `seq` of the replica that joined as `by` (`join/4`): its author, their
+  form, and an id that no other op has. The session and the replica both name
+  it so, and the block's state keeps it with what the op changed
+  (`BlockField.Authors`).
+  """
+  @spec operation(map(), non_neg_integer()) :: Authors.operation()
+  def operation(%{author_id: author_id, form: form, stream: stream}, seq),
+    do: Authors.operation(author_id, form, "#{stream}:#{seq}")
 
   @doc """
   The current state of `field`: `{:ok, %{epoch, rev, state}}`.
@@ -510,9 +523,6 @@ defmodule Brando.EditSession do
        turn: nil,
        turns: [],
        cursors: %{},
-       # the blocks each editor changed (`Ops.op_uids/1`), kept after they
-       # leave: whose work a block another write removes holds
-       touched: %{},
        # blocks with unsaved work a write removed, waiting for the editor
        # asked to bring them back (`assign_rescues/6`)
        rescues: %{},
@@ -555,7 +565,9 @@ defmodule Brando.EditSession do
 
   def handle_call({:join, pid, field, base, held, opts}, _from, session) do
     how = if detached?(session, field, pid) and opts[:rebase] == true, do: :wrote_working_copy, else: :join
-    {reply, session} = do_join(track(session, pid, field, opts), pid, field, base, held, opts, how)
+    session = track(session, pid, field, opts)
+    session = %{session | data: Data.reset_seq(session.data, field, pid)}
+    {reply, session} = do_join(session, pid, field, base, held, opts, how)
 
     # The mark of a working copy this editor left for (`detach/2`) goes with
     # the join, used by its rebase if it had one.
@@ -619,21 +631,23 @@ defmodule Brando.EditSession do
         _ -> op
       end
 
+    by = if client = by(session, field, pid), do: operation(client, seq)
+
     result =
       if read_only?(session, pid),
         do: {:error, :read_only},
-        else: Data.apply_op(session.data, field, op, {pid, seq})
+        else: Data.apply_op(session.data, field, op, {pid, seq}, by)
 
     case result do
       {:ok, data} ->
-        uids = MapSet.new(Ops.op_uids(op))
-        session = %{session | data: data, touched: Map.update(session.touched, pid, uids, &MapSet.union(&1, uids))}
+        session = %{session | data: data}
 
         broadcast(session, field, %{
           kind: :op,
           epoch: data.epoch,
           rev: Data.rev(data, field),
           op: op,
+          by: by,
           origin: {pid, seq}
         })
 
@@ -774,7 +788,7 @@ defmodule Brando.EditSession do
         # Work only the joiner held: only it can bring it back, from the
         # join's reply (`joiner_info/5`).
         session = %{session | data: data}
-        broadcast_state(session, field, pid, :joined, conflicts, [])
+        broadcast_state(session, field, pid, :joined, conflicts)
         session = reconcile_text(session, field)
         {session, conflicts}
     end
@@ -850,7 +864,8 @@ defmodule Brando.EditSession do
     end
 
     {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
-    broadcast_state(session, field, origin, reason, conflicts, rescues)
+    worked = if rescues != [], do: Ops.worked(old)
+    broadcast_state(session, field, origin, reason, conflicts, rescues, worked)
 
     # A normal save replays all later ops onto the same rows. Keep those
     # bindings (including undo history) across the new database ids.
@@ -864,8 +879,9 @@ defmodule Brando.EditSession do
 
   # The field's whole state, for every replica: after a rebase, or when a
   # joiner carried work onto it. `seqs` tells each replica which of its
-  # pending ops the state already holds.
-  defp broadcast_state(session, field, origin, reason, conflicts, rescues) do
+  # pending ops the state already holds. `worked` are the blocks somebody had
+  # unsaved work in, for the ones asked to bring theirs back.
+  defp broadcast_state(session, field, origin, reason, conflicts, rescues \\ [], worked \\ nil) do
     data = session.data
     entry = Map.fetch!(data.fields, field)
 
@@ -882,11 +898,9 @@ defmodule Brando.EditSession do
       reason: reason,
       conflicts: conflicts,
       rescues: rescues,
-      worked: worked(session)
+      worked: worked || MapSet.new()
     })
   end
-
-  defp worked(session), do: session.touched |> Map.values() |> Enum.reduce(MapSet.new(), &MapSet.union/2)
 
   ## Rescues
   #
@@ -913,13 +927,14 @@ defmodule Brando.EditSession do
   defp assign_rescues(session, field, old, new, conflicts, exclude) do
     here = session.clients |> Map.keys() |> Enum.filter(&Process.alive?/1) |> Enum.sort()
     able = Enum.reject(here, &(&1 == exclude or session.clients[&1].read_only))
-    touched? = fn pid, uid -> MapSet.member?(Map.get(session.touched, pid, MapSet.new()), uid) end
+    authors = Map.new(conflicts, &{&1, old |> Ops.marks(&1) |> Authors.accounts()})
+    theirs? = fn pid, uid -> session.clients[pid].user_id in authors[uid] end
 
     conflicts
     |> Enum.group_by(&removed_top(old, new, &1))
     |> Enum.reduce({session, []}, fn {group, uids}, {session, rescues} ->
-      owners = Enum.filter(here, fn pid -> Enum.any?(uids, &touched?.(pid, &1)) end)
-      orphan? = Enum.any?(uids, fn uid -> not Enum.any?(owners, &touched?.(&1, uid)) end)
+      owners = Enum.filter(here, fn pid -> Enum.any?(uids, &theirs?.(pid, &1)) end)
+      orphan? = Enum.any?(uids, fn uid -> not Enum.any?(owners, &theirs?.(&1, uid)) end)
       own_able = Enum.filter(owners, &(&1 in able))
 
       pending = %{
@@ -1055,6 +1070,7 @@ defmodule Brando.EditSession do
       rev: Data.rev(session.data, field),
       state: Data.state(session.data, field),
       seq: Data.seq(session.data, field, pid),
+      by: by(session, field, pid),
       seeded?: seeded?
     }
   end
@@ -1377,10 +1393,12 @@ defmodule Brando.EditSession do
 
     with true <- text_target?(session, pid, key),
          {:ok, field, text} <- Text.update(session.text, key, name, encoded, check_html?),
-         {:ok, session} <- put_text(session, key, path, field.value, pid) do
+         # A redelivered update changes nothing, and makes nobody a contributor
+         changed? = session.text.fields[key].rev != field.rev,
+         identity = Base.url_encode64(:crypto.hash(:sha256, [name, encoded]), padding: false),
+         {:ok, session} <- put_text(session, key, path, field.value, if(changed?, do: {pid, identity})) do
       text =
-        if session.text.fields[key].rev != field.rev do
-          identity = Base.url_encode64(:crypto.hash(:sha256, [name, encoded]), padding: false)
+        if changed? do
           {operation, text} = Entry.bound(text, key, session.clients[pid], session.data.epoch, identity)
           change = %{name: name, update: Base.encode64(field.delta), value: field.value, operation: operation}
           tell_text(session, {:change, key, change, pid})
@@ -1525,14 +1543,19 @@ defmodule Brando.EditSession do
 
   defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
 
-  defp put_text(session, {:block, field, uid, _}, path, value, pid) do
+  defp put_text(session, {:block, field, uid, _}, path, value, author) do
     op = {:set_field, uid, path, value, Data.rev(session.data, field)}
 
-    with {:ok, data} <- Data.apply_op(session.data, field, op) do
+    by =
+      with {pid, identity} <- author,
+           %{user_id: user_id} = client <- session.clients[pid],
+           do: {:merged, Authors.operation(user_id, client[:form], identity)}
+
+    with {:ok, data} <- Data.apply_op(session.data, field, op, nil, by) do
       # Every replica (including the sender) consumes the merged value.
-      broadcast(session, field, %{kind: :op, epoch: data.epoch, rev: Data.rev(data, field), op: op, origin: :text})
-      touched = Map.update(session.touched, pid, MapSet.new([uid]), &MapSet.put(&1, uid))
-      {:ok, %{session | data: data, touched: touched}}
+      broadcast(session, field, %{kind: :op, epoch: data.epoch, rev: Data.rev(data, field), op: op, by: by, origin: :text})
+
+      {:ok, %{session | data: data}}
     end
   end
 
@@ -1583,18 +1606,33 @@ defmodule Brando.EditSession do
 
     case session.clients do
       %{^pid => client} ->
-        put_in(session.clients[pid], %{client | fields: MapSet.put(client.fields, field), read_only: read_only})
+        client = %{client | fields: MapSet.put(client.fields, field), read_only: read_only}
+        put_in(session.clients[pid], stream(client, field, opts))
 
       _ ->
-        ref = Process.monitor(pid)
-
-        put_in(session.clients[pid], %{
-          ref: ref,
+        client = %{
+          ref: Process.monitor(pid),
           user_id: opts[:user_id],
+          form: opts[:form],
           read_only: read_only,
-          fields: MapSet.new([field])
-        })
+          fields: MapSet.new([field]),
+          streams: %{}
+        }
+
+        put_in(session.clients[pid], stream(client, field, opts))
     end
+  end
+
+  # What names the ops this replica casts. Each replica counts its own from
+  # the start (`operation/2`).
+  defp stream(client, field, opts) do
+    client = if opts[:form], do: %{client | form: opts[:form]}, else: client
+    put_in(client.streams[field], Ecto.UUID.generate())
+  end
+
+  defp by(session, field, pid) do
+    with %{user_id: user_id, form: form, streams: %{^field => stream}} <- session.clients[pid],
+         do: %{author_id: user_id, form: form, stream: stream}
   end
 
   # An editor that left for a working copy (`detach/2`) and wrote it joins
@@ -1625,7 +1663,7 @@ defmodule Brando.EditSession do
 
       {{:merged, conflicts}, data} ->
         session = %{session | data: data}
-        broadcast_state(session, field, pid, :joined, conflicts, [])
+        broadcast_state(session, field, pid, :joined, conflicts)
         {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
         {{:ok, info}, session}
 
