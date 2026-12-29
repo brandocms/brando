@@ -1241,4 +1241,60 @@ defmodule Brando.Content.Proposals.UndoTest do
     assert {:ok, _} = Proposals.undo(proposal.id, editor)
     assert stored(Page, c.page.id, c.user) == before
   end
+
+  describe "with groups" do
+    alias Brando.Authorization.{Groups, Scope}
+
+    setup do
+      put_test_env(:authorization_mode, :groups)
+      superuser = Brando.Factory.insert(:random_user, role: :superuser)
+      {:ok, _} = Brando.Authorization.Migration.run()
+      %{owner: Scope.standalone(superuser), editor: Brando.Factory.insert(:random_user, role: :user)}
+    end
+
+    defp group!(c, actions) do
+      keys = Enum.map(actions, &Brando.Authorization.Catalog.get(&1, Page).key)
+      name = Enum.map_join(actions, " ", &to_string/1)
+      {:ok, group} = Groups.create(c.owner, %{name: name}, ["brando.admin.access" | keys])
+      {:ok, :ok} = Groups.add_member(c.owner, group.id, c.editor.id)
+      group
+    end
+
+    defp leave!(c, group), do: {:ok, :ok} = Groups.remove_member(c.owner, group.id, c.editor.id)
+
+    # Applying publishes a page without a date at once, and stamps when. That is
+    # no scheduling, and neither is taking the stamp away again
+    test "a publishing takes the permission to publish to undo, not to schedule", c do
+      set!(c.page.id, status: :draft, publish_at: nil)
+      group!(c, [:read, :update, :restore])
+      publishers = group!(c, [:publish])
+      proposal = apply!([%SetFields{target: c.target, fields: %{status: "published"}}], c.editor)
+      assert %{status: :published, publish_at: %DateTime{}} = published = Repo.get!(Page, c.page.id)
+
+      leave!(c, publishers)
+      assert {:error, message} = Proposals.undo(proposal.id, c.editor)
+      assert message == "You do not have permission to undo the changes to Coast. Nothing was changed."
+      assert Repo.get!(Page, c.page.id) == published
+
+      {:ok, :ok} = Groups.add_member(c.owner, publishers.id, c.editor.id)
+      assert {:ok, _} = Proposals.undo(proposal.id, c.editor)
+      assert %{status: :draft, publish_at: nil} = Repo.get!(Page, c.page.id)
+
+      # A date to come is scheduling
+      date = DateTime.add(DateTime.utc_now(:second), 1, :day)
+      snapshot = Map.take(%{c.page | status: :pending, publish_at: date}, [:__struct__, :__meta__, :id, :status, :publish_at])
+      assert {:error, :forbidden} = Revisions.set_entry_to_snapshot(Page, c.page.id, snapshot, c.editor)
+      assert %{status: :draft, publish_at: nil} = Repo.get!(Page, c.page.id)
+    end
+
+    test "a created entry takes the permission to delete it to undo", c do
+      group!(c, [:read, :create, :update, :restore])
+      fields = %{title: "News", uri: "news-#{c.page.id}", language: "en", template: "default.html"}
+      proposal = apply!([%CreateEntry{schema: Page, ref: "news", fields: fields}], c.editor)
+
+      assert {:error, message} = Proposals.undo(proposal.id, c.editor)
+      assert message == "You do not have permission to undo the changes to News. Nothing was changed."
+      assert is_nil(Repo.get!(Page, Repo.get!(Receipt, proposal.id).mappings["created"]["news"]).deleted_at)
+    end
+  end
 end

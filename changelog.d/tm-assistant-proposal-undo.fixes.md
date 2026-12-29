@@ -10,6 +10,8 @@
 
 - Undoing a proposal that translated a field its form locks takes the role that may change that field.
 
+- Undoing a proposal that published an entry takes the permission to publish it, not to schedule it too. A refusal for want of a permission names the entry.
+
 - Undoing a proposal no longer overwrites an edit saved while it ran: undo is refused and the edit stays.
 
 - An editor with an entry open no longer sees a proposal's undo before all of its entries are put back, or one that failed.

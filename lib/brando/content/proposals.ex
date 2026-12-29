@@ -4528,6 +4528,7 @@ defmodule Brando.Content.Proposals do
       {:ok, _entry} -> :ok
       {:error, {:not_put_back, fields}} -> Error.fail!(not_put_back(title, schema, fields))
       {:error, {:module_in_trash, refusal}} -> Error.fail!(Brando.Content.module_in_trash_message(refusal, :revision))
+      {:error, :forbidden} -> Error.fail!(undo_forbidden(title))
       {:error, %Changeset{} = changeset} -> Error.fail!(refused_restore(title, schema, changeset))
       {:error, reason} -> Error.fail!(dgettext("content_proposals", "Undo failed: %{reason}", reason: inspect(reason)))
     end
@@ -4563,12 +4564,22 @@ defmodule Brando.Content.Proposals do
   defp delete_entry!(schema, id, user) do
     context = schema.__modules__().context
     singular = schema.__naming__().singular
+    title = Catalog.describe(Repo.get!(schema, id)).title
 
     case Kernel.apply(context, :"delete_#{singular}", [id, user]) do
       {:ok, _} -> :ok
       {:error, :group_has_synchronized_members} -> Error.fail!(has_synchronized_members(schema, id))
+      {:error, :forbidden} -> Error.fail!(undo_forbidden(title))
       {:error, reason} -> Error.fail!(dgettext("content_proposals", "Undo failed: %{reason}", reason: inspect(reason)))
     end
+  end
+
+  defp undo_forbidden(title) do
+    dgettext(
+      "content_proposals",
+      "You do not have permission to undo the changes to %{entry}. Nothing was changed.",
+      entry: title
+    )
   end
 
   defp has_synchronized_members(schema, id) do

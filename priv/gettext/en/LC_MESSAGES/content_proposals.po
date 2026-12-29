@@ -1100,6 +1100,11 @@ msgstr ""
 msgid "You do not have permission to save this entry."
 msgstr ""
 
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "You do not have permission to undo the changes to %{entry}. Nothing was changed."
+msgstr ""
+
 #: lib/brando/content/proposals/image_replacement.ex
 #, elixir-autogen, elixir-format
 msgid "You may not change image %{ids}."

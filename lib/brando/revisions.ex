@@ -580,7 +580,7 @@ defmodule Brando.Revisions do
           |> Brando.Trait.run_trait_before_save_callbacks(entry_schema, user)
           |> Content.Blocks.clear_restored_fields()
 
-        with :ok <- Brando.Authorization.Boundary.change(user, :update, changeset),
+        with :ok <- Brando.Authorization.Boundary.change(user, :update, without_past_date(changeset, revision)),
              {:ok, updated_entry} <- Query.update(changeset),
              {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),
              {:ok, updated_entry} <- recompute_derived(updated_entry),
@@ -668,6 +668,17 @@ defmodule Brando.Revisions do
     do: entry_schema |> load_for_restore(entry_id) |> EntryCodec.preload()
 
   defp load_for_restore(entry_schema, entry_id, _revision), do: load_for_restore(entry_schema, entry_id)
+
+  # What a snapshot's restore is authorized for. A save that publishes stamps an
+  # entry without a date once it is authorized, so taking the stamp away again is
+  # no scheduling either: only a date to come is.
+  defp without_past_date(%{changes: %{publish_at: date}} = changeset, nil) do
+    if date && DateTime.after?(date, DateTime.utc_now()),
+      do: changeset,
+      else: Ecto.Changeset.delete_change(changeset, :publish_at)
+  end
+
+  defp without_past_date(changeset, _revision), do: changeset
 
   # What a snapshot holds is there now, and the rest is as it was, or nothing is
   # restored. On the way it can become something else: an address that is taken

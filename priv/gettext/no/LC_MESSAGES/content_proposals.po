@@ -1100,6 +1100,11 @@ msgstr "Du har ikke tilgang til å publisere denne oppføringen."
 msgid "You do not have permission to save this entry."
 msgstr "Du har ikke tilgang til å lagre denne oppføringen."
 
+#: lib/brando/content/proposals.ex
+#, elixir-autogen, elixir-format
+msgid "You do not have permission to undo the changes to %{entry}. Nothing was changed."
+msgstr "Du har ikke tilgang til å angre endringene i %{entry}. Ingenting ble endret."
+
 #: lib/brando/content/proposals/image_replacement.ex
 #, elixir-autogen, elixir-format
 msgid "You may not change image %{ids}."
