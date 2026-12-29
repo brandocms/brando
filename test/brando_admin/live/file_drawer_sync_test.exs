@@ -1,9 +1,9 @@
 defmodule BrandoAdmin.FileDrawerSyncTest do
   # A file uploaded to a field and saved in its drawer reaches the other
-  # editors of the entry. The drawer's save once skipped
-  # `ship_all_field_changes`: another editor never saw the file until a
-  # reload, and their next save could put the old one back. The upload's
-  # delivery ships the field too now, so this fails only when neither does.
+  # editors of the entry. The drawer's save once told no one: another editor
+  # never saw the file until a reload, and their next save could put the old
+  # one back. The upload's delivery puts it in the edit session too, so this
+  # fails only when neither does.
   # This was a browser test in
   # e2e/playwright/tests/projects/file-field-sync.spec.js.
   use Brando.LiveCase, async: true

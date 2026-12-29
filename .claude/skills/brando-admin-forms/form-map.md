@@ -40,26 +40,21 @@ Ordinary input goes through `validate`, `cast_entry_edit`,
 `apply_remote` and `cast_remote` on the receiving form. For a save, see
 `SharedText.with_row_ids`, `record_written_rows` and `announce_text_save`.
 
-The `## Collection sync` comment in form.ex defines the assigns
-(`synced_values`, `unshipped_fields`, `replaced_values`, `held_remote`).
-Shipping: `ship_all_field_changes`, `pending_changes`, `broadcast_field_changes`,
-`event: "ship_field_changes"`, `ship_fields_to` (a joining tab), `announce_join`,
-`sync_fields`, `unsynced_field_keys`. Marking edits: `take_local_edit`,
-`mark_local`, `put_local_form`, `put_written_form`, `drop_echoes`, `keep_field`.
-Receiving: `event: "apply_remote_field_changes"`, `receive_field_changes`,
-`take_newer` (clocks), `apply_remote`, `apply_field_change`, `apply_held_remote`,
-`mark_synced`. Recovery: `settle_edit`, `offline_fields`, `keep_received`,
-`share_recovered`, `restore_saved`. Dirty markers: `broadcast_dirty_fields`,
-`clear_dirty_fields`. Focus locks: `handle_event("focus"`, `"blur"`,
-`event: "reship_active_field"`.
+The `## Other editors` comment in form.ex: `announce_join` and `follow_saves`
+(the entry's `field_sync` topic, which carries no value), `join_text`. The
+form's own writes: `put_local_form`, `put_written_form`. A value the server
+gave a field outside the session, and the browser's older one: `replaced_values`,
+`take_local_edit`, `drop_echoes`, `keep_field`. Recovery: `offline_fields`.
+Dirty markers: `broadcast_dirty_fields`, `clear_dirty_fields`. Focus locks:
+`handle_event("focus"`, `"blur"`, `event: "reship_active_field"`.
 Another tab's save: `announce_save`, `event: "take_saved_entry"`,
 `take_saved_entry`, `unsaved_edits`, `carry_edit`, `rebase_on_blocks`; a save
 during this form's save: `take_after_save`.
 
 ## Rows
 
-`take_row_event` (a browser event), `action: :edit_rows` (what a transformer
-or a picker did), `take_rows` in `put_local_form` (a changeset the server
+`take_row_event` (a browser event), `action: :edit_rows` (what a transformer,
+a picker or a gallery did), `take_rows` in `put_local_form` (a changeset the server
 made), `recover_rows` (after a reconnect), `put_rows` in
 `cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
 `follow_changed_rows` (blocks and preview), `follow_focused_row` and
@@ -79,9 +74,9 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
   `event: "clear_entry_field_asset"`; processing finished:
-  `event: "entry_field_asset_processed"`, `"entry_gallery_image_processed"`;
-  galleries: `action: :put_gallery`, `append_gallery_object`, `put_gallery_at`,
-  `forget_unsaved_objects`.
+  `event: "entry_field_asset_processed"`, `"gallery_media_processed"`;
+  galleries: `deliver_picture`, and `put_pictures` for a locked one the server
+  built.
 - Drawers: `action: :update_edit_image` / `:update_edit_file` / `:update_edit_video`,
   `:open_image_editor_from_picker`, `:open_video_drawer`, video upload actions
   (`:get_video_upload_url`, `:video_upload_progress`, `:video_upload_complete`).
