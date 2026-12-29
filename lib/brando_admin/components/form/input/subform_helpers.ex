@@ -345,8 +345,8 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
       action: :update_entries,
       field: field_name,
       op: op,
-      # The form this subform's copy of its rows is from
-      rev: Rows.rev(socket.assigns.field.form),
+      # What the form showed when it drew this subform's copy of its rows
+      base: Rows.base(socket.assigns.field.form),
       remote: Keyword.get(opts, :remote, false)
     )
 

@@ -83,7 +83,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket)
       state = ctx.state
       rev = Rows.event_rev(params) || state.rev
-      opts = [source: :input, identity: identity, shown: Rows.shown(state, rev)]
+      opts = [source: :input, identity: identity, shown: Rows.shown(ctx, rev)]
 
       edits =
         if target == :other, do: Changes.event(ctx, params, [], opts), else: Changes.event(ctx, params, target, opts)
@@ -102,16 +102,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   so what was added, typed or moved since stays. Returns the socket alone:
   `changes/2` puts the result in the form.
 
-  `{row, rev}` names a row put into the latest form from an earlier copy of
-  it, drawn at `rev`.
+  The changeset carries that (`Rows.base/1`). `{row, base}` names a row put
+  into the latest form from an earlier copy, and what the form showed then.
   """
   def take_changeset(socket, %Changeset{} = changeset, source, replaced \\ nil) do
     if lists(socket) == %{} do
       socket
     else
       ctx = context(socket)
-      shown = with :unknown <- Rows.shown(ctx.state, Rows.rev(changeset) || ctx.state.rev), do: ctx.state.shown
-      shown = built_on(shown, ctx, replaced)
+      shown = built_on(Rows.base(changeset) || ctx.state.shown, ctx, replaced)
       edits = Changes.changeset(ctx, changeset, shown, source: source)
 
       socket
@@ -128,22 +127,25 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     socket |> put_state(Rows.keep_records(ctx.state, changeset, lists(socket))) |> submit(edits)
   end
 
-  defp built_on(shown, ctx, {key, rev}) do
-    case Rows.shown(ctx.state, rev) do
-      :unknown ->
-        shown
+  defp built_on(shown, ctx, {key, %{} = then}) do
+    shown = Rows.canonical(shown, ctx.names)
 
-      then ->
-        Map.merge(
-          shown,
-          Map.filter(then, fn {{kind, list, row, _}, _} ->
-            kind == :leaf and row == Registers.canonical_row(list, key, ctx.names)
-          end)
-        )
-    end
+    then
+    |> Rows.canonical(ctx.names)
+    |> Map.filter(fn {{_, list, row, _}, _} -> in_row?(list, row, key, ctx.names) end)
+    |> then(&Map.merge(shown, &1))
   end
 
-  defp built_on(shown, _, _), do: shown
+  defp built_on(shown, ctx, _), do: Rows.canonical(shown, ctx.names)
+
+  # The row itself, and the lists in it
+  defp in_row?(list, row, key, names) do
+    row == Registers.canonical_row(list, key, names) or
+      case Enum.split(list, -2) do
+        {[], _} -> false
+        {outer, [owner, _]} -> in_row?(outer, owner, key, names)
+      end
+  end
 
   @doc """
   The rows a form opens with beside the stored ones: a new entry's default

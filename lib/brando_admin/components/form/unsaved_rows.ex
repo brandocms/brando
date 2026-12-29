@@ -52,7 +52,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   end
 
   defp from_browser(ctx, _, params) when is_map(params),
-    do: {ctx, Changes.event(ctx, params, nil, source: :input, shown: Rows.shown(ctx.state, Rows.event_rev(params)))}
+    do: {ctx, Changes.event(ctx, params, nil, source: :input, shown: Rows.shown(ctx, Rows.event_rev(params)))}
 
   defp from_browser(ctx, _, _), do: {ctx, []}
 

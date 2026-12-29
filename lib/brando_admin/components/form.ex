@@ -1239,7 +1239,7 @@ defmodule BrandoAdmin.Components.Form do
 
       entries when row_list? ->
         updated = to_form(SubformHelpers.put_entries(changeset, field, entries), [])
-        socket = socket |> put_local_form(updated, :edit, replaced_row(op, message[:rev])) |> Drafts.dirty()
+        socket = socket |> put_local_form(updated, :edit, replaced_row(op, message[:base])) |> Drafts.dirty()
         FrontendEditor.field_changed(socket)
         {:ok, socket}
 
@@ -4108,7 +4108,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # A custom row input hands back the row it was given with its change in
   # it. What the rest of the row held then is no change.
-  defp replaced_row({:replace, key, _}, rev) when is_binary(key), do: {key, rev}
+  defp replaced_row({:replace, key, _}, base) when is_binary(key), do: {key, base}
   defp replaced_row(_, _), do: nil
 
   # `changeset` with the embedded rows as this form has them now.

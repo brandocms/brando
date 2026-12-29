@@ -52,6 +52,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @history 200
   @rev "_rows_rev"
   @own "_rows_own"
+  @shown "_rows_shown"
   @key "_key"
   @number "_persistent_id"
 
@@ -604,9 +605,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
   What the form showed at revision `rev`, or `:unknown` when it doesn't
   remember that far back.
   """
-  def shown(%__MODULE__{rev: rev, shown: shown}, rev), do: shown
+  def shown(%Context{state: state, names: names}, rev),
+    do: with(%{} = shown <- shown_at(state, rev), do: canonical(shown, names))
 
-  def shown(%__MODULE__{rev: latest} = state, rev) when is_integer(rev) and rev >= 0 and rev < latest do
+  defp shown_at(%{rev: rev, shown: shown}, rev), do: shown
+
+  defp shown_at(%{rev: latest} = state, rev) when is_integer(rev) and rev >= 0 and rev < latest do
     later = Enum.take_while(state.history, fn {at, _} -> at >= rev end)
 
     if match?({^rev, _}, List.last(later)),
@@ -614,7 +618,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
       else: :unknown
   end
 
-  def shown(_, _), do: :unknown
+  defp shown_at(_, _), do: :unknown
 
   @doc "Forget what no browser event can refer to any more: this one had drawn `rev`."
   def acknowledged(%__MODULE__{} = state, rev) when is_integer(rev),
@@ -633,16 +637,34 @@ defmodule BrandoAdmin.Components.Form.Rows do
   def event_rev(_), do: nil
 
   @doc """
-  `changeset` with the revision it is drawn at, which a component hands back
-  with it, and what the page says of its rows (`Rows.Recovery.marker/2`).
+  `changeset` with the revision it is drawn at, what the page says of its
+  rows (`Rows.Recovery.marker/2`), and what it shows. A component hands the
+  last back with it, however long it has kept its copy.
   """
-  def stamp(%Changeset{} = changeset, %__MODULE__{rev: rev}, marker \\ nil),
-    do: %{changeset | params: Map.merge(changeset.params || %{}, %{@rev => rev, @own => marker})}
+  def stamp(%Changeset{} = changeset, %__MODULE__{rev: rev, shown: shown}, marker \\ nil),
+    do: %{changeset | params: Map.merge(changeset.params || %{}, %{@rev => rev, @own => marker, @shown => shown})}
 
-  @doc "The revision a form or changeset was drawn at."
-  def rev(%Form{source: source}), do: rev(source)
-  def rev(%Changeset{params: %{@rev => rev}}), do: rev
-  def rev(_), do: nil
+  @doc "What the form showed when it drew `form`, a form or changeset. Nil when that isn't known."
+  def base(%Form{source: source}), do: base(source)
+  def base(%Changeset{params: %{@shown => shown}}), do: shown
+  def base(_), do: nil
+
+  @doc """
+  `shown` by the names the rows go by now. One of them can have got another
+  since. Under the name it hadn't then it showed nothing.
+  """
+  def canonical(shown, %{aliases: aliases}) when aliases == %{}, do: shown
+
+  def canonical(shown, names) do
+    Enum.reduce(shown, %{}, fn {{kind, list, _, _} = key, value}, shown ->
+      list = Rows.canonical_list(list, names)
+      value = if kind == :order, do: value && Enum.map(value, &Rows.canonical_row(list, &1, names)), else: value
+      Map.update(shown, Rows.canonical(key, names), value, &if(is_nil(&1), do: value, else: &1))
+    end)
+  end
+
+  defp rev(%Form{source: %Changeset{params: %{@rev => rev}}}), do: rev
+  defp rev(_), do: nil
 
   attr :id, :string, required: true
   attr :form, :any, required: true

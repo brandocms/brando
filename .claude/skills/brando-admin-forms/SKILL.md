@@ -91,9 +91,11 @@ area in [the section map](form-map.md) and grep for the names it lists.
   1. `Form.EntryRows.take_event/4` or `take_changeset/4` turns it into edits
      (`Form.Rows.Changes`). An event names one input, told by the row key
      posted at that index. An event without a target, and a component's
-     changeset, are compared with what their sender last drew (`_rows_rev`,
-     `Form.Rows.shown/2`). So a new writer keeps the changeset it was given,
-     params included, or sends its operation (`SubformHelpers.send_op/3`).
+     changeset, are compared with what their sender last drew: the event names
+     the revision (`_rows_rev`, `Form.Rows.shown/2`), the changeset carries it
+     (`Form.Rows.base/1`), however old the component's copy is. So a new
+     writer keeps the changeset it was given, params included, or sends its
+     operation (`SubformHelpers.send_op/3`).
   2. `Form.Rows.Grants.access/2` decides whether an edit goes to the session,
      stays private in this form, or is refused.
   3. `Form.Rows.project/3` puts the stored rows and the registers together.

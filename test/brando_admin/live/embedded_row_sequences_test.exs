@@ -129,6 +129,15 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     render(view)
   end
 
+  # A component of the site's own hands the form a changeset
+  defp hand_back(view, changeset) do
+    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
+      id: "brochure_form",
+      action: :update_changeset,
+      changeset: changeset
+    )
+  end
+
   # Something outside the admin writes the row, and no form hears of it
   defp write_outside(entry, fields), do: Repo.update_all(where(Brochure, id: ^entry.id), set: fields)
 
@@ -613,6 +622,47 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # It has the form as it was when it was last drawn, or when something it
+  # waited for began
+  describe "a component's copy of the rows from before a colleague's change" do
+    test "removes nothing it didn't have, and changes what it changed", c do
+      {a, b} = editors(c)
+      held = form_source(a)
+      add(b)
+      change(b, heading(3), "Four by B")
+      await(fn -> length(posted(a)) == 4 end)
+      # A's browser has drawn the row, and says so
+      change(a, ["title"], "Title by A")
+
+      [one | rest] = Ecto.Changeset.get_embed(held, :sections)
+      hand_back(a, Ecto.Changeset.put_embed(held, :sections, [Ecto.Changeset.change(one, heading: "One by A") | rest]))
+      await(fn -> hd(headings(a)) == "One by A" end)
+      ends_with(c, [a, b], ["One by A", "Two", "Three", "Four by B"])
+    end
+
+    test "changes the row it replaces in what it changed alone", c do
+      {a, b} = editors(c)
+      held = form_source(a)
+      [one | _] = Ecto.Changeset.get_embed(held, :sections)
+      change(b, heading(0), "One by B")
+      await(fn -> hd(headings(a)) == "One by B" end)
+      change(a, ["title"], "Title by A")
+
+      a.pid
+      |> Phoenix.LiveView.send_update(BrandoAdmin.Components.Form,
+        id: "brochure_form",
+        action: :update_entries,
+        field: :sections,
+        op: {:replace, "id-#{hd(stored(c.entry)).id}", Ecto.Changeset.change(one, pages: 7)},
+        base: BrandoAdmin.Components.Form.Rows.base(held)
+      )
+
+      for view <- [a, b], do: await(fn -> hd(posted(view))["pages"] == "7" end)
+      ends_with(c, [a, b], ["One by B", "Two", "Three"])
+      assert hd(stored(c.entry)).pages == 7
+    end
+  end
+
   describe "after the session has died" do
     defp kill_session(entry) do
       pid = session(entry)
@@ -644,6 +694,36 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
         ends_with(c, [a, b], ["One", "Two", "Three", "Four"], b)
         assert [_, _, _, %{id: ^id, pages: 7}] = stored(c.entry)
       end
+    end
+
+    # A knows the row by its id alone until B says that it is one it had
+    test "a page drawn before a row got its other name keeps the row", c do
+      b = open(c.conns.b, c.entry)
+      add(b)
+      change(b, heading(3), "Four")
+      hold(b)
+      kill_session(c.entry)
+      [one, two, three] = c.entry.sections
+      release(b)
+      await(fn -> session(c.entry) != nil end)
+      save(b)
+      assert [_, _, _, %{id: id}] = stored(c.entry)
+      hold(b)
+      kill_session(c.entry)
+      a = open(c.conns.a, c.entry)
+      assert key(Enum.at(posted(a), 3)) == "id-#{id}"
+      drawn = render(a)
+      held = form_source(a)
+      release(b)
+      change(b, heading(3), "Four by B")
+      await(fn -> List.last(headings(a)) == "Four by B" end)
+      assert [one.id, two.id, three.id, id] == Enum.map(stored(c.entry), & &1.id)
+      # A save names no input: it is compared with what the page had
+      save(a, drawn)
+      ends_with(c, [a, b], ["One", "Two", "Three", "Four by B"])
+      hand_back(a, Ecto.Changeset.put_change(held, :title, "Title by A"))
+      await(fn -> params(b)["brochure"]["title"] == "Title by A" end)
+      ends_with(c, [a, b], ["One", "Two", "Three", "Four by B"])
     end
 
     # B's page is the only copy left. It holds A's row, with B's text in it.
