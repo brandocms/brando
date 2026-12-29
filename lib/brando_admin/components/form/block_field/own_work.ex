@@ -1,8 +1,7 @@
 defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   @moduledoc """
-  One account's part of what is unsaved in a block field: of what a save left
-  (`of/3`), and of a block or a value in one as the edit session stores it
-  (`of_block/3` and `of_value/4`), for a copy only that account gets to see.
+  One account's part of what a save left unsaved in a block field, for a copy
+  only that account gets to see.
 
   Whose a part is, is told leaf by leaf (`BlockField.Authors`), not by the op it
   is in: a block one editor added has the text another typed in it.
@@ -41,40 +40,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
       end)
 
     own
-  end
-
-  @doc """
-  What of the new block `params` is an account's, nil when nothing is. `mine?`
-  says whether operations are the account's, and `marks` whose the parts of the
-  block are. The blocks in it are left out: each has marks of its own.
-  """
-  @spec of_block(Ops.params(), Authors.marks(), ([Authors.operation()] -> boolean())) :: Ops.params() | nil
-  def of_block(%{"uid" => uid} = params, marks, mine?) do
-    account = %{marks: %{uid => Authors.from_block(marks)}, mine?: mine?}
-    with %{} = own <- params |> Map.delete("children") |> block(account), do: Map.delete(own, "children")
-  end
-
-  @doc """
-  The same of the `value` at `address` in a block: `{:ok, own}`, or `:none`.
-  A list whose rows have names comes as `{:list, was, rows}`, with the rows it
-  had before the account changed it.
-  """
-  @spec of_value(term(), [Authors.step()], Authors.marks(), ([Authors.operation()] -> boolean())) :: {:ok, term()} | :none
-  def of_value(value, address, marks, mine?) do
-    account = %{marks: %{}, mine?: mine?}
-    {last, above} = List.pop_at(address, -1)
-    marks = marks |> Authors.from_block() |> under(above)
-
-    case last do
-      {key, _name} ->
-        case rows([value], key, marks, false, account) do
-          [row] -> {:ok, row}
-          [] -> :none
-        end
-
-      key ->
-        with own when own != :none <- field(value, key, marks, account), do: {:ok, own}
-    end
   end
 
   # Everybody's, by block. A root's fields are named from the block here.

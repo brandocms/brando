@@ -178,11 +178,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     content =
       cond do
         is_map_key(mine, :inserted) and Ops.known?(state, uid) ->
-          Map.put(placed, "inserted", whole(diff, marks, account))
+          Map.put(placed, "inserted", whole(diff, uid, marks, account))
 
         Ops.known?(state, uid) ->
           place = if placed, do: %{"place" => placed}, else: %{}
-          Map.put(place, "fields", fields(diff, marks, mine, account, saved.parts))
+          Map.put(place, "fields", fields({diff, uid, marks}, mine, account, saved.parts))
 
         true ->
           %{}
@@ -197,11 +197,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     if uid in state.order, do: diff["block"] || %{}, else: diff
   end
 
-  # Without what somebody else has changed in it since
-  defp whole(diff, marks, account) do
-    diff
-    |> OwnWork.of_block(marks, &by?(&1, account))
-    |> Map.drop(["rendered_html", "rendered_at"])
+  # Without what somebody else has changed in it since. The blocks in it have
+  # edits of their own.
+  defp whole(diff, uid, marks, {author_id, _form}) do
+    left = [{{:insert, uid, :end, %{"block" => diff |> Map.put("uid", uid) |> Map.delete("children")}}, %{uid => marks}}]
+    [{{:insert, ^uid, _at, %{"block" => own}}, _mine}] = OwnWork.of(left, [], author_id)
+
+    own
+    |> Map.drop(["children", "rendered_html", "rendered_at"])
     |> Map.replace_lazy("identifier_metas", &plain_metas/1)
     |> Params.snapshot()
   end
@@ -209,7 +212,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp plain_metas({:merge, _changes} = metas), do: IdentifierMetas.merge(nil, metas)
   defp plain_metas(metas), do: metas
 
-  defp fields(diff, marks, mine, account, saved) do
+  defp fields({diff, uid, marks}, mine, account, saved) do
     mine = for {[_ | _] = address, _} <- Authors.from_block(mine), do: address
     added = Enum.filter(mine, &is_tuple(List.last(&1)))
 
@@ -217,19 +220,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         not Enum.any?(added, &Authors.under?(address, &1)),
         {:ok, value} <- [Ops.fetch_part(diff, address)],
         part = Map.get(saved, address, %{base: nil, was: nil}),
-        {:ok, own} <- [own(address, value, part.was, marks, account)] do
+        own <- own({uid, address}, value, part.was, marks, account) do
       field = %{"at" => dump_address(address), "value" => dump(address, own), "base" => part.base}
       if part.was, do: Map.put(field, "was", part.was), else: field
     end
   end
 
   # A list is told by its rows. One that will be there only if its author's work
-  # is applied too is left out.
-  defp own(address, value, was, marks, account) do
-    listed? = row_names(value, address) != nil
-    value = if listed?, do: {:list, was || [], value}, else: value
-    OwnWork.of_value(value, address, marks, &by?(&1, account))
+  # is applied too is left out. A row that was added is in a list of its own.
+  defp own({uid, address}, value, was, marks, {author_id, _form}) do
+    {last, above} = List.pop_at(address, -1)
+
+    {last, value} =
+      cond do
+        is_tuple(last) -> {elem(last, 0), {:list, [], [value]}}
+        row_names(value, address) != nil -> {last, {:list, was || [], value}}
+        true -> {last, value}
+      end
+
+    left = [{{:set_field, uid, above |> Enum.map(&step_to/1) |> Kernel.++([last]), value, nil}, %{uid => marks}}]
+
+    for {{:set_field, _uid, _path, own, _rev}, _mine} <- OwnWork.of(left, [], author_id),
+        own = if(is_tuple(List.last(address)), do: added(own), else: own),
+        own != nil,
+        do: own
   end
+
+  defp step_to({key, identity}), do: {:at, key, identity, []}
+  defp step_to(key), do: key
+
+  defp added({:list, _was, rows}), do: List.first(rows)
 
   defp dump(address, {:list, _was, rows}), do: Enum.map(rows, &Ops.identity_only(&1, List.last(address)))
   defp dump(["identifier_metas" | _], value), do: dump_metas(value)

@@ -29,6 +29,8 @@ defmodule Brando.EditSession.Flush do
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
 
+  require Logger
+
   @tasks Brando.EditSession.Tasks
 
   defstruct header: nil,
@@ -48,6 +50,8 @@ defmodule Brando.EditSession.Flush do
             covered: %{},
             # accounts whose work can never be stored
             refused: MapSet.new(),
+            # edits whose value can't be made (`Recovery.unread/1`)
+            unread: %{},
             job: nil,
             timer: nil,
             started_at: nil,
@@ -241,12 +245,28 @@ defmodule Brando.EditSession.Flush do
 
   defp write(session) do
     {flushes, state} = plan(session)
-    session = put(session, %{session.recovery | state: state})
+    session = session |> put(%{session.recovery | state: state}) |> tell_unread()
     covers = session.recovery.received
 
     if flushes == [],
       do: session |> cover(covers, fn _ -> true end) |> settled(:ok),
       else: run(session, {:store, flushes}, covers)
+  end
+
+  # A block whose copy can't be made doesn't stop the rest. Its editor hears that
+  # not everything is stored, and their page keeps what it has.
+  defp tell_unread(session) do
+    unread = Recovery.unread(session.recovery.state)
+
+    for {account, edits} <- unread,
+        new = Map.drop(edits, Map.keys(session.recovery.unread[account] || %{})),
+        new != %{} do
+      kinds = new |> Map.values() |> Enum.uniq() |> Enum.map_join(", ", &inspect/1)
+      Logger.error("Unsaved work could not be stored: #{map_size(new)} edits (#{kinds})")
+      tell(session, account, %{status: :failed})
+    end
+
+    put(session, %{session.recovery | unread: unread})
   end
 
   defp plan(session) do
@@ -334,6 +354,7 @@ defmodule Brando.EditSession.Flush do
     {flushes, _state} = plan(session)
 
     if flushes == [] and not uncovered?(session) do
+      reply = if recovery.unread == %{}, do: reply, else: :error
       for from <- recovery.waiting, do: GenServer.reply(from, reply)
       session = put(session, %{recovery | waiting: []})
       send(self(), :flushed)
@@ -404,7 +425,8 @@ defmodule Brando.EditSession.Flush do
     told =
       for {pid, client} <- session.clients,
           account = account(client),
-          (is_map_key(asked, pid) and stored?.(account)) or account in written,
+          (is_map_key(asked, pid) and stored?.(account)) or
+            (account in written and not is_map_key(session.recovery.unread, account)),
           do: {pid, account}
 
     for {pid, account} <- told do
@@ -423,7 +445,9 @@ defmodule Brando.EditSession.Flush do
     for {pid, taken} <- numbers,
         recovery.covered[pid] != taken,
         is_map_key(clients, pid),
-        not MapSet.member?(recovery.refused, account(clients[pid])),
+        account = account(clients[pid]),
+        not MapSet.member?(recovery.refused, account),
+        not is_map_key(recovery.unread, account),
         do: {pid, taken}
   end
 

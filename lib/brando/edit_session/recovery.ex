@@ -99,8 +99,8 @@ defmodule Brando.EditSession.Recovery do
             _ ->
               previous = held[address] || %{written: nil}
 
-              {Map.put(held, address, %{operation: next, mark: mark, written: previous.written, refused?: false}),
-               next + 1}
+              held_now = %{operation: next, mark: mark, written: previous.written, refused?: false, unread: nil}
+              {Map.put(held, address, held_now), next + 1}
           end
         end)
 
@@ -117,6 +117,9 @@ defmodule Brando.EditSession.Recovery do
   What is to be written for `work`: a flush per draft with changes, for
   `Brando.Drafts.store/1`. `header` holds what the drafts of the session have
   in common, `payload` gives what an account's draft says beside its edits.
+
+  An edit whose value can't be made is left out, and the rest is written
+  (`unread/1`).
   """
   @spec plan(t(), work(), map(), (account(), %{optional(address()) => edit()} -> map())) :: {[map()], t()}
   def plan(%__MODULE__{} = recovery, work, header, payload \\ fn _account, _edits -> %{} end) do
@@ -124,11 +127,11 @@ defmodule Brando.EditSession.Recovery do
 
     Enum.flat_map_reduce(recovery.drafts, recovery, fn {account, draft}, recovery ->
       now = Map.get(work, account, %{})
-      edits = edits(draft, now)
+      {edits, draft} = edits(draft, now)
       moves = moves(draft)
 
       if edits == [] and moves == %{} do
-        {[], recovery}
+        {[], put_in(recovery.drafts[account], draft)}
       else
         payload = payload.(account, now)
         held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
@@ -156,10 +159,36 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp edits(draft, work) do
-    for {address, held} <- draft.held, edit <- edit(address, held, work[address]), do: edit
+    Enum.flat_map_reduce(draft.held, draft, fn {address, held}, draft ->
+      case read(address, held, work[address]) do
+        {:unread, kind} -> {[], put_in(draft.held[address].unread, kind)}
+        edits -> {edits, draft}
+      end
+    end)
+  end
+
+  defp read(address, held, work) do
+    edit(address, held, work)
+  rescue
+    # Its message can quote the text
+    error -> {:unread, error.__struct__}
+  end
+
+  @doc """
+  The edits that have no value to store, by account: why, by the kind of error.
+  They are tried again when they change.
+  """
+  @spec unread(t()) :: %{optional(account()) => %{optional(address()) => module()}}
+  def unread(%__MODULE__{drafts: drafts}) do
+    for {account, %{held: held}} <- drafts,
+        unread = for({address, %{unread: kind}} when kind != nil <- held, into: %{}, do: {address, kind}),
+        unread != %{},
+        into: %{},
+        do: {account, unread}
   end
 
   defp edit(_address, %{refused?: true}, _work), do: []
+  defp edit(_address, %{unread: kind}, _work) when kind != nil, do: []
   defp edit(address, %{operation: operation}, nil), do: [%RecoveryEdit{address: address, operation: operation}]
   defp edit(_address, %{operation: operation, written: operation}, _work), do: []
 
@@ -171,7 +200,7 @@ defmodule Brando.EditSession.Recovery do
   # Of the drafts this one goes on from, only what the session holds
   defp moves(draft) do
     for {source, addresses} <- draft.moves,
-        held = Enum.filter(addresses, &match?(%{^&1 => %{refused?: false}}, draft.held)),
+        held = Enum.filter(addresses, &match?(%{^&1 => %{refused?: false, unread: nil}}, draft.held)),
         held != [],
         into: %{},
         do: {source, held}
@@ -299,7 +328,7 @@ defmodule Brando.EditSession.Recovery do
   def unwritten?(%__MODULE__{drafts: drafts}, account) do
     case drafts do
       %{^account => %{held: held}} ->
-        Enum.any?(held, fn {_, held} -> not held.refused? and held.written != held.operation end)
+        Enum.any?(held, fn {_, held} -> not held.refused? and held.unread == nil and held.written != held.operation end)
 
       _ ->
         false

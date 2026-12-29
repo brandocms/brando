@@ -180,6 +180,24 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[], _} = recovery |> store([second]) |> plan(text)
     end
 
+    test "an edit whose value can't be made is left out, and tried again when it changes" do
+      edit = fn mark, read -> %{mark: mark, streams: %{}, read: read} end
+      fine = edit.(1, fn -> {%{"title" => "A"}, nil, nil} end)
+      broken = ["blocks", "blocks", "x"]
+      work = &%{@a => %{["title"] => fine, broken => &1}}
+
+      {[flush], recovery} = Recovery.plan(Recovery.new(), work.(edit.(1, fn -> raise "private text" end)), %{})
+      assert Enum.map(flush.edits, & &1.address) == [["title"]]
+      assert Recovery.unread(recovery) == %{@a => %{broken => RuntimeError}}
+      recovery = store(recovery, [flush])
+      refute Recovery.unwritten?(recovery, @a)
+      assert {[], ^recovery} = Recovery.plan(recovery, work.(edit.(1, fn -> flunk("read again") end)), %{})
+
+      now = edit.(2, fn -> {%{"fields" => []}, nil, nil} end)
+      assert {[%{edits: [%{address: ^broken}]}], recovery} = Recovery.plan(recovery, work.(now), %{})
+      assert Recovery.unread(recovery) == %{}
+    end
+
     test "nothing is written again while it is on its way, and a later edit is" do
       text = edit(nil, type(:title, "A"), @alice)
       {[flush], recovery} = plan(Recovery.new(), text)

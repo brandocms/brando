@@ -312,4 +312,42 @@ defmodule Brando.EditSession.FlushTest do
 
     assert %{["blocks", "blocks", "n"] => %{"inserted" => %{"uid" => "n"}, "parent" => nil}} = stored(ref, alice)
   end
+
+  # Whatever is wrong with it: the title and the other block are stored
+  test "a block whose copy can't be made leaves the rest stored, and its editor is told", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+
+    run(ann, fn ->
+      base = Ops.new([])
+      {:ok, _} = EditSession.join(ref, :blocks, {base, base}, user_id: alice.id, form: :default)
+    end)
+
+    insert = fn uid, seq, params ->
+      block = Map.merge(%{"uid" => uid, "type" => "module"}, params)
+      EditSession.submit(session, :blocks, {:insert, uid, :end, %{"block" => block}}, seq)
+    end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        run(ann, fn ->
+          type(session, :title, "Alice")
+          insert.("fine", 1, %{})
+          insert.("broken", 2, %{"refs" => [%{"name" => "body"} | "private text"]})
+          EditSession.received(session, 1)
+        end)
+
+        assert_receive {:told, ^ann, %{status: :failed}}
+        assert EditSession.flush(session) == :error
+      end)
+
+    assert %{["title"] => _, ["blocks", "blocks", "fine"] => _} = stored = stored_edits(alice)
+    assert map_size(stored) == 2
+    refute_received {:told, ^ann, %{status: :stored}}
+    assert log =~ "Unsaved work could not be stored: 1 edits"
+    refute log =~ "private text"
+
+    run(ann, fn -> EditSession.submit(session, :blocks, {:delete, "broken"}, 3) end)
+    assert_receive {:told, ^ann, %{status: :stored, number: 1}}
+  end
 end

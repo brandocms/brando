@@ -128,8 +128,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert shown_text(b, c.two) == "Two, unsent"
     refute has_element?(b, "[data-testid=draft-notice]")
     assert saved(save(b)) == [{c.one, "One"}, {c.two, "Two, unsent"}]
-    flush_all()
-    assert stored_edits(c.current_user) == %{}
+    await(fn -> flush_all() == :ok and stored_edits(c.current_user) == %{} end)
   end
 
   test "a creation's session that dies takes no block with it", c do

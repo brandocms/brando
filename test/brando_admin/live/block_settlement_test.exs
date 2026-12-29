@@ -256,10 +256,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "one") == [c.bob.id]
   end
 
-  # The saver's own copy, written as the form closes
-  defp copied_blocks(c, user) do
-    assert [copy] = copies(c.article, user)
-    copy.payload["blocks"]["blocks"]
+  # What is stored of the user's blocks, by uid
+  defp stored_blocks(user) do
+    assert [draft] = drafts(user)
+    for {["blocks", "blocks", uid], value} <- edits(draft), into: %{}, do: {uid, value}
   end
 
   defp insert_text(view, c) do
@@ -271,7 +271,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     uid
   end
 
-  test "the saver's recovery copy has nothing others wrote in a block that is left out", c do
+  test "the saver's draft has nothing others wrote in a block that is left out", c do
     [anns, bobs] = for view <- [c.a, c.b], do: insert_text(view, c)
     describe(c.a, anns, "Ann in hers")
     type(c.b, anns, "<p>Bob in Ann's</p>")
@@ -285,14 +285,14 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert_redirect(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
 
-    copied = copied_blocks(c, c.ann)
-    refute inspect(copied, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
-    by_uid = Map.new(copied, &{&1["block"]["uid"], &1["block"]})
-    assert %{"description" => "Ann in hers", "module_id" => module_id, "refs" => [%{"name" => "body"}]} = by_uid[anns]
-    assert module_id == c.text_module.id
+    kept = stored_blocks(c.ann)
+    refute inspect(kept, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
+    module_id = c.text_module.id
 
-    assert %{"module_id" => ^module_id, "refs" => [%{"data" => %{"data" => %{"text" => "<p>Ann in Bob's</p>"}}}]} =
-             by_uid[bobs]
+    assert %{"inserted" => %{"description" => "Ann in hers", "module_id" => ^module_id, "refs" => [%{"name" => "body"}]}} =
+             kept[anns]
+
+    assert %{"fields" => [%{"value" => "<p>Ann in Bob's</p>"}], "module" => %{"module_id" => ^module_id}} = kept[bobs]
 
     # everybody's is still in the session
     assert unsaved(c.article, anns) == Enum.sort([c.ann.id, c.bob.id])
@@ -349,7 +349,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       save(c.a)
       assert Repo.get_by!(Block, uid: "slot").slot_name == "new"
       assert state(c.article).authors == %{}
-      assert copies(c.article, c.ann) == []
+      assert drafts(c.ann) == []
     end
 
     # The module's refs in a list of their own order, which is not the stored one
