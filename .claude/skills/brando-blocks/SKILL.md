@@ -811,9 +811,14 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   context returned it, and the rows still have it once the callbacks have run. What a guard
   put back for this account, a context dropped or a callback replaced stays pending, with its
   authors, in the session and in the saver's own recovery copy when the form closes. Another
-  value than the one asked for is the context's own, and settles it. Tests:
-  `test/brando_admin/live/block_settlement_test.exs` and `working_copy_session_test.exs`
-  there; `Brando.TwoArticleEditors` puts a test in the article's context.
+  value than the one asked for is the context's own, and settles it. What stays pending is made
+  again as the ops an editor sends: a saved block put under another parent is a new row there
+  (`Ops.moved_params/2`), so it goes whole, never as a bare `{:move_to_parent, ...}`. Work whose
+  block, or the parent it was put in, is gone from the rows is a conflict of the rebase, and
+  comes back as a kept copy (above). Tests:
+  `test/brando_admin/live/block_settlement_test.exs`, `unsaved_block_moves_test.exs` and
+  `working_copy_session_test.exs` there; `Brando.TwoArticleEditors` puts a test in the
+  article's context.
 - **An event sends the fields it changed**: `Block.assign_block_form/2` compares the
   block's form before and after (`Ops.field_op/5`) and emits `{:set_field, uid, path,
   value, rev}` for one changed leaf, `{:set_fields, uid, [{path, value}], rev}` for

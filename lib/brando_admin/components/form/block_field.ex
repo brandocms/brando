@@ -1968,11 +1968,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp map_changesets(list, fun) when is_list(list), do: Enum.map(list, &map_changesets(&1, fun))
   defp map_changesets(other, _fun), do: other
 
-  defp subtree_dirty?(%Ops{} = ops, uid) do
-    Ops.known?(ops, uid) and
-      Enum.any?([uid | Ops.descendants(ops, uid)], &(Map.get(ops.diffs, &1, %{}) != %{} or ops.statuses[&1] == :inserted))
-  end
-
   defp seeds_for_new_roots(socket, %Ops{} = ops, known) do
     ops.order
     |> Enum.reject(&(&1 in known))
@@ -3033,16 +3028,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp typed_since(_socket, base, _offered), do: base
 
-  # Ops of other editors that are not saved yet sit on top of the rows: the
-  # roots they touch show the session's state, not the rows.
+  # Ops that are not saved yet sit on top of the rows: the roots they touch, a
+  # root a block was moved or removed from too, show the session's state, not the
+  # rows.
   defp reseed_from_state(socket, entry_blocks_forms, state, base, scope) do
+    changed = Ops.changed_roots(base, state)
+
     forms =
       Map.new(entry_blocks_forms, fn form ->
         uid = get_form_block_uid(form)
-        if subtree_dirty?(state, uid), do: {uid, materialized_form(socket, state, uid)}, else: {uid, form}
+        if uid in changed, do: {uid, materialized_form(socket, state, uid)}, else: {uid, form}
       end)
 
-    for {uid, form} <- forms, scope == :all or subtree_dirty?(state, uid) or not holds_persisted?(socket, form) do
+    for {uid, form} <- forms, scope == :all or uid in changed or not holds_persisted?(socket, form) do
       send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
     end
 

@@ -6,8 +6,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.EditSession.Data
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
+  alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
@@ -169,14 +174,178 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
                )
     end
 
-    test "under another parent goes back there, with its author" do
-      before = tree(~w(x y)) ++ [entry_block("b", 2)]
-      asked = tree(~w(y)) ++ [entry_block("b", 2, children: [block("x", 50, [])])]
-      {left, state} = after_save([{{:move_to_parent, "x", "b", :end}, by(:bob)}], before, asked, before, before)
+    test "under another parent goes back there whole, with its author" do
+      before = two(~w(x y), [])
+      asked = two(~w(y), ~w(x))
+      {left, state} = after_save([{drag(before, "x", "b"), by(:bob)}], before, asked, before, before)
 
-      assert [{{:move_to_parent, "x", "b", :end}, _}] = left
+      assert [{{:insert_child, "b", "x", :end, %{"type" => :module}}, _}] = left
       assert {state.parents["x"], state.child_order["a"]} == {"b", ["y"]}
       assert who(state, "x") == [:bob]
+    end
+  end
+
+  # The blocks `a` and `b` with these under them
+  defp two(a, b) do
+    for {uid, id, children} <- [{"a", 1, a}, {"b", 2, b}],
+        do: entry_block(uid, id, children: Enum.map(children, &block(&1, 50, [])))
+  end
+
+  # What the editor sends for a saved block dragged to another parent
+  defp drag(rows, uid, parent) do
+    block = rows |> Brando.Content.BlockIdentity.index() |> Map.fetch!(uid)
+    {:insert_child, parent, uid, :end, whole(block)}
+  end
+
+  defp whole(block) do
+    block
+    |> Ops.block_params()
+    |> Map.put("children", Enum.map(block.children, &whole/1))
+    |> Ops.moved_params()
+  end
+
+  describe "a block dragged to another parent" do
+    defp full(uid, id, text) do
+      ref = %Ref{
+        id: id,
+        uid: uid <> "-ref",
+        name: "body",
+        data: %TextBlock{type: "text", data: %TextBlock.Data{text: text}}
+      }
+
+      var = %Var{id: id, key: "kicker", type: :string, value: text}
+      block(uid, id, refs: [ref], vars: [var], module_id: 7, table_rows: [row({id, uid <> "-row", text})])
+    end
+
+    defp text(state, uid) do
+      {:ok, params} = Ops.materialize_child(state, uid)
+      get_in(params, ["refs", Access.at(0), "data", "data", "text"])
+    end
+
+    defp set_text(uid, name, value),
+      do: {:set_field, uid, [{:at, "refs", name, [Map.new([name])]}, "data", "data", "text"], value, nil}
+
+    setup do
+      child = full("child", 60, "Under x")
+      x = %{full("x", 50, "Stored") | children: [child]}
+      rows = [entry_block("a", 1, children: [x]), entry_block("b", 2)]
+      %{rows: rows, drag: drag(rows, "x", "b")}
+    end
+
+    test "has everything it holds with it, and the blocks under it", %{rows: rows, drag: drag} do
+      state = after_copy([{drag, by(:bob)}], [], rows, rows)
+      {:ok, x} = Ops.materialize_child(state, "x")
+      assert %{"module_id" => 7, "type" => :module, "vars" => [%{"key" => "kicker", "value" => "Stored"}]} = x
+      assert [%{"sync_uid" => "x-row", "vars" => [%{"value" => "Stored"}]}] = x["table_rows"]
+      assert {text(state, "x"), text(state, "child")} == {"Stored", "Under x"}
+      assert %{"children" => [%{"uid" => "child", "module_id" => 7}]} = x
+      assert who(state, "x") == [:bob]
+      assert who(state, "child") == []
+    end
+
+    test "has what was changed in it on top, whoever did, and not what the copy replaced", %{rows: rows, drag: drag} do
+      ops = [
+        {set_text("x", {"id", 50}, "Replaced"), by(:ann, 1)},
+        {drag, by(:bob, 1)},
+        {set_text("child", {"uid", "child-ref"}, "By Bob"), by(:bob, 2)},
+        {{:set_field, "x", ["anchor"], "by-cat", nil}, by(:cat, 1)}
+      ]
+
+      state = after_copy(ops, ["ann:1"], rows, rows)
+      {:ok, x} = Ops.materialize_child(state, "x")
+      assert {text(state, "x"), text(state, "child"), x["anchor"]} == {"Stored", "By Bob", "by-cat"}
+      assert {who(state, "x"), who(state, "child")} == {[:bob, :cat], [:bob]}
+    end
+
+    test "keeps the pictures somebody chose for a gallery in it" do
+      object = &%GalleryObject{id: &1, image_id: &1 * 10, sequence: &2}
+      gallery = %Gallery{id: 9, gallery_objects: [object.(1, 0), object.(2, 1)]}
+      ref = %Ref{id: 50, uid: "x-ref", name: "gallery", gallery_id: 9, gallery: gallery}
+      rows = [entry_block("a", 1, children: [block("x", 50, refs: [ref])]), entry_block("b", 2)]
+      path = [{:at, "refs", {"id", 50}, [%{"id" => 50}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+      [one, two] = for {id, image} <- [{1, 10}, {2, 20}], do: %{"id" => id, "image_id" => image}
+      change = {:set_field, "x", path, {:list, [one, two], [two, %{"image_id" => 30}]}, nil}
+
+      state = after_copy([{drag(rows, "x", "b"), by(:bob)}, {change, by(:ann)}], [], rows, rows)
+      {:ok, %{"refs" => [moved]}} = Ops.materialize_child(state, "x")
+      assert Enum.map(moved["gallery"]["gallery_objects"], & &1["image_id"]) == [20, 30]
+      refute is_map_key(moved, "gallery_id")
+      # an unchanged one is the same gallery
+      state = after_copy([{drag(rows, "x", "b"), by(:bob)}], [], rows, rows)
+      assert {:ok, %{"refs" => [%{"gallery_id" => 9} = moved]}} = Ops.materialize_child(state, "x")
+      refute is_map_key(moved, "gallery")
+    end
+
+    test "is not removed with the block it was dragged out of", %{rows: rows, drag: drag} do
+      state = after_copy([{drag, by(:bob, 1)}, {{:delete, "a"}, by(:bob, 2)}], [], rows, rows)
+      assert {state.order, state.deleted, state.child_order["b"]} == {["b"], ["a"], ["x"]}
+      # nor when the copy replaced the drag, and the removal is all that is left
+      state = after_copy([{drag, by(:bob, 1)}, {{:delete, "a"}, by(:bob, 2)}], ["bob:1"], rows, rows)
+      assert {state.order, state.deleted, state.child_order["b"]} == {["b"], ["a"], ["x"]}
+    end
+
+    test "goes into a new block with the block", %{rows: rows} do
+      ops = [
+        {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)},
+        {drag(rows, "x", "n"), by(:bob, 2)}
+      ]
+
+      state = after_copy(ops, [], rows, rows)
+      assert {state.child_order["n"], state.child_order["a"], text(state, "x")} == {["x"], [], "Stored"}
+      # the context left out the new block, and with it the one that was moved there
+      stored = [entry_block("a", 1), entry_block("b", 2)]
+      {_left, state} = after_save(ops, rows, stored, stored, stored)
+      assert {state.child_order["n"], text(state, "x"), text(state, "child")} == {["x"], "Stored", "Under x"}
+    end
+  end
+
+  # Work whose block, or the one it was put in, the rows do not have: the
+  # session answers with the blocks it could not make it again for, which their
+  # editors bring back (`Brando.EditSession`)
+  describe "in the session, work with no place in the rows" do
+    defp rebased(ops, replaced, base, rows) do
+      base = Ops.from_entry_blocks(base)
+      {:seeded, data} = Data.join(Data.new(1), :blocks, base, base)
+
+      data =
+        Enum.reduce(ops, data, fn {op, by}, data ->
+          {:ok, data} = Data.apply_op(data, :blocks, op, nil, by)
+          data
+        end)
+
+      left = data |> Data.state(:blocks) |> Settlement.after_copy(replaced, base, rows)
+      data = Data.mark_save(data, :blocks, :saver, 0)
+      {:ok, data, conflicts} = Data.rebase(data, :blocks, Ops.from_entry_blocks(rows), {:client, :saver}, 0, left)
+      {Data.state(data, :blocks), Enum.sort(conflicts)}
+    end
+
+    test "is named: a change in a root" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      change = {:set_field, "a", ["block", "description"], "By Bob", nil}
+      assert {_state, ["a"]} = rebased([{change, by(:bob)}], [], rows, tl(rows))
+      # not one the copy replaced
+      assert {_state, []} = rebased([{change, by(:bob)}], ["bob:1"], rows, tl(rows))
+    end
+
+    test "is named: a new block in one that is gone" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+
+      ops = [
+        {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)},
+        {{:insert_child, "n", "in-n", :end, %{"uid" => "in-n"}}, by(:bob, 2)},
+        {{:insert_child, "a", "in-a", :end, %{"uid" => "in-a"}}, by(:bob, 3)}
+      ]
+
+      assert {state, ["in-n"]} = rebased(ops, ["bob:1"], rows, rows)
+      assert state.child_order["a"] == ["in-a"]
+      assert {_state, ["in-a", "in-n"]} = rebased(ops, ["bob:1"], rows, tl(rows))
+    end
+
+    test "is named: a block moved into one that is gone, or that is gone itself" do
+      rows = two(~w(x), []) ++ [entry_block("c", 3)]
+      ops = [{drag(rows, "x", "b"), by(:bob)}]
+      assert {%{parents: %{"x" => "a"}}, ["x"]} = rebased(ops, [], rows, two(~w(x), []) |> List.delete_at(1))
+      assert {_state, ["x"]} = rebased(ops, [], rows, two([], []))
     end
   end
 
@@ -197,7 +366,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {[{{:set_fields, "a", [], nil}, authors}], _} =
                after_save([{@change, by(:ann)}], [entry_block("a", 1)], asked, asked, [])
 
-      assert authors == %{"a" => %{["description"] => [by(:ann)]}}
+      assert authors == %{"a" => %{["block", "description"] => [by(:ann)]}}
     end
   end
 
