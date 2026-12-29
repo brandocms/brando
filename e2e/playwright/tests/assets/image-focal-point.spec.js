@@ -26,7 +26,7 @@ async function click(page, x, y) {
 
 async function save(page) {
   await page.getByTestId('submit').click()
-  await expect(page).toHaveURL(/\/admin\/assets\/images$/)
+  await expect(page).toHaveURL(/\/admin\/assets\/images(\?|$)/)
 }
 
 const credits = page => page.locator('input[name="image[credits][en]"]')
