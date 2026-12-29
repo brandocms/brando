@@ -101,3 +101,46 @@ defmodule Brando.Migrations.Brando261AddEntryRecoveryTest do
     refute table?("public", "entry_recovery_drafts")
   end
 end
+
+defmodule Brando.Migrations.Brando261RollbackTest do
+  # Not async: commits, in a database of its own (`Brando.Test.Committed`)
+  use ExUnit.Case, async: false
+
+  import Brando.Test.Contention, only: [commit: 1, hold: 1, waiter: 1]
+  import Brando.Test.RecoveryDrafts, only: [draft: 2, edit: 3, store: 2, values: 1]
+
+  alias Brando.Pages.Page
+  alias Brando.Test.Committed
+  alias Brando.Test.Committed.Repo
+  alias Brando.Users.User
+
+  setup_all do
+    Committed.template()
+  end
+
+  setup %{template: template}, do: Committed.start(template)
+
+  test "rolling back waits for a write of unsaved work, and is refused for it" do
+    owner = Repo.insert!(%User{name: "A", email: "a@example.com", password: "x", role: :superuser, language: :en})
+    page = Repo.insert!(%Page{title: "Page", uri: "page", language: :en, template: "default.html", status: :draft})
+    draft = draft(page, owner)
+
+    write = hold(fn -> store(draft, [edit("title", "Typed", 1)]) end)
+    rollback = waiter(&roll_back/0)
+    assert {:ok, :open} = commit(write)
+    assert Task.await(rollback, 30_000) =~ "holds 1 drafts with unsaved work"
+    assert values(draft) == %{"title" => "Typed"}
+  end
+
+  # On the task's own connection, which `Ecto.Migrator` would not use
+  defp roll_back do
+    path = Brando.MigrationTemplates.path("brando_261_add_entry_recovery.exs")
+    [{module, _bytecode}] = Code.compile_file(path)
+
+    Repo.transaction(fn ->
+      Ecto.Migration.Runner.run(Repo, Repo.config(), 1, module, :forward, :down, :down, log: false)
+    end)
+  rescue
+    error in RuntimeError -> error.message
+  end
+end

@@ -84,8 +84,14 @@ defmodule Brando.Repo.Migrations.Brando261AddEntryRecovery do
   end
 
   # The previous release cannot read these drafts, and dropping the tables
-  # would delete them
+  # would delete them. A write under way commits first, and is counted: every
+  # table this changes is locked before, in the order a write uses them.
   defp refuse_while_unsaved! do
+    repo().query!("""
+    LOCK TABLE public.environments, public.users,
+      public.entry_recovery_drafts, public.entry_recovery_edits IN ACCESS EXCLUSIVE MODE
+    """)
+
     %{rows: [[open]]} =
       repo().query!("SELECT count(*) FROM public.entry_recovery_drafts WHERE status = 'open'")
 
