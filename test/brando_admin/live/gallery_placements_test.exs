@@ -316,6 +316,30 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       assert Repo.reload!(entry).photos_id == nil
     end
 
+    # A browser that got no answer says again that the upload is done
+    test "adds a video uploaded in it once, and leaves it out once it is taken out", c do
+      a = open(c.conns.a, c.entry)
+      video = Factory.insert(:video, remote_id: "harbour")
+      gallery = %Phoenix.LiveComponent.CID{cid: cid_of(a, @photos)}
+
+      handed = fn event ->
+        Phoenix.LiveView.send_update(a.pid, gallery, event)
+        settle(a)
+      end
+
+      uploaded = %{event: "select_video", id: video.id}
+      for _ <- 1..2, do: handed.(uploaded)
+      assert [_, _, _, new] = keys(a)
+      remove(a, new)
+      handed.(uploaded)
+      assert length(keys(a)) == 3
+
+      for _ <- 1..2, do: handed.(%{event: "video_created_from_url", video_data: %{id: video.id}})
+      assert length(keys(a)) == 4
+      save(a)
+      assert List.last(stored(c.entry)).video_id == video.id
+    end
+
     test "opened from elsewhere keeps what that shows", c do
       [quay, ferry, _] = c.images
       a = open(c.conns.a, c.entry)

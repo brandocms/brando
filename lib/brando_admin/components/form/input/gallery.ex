@@ -78,10 +78,16 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     end
   end
 
-  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket), do: {:ok, add(socket, :video, id)}
+  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
+    do: {:ok, click(socket, :video, id, %{"pick" => true})}
 
-  # A video uploaded in the picker. Added, never toggled: it is new.
-  def update(%{event: "select_video", id: id}, socket), do: {:ok, add(socket, :video, id)}
+  # A video uploaded in the picker
+  def update(%{event: "select_video", id: id}, socket) do
+    case Media.uploaded_video(id, socket.assigns.current_user) do
+      {:ok, op} -> {:ok, edit(socket, [op])}
+      _ -> {:ok, socket}
+    end
+  end
 
   def update(assigns, socket) do
     schema = assigns.field.form.data.__struct__
@@ -900,13 +906,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     held = with %{object: object} <- find(socket, key), do: object_config(object)
     changed = if held, do: Map.reject(settings, fn {name, value} -> held[name] == value end), else: %{}
     if changed == %{}, do: socket, else: edit(socket, [{:put, key, %{config: changed}}])
-  end
-
-  defp add(socket, type, id) do
-    case Media.row(type, id, socket.assigns.current_user) do
-      {:ok, row} -> edit(socket, [{:insert, row, :last}])
-      _ -> socket
-    end
   end
 
   defp click(socket, type, id, params) do

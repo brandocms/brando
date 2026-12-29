@@ -43,6 +43,14 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
     with {:ok, media} <- fetch(type, id), do: {:ok, media |> picture(user) |> SubformHelpers.new_row()}
   end
 
+  @doc """
+  What puts in the video `id`, uploaded in the picker. The browser can say more
+  than once that it is done: it is in once, and stays out when it was taken out.
+  """
+  def uploaded_video(id, user) do
+    with {:ok, video} <- fetch(:video, id), do: {:ok, {:upload, "video-#{id}", picture(video, user)}}
+  end
+
   @doc "`media`, an image or a video, as a picture of `user`'s."
   def picture(%Brando.Images.Image{id: id} = image, user),
     do: %GalleryObject{image_id: id, image: image, creator_id: user.id}

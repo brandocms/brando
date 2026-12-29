@@ -27,10 +27,16 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     {:ok, socket}
   end
 
-  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket), do: {:ok, add(socket, :video, id)}
+  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
+    do: {:ok, click(socket, :video, id, %{"pick" => true})}
 
-  # A video uploaded in the picker. Added, never toggled: it is new.
-  def update(%{event: "select_video", id: id}, socket), do: {:ok, add(socket, :video, id)}
+  # A video uploaded in the picker
+  def update(%{event: "select_video", id: id}, socket) do
+    case Media.uploaded_video(id, socket.assigns.current_user) do
+      {:ok, op} -> {:ok, edit(socket, [op])}
+      _ -> {:ok, socket}
+    end
+  end
 
   def update(assigns, socket) do
     gallery = assigns.field.form.source
@@ -173,12 +179,9 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
   def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
   def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
 
-  defp add(socket, type, id), do: with_row(socket, type, id, &{:insert, &1, :last})
-  defp click(socket, type, id, params), do: with_row(socket, type, id, &{:click, &1, params})
-
-  defp with_row(socket, type, id, op) do
+  defp click(socket, type, id, params) do
     case Media.row(type, id, socket.assigns.current_user) do
-      {:ok, row} -> edit(socket, [op.(row)])
+      {:ok, row} -> edit(socket, [{:click, row, params}])
       _ -> socket
     end
   end
