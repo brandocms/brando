@@ -1,0 +1,1 @@
+- In the editor on the website, a block that is selected again shows what was typed in it before, not what it held when the editor opened.

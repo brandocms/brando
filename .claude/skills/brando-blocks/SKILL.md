@@ -224,7 +224,12 @@ of a long entry may never have been.
   with its uid, for the placeholder's name, description, count and state.
 - A form made for a block that mounts is `stored_form/3`: the saved row when nothing has changed,
   else `materialized_form/4`. With `errors: true` its invalid fields show their errors, which is how
-  a refused save shows in a block that mounts because of it.
+  a refused save shows in a block that mounts because of it. In one that is on the page the errors
+  of a colleague's change do not show until a save is refused: `"show_refused"` then shows the block
+  with them, before the page goes to it.
+- A block moved to another parent is twice in the changeset of its root: where it is, and as a
+  `:replace` changeset, with its saved content, in the parent it left. `find_child_changeset/2` skips
+  that one; so must any new search through changesets.
 - A page that joins again names up to 40 blocks (`brando_blocks`, `BlockWindow/inUse.js`), and those
   are in the join's render with the rows read in the same step (`Window.connect/1`,
   `Form.in_one_step?/1`): LiveView recovers forms from that render alone.
@@ -661,12 +666,17 @@ Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending transl
 
 ### `Brando.BlockWindow` (`assets/src/hooks/BlockWindow/index.js`)
 - Watches the placeholders of its block field and asks for those within a screen of the view, one
-  request at a time, never during a drag. ⌘F or Ctrl+F brings the rest, for the browser's find
+  request at a time, never during a drag in any field. ⌘F or Ctrl+F brings the rest, for the browser's
+  find. The nearest one asked for is always drawn: one that isn't is left alone
 - It pushes from an empty element: LiveView locks the element a hook pushes from until the answer,
   and drops a block added inside two such locks
 - While a request is out, `place.js` holds the block in the middle of the screen where it is through
-  each patch. The browser's own scroll anchoring can't be relied on: Safari has none, and Chrome
-  may hold on to the sidebar
+  each patch, on the page and in an open drawer, which scrolls on its own. It finds the block by its
+  rectangle: a hit test finds none in an `inert` field or under an alert. The browser's own scroll
+  anchoring can't be relied on: Safari has none, and Chrome may hold on to the sidebar. A browser test
+  that must fail without this turns it off (`overflow-anchor: none`)
+- `BLOCK` in `place.js` is the element around a block. A bare `[data-uid]` in a block field also
+  matches the lines of the outline
 - On a lost connection each root's height goes in a stylesheet rule for its placeholder, so the page
   that joins again is as long as it was
 
@@ -675,7 +685,9 @@ Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending transl
   opens the form tab, collapsed blocks and closed drawers around it; the caller's `then(block)`
   marks and says where to go (`to`, `align`, `instant`, `focus`). `then(null)` is a block that is
   not on the page: the visit asks its placeholder for it (`brando:show-block`), stands until it is
-  drawn, and then jumps, since the way there would draw everything it passed
+  drawn, and then jumps
+- The page glides only when no placeholder shows (`scrollBehavior`, for entry fields too): one it
+  passes asks for its block, and the answer moves the page and ends the glide halfway
 - A collapsed block it opens is open in this editor's own view (`data-visit-open`, sticky,
   `uiCommands.js`), never through the checkbox: that would be an edit, for every editor. The class
   `collapsed` says what is shown here, the checkbox what is stored
