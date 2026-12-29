@@ -164,12 +164,21 @@ defmodule BrandoAdmin.Components.Form.Rows do
     )
   end
 
-  @doc "The address of the list that holds `row`, by any name of it, among those with the fields `shape`."
+  @doc """
+  The address of the list that holds `row`, by any name of it, among those
+  with the fields `shape`. A one-to-one list without a row holds the one it
+  would start.
+  """
   def locate(%Context{} = ctx, [field | nested], row) do
     Enum.reduce(nested, [[field]], fn field, lists ->
       for list <- lists, {key, _} <- rows(ctx, list), do: list ++ [key, field]
     end)
-    |> Enum.find(fn list -> List.keymember?(rows(ctx, list), Rows.canonical_row(list, row, ctx.names), 0) end)
+    |> Enum.find(fn list ->
+      case rows(ctx, list) do
+        [] -> spec(ctx, list).cardinality == :one and implicit_key(ctx, list) == row
+        rows -> List.keymember?(rows, Rows.canonical_row(list, row, ctx.names), 0)
+      end
+    end)
   end
 
   @doc "One row by itself, as a form its inputs' conditions can read (`Visibility.hidden?/2`)."
@@ -523,15 +532,20 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   @doc """
   Every row and input value `changeset` shows, by register key. An order is
-  the keys of the rows shown.
+  the keys of the rows shown. `implicit` gives the key of the row that a
+  one-to-one list without one shows.
   """
-  def snapshot(%Changeset{} = changeset, lists, names),
-    do: Enum.reduce(lists, %{}, fn {field, _}, shown -> snapshot_list(shown, changeset, field, [field], lists, names) end)
+  def snapshot(%Changeset{} = changeset, lists, names, implicit \\ nil) do
+    walk = {lists, names, implicit}
+    Enum.reduce(lists, %{}, fn {field, _}, shown -> snapshot_list(shown, changeset, field, [field], walk) end)
+  end
 
-  defp snapshot_list(shown, owner, field, list, lists, names) do
+  defp snapshot_list(shown, owner, field, list, {lists, names, implicit} = walk) do
     spec = Grants.spec(lists, list)
     rows = owner |> held_rows(field, list, names) |> Enum.reject(&match?({nil, _}, &1))
     shown = Map.put(shown, Rows.order(list), Enum.map(rows, &elem(&1, 0)))
+    unstarted? = implicit && rows == [] && spec.cardinality == :one
+    shown = if unstarted?, do: Map.put(shown, Rows.implicit(list), implicit.(list)), else: shown
 
     Enum.reduce(rows, shown, fn {key, row}, shown ->
       shown =
@@ -540,7 +554,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
         end)
 
       Enum.reduce(spec.schema.__schema__(:embeds), shown, fn nested, shown ->
-        snapshot_list(shown, row, nested, list ++ [key, nested], lists, names)
+        snapshot_list(shown, row, nested, list ++ [key, nested], walk)
       end)
     end)
   end
@@ -595,8 +609,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
   The form draws `changeset` now. A new revision remembers what the last one
   showed where this one differs, for the events still on their way.
   """
-  def drawn(%__MODULE__{} = state, %Changeset{} = changeset, lists, names) do
-    shown = snapshot(changeset, lists, names)
+  def drawn(%__MODULE__{} = state, %Changeset{} = changeset, %Context{names: names, grants: %{lists: lists}} = ctx) do
+    shown = snapshot(changeset, lists, names, &implicit_key(ctx, &1))
 
     if shown == state.shown do
       state

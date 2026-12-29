@@ -79,7 +79,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
             <Subform.Field.list
               inputs={@subform.sub_fields}
               cardinality={:one}
-              sub_form={sub_form}
+              sub_form={SubformHelpers.name_implicit(sub_form, @field)}
               label={@label}
               instructions={@instructions}
               placeholder={@placeholder}

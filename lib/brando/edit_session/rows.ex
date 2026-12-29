@@ -49,6 +49,9 @@ defmodule Brando.EditSession.Rows do
   def order(list), do: {:order, list, nil, nil}
   def leaf(list, row, name), do: {:leaf, list, row, name}
 
+  @doc "Not a register: the key that the next row of a one-to-one list will have, among what a form shows."
+  def implicit(list), do: {:implicit, list, nil, nil}
+
   @doc "The fields a list runs through: `[:sections, :links]` for any section's links."
   def shape(list), do: Enum.filter(list, &is_atom/1)
 

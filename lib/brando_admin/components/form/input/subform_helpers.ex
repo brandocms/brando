@@ -23,6 +23,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   `get_assoc`.
   """
 
+  alias Brando.EditSession.Rows, as: Registers
   alias BrandoAdmin.Components.Form.Rows
   alias Ecto.Changeset
 
@@ -106,6 +107,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   # browser's fields.
 
   @key "_key"
+  @implicit "_implicit_key"
 
   @doc "The row's key: `id-…` for a saved row, its `_key` for a new one, or nil."
   def row_key(%Phoenix.HTML.Form{source: source}), do: row_key(source)
@@ -133,10 +135,26 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   @doc """
   The key of the row `form` is, when `path` (the field's, from its form's
-  name) runs through a list's row; nil otherwise. An upload carries it with
-  the row's index, as the rows may be reordered before it is delivered.
+  name) runs through one; nil otherwise. An upload carries it with the path:
+  the rows may be reordered before it is delivered, and a one-to-one row
+  replaced.
   """
-  def path_row_key(form, path), do: if(Enum.any?(path, &is_integer/1), do: row_key(form))
+  def path_row_key(_form, []), do: nil
+  def path_row_key(form, _path), do: row_key(form) || implicit_key(form)
+
+  defp implicit_key(%Phoenix.HTML.Form{source: %Changeset{params: %{@implicit => key}}}), do: key
+  defp implicit_key(_form), do: nil
+
+  @doc """
+  `row`, the form of a one-to-one `field`'s row. One that nobody has started
+  has no key. It gets the one it will have, for `path_row_key/2`.
+  """
+  def name_implicit(%Phoenix.HTML.Form{source: %Changeset{} = source} = row, field) do
+    key = if is_nil(row_key(row)), do: (Rows.base(field.form) || %{})[Registers.implicit([field.field])]
+    if key, do: %{row | source: %{source | params: Map.put(source.params || %{}, @implicit, key)}}, else: row
+  end
+
+  def name_implicit(row, _field), do: row
 
   @doc """
   `rows` paired with `saved`, the same rows as a save returned or reloaded

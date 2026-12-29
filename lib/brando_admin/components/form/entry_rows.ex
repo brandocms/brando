@@ -383,7 +383,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       {socket, changeset}
     else
       ctx = context(socket)
-      state = ctx |> Rows.number_rows() |> Rows.keep_records(changeset, lists) |> Rows.drawn(changeset, lists, ctx.names)
+      state = ctx |> Rows.number_rows() |> Rows.keep_records(changeset, lists) |> Rows.drawn(changeset, ctx)
       {put_state(socket, state), Rows.stamp(changeset, state, Recovery.marker(ctx, user_id(socket)))}
     end
   end
@@ -445,12 +445,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   `path`, a field in a row as the form had drawn it at `before`, where the
   row is now. The row may have moved, or one around it. One that is gone gets
-  an index no row has, so nothing written there lands in another row.
+  an index no row has, so nothing written there lands in another row. A
+  one-to-one row that another has replaced gets one too.
   """
   def follow(socket, %Rows{} = before, [field | _] = path) do
-    if field?(socket, field),
-      do: follow(lists(socket), {before.shown, state(socket).shown}, [], path),
-      else: path
+    if field?(socket, field) do
+      shown = {Rows.canonical(before.shown, context(socket).names), state(socket).shown}
+      follow(lists(socket), shown, [], path)
+    else
+      path
+    end
   end
 
   def follow(_, _, path), do: path
@@ -464,7 +468,11 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         [field | follow_row(lists, shown, list, Enum.at(rows, index), now[Registers.order(list)] || [], rest)]
 
       {%{cardinality: :one}, _} ->
-        [field | follow(lists, shown, list ++ Enum.take(rows, 1), path)]
+        row = only_row(before, list)
+
+        if row == nil or row == only_row(now, list),
+          do: [field | follow(lists, shown, list ++ Enum.take(rows, 1), path)],
+          else: [field, @no_row | path]
 
       _ ->
         [field | path]
@@ -472,6 +480,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   defp follow(_, _, _, path), do: path
+
+  defp only_row(shown, list), do: List.first(shown[Registers.order(list)] || []) || shown[Registers.implicit(list)]
 
   defp follow_row(lists, shown, list, row, rows, path) do
     case Enum.find_index(rows, &(&1 == row)) do
@@ -482,11 +492,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   @doc """
   `path` to a field in the row `key`, where that row is now, whichever of its
-  names it goes by. `:gone` when the form has no such row, `:other` for a path
-  through no list of rows.
+  names it goes by. `:gone` when the form has no such row, also when a
+  one-to-one field has another by now. `:other` for a path through no list of
+  rows.
   """
   def row_path(socket, [field | _] = path, key) do
-    if field?(socket, field) and Enum.any?(path, &is_integer/1) do
+    if field?(socket, field) do
       ctx = context(socket)
       fields = Enum.filter(path, &is_atom/1)
       embeds = fields |> Enum.scan([], &(&2 ++ [&1])) |> Enum.take_while(&Grants.spec(ctx.grants.lists, &1))

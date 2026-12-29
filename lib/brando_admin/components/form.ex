@@ -12045,7 +12045,7 @@ defmodule BrandoAdmin.Components.Form do
              do: {:ok, [key, raw | rest]}
 
       _ ->
-        {:ok, [key, index | rest]}
+        :error
     end
   end
 

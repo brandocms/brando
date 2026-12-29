@@ -388,6 +388,15 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert covers(c.entry) == [{"Apple", nil}, {"Zebra", c.image.id}]
     end
 
+    # The upload trigger of the feature's cover, as its open drawer has it
+    defp feature_upload(view) do
+      view |> with_target(cid_of(view, ~s([name="brochure[feature][cover_id]"]))) |> render_click("open_image", %{})
+      trigger = settle(view) |> Floki.parse_document!() |> Floki.find(~s([data-kind=entry_field][data-field=cover]))
+      [key] = Floki.attribute(trigger, "data-row-key")
+      Map.merge(upload(view, 0), %{"path" => ["feature"], "row_key" => key})
+    end
+
+    defp cover(entry), do: Repo.reload!(entry).feature.cover_id
     defp clear_feature(view), do: hand_back(view, Ecto.Changeset.put_embed(form_source(view), :feature, nil))
 
     # A component of the site's own draws the inputs of a cleared feature itself
@@ -398,6 +407,59 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
 
     defp shows_feature(view, title), do: await(fn -> params(view)["brochure"]["feature"]["title"] in List.wrap(title) end)
+
+    for feature <- [%{title: "Feature"}, nil] do
+      @tag feature: feature
+      test "goes nowhere when the feature it was for is another by then, #{if feature, do: "stored", else: "unsaved"}",
+           c do
+        {a, b} = editors(c)
+        upload = feature_upload(b)
+        # Started only now, and cleared again
+        unless c.feature, do: change(a, ["feature", "title"], "Feature")
+        shows_feature(b, "Feature")
+        clear_feature(a)
+        for view <- [a, b], do: shows_feature(view, [nil, ""])
+        start_feature(a, "Another")
+        for view <- [a, b], do: shows_feature(view, "Another")
+        send(b.pid, {:asset_ready, upload, c.image})
+        settle(b)
+        save(a)
+        assert %{title: "Another", cover_id: nil} = Repo.reload!(c.entry).feature
+      end
+    end
+
+    test "arrives in the feature a colleague has started since", c do
+      {a, b} = editors(c)
+      upload = feature_upload(b)
+      change(a, ["feature", "title"], "Feature")
+      save(a)
+      shows_feature(b, "Feature")
+      send(b.pid, {:asset_ready, upload, c.image})
+      await(fn -> params(a)["brochure"]["feature"]["cover_id"] == to_string(c.image.id) end)
+      save(a)
+      assert cover(c.entry) == c.image.id
+    end
+
+    test "picked in the drawer of a feature that is another by then goes nowhere", c do
+      {a, b} = editors(c)
+      change(a, ["feature", "title"], "Feature")
+      shows_feature(b, "Feature")
+      feature_upload(b)
+      clear_feature(a)
+      for view <- [a, b], do: shows_feature(view, [nil, ""])
+      start_feature(a, "Another")
+      for view <- [a, b], do: shows_feature(view, "Another")
+
+      Phoenix.LiveView.send_update(b.pid, BrandoAdmin.Components.Form,
+        id: "brochure_form",
+        action: :update_edit_image,
+        image: c.image
+      )
+
+      settle(b)
+      save(a)
+      assert %{title: "Another", cover_id: nil} = Repo.reload!(c.entry).feature
+    end
 
     test "goes nowhere when the row is gone", c do
       {a, b} = editors(c)
