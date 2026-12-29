@@ -181,7 +181,8 @@ one, the form asks which version to keep.
 
 An embedded row stores its own columns only. Picking an image, video or
 file for it saves the asset's id. Keep galleries and related lists on the
-entry, or in rows with a table of their own.
+entry, or in rows with a table of their own. A `virtual: true` attribute is
+cast and validated with its row, and its input is empty again after a save.
 
 When the entry's language changes, everyone editing that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
@@ -1500,8 +1501,9 @@ component.
 In an `embeds_many` or `embeds_one`, an input you post belongs to the row the
 page drew at its index, also when the rows have moved since. The hidden inputs
 `<.inputs_for>` adds tell which row that is, so if you pass `skip_hidden`,
-render them inside the row. Move and remove rows with the relation's sort and
-drop params.
+render them inside the row. A row you post without them, among rows that have
+them, is a new row in that place. Move and remove rows with the relation's sort
+and drop params.
 
 When a form reconnects, the page variables subform picks up another
 editor's saved changes if you left the variables alone. If you both
