@@ -116,20 +116,21 @@ defmodule Brando.EditSession.Recovery do
   @doc """
   What is to be written for `work`: a flush per draft with changes, for
   `Brando.Drafts.store/1`. `header` holds what the drafts of the session have
-  in common, `payloads` what each account's draft says beside its edits.
+  in common, `payload` gives what an account's draft says beside its edits.
   """
-  @spec plan(t(), work(), map(), %{optional(account()) => map()}) :: {[map()], t()}
-  def plan(%__MODULE__{} = recovery, work, header, payloads \\ %{}) do
+  @spec plan(t(), work(), map(), (account(), %{optional(address()) => edit()} -> map())) :: {[map()], t()}
+  def plan(%__MODULE__{} = recovery, work, header, payload \\ fn _account, _edits -> %{} end) do
     recovery = number(recovery, work)
 
     Enum.flat_map_reduce(recovery.drafts, recovery, fn {account, draft}, recovery ->
-      edits = edits(draft, Map.get(work, account, %{}))
+      now = Map.get(work, account, %{})
+      edits = edits(draft, now)
       moves = moves(draft)
-      payload = Map.get(payloads, account, %{})
 
       if edits == [] and moves == %{} do
         {[], recovery}
       else
+        payload = payload.(account, now)
         held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
         flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
         flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
@@ -445,6 +446,20 @@ defmodule Brando.EditSession.Recovery do
     aliases = for {{list, name}, row} <- names.aliases, do: [plain(list), row, name]
     only = for {list, row} <- names.only, do: [plain(list), row, Rows.only_key()]
     Enum.sort(aliases ++ only)
+  end
+
+  @doc "The fields each account set through a control beside them, whether or not their form has an input for them."
+  @spec actions(Text.t() | nil) :: %{optional(account()) => [String.t()]}
+  def actions(nil), do: %{}
+
+  def actions(%Text{fields: fields}) do
+    for {{:entry, key}, %{operation: %{source: :action} = operation} = field} when is_atom(key) <- fields,
+        Text.pending?(field) and field.value != field.initial,
+        reduce: %{} do
+      actions ->
+        account = {operation.author_id, form_name(operation.author_id, operation, %{})}
+        Map.update(actions, account, [to_string(key)], &Enum.sort([to_string(key) | &1]))
+    end
   end
 
   ## What a draft gives back

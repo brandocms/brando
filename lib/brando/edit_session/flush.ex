@@ -1,0 +1,455 @@
+defmodule Brando.EditSession.Flush do
+  @moduledoc """
+  Writes an edit session's unsaved work to `Brando.Drafts`, for each account
+  and named form by itself (`Brando.EditSession.Recovery` says what).
+
+  The session calls `changed/1` when it has taken something. Unless a flush
+  runs already, one starts a second after the last one, or at once when an
+  editor leaves, a save has settled or a tab hands over (`now/1`). A task
+  makes the write, so typing never waits for the database. Once it has
+  committed, the forms of that account hear which of their pages' pushes are
+  stored: nothing says so before.
+
+  A write that fails is made again, later each time, and the forms are told.
+  The session doesn't stop while work of its editors is unwritten. When its
+  node stops, it waits for the write that is under way and makes the last one
+  itself (`finish/1`).
+
+  A session that replaces one that died, or that a new entry's first save
+  leads to, goes on from the drafts of the one before it: its first flush
+  takes them (`Brando.Drafts.Store.take_over/2`).
+
+  This is a part of the session's state (`session.recovery`), and a session no
+  form has joined with a place to store in (`open/2`) writes nothing.
+  """
+
+  alias Brando.Drafts
+  alias Brando.Drafts.Modules
+  alias Brando.EditSession.Recovery
+  alias Brando.Tenant
+  alias BrandoAdmin.Components.Form.BlockField
+
+  @tasks Brando.EditSession.Tasks
+
+  defstruct header: nil,
+            state: nil,
+            # what the block fields' rows have where somebody changed them, by field
+            saved: %{},
+            # the last input of each page that was taken, by block and field
+            streams: %{},
+            # the named form each account was last in
+            forms: %{},
+            # the revision a working copy is of, and what it replaced
+            copy: nil,
+            # the tokens of sessions this one goes on from
+            before: [],
+            # the last push of each page that was taken, and that was stored
+            received: %{},
+            covered: %{},
+            # accounts whose work can never be stored
+            refused: MapSet.new(),
+            job: nil,
+            timer: nil,
+            started_at: nil,
+            failures: 0,
+            waiting: []
+
+  @type t :: %__MODULE__{}
+
+  @doc "The supervisor of the writes. It starts before the sessions, and stops after them."
+  @spec child_spec(term()) :: Supervisor.child_spec()
+  def child_spec(_opts), do: Supervisor.child_spec({Task.Supervisor, name: @tasks}, id: @tasks)
+
+  @spec new() :: t()
+  def new, do: %__MODULE__{state: Recovery.new()}
+
+  @doc """
+  A form joined that says where its work is stored: the `:header` its drafts
+  share, the token of the session it was in before this one (`:before`), and
+  what a working copy is of (`:copy`).
+  """
+  def open(session, %{recovery: %{header: %{} = header} = opts} = client) do
+    recovery = session.recovery
+    before = List.wrap(opts[:before]) -- [recovery.state.writer]
+
+    put(session, %{
+      recovery
+      | header: recovery.header || header,
+        forms: Map.put(recovery.forms, client.user_id, client.form),
+        copy: opts[:copy] || recovery.copy,
+        before: Enum.uniq(recovery.before ++ before)
+    })
+  end
+
+  def open(session, _client), do: session
+
+  @doc "The draft the work of an account goes to, and the token that may write to it."
+  def draft(session, user_id, form) do
+    {id, state} = Recovery.draft_id(session.recovery.state, {user_id, to_string(form || :default)})
+    {%{id: id, writer: state.writer}, put(session, %{session.recovery | state: state})}
+  end
+
+  defp put(session, recovery), do: %{session | recovery: recovery}
+  defp enabled?(session), do: session.recovery.header != nil
+
+  ## When
+
+  @doc "The session has taken something: it is written within a second."
+  def changed(session, wait \\ nil) do
+    recovery = session.recovery
+
+    cond do
+      not enabled?(session) or recovery.job != nil -> session
+      recovery.timer != nil and wait != 0 -> session
+      true -> schedule(session, wait || interval() - since(recovery.started_at))
+    end
+  end
+
+  @doc "The same at once."
+  def now(session), do: changed(session, 0)
+
+  defp schedule(session, wait) do
+    if timer = session.recovery.timer, do: Process.cancel_timer(timer)
+    put(session, %{session.recovery | timer: Process.send_after(self(), :flush, max(wait, 0))})
+  end
+
+  defp since(nil), do: interval()
+  defp since(at), do: System.monotonic_time(:millisecond) - at
+
+  defp interval, do: :brando |> Application.get_env(Brando.EditSession, []) |> Keyword.get(:flush_interval, 1_000)
+
+  # A database that is away is asked again after 1 s, 2 s and so on up to half
+  # a minute
+  defp backoff(failures), do: min(1_000 * Integer.pow(2, failures - 1), 30_000)
+
+  @doc "`from` hears `:ok` once everything the session holds now is stored, or `:error` when it couldn't be."
+  def await(session, from) do
+    if enabled?(session),
+      do: session |> put(%{session.recovery | waiting: [from | session.recovery.waiting]}) |> now(),
+      else: tap(session, fn _ -> GenServer.reply(from, :ok) end)
+  end
+
+  @doc "Whether something of an editor's is not written yet."
+  def unwritten?(session) do
+    recovery = session.recovery
+
+    enabled?(session) and
+      (recovery.job != nil or recovery.before != [] or
+         match?({[_ | _], _}, Recovery.plan(recovery.state, work(session), recovery.header, payloads(session))))
+  end
+
+  ## What a client says
+
+  @doc "Push `number` of the page of `pid` has been taken. What it changed came before this."
+  def received(session, pid, number) do
+    if enabled?(session) and is_map_key(session.clients, pid),
+      do: changed(put_in(session.recovery.received[pid], number)),
+      else: session
+  end
+
+  @doc "What the saved rows of `field` have where the caller changed them (`BlockField.Recovery.saved_parts/2`)."
+  def saved_parts(session, _field, parts) when parts == %{}, do: session
+
+  def saved_parts(session, field, parts) do
+    known = Map.get(session.recovery.saved, field, %{})
+    # The first to change a part saw what was saved
+    merged = Map.merge(parts, known, fn _uid, new, known -> %{known | parts: Map.merge(new.parts, known.parts)} end)
+    put_in(session.recovery.saved[field], merged)
+  end
+
+  @doc "`field` has other rows: what is said of the ones before them holds no more."
+  def rows_written(session, field),
+    do: put(session, %{session.recovery | saved: Map.delete(session.recovery.saved, field)})
+
+  @doc """
+  `op` came from the input of a page that `stamp` names. The highest number of
+  each page is kept for each field of a block, so that a page which sends its
+  typing again changes nothing that was taken already.
+  """
+  def stamp(session, _field, _op, _client, nil), do: session
+  def stamp(session, _field, _op, nil, _stamp), do: session
+
+  def stamp(session, field, op, %{author_id: author}, %{stream: stream, sequence: sequence}) do
+    streams =
+      for {uid, address} <- BlockField.Recovery.changed(op), reduce: session.recovery.streams do
+        streams ->
+          key = BlockField.Recovery.stream(stream, address)
+          at = {field, uid}
+          blocks = Map.get(streams, at, %{})
+          Map.put(streams, at, Map.update(blocks, {author, key}, sequence, &max(&1, sequence)))
+      end
+
+    put(session, %{session.recovery | streams: streams})
+  end
+
+  @doc "The edits at `addresses` of a client's account were restored from the draft `source`."
+  def restored(session, client, source, addresses) do
+    state = Recovery.moved(session.recovery.state, account(client), source, addresses)
+    session |> put(%{session.recovery | state: state}) |> changed()
+  end
+
+  @doc "The operations a save collected, for `Brando.Drafts.collect/2`: `written?` tells its addresses."
+  def collected(session, user_id, form, written?) do
+    if enabled?(session) do
+      account = {user_id, to_string(form || :default)}
+      recovery = session.recovery
+      {flushes, state} = Recovery.collected(recovery.state, work(session), recovery.header, account, written?)
+      {flushes, put(session, %{recovery | state: state})}
+    else
+      {[], session}
+    end
+  end
+
+  @doc "An editor left. Their page hears nothing more, and what is theirs is written now."
+  def left(session, pid) do
+    recovery = session.recovery
+
+    session
+    |> put(%{recovery | received: Map.delete(recovery.received, pid), covered: Map.delete(recovery.covered, pid)})
+    |> now()
+  end
+
+  ## The write
+
+  @doc "The timer says it is time."
+  def start(session) do
+    session = put(session, %{session.recovery | timer: nil})
+    recovery = session.recovery
+
+    cond do
+      not enabled?(session) or recovery.job != nil -> session
+      recovery.before != [] -> run(session, {:take_over, recovery.before}, %{})
+      true -> write(session)
+    end
+  end
+
+  defp write(session) do
+    {flushes, state} = plan(session)
+    session = put(session, %{session.recovery | state: state})
+    covers = session.recovery.received
+
+    if flushes == [],
+      do: session |> cover(covers, fn _ -> true end) |> settled(:ok),
+      else: run(session, {:store, flushes}, covers)
+  end
+
+  defp plan(session) do
+    recovery = session.recovery
+    Recovery.plan(recovery.state, work(session), recovery.header, payloads(session))
+  end
+
+  defp run(session, work, covers) do
+    context = Tenant.capture_context(fn -> perform(work, session.recovery.state.writer) end)
+    task = Task.Supervisor.async_nolink(@tasks, context)
+    job = %{task: task, work: work, covers: covers}
+    put(session, %{session.recovery | job: job, started_at: System.monotonic_time(:millisecond)})
+  end
+
+  defp perform({:take_over, writers}, writer), do: Enum.map(writers, &Drafts.take_over(&1, writer))
+  defp perform({:store, flushes}, _writer), do: flushes |> Enum.map(&define_modules/1) |> Drafts.store()
+
+  # The definitions are those there are when a module is first worked with. A
+  # draft that has them keeps them.
+  defp define_modules(%{draft: %{payload: %{"modules" => [_ | _] = keys} = payload}} = flush),
+    do: put_in(flush.draft.payload, %{payload | "modules" => Modules.definitions(keys)})
+
+  defp define_modules(flush), do: flush
+
+  @doc "A message of the write's. `:ignore` when it is none."
+  def message({ref, result}, %{recovery: %{job: %{task: %{ref: ref}}}} = session) do
+    Process.demonitor(ref, [:flush])
+    done(session, result)
+  end
+
+  def message({:DOWN, ref, :process, _pid, _reason}, %{recovery: %{job: %{task: %{ref: ref}}}} = session),
+    do: done(session, :failed)
+
+  def message(_message, _session), do: :ignore
+
+  defp done(session, result) do
+    %{job: %{work: work, covers: covers}} = session.recovery
+    session |> put(%{session.recovery | job: nil}) |> written(work, result, covers)
+  end
+
+  defp written(session, {:take_over, writers}, results, _covers) do
+    if is_list(results) and Enum.all?(results, &match?({:ok, _}, &1)) do
+      state =
+        for {:ok, drafts} <- results, draft <- drafts, reduce: session.recovery.state do
+          state -> Recovery.moved(state, {draft.owner_id, draft.form_name}, draft.id, draft.addresses)
+        end
+
+      session |> put(%{session.recovery | state: state, before: session.recovery.before -- writers}) |> start()
+    else
+      failed(session, fn _ -> true end)
+    end
+  end
+
+  defp written(session, {:store, flushes}, results, covers) do
+    {outcomes, state} =
+      Enum.map_reduce(flushes, session.recovery.state, fn flush, state ->
+        result = if is_map(results), do: Map.fetch!(results, flush.draft.id), else: {:error, :failed}
+        {outcome, state} = Recovery.done(state, flush, result)
+        {{flush.account, outcome, result}, state}
+      end)
+
+    refused = for {account, :refused, _} <- outcomes, into: session.recovery.refused, do: account
+    session = put(session, %{session.recovery | state: state, refused: refused})
+    outcome = &List.keyfind(outcomes, &1, 0, {&1, :stored, :ok})
+    session = cover(session, covers, &(elem(outcome.(&1), 1) == :stored))
+    for {account, :refused, {:error, reason}} <- outcomes, do: tell(session, account, %{status: :refused, reason: reason})
+
+    cond do
+      Enum.any?(outcomes, &match?({_, :retry, {:error, :failed}}, &1)) ->
+        failed(session, &match?({_, :retry, {:error, :failed}}, outcome.(&1)))
+
+      # Not everything was written: another draft's edits were left to it
+      Enum.any?(outcomes, &match?({_, :retry, _}, &1)) ->
+        start(session)
+
+      true ->
+        settled(session, :ok)
+    end
+  end
+
+  # What came while it was written is written next
+  defp settled(session, reply) do
+    recovery = %{session.recovery | failures: 0}
+    {flushes, _state} = plan(session)
+
+    if flushes == [] and not uncovered?(session) do
+      for from <- recovery.waiting, do: GenServer.reply(from, reply)
+      session = put(session, %{recovery | waiting: []})
+      send(self(), :flushed)
+      session
+    else
+      session = put(session, recovery)
+      if recovery.waiting == [], do: changed(session), else: now(session)
+    end
+  end
+
+  defp failed(session, whose?) do
+    failures = session.recovery.failures + 1
+    for from <- session.recovery.waiting, do: GenServer.reply(from, :error)
+    session = put(session, %{session.recovery | failures: failures, waiting: []})
+    for account <- accounts(session), whose?.(account), do: tell(session, account, %{status: :failed})
+    schedule(session, backoff(failures))
+  end
+
+  @doc """
+  The last write, by the session itself as it stops: it waits for the one that
+  is under way, and what is left is stored before the process is gone.
+  """
+  def finish(session) do
+    if enabled?(session), do: session |> finish_job() |> finish_rest()
+    :ok
+  end
+
+  defp finish_job(%{recovery: %{job: nil}} = session), do: session
+
+  defp finish_job(%{recovery: %{job: %{task: task, work: work}}} = session) do
+    result =
+      case Task.yield(task, 10_000) || Task.shutdown(task) do
+        {:ok, result} -> result
+        _ -> :failed
+      end
+
+    session = put(session, %{session.recovery | job: nil})
+
+    case work do
+      {:store, flushes} when is_map(result) ->
+        state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, result[&1.draft.id]), 1))
+        put(session, %{session.recovery | state: state})
+
+      {:store, flushes} ->
+        state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, {:error, :failed}), 1))
+        put(session, %{session.recovery | state: state})
+
+      _ ->
+        session
+    end
+  end
+
+  defp finish_rest(session) do
+    {flushes, _state} = plan(session)
+    if flushes != [], do: perform({:store, flushes}, session.recovery.state.writer)
+  end
+
+  ## What the forms hear
+
+  defp accounts(session), do: for({_pid, client} <- session.clients, uniq: true, do: account(client))
+
+  # A page's push is stored when everything its account had by then is
+  defp cover(session, covers, stored?) do
+    covered =
+      for {pid, number} <- uncovered(session, covers), stored?.(account(session.clients[pid])), into: %{} do
+        send(pid, {:edit_text, self(), {:recovery, %{status: :stored, number: number}}})
+        {pid, number}
+      end
+
+    put(session, %{session.recovery | covered: Map.merge(session.recovery.covered, covered)})
+  end
+
+  defp uncovered?(session), do: uncovered(session, session.recovery.received) != []
+
+  defp uncovered(%{recovery: recovery, clients: clients}, numbers) do
+    for {pid, number} <- numbers,
+        recovery.covered[pid] != number,
+        is_map_key(clients, pid),
+        not MapSet.member?(recovery.refused, account(clients[pid])),
+        do: {pid, number}
+  end
+
+  defp account(%{user_id: user_id} = client), do: {user_id, to_string(client[:form] || :default)}
+
+  defp tell(session, account, event) do
+    for {pid, client} <- session.clients,
+        account(client) == account,
+        do: send(pid, {:edit_text, self(), {:recovery, event}})
+
+    :ok
+  end
+
+  ## The work
+
+  defp work(session) do
+    entry = Recovery.entry_work(session.text, session.recovery.forms)
+
+    for {field, %{state: state}} <- session.data.fields, reduce: entry do
+      work ->
+        streams = fn uid -> Map.get(session.recovery.streams, {field, uid}, %{}) end
+        blocks = BlockField.Recovery.work(field, state, Map.get(session.recovery.saved, field, %{}), streams)
+        Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
+    end
+  end
+
+  # What a draft says beside its edits: the other names of its rows, the
+  # fields its editor set through a control beside them, the modules its
+  # blocks follow and the working copy it is of
+  defp payloads(session) do
+    names = Recovery.names(session.text)
+    actions = Recovery.actions(session.text)
+
+    fn {_owner, _form} = account, edits ->
+      %{
+        "names" => if(Enum.any?(edits, &match?({["rows" | _], _}, &1)), do: names, else: []),
+        "actions" => Map.get(actions, account, []),
+        "modules" => modules(session, edits),
+        "working_copy" => session.recovery.copy
+      }
+      |> Map.reject(fn {_key, value} -> value in [nil, []] end)
+    end
+  end
+
+  defp modules(session, edits) do
+    for({["blocks", field, uid], _edit} <- edits, key = module(session, field, uid), uniq: true, do: key) |> Enum.sort()
+  end
+
+  defp module(session, field, uid) do
+    {field, %{state: state}} = Enum.find(session.data.fields, fn {name, _} -> to_string(name) == field end)
+
+    case get_in(session.recovery.saved, [field, uid]) do
+      %{module: module} -> Modules.key(module)
+      nil -> state |> BlockField.Recovery.module(uid) |> Modules.key()
+    end
+  end
+end

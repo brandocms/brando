@@ -46,7 +46,7 @@ config :brando, Brando.Images,
     ]
   }
 
-config :brando, Brando.EditSession, grace_period: 0
+config :brando, Brando.EditSession, grace_period: 0, flush_interval: 0
 # `put_test_env(:tenancy_mode | :authorization_mode, …)` sets the key for one
 # test and what it starts, not for the tests running beside it
 # (`Brando.Test.ScopedEnv`). Compiled in: a site never builds the lookup.

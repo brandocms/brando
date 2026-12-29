@@ -251,14 +251,18 @@ defmodule Brando.EditSession.RecoveryTest do
 
     test "the payload is written when it changes" do
       text = edit(nil, type(:title, "A"), @alice)
-      payloads = %{@a => %{"names" => []}}
-      {[flush], recovery} = Recovery.plan(Recovery.new(), work(text), @header, payloads)
-      assert flush.draft.payload == %{"names" => []}
+      payload = fn @a, edits -> %{"count" => map_size(edits)} end
+      {[flush], recovery} = Recovery.plan(Recovery.new(), work(text), @header, payload)
+      assert flush.draft.payload == %{"count" => 1}
       recovery = store(recovery, [flush])
 
       text = edit(text, type(:title, "AB"), @alice)
-      {[flush], _} = Recovery.plan(recovery, work(text), @header, payloads)
+      {[flush], recovery} = Recovery.plan(recovery, work(text), @header, payload)
       assert flush.draft.payload == nil
+
+      text = edit(text, type(:language, "no"), @alice)
+      {[flush], _} = recovery |> store([flush]) |> Recovery.plan(work(text), @header, payload)
+      assert flush.draft.payload == %{"count" => 2}
     end
   end
 

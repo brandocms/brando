@@ -488,6 +488,30 @@ defmodule Brando.Drafts.Store do
   end
 
   @doc """
+  Gives the open drafts of the session with the token `from` to the one with
+  the token `to`, which goes on from it: the first died, or was a new entry's
+  until its first save. Its writes are refused from then on, and the second
+  moves the edits it has as it stores them.
+
+  Only the server knows a token, so no account is asked. Returns each draft's
+  `:id`, `:owner_id` and `:form_name`, and the `:addresses` it has edits at.
+  """
+  @spec take_over(Ecto.UUID.t(), Ecto.UUID.t()) :: {:ok, [map()]} | {:error, :failed}
+  def take_over(from, to) do
+    transaction("Taking over a session's recovery drafts", fn ->
+      ids = Repo.all(from(d in RecoveryDraft, where: d.writer == ^from and d.status == :open, select: d.id), @no_log)
+      headers = for {_id, %{status: :open, writer: ^from} = header} <- lock_headers(ids), do: header
+      ids = Enum.map(headers, & &1.id)
+      Repo.update_all(from(d in RecoveryDraft, where: d.id in ^ids), [set: [writer: to]], @no_log)
+      held = from(e in RecoveryEdit, where: e.draft_id in ^ids and not is_nil(e.value), select: {e.draft_id, e.address})
+      addresses = held |> Repo.all(@no_log) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+      for %{id: id} = header <- headers,
+          do: %{id: id, owner_id: header.owner_id, form_name: header.form_name, addresses: Map.get(addresses, id, [])}
+    end)
+  end
+
+  @doc """
   Discards an offered draft for good. One with edits the offer did not show
   is kept: `{:error, :changed}`.
   """

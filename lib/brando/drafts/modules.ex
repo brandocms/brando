@@ -22,6 +22,18 @@ defmodule Brando.Drafts.Modules do
     Enum.reduce(block["children"] || [], acc, &collect/2)
   end
 
+  @doc "What `manifest/1` calls the module a block follows, nil for a block without one."
+  def key(%{"module_id" => id} = block) when id not in [nil, ""], do: "#{block["module_origin"] || "local"}:#{id}"
+  def key(_block), do: nil
+
+  @doc "The modules called `keys` as they are defined now, as `manifest/1` has them."
+  def definitions(keys) do
+    Map.new(keys, fn key ->
+      [origin, id] = String.split(key, ":", parts: 2)
+      {key, definition(fetch(%{"module_id" => String.to_integer(id), "module_origin" => origin}))}
+    end)
+  end
+
   @doc """
   The blocks of `block_fields` whose modules still fit them, and an issue
   for each one left out. With `keep_saved: true` a block left out is kept in
@@ -198,7 +210,6 @@ defmodule Brando.Drafts.Modules do
   end
 
   defp var_types(vars), do: Map.new(vars, &{&1["key"], &1["type"]})
-  defp key(block), do: "#{block["module_origin"] || "local"}:#{block["module_id"]}"
 
   defp fetch(block) do
     origin = if block["module_origin"] == "shared", do: :shared, else: :local

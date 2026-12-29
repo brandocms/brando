@@ -32,6 +32,7 @@ defmodule Brando.Drafts do
   defdelegate store(flushes), to: Store
   defdelegate settle(draft, edits), to: Store
   defdelegate take(offered, writer), to: Store
+  defdelegate take_over(from, to), to: Store
   defdelegate discard(offered), to: Store
   defdelegate dismiss(offered), to: Store
   defdelegate collect(changeset, flushes), to: Store

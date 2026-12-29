@@ -90,6 +90,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp row_names(_value, _address), do: nil
 
+  @doc "Whose definition the unsaved block `uid` follows."
+  @spec module(Ops.t(), Ops.uid()) :: map()
+  def module(%Ops{} = state, uid), do: state |> diff(uid) |> module()
+
   defp module(params), do: params |> Map.take(["module_id", "module_origin"]) |> Params.snapshot()
 
   ## What is stored of it
@@ -97,17 +101,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @doc """
   The unsaved work in `state`, the session's of the block field `field`, for
   `Brando.EditSession.Recovery.plan/4`. `saved` is what `saved_parts/2` gave
-  for its rows.
+  for its rows, `streams` the last input taken from each page in a block, by
+  account and `stream/2`.
   """
-  @spec work(atom() | String.t(), Ops.t(), saved()) :: Recovery.work()
-  def work(field, %Ops{authors: authors} = state, saved) do
-    for {uid, marks} <- authors, account <- accounts(marks), reduce: %{} do
+  @spec work(atom() | String.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
+  def work(field, %Ops{authors: authors} = state, saved, streams \\ fn _uid -> %{} end) do
+    for {uid, marks} <- authors, {author, _form} = account <- accounts(marks), reduce: %{} do
       work ->
         edit = edit(state, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
+        edit = %{edit | streams: for({{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence})}
         address = ["blocks", to_string(field), uid]
         Map.update(work, account, %{address => edit}, &Map.put(&1, address, edit))
     end
   end
+
+  @doc "The fields `op` sets: `{uid, address}`, named from the block."
+  @spec changed(Ops.op()) :: [{Ops.uid(), [Authors.step()]}]
+  def changed({:set_field, uid, path, _value, _rev}), do: [{uid, block_address(path)}]
+  def changed({:set_fields, uid, changes, _rev}), do: for({path, _value} <- changes, do: {uid, block_address(path)})
+  def changed(_op), do: []
+
+  defp block_address(path) do
+    case Authors.address(path) do
+      ["block" | [_ | _] = address] -> address
+      address -> address
+    end
+  end
+
+  @doc "What a page's `stream` is called for the field at `address`, in the store too."
+  @spec stream(String.t(), [Authors.step()]) :: String.t()
+  def stream(stream, address), do: "#{stream} #{Jason.encode!(dump_address(address))}"
 
   defp accounts(marks) do
     for {_part, operations} <- marks, %{author_id: id} = operation when not is_nil(id) <- operations, uniq: true do
