@@ -1,5 +1,6 @@
 import { LiveSocket } from 'phoenix_live_view'
 import AdminSocket from './adminSocket'
+import blocksInUse from './hooks/BlockWindow/inUse'
 import pending from './Presence/pending'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
@@ -168,10 +169,11 @@ export default (hooks) => {
     // A function, so every join (a reconnect, a live navigation) sends the
     // tab as it is now. brando_context: the site and environment of the page
     // load, which the sticky views keep (Brando.Tenant.LiveView)
-    params: () => ({
+    params: view => ({
       _csrf_token: csrfToken,
       brando_tab: tab,
       brando_tab_seq: nextSeq(),
+      ...blocksInUse(view),
       brando_context: document.querySelector('meta[name="brando_context"]')?.content,
     }),
     timeout: 70000,

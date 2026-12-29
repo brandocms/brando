@@ -11,6 +11,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   alias Brando.Authorization.Engine
   alias Brando.Content.Proposals.Pending
   alias Brando.Tenant.Topic
+  alias BrandoAdmin.Components.Form.BlockField.Window
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Phoenix.PubSub
 
@@ -83,6 +84,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       {:cont,
        socket
        |> Tabs.connect()
+       |> Window.connect()
        |> Tabs.arm(schema, socket.assigns[:entry_id])
        |> attach_hook(:b_form_tabs, :handle_info, &Tabs.handle_info/2)
        |> attach_hook(:b_form_tab_events, :handle_event, &Tabs.handle_event/3)}

@@ -15,6 +15,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Window do
 
   A region or a footnote is drawn with the block it belongs to, picked or not:
   its drawer is opened through that block. The blocks in it are like any other.
+
+  A page that comes back from a lost connection names the blocks it wants at
+  once (`connect/1`). They are in the first render then, where LiveView looks
+  for the forms it recovers, and the page keeps its place.
   """
 
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -23,6 +27,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Window do
   @type mounts :: MapSet.t(Ops.uid()) | nil
 
   @limit 20
+  # The most a returning page gets back at once
+  @most_back 40
+  @back {__MODULE__, :back}
 
   @doc """
   The most blocks an entry opens with, and the most one request adds. An entry
@@ -42,7 +49,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Window do
         }
   def shares(fields, limit \\ @limit) do
     if fields |> Enum.map(&elem(&1, 1)) |> Enum.sum() <= limit do
-      Map.new(fields, fn {name, count, _kind} -> {name, count} end)
+      # Unsaved blocks in the edit session are not in the counts
+      Map.new(fields, fn {name, _count, _kind} -> {name, limit} end)
     else
       {shares, _left} =
         fields
@@ -59,6 +67,43 @@ defmodule BrandoAdmin.Components.Form.BlockField.Window do
   @doc "The first `limit` blocks."
   @spec first(Ops.t(), non_neg_integer()) :: MapSet.t(Ops.uid())
   def first(%Ops{order: order} = ops, limit \\ @limit), do: ops |> pick(order, limit) |> elem(0)
+
+  @doc """
+  What a block field opens with: its first `limit` blocks. A page that comes
+  back has those it named instead, unless the field fits as it is.
+  """
+  @spec opening(Ops.t(), non_neg_integer()) :: MapSet.t(Ops.uid())
+  def opening(%Ops{} = ops, limit) do
+    case back() do
+      [_ | _] = uids when map_size(ops.statuses) > limit ->
+        for uid <- uids, Ops.known?(ops, uid), uid <- [uid | Ops.ancestors(ops, uid)], into: MapSet.new(), do: uid
+
+      _ ->
+        first(ops, limit)
+    end
+  end
+
+  @doc """
+  Reads the blocks a page wants back, from what it sent on connecting
+  (`hooks/BlockWindow/inUse.js`). Only in mount: LiveView drops connect params
+  after it.
+  """
+  @spec connect(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def connect(socket) do
+    case Phoenix.LiveView.get_connect_params(socket) do
+      %{"brando_blocks" => uids} when is_list(uids) ->
+        Process.put(@back, uids |> Enum.filter(&is_binary/1) |> Enum.take(@most_back))
+
+      _ ->
+        :ok
+    end
+
+    socket
+  end
+
+  @doc "The blocks a page that came back wants at once, or nil for one that has just been opened."
+  @spec back() :: [Ops.uid()] | nil
+  def back, do: Process.get(@back)
 
   @doc """
   The blocks `uids`, the nearest first, each with the blocks in it, until they

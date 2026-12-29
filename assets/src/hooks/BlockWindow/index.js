@@ -93,9 +93,15 @@ export default () => ({
     this.field.querySelectorAll(PLACEHOLDER).forEach(el => this.observer.observe(el))
   },
 
-  // The answer to what was asked for never comes.
+  // The answer to what was asked for never comes. When the page is back it has
+  // the blocks in use (`inUse.js`), and the others are placeholders: each takes
+  // the room its block had, for the page to keep its place.
   disconnected() {
     this.request = null
+    const rooms = Array.from(this.field.querySelectorAll('[data-uid]'), ({ dataset, offsetHeight }) =>
+      offsetHeight ? `#${CSS.escape(`placeholder-${dataset.uid}`)} { height: ${offsetHeight}px }` : '')
+    this.rooms ??= document.head.appendChild(document.createElement('style'))
+    this.rooms.textContent = rooms.join('\n')
   },
 
   reconnected() {
@@ -104,6 +110,7 @@ export default () => ({
 
   destroyed() {
     cancelAnimationFrame(this.frame)
+    this.rooms?.remove()
     this.observer.disconnect()
     this.field.removeEventListener('brando:block-placeholder', this.onPlaceholder)
     this.field.removeEventListener('brando:show-block', this.onShow)

@@ -369,8 +369,8 @@ defmodule E2EFixtureController do
   end
 
   # Page 1 with 40 more blocks than it has, numbered in their descriptions: a
-  # heading ("Heading 1"), then a text ("Text 2") and so on. The 10th and the
-  # 30th are texts with a footnote and an anchor, and the 39th is a container
+  # heading ("Heading 1"), then a text ("Text 2") and so on. The 25th and the
+  # 38th are texts with a footnote and an anchor, and the 39th is a container
   # with a team of two in it.
   defp build_scenario("long-entry") do
     user = get_admin_user()
@@ -657,7 +657,7 @@ defmodule E2EFixtureController do
 
   defp build_scenario(name), do: raise(CaseClauseError, term: name)
 
-  defp numbered_block(user, n) when n in [10, 30] do
+  defp numbered_block(user, n) when n in [25, 38] do
     note = Utils.generate_uid()
     text = module_block(user, "Note text", refs: %{"text" => "<p>Note #{n}</p>"})
 

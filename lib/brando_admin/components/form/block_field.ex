@@ -887,7 +887,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp open_window(%{assigns: %{focus: nil}} = socket, true) do
     %{block_ops: ops, window: window, redrawn: redrawn} = socket.assigns
-    mounts = ops |> Window.first(window) |> MapSet.union(MapSet.new(redrawn))
+    mounts = ops |> Window.opening(window) |> MapSet.union(MapSet.new(redrawn))
     socket |> assign(:seed_forms, %{}) |> draw_roots(ops.order, mounts)
   end
 

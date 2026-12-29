@@ -15,6 +15,7 @@ defmodule BrandoAdmin.BlockWindowTest do
   @root_text ~w(entry_block block refs 0 data data text)
   @text ~w(child_block refs 0 data data text)
   @name ~w(child_block vars 0 value)
+  @drawn ~s|[phx-hook="Brando.Block"]:not(.ref_block)|
 
   setup %{current_user: user} = c do
     put_test_env(:collaborative_text, Map.get(c, :shared, false))
@@ -257,6 +258,33 @@ defmodule BrandoAdmin.BlockWindowTest do
     end
   end
 
+  describe "a page that comes back from a lost connection" do
+    test "has the blocks it was in, in its first render, and the blocks they are in", c do
+      uids = texts!(c, 60)
+      [box, one, two] = uids(3)
+      roots!(c, [container(box, [text(c, one, "One"), text(c, two, "Two")])])
+      wanted = [two | Enum.slice(uids, 40, 3)] ++ ["gone"]
+
+      {:ok, view, html} = back(c, wanted)
+      assert find(html, "#page_form_form[inert]") == []
+      assert find(html, ".blocks-loading") == []
+      assert drawn_in(html) == Enum.slice(uids, 40, 3) ++ [box, two]
+      assert drawn(view) == drawn_in(html)
+      assert roots(view) == uids ++ [box]
+    end
+
+    test "has every block of an entry that opens whole, and the first ones when it names none", c do
+      uids = texts!(c, 20)
+      {:ok, _view, html} = back(c, Enum.take(uids, -2))
+      assert drawn_in(html) == uids
+
+      more = texts!(c, 5)
+      {:ok, _view, html} = back(c, [])
+      assert drawn_in(html) == uids
+      assert find(html, "#placeholder-#{hd(more)}") != []
+    end
+  end
+
   describe "a refused save" do
     test "names the first block it refused, which shows its error when it is drawn", c do
       sized =
@@ -365,6 +393,13 @@ defmodule BrandoAdmin.BlockWindowTest do
     view
   end
 
+  defp back(c, uids) do
+    c.conn |> put_connect_params(%{"brando_blocks" => uids}) |> live("/admin/pages/update/#{c.page.id}")
+  end
+
+  defp find(html, selector), do: html |> Floki.parse_document!() |> Floki.find(selector)
+  defp drawn_in(html), do: html |> find(@drawn) |> Floki.attribute("data-block-uid")
+
   defp colleague(c) do
     user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
@@ -388,7 +423,7 @@ defmodule BrandoAdmin.BlockWindowTest do
     settle(view)
   end
 
-  defp drawn(view), do: attributes(view, ~s|[phx-hook="Brando.Block"]:not(.ref_block)|, "data-block-uid")
+  defp drawn(view), do: attributes(view, @drawn, "data-block-uid")
   defp waiting(view, state \\ ""), do: attributes(view, "[data-block-placeholder]#{state}", "data-block-placeholder")
   defp roots(view), do: attributes(view, "#block-field-blocks > .entry-block", "data-uid")
 

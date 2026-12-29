@@ -1910,6 +1910,8 @@ defmodule BrandoAdmin.Components.Form do
   #     (`run_load/3`); Save and recovery copies wait for them. All of them
   #     are loaded, and the first are drawn (`BlockField.Window`).
   #
+  # An entry that a page comes back to always loads in one step.
+  #
   # A blueprint with its own form query loads in one piece, so a heavy one
   # shows the full skeleton (`EntrySkeleton.form/1`) until it has.
   #
@@ -1988,7 +1990,7 @@ defmodule BrandoAdmin.Components.Form do
 
     Tracing.set_attributes(%{"brando.block_count": block_total(counts), "brando.form.light": light_entry?(counts)})
 
-    if light_entry?(counts) do
+    if in_one_step?(counts) do
       entry_opened(socket, load_blocks.())
     else
       socket
@@ -2004,7 +2006,7 @@ defmodule BrandoAdmin.Components.Form do
     %{schema: schema, entry_id: entry_id} = socket.assigns
     counts = Blocks.count_entry_blocks_by_field(schema, entry_id)
 
-    if light_entry?(counts) do
+    if in_one_step?(counts) do
       open_in_one_step(socket)
     else
       source = entry_source(socket)
@@ -2026,6 +2028,11 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp light_entry?(counts), do: block_total(counts) <= light_block_limit()
+
+  # A page that comes back from a lost connection still shows the entry, and
+  # keeps its place and what was typed only if its blocks are in the first
+  # render.
+  defp in_one_step?(counts), do: light_entry?(counts) or Window.back() != nil
 
   defp block_total(counts), do: counts |> Map.values() |> Enum.sum()
 
@@ -10184,10 +10191,6 @@ defmodule BrandoAdmin.Components.Form do
       do: get_field(block, :uid),
       else: Enum.find_value(children, &invalid_block/1)
   end
-
-  defp valid_change?(%Changeset{valid?: valid?}), do: valid?
-  defp valid_change?(changes) when is_list(changes), do: Enum.all?(changes, &valid_change?/1)
-  defp valid_change?(_value), do: true
 
   # The fields `changeset` refuses, apart from those in a `one_of` or
   # `exactly_one_of` set, as `{drawn, undrawn}` by `form`.

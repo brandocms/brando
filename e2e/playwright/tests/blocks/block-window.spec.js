@@ -31,7 +31,7 @@ test.describe('A long entry', () => {
     await open(page)
     await expect(roots(page)).toHaveCount(41)
     await expect(drawn(page)).toHaveCount(20)
-    await expect(block(page, 25).locator('[data-block-placeholder]')).toHaveText(/Styled Header/)
+    await expect(block(page, 27).locator('[data-block-placeholder]')).toHaveText(/Styled Header/)
 
     await heading(page, 1).fill('Changed first')
     for (let n = 5; n < 40; n += 5) await block(page, n).scrollIntoViewIfNeeded()

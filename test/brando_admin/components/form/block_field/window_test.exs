@@ -89,7 +89,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.WindowTest do
 
     test "show everything of an entry that opens with every block" do
       fields = [{:notes, 4, :notes}, {:hidden, 5, :hidden}, {:body, 11, :shown}]
-      assert Window.shares(fields) == %{notes: 4, hidden: 5, body: 11}
+      # Whatever the edit session adds
+      assert Window.shares(fields) == %{notes: 20, hidden: 20, body: 20}
     end
   end
 end

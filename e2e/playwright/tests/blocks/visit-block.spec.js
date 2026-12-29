@@ -166,11 +166,18 @@ test.describe('Going to a block', () => {
     await expect(header.locator(':focus')).toHaveCount(0)
   })
 
-  test('a link to a block waits for the blocks of a long page', async ({ page }) => {
+  // The member is in the last block of the page, which is drawn on the way there.
+  const openLongPage = async page => {
     await post(page, '/e2e/setup_fixtures/long-linked-preview')
     await page.goto('/admin/pages/update/1')
     await syncLV(page)
-    const uid = await member(page).getAttribute('data-block-uid')
+    await expect(member(page)).toHaveCount(0)
+    await page.locator('.entry-block').last().scrollIntoViewIfNeeded()
+    return member(page).getAttribute('data-block-uid')
+  }
+
+  test('a link to a block waits for the blocks of a long page', async ({ page }) => {
+    const uid = await openLongPage(page)
     await page.goto(`/admin/pages/update/1?block=${uid}`)
     await expect(page.locator(`#base-block-${uid}`)).toHaveClass(/is-deep-linked/)
     await expect(member(page)).toBeInViewport()
@@ -303,21 +310,20 @@ test.describe('Going to a block', () => {
 
   test('a block opened on the way is still open when a long page comes back from a lost connection', async ({ page }) => {
     await routeLiveSocket(page)
-    await post(page, '/e2e/setup_fixtures/long-linked-preview')
-    await page.goto('/admin/pages/update/1')
-    await syncLV(page)
-    const uid = await member(page).getAttribute('data-block-uid')
-    const holder = page.locator('.block[data-block-type="container"]').filter({ has: member(page) })
+    const uid = await openLongPage(page)
+    const holder = page.locator('.entry-block').last().locator('.block[data-block-type="container"]')
     await collapse(page, holder)
     await save(page)
     await page.goto(`/admin/pages/update/1?block=${uid}`)
     await expect(member(page)).toBeInViewport()
 
-    // Its blocks are drawn anew.
-    const drawn = await member(page).elementHandle()
+    // Far from it, the page comes back without the block, which is drawn anew.
+    await page.evaluate(() => window.scrollTo(0, 0))
     await dropConnection(page)
     await restoreConnection(page)
-    await expect.poll(() => drawn.evaluate(el => el.isConnected)).toBe(false)
+    await expect(page.locator(`[data-blocks~="${uid}"]`)).toBeAttached()
+    await expect(member(page)).toHaveCount(0)
+    await page.locator('.entry-block').last().scrollIntoViewIfNeeded()
     await expect(member(page)).toBeVisible()
     await togglerOf(holder).click()
     await expect(member(page)).toBeHidden()
