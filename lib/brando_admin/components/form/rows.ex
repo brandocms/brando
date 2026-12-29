@@ -497,16 +497,23 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   @doc """
   `changeset`, cast from a projection, with the lists that the Blueprint's own
-  changeset leaves alone: a relation a form draws without `cast: true`.
+  changeset leaves alone: a relation a form draws without `cast: true`. One
+  that a trait or the site's own code has cast or put there is theirs.
   """
   def cast_rest(%Changeset{data: %schema{}} = changeset, %Context{} = ctx, projected, user) do
-    for {field, _} <- projected, not ctx.grants.lists[field].casts?, reduce: changeset do
+    for {field, _} <- projected,
+        not ctx.grants.lists[field].casts? and not cast?(changeset, field),
+        reduce: changeset do
       changeset ->
         relation = Relations.__relation__(schema, field)
         relation = %{relation | opts: relation.opts |> Map.new() |> Map.put(:cast, true)}
         Relations.run_cast_relation(relation, %{changeset | params: params_of(changeset, projected)}, user)
     end
   end
+
+  # A cast that finds nothing to change leaves its callback alone behind
+  defp cast?(%Changeset{changes: changes, types: types}, field),
+    do: is_map_key(changes, field) or not match?({:assoc, %{on_cast: nil}}, types[field])
 
   defp params_of(changeset, projected),
     do: Map.merge(changeset.params || %{}, Map.new(projected, fn {field, rows} -> {to_string(field), rows} end))

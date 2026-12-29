@@ -78,6 +78,95 @@ defmodule BrandoAdmin.Components.Form.Rows.AssociationProjectionTest do
     end
   end
 
+  # A relation a form draws, which its Blueprint doesn't cast
+  defmodule Uncast do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "AssociationProjectionTest",
+      schema: "Uncast",
+      singular: "uncast",
+      plural: "uncasts",
+      gettext_module: Brando.Gettext
+
+    table "association_projection_pages"
+    identifier false
+    persist_identifier false
+
+    relations do
+      relation :rows, :has_many, module: Brando.RowsTest.TourStop, foreign_key: :tour_id, on_replace: :delete
+    end
+
+    forms do
+      form do
+        tab "Content" do
+          fieldset do
+            inputs_for :rows do
+              cardinality :many
+              style :inline
+              default %{}
+
+              input :label, :text
+              input :minutes, :number
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # A trait of the site's own casts the rows by a callback: a stop takes as many
+  # minutes as its label has letters, and nobody types them
+  defmodule CastsRows do
+    @moduledoc false
+    use Brando.Trait
+
+    def changeset_mutator(_, _, changeset, _, _), do: Changeset.cast_assoc(changeset, :rows, with: &row/2)
+
+    def row(row, params) do
+      changeset = Changeset.cast(row, params, [:label])
+      Changeset.put_change(changeset, :minutes, String.length(Changeset.get_field(changeset, :label) || ""))
+    end
+  end
+
+  defmodule CastByTrait do
+    @moduledoc false
+    use Brando.Blueprint,
+      application: "Brando",
+      domain: "AssociationProjectionTest",
+      schema: "CastByTrait",
+      singular: "cast_by_trait",
+      plural: "cast_by_traits",
+      gettext_module: Brando.Gettext
+
+    table "association_projection_pages"
+    identifier false
+    persist_identifier false
+
+    trait CastsRows
+
+    relations do
+      relation :rows, :has_many, module: Brando.RowsTest.TourStop, foreign_key: :tour_id, on_replace: :delete
+    end
+
+    forms do
+      form do
+        tab "Content" do
+          fieldset do
+            inputs_for :rows do
+              cardinality :many
+              style :inline
+              default %{}
+
+              input :label, :text
+              input :minutes, :number
+            end
+          end
+        end
+      end
+    end
+  end
+
   defp stored({related, kind, _} = shape) do
     rows = for id <- 1..if(kind == :one, do: 1, else: 2), do: struct!(related, id: id, title: "T#{id}", note: "N#{id}")
     rows = Enum.map(rows, &Ecto.put_meta(&1, state: :loaded))
@@ -86,6 +175,8 @@ defmodule BrandoAdmin.Components.Form.Rows.AssociationProjectionTest do
   end
 
   # The form that draws the rows, as a schema of its own has no Blueprint
+  defp form(schema), do: if(function_exported?(schema, :__forms__, 0), do: hd(schema.__forms__()), else: form())
+
   defp form do
     inputs = for name <- [:title, :note], do: %Forms.Input{name: name, type: :text, opts: []}
     subform = %Forms.Subform{name: :rows, sub_fields: inputs}
@@ -93,7 +184,7 @@ defmodule BrandoAdmin.Components.Form.Rows.AssociationProjectionTest do
   end
 
   defp context(%schema{} = page, registers \\ %{}),
-    do: Rows.context(page, registers, Grants.new(Grants.lists(schema, form()), [:rows], true), %Rows{})
+    do: Rows.context(page, registers, Grants.new(Grants.lists(schema, form(schema)), [:rows], true), %Rows{})
 
   defp edited(page, edits),
     do: context(page, EntryRows.apply_edits(%{}, edits.(context(page)), %{user_id: 1, form: nil}, 1))
@@ -162,6 +253,37 @@ defmodule BrandoAdmin.Components.Form.Rows.AssociationProjectionTest do
       changeset = cast(ctx, c.shape, c.purpose)
       assert changeset.valid?
       assert Enum.map(rows(changeset), & &1.id) == [1, 2, 3]
+    end
+  end
+
+  describe "a relation without cast: true that a form draws" do
+    defp typed(schema, name, value) do
+      row = Ecto.put_meta(%Brando.RowsTest.TourStop{id: 1, label: "One", minutes: 3}, state: :loaded)
+      page = schema |> struct(id: 1, rows: [row]) |> Ecto.put_meta(state: :loaded)
+      edited(page, &[Changes.leaf_edit(&1, [:rows], "id-1", name, value, source: :input)])
+    end
+
+    defp cast_blueprint(%{entry: %schema{} = page} = ctx, purpose) do
+      changeset = schema.changeset(page, projected(ctx, purpose), :system)
+      projected = Rows.project(ctx, purpose)
+      changeset |> Rows.cast_rest(ctx, projected, :system) |> Rows.dress(ctx, projected, purpose) |> rows()
+    end
+
+    for purpose <- [:show, :collect] do
+      @tag purpose: purpose
+      test "is cast by the form, for #{purpose}", c do
+        assert [%{id: 1, label: "Eleven", minutes: 3}] = Uncast |> typed(:label, "Eleven") |> cast_blueprint(c.purpose)
+        assert [%{id: 1, label: "One", minutes: 9}] = Uncast |> typed(:minutes, "9") |> cast_blueprint(c.purpose)
+      end
+
+      @tag purpose: purpose
+      test "is as the site's own cast of it made it, for #{purpose}", c do
+        assert [%{id: 1, label: "Eleven", minutes: 6}] =
+                 CastByTrait |> typed(:label, "Eleven") |> cast_blueprint(c.purpose)
+
+        # Which can find nothing to change
+        assert [%{id: 1, label: "One", minutes: 3}] = CastByTrait |> typed(:minutes, "9") |> cast_blueprint(c.purpose)
+      end
     end
   end
 
