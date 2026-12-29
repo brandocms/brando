@@ -2,7 +2,7 @@
 //
 // It uses the presence events the form already receives — the block and field
 // another editor moves to (`b:set_active_block`) and the entry field they
-// focus (`b:set_active_field`) — and scrolls there. It stops when this editor
+// focus (`b:set_active_field`) — and goes there. It stops when this editor
 // scrolls, presses a key or Escape, clicks anywhere else, or clicks the avatar
 // or the chip's × again.
 //
@@ -14,12 +14,13 @@
 // measured into a stylesheet rule scoped to the form, not inline styles. The
 // chip's name sits in a `phx-update="ignore"` span: it is this module's.
 
+import visitBlock, { visitField } from '../hooks/Form/visitBlock'
+
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
 export default function follow(hook) {
   let following = null
-  // userId -> the element they were last seen in, to jump to at once
-  const lastSeen = new Map()
+  let endVisit = () => {}
   // our own smooth scroll fires scroll-ish events too; only the user's input stops follow mode
   let removeStopListeners = () => {}
 
@@ -79,16 +80,18 @@ export default function follow(hook) {
     placing = 0
   }
 
-  const reveal = el => {
-    if (!el || !document.contains(el)) return
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }
+  // A drawer they work in stays closed here: it would open over what this
+  // editor is looking at, and take the focus.
+  const visit = ({ uid, field, el }) => uid
+    ? visitBlock(uid, block => block && { to: document.getElementById(field), align: 'center' }, { drawers: false })
+    : visitField(el, () => ({ align: 'center' }))
 
   const stop = () => {
     if (following === null) return
     const el = avatar(following)
     if (el) hook.js().setAttribute(el, 'aria-pressed', 'false')
     following = null
+    endVisit()
     hide()
     removeStopListeners()
   }
@@ -100,7 +103,7 @@ export default function follow(hook) {
     following = String(userId)
     hook.js().setAttribute(el, 'aria-pressed', 'true')
     show(following, el.dataset.presenceName || '')
-    reveal(lastSeen.get(following))
+    seen(userId)
 
     // Registered after this click has finished propagating, so the click
     // that started following does not stop it.
@@ -127,6 +130,12 @@ export default function follow(hook) {
     }, 0)
   }
 
+  // Another editor moved, to the place the form keeps for them.
+  const seen = userId => {
+    const place = hook.presence.place(userId)
+    if (place && following === String(userId)) endVisit = visit(place)
+  }
+
   const onClick = event => {
     const button = event.target.closest('[data-follow-user]')
     if (button && hook.el.contains(button)) {
@@ -140,15 +149,9 @@ export default function follow(hook) {
   hook.el.addEventListener('click', onClick)
 
   return {
-    // Another editor moved to `el`.
-    seen(userId, el) {
-      if (!el) return
-      lastSeen.set(String(userId), el)
-      if (following === String(userId)) reveal(el)
-    },
+    seen,
 
     left(userId) {
-      lastSeen.delete(String(userId))
       if (following === String(userId)) stop()
     },
 

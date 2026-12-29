@@ -1,5 +1,11 @@
 // Field presence: which field of which block another editor is in.
 //
+// This is where the form keeps each colleague's place: the block and the field
+// in it, or the entry field. A block is marked when the word of who is in it
+// arrives, and again whenever it is drawn (`brando:block-mounted`). The place
+// a colleague left stays known, so that following them has somewhere to go
+// (`follow.js`).
+//
 // Two editors can work in one block, so nothing is locked. Only the field
 // another editor is in gets their colour and first name; the block's toolbar
 // says "Name · Field". Decorations go through LiveView's sticky JS commands
@@ -72,9 +78,9 @@ export function fieldOf(blockEl, target) {
   return { field: null, label: null }
 }
 
-export function setFieldPresence(js, { uid, user_id: userId, field, label, name }) {
+function mark(js, { uid, userId, field, label, name }) {
   // one place per user — clear their previous field and block first
-  clearUserPresence(js, userId)
+  clearMarks(js, userId)
 
   const colorIndex = String(getPresenceColorIndex(userId))
   const firstName = (name || '').trim().split(/\s+/)[0] || ''
@@ -119,18 +125,9 @@ export function setFieldPresence(js, { uid, user_id: userId, field, label, name 
       }
     }
   }
-
-  return fieldEl || block
 }
 
-export function clearFieldPresence(js, uid, userId) {
-  const block = blockEl(uid)
-  if (block && block.getAttribute('data-block-presence-user') === String(userId)) {
-    clearUserPresence(js, userId)
-  }
-}
-
-export function clearUserPresence(js, userId) {
+function clearMarks(js, userId) {
   const id = String(userId)
   document
     .querySelectorAll(`[data-block-presence-user="${CSS.escape(id)}"]`)
@@ -141,4 +138,44 @@ export function clearUserPresence(js, userId) {
   document
     .querySelectorAll(`[data-field-presence-user="${CSS.escape(id)}"]`)
     .forEach(el => clear(js, el, FIELD_ATTRS))
+}
+
+export default function fieldPresence(hook) {
+  // userId -> { uid, userId, field, label, name, here }, or { el } for an entry field
+  const places = new Map()
+
+  const onBlockMounted = ({ target, detail }) => {
+    places.forEach(place => {
+      const drawn = place.uid === detail.uid || target.contains(document.getElementById(place.field))
+      if (place.here && drawn) mark(hook.js(), place)
+    })
+  }
+  hook.el.addEventListener('brando:block-mounted', onBlockMounted)
+
+  return {
+    place: userId => places.get(String(userId)),
+
+    inBlock({ uid, user_id: userId, field, label, name }) {
+      const place = { uid, userId, field, label, name, here: true }
+      places.set(String(userId), place)
+      mark(hook.js(), place)
+    },
+
+    leftBlock(uid, userId) {
+      const place = places.get(String(userId))
+      if (place?.uid === uid) place.here = false
+      if (blockEl(uid)?.getAttribute('data-block-presence-user') === String(userId)) clearMarks(hook.js(), userId)
+    },
+
+    inField(userId, el) {
+      if (el) places.set(String(userId), { el })
+    },
+
+    gone(userId) {
+      places.delete(String(userId))
+      clearMarks(hook.js(), userId)
+    },
+
+    destroy: () => hook.el.removeEventListener('brando:block-mounted', onBlockMounted),
+  }
 }

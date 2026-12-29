@@ -5,16 +5,12 @@ import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
+import visitBlock from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import notes from '../../Notes'
-import {
-  setFieldPresence,
-  clearFieldPresence,
-  clearUserPresence,
-  getPresenceColor,
-} from '../../Presence/fieldPresence'
+import trackColleagues, { getPresenceColor } from '../../Presence/fieldPresence'
 
 export default (app) => ({
   mounted() {
@@ -58,7 +54,13 @@ export default (app) => ({
     this.draftRecovery = draftRecovery(this)
     this.tabs = formTabs(this)
     this.stopLocatingBlock = locateBlock(this)
+    // The outline asks here, and the server for a block it has just added,
+    // moved or put back.
+    this.onVisitBlock = ({ detail }) => visitBlock(detail.uid)
+    this.el.addEventListener('brando:visit-block', this.onVisitBlock)
+    this.handleEvent('b:visit_block', ({ uid }) => visitBlock(uid))
     this.dirtyFields = dirtyFields(this)
+    this.presence = trackColleagues(this)
     this.follow = follow(this)
     this.notes = notes(this)
     app.notes = this.notes
@@ -153,19 +155,19 @@ export default (app) => ({
     // classList mutations get wiped whenever the block re-renders (e.g. when
     // the other editor's change arrives here).
     this.handleEvent('b:set_active_block', (presence) => {
-      const el = setFieldPresence(this.js(), presence)
-      this.follow.seen(presence.user_id, el)
+      this.presence.inBlock(presence)
+      this.follow.seen(presence.user_id)
     })
 
     this.handleEvent('b:clear_block_lock', ({ uid, user_id }) => {
-      clearFieldPresence(this.js(), uid, user_id)
+      this.presence.leftBlock(uid, user_id)
     })
 
     this.handleEvent('b:clear_user_presence', ({ user_id }) => {
       this.releaseField(`[data-user-id="${CSS.escape(String(user_id))}"]`)
 
       // Remove block and field presence for this user
-      clearUserPresence(this.js(), user_id)
+      this.presence.gone(user_id)
       this.dirtyFields.clearUser(user_id)
       this.follow.left(user_id)
     })
@@ -208,9 +210,10 @@ export default (app) => ({
         `[data-field-presence="${opts.field}"] .field-presence`
       )
 
-      this.follow.seen(opts.user_id, fieldPresence?.closest('.field-wrapper'))
-
       if (fieldPresence) {
+        this.presence.inField(opts.user_id, fieldPresence.closest('.field-wrapper'))
+        this.follow.seen(opts.user_id)
+
         // the field this tab was in before
         const otherFieldPresence = document.querySelector(`.field-presence-user${tab}`)
 
@@ -309,6 +312,8 @@ export default (app) => ({
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()
+    this.presence?.destroy()
+    this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
     delete this.$form.brandoDecorateField
     this.notes?.destroy()
     this.el.removeEventListener('mouseover', this.onBlockNameHover)

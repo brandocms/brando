@@ -256,6 +256,12 @@
 .base-block {
   position: relative;
 
+  /* A visit (`Form/visitBlock.js`) stops this far below the top edge. */
+  &,
+  .field-error {
+    scroll-margin-top: 50px;
+  }
+
   .base-block {
     margin: 0;
     margin-bottom: 1rem;

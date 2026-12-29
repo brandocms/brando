@@ -1,6 +1,7 @@
 import filePicker from '../shared/filePicker'
 import { partition } from '../shared/mediaBatch'
 import { settle } from '../shared/mediaDropHandover'
+import { blockMounted } from '../Form/visitBlock'
 
 /**
  * MediaDrop — images and videos dropped on a multi block whose module has a
@@ -125,17 +126,14 @@ export default (app) => ({
     })
   },
 
-  // The reply comes once its render is patched in, so the children's fields
-  // are normally there; a few frames more cover a patch still settling.
-  handOver(file, { uid, field, token, blockField }, attempt = 0) {
+  // The reply comes once its render is patched in, so the children are
+  // normally there. One held back by a patch still settling follows.
+  async handOver(file, { uid, field, token, blockField }) {
+    if (!document.getElementById(`block-${uid}`)) await blockMounted(uid)
     const trigger = document.getElementById(field)
 
     if (!trigger) {
-      if (attempt < 10) {
-        requestAnimationFrame(() => this.handOver(file, { uid, field, token, blockField }, attempt + 1))
-      } else {
-        settle({ uid, token, blockField }, { failed: true, unavailable: true })
-      }
+      settle({ uid, token, blockField }, { failed: true, unavailable: true })
       return
     }
 

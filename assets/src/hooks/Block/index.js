@@ -7,15 +7,18 @@ const PRESENCE_THROTTLE_MS = 500
 // enough for the debounced change and its validation to land first.
 const SETTLE_MS = 400
 
-export default app => ({
+export default () => ({
   mounted() {
     // A block mounted again (moved to another row) takes what was being
     // typed into the element it replaces.
     this._uid = this.el.getAttribute('data-block-uid')
     pending.came(this.el, this._uid)
     this.autosizeElements()
-    // A block that mounts after the entry's notes arrived shows its count.
-    app.notes?.decorateBlock(this.el)
+    // Blocks are drawn long after the page is: later than the entry, on an
+    // insert or an undo, again when moved. What marks a block (presence, notes,
+    // translation work) or waits for one (a visit, a dropped file) hears of it
+    // here.
+    this.el.dispatchEvent(new CustomEvent('brando:block-mounted', { bubbles: true, detail: { uid: this._uid } }))
 
     // Block-level presence: any interaction inside the block signals focus.
     // Push to the root LiveView (not this.el) because the hook element may be

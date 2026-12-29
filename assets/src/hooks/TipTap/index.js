@@ -10,6 +10,7 @@ import { resolveCapabilities } from '../../components/TipTap/config'
 import { defaultLabels } from '../../components/TipTap/labels'
 import pending from '../../Presence/pending'
 import RichTextPreview from './preview'
+import visitBlock from '../Form/visitBlock'
 
 const readJSON = (value, fallback = {}) => { try { return value ? JSON.parse(value) : fallback } catch { return fallback } }
 
@@ -59,13 +60,16 @@ export default app => ({
     return this._unsupported || !!this.el.closest('[data-presence-locked="true"], .field-locked') || this.el.dataset.tiptapReadonly === 'true'
   },
 
-  activate(event, action) {
+  // `signal` belongs to the visit that asks (`Form/visitBlock.js`): given up
+  // before the editor is there, it no longer wants the focus.
+  activate(event, action, signal) {
     if (this._destroyed || this.locked()) return
     if (this._editor) {
       this._editor.commands.focus()
       action?.()
       return
     }
+    this._activateSignal = signal
     if (this._activating) return
     this._activating = true
     this._activateAction = action
@@ -182,7 +186,9 @@ export default app => ({
             this.updateFootnoteNumbers()
             if (this._activating) {
               this._activating = false
-              if (!this.locked()) {
+              const { aborted } = this._activateSignal || {}
+              this._activateSignal = null
+              if (!this.locked() && !aborted) {
                 const point = this._activatePoint
                 const position = point && editor.view.posAtCoords({ left: point.left, top: editor.view.dom.getBoundingClientRect().top + point.offset })
                 editor.commands.focus(position?.pos ?? 'start')
@@ -410,7 +416,14 @@ export default app => ({
       if (restore) chain.focus()
       chain.insertContentAt(range.to, { type: 'footnote', attrs: { uid } }, { updateSelection: false }).run()
       renumberFootnotes(this.el)
-      this.commitInput(() => document.getElementById(`block-slot-drawer-${uid}`)?.querySelector('[data-name="TipTap"]')?.dispatchEvent(new Event('brando:tiptap:activate')))
+      // A restored note stays closed. A new one is open: on to its own text,
+      // once the server has this one with its marker.
+      if (restore) { this.commitInput(); return }
+      const committed = new Promise(resolve => { this.commitInput(resolve) })
+      visitBlock(uid, note => note && committed.then(() => {
+        const text = note.querySelector('[data-name="TipTap"]')
+        return { to: text || note.querySelector('.block-slot-drawer'), focus: text }
+      }))
     }
     this._handlers.push(this.handleEvent(`b:tiptap:ai:${this.el.id}`, payload => this._instance?.receiveAi?.(payload)))
     this._handlers.push(this.handleEvent(`b:tiptap:note:${this.el.id}`, ({ token, note_id }) => {
@@ -427,7 +440,7 @@ export default app => ({
       else { this._input.value = ''; this._input.dispatchEvent(new Event('input', { bubbles: true })); this.renderPreview(); this.updateFootnoteNumbers() }
     }
     this._aiListener = () => this.activate(null, () => this._instance?.openAi?.())
-    this._activateListener = () => this.activate()
+    this._activateListener = event => this.activate(null, null, event.detail?.signal)
     this._compositionEnd = () => { if (this._pendingReplacement) { const payload = this._pendingReplacement; this._pendingReplacement = null; this.replaceContent(payload) } }
     // What this editor writes to its input (typing, clearing) is shown already.
     this._inputListener = event => { if (event.target === this._input) this._shown = this._input.value }

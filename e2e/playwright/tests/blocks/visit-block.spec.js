@@ -1,0 +1,200 @@
+import { test, expect } from '../../test-support/setupAuth'
+import { replies } from '../../test-support/latency'
+import { clickPreviewContent, getPreviewFrame, syncLV, waitForPreviewReady, withRealMotion } from '../../utils'
+
+// Going to a block (`Form/visitBlock.js`): the outline, a note, an undo, a
+// refused save, a link from the website and the linked preview take the same
+// way. It opens what hides the block, and the last place asked for wins.
+// Following a colleague is in field-presence.spec.js, regions in
+// block-region-preview.spec.js.
+test.describe('Going to a block', () => {
+  test.setTimeout(90000)
+  test.use({ viewport: { width: 1440, height: 700 } })
+
+  const container = page => page.locator('.block[data-block-type="container"]').first()
+  const article = page => container(page).locator('.block[data-block-type="module"]')
+    .filter({ has: page.locator('[b-editor-tpl="rich-text-article"]') })
+  const member = page => page.locator('.block[data-block-type="module_entry"]')
+  const nameField = page => member(page).getByLabel('Name', { exact: true })
+  const frameOf = block => block.locator('..')
+
+  const post = async (page, path) => expect((await page.request.post(path)).ok()).toBeTruthy()
+
+  const openEditor = async page => {
+    await post(page, '/e2e/setup_fixtures/linked-preview')
+    await post(page, '/e2e/setup_fixtures/admin-language-no')
+    await page.goto('/admin/pages/update/1')
+    await syncLV(page)
+    await expect(nameField(page)).toHaveValue('John Doe')
+  }
+
+  const collapse = async (page, block) => {
+    await block.locator(':scope > form > .block-toolbar label.toggler').click()
+    await syncLV(page)
+    await expect(frameOf(block)).toHaveClass(/collapsed/)
+  }
+
+  const chooseInMenu = async (block, name) => {
+    const menu = block.locator(':scope > form > .block-toolbar .block-action-dropdown')
+    await menu.getByRole('button', { name: 'Handlinger', exact: true }).click()
+    await menu.locator('.block-action-dropdown-content').getByRole('button', { name, exact: true }).click()
+  }
+
+  test.afterEach(({ page }) => post(page, '/e2e/collaborative-text/off'))
+
+  test('the outline opens the collapsed blocks around the one it goes to, and leaves the focus', async ({ page }) => {
+    await openEditor(page)
+    const uid = await member(page).getAttribute('data-block-uid')
+    const team = container(page).locator('[data-module-multi] .block[data-block-type="module"]')
+    await collapse(page, member(page))
+    await collapse(page, team)
+    await collapse(page, container(page))
+
+    await page.getByRole('button', { name: 'Oppsett', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Blokkdisposisjon' }).click()
+    const outline = page.locator('[id^="block-field-"][id$="-outline"]')
+    await expect(outline.locator(`#outline-${uid}`)).toBeVisible()
+    await outline.locator(`#outline-${uid} > .outline-item-row`).click()
+
+    await expect(member(page)).toBeInViewport()
+    await expect(frameOf(container(page))).not.toHaveClass(/collapsed/)
+    await expect(frameOf(team)).not.toHaveClass(/collapsed/)
+    // The block itself shows its header, and stays as this editor left it.
+    await expect(frameOf(member(page))).toHaveClass(/collapsed/)
+    await expect(member(page).locator(':focus')).toHaveCount(0)
+  })
+
+  test('a note opens the collapsed block that holds its field', async ({ page }) => {
+    await openEditor(page)
+    const notes = page.locator('.notes-panel')
+    const label = member(page).locator('.label-wrapper').filter({ has: page.locator('label', { hasText: 'Role' }) })
+    await label.hover()
+    await label.locator('.field-note-add').click()
+    await notes.locator('.note-composer').getByRole('textbox').fill('Stemmer rollen?')
+    await notes.locator('.note-composer').getByRole('button', { name: 'Legg til notat' }).click()
+    await syncLV(page)
+
+    await collapse(page, member(page))
+    await collapse(page, container(page))
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const link = notes.locator('.note-thread', { hasText: 'Stemmer rollen?' }).locator('.note-anchor-link')
+    await link.click()
+    await expect(frameOf(member(page))).toHaveClass(/is-note-located/)
+    await expect(member(page).getByLabel('Role', { exact: true })).toBeInViewport()
+    await expect(link).toBeFocused()
+  })
+
+  test('a nested block put back with the keyboard is gone to once it is drawn', async ({ page }) => {
+    await openEditor(page)
+    const uid = await member(page).getAttribute('data-block-uid')
+    await chooseInMenu(member(page), 'Slett')
+    await expect(member(page)).toHaveCount(0)
+    await page.evaluate(() => {
+      window.scrollTo(0, 0)
+      document.activeElement?.blur()
+    })
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(page.locator(`#block-${uid}`)).toBeInViewport({ ratio: 0.9 })
+  })
+
+  test('a new block is gone to, though the module picker hands the focus back', async ({ page }) => {
+    // The picker takes its time to close, so the block waits for it, and the
+    // focus goes back once the block is drawn.
+    await withRealMotion(page)
+    await page.setViewportSize({ width: 1440, height: 420 })
+    await openEditor(page)
+    const plus = page.locator('.entry-block').last().locator('.block-plus').first()
+    await plus.click()
+    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
+    await page.getByRole('button', { name: 'Rik tekstartikkel', exact: true }).click()
+    await expect(plus).toBeFocused()
+    await syncLV(page)
+    const added = page.locator('.entry-block').nth(-2).locator('.base-block').first()
+    await expect(added.locator('[b-editor-tpl="rich-text-article"]')).toBeVisible()
+    await expect.poll(() => added.evaluate(el => Math.round(el.getBoundingClientRect().top))).toBe(50)
+    await expect(plus).not.toBeInViewport()
+  })
+
+  test('a refused save opens the block with the error', async ({ page }) => {
+    await openEditor(page)
+    await container(page).locator('.block-plus').first().click()
+    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
+    await page.getByRole('button', { name: 'Stilisert overskrift', exact: true }).click()
+    await syncLV(page)
+    const header = container(page).locator('.block', { has: page.locator('[b-editor-tpl="styled-header"]') })
+    // An option this page still shows can have gone from the module.
+    await header.locator('.variable', { hasText: 'Alignment' }).locator('input[type="hidden"][name$="[value]"]').first().evaluate(input => {
+      input.value = 'gone'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await syncLV(page)
+    await collapse(page, header)
+    await collapse(page, container(page))
+    await page.evaluate(() => window.scrollTo(0, 0))
+
+    await page.getByTestId('submit').click()
+    const alert = page.locator('dialog.admin-dialog')
+    await expect(alert).toBeVisible()
+    const field = header.locator('.field-wrapper', { has: page.locator('.field-error') })
+    await expect(field).toBeInViewport()
+    await alert.getByRole('button', { name: 'OK', exact: true }).click()
+    await expect(alert).toBeHidden()
+    await expect(field).toBeInViewport()
+    // A choice has no control that is marked invalid, so nothing takes the focus.
+    await expect(header.locator(':focus')).toHaveCount(0)
+  })
+
+  test('a link to a block waits for the blocks of a long page', async ({ page }) => {
+    await post(page, '/e2e/setup_fixtures/long-linked-preview')
+    await page.goto('/admin/pages/update/1')
+    await syncLV(page)
+    const uid = await member(page).getAttribute('data-block-uid')
+    await page.goto(`/admin/pages/update/1?block=${uid}`)
+    await expect(page.locator(`#base-block-${uid}`)).toHaveClass(/is-deep-linked/)
+    await expect(member(page)).toBeInViewport()
+    expect(page.url()).not.toContain('block=')
+  })
+
+  // A rich text binds to its shared document before it takes the focus.
+  for (const later of ['another block in the preview', 'the page']) {
+    test(`a text still binding leaves the focus to ${later}`, async ({ page }) => {
+      const socket = await replies(page)
+      await post(page, '/e2e/collaborative-text/on')
+      await openEditor(page)
+      await page.locator('.live-preview-toggle').click()
+      await page.locator('.preview-choice').first().click()
+      await waitForPreviewReady(page)
+      await page.getByRole('button', { name: '375px' }).click()
+      await expect(page.locator('.live-preview')).toHaveCSS('width', '375px')
+      const frame = getPreviewFrame(page)
+      const intro = article(page).locator('.block-vars [data-name="TipTap"]')
+
+      const binding = socket.sent(message => message.includes('"shared_text"'))
+      socket.hold()
+      await clickPreviewContent(frame.locator('[b-tpl="rich-text"] .intro'))
+      await binding
+      const activated = intro.locator('[contenteditable="true"]')
+      await expect(activated).toHaveCount(0)
+      if (later === 'the page') {
+        const scrollY = () => page.evaluate(() => window.scrollY)
+        const before = await scrollY()
+        await page.mouse.move(300, 400)
+        await page.mouse.wheel(0, -40)
+        await expect.poll(scrollY).toBeLessThan(before)
+      } else {
+        await clickPreviewContent(frame.getByRole('heading', { name: 'John Doe' }))
+        await expect(nameField(page)).toBeFocused()
+      }
+      socket.release()
+
+      await expect(activated).toBeVisible()
+      await syncLV(page)
+      if (later === 'the page') {
+        await expect(activated).not.toBeFocused()
+      } else {
+        await expect(nameField(page)).toBeFocused()
+        await expect(nameField(page)).toBeInViewport()
+      }
+    })
+  }
+})

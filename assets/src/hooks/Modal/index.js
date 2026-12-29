@@ -219,8 +219,9 @@ export default app => ({
       if (opener && document.contains(opener)) {
         // A contextual menu closes as it opens a nested panel. Its action is now
         // hidden, so return to the disclosure that still exposes that action.
+        // The page stays where it is: a new block can have been gone to since.
         const target = opener.getClientRects().length ? opener : opener.closest('details')?.querySelector('summary')
-        target?.focus()
+        target?.focus({ preventScroll: true })
       }
     })
   },

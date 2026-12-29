@@ -32,9 +32,15 @@ export default app => {
         this.pushEventTo(this.el, 'close_block_slot', {})
       }
       this.el.addEventListener('keydown', this.slotKeydown)
+      // A visit to a block in here (`Form/visitBlock.js`) opens the drawer
+      // through its owner, and closes it again when it is given up. Pushed
+      // from the drawer, which keeps a late patch from opening it.
+      this.slotPush = ({ detail: { to, event, value } }) => this.pushEventTo(to, event, value)
+      this.el.addEventListener('brando:slot:push', this.slotPush)
     },
     destroyed() {
       this.el.removeEventListener('keydown', this.slotKeydown)
+      this.el.removeEventListener('brando:slot:push', this.slotPush)
       modal.destroyed.call(this)
     },
   }

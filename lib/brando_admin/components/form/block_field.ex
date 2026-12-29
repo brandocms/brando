@@ -3151,7 +3151,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
     |> refresh_live_preview()
     |> maybe_rebuild_outline()
-    |> push_event("b:scroll_to", %{selector: "[data-block-uid=\"#{uid}\"]"})
+    |> push_event("b:visit_block", %{uid: uid})
   end
 
   defp reverted(socket, {:reorder_children, parent_uid, _target, _expected}) do
@@ -3163,7 +3163,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
     |> refresh_live_preview()
     |> maybe_rebuild_outline()
-    |> push_event("b:scroll_to", %{selector: "[data-block-uid=\"#{parent_uid}\"]"})
+    |> push_event("b:visit_block", %{uid: parent_uid})
   end
 
   defp reverse({:move, uid, to, from}), do: {:move, uid, from, to}
@@ -3384,7 +3384,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         case restore_from_snapshot(assign(taken, :redo_stack, []), snapshot) do
           {:ok, socket} ->
             uid = hd(snapshot.uids)
-            {:noreply, push_event(socket, "b:scroll_to", %{selector: "[data-block-uid=\"#{uid}\"]"})}
+            {:noreply, push_event(socket, "b:visit_block", %{uid: uid})}
 
           {:error, reason} ->
             {:noreply, keep_in_bin(taken, snapshot, reason)}
@@ -3459,12 +3459,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> refresh_live_preview()
     |> rebuild_outline_items()
     |> then(&{:noreply, &1})
-  end
-
-  # Outline: click to scroll to block
-  def handle_event("outline_scroll_to", %{"uid" => uid}, socket) do
-    selector = "[data-block-uid=\"#{uid}\"]"
-    {:noreply, push_event(socket, "b:scroll_to", %{selector: selector})}
   end
 
   # Outline: child reorder or cross-parent move
@@ -4250,7 +4244,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         id={"block-field-#{@block_field}-outline"}
         outline_items={@outline_items}
         block_field={@block_field}
-        target={@myself}
       />
     </div>
     """
@@ -4566,13 +4559,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         id: "entry_block_form-#{uid}"
       )
 
-    selector = "[data-block-uid=\"#{uid}\"]"
-
     socket
     |> put_seed_form(uid, entry_block_form)
     |> apply_block_op({:insert, uid, sequence, Ops.block_diff_params(entry_block_cs)})
     |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: selector})
+    |> push_event("b:visit_block", %{uid: uid})
   end
 
   # A starting module that usually comes inside a container goes in with it:
@@ -4638,13 +4629,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         current_user_id
       )
 
-    selector = "[data-block-uid=\"#{new_uid}\"]"
-
     socket
     |> put_seed_form(new_uid, entry_block_form)
     |> apply_block_op({:insert, new_uid, sequence, Ops.block_diff_params(entry_block_cs)})
     |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: selector})
+    |> push_event("b:visit_block", %{uid: new_uid})
   end
 
   # `source` is forced to the *target* field's block module: a block copied

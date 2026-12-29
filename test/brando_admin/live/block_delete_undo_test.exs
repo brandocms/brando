@@ -64,6 +64,8 @@ defmodule BrandoAdmin.BlockDeleteUndoTest do
 
     undo(view)
     assert child_values(view, child.uid) == ["Bob Undo", "Restorer"]
+    child_uid = child.uid
+    assert_push_event(view, "b:visit_block", %{uid: ^child_uid})
 
     save(view)
     assert [%{block: %{children: [saved]}}] = EditSessionEditors.rows(c.page)
