@@ -4397,7 +4397,8 @@ defmodule Brando.Content.Proposals do
   end
 
   # How each entry the proposal changed was before, found for all of them
-  # before any is written. A locked field it set takes the role that set it.
+  # before any is written. A locked field it wrote takes the role that wrote it;
+  # one it took from a translation's source does not.
   defp undo_sources!(entries, record, receipt, undo, user) do
     operations =
       case Codec.decode_all(record.operations) do
@@ -4405,9 +4406,8 @@ defmodule Brando.Content.Proposals do
         {:error, message} -> Error.fail!(message)
       end
 
-    for %SetFields{target: {schema, _id}, fields: fields} <- operations,
-        locked_fields(fields, schema, user) != [],
-        do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
+    if Enum.any?(operations, &writes_locked?(&1, user)),
+      do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
 
     sources =
       for {key, entry} <- entries, not String.starts_with?(key, "new:"), into: %{} do
@@ -4428,6 +4428,14 @@ defmodule Brando.Content.Proposals do
         )
     end
   end
+
+  defp writes_locked?(%SetFields{target: {schema, _id}, fields: fields}, user),
+    do: locked_fields(fields, schema, user) != []
+
+  defp writes_locked?(%Translate{target: {schema, id}} = op, user) when is_integer(id),
+    do: Enum.any?(answered_keys(op), &locked_unit?(schema, &1, user))
+
+  defp writes_locked?(_op, _user), do: false
 
   defp undo_entry!({"new:" <> ref, schema, entry_id}, _sources, receipt, user) do
     case receipt.mappings["translations"][ref] do

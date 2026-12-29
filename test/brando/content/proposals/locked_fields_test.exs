@@ -73,6 +73,42 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
     assert %{subtitle: "Stored", title: "Saved"} = Repo.get!(Note, note.id)
   end
 
+  test "undoing a translation of a locked field takes the role that made it" do
+    alias Brando.Content.Proposals.Translate
+    alias Brando.SyncLockedTest.Article
+
+    %{superuser: superuser} = put_mode(:legacy)
+    n = System.unique_integer([:positive])
+    params = %{title: "Tittel", slug: "laast-#{n}", subtitle: "Undertittel", language: "no", status: "draft"}
+    {:ok, source} = Brando.SyncLockedTest.create_article(params, superuser)
+    {:ok, target} = Brando.Translations.create_target(Article, source.id, :en, superuser)
+
+    translate = fn texts, user ->
+      args = %{"content_type" => Codec.content_type(Article), "id" => target.id}
+      {:ok, work} = Tools.call("translation_work", args, %Tools.Context{actor: user})
+      op = %Translate{target: {Article, target.id}, source_digest: work.source_digest, texts: texts}
+      {:ok, %{problems: []} = proposal} = Proposals.propose([op], user)
+      {:ok, _} = approve_and_apply(proposal, user)
+      proposal
+    end
+
+    proposal = translate.(%{"title" => "Title", "subtitle" => "Subtitle"}, superuser)
+    editor = superuser |> Ecto.Changeset.change(role: :editor) |> Repo.update!()
+    assert {:error, message} = Proposals.undo(proposal.id, editor)
+    assert message =~ "permission"
+    assert %{subtitle: "Subtitle", title: "Title"} = Repo.get!(Article, target.id)
+
+    superuser = editor |> Ecto.Changeset.change(role: :superuser) |> Repo.update!()
+    assert {:ok, _} = Proposals.undo(proposal.id, superuser)
+    assert %{subtitle: "Undertittel", title: "Tittel"} = Repo.get!(Article, target.id)
+
+    # A translation of the open fields is an editor's to undo
+    editor = superuser |> Ecto.Changeset.change(role: :editor) |> Repo.update!()
+    proposal = translate.(%{"title" => "Title"}, editor)
+    assert {:ok, _} = Proposals.undo(proposal.id, editor)
+    assert %{subtitle: "Undertittel", title: "Tittel"} = Repo.get!(Article, target.id)
+  end
+
   # A translation takes a locked field its source controls, whoever takes it
   test "a locked field the proposal took from the source is put back for its author" do
     put_mode(:legacy)
