@@ -837,7 +837,7 @@ defmodule BrandoAdmin.Components.Form do
   # Processing finished for the image or video an entry field shows
   # (`Input.Image`, `Input.Video`, from `BrandoAdmin.LiveView.Form.ProcessingWatch`),
   # and maybe another editor uploaded it. Not an edit: the field keeps its id,
-  # so nothing is marked dirty, owned or shipped. Only the struct the changeset
+  # so nothing is marked dirty or owned, and no one is told. Only the struct the changeset
   # and the entry carry is refreshed, so that the field, a later validate and
   # the live preview all show the processed asset. A nested field's struct
   # comes from its subform; the input keeps showing the copy it was given.
@@ -3424,10 +3424,9 @@ defmodule BrandoAdmin.Components.Form do
     do: Brando.Authorization.Boundary.may_update?(user, entry)
 
   # A required field cleared, or a value that didn't cast, is no change,
-  # only an error. Shipped, it would be the value the form opened with,
-  # which this editor didn't type, so the others keep the last one it sent.
-  # A field opened blank ships its clear as usual, and so does one flagged
-  # by another rule (a group constraint).
+  # only an error: the changeset has the value the form opened with, which
+  # this editor didn't type. A field opened blank has its clear as usual, and
+  # so does one flagged by another rule (a group constraint).
   defp uncast?(changeset, field) do
     not Map.has_key?(changeset.changes, field) and Map.get(changeset.data, field) not in [nil, ""] and
       changeset.errors
@@ -3540,9 +3539,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # A value the form wrote itself, with no event from the browser to follow
-  # (AI text, an uploaded video, an image copy): ship it now. Its rich text
-  # is checked as a `validate` checks it (`cast_entry_edit/6`): a value the
-  # check refuses stays this editor's (`pending_changes/1`).
+  # (AI text, an uploaded video, an image copy). Its rich text is checked as a
+  # `validate` checks it (`cast_entry_edit/6`): a value the check refuses
+  # stays this editor's, and out of the session.
   defp put_written_form(socket, form) do
     changeset = check_rich_text(form.source, socket, &Brando.RichText.recheck_form/2)
 
@@ -5776,14 +5775,10 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # Others see the field we are in as locked (`active_field`) until we leave
-  # it. Leaving a field ships what we changed; the focus moves first, so a
-  # change another editor made to the field we left applies. An image,
-  # video or file field is "in" while its drawer is open: the drawer's close
-  # sends the blur (without a field), and the inputs inside the drawer, which
-  # are not the entry's (`image[alt]`), neither take nor leave the field.
-  #
-  # Every blur ships: after a reconnect the input still has the focus, but
-  # this process never saw it arrive.
+  # it. An image, video or file field is "in" while its drawer is open: the
+  # drawer's close sends the blur (without a field), and the inputs inside the
+  # drawer, which are not the entry's (`image[alt]`), neither take nor leave
+  # the field.
   def handle_event("focus", %{"field" => field}, socket) do
     if entry_field?(socket, field),
       do: {:noreply, focus_field(socket, field)},
@@ -8091,12 +8086,11 @@ defmodule BrandoAdmin.Components.Form do
 
   # This tab took over from another of the editor's tabs, with its recovery
   # copy (`Drafts.adopt/2`). The fields and blocks it edited came already,
-  # through the field sync and the edit session. What doesn't sync comes
-  # from the copy: values it typed that didn't cast or that the rich-text
-  # check refused (`fields`, which the field sync leaves out), and what was
-  # typed in its rows and not sent yet. They are checked by this form's
-  # rich-text check, as a `validate` is: a refused value shows its error and
-  # stays this editor's unshipped edit.
+  # from the edit session. What the session may not hold comes from the copy:
+  # values it typed that didn't cast or that the rich-text check refused
+  # (`fields`), and what was typed in its rows and not sent yet. They are
+  # checked by this form's rich-text check, as a `validate` is: a refused value
+  # shows its error and stays this form's alone.
   #
   # A revision's working copy left the edit session (`BlockField`, `detach`):
   # the copy alone holds its blocks and entry fields. The receiving tab
@@ -9676,8 +9670,8 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # An accepted AI suggestion written into a field as if typed: shipped to
-  # the other editors, passed to the blocks that read the field and to the
+  # An accepted AI suggestion written into a field as if typed: sent to the
+  # other editors, passed to the blocks that read the field and to the
   # preview.
   defp write_ai_text(socket, path, key, string_path, field_atom, text) do
     socket

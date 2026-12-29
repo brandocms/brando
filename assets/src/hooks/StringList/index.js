@@ -12,7 +12,7 @@ import { prefersReducedMotion } from '../../motion'
 // back, so an insert sends nothing until something is typed in it.
 //
 // Until then the row is pending, and a patch of the list from another change
-// (another field, another editor's field sync) draws only the server's rows.
+// (another field, another editor's change) draws only the server's rows.
 // A pending row's input has an id of its own, not a position, and the other
 // rows are numbered without it, so their ids are the ones the server draws.
 // The pending rows are taken out before the patch, which then lands on the
