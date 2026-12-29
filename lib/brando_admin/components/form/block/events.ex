@@ -6,7 +6,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Block.TableRows
-  alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.SharedText
@@ -102,60 +101,17 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       collection: true,
       type: :module,
       sequence: length(socket.assigns.block_list),
-      parent_ref: {Block, socket.assigns.id}
+      parent_uid: socket.assigns.uid
     )
 
     {:halt, socket}
   end
 
-  # copy and duplicate both ship the block's changeset (+ children refs) up to
-  # the parent — only the event name forwarded differs
-  def handle_block_event(event, _, socket) when event in ["copy_block", "duplicate_block"] do
-    changeset = socket.assigns.form.source
-    changesets = socket.assigns.changesets
-    has_children? = socket.assigns.has_children?
-    uid = socket.assigns.uid
-    parent_ref = socket.assigns.parent_ref
-    id = socket.assigns.id
-
-    children =
-      if has_children? do
-        prefix = "#{id}-child"
-        Enum.map(changesets, fn {block_uid, _} -> {"#{prefix}-#{block_uid}", block_uid} end)
-      end
-
-    send_to_ref(parent_ref, %{
-      event: event,
-      changeset: changeset,
-      children: children,
-      uid: uid
-    })
-
-    {:halt, socket}
-  end
-
-  def handle_block_event("paste_block", _, socket) do
-    parent_ref = socket.assigns.parent_ref
-
-    send_to_ref(parent_ref, %{
-      event: "paste_block",
-      sequence: socket.assigns.list_index
-    })
-
-    {:halt, socket}
-  end
-
-  def handle_block_event("paste_child_block", _, socket) do
-    parent_ref = socket.assigns.parent_ref
-
-    send_to_ref(parent_ref, %{
-      event: "paste_child_block",
-      parent_ref: {Block, socket.assigns.id},
-      sequence: length(socket.assigns.block_list)
-    })
-
-    {:halt, socket}
-  end
+  # The block field does these by uid, from its store: with what the blocks in
+  # this one hold, which need not be mounted.
+  def handle_block_event(event, _, socket)
+      when event in ["copy_block", "duplicate_block", "paste_block", "paste_child_block", "delete_block"],
+      do: {:halt, Block.send_to_block_field(socket, %{event: event, uid: socket.assigns.uid})}
 
   def handle_block_event("show_vars_instructions", _, socket) do
     message =
@@ -303,10 +259,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, Block.set_config_open(socket, nil)}
   end
 
-  def handle_block_event("collapse_block", _, socket) do
-    {:halt, assign(socket, :collapsed, !socket.assigns.collapsed)}
-  end
-
   def handle_block_event("fetch_missing_refs", _, socket) do
     refs = config_rows(socket, :refs)
     missing = missing_defaults(module_defaults(socket).refs, refs, :name)
@@ -348,10 +300,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     # message block picker —— special case for empty container.
     block_picker_id = "block-field-#{socket.assigns.block_field}-module-picker"
     module_set = socket.assigns.module_set
-
-    {parent_ref, sequence} =
-      (Map.get(value, "container") && {{Block, socket.assigns.id}, length(socket.assigns.block_list)}) ||
-        {socket.assigns.parent_ref, socket.assigns.list_index}
+    {parent_uid, sequence} = insert_place(socket, value["container"])
 
     send_update(ModulePicker,
       id: block_picker_id,
@@ -361,7 +310,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       collection: socket.assigns.belongs_to == :slot || socket.assigns.type == :slot,
       type: :module,
       sequence: sequence,
-      parent_ref: parent_ref
+      parent_uid: parent_uid
     )
 
     {:halt, socket}
@@ -369,8 +318,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   def handle_block_event("insert_block_entry", value, socket) do
     block_picker_id = "block-field-#{socket.assigns.block_field}-module-picker"
-    parent_ref = (Map.get(value, "multi") && {Block, socket.assigns.id}) || socket.assigns.parent_ref
-    sequence = (Map.get(value, "multi") && length(socket.assigns.block_list)) || socket.assigns.list_index
+    {parent_uid, sequence} = insert_place(socket, value["multi"])
 
     module_id =
       if socket.assigns.parent_module_id do
@@ -393,7 +341,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       module_set: "all",
       type: :module_entry,
       sequence: sequence,
-      parent_ref: parent_ref
+      parent_uid: parent_uid
     )
 
     {:halt, socket}
@@ -408,16 +356,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         %{assigns: %{uid: own_uid}} = socket
       )
       when parent_uid != own_uid do
-    send_update(BlockField,
-      id: "#{socket.assigns.form_id}-blocks-#{socket.assigns.block_field}",
-      event: "move_child",
-      uid: uid,
-      parent_uid: parent_uid,
-      at: at,
-      from_uid: own_uid
-    )
-
-    {:halt, socket}
+    message = %{event: "move_child", uid: uid, parent_uid: parent_uid, at: at, from_uid: own_uid}
+    {:halt, Block.send_to_block_field(socket, message)}
   end
 
   # In a synchronized translation the children follow the source. Their
@@ -443,26 +383,13 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         %{"uid" => uid, "new" => new_idx, "old" => old_idx, "parent_uid" => _parent_uid},
         socket
       ) do
-    block_list = socket.assigns.block_list
-    changesets = socket.assigns.changesets
-
     new_block_list =
-      block_list
+      socket.assigns.block_list
       |> List.delete_at(old_idx)
       |> List.insert_at(new_idx, uid)
 
-    # we must reposition the children changesets list according to the new block_list
-    new_changesets =
-      Enum.map(new_block_list, fn block_uid ->
-        Enum.find(changesets, fn
-          {^block_uid, _} -> true
-          _ -> false
-        end)
-      end)
-
     socket
     |> assign(:block_list, new_block_list)
-    |> assign(:changesets, new_changesets)
     |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
     |> Block.refresh_live_preview()
     |> then(&{:halt, &1})
@@ -524,20 +451,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, alert_media_drop_files(socket, Enum.map(files, &{&1["filename"], media_drop_rejection(&1)}))}
   end
 
-  def handle_block_event("delete_block", _params, socket) do
-    uid = socket.assigns.uid
-    parent_ref = socket.assigns.parent_ref
-    dom_id = socket.assigns.dom_id
-
-    send_to_ref(parent_ref, %{
-      event: "delete_block",
-      uid: uid,
-      dom_id: dom_id
-    })
-
-    {:halt, assign(socket, :deleted, true)}
-  end
-
   def handle_block_event("focus", %{"field" => field_name}, socket) do
     current_user_id = socket.assigns.current_user_id
     entry = socket.assigns.entry
@@ -589,17 +502,11 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       |> Brando.Content.Block.block_changeset(params, current_user_id)
       |> Map.put(:action, :validate)
 
-    force_render? = Block.should_force_live_preview_update?(changeset, updated_changeset, socket.assigns.belongs_to)
+    whole? = Block.should_force_live_preview_update?(changeset, updated_changeset, socket.assigns.belongs_to)
+    render_html? = Block.render_live_preview_block?(socket) and not whole?
 
     updated_changeset =
-      updated_changeset
-      |> Block.render_and_update_block_changeset(
-        entry,
-        has_vars?,
-        has_table_rows?,
-        force_render?,
-        Block.render_live_preview_block?(socket)
-      )
+      Block.render_and_update_block_changeset(updated_changeset, entry, has_vars?, has_table_rows?, render_html?)
 
     updated_form =
       to_form(updated_changeset,
@@ -611,7 +518,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> Block.assign_block_form(updated_form, target: params_target)
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
-    |> Block.maybe_update_live_preview_block()
+    |> Block.maybe_update_live_preview_block(whole?)
     |> then(&{:halt, &1})
   end
 
@@ -691,17 +598,12 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       |> Map.put(:action, :validate)
 
     # Reactivated owners have no child DOM left for an incremental render to preserve.
-    force_render? = Block.should_force_live_preview_update?(changeset, updated_changeset, :root)
+    whole? = Block.should_force_live_preview_update?(changeset, updated_changeset, :root)
+    render_html? = Block.render_live_preview_block?(socket) and not whole?
 
     updated_changeset =
       updated_changeset
-      |> Block.render_and_update_entry_block_changeset(
-        entry,
-        has_vars?,
-        has_table_rows?,
-        force_render?,
-        Block.render_live_preview_block?(socket)
-      )
+      |> Block.render_and_update_entry_block_changeset(entry, has_vars?, has_table_rows?, render_html?)
       |> Block.maybe_put_empty_children(has_children?)
 
     updated_form =
@@ -716,7 +618,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_container(params_target)
     |> Block.maybe_update_fragment(params_target)
-    |> Block.maybe_update_live_preview_block()
+    |> Block.maybe_update_live_preview_block(whole?)
     |> then(&{:halt, &1})
   end
 
@@ -826,6 +728,13 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     require Logger
     Logger.warning("Unhandled block event: #{inspect(event)} params=#{inspect(params)}")
     {:cont, socket}
+  end
+
+  # Where the picker puts a block: after the blocks in this one, or above it
+  defp insert_place(%{assigns: assigns}, into?) do
+    if into?,
+      do: {assigns.uid, length(assigns.block_list)},
+      else: {assigns.parent_uid, assigns.list_index}
   end
 
   ## Block config

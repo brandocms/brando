@@ -296,7 +296,7 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
 1. Use `changeset.data` (original DB values) as base — NOT `apply_changes`
 2. Same filtering: persisted table_rows, original block_identifiers, clear vars/refs for new
 3. `block_module.changeset(block_for_changeset, params, user_id)` — runs full pipeline including `cast_assoc(:block)`
-4. `should_force_live_preview_update?/3`: a block that owns children (container, slot, multi, or one with children) flipping `active: false` → `true` forces a full render
+4. `should_force_live_preview_update?/3`: a block that owns children (container, slot, multi, or one with children) flipping `active: false` → `true` has its root rendered from the store
 5. `render_and_update_entry_block_changeset` → `Block.assign_block_form/3` with `target:` (assigns `:form`, emits the field op)
 
 **Critical difference**: entry_block uses `changeset.data` as base; child_block uses `apply_changes`. This is because `cast_assoc` for entry_blocks compares params against `data` — using `apply_changes` would bake in previous edits and `cast_assoc` wouldn't detect them.
@@ -331,21 +331,26 @@ a root only when `holds_persisted?/2` proves its mounted form already equals the
 (no store diff in its subtree, seeded row and materialized state both snapshot-equal to the
 reload); everything else is re-seeded. Other reloads (hard reset) re-seed every root.
 
-### Duplication Flow
+### What an editor does with a block
 ```
-Events.handle_block_event("duplicate_block")
-  → has children: send "fetch_changeset_for_duplication" to each child, which reply with
-    "provide_changeset_for_duplication" until the parent is `populated: true`
-  → then: duplicate via ContentBlocks.duplicate_block/2, put a seed form, and apply an
-    {:insert, uid, sequence, diff} op (a parent block emits {:insert_child, ...} instead)
+Block event ("duplicate_block", "copy_block", "paste_block", "paste_child_block", "delete_block"),
+the module picker's pick, the outline, the field's own menu
+  → BlockField, naming blocks by uid
+  → content and place read from the store (`stored_block/2`, `Ops`), the change applied to it
+  → the mounted parent or block is told what to show
 ```
-Duplication is the one place a changeset still travels between components, because a copy
-needs the whole materialized subtree.
+An action never asks a component for its changeset: the block, the blocks in it and its
+parent need not be mounted. A block's own edits reach the field before the action does (both
+are messages to the same process, in order), so the store has them. A new action follows the
+same shape: `Block.send_to_block_field/2` with the uid, the store first, then a message a
+missing component can lose. `test/brando_admin/live/block_actions_store_test.exs` runs each
+with the components taken out (`unmount_block/2`, `unmount_children/2` in `Brando.LiveCase`);
+add yours there.
 
 ### Copy / Paste Flow
-Copy gathers the same way duplication does, then stores
-`%{changeset, type, parent_module_id}` in **`Brando.Cache` under
-`{:block_clipboard, user_id}`** (4h TTL, tenant-scoped) — never in the socket. That is what
+Copy stores the block as the store holds it, `%{block, type, parent_module_id, label}`, in
+**`Brando.Cache` under `{:block_clipboard, user_id}`** (4h TTL, tenant-scoped) — never in the
+socket. That is what
 makes paste work **across entries and across schemas**: any BlockField the same user mounts
 reads the same clipboard.
 
@@ -373,11 +378,13 @@ reads the same clipboard.
 All are **ops applied to the store** (`Ops.apply_op/2`), not list surgery:
 `{:insert, uid, at, diff}`, `{:insert_child, parent, uid, at, diff}`, `{:move, uid, to}`,
 `{:reorder, uids}`, `{:reorder_children, parent, uids}`, `{:move_to_parent, uid, parent, at}`,
-`{:remap_slot, uid, destination, params}`, `{:delete, uid}`. Root-level
-structure, and a child moved to another parent (`move_child`: canvas drag or Outline,
-store first, then the two parents' views), are applied by BlockField directly; everything else arrives from blocks through
-`Block.emit_block_op/2`. Blocks read their position from the `list_index` prop supplied by
-the keyed `:for` — never from a form's `sequence` field, which is stale by design.
+`{:remap_slot, uid, destination, params}`, `{:delete, uid}`. BlockField applies them itself,
+at any level. A mounted block changes its own list first, and sends the op through
+`Block.emit_block_op/2`, only for a drag or "Move up"/"Move down" of the blocks in it
+(`reposition`), files dropped on it (`insert_media_drop_children/2`) and a region or footnote
+it opens for the first time (`add_collection/6`). Blocks read their position from the
+`list_index` prop supplied by the keyed `:for` — never from a form's `sequence` field, which
+is stale by design.
 
 A moved child mounts again under its new parent, from the store, as new rows
 (`Ops.moved_params/2`). Its old component can still send an edit after the move
@@ -396,7 +403,8 @@ block's own inputs, since its children's inputs inside its element have the same
 ### Upward (Child → Parent)
 - **`block_op`** — the main channel. Carries a named op with **param diffs, never changesets
   or forms** (`Ops.block_diff_params/1`).
-- **`provide_changeset_for_duplication`** — duplication only, as above.
+- **The block's own actions, by uid** (`Block.send_to_block_field/2`): duplicate, copy, paste,
+  delete, `open_footnote`, `move_child`, region remaps, `preview_root`, `media_drop_pending`.
 - **`register_block_wanting_entry`** — sent to the Form, not the parent: a block whose module
   reads `entry.*` registers for the targeted entry fan-out.
 
@@ -404,9 +412,10 @@ block's own inputs, since its children's inputs inside its element have the same
 - **`replace_form`** — the ONLY sanctioned form handoff after mount. Used post-save and on
   applying other editors' ops, and it cascades down the tree. Anything else re-introduces the clobber
   class.
-- Structural and UI messages: `set_collapsed`, `set_children_collapsed`, `insert_block`,
-  `insert_pasted_block`, `paste_block`, `paste_child_block`, `outline_reorder_child`,
-  `release_children`, `insert_moved_child`, `update_ref`, `update_ref_data`, `update_block_var`,
+- **What the store already took**: `insert_child`, `release_children`, `reorder_children`,
+  `show_collapsed`, `open_slot`. The component shows it and emits nothing; one that is not
+  mounted loses nothing.
+- Edits and news for a mounted block: `update_ref`, `update_ref_data`, `update_block_var`,
   `update_entry_field`, `replace_entry`, `module_updated`.
 
 > Blocks never hand forms upward and never confirm positions: position comes from the
@@ -470,9 +479,12 @@ frames over ~0.8 s. A newly mounted block receives the attributes like any
 other, so it needs no status query.
 
 ### Rendering
-- **`render_and_update_block_changeset(changeset, entry, has_vars?, has_table_rows?, force_render? \\ false, render_html? \\ true)`** — renders a child block's template, puts `rendered_html` and `rendered_at` into changeset
+- **`render_and_update_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html? \\ true)`** — renders a child block's template, puts `rendered_html` and `rendered_at` into changeset
 - **`render_and_update_entry_block_changeset(...)`** — same arguments, but navigates through the entry_block wrapper to the nested block
-- `force_render?` — from `should_force_live_preview_update?/3`: a block that owns children flips from `active: false` to `active: true`
+- They render a placeholder for the blocks inside, which the preview keeps as it shows them.
+  A block's own form has them as they were when it mounted, so a render that must include them
+  (`should_force_live_preview_update?/3`: a block that owns children is switched on again) is
+  the root's, from the store: `maybe_update_live_preview_block(socket, true)`.
 - The final `render_html?` argument comes from `render_live_preview_block?/1`.
   Slots, blocks in slots and single modules with children have their root
   rendered from the store and patched instead (`BlockField` "preview_root"), so

@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
        query: "",
        collection: false,
        modules_by_namespace: [],
+       parent_uid: nil,
        recent_ids: [],
        recent_key: @recent_key
      )}
@@ -46,7 +47,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
       |> assign(:namespace_counts, namespace_counts)
       |> assign(:total_count, total_count)
       |> assign(:recent_count, length(recent_modules(assigns)))
-      |> assign(:extras?, !assigns.collection and (!assigns[:hide_fragments] or !assigns[:hide_sections]))
+      # Containers and fragments are root blocks
+      |> assign(:extras?, is_nil(assigns.parent_uid) and (!assigns[:hide_fragments] or !assigns[:hide_sections]))
 
     # A palette: the search field is the header, the groups a rail on the
     # left, and each module a row with its sketch, name and description. The
@@ -224,7 +226,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
     |> assign(
       show: true,
       sequence: assigns.sequence,
-      parent_ref: assigns.parent_ref,
+      parent_uid: assigns.parent_uid,
       type: assigns.type,
       module_set: assigns.module_set,
       filter: assigns.filter,
@@ -325,16 +327,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
   end
 
   def handle_event("insert_module", %{"module-id" => module_id}, socket) do
-    parent_ref = socket.assigns.parent_ref
-    sequence = socket.assigns.sequence
-    type = socket.assigns.type
+    %{target: target, parent_uid: parent_uid, sequence: sequence, type: type} = socket.assigns
 
-    send_to_ref(parent_ref, %{
+    send_update(target,
       event: "insert_block",
+      parent_uid: parent_uid,
       sequence: sequence,
       module_id: module_id,
       type: type
-    })
+    )
 
     socket
     |> assign(:show, false)
@@ -345,18 +346,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.ModulePicker do
   end
 
   def handle_event("insert_container", _, socket) do
-    parent_ref = socket.assigns.parent_ref
-    sequence = socket.assigns.sequence
-
-    send_to_ref(parent_ref, %{event: "insert_container", sequence: sequence})
+    send_update(socket.assigns.target, event: "insert_container", sequence: socket.assigns.sequence)
     {:noreply, assign(socket, :show, false)}
   end
 
   def handle_event("insert_fragment", _, socket) do
-    parent_ref = socket.assigns.parent_ref
-    sequence = socket.assigns.sequence
-
-    send_to_ref(parent_ref, %{event: "insert_fragment", sequence: sequence})
+    send_update(socket.assigns.target, event: "insert_fragment", sequence: socket.assigns.sequence)
     {:noreply, assign(socket, :show, false)}
   end
 

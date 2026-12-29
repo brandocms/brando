@@ -1,0 +1,620 @@
+defmodule BrandoAdmin.BlockActionsStoreTest do
+  # What an action does with a block comes from the block field's store: the
+  # block, the blocks in it and the block it is in need no component in the
+  # page (`unmount_block/2`).
+  use Brando.LiveCase, async: true
+
+  import Brando.EditSessionEditors, only: [await: 1, rows: 1]
+  import Brando.Test.Support, only: [put_test_env: 2]
+
+  alias Brando.BlockFixtures
+  alias Brando.Content.Block
+  alias Brando.EditSession
+  alias Brando.Pages.Page
+  alias Brando.ProposalFixtures, as: Fixtures
+  alias BrandoAdmin.Components.Form.BlockField
+  alias Phoenix.Socket.Broadcast
+
+  @name ~w(child_block vars 0 value)
+  @body ~w(child_block refs 0 data data text)
+  @cell ~w(child_block table_rows 0 vars 0 value)
+
+  # `box` holds a text with a footnote, a multi block with two entries and a
+  # table with two rows. `other` holds one text.
+  setup %{current_user: user} = c do
+    put_test_env(:collaborative_text, Map.get(c, :shared, false))
+
+    text_ref =
+      Fixtures.ref("body", %{type: "text", data: %{text: "Default", footnotes: true, footnote_module_set: "all"}})
+
+    plain = Fixtures.module!(user, "Plain", "{% ref refs.body %}", refs: [body_ref()])
+    text = Fixtures.module!(user, "Text", "{% ref refs.body %}", refs: [text_ref])
+    team = Fixtures.module!(user, "Team", "<section>{{ content }}</section>", multi: true)
+
+    member =
+      Fixtures.module!(user, "Member", "<h3>{{ name }}</h3>",
+        parent_id: team.id,
+        vars: [%{type: "string", key: "name", label: "Name", value: "Member"}]
+      )
+
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: uid(), name: "People"})
+
+    Repo.insert!(%Brando.Content.Var{
+      type: :string,
+      key: "cell",
+      label: %{"en" => "Cell"},
+      table_template_id: template.id
+    })
+
+    table = Fixtures.module!(user, "People", "<table></table>", table_template_id: template.id)
+
+    page = Factory.insert(:page, creator: user, title: "Store", uri: "store-#{System.unique_integer([:positive])}")
+    uids = Map.new(~w(box text note note_text team ann bob table other last)a, &{&1, uid()})
+
+    insert_root!(user, page, 0, %{
+      "uid" => uids.box,
+      "type" => "container",
+      "children" => [
+        %{
+          "uid" => uids.text,
+          "module_id" => text.id,
+          "refs" => [
+            text_params(~s(<p>Body<sup data-footnote-uid="#{uids.note}">1</sup></p>), %{
+              "footnotes" => true,
+              "footnote_module_set" => "all"
+            })
+          ],
+          "children" => [
+            %{
+              "uid" => uids.note,
+              "type" => "slot",
+              "slot_kind" => "footnote",
+              "slot_name" => "body",
+              "slot_module_set" => "all",
+              "children" => [
+                %{"uid" => uids.note_text, "module_id" => plain.id, "refs" => [text_params("<p>Note</p>")]}
+              ]
+            }
+          ]
+        },
+        %{
+          "uid" => uids.team,
+          "module_id" => team.id,
+          "multi" => true,
+          "children" =>
+            for {key, name} <- [ann: "Ann", bob: "Bob"] do
+              %{
+                "uid" => uids[key],
+                "type" => "module_entry",
+                "module_id" => member.id,
+                "vars" => [string_var("name", name)]
+              }
+            end
+        },
+        %{
+          "uid" => uids.table,
+          "module_id" => table.id,
+          "table_rows" => for(name <- ~w(Alba Beta), do: %{"vars" => [string_var("cell", name)]})
+        }
+      ]
+    })
+
+    insert_root!(user, page, 1, %{
+      "uid" => uids.other,
+      "type" => "container",
+      "children" => [%{"uid" => uids.last, "module_id" => plain.id, "refs" => [text_params("<p>Last</p>")]}]
+    })
+
+    {:ok, page: page, uids: uids, member: member, plain: plain, team: team}
+  end
+
+  describe "a block with unsaved work in the blocks in it" do
+    for mounted? <- [true, false] do
+      @tag mounted?: mounted?
+      test "is duplicated whole, its blocks #{if mounted?, do: "mounted", else: "not mounted"}", c do
+        view = c |> open() |> edit(c)
+        unless c.mounted?, do: unmount_children(view, c.uids.box)
+
+        click(view, c.uids.box, "duplicate_block")
+        save(view)
+
+        assert [box, copy, _other] = saved(c.page)
+        assert_copy(box, copy)
+        assert_edited(copy)
+      end
+
+      @tag mounted?: mounted?
+      test "is copied and pasted whole, its blocks #{if mounted?, do: "mounted", else: "not mounted"}", c do
+        view = c |> open() |> edit(c)
+        unless c.mounted?, do: unmount_children(view, c.uids.box)
+
+        click(view, c.uids.box, "copy_block")
+        view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
+        save(view)
+
+        assert [box, _other, copy] = saved(c.page)
+        assert_copy(box, copy)
+        assert_edited(copy)
+      end
+    end
+
+    test "is duplicated inside its parent, below itself", c do
+      view = c |> open() |> edit(c)
+      unmount_children(view, c.uids.team)
+      click(view, c.uids.team, "duplicate_block")
+
+      assert [text, team, copied, table] = shown_children(view, c.uids.box)
+      assert [text, team, table] == [c.uids.text, c.uids.team, c.uids.table]
+      assert Enum.map(shown_children(view, copied), &shown_name(view, &1)) == ["Ann typed", "Bob", "New"]
+
+      save(view)
+      assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
+      assert_copy(team, copy)
+    end
+
+    test "one without blocks is duplicated below itself too", c do
+      view = open(c)
+      set(view, c.uids.ann, @name, "Ann typed")
+      click(view, c.uids.ann, "duplicate_block")
+
+      assert [ann, _copy, bob] = shown_children(view, c.uids.team)
+      assert [ann, bob] == [c.uids.ann, c.uids.bob]
+      save(view)
+      assert c.page |> saved() |> team_names() == ["Ann typed", "Ann typed", "Bob"]
+    end
+
+    test "takes what a colleague has typed in them", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      unmount_children(view, c.uids.box)
+      set(colleague, c.uids.bob, @name, "Bob from the colleague")
+      set(colleague, c.uids.note_text, @body, "<p>Note from the colleague</p>")
+      # Nothing in this page can show it, so the block field is asked
+      await(fn -> Map.has_key?(field_assigns(view).block_ops.diffs, c.uids.note_text) end)
+
+      click(view, c.uids.box, "duplicate_block")
+      save(view)
+
+      assert [box, copy, _other] = saved(c.page)
+      assert_copy(box, copy)
+      assert [%{children: [%{children: [note]}]}, %{children: [_ann, bob]}, _table] = copy.children
+      assert text(note) == "<p>Note from the colleague</p>"
+      assert name(bob) == "Bob from the colleague"
+    end
+
+    @tag :shared
+    test "takes the shared text of a field that is being typed in", c do
+      view = open(c)
+      type_shared(view, c.uids.ann, @name, "Shared ")
+      click(view, c.uids.team, "duplicate_block")
+      save(view)
+
+      assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
+      assert Enum.map(team.children, &name/1) == ["Shared Ann", "Bob"]
+      assert_copy(team, copy)
+    end
+  end
+
+  # The action comes from somewhere else than the block: the outline, the
+  # picker, a menu of the field, an upload that failed
+  describe "a parent that is not mounted" do
+    test "takes a new block, a pasted one and a copy", c do
+      view = open(c)
+      click(view, c.uids.last, "copy_block")
+      # The picker is opened from the container before it goes
+      view |> element("#block-#{c.uids.box} > .block-plus-wrapper .block-plus") |> render_click()
+      unmount_block(view, c.uids.box)
+
+      view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.plain.id}"])) |> render_click()
+      to_field(view, event: "paste_child_block", uid: c.uids.box)
+      to_field(view, event: "duplicate_block", uid: c.uids.bob)
+      save(view)
+
+      assert [%{children: [_text, team, _table, inserted, pasted]}, _other] = saved(c.page)
+      assert Enum.map(team.children, &name/1) == ["Ann", "Bob", "Bob"]
+      assert {inserted.module_id, text(inserted)} == {c.plain.id, "Default"}
+      assert text(pasted) == "<p>Last</p>"
+    end
+
+    test "has its blocks reordered from the outline, and the move undone", c do
+      view = open(c)
+      unmount_block(view, c.uids.box)
+      outline(view, c.uids.table, 2, 0, c.uids.box, c.uids.box)
+      assert outlined(view, c.uids.box) == [c.uids.table, c.uids.text, c.uids.team]
+
+      outline(view, c.uids.ann, 0, 1, c.uids.team, c.uids.team)
+      assert outlined(view, c.uids.team) == [c.uids.bob, c.uids.ann]
+
+      view |> element("[data-testid=block-moved] .block-bin-undo") |> render_click()
+      save(view)
+
+      assert BlockFixtures.saved_children(c.uids.box) == [c.uids.table, c.uids.text, c.uids.team]
+      assert BlockFixtures.saved_children(c.uids.team) == [c.uids.ann, c.uids.bob]
+    end
+
+    test "gives a block to another one that is not mounted either", c do
+      view = open(c)
+      set(view, c.uids.text, @body, "<p>Typed</p>")
+      unmount_block(view, c.uids.box)
+      unmount_block(view, c.uids.other)
+      outline(view, c.uids.text, 0, 1, c.uids.box, c.uids.other)
+      save(view)
+
+      assert BlockFixtures.saved_children(c.uids.box) == [c.uids.team, c.uids.table]
+      assert BlockFixtures.saved_children(c.uids.other) == [c.uids.last, c.uids.text]
+      assert [_box, %{children: [_last, moved]}] = saved(c.page)
+      assert text(moved) == "<p>Typed</p>"
+      assert [%{type: :slot, children: [_note]}] = moved.children
+    end
+
+    test "loses a deleted block, which comes back with undo", c do
+      view = open(c)
+      set(view, c.uids.bob, @name, "Bob typed")
+      unmount_block(view, c.uids.box)
+      to_field(view, event: "delete_block", uid: c.uids.ann)
+      to_field(view, event: "delete_block", uid: c.uids.bob)
+      view |> element("#block-field-blocks-bin .block-bin-undo") |> render_click()
+      save(view)
+
+      assert c.page |> saved() |> team_names() == ["Bob typed"]
+    end
+  end
+
+  describe "collapsing from the field's menu" do
+    test "reaches every root block, mounted or not", c do
+      view = open(c)
+      unmount_block(view, c.uids.other)
+      menu(view, "collapse_root_blocks")
+
+      assert has_element?(view, "#base-block-#{c.uids.box}.collapsed")
+      save(view)
+      assert Enum.map(saved(c.page), & &1.collapsed) == [true, true]
+
+      view = open(c)
+      assert has_element?(view, "#base-block-#{c.uids.other}.collapsed")
+      unmount_block(view, c.uids.box)
+      menu(view, "expand_root_blocks")
+      refute has_element?(view, "#base-block-#{c.uids.other}.collapsed")
+      save(view)
+      assert Enum.map(saved(c.page), & &1.collapsed) == [false, false]
+    end
+
+    test "reaches the entries of a multi block, and keeps what they hold unsaved", c do
+      row = insert_root!(c.current_user, c.page, 2, team_params(c, [{"Cid", uid()}, {"Dee", uid()}]))
+      [cid, dee] = BlockFixtures.saved_children(row.uid)
+      view = open(c)
+      set(view, cid, @name, "Cid typed")
+      unmount_block(view, dee)
+      menu(view, "collapse_multi_children")
+
+      assert has_element?(view, "#base-block-#{cid}.collapsed.dirty")
+      assert shown_name(view, cid) == "Cid typed"
+      save(view)
+
+      assert [_box, _other, %{collapsed: false, children: children}] = saved(c.page)
+      assert Enum.map(children, &{name(&1), &1.collapsed}) == [{"Cid typed", true}, {"Dee", true}]
+    end
+
+    test "keeps the error a field shows", c do
+      dated =
+        Fixtures.module!(c.current_user, "Dated", "{{ born }}", vars: [%{type: "date", key: "born", label: "Born"}])
+
+      var = %{"type" => "date", "key" => "born", "label" => "Born", "value" => "1980-01-01"}
+      row = insert_root!(c.current_user, c.page, 2, %{"uid" => uid(), "module_id" => dated.id, "vars" => [var]})
+      view = open(c)
+      set(view, row.uid, ~w(entry_block block vars 0 value), "the eighties")
+      assert has_element?(view, "#entry_block_form-#{row.uid} .field-error")
+
+      menu(view, "collapse_root_blocks")
+      assert has_element?(view, "#base-block-#{row.uid}.collapsed .field-error")
+    end
+
+    test "is one change of one field for a colleague typing in the block", c do
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      menu(view, "collapse_root_blocks")
+      set(view, c.uids.ann, @name, "Ann typed")
+      await(fn -> has_element?(colleague, "#base-block-#{c.uids.box}.collapsed") end)
+      await(fn -> shown_name(colleague, c.uids.ann) == "Ann typed" end)
+
+      {:ok, %{state: state}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(c.page)), :blocks)
+      assert state.diffs[c.uids.box] == %{"block" => %{"collapsed" => true}}
+    end
+  end
+
+  test "a root block that a change leaves as it was is not rendered again", c do
+    view = open(c)
+    test = self()
+    handler = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      handler,
+      [:phoenix, :live_component, :update, :start],
+      fn _event, _measurements, %{component: component, assigns_sockets: updates}, _config ->
+        if self() == view.pid and component == BrandoAdmin.Components.Form.Block,
+          do: for({assigns, _socket} <- updates, do: send(test, {:updated, assigns.id}))
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    click(view, c.uids.other, "duplicate_block")
+
+    assert [_box, _other, copy] = attributes(view, "#block-field-blocks > .entry-block", "data-uid")
+    updated = received_updates()
+    assert "block-#{copy}" in updated
+    assert Enum.reject(updated, &String.starts_with?(&1, "block-#{copy}")) == []
+  end
+
+  defp received_updates do
+    receive do
+      {:updated, id} -> [id | received_updates()]
+    after
+      0 -> []
+    end
+  end
+
+  describe "opening a note" do
+    setup c, do: Brando.endpoint().subscribe("user:#{c.current_user.id}")
+
+    test "finds the note in the store when the text's own list of blocks lacks it", c do
+      view = open(c)
+      unmount_children(view, c.uids.text)
+      forget_children(view, c.uids.text)
+      open_note(view, c.uids.text, c.uids.note)
+      assert open_slot(view, c.uids.text) == c.uids.note
+    end
+
+    test "says so for a note the block does not have", c do
+      view = open(c)
+      open_note(view, c.uids.text, uid())
+      assert open_slot(view, c.uids.text) == nil
+      assert_receive %Broadcast{event: "toast", payload: %{payload: "This footnote could not be found." <> _}}
+
+      # Another block's blocks are not its notes
+      open_note(view, c.uids.text, c.uids.note_text)
+      assert open_slot(view, c.uids.text) == nil
+    end
+  end
+
+  # A flash put in a component is never shown
+  describe "adding a note when its module set has no module for one" do
+    test "in a block's text says so", c do
+      Brando.endpoint().subscribe("user:#{c.current_user.id}")
+      ref = Fixtures.ref("body", %{type: "text", data: %{text: "", footnotes: true, footnote_module_set: "Empty"}})
+      module = Fixtures.module!(c.current_user, "Unset", "{% ref refs.body %}", refs: [ref])
+      text = text_params("<p>Text</p>", %{"footnotes" => true, "footnote_module_set" => "Empty"})
+      row = insert_root!(c.current_user, c.page, 2, %{"uid" => uid(), "module_id" => module.id, "refs" => [text]})
+      view = open(c)
+
+      view
+      |> with_target(cid_of(view, "#entry_block_form-#{row.uid}"))
+      |> render_hook("create_footnote", %{"ref_name" => "body", "tiptap_id" => "block-#{text["uid"]}-rich-text"})
+
+      assert_receive %Broadcast{event: "toast", payload: %{payload: "Add a Text module to the Empty module set" <> _}}
+      assert shown_children(view, row.uid) == []
+    end
+
+    test "in a rich-text field says so" do
+      fields = %{intro: %{enabled: true, module_set: "Empty"}}
+      socket = Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, footnote_fields: fields)
+
+      assert {:ok, ^socket} = BlockField.update(%{event: "create_footnote", field: :intro, params: %{}}, socket)
+      assert_received {:toast, "This field’s footnote module set has no suitable modules." <> _}
+    end
+  end
+
+  # A block that holds notes renders the whole page, so this one is of its own
+  test "a block switched on again shows the unsaved blocks in it in the preview", c do
+    row = insert_root!(c.current_user, c.page, 2, team_params(c, [{"Cid", uid()}, {"Dee", uid()}]))
+    [cid, _dee] = BlockFixtures.saved_children(row.uid)
+    view = open(c)
+    set(view, cid, @name, "Cid typed")
+    unmount_children(view, row.uid)
+    active = ~w(entry_block block active)
+    key = open_preview(view)
+
+    set(view, row.uid, active, "false")
+    assert patched(key, row.uid) == ""
+    set(view, row.uid, active, "true")
+    assert patched(key, row.uid) == "<section><h3>Cid typed</h3><h3>Dee</h3></section>"
+  end
+
+  # What the preview is sent for the block next, without the markers around
+  # the blocks and the space between them
+  defp patched(key, uid) do
+    topic = "live_preview:" <> key
+    assert_receive %Broadcast{topic: ^topic, event: "update_block", payload: %{uid: ^uid, rendered_html: html}}
+    html |> String.replace(~r/<!--.*?-->/s, "") |> String.replace(~r/>\s+</, "><") |> String.trim()
+  end
+
+  ## What the saved rows hold
+
+  defp saved(page), do: page |> rows() |> Enum.map(& &1.block)
+
+  # Another row all the way down, with the same content
+  defp assert_copy(original, copy) do
+    assert content(copy) == content(original)
+    assert MapSet.disjoint?(MapSet.new(identities(copy)), MapSet.new(identities(original)))
+    assert notes(copy) == marked(copy)
+  end
+
+  defp assert_edited(%{children: [text, team, table]}) do
+    assert text(text) =~ "Body"
+    assert [%{type: :slot, children: [note]}] = text.children
+    assert text(note) == "<p>Note typed</p>"
+    assert Enum.map(team.children, &name/1) == ["Ann typed", "Bob", "New"]
+    assert Enum.map(table.table_rows, &hd(&1.vars).value) == ["Alba typed", "Beta"]
+  end
+
+  defp content(block) do
+    %{
+      fields: Map.take(block, [:type, :module_id, :multi, :active, :collapsed, :slot_kind, :slot_name, :slot_module_set]),
+      vars: Enum.map(block.vars, &{&1.key, &1.value}),
+      refs: Enum.map(block.refs, &{&1.name, String.replace(&1.data.data.text, ~r/uid="[^"]+"/, "")}),
+      rows: Enum.map(block.table_rows, fn row -> Enum.map(row.vars, &{&1.key, &1.value}) end),
+      children: Enum.map(block.children, &content/1)
+    }
+  end
+
+  defp identities(block) do
+    rows = [block | block.refs ++ block.table_rows]
+    names = for row <- rows, key <- [:id, :uid, :sync_uid], name = Map.get(row, key), do: {row.__struct__, key, name}
+    names ++ Enum.flat_map(block.children, &identities/1)
+  end
+
+  defp notes(block), do: for(%{type: :slot, uid: uid} <- tree(block), do: uid)
+
+  defp marked(block) do
+    for %{refs: refs} <- tree(block),
+        ref <- refs,
+        [_, uid] <- Regex.scan(~r/data-footnote-uid="([^"]+)"/, ref.data.data.text),
+        do: uid
+  end
+
+  defp tree(block), do: [block | Enum.flat_map(block.children, &tree/1)]
+
+  defp team_names([%{children: [_text, team, _table]}, _other]), do: Enum.map(team.children, &name/1)
+  defp name(%{vars: [%{value: name}]}), do: name
+  defp text(%{refs: [%{data: %{data: %{text: text}}}]}), do: text
+
+  ## The editor
+
+  defp open(c) do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    await_selector(view, "[data-block-uid]")
+    view
+  end
+
+  defp colleague(c) do
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+  end
+
+  # Unsaved: an entry's name, a note's text, a table's cell and a new entry
+  defp edit(view, c) do
+    set(view, c.uids.ann, @name, "Ann typed")
+    set(view, c.uids.note_text, @body, "<p>Note typed</p>")
+    set(view, c.uids.table, @cell, "Alba typed")
+
+    view |> element("#block-#{c.uids.team} > .block-plus-wrapper .block-plus") |> render_click()
+    view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.member.id}"])) |> render_click()
+    settle(view)
+    [_ann, _bob, new] = shown_children(view, c.uids.team)
+    set(view, new, @name, "New")
+    view
+  end
+
+  # A change to one field, as the browser sends it
+  defp set(view, uid, [form | _] = path, value) do
+    selector = "##{form}_form-#{uid}"
+    params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
+    view |> element(selector) |> render_change(params)
+  end
+
+  defp type_shared(view, uid, path, text) do
+    target = cid_of(view, "#child_block_form-#{uid}")
+    view |> with_target(target) |> render_hook("shared_text", %{path: path, bind: true})
+    assert_reply(view, %{name: name, snapshot: snapshot})
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+    vector = Yex.encode_state_vector!(doc)
+    Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, text)
+    update = doc |> Yex.encode_state_as_update!(vector) |> Base.encode64()
+    view |> with_target(target) |> render_hook("shared_text", %{path: path, name: name, update: update})
+    assert_reply(view, %{ok: true})
+  end
+
+  defp click(view, uid, event) do
+    view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
+    settle(view)
+  end
+
+  defp menu(view, event) do
+    view |> element("#block-field-blocks-actions-dropdown button[phx-click=#{event}]") |> render_click()
+    settle(view)
+  end
+
+  # What a block sends its field, for a block that is not there to send it
+  defp to_field(view, message) do
+    Phoenix.LiveView.send_update(view.pid, BlockField, [id: "page_form-blocks-blocks"] ++ message)
+    settle(view)
+  end
+
+  defp field_assigns(view) do
+    {cids, _ids, _uuids} = :sys.get_state(view.pid).components
+    Enum.find_value(cids, fn {_cid, {module, _id, assigns, _, _}} -> if module == BlockField, do: assigns end)
+  end
+
+  defp outline(view, uid, old, new, from, to) do
+    params = %{"uid" => uid, "old" => old, "new" => new, "from" => %{"parentUid" => from}, "to" => %{"parentUid" => to}}
+    view |> with_target(cid_of(view, "#block-field-blocks")) |> render_hook("outline_reposition", params)
+    settle(view)
+  end
+
+  defp outlined(view, uid), do: attributes(view, "#outline-children-#{uid} > .outline-item", "data-uid")
+
+  defp open_note(view, uid, note) do
+    view
+    |> with_target(cid_of(view, "#child_block_form-#{uid}"))
+    |> render_hook("open_footnote", %{"uid" => note, "ref_name" => "body", "number" => "1"})
+
+    settle(view)
+  end
+
+  defp open_slot(view, uid), do: block_assigns(view, uid).open_slot_uid
+
+  # The block's own list of the blocks in it is empty, as before a
+  # colleague's new note has reached it
+  defp forget_children(view, uid), do: update_block(view, uid, &%{&1 | block_list: [], children_forms: %{}})
+
+  defp shown_children(view, uid), do: attributes(view, ~s([id^=child-][data-parent_uid="#{uid}"]), "data-uid")
+  defp shown_name(view, uid), do: view |> render() |> form_params("#child_block_form-#{uid}") |> get_in(@name)
+
+  defp attributes(view, selector, name),
+    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
+
+  # A save is two submits: the first collects the blocks, the second writes
+  defp save(view) do
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit()
+    assert_redirect(view)
+  end
+
+  ## Rows
+
+  defp uid, do: Brando.Utils.generate_uid()
+  defp body_ref, do: Fixtures.ref("body", %{type: "text", data: %{text: "Default"}})
+  defp string_var(key, value), do: %{"type" => "string", "key" => key, "label" => key, "value" => value}
+
+  defp text_params(text, data \\ %{}),
+    do: %{"uid" => uid(), "name" => "body", "data" => %{"type" => "text", "data" => Map.put(data, "text", text)}}
+
+  defp team_params(c, entries) do
+    %{
+      "uid" => uid(),
+      "module_id" => c.team.id,
+      "multi" => true,
+      "children" =>
+        for {name, uid} <- entries do
+          %{"uid" => uid, "type" => "module_entry", "module_id" => c.member.id, "vars" => [string_var("name", name)]}
+        end
+    }
+  end
+
+  defp insert_root!(user, page, sequence, params) do
+    block = %Block{} |> Block.recursive_block_changeset(row_params(params, user, sequence), user) |> Repo.insert!()
+    Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: sequence})
+    block
+  end
+
+  defp row_params(params, user, sequence) do
+    children = params |> Map.get("children", []) |> Enum.with_index(&row_params(&1, user, &2))
+
+    Map.merge(
+      %{"type" => "module", "creator_id" => user.id, "source" => to_string(Page.Blocks), "sequence" => sequence},
+      Map.put(params, "children", children)
+    )
+  end
+end

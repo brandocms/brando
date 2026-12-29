@@ -128,7 +128,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <.live_component
               module={Block}
               id={"#{@id}-child-#{child_block_form[:uid].value}"}
-              dom_id={"child-#{child_block_form[:uid].value}"}
               list_index={list_index}
               list_count={@list_count}
               multi={child_block_form[:multi].value}
@@ -316,7 +315,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <.live_component
               module={Block}
               id={"#{@id}-child-#{child_block_form[:uid].value}"}
-              dom_id={"child-#{child_block_form[:uid].value}"}
               list_index={list_index}
               block_module={@block_module}
               block_field={@block_field}
@@ -481,7 +479,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       <.live_component
         module={Block}
         id={"#{@id}-child-#{child_uid}"}
-        dom_id={"child-#{child_uid}"}
         list_index={list_index}
         block_module={@block_module}
         block_field={@block_field}

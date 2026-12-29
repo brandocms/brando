@@ -108,7 +108,7 @@ defmodule Brando.Content.SharedLibraryTest do
           filter: %{parent_id: team.id, parent_origin: origin, namespace: "all"},
           module_set: "all",
           type: :module_entry,
-          parent_ref: nil,
+          parent_uid: nil,
           sequence: 0
         }
 

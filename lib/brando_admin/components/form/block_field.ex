@@ -17,9 +17,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     never reordered, never reconciled.
   * **Mutations arrive as named ops** (`update/2` clause for `"block_op"`),
     emitted by blocks at every commit point via `Block.emit_block_op/2`, or
-    applied directly here for root-level structure (insert/delete/reorder/
-    paste/duplicate). `apply_block_op/2` runs the pure reducer; a rejected op
-    logs an error — that's a drift signal, investigate it.
+    applied directly here. `apply_block_op/2` runs the pure reducer; a
+    rejected op logs an error — that's a drift signal, investigate it.
+  * **What an editor does with a block at any level is done here, by uid**:
+    insert, duplicate, copy, paste, delete, reorder and move in the outline,
+    collapse, open a note. The content and the place come from the store
+    (`stored_block/2`), never from the block's component or its children's,
+    which need not be mounted. The store takes the change first; a mounted
+    parent or block is then told what to show (`"insert_child"`,
+    `"release_children"`, `"reorder_children"`, `"show_collapsed"`,
+    `"open_slot"`).
 
   ## Save / preview / share
 
@@ -282,27 +289,37 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       |> then(&{:ok, &1})
     else
       _ ->
-        {:ok,
-         put_flash(
-           socket,
-           :error,
-           gettext("This field’s footnote module set has no suitable modules. Add a Text module to it first.")
-         )}
+        send(
+          self(),
+          {:toast, gettext("This field’s footnote module set has no suitable modules. Add a Text module to it first.")}
+        )
+
+        {:ok, socket}
     end
   end
 
   def update(%{event: "open_footnote", field: field, params: %{"uid" => uid}}, socket) do
-    slot =
-      case socket.assigns.seed_forms[uid] do
-        nil -> nil
-        form -> Changeset.get_assoc(form.source, :block, :struct)
-      end
-
-    if slot && slot.slot_kind == :footnote && slot.slot_name == to_string(field) do
+    if note?(socket, uid, nil, to_string(field)) do
       {:ok, assign(socket, open_slot_uid: uid, slot_title: gettext("Footnote"))}
     else
-      {:ok, put_flash(socket, :error, gettext("This footnote could not be found in this field."))}
+      send(self(), {:toast, gettext("This footnote could not be found in this field.")})
+      {:ok, socket}
     end
+  end
+
+  # A marker in a block's text, whose note is one of the blocks in that block
+  def update(%{event: "open_footnote", owner_uid: owner_uid, uid: uid, ref_name: name, title: title}, socket) do
+    if note?(socket, uid, owner_uid, name) do
+      owner = component_id(socket.assigns.block_ops, owner_uid)
+      send_update(Block, id: owner, event: "open_slot", uid: uid, title: title)
+    else
+      send(
+        self(),
+        {:toast, gettext("This footnote could not be found. Its marker may have been pasted without its content.")}
+      )
+    end
+
+    {:ok, socket}
   end
 
   # A revision loaded as a working copy (the revisions drawer): its blocks,
@@ -364,146 +381,45 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   def update(%{event: "restore_draft", changesets: changesets, entry_blocks: originals}, socket),
     do: {:ok, restore_draft(socket, changesets, originals)}
 
-  # duplicate block (that is an entry block)
-  # this is received when the block is done gathering all its children changesets
-  def update(%{event: "duplicate_block", uid: uid, changeset: changeset, populated: true}, socket) do
-    block_module = socket.assigns.block_module
-    block_cs = Changeset.get_assoc(changeset, :block)
-    sequence = Enum.find_index(socket.assigns.block_ops.order, &(&1 == uid))
-    new_sequence = sequence + 1
-    current_user_id = socket.assigns.current_user.id
-    entry_id = socket.assigns.entry.id
-    new_uid = Brando.Utils.generate_uid()
+  # === A block's own menu and buttons ===
+  #
+  # The block names itself, and the store has the rest: what it and the
+  # blocks in it hold, and where it is. The store takes the change first; a
+  # parent that is mounted is then told what to show ("insert_child",
+  # "release_children", "reorder_children").
 
-    updated_block_cs =
-      ContentBlocks.duplicate_block(block_cs, user_id: current_user_id, sequence: new_sequence, uid: new_uid)
+  def update(%{event: "duplicate_block", uid: uid}, socket) do
+    parent_uid = socket.assigns.block_ops.parents[uid]
 
-    entry_block_cs =
-      block_module
-      |> struct(%{})
-      |> Changeset.change(%{entry_id: entry_id})
-      |> Changeset.put_assoc(:block, updated_block_cs)
-      |> Map.put(:action, :insert)
+    case stored_block(socket, uid) do
+      nil ->
+        {:ok, socket}
 
-    entry_block_form =
-      to_change_form(
-        block_module,
-        entry_block_cs,
-        %{sequence: new_sequence},
-        current_user_id
-      )
-
-    socket
-    |> put_seed_form(new_uid, entry_block_form)
-    |> apply_block_op({:insert, new_uid, new_sequence, Ops.block_diff_params(entry_block_cs)})
-    |> refresh_live_preview()
-    |> then(&{:ok, &1})
-  end
-
-  def update(%{event: "duplicate_block", uid: uid, changeset: changeset, children: children}, socket) do
-    block_module = socket.assigns.block_module
-    sequence = Enum.find_index(socket.assigns.block_ops.order, &(&1 == uid))
-    new_sequence = sequence + 1
-    current_user_id = socket.assigns.current_user.id
-    entry_id = socket.assigns.entry.id
-
-    new_uid = Brando.Utils.generate_uid()
-    block_cs = Changeset.get_assoc(changeset, :block)
-
-    if children do
-      # the block we wish to duplicate has children so we need to message
-      # them to gather their changesets. We will do the duplication once we
-      # have received all changesets.
-      for {id, block_uid} <- children do
-        send_update(Block,
-          id: id,
-          event: "fetch_changeset_for_duplication",
-          uid: block_uid,
-          parent_uid: uid,
-          root_uid: uid,
-          parent_sequence: sequence,
-          action: :duplicate
-        )
-      end
-
-      {:ok, socket}
-    else
-      # the block has no children, duplicate it right away.
-      updated_block_cs =
-        ContentBlocks.duplicate_block(block_cs, user_id: current_user_id, sequence: new_sequence, uid: new_uid)
-
-      entry_block_cs =
-        block_module
-        |> struct(%{})
-        |> Changeset.change(%{entry_id: entry_id})
-        |> Changeset.put_assoc(:block, updated_block_cs)
-        |> Map.put(:action, :insert)
-
-      entry_block_form =
-        to_change_form(
-          block_module,
-          entry_block_cs,
-          %{sequence: new_sequence},
-          current_user_id
-        )
-
-      socket
-      |> put_seed_form(new_uid, entry_block_form)
-      |> apply_block_op({:insert, new_uid, new_sequence, Ops.block_diff_params(entry_block_cs)})
-      |> refresh_live_preview()
-      |> then(&{:ok, &1})
+      block ->
+        at = index(socket, uid) + 1
+        {:ok, insert_copy(socket, copy(socket, Changeset.change(block), at), parent_uid, at)}
     end
   end
 
-  # copy_block — no children (leaf block), store in clipboard immediately
-  def update(%{event: "copy_block", changeset: changeset, children: nil, uid: _uid}, socket) do
-    store_clipboard(socket, changeset)
-  end
-
-  # copy_block — populated (gathering complete), store in clipboard
-  def update(%{event: "copy_block", changeset: changeset, uid: _uid, populated: true}, socket) do
-    store_clipboard(socket, changeset)
-  end
-
-  # copy_block — has children, start gathering with action: :copy
-  def update(%{event: "copy_block", changeset: _changeset, children: children, uid: uid}, socket)
-      when not is_nil(children) do
-    for {id, block_uid} <- children do
-      send_update(Block,
-        id: id,
-        event: "fetch_changeset_for_duplication",
-        uid: block_uid,
-        parent_uid: uid,
-        root_uid: uid,
-        parent_sequence: 0,
-        action: :copy
-      )
+  def update(%{event: "copy_block", uid: uid}, socket) do
+    case stored_block(socket, uid) do
+      nil -> {:ok, socket}
+      block -> store_clipboard(socket, block)
     end
-
-    {:ok, socket}
   end
 
-  # paste_block — from a child block's inline paste button, forwarded up via Block
-  def update(%{event: "paste_block", sequence: sequence}, socket) do
-    {:ok, paste_root_block(socket, sequence)}
+  # Above the block `uid`
+  def update(%{event: "paste_block", uid: uid}, socket) do
+    if Ops.known?(socket.assigns.block_ops, uid),
+      do: {:ok, paste_block(socket, socket.assigns.block_ops.parents[uid], index(socket, uid))},
+      else: {:ok, socket}
   end
 
-  # paste_child_block — from a multi/container end paste button, forwarded up via Block
-  def update(%{event: "paste_child_block", parent_ref: parent_ref, sequence: sequence}, socket) do
-    user_id = socket.assigns.current_user.id
-    clipboard = read_clipboard(user_id)
+  # After the last of the blocks in the block `uid`
+  def update(%{event: "paste_child_block", uid: uid}, socket),
+    do: {:ok, paste_block(socket, uid, length(siblings(socket, uid)))}
 
-    if clipboard do
-      block_cs = create_duplicate_from_clipboard(clipboard, user_id, socket.assigns.block_module)
-      send_to_ref(parent_ref, %{event: "insert_pasted_block", block_cs: block_cs, sequence: sequence})
-    end
-
-    {:ok, socket}
-  end
-
-  def update(%{event: "delete_block", uid: uid}, socket) do
-    {:ok, recorded_delete(socket, uid, &remove_block_from_state(&1, uid))}
-  end
+  def update(%{event: "delete_block", uid: uid}, socket), do: {:ok, delete_block(socket, uid)}
 
   # Children a multi block made for dropped files (after their inserts): the
   # token each upload reports back with, and the child as the drop built it
@@ -516,24 +432,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # blocks (any level) emit their content/structural ops directly — see
   # Block.emit_block_op/2. Forms never travel up; seed forms are only read
   # at first mount.
-  # Child deletes pass through the bin first — the op tears the subtree out
-  # of the store, so the undo snapshot must be captured here.
-  def update(%{event: "block_op", op: {:delete, uid} = op}, socket) do
-    {:ok, recorded_delete(socket, uid, &apply_block_op(&1, op, :recorded))}
-  end
-
-  # A reorder of a parent's children, remembered for ⌘Z when it only
-  # reordered them (a move to another parent changes which children it has).
-  def update(%{event: "block_op", op: {:reorder_children, parent_uid, _uids} = op}, socket) do
-    before = Map.get(socket.assigns.block_ops.child_order, parent_uid, [])
-    socket = apply_block_op(socket, op, :recorded)
-    now = Map.get(socket.assigns.block_ops.child_order, parent_uid, [])
-
-    cond do
-      now == before -> {:ok, socket}
-      Enum.sort(now) == Enum.sort(before) -> {:ok, push_undo(socket, {:reorder_children, parent_uid, before, now})}
-      true -> {:ok, drop_history(socket)}
-    end
+  def update(%{event: "block_op", op: {:reorder_children, parent_uid, uids}}, socket) do
+    {:ok, recorded_reorder(socket, parent_uid, uids)}
   end
 
   def update(%{event: "block_op", op: op}, socket) do
@@ -591,6 +491,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A child dropped into another multi block on the canvas (`Block.Events`).
   def update(%{event: "move_child", uid: uid, parent_uid: parent_uid, at: at} = message, socket) do
     {:ok, move_child(socket, uid, parent_uid, at, message[:from_uid])}
+  end
+
+  # A module picked for a place under `parent_uid`
+  def update(%{event: "insert_block", parent_uid: parent_uid} = message, socket) when is_binary(parent_uid) do
+    %{sequence: at, module_id: module_id, type: type} = message
+    %{current_user: user, block_module: block_module} = socket.assigns
+    {origin, id} = reference = Brando.Content.SharedLibrary.reference(module_id)
+
+    if takes_module?(stored_block(socket, parent_uid), origin, id) do
+      block_cs = build_block(reference, user.id, nil, block_module, type)
+      form = Block.to_change_form(block_cs, %{sequence: at}, user.id)
+      {:ok, insert_child(socket, parent_uid, block_cs, form, at)}
+    else
+      send(self(), {:toast, gettext("This module is not available in this collection.")})
+      {:ok, socket}
+    end
   end
 
   # INSERT ROOT BLOCK
@@ -1573,10 +1489,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp position(socket, parent, {:after, sibling}) do
-    ops = socket.assigns.block_ops
-    siblings = if parent, do: Map.get(ops.child_order, parent, []), else: ops.order
-
-    case Enum.find_index(siblings, &(&1 == sibling)) do
+    case Enum.find_index(siblings(socket, parent), &(&1 == sibling)) do
       nil -> :end
       index -> index + 1
     end
@@ -2257,12 +2170,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         send_update(Block, id: component_id(shown, parent), event: "release_children", uids: [uid])
       end
 
-      send_update(Block,
-        id: component_id(shown, parent_uid),
-        event: "insert_moved_child",
-        block_cs: moved,
-        sequence: at
-      )
+      show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket
       |> refresh_live_preview()
@@ -2270,6 +2178,49 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     else
       moved_socket
     end
+  end
+
+  # The store holds the block: its parent, when it is mounted, shows it too.
+  # `scroll?` moves the page to it, once it is there.
+  defp show_child(%Ops{} = ops, parent_uid, form, at, opts \\ []) do
+    send_update(Block, [id: component_id(ops, parent_uid), event: "insert_child", form: form, at: at] ++ opts)
+  end
+
+  # A new block at `at` under `parent_uid`
+  defp insert_child(socket, parent_uid, block_cs, form, at) do
+    uid = Changeset.get_field(block_cs, :uid)
+    socket = apply_block_op(socket, {:insert_child, parent_uid, uid, at, Ops.block_diff_params(block_cs)})
+
+    if Ops.known?(socket.assigns.block_ops, uid) do
+      show_child(socket.assigns.block_ops, parent_uid, form, at, scroll?: true)
+      refresh_live_preview(socket)
+    else
+      socket
+    end
+  end
+
+  # A collection takes the modules of its set, whatever the picker was sent
+  defp takes_module?(%{type: :slot, slot_module_set: set}, origin, id),
+    do: Enum.any?(BlockSlots.modules(set), &(&1.id == id and &1.library_origin == origin))
+
+  defp takes_module?(_parent, _origin, _id), do: true
+
+  defp siblings(socket, nil), do: socket.assigns.block_ops.order
+  defp siblings(socket, parent_uid), do: Map.get(socket.assigns.block_ops.child_order, parent_uid, [])
+
+  # Where the block `uid` is among its siblings
+  defp index(socket, uid) do
+    parent_uid = socket.assigns.block_ops.parents[uid]
+    Enum.find_index(siblings(socket, parent_uid), &(&1 == uid))
+  end
+
+  # The note `uid` of the text `name`, in the block `owner_uid` or, for a
+  # rich-text field, at the root
+  defp note?(socket, uid, owner_uid, name) do
+    ops = socket.assigns.block_ops
+
+    Ops.known?(ops, uid) and ops.parents[uid] == owner_uid and
+      match?(%{slot_kind: :footnote, slot_name: ^name}, stored_block(socket, uid))
   end
 
   # A child moves only to a block that takes the children of the one it
@@ -2567,10 +2518,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # A block as the store holds it, or nil for a uid it does not know.
-  defp stored_block(socket, uid), do: socket |> stored_blocks([uid]) |> hd()
-
-  # `stored_block/2` for each of `uids`, materializing each root once.
   defp media_drop_failed(socket, uid, built, params) do
     shown = socket.assigns.block_ops
 
@@ -2579,8 +2526,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
 
       media_drop_state(shown, uid) == built ->
-        send_update(Block, id: component_id(shown, shown.parents[uid]), event: "delete_block", uid: uid, dom_id: nil)
-        alert_media_drop_failed(socket, params, nil)
+        socket |> delete_block(uid) |> alert_media_drop_failed(params, nil)
 
       true ->
         alert_media_drop_failed(
@@ -2634,6 +2580,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     push_event(socket, "b:alert", %{title: title, message: message, type: "error"})
   end
 
+  # A block as the store holds it, or nil for a uid it does not know.
+  defp stored_block(socket, uid), do: socket |> stored_blocks([uid]) |> hd()
+
+  # `stored_block/2` for each of `uids`, materializing each root once.
   defp stored_blocks(socket, uids) do
     ops = socket.assigns.block_ops
     roots = for uid <- uids, Ops.known?(ops, uid), uniq: true, do: Ops.root_of(ops, uid)
@@ -3086,6 +3036,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # A child put elsewhere among its siblings
+  defp reorder_child(socket, parent_uid, uid, to) do
+    order = siblings(socket, parent_uid)
+
+    if uid in order do
+      socket = recorded_reorder(socket, parent_uid, order |> List.delete(uid) |> List.insert_at(to, uid))
+      parent = component_id(socket.assigns.block_ops, parent_uid)
+      send_update(Block, id: parent, event: "reorder_children", uids: siblings(socket, parent_uid))
+      refresh_live_preview(socket)
+    else
+      socket
+    end
+  end
+
   # Undoes or redoes a move or reorder from the stacks: the entry is the op
   # to send, one that holds only while the blocks it depends on stand as the
   # change left them (`Ops.apply_op/2`). Checked here first, and again by the
@@ -3250,11 +3214,32 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  defp remove_block_from_state(socket, uid) do
-    socket
-    |> update(:seed_forms, &Map.delete(&1, uid))
-    |> apply_block_op({:delete, uid}, :recorded)
-    |> refresh_live_preview()
+  defp delete_block(socket, uid) do
+    shown = socket.assigns.block_ops
+    socket = recorded_delete(socket, uid, &apply_block_op(&1, {:delete, uid}, :recorded))
+
+    if Ops.known?(shown, uid) and not Ops.known?(socket.assigns.block_ops, uid) do
+      if parent_uid = shown.parents[uid],
+        do: send_update(Block, id: component_id(shown, parent_uid), event: "release_children", uids: [uid])
+
+      socket |> update(:seed_forms, &Map.delete(&1, uid)) |> refresh_live_preview()
+    else
+      socket
+    end
+  end
+
+  # A reorder of a parent's children, remembered for ⌘Z when it only
+  # reordered them (a move to another parent changes which children it has).
+  defp recorded_reorder(socket, parent_uid, uids) do
+    before = siblings(socket, parent_uid)
+    socket = apply_block_op(socket, {:reorder_children, parent_uid, uids}, :recorded)
+    now = siblings(socket, parent_uid)
+
+    cond do
+      now == before -> socket
+      Enum.sort(now) == Enum.sort(before) -> push_undo(socket, {:reorder_children, parent_uid, before, now})
+      true -> drop_history(socket)
+    end
   end
 
   defp get_form_block_uid(form) do
@@ -3276,6 +3261,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> Enum.with_index()
     |> Enum.map(fn {uid, list_index} -> {uid, Map.fetch!(seed_forms, uid), list_index} end)
   end
+
+  # What a root mounts its own blocks from
+  defp seeded_children(entry_block_form), do: Block.Render.nested_block_form(entry_block_form)[:children].value
 
   # Recovered blocks were never persisted (the fresh LV process re-initialized
   # from the DB, so anything missing from the render was unsaved) — they enter
@@ -3322,7 +3310,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> Brando.Content.StartingTemplates.blocks()
         |> Enum.with_index()
         |> Enum.reduce(socket, fn {block, sequence}, acc ->
-          insert_pasted_root_block(acc, %{changeset: Changeset.change(block)}, sequence)
+          insert_pasted_root_block(acc, Changeset.change(block), sequence)
         end)
 
       {:noreply, socket}
@@ -3352,7 +3340,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   def handle_event("paste_block_at_end", _, socket) do
-    {:noreply, paste_root_block(socket, length(socket.assigns.block_ops.order))}
+    {:noreply, paste_block(socket, nil, length(socket.assigns.root_order))}
   end
 
   # A paste never consumes the clipboard — copying once and pasting into
@@ -3430,22 +3418,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # Collapse/expand: root blocks only
-  def handle_event("collapse_root_blocks", _, socket) do
-    {:noreply, set_root_blocks_collapsed(socket, true)}
-  end
+  def handle_event("collapse_root_blocks", _, socket),
+    do: {:noreply, set_collapsed(socket, stored_blocks(socket, socket.assigns.root_order), true)}
 
-  def handle_event("expand_root_blocks", _, socket) do
-    {:noreply, set_root_blocks_collapsed(socket, false)}
-  end
+  def handle_event("expand_root_blocks", _, socket),
+    do: {:noreply, set_collapsed(socket, stored_blocks(socket, socket.assigns.root_order), false)}
 
   # Collapse/expand: multi block children only
-  def handle_event("collapse_multi_children", _, socket) do
-    {:noreply, set_multi_children_collapsed(socket, true)}
-  end
+  def handle_event("collapse_multi_children", _, socket),
+    do: {:noreply, set_collapsed(socket, multi_children(socket), true)}
 
-  def handle_event("expand_multi_children", _, socket) do
-    {:noreply, set_multi_children_collapsed(socket, false)}
-  end
+  def handle_event("expand_multi_children", _, socket),
+    do: {:noreply, set_collapsed(socket, multi_children(socket), false)}
 
   # Outline: root block reorder
   def handle_event("outline_root_reposition", %{"new" => new_idx, "old" => old_idx}, socket)
@@ -3500,19 +3484,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     from_parent_uid = get_in(params, ["from", "parentUid"])
     to_parent_uid = get_in(params, ["to", "parentUid"])
     uid = params["uid"]
-    old_idx = params["old"]
     new_idx = params["new"]
 
     if from_parent_uid == to_parent_uid do
-      send_update(Block,
-        id: component_id(socket.assigns.block_ops, from_parent_uid),
-        event: "outline_reorder_child",
-        child_uid: uid,
-        old: old_idx,
-        new: new_idx
-      )
-
-      {:noreply, rebuild_outline_items(socket)}
+      {:noreply, socket |> reorder_child(from_parent_uid, uid, new_idx) |> rebuild_outline_items()}
     else
       {:noreply, move_child(socket, uid, to_parent_uid, new_idx, from_parent_uid)}
     end
@@ -3530,7 +3505,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       module_set: module_set,
       type: :module,
       sequence: length(socket.assigns.block_ops.order) + 1,
-      parent_ref: {__MODULE__, socket.assigns.id}
+      parent_uid: nil
     )
 
     {:noreply, socket}
@@ -3826,52 +3801,47 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           :if={@focus.root}
           module={BrandoAdmin.Components.Form.BlockField.ModulePicker}
           id={"block-field-#{@block_field}-module-picker"}
+          target={@myself}
           templates={[]}
           hide_fragments={false}
           hide_sections={false}
         />
         <div id={"block-field-#{@block_field}"}>
-          <.inputs_for
-            :let={block}
+          <div
             :for={{uid, entry_block_form, list_index} <- focus_shells(@root_order, @seed_forms, @focus)}
             :key={uid}
-            field={entry_block_form[:block]}
-            skip_hidden
+            id={"base-#{uid}"}
+            data-id={entry_block_form[:id].value}
+            data-uid={uid}
+            class="entry-block"
           >
-            <div
-              id={"base-#{block[:uid].value}"}
-              data-id={entry_block_form[:id].value}
-              data-uid={block[:uid].value}
-              class="entry-block"
-            >
-              <.live_component
-                module={Block}
-                id={"block-#{block[:uid].value}"}
-                list_index={list_index}
-                block_module={@block_module}
-                block_field={@block_field}
-                children={block[:children].value}
-                parent_ref={{__MODULE__, @id}}
-                parent_uid={}
-                parent_path={[]}
-                module_set={@module_set}
-                entry={@entry}
-                form={entry_block_form}
-                form_id={@form_id}
-                current_user_id={@current_user.id}
-                current_user_superuser={@current_user_superuser}
-                belongs_to={:root}
-                slot_open={@open_slot_uid == block[:uid].value}
-                slot_title={@slot_title}
-                paste_multi_module_id={@paste_multi_module_id}
-                live_preview_active?={@live_preview_active?}
-                live_preview_cache_key={@live_preview_cache_key}
-                focus={@focus}
-                level={0}
-                source_locked={@source_locked}
-              />
-            </div>
-          </.inputs_for>
+            <.live_component
+              module={Block}
+              id={"block-#{uid}"}
+              list_index={list_index}
+              block_module={@block_module}
+              block_field={@block_field}
+              children={seeded_children(entry_block_form)}
+              parent_ref={{__MODULE__, @id}}
+              parent_uid={}
+              parent_path={[]}
+              module_set={@module_set}
+              entry={@entry}
+              form={entry_block_form}
+              form_id={@form_id}
+              current_user_id={@current_user.id}
+              current_user_superuser={@current_user_superuser}
+              belongs_to={:root}
+              slot_open={@open_slot_uid == uid}
+              slot_title={@slot_title}
+              paste_multi_module_id={@paste_multi_module_id}
+              live_preview_active?={@live_preview_active?}
+              live_preview_cache_key={@live_preview_cache_key}
+              focus={@focus}
+              level={0}
+              source_locked={@source_locked}
+            />
+          </div>
         </div>
         <.undo_notice
           block_field={@block_field}
@@ -4048,6 +4018,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         <.live_component
           module={BrandoAdmin.Components.Form.BlockField.ModulePicker}
           id={"block-field-#{@block_field}-module-picker"}
+          target={@myself}
           templates={[]}
           hide_fragments={false}
           hide_sections={false}
@@ -4188,46 +4159,42 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           data-sortable-handle=".sort-handle"
           data-sortable-selector=".block"
         >
-          <.inputs_for
-            :let={block}
+          <%!-- A plain element, not `<.inputs_for>`: LiveView cannot tell what
+              changed in what is read off an `inputs_for` variable. --%>
+          <div
             :for={{uid, entry_block_form, list_index} <- root_shells(@root_order, @seed_forms)}
             :key={uid}
-            field={entry_block_form[:block]}
-            skip_hidden
+            id={"base-#{uid}"}
+            data-id={entry_block_form[:id].value}
+            data-uid={uid}
+            class="entry-block draggable"
           >
-            <div
-              id={"base-#{block[:uid].value}"}
-              data-id={entry_block_form[:id].value}
-              data-uid={block[:uid].value}
-              class="entry-block draggable"
-            >
-              <.live_component
-                module={Block}
-                id={"block-#{block[:uid].value}"}
-                list_index={list_index}
-                block_module={@block_module}
-                block_field={@block_field}
-                children={block[:children].value}
-                parent_ref={{__MODULE__, @id}}
-                parent_uid={}
-                parent_path={[]}
-                module_set={@module_set}
-                entry={@entry}
-                form={entry_block_form}
-                form_id={@form_id}
-                current_user_id={@current_user.id}
-                current_user_superuser={@current_user_superuser}
-                belongs_to={:root}
-                slot_open={@open_slot_uid == block[:uid].value}
-                slot_title={@slot_title}
-                paste_multi_module_id={@paste_multi_module_id}
-                live_preview_active?={@live_preview_active?}
-                live_preview_cache_key={@live_preview_cache_key}
-                level={0}
-                source_locked={@source_locked}
-              />
-            </div>
-          </.inputs_for>
+            <.live_component
+              module={Block}
+              id={"block-#{uid}"}
+              list_index={list_index}
+              block_module={@block_module}
+              block_field={@block_field}
+              children={seeded_children(entry_block_form)}
+              parent_ref={{__MODULE__, @id}}
+              parent_uid={}
+              parent_path={[]}
+              module_set={@module_set}
+              entry={@entry}
+              form={entry_block_form}
+              form_id={@form_id}
+              current_user_id={@current_user.id}
+              current_user_superuser={@current_user_superuser}
+              belongs_to={:root}
+              slot_open={@open_slot_uid == uid}
+              slot_title={@slot_title}
+              paste_multi_module_id={@paste_multi_module_id}
+              live_preview_active?={@live_preview_active?}
+              live_preview_cache_key={@live_preview_cache_key}
+              level={0}
+              source_locked={@source_locked}
+            />
+          </div>
         </div>
 
         <Block.plus
@@ -4389,40 +4356,24 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     assign(socket, :outline_items, items)
   end
 
-  defp set_root_blocks_collapsed(socket, collapsed) do
-    for block_uid <- socket.assigns.block_ops.order do
-      send_update(Block, id: "block-#{block_uid}", event: "set_collapsed", collapsed: collapsed)
-    end
+  # One change of one field for each block that differs, in the store. A
+  # block that is mounted then shows it.
+  defp set_collapsed(socket, blocks, collapsed) do
+    ops = socket.assigns.block_ops
 
-    socket
+    for %{uid: uid} = block <- blocks, (block.collapsed || false) != collapsed, reduce: socket do
+      socket ->
+        path = if ops.parents[uid], do: ["collapsed"], else: ["block", "collapsed"]
+        send_update(Block, id: component_id(ops, uid), event: "show_collapsed", collapsed: collapsed)
+        apply_block_op(socket, {:set_field, uid, path, collapsed, nil})
+    end
   end
 
-  defp set_multi_children_collapsed(socket, collapsed) do
-    for {block_uid, form} <- socket.assigns.seed_forms do
-      collapse_multi_children(block_uid, form, collapsed)
-    end
-
-    socket
-  end
-
-  defp collapse_multi_children(block_uid, form, collapsed) do
-    block_cs = Changeset.get_assoc(form.source, :block)
-    module_id = Changeset.get_field(block_cs, :module_id)
-    module_origin = Changeset.get_field(block_cs, :module_origin) || :local
-
-    if module_id do
-      case Brando.Content.fetch_module(module_id, module_origin) do
-        %{multi: true} ->
-          send_update(Block,
-            id: "block-#{block_uid}",
-            event: "set_children_collapsed",
-            collapsed: collapsed
-          )
-
-        _ ->
-          :ok
-      end
-    end
+  defp multi_children(socket) do
+    for %{module_id: id} = block when not is_nil(id) <- stored_blocks(socket, socket.assigns.root_order),
+        match?(%{multi: true}, get_module(id, block.module_origin || :local)),
+        child <- block.children,
+        do: child
   end
 
   defp get_module(module_id, origin \\ :local), do: Brando.Content.fetch_module(module_id, origin)
@@ -4476,19 +4427,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:paste_multi_module_id, nil)
   end
 
-  defp store_clipboard(socket, changeset) do
+  defp store_clipboard(socket, %{type: type, module_id: module_id} = block) do
     user_id = socket.assigns.current_user.id
-
-    # Extract block type and module_id from the changeset
-    {type, module_id} =
-      if Map.has_key?(changeset.data, :block) do
-        # Entry block wrapper — get inner block
-        bc = Changeset.get_assoc(changeset, :block)
-        {Changeset.get_field(bc, :type), Changeset.get_field(bc, :module_id)}
-      else
-        # Direct block (child)
-        {Changeset.get_field(changeset, :type), Changeset.get_field(changeset, :module_id)}
-      end
 
     # For module_entry blocks, look up the child module definition's parent_id
     # which is the parent module definition's id (for smart matching in can_paste?)
@@ -4499,7 +4439,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
 
     clipboard = %{
-      changeset: changeset,
+      block: block,
       type: type,
       parent_module_id: parent_mid,
       label: clipboard_label(type, module_id)
@@ -4592,75 +4532,54 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       |> Changeset.put_change(:container_origin, container_origin)
       |> Changeset.put_assoc(:children, [child_cs])
 
-    insert_pasted_root_block(socket, %{changeset: container_cs}, 0)
+    insert_pasted_root_block(socket, container_cs, 0)
   end
 
-  defp paste_root_block(socket, sequence) do
-    user_id = socket.assigns.current_user.id
-    clipboard = read_clipboard(user_id)
+  defp paste_block(socket, parent_uid, at) do
+    case read_clipboard(socket.assigns.current_user.id) do
+      nil ->
+        socket
 
-    if clipboard do
-      insert_pasted_root_block(socket, clipboard, sequence)
-    else
-      socket
+      %{block: block} when is_nil(parent_uid) ->
+        insert_pasted_root_block(socket, Changeset.change(block), at)
+
+      %{block: block} ->
+        insert_copy(socket, copy(socket, Changeset.change(block), at), parent_uid, at)
     end
   end
 
-  defp insert_pasted_root_block(socket, clipboard, sequence) do
-    block_module = socket.assigns.block_module
-    current_user_id = socket.assigns.current_user.id
-    entry_id = socket.assigns.entry.id
-
-    # The clipboard changeset may be an entry_block or a direct block.
-    block_cs = extract_block_changeset(clipboard.changeset)
-    new_uid = Brando.Utils.generate_uid()
-
-    updated_block_cs =
-      ContentBlocks.duplicate_block(block_cs,
-        user_id: current_user_id,
-        sequence: sequence,
-        uid: new_uid,
-        source: block_module
-      )
-
-    entry_block_cs =
-      block_module
-      |> struct(%{})
-      |> Changeset.change(%{entry_id: entry_id})
-      |> Changeset.put_assoc(:block, updated_block_cs)
-      |> Map.put(:action, :insert)
-
-    entry_block_form =
-      to_change_form(
-        block_module,
-        entry_block_cs,
-        %{sequence: sequence},
-        current_user_id
-      )
-
-    selector = "[data-block-uid=\"#{new_uid}\"]"
-
-    socket
-    |> put_seed_form(new_uid, entry_block_form)
-    |> apply_block_op({:insert, new_uid, sequence, Ops.block_diff_params(entry_block_cs)})
-    |> refresh_live_preview()
-    |> push_event("b:scroll_to", %{selector: selector})
+  defp insert_pasted_root_block(socket, block_cs, at) do
+    copy = copy(socket, block_cs, at)
+    selector = "[data-block-uid=\"#{Changeset.get_field(copy, :uid)}\"]"
+    socket |> insert_copy(copy, nil, at) |> push_event("b:scroll_to", %{selector: selector})
   end
 
   # `source` is forced to the *target* field's block module: a block copied
   # from a page and pasted into a project would otherwise keep naming the
   # pages join table, and `list_orphaned_blocks/0` reads `source` to decide
   # what a block is still reachable through.
-  defp create_duplicate_from_clipboard(clipboard, user_id, block_module) do
-    block_cs = extract_block_changeset(clipboard.changeset)
-    ContentBlocks.duplicate_block(block_cs, user_id: user_id, source: block_module)
+  defp copy(%{assigns: %{block_module: block_module, current_user: user}}, block_cs, at),
+    do: ContentBlocks.duplicate_block(block_cs, user_id: user.id, sequence: at, source: block_module)
+
+  defp insert_copy(socket, copy, nil, at) do
+    %{block_module: block_module, current_user: user, entry: entry} = socket.assigns
+    uid = Changeset.get_field(copy, :uid)
+
+    entry_block_cs =
+      block_module
+      |> struct(%{})
+      |> Changeset.change(%{entry_id: entry.id})
+      |> Changeset.put_assoc(:block, copy)
+      |> Map.put(:action, :insert)
+
+    socket
+    |> put_seed_form(uid, to_change_form(block_module, entry_block_cs, %{sequence: at}, user.id))
+    |> apply_block_op({:insert, uid, at, Ops.block_diff_params(entry_block_cs)})
+    |> refresh_live_preview()
   end
 
-  defp extract_block_changeset(src_changeset) do
-    if Map.has_key?(src_changeset.data, :block) do
-      Changeset.get_assoc(src_changeset, :block)
-    else
-      src_changeset
-    end
+  defp insert_copy(socket, copy, parent_uid, at) do
+    form = Block.build_form_from_changeset(copy, Changeset.get_field(copy, :uid), :child)
+    insert_child(socket, parent_uid, copy, form, at)
   end
 end
