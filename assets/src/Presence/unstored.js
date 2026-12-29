@@ -1,0 +1,180 @@
+// What this editor has typed that the server has not said is stored.
+//
+// An input is held from its first keystroke, by where it is in the entry (the
+// entry's form or a block, the rows around it and its name) and never by its
+// element: LiveView can take a block out of the page, or draw the form again
+// after a reconnect, with the typing in it still on its way.
+//
+// Every push gets a number (`number`). An input is carried by the push that
+// sent it, and leaves when the server says that number is stored. Without
+// that word it is sent again when the page is back, whatever is on it then.
+//
+// Passwords and files are never held.
+//
+// Dependency free, so `test/javascript/unstored.test.mjs` runs it in Node.
+
+// What names a list item in a block, as the server has it
+const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
+
+const segments = name => name.match(/[^[\]]+/g) || []
+
+// The keys of the rows an input is in, from the outside in. Null when a list
+// around it has no key.
+export function rowKeys(input, key = row => row.dataset.rowKey) {
+  const keys = []
+  for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
+    keys.unshift(key(row))
+  }
+  return keys.length === (input.name.match(/\[\d+\]/g)?.length || 0) ? keys : null
+}
+
+const field = (form, name) => {
+  const found = form.elements.namedItem(name)
+  return found && found.name === undefined && found.length ? found[0] : found
+}
+
+// The list items a block's input is in, each by every name it has
+function blockItems(input) {
+  const items = []
+  const [root, ...path] = segments(input.name)
+  let name = root
+  for (const step of path) {
+    name += `[${step}]`
+    if (!/^\d+$/.test(step)) continue
+    const item = {}
+    for (const key of NAMES) {
+      const value = field(input.form, `${name}[${key}]`)?.value
+      if (value) item[key] = value
+    }
+    items.push(item)
+  }
+  return items
+}
+
+const isBlock = form => form.getAttribute('phx-change') === 'validate_block'
+
+function place(input, main) {
+  const { form, name, type } = input
+  if (!form || !name || type === 'file' || type === 'password' || /password/i.test(name)) return null
+  // LiveView's and the form's own inputs, and one with an event of its own
+  if (/(^|\[)_/.test(name) || input.hasAttribute('phx-change')) return null
+
+  if (form === main) {
+    const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
+    return { form: 'main', rows: rowKeys(input), key: ['main', names, name.replace(/\[\d+\]/g, '[]')] }
+  }
+
+  const uid = isBlock(form) && input.closest('[data-block-uid]')?.dataset.blockUid
+  if (!uid) return null
+  const rows = blockItems(input)
+  const names = rows.map((item, i) => item.uid ?? item.key ?? item.sync_uid ?? item.id ?? i)
+  return { form: uid, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
+}
+
+// The value as the form sends it
+function valueOf(input) {
+  if (input.type === 'select-multiple') return Array.from(input.selectedOptions, option => option.value)
+  if (input.type !== 'checkbox') return input.value
+  if (input.name.endsWith('[]')) {
+    return Array.from(input.form.elements)
+      .filter(el => el.name === input.name && el.type === 'checkbox' && el.checked)
+      .map(el => el.value)
+  }
+  return input.checked ? input.value : field(input.form, input.name)?.type === 'hidden' ? field(input.form, input.name).value : 'false'
+}
+
+export default function unstored(main) {
+  const entries = new Map()
+  // An input keeps its place while it has its name, which has the row's index
+  let places = new WeakMap()
+  let numbers = 0
+
+  const placeOf = input => {
+    const known = places.get(input)
+    if (known?.name === input.name) return known.place
+    const found = place(input, main())
+    const kept = found && { ...found, key: JSON.stringify(found.key) }
+    places.set(input, { name: input.name, place: kept })
+    return kept
+  }
+
+  const drop = condition => {
+    for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
+  }
+
+  return {
+    get waiting() { return entries.size > 0 },
+
+    // `stamp`: which input of this page it is (`stream:sequence`), so that one
+    // that did arrive is not taken twice
+    typed(input, stamp) {
+      const at = placeOf(input)
+      if (!at) return
+      const { form, rows, key } = at
+      entries.delete(key)
+      entries.set(key, { form, rows, name: input.name, value: valueOf(input), stamp, sent: null })
+    },
+
+    // The number of a push that is going out
+    number: () => ++numbers,
+
+    // Push `number` carries `input`, or everything typed in `form`
+    sent(number, { input, form }) {
+      if (input) {
+        const entry = entries.get(placeOf(input)?.key)
+        if (entry) entry.sent = number
+      } else {
+        const uid = form === main() ? 'main' : form.querySelector('[data-block-uid]')?.dataset.blockUid ?? form.closest('[data-block-uid]')?.dataset.blockUid
+        for (const entry of entries.values()) if (entry.form === uid) entry.sent = number
+      }
+    },
+
+    stored(number) {
+      drop(({ sent }) => sent !== null && sent <= number)
+    },
+
+    // Everything typed, for a page that is back: the numbers so far were a
+    // process's that is gone
+    again() {
+      places = new WeakMap()
+      const number = ++numbers
+      const inputs = []
+      for (const [key, entry] of entries) {
+        entry.sent = number
+        const { form, rows, name, value, stamp } = entry
+        inputs.push({ key, form, rows, name, value, stamp })
+      }
+      return { number, inputs }
+    },
+
+    // Without a connection nothing is on its way
+    lost() {
+      for (const entry of entries.values()) entry.sent = null
+    },
+
+    // The server has these in another place, where the editor is offered them
+    release(keys) {
+      drop((_entry, key) => keys.includes(key))
+    },
+
+    clear() { entries.clear() },
+  }
+}
+
+// A form that LiveView draws from the start after a reconnect has a new hook,
+// which goes on with what the one before it held.
+const pages = new Map()
+
+export function unstoredOn(page, main) {
+  const held = pages.get(page)
+  if (held) {
+    held.main = main
+    return held.buffer
+  }
+  const entry = { main }
+  entry.buffer = unstored(() => entry.main())
+  pages.set(page, entry)
+  return entry.buffer
+}
+
+export function forget(page) { pages.delete(page) }
