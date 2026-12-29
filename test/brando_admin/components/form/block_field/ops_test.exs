@@ -284,14 +284,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert state.diffs["x"]["uid"] == "x"
     end
 
-    test "insert_child with a known uid reparents (cross-parent move) and refreshes the diff" do
-      state = apply!(tree_state(), {:insert_child, "b", "a1", 0, %{"uid" => "a1", "type" => "module"}})
+    test "insert_child with a known uid is refused" do
+      assert {:error, {:duplicate_uid, "a1"}} =
+               Ops.apply_op(tree_state(), {:insert_child, "b", "a1", 0, %{"uid" => "a1"}})
+    end
+
+    test "a move to another parent changes the place and nothing in the block" do
+      state =
+        tree_state()
+        |> apply!({:update, "a1", %{"description" => "Theirs"}})
+        |> apply!({:move_to_parent, "a1", "b", 0, %{rel_ids: %{}, row_order: %{}}})
 
       assert state.child_order["a"] == ["a2"]
       assert state.child_order["b"] == ["a1"]
       assert state.parents["a1"] == "b"
       assert state.statuses["a1"] == :persisted
-      assert state.diffs["a1"]["type"] == "module"
+      assert state.diffs["a1"] == %{"uid" => "a1", "description" => "Theirs"}
     end
 
     test "insert_child under unknown parent is rejected" do
@@ -724,6 +732,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
     # Two items named alike in the list as it is could make the merge
     # anchor one on itself, forever.
+    # A moved block's form has a saved gallery's objects without their ids
+    for {name, before, now, current, merged} <- [
+          {"the current list has the ids", [101, 102, 103], [102, 103], [{1, 101}, {2, 102}, 103], [{2, 102}, 103]},
+          {"the editor has the ids", [{1, 101}, {2, 102}], [{2, 102}], [101, 102, 103], [102, 103]},
+          {"the editor reorders and adds", [101, 102], [102, 101, 103], [{1, 101}, {2, 102}], [{2, 102}, {1, 101}, 103]},
+          {"another editor removed one", [101, 102], [101, 102, 103], [{2, 102}], [{2, 102}, 103]},
+          {"an image is used twice", [{1, 101}, {2, 101}], [{2, 101}], [101, 101, 102], [101, 102]},
+          {"a second use of an image is new", [{1, 101}], [{1, 101}, 101], [{1, 101}], [{1, 101}, 101]},
+          {"both have the ids", [{1, 101}, {2, 101}], [{2, 101}, {1, 101}], [{1, 101}, {2, 101}], [{2, 101}, {1, 101}]}
+        ] do
+      @tag lists: [before, now, current, merged]
+      test "merge_list knows a gallery object with and without its id: #{name}", %{lists: lists} do
+        [before, now, current, merged] =
+          for list <- lists do
+            for object <- list do
+              case object do
+                {id, image} -> %{"id" => id, "image_id" => image}
+                image -> %{"id" => nil, "image_id" => image}
+              end
+            end
+          end
+
+        names = fn list -> Enum.map(list, &{&1["id"], &1["image_id"]}) end
+        assert names.(Ops.merge_list(before, now, current, "gallery_objects")) == names.(merged)
+      end
+    end
+
+    # The cast numbers a gallery's objects by their place
+    for {name, now, current, merged} <- [
+          {"the editor removes one before it", [2, 3], [1, 2], [2]},
+          {"the editor drags one before it", [3, 1, 2], [1, 3], [3, 1]},
+          {"the editor drags it", [3, 1, 2], [1, 2], [1, 2]}
+        ] do
+      @tag lists: [[1, 2, 3], now, current, merged]
+      test "merge_list leaves out an image another editor removed when #{name}", %{lists: lists} do
+        [before, now, current, merged] =
+          for list <- lists, do: Enum.with_index(list, &%{"id" => &1, "image_id" => &1 + 100, "sequence" => &2})
+
+        ids = fn list -> Enum.map(list, & &1["id"]) end
+        assert ids.(Ops.merge_list(before, now, current, "gallery_objects")) == ids.(merged)
+      end
+    end
+
     test "merge_list keeps items named alike in the list as it is, in order" do
       x1 = %{"value" => "x", "label" => "1"}
       x2 = %{"value" => "x", "label" => "2"}
@@ -1018,33 +1069,73 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     end
   end
 
-  describe "name_moved_rows/3" do
-    # A block moved to another parent holds its table rows, and their vars,
-    # as new rows; an edit from its component before the move names both by
-    # their saved ids
-    test "names a table row's var by the row and the var the store holds" do
-      state = %Ops{
-        parents: %{"b" => "p"},
-        diffs: %{"b" => %{"table_rows" => [%{"sync_uid" => "s", "vars" => [%{"key" => "k", "value" => "Old"}]}]}}
-      }
+  describe "the rows of a moved block" do
+    # An edit made before the move names them by id. One made after it, in the
+    # form that shows the block in its new place, has no ids to name them by.
+    setup do
+      cell = %Var{id: 9, key: "k", value: "Old"}
+      row = %Brando.Content.TableRow{id: 5, sync_uid: "s", vars: [cell]}
+      ref = %Brando.Content.Ref{id: 7, uid: "r", name: "body"}
+      child = %Block{id: 3, uid: "c", refs: [ref], vars: [], table_rows: [row], children: []}
+      from = %Block{id: 1, uid: "a", refs: [], vars: [], table_rows: [], children: [child]}
+      to = %Block{id: 2, uid: "b", refs: [], vars: [], table_rows: [], children: []}
 
-      saved = fn -> %{table_rows: [%{id: 5, sync_uid: "s", vars: [%{id: 9, key: "k"}]}]} end
-      path = [{:at, "table_rows", {"id", 5}, []}, {:at, "vars", {"id", 9}, []}, "value"]
-
-      assert Ops.name_moved_rows(state, {:set_field, "b", path, "New", nil}, saved) ==
-               {:set_field, "b", [{:at, "table_rows", {"sync_uid", "s"}, []}, {:at, "vars", {"key", "k"}, []}, "value"],
-                "New", nil}
+      base = Ops.from_entry_blocks([%{id: 1, block: from}, %{id: 2, block: to}])
+      {:ok, base: base, move: {:move_to_parent, "c", "b", 0, Ops.saved_names(child)}}
     end
 
-    test "leaves an id the store holds" do
-      state = %Ops{
-        parents: %{"b" => "p"},
-        diffs: %{"b" => %{"table_rows" => [%{"id" => 5, "sync_uid" => "s", "vars" => [%{"id" => 9, "key" => "k"}]}]}}
-      }
+    for by <- [:id, :name] do
+      @tag by: by
+      test "are found by #{by}, in a state that had no names for them", c do
+        {row, cell, ref} =
+          if c.by == :id,
+            do: {{"id", 5}, {"id", 9}, {"id", 7}},
+            else: {{"sync_uid", "s"}, {"key", "k"}, {"uid", "r"}}
 
-      path = [{:at, "table_rows", {"id", 5}, []}, {:at, "vars", {"id", 9}, []}, "value"]
-      op = {:set_field, "b", path, "New", nil}
-      assert Ops.name_moved_rows(state, op, fn -> flunk("the saved block is not read") end) == op
+        cell_path = [{:at, "table_rows", row, [Map.new([row])]}, {:at, "vars", cell, [Map.new([cell])]}, "value"]
+        ref_path = [{:at, "refs", ref, [Map.new([ref])]}, "image_id"]
+
+        # as the session holds a block nobody has changed
+        state =
+          c.base
+          |> Ops.keep_rel_ids()
+          |> apply!({:set_field, "c", [{:at, "refs", {"id", 7}, [%{"id" => 7}]}, "description"], "Before", nil})
+          |> apply!(c.move)
+          |> apply!({:set_fields, "c", [{cell_path, "New"}, {ref_path, 1}], nil})
+
+        {:ok, params} = Ops.materialize_child(state, "c")
+        assert [%{"id" => 7, "description" => "Before", "image_id" => 1}] = params["refs"]
+        assert [%{"id" => 5, "vars" => [%{"id" => 9, "value" => "New"}]}] = params["table_rows"]
+      end
+    end
+
+    # Without it the session lets go of a text that is being typed in
+    test "are found for the text shared in one", c do
+      cell_path = [{:at, "table_rows", {"id", 5}, [%{"id" => 5}]}, {:at, "vars", {"id", 9}, [%{"id" => 9}]}, "value"]
+      state = c.base |> apply!({:set_field, "c", cell_path, "Before", nil}) |> apply!(c.move)
+      named = [{"table_rows", {"sync_uid", "s"}}, {"vars", {"key", "k"}}, "value"]
+
+      assert Ops.text_value(state, "c", [{"table_rows", "s"}, {"vars", "k"}, "value"], named) == {:ok, "Before"}
+    end
+
+    test "keep the names of the ones a save wrote since", c do
+      saved = %{c.base | rel_ids: %{"c" => %{{"refs", "r"} => 70}}, row_order: %{"c" => %{"refs" => [70]}}}
+      state = apply!(saved, c.move)
+      assert state.rel_ids["c"] == %{{"refs", "r"} => 70}
+    end
+
+    test "are the other editors' too when the block was moved into a new one and is carried", c do
+      theirs = apply!(c.base, {:update, "c", %{"anchor" => "theirs"}})
+
+      mine =
+        c.base
+        |> apply!({:insert, "new", :end, %{"block" => %{"uid" => "new", "type" => "container"}}})
+        |> apply!({:update, "c", %{"description" => "Mine"}})
+        |> apply!(put_elem(c.move, 2, "new"))
+
+      assert {state, []} = Ops.carry(mine, c.base, theirs, lists: :merge)
+      assert state.child_order["new"] == ["c"]
+      assert %{"anchor" => "theirs", "description" => "Mine"} = state.diffs["c"]
     end
   end
 
