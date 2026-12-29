@@ -240,6 +240,98 @@ defmodule Brando.EntryDocumentTest do
     end
   end
 
+  # A video is loaded with its thumbnail and its file, and a list of other entries
+  # with what their addresses need: each is a record of its own to read
+  describe "the records a record of the entry refers to" do
+    alias Brando.Authorization.{Boundary, Groups, Scope}
+    alias Brando.Files.File
+    alias Brando.Videos.Video
+
+    setup do
+      user = Stored.insert!()
+      put_test_env(:authorization_mode, :groups)
+      {:ok, _} = Brando.Authorization.Migration.run()
+
+      file = Repo.insert!(%File{filename: "waves.mp4", filesize: 1, config_target: "default"})
+      video = Repo.insert!(%Video{type: :upload, title: "Waves", thumbnail_id: Stored.image_id(0), file_id: file.id})
+      document = Stored.read("plain.etf") |> EntryDocument.decode() |> elem(1)
+      story = [Access.key(:entry_blocks), Access.at(0), Access.key(:block)]
+      refs = story ++ [Access.key(:refs)]
+      as_video = &%{&1 | image_id: nil, video_id: video.id}
+
+      # The picture is a video, and so is the second of the photos in the gallery
+      document =
+        document
+        |> update_in(refs ++ [Access.filter(&(&1.name == "picture"))], as_video)
+        |> update_in(
+          refs ++
+            [Access.filter(&(&1.name == "gallery")), Access.key(:gallery), Access.key(:gallery_objects), Access.at(1)],
+          as_video
+        )
+
+      %{owner: Scope.standalone(user), document: document, video: video}
+    end
+
+    defp as(owner, schemas, fun) do
+      user = Brando.Factory.insert(:random_user, role: :user)
+      keys = ["brando.admin.access" | Enum.map(schemas, &Brando.Authorization.Catalog.get(:read, &1).key)]
+      {:ok, group} = Groups.create(owner, %{name: "Reads #{System.unique_integer([:positive])}"}, keys)
+      {:ok, :ok} = Groups.add_member(owner, group.id, user.id)
+      Boundary.with_scope(Scope.standalone(user), fun)
+    end
+
+    for {readable, thumbnail?, file?} <- [{[], false, false}, {[Image], true, false}, {[File], false, true}] do
+      test "are only those the viewer may read, who reads videos and #{inspect(readable)}", c do
+        article = as(c.owner, [Article, Video | unquote(readable)], fn -> EntryDocument.with_references(c.document) end)
+        [%{block: %{refs: refs}} | _] = article.entry_blocks
+        %{video: video} = Enum.find(refs, &(&1.name == "picture"))
+        %{gallery: %{gallery_objects: [first, second, _]}} = Enum.find(refs, &(&1.name == "gallery"))
+
+        for video <- [video, second.video] do
+          assert %{title: "Waves", thumbnail_id: thumbnail_id, file_id: file_id} = video
+          assert {thumbnail_id, file_id} == {c.video.thumbnail_id, c.video.file_id}
+
+          assert {video.thumbnail && video.thumbnail.path, video.file && video.file.filename} ==
+                   {if(unquote(thumbnail?), do: "harbour.jpg"), if(unquote(file?), do: "waves.mp4")}
+        end
+
+        assert {first.image && first.image.path, first.image_id} ==
+                 {if(unquote(thumbnail?), do: "harbour.jpg"), Stored.image_id(0)}
+      end
+    end
+
+    test "are not the video's when the viewer may not read that", c do
+      article = as(c.owner, [Article, Image], fn -> EntryDocument.with_references(c.document) end)
+      [%{block: %{refs: refs}} | _] = article.entry_blocks
+      assert %{video: nil, video_id: id} = Enum.find(refs, &(&1.name == "picture"))
+      assert %{gallery: %{gallery_objects: [first, second, _]}} = Enum.find(refs, &(&1.name == "gallery"))
+      assert %{image: %{path: "harbour.jpg"}, video: nil, video_id: ^id} = %{second | image: first.image}
+      assert id == c.video.id
+    end
+
+    # A project in another language comes with its creator, whom its address names
+    test "are only those the viewer may read in a list of other entries", c do
+      alias Brando.BlueprintTest.Project
+
+      [project, other] =
+        for language <- [:no, :en],
+            do: Repo.insert!(%Project{title: "Pier", slug: "pier", language: language, creator_id: c.owner.user_id})
+
+      # The table of links has its keys to another project table
+      now = NaiveDateTime.utc_now(:second)
+      rows = for %{id: id} <- [project, other], do: %{id: id, inserted_at: now, updated_at: now}
+      Repo.insert_all("projects_projects", rows)
+      Repo.insert!(%Project.Alternate{entry_id: other.id, linked_entry_id: project.id})
+      {:ok, document} = project |> EntryDocument.encode() |> EntryDocument.decode()
+      load = fn -> EntryDocument.with_references(document) end
+
+      assert %{alternate_entries: [%{language: :en, creator: %{name: "Stored"}}]} = load.()
+      assert %{alternate_entries: [%{creator: nil, creator_id: id}]} = as(c.owner, [Article], load)
+      assert id == c.owner.user_id
+      assert %{alternate_entries: [%{creator: %{name: "Stored"}}]} = as(c.owner, [Brando.Users.User], load)
+    end
+  end
+
   describe "comparing documents from before and after a field" do
     setup do
       Stored.insert!()

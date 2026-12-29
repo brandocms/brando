@@ -4,6 +4,7 @@ defmodule Brando.EntryDocument.References do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Authorization
   alias Brando.Authorization.Boundary
   alias Brando.Authorization.Catalog
   alias Brando.Blueprint
@@ -11,13 +12,12 @@ defmodule Brando.EntryDocument.References do
   alias Brando.EntryDocument
   alias Brando.Repo
   alias Ecto.Association.BelongsTo
-  alias Ecto.Association.HasThrough
   alias Ecto.Association.ManyToMany
   alias Ecto.Association.NotLoaded
 
   def load(%schema{} = record) do
     preloads = if Blueprint.blueprint?(schema), do: Blueprint.preloads_for(schema), else: []
-    [record] = refer([record], preloads)
+    [record] = Authorization.with_snapshots(fn -> refer([record], preloads) end)
     record
   end
 
@@ -122,15 +122,18 @@ defmodule Brando.EntryDocument.References do
 
   # A list of other entries, such as a page's fragments: they name the entry, so
   # it is what they say now
-  defp put_records([%schema{} | _] = records, %{field: name} = assoc, {query, under}) do
+  defp put_records([%schema{} | _] = records, %{field: name, cardinality: cardinality}, {query, under}) do
     fields = schema.__schema__(:fields)
     # In the site and environment of today, wherever the version was stored
     owners = Enum.map(records, &struct(schema, Map.take(&1, fields)))
-    # One through another relation takes no query of its own
-    preload = if is_struct(assoc, HasThrough), do: under, else: {readable(query, assoc), under}
-    lists = for owner <- Repo.preload(owners, [{name, preload}]), do: Map.get(owner, name)
-    lists = if is_struct(assoc, HasThrough), do: Enum.map(lists, &only_readable/1), else: lists
-    Enum.zip_with(records, lists, &Map.put(&1, name, &2))
+    preload = if query, do: {query, under}, else: under
+    lists = for owner <- Repo.preload(owners, [{name, preload}]), do: owner |> Map.get(name) |> List.wrap()
+    unreadable = lists |> Enum.concat() |> unreadable()
+
+    Enum.zip_with(records, lists, fn record, list ->
+      list = without(list, unreadable)
+      Map.put(record, name, if(cardinality == :many, do: list, else: List.first(list)))
+    end)
   end
 
   defp fetch(ids, assoc, key, preload) do
@@ -141,23 +144,74 @@ defmodule Brando.EntryDocument.References do
         %{}
 
       ids ->
-        from(r in readable(query, assoc), where: field(r, ^key) in ^ids)
-        |> Repo.all()
-        |> Repo.preload(under)
-        |> Map.new(&{Map.get(&1, key), &1})
+        records =
+          from(r in (query || assoc.queryable), where: field(r, ^key) in ^ids) |> Repo.all() |> Repo.preload(under)
+
+        records |> without(unreadable(records)) |> Map.new(&{Map.get(&1, key), &1})
     end
   end
 
-  # What `query` gives, or every record of `assoc`, as the viewer may read them.
-  # A row without a permission of its own (a block, the link between two language
-  # versions) comes with the entry, which the viewer may read.
-  defp readable(query, %{related: related, queryable: queryable}) do
-    query = Ecto.Queryable.to_query(query || queryable)
-    if related == Identifier or Catalog.schema(related), do: Boundary.query(query, related), else: query
+  # The records the viewer may not read among `records`, which were just loaded,
+  # and all that is loaded in them: a video's thumbnail and its file are records
+  # of their own too, and so are the images in the blocks of another entry
+  defp unreadable(records) do
+    if Authorization.enabled?() and Boundary.current_scope() do
+      for {schema, ids} <- records |> referred() |> Enum.group_by(& &1.__struct__, &Map.get(&1, :id)),
+          ids = Enum.uniq(ids),
+          id <- ids -- readable(schema, ids),
+          into: MapSet.new(),
+          do: {schema, id}
+    else
+      MapSet.new()
+    end
   end
 
-  defp only_readable(records) do
-    readable = Boundary.readable_entries(for %schema{id: id} <- records, do: {schema, id})
-    Enum.filter(records, fn %schema{id: id} -> {schema, id} in readable end)
+  defp readable(Identifier, ids),
+    do: from(i in Identifier, where: i.id in ^ids, select: i.id) |> Boundary.query(Identifier) |> Repo.all()
+
+  # One without a permission of its own (the link between two language versions)
+  # comes with the entry it is in, which the viewer may read
+  defp readable(schema, ids) do
+    if Catalog.schema(schema),
+      do: for({_schema, id} <- Boundary.readable_entries(for id <- ids, do: {schema, id}), do: id),
+      else: ids
+  end
+
+  defp referred(records), do: Enum.flat_map(records, &[&1 | referred_in(&1)])
+
+  defp referred_in(record) do
+    Enum.flat_map(loaded(record), fn {_name, own?, value} ->
+      if own?, do: value |> List.wrap() |> Enum.flat_map(&referred_in/1), else: value |> List.wrap() |> referred()
+    end)
+  end
+
+  # One goes from a list, and is nil where a key names it
+  defp without(records, unreadable) do
+    if Enum.empty?(unreadable),
+      do: records,
+      else:
+        for(
+          %schema{} = record <- records,
+          {schema, Map.get(record, :id)} not in unreadable,
+          do: without_in(record, unreadable)
+        )
+  end
+
+  defp without_in(record, unreadable) do
+    Enum.reduce(loaded(record), record, fn {name, own?, value}, record ->
+      rows = List.wrap(value)
+      rows = if own?, do: Enum.map(rows, &without_in(&1, unreadable)), else: without(rows, unreadable)
+      Map.put(record, name, if(is_list(value), do: rows, else: List.first(rows)))
+    end)
+  end
+
+  # What is loaded in `record`, and whether those are rows of its own. The records
+  # of a many-to-many are not, though a document names them.
+  defp loaded(%schema{} = record) do
+    own = EntryDocument.own_relations(record) ++ schema.__schema__(:embeds)
+
+    for name <- Enum.uniq(schema.__schema__(:associations) ++ own), EntryDocument.held?(record, name) do
+      {name, name in own and not is_struct(schema.__schema__(:association, name), ManyToMany), Map.get(record, name)}
+    end
   end
 end

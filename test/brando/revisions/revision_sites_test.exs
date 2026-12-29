@@ -4,6 +4,10 @@ defmodule Brando.Revisions.RevisionSitesTest do
   # records there. Not async: the test creates two environments' schemas.
   use Brando.ConnCase, async: false
 
+  alias Brando.Authorization.Boundary
+  alias Brando.Authorization.Groups
+  alias Brando.Authorization.Scope
+  alias Brando.EntryDocument
   alias Brando.Factory
   alias Brando.Pages.Page
   alias Brando.Repo
@@ -35,8 +39,11 @@ defmodule Brando.Revisions.RevisionSitesTest do
       Tenant.Cache.clear()
     end)
 
-    [production, staging] = for key <- ~w(production staging), do: Tenant.prefix(site, tenant_environment!(site, key))
+    environments = for key <- ~w(production staging), do: tenant_environment!(site, key)
+    [production, staging] = for environment <- environments, do: Tenant.prefix(site, environment)
+
     %{user: user, page: page, image: image, production: production, staging: staging}
+    |> Map.merge(%{site: site, environment: hd(environments)})
   end
 
   test "one revision activated in two environments changes each its own", c do
@@ -71,5 +78,30 @@ defmodule Brando.Revisions.RevisionSitesTest do
 
       assert in_each.(fn -> page.().title end) == titles
     end
+  end
+
+  # Users are the installation's: no site scope grants reading them
+  test "a related user is named for a superuser in a site, and to anyone else only themselves", c do
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    reader = Factory.insert(:random_user, role: :user)
+    owner = Scope.site(c.user, c.site, c.environment)
+    keys = ["brando.admin.access", "brando.pages.read", "brando.profile.read"]
+    {:ok, group} = Groups.create(owner, %{name: "Pages"}, keys)
+    {:ok, :ok} = Groups.add_member(owner, group.id, reader.id)
+
+    updated_by = fn viewer, id ->
+      Tenant.with_prefix(c.production, fn ->
+        Boundary.with_scope(Scope.site(viewer, c.site, c.environment), fn ->
+          document = EntryDocument.own(%{Repo.get!(Page, c.page.id) | updated_by_id: id})
+          %{updated_by: user, updated_by_id: ^id} = EntryDocument.with_references(document)
+          user && user.id
+        end)
+      end)
+    end
+
+    assert updated_by.(c.user, reader.id) == reader.id
+    assert updated_by.(reader, c.user.id) == nil
+    assert updated_by.(reader, reader.id) == reader.id
   end
 end

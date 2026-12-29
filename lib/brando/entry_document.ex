@@ -335,8 +335,9 @@ defmodule Brando.EntryDocument do
   entries, that a load of the entry has (`Brando.Blueprint.preloads_for/1`), as
   they are now.
 
-  They are read as the viewer may (`Brando.Authorization.Boundary.query/2`), in one
-  query for each relation at each level of blocks, however many rows have it.
+  They are read as the viewer may (`Brando.Authorization.Boundary.readable_entries/1`),
+  those a record of the entry refers to in turn too, in as many queries however
+  many rows have the relation.
   One that is gone, or that the viewer may not read, is `nil`, and its id stays.
   A loaded record that is the one its key names is kept. What a document does
   not say is not added.
