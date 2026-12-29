@@ -145,7 +145,10 @@ defmodule BrandoAdmin.Components.Assets.ProviderVideoUploadTest do
     test "a transformer", %{other: other, video: video, params: params} do
       {:ok, socket} = BrandoAdmin.Components.Form.Transformer.mount(%Phoenix.LiveView.Socket{})
       socket = Phoenix.Component.assign(socket, :current_user, other)
-      assert {:noreply, _} = BrandoAdmin.Components.Form.Transformer.handle_event("video_upload_complete", params, socket)
+
+      assert {:reply, %{error: "The video was uploaded, but could not be added here."}, _} =
+               BrandoAdmin.Components.Form.Transformer.handle_event("video_upload_complete", params, socket)
+
       assert status(video) == :uploading
     end
   end
