@@ -928,7 +928,9 @@
     border-top: 1px solid var(--brando-line);
     background: var(--brando-surface);
 
-    &[hidden] {
+    /* A new entry is open until it is saved. One that a colleague saves stays
+       open for the editor who is in it, until they leave its fields. */
+    &[hidden]:not(:focus-within) {
       display: none;
     }
 

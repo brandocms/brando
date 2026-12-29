@@ -292,6 +292,31 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # An input's binding, and so the caret in it, goes by the name (`textSession.js`)
+  test "a new row keeps its name and its element in every page when it is saved", c do
+    {a, b} = editors(c)
+    insert(a, 0)
+    change(a, heading(0), "Zero")
+    await(fn -> hd(headings(b)) == "Zero" end)
+
+    row = fn view ->
+      [row | _] =
+        view |> render() |> Floki.parse_document!() |> Floki.find("#brochure_sections-sortable > .subform-entry")
+
+      for name <- ["id", "data-row-name", "data-row-key"], do: hd(Floki.attribute(row, name))
+    end
+
+    before = Enum.map([a, b], row)
+    assert [[id, name, name], [_, name, name]] = before
+    save(a)
+    key = "id-#{hd(stored(c.entry)).id}"
+    for view <- [a, b], do: await(fn -> row.(view) == [id, name, key] end)
+    # So it does through the next save
+    change(b, heading(2), "Two by B")
+    save(b)
+    for view <- [a, b], do: await(fn -> Enum.at(headings(view), 2) == "Two by B" and row.(view) == [id, name, key] end)
+  end
+
   test "a drag that moves several rows moves them all", c do
     {a, b} = editors(c)
     move(a, [2, 1, 0])

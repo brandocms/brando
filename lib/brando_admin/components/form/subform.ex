@@ -140,6 +140,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   <div
                     id={"#{sub_form.id}-entry"}
                     data-row-key={SubformHelpers.row_key(sub_form)}
+                    data-row-name={SubformHelpers.row_name(sub_form)}
                     class={[
                       "subform-entry",
                       @subform.style == :inline && "inline",

@@ -55,6 +55,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @shown "_rows_shown"
   @key "_key"
   @number "_persistent_id"
+  @name "_row_name"
 
   defmodule Context do
     @moduledoc "One reading of a form's rows: the entry, the registers over it and what its editor may do."
@@ -240,13 +241,19 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp named?(ctx, _, list), do: Enum.all?(rows(ctx, list), fn {_, row} -> row == nil or stored_id(row) != nil end)
 
   # LiveView numbers the rows of a list by position until a cast says
-  # otherwise, and a row's inputs are its number's.
+  # otherwise, and a row's inputs are its number's. A row that was added goes
+  # by that name when it is stored.
   defp renumbered?(ctx, list) do
-    case ctx.state.numbers[list] do
-      nil -> false
-      numbers -> ctx |> rows(list) |> Enum.with_index() |> Enum.any?(fn {{row, _}, index} -> numbers[row] != index end)
-    end
+    numbers = ctx.state.numbers[list] || %{}
+
+    ctx
+    |> rows(list)
+    |> Enum.with_index()
+    |> Enum.any?(fn {{row, stored}, index} -> Map.get(numbers, row, index) != index or renamed?(row, stored) end)
   end
+
+  defp renamed?(_, nil), do: false
+  defp renamed?(row, stored), do: (id = stored_id(stored)) != nil and row != "id-#{id}"
 
   defp list_params(ctx, %{cardinality: :one} = spec, list, purpose) do
     case rows(ctx, list) do
@@ -278,6 +285,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
       end
 
     params = if purpose == :collect, do: params, else: number(params, ctx, list, row)
+    params = if purpose != :collect and renamed?(row, stored), do: Map.put(params, @name, row), else: params
 
     ctx
     |> leaves(list, {row, stored})
@@ -671,6 +679,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
     do: %{state | history: Enum.take_while(state.history, fn {at, _} -> at >= rev end)}
 
   def acknowledged(state, _), do: state
+
+  @doc "The name of a stored row that was added under another: what its editors know it by, while its key becomes its id."
+  def name(%Changeset{params: %{@name => name}}), do: name
+  def name(_), do: nil
 
   @doc "The revision an event's params were drawn at."
   def event_rev(%{@rev => rev}) do

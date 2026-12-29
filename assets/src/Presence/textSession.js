@@ -67,21 +67,22 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
 
   // The keys of the rows an input of the entry's form is in, from the
   // outside in. Null when one of them has none.
-  function rows(input) {
+  function rows(input, key = row => row.dataset.rowKey) {
     if (input.form !== hook.$form) return null
     const keys = []
     for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
-      keys.unshift(row.dataset.rowKey)
+      keys.unshift(key(row))
     }
     return keys.length && keys.length === input.name.match(/\[\d+\]/g)?.length ? keys : null
   }
 
   // LiveView can reuse the same input name and element for a different
-  // row, and a row that moves gives its inputs other names. Its ancestors
-  // have already been patched when the input is visited.
+  // row, and a row that moves gives its inputs other names. A new row's key
+  // becomes its id when anyone saves it; its name stays. Its ancestors have
+  // already been patched when the input is visited.
   function identity(input) {
     const row = input.closest('[data-row-key], [data-table-row-key]')
-    const keys = rows(input)
+    const keys = rows(input, row => row.dataset.rowName ?? row.dataset.rowKey)
     const name = keys ? [...keys, input.name.replace(/\[\d+\]/g, '[]')] : [row?.dataset.rowKey ?? row?.dataset.tableRowKey, input.name]
     return [root.dataset.textSession, input.form?.id, ...name].join('/')
   }

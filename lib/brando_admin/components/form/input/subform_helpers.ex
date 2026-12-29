@@ -116,6 +116,13 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def row_key(_entry), do: nil
 
   @doc """
+  What stays the same of a row while its editors have it open: its key, and
+  after its first save the key it had before. The browser tells by it that an
+  input is still in the row it was in.
+  """
+  def row_name(%Phoenix.HTML.Form{source: source} = form), do: Rows.name(source) || row_key(form)
+
+  @doc """
   The media record a row's changeset holds under `field`, nil when it isn't
   loaded. A row of an embed is no stored record, so Ecto has no empty value
   for a relation it was not given.
