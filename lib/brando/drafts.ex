@@ -331,7 +331,12 @@ defmodule Brando.Drafts do
   # An environment copy replaces the entries, and copying them back brings
   # them back: work on the ones before it is kept for a while
   defp not_of_replaced_content(drafts, scope) do
-    content_id = with {:ok, id} <- Registry.content_id(scope), do: id, else: (_ -> nil)
+    content_id =
+      case Registry.content_id(scope) do
+        {:ok, id} -> id
+        :error -> nil
+      end
+
     kept_since = DateTime.add(DateTime.utc_now(), -@replaced_content_days, :day)
 
     recent =
