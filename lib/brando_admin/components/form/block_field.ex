@@ -25,7 +25,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   `fetch_root_blocks` materializes every root changeset from the op store in
   one pass (`Ops.materialize_root/2`) and answers the Form — there is no
-  gather protocol. After a completed save, `reload_all_blocks/2` re-seeds
+  gather protocol. After a completed save, `reload_all_blocks/3` re-seeds
   mounted roots through the `replace_form` cascade (fresh db ids), the only
   sanctioned parent→child form handoff after mount. Roots that provably hold
   the saved rows already are skipped.
