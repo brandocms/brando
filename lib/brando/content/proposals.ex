@@ -108,6 +108,7 @@ defmodule Brando.Content.Proposals do
   alias Brando.Content.Transfer.Error
   alias Brando.Content.Var
   alias Brando.Drafts.Params
+  alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.Translations
   alias Brando.Translations.Sync
@@ -4343,7 +4344,7 @@ defmodule Brando.Content.Proposals do
           entry = lock_target!(target, target in entries, actor),
           do: entry
 
-    Transfer.lock_records!(%{fields: Enum.map(locked, &%{entry: Baseline.complete(&1)}), bindings: %{}})
+    Transfer.lock_records!(%{fields: Enum.map(locked, &%{entry: EntryDocument.complete(&1)}), bindings: %{}})
 
     groups = for {key, schema, id} <- saved, group = undone_group(key, schema, id, mappings), do: group
     groups |> Enum.uniq() |> Enum.sort() |> Enum.each(&Translations.lock_group!/1)
@@ -5454,8 +5455,8 @@ defmodule Brando.Content.Proposals do
 
   # Its number, and whether it holds the entry as it is
   defp active_revision({schema, id}, entry) do
-    case Brando.Revisions.get_active_revision(schema, id) do
-      {:ok, {_revision, {number, revision}}} -> {number, Baseline.revision_of?(revision, entry)}
+    case Brando.Revisions.get_document(schema, id, :active) do
+      {:ok, {%{revision: number}, document}} -> {number, Baseline.revision_of?(document, entry)}
       _ -> nil
     end
   rescue

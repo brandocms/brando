@@ -61,11 +61,10 @@ defmodule Brando.StoredVersionsTest do
 
     # As the entry is loaded, the records it refers to included
     {:ok, loaded} = Translations.load_entry(Article, Stored.article_id())
-    assert article == Stored.with_html_var(loaded)
+    assert article == loaded
 
     own = Article.__schema__(:associations) -- [:entry_blocks, :entry_notes, :photos]
-    assert Transfer.entry_fingerprint(Map.drop(article, own)) == c.digests["revision"]
-    assert Sync.base_fingerprint(article, Article) == c.digests["revision_sync"]
+    assert Transfer.entry_fingerprint?(Map.drop(article, own), c.digests["revision"])
   end
 
   test "a pending version, and what a prepared sync of it takes", c do

@@ -32,6 +32,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Content.Var
   alias Brando.Drafts.Params
+  alias Brando.EntryDocument
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
   alias Brando.Repo
@@ -557,7 +558,7 @@ defmodule Brando.Content.Proposals.UndoTest do
     test "is put back with them", c do
       before = owned(c.article.id)
       %{document: document} = Article |> Repo.get!(c.article.id) |> Baseline.document()
-      {:ok, document} = Revisions.decode_snapshot(document, Article, c.article.id)
+      {:ok, document} = EntryDocument.decode(document, Article, c.article.id)
 
       {:ok, naming} = Brando.Content.get_identifier(Page, c.naming)
       [related] = Repo.preload(c.link, :related_entries).related_entries
@@ -578,7 +579,7 @@ defmodule Brando.Content.Proposals.UndoTest do
       %{id: block_id} = Repo.get_by!(Brando.Content.Block, uid: c.first)
       Repo.insert!(%ArticleAuthorLink.Blocks{entry_id: c.link.id, block_id: block_id, sequence: 0})
       %{document: document} = Article |> Repo.get!(c.article.id) |> Baseline.document()
-      {:ok, document} = Revisions.decode_snapshot(document, Article, c.article.id)
+      {:ok, document} = EntryDocument.decode(document, Article, c.article.id)
 
       Repo.delete!(Repo.get!(ArticleAuthorLink, c.link.id))
       without = owned(c.article.id)

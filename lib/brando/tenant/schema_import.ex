@@ -89,6 +89,7 @@ defmodule Brando.Tenant.SchemaImport do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.EntryDocument
   alias Brando.Environments.SchemaCloner.Postgres, as: SchemaCloner
   alias Brando.Environments.StructureCloner.Postgres, as: StructureCloner
   alias Brando.Tenant.SharedTables
@@ -638,9 +639,10 @@ defmodule Brando.Tenant.SchemaImport do
     end
   end
 
-  # Revisions and pending translations keep the entry as a term. In each
-  # struct, the user fields are its table's columns with a foreign key to
-  # users.
+  # Revisions and pending translations keep the entry as a term
+  # (`Brando.EntryDocument`), and each row keeps the format it was written in.
+  # In each struct, the user fields are its table's columns with a foreign key
+  # to users.
   defp remap_snapshots!(target, references, mapping, creator_id) do
     keys = keys_by_table(references)
     lookup = Map.new(mapping, &{&1.source_id, &1.target_id})
@@ -663,17 +665,16 @@ defmodule Brando.Tenant.SchemaImport do
   end
 
   defp remap_snapshot!([ctid, binary], update, keys, lookup, creator_id) do
-    with {:ok, term} <- decode(binary) do
-      remapped = remap_value(term, MapSet.new(), keys, lookup, creator_id)
-      if remapped != term, do: query!(update, [Brando.Utils.term_to_binary(remapped), ctid])
-      :ok
+    case EntryDocument.rewrite(binary, &remap_value(&1, MapSet.new(), keys, lookup, creator_id)) do
+      {:ok, ^binary} -> :ok
+      {:ok, remapped} -> put_snapshot!(update, remapped, ctid)
+      {:error, _} -> :error
     end
   end
 
-  defp decode(binary) do
-    {:ok, Brando.Utils.binary_to_term(binary)}
-  rescue
-    _ -> :error
+  defp put_snapshot!(update, binary, ctid) do
+    query!(update, [binary, ctid])
+    :ok
   end
 
   defp keys_by_table(references) do

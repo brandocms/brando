@@ -28,6 +28,7 @@ defmodule Brando.Translations do
   alias Brando.Blueprint.Unique
   alias Brando.Content.Blocks
   alias Brando.Content.Identifier
+  alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.RichText.IdentifierLinks
   alias Brando.Translations.Group
@@ -1897,7 +1898,7 @@ defmodule Brando.Translations do
           source_fingerprint: result.source_fingerprint,
           base_fingerprint: result.base_fingerprint,
           schema_version: schema_version(schema),
-          payload: Utils.term_to_binary(result.payload),
+          payload: EntryDocument.store(result.payload),
           notes: result.notes,
           status: :pending
         })
@@ -1987,11 +1988,15 @@ defmodule Brando.Translations do
   end
 
   @doc """
-  Decodes a pending version's payload into the entry struct. A var stored as
-  `html` (before brando_225) comes back as `rich_text`, as the entry has it.
+  A pending version's payload as the entry's document (`Brando.EntryDocument`):
+  without the records it refers to. Raises for one that cannot be read.
   """
-  def decode_payload(%PendingVersion{payload: payload}),
-    do: payload |> :erlang.binary_to_term([:safe]) |> Brando.Content.Var.Type.rename_in()
+  def decode_payload(%PendingVersion{payload: payload}) do
+    case EntryDocument.decode(payload) do
+      {:ok, document} -> document
+      {:error, problem} -> raise ArgumentError, "the payload cannot be read: #{inspect(problem)}"
+    end
+  end
 
   @doc """
   A pending version's content for `entry`, the translation it was computed
@@ -2015,7 +2020,9 @@ defmodule Brando.Translations do
         fields -> fields
       end
 
-    struct(entry, Map.take(payload, Sync.pending_keys(entry.__struct__) -- obfuscated))
+    entry
+    |> struct(Map.take(payload, Sync.pending_keys(entry.__struct__) -- obfuscated))
+    |> EntryDocument.unload_moved()
   end
 
   defp obfuscated_fields(%schema{}) do
@@ -2480,7 +2487,8 @@ defmodule Brando.Translations do
     ArgumentError -> false
   end
 
-  # Whether every record in a payload has every relation its schema has. One
+  # Whether every record in a payload has every relation of its own
+  # (`EntryDocument.relations/1`; the records it refers to are not in it). One
   # that lacks a relation (stored before the schema got it, or damaged) is
   # not one whose relation is empty: read so, its save would delete the
   # translation's rows. A field it lacks is no reason to compute it again:
@@ -2490,7 +2498,7 @@ defmodule Brando.Translations do
   defp complete?(%schema{} = record) do
     relations =
       if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1),
-        do: schema.__schema__(:associations) ++ schema.__schema__(:embeds),
+        do: EntryDocument.relations(schema) ++ schema.__schema__(:embeds),
         else: []
 
     Enum.all?(relations, &is_map_key(record, &1)) and record |> Map.from_struct() |> Map.values() |> complete?()
