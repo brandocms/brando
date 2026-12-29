@@ -195,8 +195,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       `key`, unless its card is gone;
     * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back. One
       made just now, which the form hasn't drawn, goes by `pick_key/1`;
-    * `{:toggle, row}`: a picture that a picker shows as chosen, or not, was
-      clicked;
+    * `{:click, row, params}`: the image or video of `row`, a picture, was
+      clicked in a picker, which sent `params` (`SubformHelpers.pick?/2`);
     * `{:upload, ref, entry}`: the upload `ref` puts `entry`, a struct, in last.
 
   `field` can be `{fields, key, nested}`, the list `nested` in the row `key`,
@@ -228,10 +228,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp use_inputs(socket, _, _, _), do: socket
 
   # What a new row points to, as the component that made it has loaded it
-  defp keep_records(socket, {:insert, row, _}), do: put_state(socket, Rows.keep_records(state(socket), [row]))
-
-  defp keep_records(socket, {op, row}) when op in [:pick, :toggle],
+  defp keep_records(socket, {op, row, _}) when op in [:insert, :click],
     do: put_state(socket, Rows.keep_records(state(socket), [row]))
+
+  defp keep_records(socket, {:pick, row}), do: put_state(socket, Rows.keep_records(state(socket), [row]))
 
   defp keep_records(socket, {:upload, _, entry}), do: put_state(socket, Rows.keep_records(state(socket), [entry]))
 
@@ -259,7 +259,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   # A choice in a one-to-one row that nobody has started starts it, and the
   # first picture in a gallery field its gallery
-  defp start_rows(socket, field, op) when elem(op, 0) in [:insert, :pick, :toggle, :upload] do
+  defp start_rows(socket, _, {:click, _, %{"pick" => pick}}) when pick in [false, "false"], do: socket
+
+  defp start_rows(socket, field, op) when elem(op, 0) in [:insert, :pick, :click, :upload] do
     ctx = context(socket)
 
     around =

@@ -147,8 +147,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
     `config` (`{:config, "alt"}`). `{:put, key, %{config: map}}` has the
     settings that changed alone, nil for one that is removed.
   - `Input.Gallery` draws from the form and holds no pictures of its own. It
-    sends the form operations, which name a picture by its key: `{:toggle, row}`
-    (the picker), `{:insert, row, :last}`, `{:remove, key}`, `{:reorder, keys}`
+    sends the form operations, which name a picture by its key: `{:click, row,
+    params}` (in the picker), `{:insert, row, :last}`, `{:remove, key}`, `{:reorder, keys}`
     and `{:put, key, values}`. An upload's picture is named by the upload
     (`{:upload, ref, object}`), so it is added once, whichever form it lands in.
   - Whoever put a picture in is its creator, whoever saves it.

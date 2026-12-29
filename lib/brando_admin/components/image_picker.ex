@@ -798,7 +798,10 @@ defmodule BrandoAdmin.Components.ImagePicker do
           # Marked at once, before the round trip through the field; the
           # selection state the picker pushes back then confirms it.
           @multi ->
-            "selected" |> JS.toggle_class() |> JS.push("select_image", target: @event_target)
+            "b:media-picker:click"
+            |> JS.dispatch()
+            |> JS.toggle_class("selected")
+            |> JS.push("select_image", target: @event_target)
 
           @from_library ->
             "pick_library_image"

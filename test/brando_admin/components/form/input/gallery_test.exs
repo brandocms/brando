@@ -39,7 +39,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTest do
     assert {:noreply, _} = Gallery.handle_event("select_image", %{"id" => to_string(image.id)}, socket)
 
     assert_receive {:phoenix, :send_update,
-                    {{Form, ^form_id}, %{action: :edit_rows, field: field, ops: [{:toggle, row}]}}}
+                    {{Form, ^form_id}, %{action: :edit_rows, field: field, ops: [{:click, row, _}]}}}
 
     assert Changeset.get_field(row, :image_id) == image.id
     field

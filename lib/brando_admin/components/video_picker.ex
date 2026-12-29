@@ -1072,7 +1072,7 @@ defmodule BrandoAdmin.Components.VideoPicker do
       data-id={@video.id}
       phx-click={
         if @multi,
-          do: JS.push("select_video", target: @event_target),
+          do: "b:media-picker:click" |> JS.dispatch() |> JS.push("select_video", target: @event_target),
           else: JS.push("select_video", target: @event_target) |> toggle_drawer("#video-picker")
       }
       phx-value-id={@video.id}

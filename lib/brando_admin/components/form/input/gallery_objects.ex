@@ -156,7 +156,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     {:noreply, socket}
   end
 
-  def handle_event("select_image", %{"id" => id}, socket), do: {:noreply, toggle(socket, :image, id)}
+  def handle_event("select_image", %{"id" => id} = params, socket), do: {:noreply, click(socket, :image, id, params)}
 
   def handle_event("open_video_picker", _, socket) do
     send_update(VideoPicker,
@@ -170,11 +170,11 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     {:noreply, socket}
   end
 
-  def handle_event("select_video", %{"id" => id}, socket), do: {:noreply, toggle(socket, :video, id)}
+  def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
   def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
 
   defp add(socket, type, id), do: with_row(socket, type, id, &{:insert, &1, :last})
-  defp toggle(socket, type, id), do: with_row(socket, type, id, &{:toggle, &1})
+  defp click(socket, type, id, params), do: with_row(socket, type, id, &{:click, &1, params})
 
   defp with_row(socket, type, id, op) do
     case Media.row(type, id, socket.assigns.current_user) do

@@ -290,6 +290,32 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       assert pictures(a) == [{ferry.id, "Second"}, {reef.id, nil}]
     end
 
+    # The page says what it showed at the click (`b:media-picker:click`)
+    test "changes nothing when a colleague has made the same choice since", c do
+      [quay, ferry, reef] = c.images
+      {a, b} = editors(c)
+      click = fn view, image, pick -> hook(view, "select_image", %{"id" => image.id, "pick" => pick}) end
+
+      pick(b, reef)
+      await(fn -> length(keys(a)) == 4 end)
+      click.(a, reef, "true")
+      expected = [{quay.id, "First"}, {ferry.id, "Second"}, {quay.id, "Last"}, {reef.id, nil}]
+      assert pictures(a) == expected
+
+      click.(b, quay, "false")
+      await(fn -> length(keys(a)) == 2 end)
+      click.(a, quay, "false")
+      ends_with(c, [a, b], [{ferry.id, "Second"}, {reef.id, nil}])
+    end
+
+    test "that lets go of an image starts no gallery", c do
+      entry = article(hd(c.users), nil)
+      a = open(c.conns.a, entry)
+      hook(a, "select_image", %{"id" => hd(c.images).id, "pick" => "false"})
+      save(a)
+      assert Repo.reload!(entry).photos_id == nil
+    end
+
     test "opened from elsewhere keeps what that shows", c do
       [quay, ferry, _] = c.images
       a = open(c.conns.a, c.entry)

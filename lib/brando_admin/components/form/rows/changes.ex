@@ -643,14 +643,15 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     op(ctx, list, {:insert, row, :last}, opts)
   end
 
-  # A click on an image or a video in the picker, which shows it as chosen or
-  # not. Letting go of one takes out every use of it.
-  def op(ctx, list, {:toggle, row}, opts) do
+  # Letting go of an image or a video takes out every use of it
+  def op(ctx, list, {:click, row, params}, opts) do
     [{column, id}] = for {column, id} <- Rows.values(row, [:image_id, :video_id]), id, do: {column, to_string(id)}
+    uses = for {key, _} = held <- Rows.rows(ctx, list), to_string(Rows.value(ctx, list, held, column)) == id, do: key
 
-    case for {key, _} = held <- Rows.rows(ctx, list), to_string(Rows.value(ctx, list, held, column)) == id, do: key do
-      [] -> op(ctx, list, {:insert, row, :last}, opts)
-      keys -> op(ctx, list, {:unpick, keys}, opts)
+    case {SubformHelpers.pick?(params, uses != []), uses} do
+      {true, []} -> op(ctx, list, {:insert, row, :last}, opts)
+      {true, _} -> []
+      {false, uses} -> op(ctx, list, {:unpick, uses}, opts)
     end
   end
 

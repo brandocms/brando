@@ -638,7 +638,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     # What the gallery input sends for pictures picked in the asset browser
     defp pick_pictures(view, index, images) do
       %{"id" => id} = Enum.at(rows(view), index)
-      ops = for image <- images, do: {:toggle, Ecto.Changeset.change(%Brando.Galleries.GalleryObject{image_id: image.id})}
+      ops = for image <- images, do: {:click, Ecto.Changeset.change(%Brando.Galleries.GalleryObject{image_id: image.id}), %{}}
       update = [id: "tour_form", action: :edit_rows, field: {[:stops], "id-#{id}", :photos}, ops: ops]
       Phoenix.LiveView.send_update(view.pid, Form, update)
       settle(view)
