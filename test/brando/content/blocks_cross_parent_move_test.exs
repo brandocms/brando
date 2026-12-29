@@ -2,10 +2,11 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
   # Regression coverage for the outline's cross-parent move at SAVE time.
   #
   # Moving a persisted child between two containers reparents it in the op
-  # store ({:insert_child} with a known uid → {:move_to_parent}). At save,
-  # the old parent's cast no longer lists the child (children are
+  # store ({:move_to_parent}), which holds what changed in it. At save, the
+  # old parent's cast no longer lists the child (children are
   # on_replace: :delete_if_exists → row deleted) while the new parent's cast
-  # sees an unknown id → fresh insert (:id is not castable on children).
+  # sees an unknown id → fresh insert (:id is not castable on children) of
+  # everything the child holds (`BlockField.fill_moved/3`).
   # The MOVE must survive that mechanic: content ends up under the new
   # parent, nothing is duplicated, nothing is lost.
   use ExUnit.Case, async: true
@@ -13,6 +14,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
 
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Factory
+  alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -60,23 +62,20 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     {page, entry_blocks}
   end
 
+  # The rows as the form loads them
   defp preloaded_entry_blocks(page_id) do
-    import Ecto.Query
+    import Ecto.Query, only: [from: 2]
 
-    # same tree preload the form uses — every level's children loaded
-    Brando.Pages.Page.Blocks
-    |> where([eb], eb.entry_id == ^page_id)
-    |> order_by([eb], eb.sequence)
-    |> Brando.Repo.all()
-    |> Brando.Repo.preload(
-      block: [
-        :vars,
-        :refs,
-        :table_rows,
-        :block_identifiers,
-        children: &ContentBlocks.preload_child_trees/1
-      ]
-    )
+    {:entry_blocks, query} =
+      Brando.Pages.Page |> Brando.Content.BlockPreloads.for_schema() |> List.keyfind(:entry_blocks, 0)
+
+    Brando.Repo.all(from(eb in query, where: eb.entry_id == ^page_id))
+  end
+
+  # The move BlockField's move_child sends
+  defp move(ops, child, parent_uid) do
+    {:ok, ops} = Ops.apply_op(ops, {:move_to_parent, child.uid, parent_uid, 0, Ops.saved_names(child)})
+    ops
   end
 
   # the exact save path BlockField's fetch_root_blocks + the Form run:
@@ -88,6 +87,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     root_changesets =
       Enum.map(ops.order, fn uid ->
         {:ok, params} = Ops.materialize_root(ops, uid)
+        params = BlockField.fill_moved(params, entry_blocks, user.id)
         # recursive?: true, exactly as BlockField's save clause does — the
         # default cast drops "children" params entirely
         by_uid[uid]
@@ -120,22 +120,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     assert child.uid == "childC"
     original_child_id = child.id
 
-    # A move to another parent lands as insert_child with a known uid
-    # (reparent). The diff below stands in for the child's CURRENT content —
-    # which is what BlockField's move_child ships: it materializes the child
-    # from the op store rather than from the parent's mount-time seed form. See "a child edited before an
-    # outline move keeps its edits" for the case where the two differ.
-    ops = Ops.from_entry_blocks(entry_blocks)
-
-    child_diff = %{
-      "uid" => "childC",
-      "type" => "module",
-      "active" => true,
-      "description" => "the moving child",
-      "creator_id" => user.id
-    }
-
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childC", 0, child_diff})
+    ops = entry_blocks |> Ops.from_entry_blocks() |> move(child, "containerB")
 
     assert {:ok, _page} = save_from_ops(page, entry_blocks, ops, user)
 
@@ -378,10 +363,6 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     assert kid.description == "brand new child"
   end
 
-  # The move materializes the child from the op store. Shipping
-  # `children_forms[uid].source` — a mount-time seed — as the moved child's
-  # content would make the target re-register that stale diff and discard
-  # every edit made before the move.
   test "a child edited before an outline move keeps its edits" do
     user = Factory.insert(:random_user)
     {page, _} = insert_page_with_containers(user)
@@ -392,12 +373,10 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     # the user edits the child while it still sits under containerA
     {:ok, ops} = Ops.apply_op(ops, {:update, "childC", %{"description" => "edited before moving"}})
 
-    # ... then drags it to containerB. The move ships what the store holds now,
-    # which is what `Ops.materialize_child/2` returns.
-    assert {:ok, moved_params} = Ops.materialize_child(ops, "childC")
-    assert moved_params["description"] == "edited before moving"
-
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childC", 0, moved_params})
+    # ... then drags it to containerB, and goes on there
+    [%{block: %{children: [child]}} | _] = entry_blocks
+    ops = move(ops, child, "containerB")
+    {:ok, ops} = Ops.apply_op(ops, {:set_field, "childC", ["anchor"], "after", nil})
 
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
@@ -405,8 +384,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     assert [%{block: %{children: []}}, %{block: %{uid: "containerB", children: [moved]}}] = reloaded
     assert moved.uid == "childC"
 
-    assert moved.description == "edited before moving",
-           "the edit made before the move must survive it"
+    assert {moved.description, moved.anchor} == {"edited before moving", "after"}
   end
 
   # Containers A (holding `child`) and B, empty.
@@ -438,10 +416,8 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     end
   end
 
-  # The move ships the child as BlockField's move_child builds it, a
-  # changeset over its row (`Ops.block_diff_params/1`), which holds only its
-  # changes. Under the new parent the child is a new row, so whatever it did
-  # not change has to travel too.
+  # The store holds only what changed in the child. Under the new parent it is
+  # a new row, so whatever it did not change has to be saved with it too.
   test "a moved child keeps its refs, vars and fields it did not change" do
     user = Factory.insert(:random_user)
     page = Factory.insert(:page, creator: user)
@@ -486,11 +462,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     [%{block: %{children: [row]}} | _] = entry_blocks
     ops = Ops.from_entry_blocks(entry_blocks)
 
-    # as BlockField's move_child does it
-    {:ok, params} = Ops.materialize_child(ops, "childR")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childR", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
 
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
@@ -552,13 +524,9 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
 
     entry_blocks = preloaded_entry_blocks(page.id)
     [%{block: %{children: [row]}} | _] = entry_blocks
-    row = Brando.Repo.preload(row, [:vars, table_rows: :vars], force: true)
     ops = Ops.from_entry_blocks(entry_blocks)
 
-    {:ok, params} = Ops.materialize_child(ops, "childS")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childS", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
 
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
@@ -575,6 +543,47 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
            }
 
     assert [%{vars: [%{key: "cell", value: nil}]}] = Brando.Repo.preload(moved, table_rows: :vars).table_rows
+  end
+
+  # One typed there is somebody's: it is refused, not left empty
+  test "a value typed in a moved child that its definition refuses stops the save" do
+    user = Factory.insert(:random_user)
+    page = Factory.insert(:page, creator: user)
+
+    module =
+      module_with_vars!(user, [%{type: "date", key: "day", label: "Day"}, %{type: "color", key: "tint", label: "Tint"}])
+
+    vars = [{"day", :date, "1980-01-01"}, {"tint", :color, "not a colour"}]
+
+    vars =
+      for {key, type, value} <- vars,
+          do: %{key: key, label: %{"en" => key}, type: type, value: value, creator_id: user.id}
+
+    insert_containers(page, user, %{
+      uid: "childD",
+      type: :module,
+      module_id: module.id,
+      active: true,
+      source: "Elixir.Brando.Pages.Page.Blocks",
+      creator_id: user.id,
+      sequence: 0,
+      vars: vars,
+      children: []
+    })
+
+    entry_blocks = preloaded_entry_blocks(page.id)
+    [%{block: %{children: [row]}} | _] = entry_blocks
+    ops = entry_blocks |> Ops.from_entry_blocks() |> move(row, "containerB")
+    names = [%{"key" => "day"}, %{"key" => "tint"}]
+    type = &Ops.apply_op(&1, {:set_field, "childD", [{:at, "vars", {"key", "day"}, names}, "value"], &2, nil})
+
+    {:ok, typed} = type.(ops, "the eighties")
+    assert {:error, _changeset} = save_from_ops(page, entry_blocks, typed, user)
+
+    {:ok, typed} = type.(ops, "1990-01-01")
+    assert {:ok, _} = save_from_ops(page, entry_blocks, typed, user)
+    assert [_, %{block: %{children: [moved]}}] = preloaded_entry_blocks(page.id)
+    assert Map.new(moved.vars, &{&1.key, &1.value}) == %{"day" => "1990-01-01", "tint" => nil}
   end
 
   # A moved child's ref keeps its saved gallery by id; that must not drop the
@@ -606,7 +615,6 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
 
     entry_blocks = preloaded_entry_blocks(page.id)
     [%{block: %{children: [row]}} | _] = entry_blocks
-    row = Brando.Repo.preload(row, refs: [gallery: :gallery_objects])
     [%{id: ref_id, gallery: %{id: gallery_id, gallery_objects: [%{id: object_id}]}}] = row.refs
     ops = Ops.from_entry_blocks(entry_blocks)
 
@@ -618,10 +626,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
 
     {:ok, ops} = Ops.apply_op(ops, {:update, "childG", %{"refs" => [%{"id" => ref_id, "gallery" => gallery}]}})
 
-    {:ok, params} = Ops.materialize_child(ops, "childG")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childG", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     assert [%{block: %{children: []}}, %{block: %{children: [moved]}}] = preloaded_entry_blocks(page.id)
@@ -659,7 +664,6 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
 
     entry_blocks = preloaded_entry_blocks(page.id)
     [%{block: %{children: [row]}} | _] = entry_blocks
-    row = Brando.Repo.preload(row, refs: [gallery: :gallery_objects])
     [%{id: ref_id, gallery: %{id: gallery_id}}] = row.refs
     assert gallery_id
     ops = Ops.from_entry_blocks(entry_blocks)
@@ -669,11 +673,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     removed = row |> Changeset.change() |> Changeset.put_assoc(:refs, [ref_cs])
     {:ok, ops} = Ops.apply_op(ops, {:update, "childX", Ops.changes_to_params(removed)})
 
-    {:ok, params} = Ops.materialize_child(ops, "childX")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    assert [%Changeset{changes: %{gallery: nil}}] = Changeset.get_change(block_cs, :refs)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childX", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     assert [%{block: %{children: []}}, %{block: %{children: [moved]}}] = preloaded_entry_blocks(page.id)
@@ -709,13 +709,9 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     insert_containers(page, user, child)
     entry_blocks = preloaded_entry_blocks(page.id)
     [%{block: %{children: [row]}} | _] = entry_blocks
-    row = Brando.Repo.preload(row, [vars: :gallery, table_rows: [vars: :gallery]], force: true)
     ops = Ops.from_entry_blocks(entry_blocks)
 
-    {:ok, params} = Ops.materialize_child(ops, "childV")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childV", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     assert [%{block: %{children: []}}, %{block: %{children: [moved]}}] = preloaded_entry_blocks(page.id)
@@ -764,10 +760,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     [%{block: %{children: [row]}} | _] = entry_blocks
     ops = Ops.from_entry_blocks(entry_blocks)
 
-    {:ok, params} = Ops.materialize_child(ops, "childS")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childS", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     assert [%{block: %{children: []}}, %{block: %{children: [moved]}}] = preloaded_entry_blocks(page.id)
@@ -807,17 +800,13 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     insert_containers(page, user, child)
     entry_blocks = preloaded_entry_blocks(page.id)
     [%{block: %{children: [row]}} | _] = entry_blocks
-    row = Brando.Repo.preload(row, [vars: :gallery], force: true)
     [picked_var, cleared_var] = Enum.sort_by(row.vars, &(&1.key != "picked"))
     ops = Ops.from_entry_blocks(entry_blocks)
 
     vars = [%{"id" => picked_var.id, "gallery_id" => picked.id}, %{"id" => cleared_var.id, "gallery_id" => nil}]
     {:ok, ops} = Ops.apply_op(ops, {:update, "childP", %{"vars" => vars}})
 
-    {:ok, params} = Ops.materialize_child(ops, "childP")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childP", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerB")
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     assert [%{block: %{children: []}}, %{block: %{children: [moved]}}] = preloaded_entry_blocks(page.id)
@@ -873,10 +862,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     [_, %{block: %{children: [row]}}] = entry_blocks
     ops = Ops.from_entry_blocks(entry_blocks)
 
-    {:ok, params} = Ops.materialize_child(ops, "childE")
-    block_cs = Brando.Content.Block.recursive_block_changeset(row, params, user.id)
-    moved_cs = BrandoAdmin.Components.Form.BlockField.moved_child_changeset(block_cs, user.id)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerA", "childE", 0, Ops.block_diff_params(moved_cs)})
+    ops = move(ops, row, "containerA")
     assert {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     assert [%{block: %{children: [moved]}}, %{block: %{children: []}}] = preloaded_entry_blocks(page.id)
@@ -899,8 +885,8 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     {page, _} = insert_page_with_containers(user)
 
     entry_blocks = preloaded_entry_blocks(page.id)
-    ops = Ops.from_entry_blocks(entry_blocks)
-    {:ok, ops} = Ops.apply_op(ops, {:insert_child, "containerB", "childC", 0, %{"uid" => "childC"}})
+    [%{block: %{children: [child]}} | _] = entry_blocks
+    ops = entry_blocks |> Ops.from_entry_blocks() |> move(child, "containerB")
     {:ok, _} = save_from_ops(page, entry_blocks, ops, user)
 
     # a fresh session: re-init from persisted state, save untouched

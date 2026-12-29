@@ -340,7 +340,8 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   another removes one, an override can be left with a placement its copy no
   longer has. An override whose uid names one of the gallery's objects
   (`object_uid/1`: the gallery's own, not one copied from another gallery)
-  takes that object's placement.
+  takes that object's placement. The others close the gap the removed copy
+  left, when there is one for each copy still there.
   """
   def settle(%{"data" => %{"data" => %{"gallery_object_overrides" => overrides}}} = params)
       when is_map(overrides) or is_list(overrides) do
@@ -348,7 +349,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
 
     overrides =
       case final_objects(params["gallery"]) do
-        {:ok, objects} -> place_by_uid(overrides, objects)
+        {:ok, objects} -> overrides |> place_by_uid(objects) |> close_gaps(objects)
         :error -> overrides
       end
 
@@ -416,6 +417,21 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     if is_list(overrides),
       do: Enum.map(overrides, place),
       else: Map.new(overrides, fn {index, override} -> {index, place.(override)} end)
+  end
+
+  defp close_gaps(overrides, objects) do
+    copies = objects |> Enum.map(&param_media_key/1) |> Enum.frequencies()
+    rows = if is_list(overrides), do: overrides, else: Map.values(overrides)
+
+    moves =
+      for {{type, id} = key, held} <- Enum.group_by(rows, &media_key/1, &placement/1),
+          count = length(held),
+          count == copies[key] and Enum.all?(held) and Enum.max(held) >= count,
+          {old, new} <- held |> Enum.sort() |> Enum.with_index(),
+          into: %{},
+          do: {{type, id, old}, if(count > 1, do: new)}
+
+    if moves == %{}, do: overrides, else: move_overrides(overrides, moves)
   end
 
   defp param_object_uid(%{} = object) do
