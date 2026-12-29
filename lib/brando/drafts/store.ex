@@ -571,13 +571,14 @@ defmodule Brando.Drafts.Store do
       held = from(e in RecoveryEdit, where: e.draft_id in ^ids and not is_nil(e.value))
       edits = held |> Repo.all(@no_log) |> Enum.group_by(& &1.draft_id)
 
-      for %{id: id} = header <- headers do
-        edits = Map.get(edits, id, [])
-        taken = for %{collected: collected} = edit <- edits, collected != nil and collected >= edit.operation, do: edit
-        draft = %{id: id, owner_id: header.owner_id, form_name: header.form_name}
-        Map.merge(draft, %{addresses: Enum.map(edits, & &1.address), taken: Enum.map(taken, & &1.address)})
-      end
+      for %{id: id} = header <- headers, do: taken_over(header, Map.get(edits, id, []))
     end)
+  end
+
+  defp taken_over(header, edits) do
+    taken = Enum.filter(edits, &(&1.collected != nil and &1.collected >= &1.operation))
+    addresses = %{addresses: Enum.map(edits, & &1.address), taken: Enum.map(taken, & &1.address)}
+    header |> Map.take([:id, :owner_id, :form_name]) |> Map.merge(addresses)
   end
 
   @doc """
