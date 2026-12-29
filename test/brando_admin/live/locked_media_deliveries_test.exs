@@ -887,6 +887,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
 
       assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)
 
+      view |> form(@form) |> render_change(%{"article" => %{"title" => "Saved"}})
       save(view)
       assert {saved(article).cover_id, saved_gallery_images(article)} == {revised.id, [other.id]}
     end

@@ -218,6 +218,15 @@ defmodule Brando.EditSession.Data do
     end
   end
 
+  @doc "The rows the state of `field` is built on, or `nil`."
+  @spec base(t(), field()) :: Ops.t() | nil
+  def base(%__MODULE__{} = data, field) do
+    case data.fields do
+      %{^field => %{base: base}} -> base
+      _ -> nil
+    end
+  end
+
   @doc "The revision of `field` (0 for an unknown field)."
   @spec rev(t(), field()) :: non_neg_integer()
   def rev(%__MODULE__{} = data, field) do
@@ -267,25 +276,6 @@ defmodule Brando.EditSession.Data do
       %{entry | marks: Map.put(expire_marks(entry.marks, now), client, {entry.rev, now})}
     end)
   end
-
-  @doc """
-  Note that `client` left `field` to show something else in place of the
-  current state (`Brando.EditSession.detach/2`). Like a save's mark, but it
-  does not expire: it lasts until `client` joins again, or goes.
-  """
-  @spec mark_detached(t(), field(), term()) :: t()
-  def mark_detached(%__MODULE__{} = data, field, client) do
-    update_field(data, field, fn entry -> %{entry | marks: Map.put(entry.marks, client, {entry.rev, :held})} end)
-  end
-
-  @doc "Whether `client` has a mark on `field`."
-  @spec marked?(t(), field(), term()) :: boolean()
-  def marked?(%__MODULE__{} = data, field, client), do: match?(%{^field => %{marks: %{^client => _}}}, data.fields)
-
-  @doc "Forget `client`'s mark on `field`."
-  @spec unmark(t(), field(), term()) :: t()
-  def unmark(%__MODULE__{} = data, field, client),
-    do: update_field(data, field, fn entry -> prune(%{entry | marks: Map.delete(entry.marks, client)}) end)
 
   @doc "Forget the save `client` had in flight on any field: it failed."
   @spec release(t(), term()) :: t()
@@ -441,7 +431,7 @@ defmodule Brando.EditSession.Data do
   end
 
   defp expire_marks(marks, now) do
-    marks |> Enum.reject(fn {_client, {_rev, at}} -> at != :held and now - at > @mark_ttl_ms end) |> Map.new()
+    marks |> Enum.reject(fn {_client, {_rev, at}} -> now - at > @mark_ttl_ms end) |> Map.new()
   end
 
   defp put_field(data, field, entry), do: %{data | fields: Map.put(data.fields, field, entry)}

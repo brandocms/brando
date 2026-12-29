@@ -15,6 +15,7 @@ defmodule BrandoAdmin.TranslationFormTest do
   alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
+  alias BrandoAdmin.Components.Form.BlockField.Authors
 
   setup :synchronized_article
 
@@ -1382,6 +1383,28 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, "input[name='article[year]'][value='2030']")
       saved = load(c.target.id)
       assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
+    end
+
+    test "the version is nobody's work, and what is typed over it its editor's", %{conn: conn} = c do
+      version = change_source(c)
+      view = open_version(conn, c.target.id, version)
+      uid = first_block_uid(c)
+
+      authors = fn ->
+        {:ok, %{state: state}} =
+          Article
+          |> Brando.EditSession.ref(c.target.id)
+          |> Brando.EditSession.whereis()
+          |> Brando.EditSession.fetch(:blocks)
+
+        for {uid, marks} <- state.authors, do: {uid, marks |> Authors.accounts() |> Enum.to_list()}
+      end
+
+      assert [_ | _] = authors.()
+      assert Enum.all?(authors.(), fn {_uid, accounts} -> accounts == [] end)
+
+      Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
+      assert List.keyfind(authors.(), uid, 0) == {uid, [c.current_user.id]}
     end
 
     # The session's version was computed before the translation was written

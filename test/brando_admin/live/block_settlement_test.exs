@@ -8,108 +8,20 @@ defmodule BrandoAdmin.BlockSettlementTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
   alias Brando.EditSession
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
-  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
-  @description ["entry_block", "block", "description"]
-
-  setup %{current_user: ann, conn: conn} do
-    c = Fixtures.context()
-    bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-    article = Repo.insert!(%Article{title: "Blocks", slug: "blocks", language: :en, status: :draft, creator_id: ann.id})
-    for {uid, n} <- Enum.with_index(~w(one two three)), do: insert_block!(c, article, uid, n)
-
-    a = open(conn, article)
-    b = open(log_in_user(Phoenix.ConnTest.build_conn(), bob), article)
-    Map.merge(c, %{ann: ann, bob: bob, article: article, a: a, b: b})
-  end
-
-  defp insert_block!(c, article, uid, sequence) do
-    params = %{
-      "uid" => uid,
-      "type" => "module",
-      "module_id" => c.text_module.id,
-      "creator_id" => c.user.id,
-      "source" => to_string(Article.Blocks),
-      "refs" => [%{"uid" => uid <> "-ref", "name" => "body", "data" => text("<p>#{uid}</p>")}]
-    }
-
-    block = %Block{} |> Block.recursive_block_changeset(params, c.user) |> Repo.insert!()
-    Repo.insert!(%Article.Blocks{entry_id: article.id, block_id: block.id, sequence: sequence})
-  end
-
-  defp text(text), do: %{"type" => "text", "data" => %{"text" => text}}
-
-  defp open(conn, article) do
-    {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}", "article_form")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
-
-  defp stored(article) do
-    for %{block: block} <- EditSession.saved_rows(Article, article.id).blocks,
-        do: {block.uid, block.description, Map.get(hd(block.refs).data.data, :text)}
-  end
-
-  defp state(article) do
-    {:ok, %{state: state}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(article)), :blocks)
-    state
-  end
-
-  # Who has unsaved work in a block
-  defp unsaved(article, uid), do: article |> state() |> Ops.marks(uid) |> Authors.accounts() |> Enum.sort()
-
-  defp description(view, uid),
-    do: view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(@description)
-
-  defp save(view, stay \\ true) do
-    push_save(view, "article_form", %{"stay" => stay})
-    assert_push_event(view, "b:submit", %{token: token}, 5_000)
-    push_save(view, "article_form", %{"token" => token})
-    if stay, do: settle(view)
-  end
-
-  # What the site's `update_article` does to the entry blocks it is given
-  defp in_context(view, fun) do
-    :sys.replace_state(view.pid, fn state ->
-      Process.put({Brando.SyncTest, :prepare_update}, fn changeset ->
-        update_in(changeset.changes[:entry_blocks], &(&1 && fun.(&1)))
-      end)
-
-      state
-    end)
-  end
-
-  # A change to the block `uid` alone
-  defp in_block(entry_blocks, uid, fun) do
-    Enum.map(entry_blocks, fn entry_block ->
-      if Changeset.get_field(entry_block, :block).uid == uid and is_map_key(entry_block.changes, :block),
-        do: update_in(entry_block.changes.block, fun),
-        else: entry_block
-    end)
-  end
-
-  defp after_save(view, fun) do
-    cid = cid_of(view, "#article_form-el")
-
-    :sys.replace_state(view.pid, fn state ->
-      update_in(state.components, fn {components, ids, next} ->
-        {module, id, assigns, private, fingerprints} = components[cid]
-        assigns = put_in(assigns.form_blueprint.after_save, fun)
-        {Map.put(components, cid, {module, id, assigns, private, fingerprints}), ids, next}
-      end)
-    end)
-  end
+  setup :two_editors
 
   test "a save that stores everything leaves nothing pending", c do
     type(c.a, "one", "<p>One by Ann</p>")
-    set(c.b, "two", @description, "Two by Bob")
+    describe(c.b, "two", "Two by Bob")
     save(c.a)
 
     assert stored(c.article) == [
@@ -124,9 +36,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
 
   test "a field the site's code drops stays its author's unsaved work, and the next save stores it", c do
     type(c.a, "one", "<p>One by Ann</p>")
-    set(c.b, "one", @description, "Described by Bob")
+    describe(c.b, "one", "Described by Bob")
     await(fn -> description(c.a, "one") == "Described by Bob" end)
-    in_context(c.a, &in_block(&1, "one", fn block -> Changeset.delete_change(block, :description) end))
+    in_context(c.a, &without(&1, "one", [:description]))
     save(c.a)
 
     assert hd(stored(c.article)) == {"one", nil, "<p>One by Ann</p>"}
@@ -141,9 +53,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   test "text in a ref the site's code drops keeps the ref's other settings as they are stored", c do
     type(c.a, "one", "<p>One by Ann</p>")
 
-    in_context(c.a, fn blocks ->
-      in_block(blocks, "one", fn block -> Changeset.delete_change(block, :refs) end)
-    end)
+    in_context(c.a, &without(&1, "one", [:refs]))
 
     # something else in the same ref is stored meanwhile
     after_save(c.a, fn article, _user ->
@@ -162,7 +72,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   end
 
   test "a value the site's code makes another settles it", c do
-    set(c.a, "one", @description, "described by ann")
+    describe(c.a, "one", "described by ann")
 
     in_context(
       c.a,
@@ -177,7 +87,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   end
 
   test "a value a callback replaces after the write is unsaved again", c do
-    set(c.a, "one", @description, "Described by Ann")
+    describe(c.a, "one", "Described by Ann")
 
     after_save(c.a, fn _article, _user ->
       Block |> Repo.get_by!(uid: "one") |> Changeset.change(description: "Replaced") |> Repo.update!()
@@ -189,12 +99,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   end
 
   test "a new block the site's code leaves out stays new, with everybody's work in it", c do
-    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form.BlockField,
-      id: "article_form-blocks-blocks",
-      event: "insert_block",
-      sequence: 1,
-      module_id: c.text_module.id
-    )
+    blocks(c.a, event: "insert_block", sequence: 1, module_id: c.text_module.id)
 
     await(fn -> length(state(c.article).order) == 4 end)
     [_, uid | _] = state(c.article).order
@@ -214,11 +119,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   end
 
   test "a removal and a new order the site's code ignores are still to be saved", c do
-    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form.BlockField,
-      id: "article_form-blocks-blocks",
-      event: "delete_block",
-      uid: "one"
-    )
+    blocks(c.a, event: "delete_block", uid: "one")
 
     target = with_target(c.b, cid_of(c.b, "#article_form-blocks-blocks-wrapper"))
     await(fn -> state(c.article).order == ["two", "three"] end)
@@ -226,10 +127,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     render_hook(target, "reposition", %{"uid" => "three", "old" => 1, "new" => 0})
     await(fn -> state(c.article).order == ["three", "two"] end)
 
-    :sys.replace_state(c.a.pid, fn state ->
-      Process.put({Brando.SyncTest, :prepare_update}, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
-      state
-    end)
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
 
     save(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
@@ -272,7 +170,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> has_element?(c.a, "#entry_block_form-icon") end)
     set(c.a, "icon", code, "<svg><path/></svg>")
     await(fn -> unsaved(article, "icon") == [c.ann.id] end)
-    set(d, "one", @description, "By an editor")
+    describe(d, "one", "By an editor")
     save(d)
     assert hd(stored(article)) == {"one", "By an editor", "<p>one</p>"}
     assert stored.() == "<svg></svg>"
@@ -284,22 +182,47 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(article, "icon") == []
   end
 
+  # A redirect takes the page away before it can capture again
+  test "a save that closes the form keeps what the site's code dropped in its author's recovery copy", c do
+    describe(c.a, "one", "Described by Ann")
+    describe(c.b, "two", "Described by Bob")
+    await(fn -> description(c.a, "two") == "Described by Bob" end)
+
+    in_context(c.a, fn blocks -> Enum.reduce(~w(one two), blocks, &without(&2, &1, [:description])) end)
+
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    assert unsaved(c.article, "two") == [c.bob.id]
+    await(fn -> description(c.b, "one") == "Described by Ann" end)
+
+    assert [copy] = copies(c.article, c.ann)
+
+    assert for(%{"block" => block} <- copy.payload["blocks"]["blocks"], do: block["description"]) == [
+             "Described by Ann",
+             nil,
+             nil
+           ]
+
+    assert copy.payload["main"]["title"] == "Blocks"
+  end
+
   # What is typed while the save runs is on top of what it left
   test "a change made during a save goes over the one the save dropped", c do
-    set(c.a, "one", @description, "First")
+    describe(c.a, "one", "First")
     test = self()
 
     in_context(c.a, fn blocks ->
-      set(c.b, "two", @description, "By Bob meanwhile")
+      describe(c.b, "two", "By Bob meanwhile")
       send(test, :written)
-      in_block(blocks, "one", &Changeset.delete_change(&1, :description))
+      without(blocks, "one", [:description])
     end)
 
     save(c.a)
     assert_received :written
     assert unsaved(c.article, "one") == [c.ann.id]
     assert unsaved(c.article, "two") == [c.bob.id]
-    set(c.b, "one", @description, "Over it")
+    describe(c.b, "one", "Over it")
     await(fn -> description(c.a, "one") == "Over it" end)
     assert unsaved(c.article, "one") == [c.bob.id]
   end

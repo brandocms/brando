@@ -54,6 +54,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.AltTextSuggestion
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.Drafts
@@ -153,8 +154,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:held_remote, %{})
      |> assign(:field_clocks, %{})
      |> assign(:unsent_clocks, %{})
-     |> assign(:blocks_detached?, false)
-     |> assign(:working_copy, nil)
+     |> assign(private_session: nil, replaced: nil, working_copy: nil)
      |> assign(:text_session, nil)
      |> assign(:read_only_text, %{})
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
@@ -968,8 +968,8 @@ defmodule BrandoAdmin.Components.Form do
   # A revision loaded as a working copy (the revisions drawer): the form
   # stays on the entry as it is saved now and takes the revision as unsaved
   # changes, its fields here and its blocks in each block field, so Save
-  # writes them. The block fields leave the entry's edit session while it is
-  # shown (`EditSession.detach/2`).
+  # writes them. Both leave the entry's edit session for one of the copy's own
+  # while it is shown (`SharedText.open_copy/2`).
   #
   # Until it is saved, its recovery copies say which revision it is
   # (`:working_copy`), so one restored after a reload is again a working
@@ -993,9 +993,9 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     socket
-    |> SharedText.detach_for_copy()
-    |> assign(:blocks_detached?, true)
+    |> SharedText.open_copy()
     |> assign(:working_copy, Map.get(message, :revision))
+    |> join_text()
     |> reset_locked_values()
     |> put_locked_values(changeset)
     |> put_local_form(to_form(changeset, []), :restore)
@@ -1016,8 +1016,8 @@ defmodule BrandoAdmin.Components.Form do
     # The block fields are mounted again from `updated_entry`, in the entry's
     # edit session.
     socket
-    |> assign(:blocks_detached?, false)
-    |> assign(:working_copy, nil)
+    |> SharedText.leave_blocks()
+    |> SharedText.show_entry()
     |> assign_read_entry(updated_entry)
     |> assign_refreshed_form()
     |> join_text()
@@ -1796,8 +1796,8 @@ defmodule BrandoAdmin.Components.Form do
 
   #
   # Not while the form saves, nor while a revision's working copy holds it:
-  # its blocks are detached from the session (`take_saved_entry/1` waits
-  # for the same).
+  # the copy is in a session of its own (`take_saved_entry/1` waits for the
+  # same).
   defp catch_up_translation(%{assigns: %{processing: true}} = socket), do: socket
   defp catch_up_translation(%{assigns: %{working_copy: revision}} = socket) when not is_nil(revision), do: socket
 
@@ -3778,12 +3778,10 @@ defmodule BrandoAdmin.Components.Form do
   # (`pending_changes/1`) and stays unshipped: it is still this editor's
   # edit, which another editor's save keeps (`unsaved_edits/6`), and ships
   # once corrected.
-  defp ship_all_field_changes(%{assigns: %{blocks_detached?: true}} = socket), do: socket
-
   defp ship_all_field_changes(socket) do
     entry = socket.assigns[:entry]
 
-    if entry && entry.id && socket.assigns[:singular] do
+    if entry && entry.id && socket.assigns[:singular] && not SharedText.copy?(socket) do
       socket = apply_held_remote(socket)
 
       pending =
@@ -3812,7 +3810,7 @@ defmodule BrandoAdmin.Components.Form do
   defp ship_fields_to(socket, user_id) do
     entry = socket.assigns[:entry]
 
-    if entry && entry.id && !socket.assigns[:blocks_detached?] && may_update?(socket) do
+    if entry && entry.id && not SharedText.copy?(socket) && may_update?(socket) do
       {_fields, belongs_to} = sync_fields(socket)
 
       changes =
@@ -5049,16 +5047,17 @@ defmodule BrandoAdmin.Components.Form do
     save
   end
 
+  # A working copy's save has two receipts: its own session's, for what it
+  # wrote, and the entry's session's, for what the copy replaced there. The
+  # other forms hear of the second alone, as they know nothing of the first.
   defp announce_save(socket, %{id: id} = entry, save) do
-    mode =
-      if socket.assigns[:blocks_detached?],
-        do: {:working_copy, socket.assigns[:replaced_operations] || %{}},
-        else: {:save, SharedText.written_versions(socket, save, entry), %{}}
-
+    mode = {:save, SharedText.written_versions(socket, save, entry), %{}}
     {result, stored} = verify_save(socket, entry, mode, save)
 
     {receipts, operations, confirmed} =
       result || SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
+
+    confirmed = if SharedText.copy?(socket), do: settle_replaced(socket, entry), else: confirmed
 
     if save.mutation_type == :update do
       Phoenix.PubSub.broadcast(
@@ -5081,41 +5080,86 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # What the save collected of the blocks and did not store, by block field
-  # (`Settlement.after_save/3`), read once the callbacks have run. A save that
-  # collected no change to a field's blocks reads nothing.
-  defp blocks_left(%{blocks: blocks, changeset: changeset, schema: schema}, entry) do
-    changed =
-      for {field, %{ops: %{authors: authors}} = collected} <- blocks, authors != %{}, into: %{}, do: {field, collected}
+  # (`Settlement.after_save/3`), and the rows it is told from, read once the
+  # callbacks have run. A save that collected no change to a field's blocks
+  # reads nothing.
+  defp blocks_left(socket, %{blocks: collected} = save, entry) do
+    changed = for {field, %{ops: %{authors: authors}}} <- collected, authors != %{}, do: field
+    # The session of a working copy ends with its save. What was typed in it
+    # since is left too, also where the save had nothing to write.
+    fields = if SharedText.copy?(socket), do: Map.keys(collected), else: changed
 
-    if changed == %{} do
+    if fields == [] do
       %{}
     else
-      for {field, rows} <- EditSession.saved_rows(schema, entry.id, Map.keys(changed)), into: %{} do
-        assoc = :"entry_#{field}"
-        %{ops: ops, unguarded: unguarded} = changed[field]
+      for {field, rows} <- EditSession.saved_rows(save.schema, entry.id, fields),
+          into: %{},
+          do: {field, save |> field_left(entry, field, rows) |> settle_copied_blocks(socket, field)}
+    end
+  end
 
-        save = %{
-          before: Map.get(changeset.data, assoc),
-          changesets: get_assoc(changeset, assoc),
-          returned: Map.get(entry, assoc),
-          unguarded: unguarded
-        }
+  defp field_left(%{blocks: blocks, changeset: changeset}, entry, field, rows) do
+    assoc = :"entry_#{field}"
+    %{ops: ops, unguarded: unguarded} = blocks[field]
 
-        {field, Settlement.after_save(ops, save, rows)}
+    save = %{
+      before: Map.get(changeset.data, assoc),
+      changesets: get_assoc(changeset, assoc),
+      returned: Map.get(entry, assoc),
+      unguarded: unguarded
+    }
+
+    %{left: Settlement.after_save(ops, save, rows), rows: rows}
+  end
+
+  # The first receipt of a working copy's save, in its own session
+  defp settle_copied_blocks(%{left: left, rows: rows} = blocks, socket, field) do
+    session = SharedText.copy?(socket) && EditSession.whereis(SharedText.session_ref(socket.assigns))
+
+    with pid when is_pid(pid) <- session,
+         {:ok, %{state: state}} <- EditSession.rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left) do
+      Map.put(blocks, :state, state)
+    else
+      _ -> blocks
+    end
+  end
+
+  # What the block fields take along to the entry's session
+  defp left_in_session(save) do
+    for {field, blocks} <- Map.get(save, :blocks_left, %{}), into: %{} do
+      case blocks do
+        %{state: state} -> {field, {:offered, Ops.operation_ids(state)}}
+        %{left: left} -> {field, left}
       end
+    end
+  end
+
+  # The entry's session after the save of a working copy: what the copy
+  # replaced there goes, in the fields and in the blocks, and what others have
+  # done since stays, on the rows the copy wrote.
+  defp settle_replaced(%{assigns: %{replaced: replaced}} = socket, entry) do
+    EditSession.replaced(entry, replaced.blocks)
+
+    if pid = EditSession.whereis(EditSession.ref_for(entry)) do
+      source = %{entry_source(socket) | entry_id: entry.id}
+      reply = {:receipts, %{}, nil}
+      {result, _} = announce_text_save(pid, entry, {:working_copy, replaced.fields}, %{}, nil, source, reply)
+      if result, do: elem(result, 2), else: %{}
+    else
+      %{}
     end
   end
 
   defp verify_save(socket, %{id: id} = entry, mode, save) do
     snapshot = save.text_snapshot
-    pid = snapshot[:pid] || EditSession.whereis(EditSession.ref_for(entry))
+    pid = snapshot[:pid] || EditSession.whereis(SharedText.session_ref(socket.assigns))
 
     # A form callback can move or delete the row even when the first
     # change arrived on submit and no text version was collected.
     callback = save.form_blueprint.after_save
     seen = unless callback, do: snapshot[:seen]
 
-    if pid || socket.assigns[:blocks_detached?] || callback do
+    if pid || callback do
       source = %{entry_source(socket) | entry_id: id}
       reply = {:receipts, SharedText.displaced(socket), snapshot[:written_at]}
       announce_text_save(pid, entry, mode, save[:named] || %{}, seen, source, reply)
@@ -6356,8 +6400,7 @@ defmodule BrandoAdmin.Components.Form do
             live_preview_cache_key={@live_preview_cache_key}
             source_locked={Translation.locked?(@translation)}
             source_url={Translation.source_url(@translation)}
-            session_detached?={@blocks_detached?}
-            creating?={is_nil(@entry_id) and @processing}
+            private_session={@private_session}
           />
 
           <Primitives.submit_button
@@ -8396,7 +8439,7 @@ defmodule BrandoAdmin.Components.Form do
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     # The other tabs read the entry back: once all of the save is written.
     {socket, baseline} = announce_save(socket, entry, save)
-    save = Map.put(save, :blocks_left, blocks_left(save, entry))
+    save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
     socket = remember_saved_rows(socket, save, entry)
 
     mutation_message =
@@ -8464,7 +8507,8 @@ defmodule BrandoAdmin.Components.Form do
     # the edit session are going away, so the form does it. Without it the
     # others' sessions keep this save's new blocks as unsaved, and their next
     # save inserts them again.
-    if save.save_redirect_target in [:listing, :new], do: EditSession.saved(entry, save.blocks_left)
+    if save.save_redirect_target in [:listing, :new] and not SharedText.copy?(socket),
+      do: EditSession.saved(entry, left_in_session(save))
 
     maybe_redirected_socket =
       case save.save_redirect_target do
@@ -8503,12 +8547,11 @@ defmodule BrandoAdmin.Components.Form do
     |> clear_blocks_root_changesets()
     |> assign_block_map()
     |> assign_entry_for_blocks()
-    # A saved revision preview is the entry now: its blocks rejoin the
-    # entry's edit session.
-    |> assign(:blocks_detached?, false)
-    |> assign(:working_copy, nil)
+    # The entry has a session of its own now: the form and its blocks go from
+    # the creation's to it, with what is left unsaved there.
+    |> SharedText.show_entry()
     |> join_text()
-    |> reload_all_blocks(:created, save.blocks_left)
+    |> reload_all_blocks(:created, left_in_session(save))
     |> refresh_translation(stale?)
     |> push_patch(to: update_url)
   end
@@ -8528,12 +8571,11 @@ defmodule BrandoAdmin.Components.Form do
     |> clear_blocks_root_changesets()
     |> assign_block_map()
     |> assign_entry_for_blocks()
-    # A saved revision preview is the entry now: its blocks rejoin the
-    # entry's edit session.
-    |> assign(:blocks_detached?, false)
-    |> assign(:working_copy, nil)
+    # A saved working copy is the entry now: the form and its blocks join the
+    # others in its edit session.
+    |> SharedText.show_entry()
     |> join_text()
-    |> reload_all_blocks(:changed, save.blocks_left)
+    |> reload_all_blocks(:changed, left_in_session(save))
     |> refresh_translation(stale?)
   end
 
@@ -8546,7 +8588,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp source_controlled_save_with_blocks(socket, paths) do
     if FrontendEditor.frontend?(socket), do: FrontendEditor.save_failed(socket, :source_controlled)
-    if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
+    if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
     {:noreply,
      socket
@@ -8561,7 +8603,7 @@ defmodule BrandoAdmin.Components.Form do
   # event that started it; a refusal there must not crash the form.
   defp refused_save_with_blocks(socket, reason) do
     if FrontendEditor.frontend?(socket), do: FrontendEditor.save_failed(socket, reason)
-    if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
+    if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
     {:noreply,
      socket
@@ -8620,7 +8662,7 @@ defmodule BrandoAdmin.Components.Form do
   defp failed_save_with_blocks(socket, changeset, save) do
     log_rejected_save(changeset)
     send(self(), {:progress_popup, "Saving entry failed..."})
-    if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
+    if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
     if FrontendEditor.frontend?(socket),
       do: FrontendEditor.save_failed(socket, {:invalid, changeset |> traverse_errors(& &1) |> Map.keys()})
@@ -8766,8 +8808,7 @@ defmodule BrandoAdmin.Components.Form do
     socket
     |> reset_transformer_changesets()
     |> assign(:entry_id, entry.id)
-    |> assign(:working_copy, nil)
-    |> assign(:blocks_detached?, false)
+    |> SharedText.show_entry()
     |> assign_refreshed_entry()
     |> assign_refreshed_form()
     |> hand_saved_rows_to_transformers(entry)
@@ -9157,7 +9198,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, save_token: nil, save_inputs: nil, review_guard: nil, save_mode: nil)
 
     if collected? do
-      if socket.assigns.entry, do: EditSession.save_failed(socket.assigns.entry)
+      if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
       socket
       |> assign(processing: false, all_blocks_received?: false, save_collecting_since: nil)
@@ -9309,7 +9350,7 @@ defmodule BrandoAdmin.Components.Form do
 
         # The entry is saved: the edit session moves onto it now, not when
         # the prompt is answered, which may be never.
-        EditSession.saved(saved, Map.get(save, :blocks_left, %{}))
+        unless SharedText.copy?(socket), do: EditSession.saved(saved, left_in_session(save))
 
         socket
         |> assign(:processing, false)
@@ -9375,9 +9416,9 @@ defmodule BrandoAdmin.Components.Form do
   # `validate` is: a refused value shows its error and stays this editor's
   # unshipped edit.
   #
-  # A revision's working copy left the edit session (`BlockField`, `detach`):
-  # the copy alone holds its blocks and entry fields. The receiving tab
-  # must leave the live entry and take the detached copy as a whole.
+  # A revision's working copy is in an edit session of the other tab's own: the
+  # recovery copy holds its blocks and entry fields, and this tab takes it as a
+  # whole, into a session of its own.
   defp take_handed_over(socket, nil, _fields), do: socket
 
   defp take_handed_over(socket, %{payload: %{"working_copy" => working_copy}} = copy, _fields) do
@@ -9507,9 +9548,9 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
-          |> SharedText.detach_for_copy(working_copy)
-          |> assign(:blocks_detached?, true)
+          |> SharedText.open_copy(working_copy)
           |> assign(:working_copy, working_copy["revision"])
+          |> join_text()
           |> put_revision_locked_values(revised),
         else: socket |> leave_working_copy_locked_values(source) |> assign(:working_copy, nil)
 

@@ -78,17 +78,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Authors do
   @spec operations(marks(), part()) :: [operation()]
   def operations(marks, part) when is_atom(part), do: Map.get(marks, part, [])
 
-  def operations(marks, address) do
-    address
-    |> length()
-    |> Range.new(1, -1)
-    |> Enum.find_value(fn
-      n when n == length(address) -> marks[address]
-      n -> if added_row?(marks, Enum.take(address, n)), do: marks[Enum.take(address, n)]
-    end) || Map.get(marks, :inserted, [])
-  end
+  def operations(marks, address), do: marks[address] || came_with(marks, address) || Map.get(marks, :inserted, [])
 
-  defp added_row?(marks, address), do: is_tuple(List.last(address)) and is_map_key(marks, address)
+  defp came_with(_marks, []), do: nil
+
+  defp came_with(marks, address) do
+    {step, above} = List.pop_at(address, -1)
+    (is_tuple(step) && marks[address]) || came_with(marks, above)
+  end
 
   @doc "`marks` with fields named from the block: a root's diff has it in its entry block's."
   @spec from_block(marks()) :: marks()

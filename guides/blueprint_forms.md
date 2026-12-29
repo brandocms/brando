@@ -147,6 +147,13 @@ entry's first save. A custom control can also set an omitted field on
 the server. Brando keeps that change in the author's copy and checks
 their permissions again on restore.
 
+A block's fields, its place and its removal are saved when your context
+wrote them and the entry still has them after its callbacks. A change that
+your context leaves out, or that the saving editor may not make, stays unsaved
+in every open form, as the work of whoever made it, until a save stores it. If
+your context stores another value than the one it was given, the forms show the
+stored one.
+
 Edits made while a save is being written or after another editor opened
 a revision as a working copy stay in the editor for the next save. This
 also applies when the editor takes over the working copy in another tab
@@ -195,7 +202,7 @@ cast and validated with its row, and its input is empty again after a save.
 
 When the entry's language changes, everyone editing that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
-before their first save.
+before their first save and a revision someone has opened as a working copy.
 
 Route editors of the same entry to the same node. Their session runs in
 memory on that node. Sites and environments have separate sessions.

@@ -82,7 +82,8 @@ changeset the server made), `recover_rows` (after a reconnect), `put_rows` in
   `:refresh_entry`, `event: "append_embed"`, subform ops (`action: :update_entries`,
   `SubformHelpers.apply_op`).
 - Revisions and translations: `action: :load_working_copy`, `:apply_translation`,
-  `apply_restored_changeset`.
+  `apply_restored_changeset`. A working copy's session: `SharedText.open_copy`,
+  `copy?`, `show_entry`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
   `event: "clear_entry_field_asset"`; processing finished:
@@ -117,6 +118,8 @@ updates), `event: "provide_root_blocks"`, `"provide_transformer_data"`,
 `redirect_after_save`, `assoc_all_block_fields`, `assoc_all_transformer_fields`,
 `fetch_transformer_data`, `hand_saved_rows_to_transformers`,
 `reset_transformer_changesets`, `push_errors`,
+`announce_save`, `settle_replaced` (a working copy's second receipt),
+`blocks_left` and `left_in_session` (what the save did not store of the blocks),
 `group_constraint_items`, `store_revision`, `maybe_offer_permalink_redirect`,
 `after_translation_save`.
 

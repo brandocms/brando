@@ -1,0 +1,7 @@
+- A change to a block that your context leaves out of a save, or that the saving editor may not make, stays unsaved in every open form as the work of whoever made it, instead of disappearing with the save.
+
+- Saving or activating a revision that is open as a working copy drops the unsaved changes there were when it was opened and keeps what other editors have changed since, also after a reload or a server restart.
+
+- A page for a new entry gets its blocks back from the server after a lost connection, with their place, nesting and picked media, and with what was typed while it was offline.
+
+- Undo of a block that was removed while a save was running brings the saved block back, instead of adding a second one.

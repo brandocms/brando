@@ -8,8 +8,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     * not asked for: a guard put it back for the account that saved, such as
       markup only a superuser may change (`Brando.Content.RefGuard`);
-    * not returned: the context gave back what was there before. Another value
-      is one the context made of it, and settles it;
+    * not returned: the context gave back what was there before. Another value,
+      or a block it took out, is the context's own and settles it;
     * gone again: a callback, or another write, has replaced it since.
 
   Everything else is still somebody's unsaved work. `after_save/3` gives the
@@ -24,6 +24,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   Pure: the callers read the rows.
   """
 
+  alias Brando.Content.Block
+  alias Brando.Content.BlockIdentity
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
@@ -120,6 +122,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     structure ++ fields ++ orders(state, stored, structure, placed)
   end
 
+  @doc "`left` without the work of others than `user_id`."
+  @spec own(left(), term()) :: left()
+  def own(left, user_id) do
+    Enum.filter(left, fn {_op, authors} ->
+      Enum.any?(authors, fn {_uid, marks} -> user_id in Authors.accounts(marks) end)
+    end)
+  end
+
+  @doc "`rows`, saved entry blocks, with what is left unsaved made again on them."
+  @spec state([struct()], left()) :: Ops.t()
+  def state(rows, left) do
+    Enum.reduce(left, Ops.from_entry_blocks(rows), fn {op, authors}, state ->
+      case Ops.apply_op(state, op) do
+        {:ok, state} -> Ops.put_authors(state, authors)
+        {:error, _} -> state
+      end
+    end)
+  end
+
+  @doc "The blocks of `state` as a recovery copy holds them (`Brando.Drafts`), on `rows`, as `user_id` may write them."
+  @spec snapshot(Ops.t(), [struct()], module(), term()) :: [map()]
+  def snapshot(%Ops{} = state, rows, block_module, user_id) do
+    saved = Map.new(rows, &{&1.block.uid, &1})
+    identities = BlockIdentity.index(rows)
+
+    for uid <- state.order do
+      {:ok, params} = Ops.materialize_root(state, uid)
+
+      (saved[uid] || new_entry_block(block_module))
+      |> block_module.changeset(params, user_id, true)
+      |> BlockIdentity.keep_entry_block(identities, %{})
+      |> Brando.Drafts.Params.snapshot()
+    end
+  end
+
+  defp new_entry_block(block_module),
+    do: struct(block_module, block: %Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []})
+
   ## Structure
 
   # A removed block takes the ones under it along
@@ -131,7 +171,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp insertion(state, uid) do
     authors = Map.take(state.authors, [uid | Ops.descendants(state, uid)])
-    at = with key when is_binary(key) <- state.keys[uid], do: {:key, key}, else: (_ -> :end)
+    at = if key = state.keys[uid], do: {:key, key}, else: :end
 
     case state.parents[uid] do
       nil ->
@@ -151,7 +191,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp orders(state, stored, structure, placed) do
     now =
       Enum.reduce(structure, stored, fn {op, _authors}, now ->
-        with({:ok, next} <- Ops.apply_op(now, op), do: next, else: (_ -> now))
+        case Ops.apply_op(now, op) do
+          {:ok, next} -> next
+          {:error, _} -> now
+        end
       end)
 
     for {parent, uids} <- Enum.group_by(placed, &state.parents[&1]),
@@ -336,7 +379,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     mine =
       Enum.map(rows, fn row ->
-        if saved = Enum.find(now ++ was, &Ops.same_row?(&1, row)), do: Ops.identity_only(saved, key), else: row
+        saved = Enum.find(now ++ was, &Ops.same_row?(&1, row))
+        if saved, do: Ops.identity_only(saved, key), else: row
       end)
 
     {:list, names.(now), Ops.merge_list(names.(was), mine, names.(now), key)}
@@ -402,14 +446,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for tree <- [trees.before, trees.asked, trees.returned, trees.stored], do: part(tree[uid], address)
 
     meant = if trees.meant, do: part(trees.meant[uid], address), else: asked
-    asked == meant and (asked == was or returned != was) and stored == returned
+    taken_out?(trees, uid) or (asked == meant and (asked == was or returned != was) and stored == returned)
   end
+
+  # A block the context had and did not give back is its own removal
+  defp taken_out?(trees, uid),
+    do: is_map_key(trees.before, uid) and not is_map_key(trees.returned, uid) and not is_map_key(trees.stored, uid)
 
   # A list is its rows, in order, by the names they keep through a save. A
   # row's own fields are parts of their own.
   defp part(nil, _address), do: nil
 
   defp part(block, address) do
+    address = picked_gallery(address)
     last = List.last(address)
 
     case Ops.fetch_part(block, address) do
@@ -417,6 +466,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       {:ok, _row} when is_tuple(last) -> :there
       {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.lasting_name(&1, last)) |> names_or(rows)
       {:ok, value} -> comparable(value)
+    end
+  end
+
+  # A variable's gallery is one from the library, and only which one is saved.
+  # What the form shows of it is not.
+  defp picked_gallery(address) do
+    case Enum.split_while(address, &(&1 != "gallery")) do
+      {above, ["gallery" | _]} when above != [] ->
+        if match?({"vars", _}, List.last(above)), do: above ++ ["gallery_id"], else: address
+
+      _ ->
+        address
     end
   end
 
@@ -448,8 +509,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         block <- [root | below(root)],
         block.uid in uids,
         into: %{},
-        do: {block.uid, Ops.block_params(block)}
+        do: {block.uid, block |> Ops.block_params() |> with_gallery_id()}
   end
+
+  # A row with its gallery loaded has the gallery's id there alone
+  defp with_gallery_id(%{} = params) when not is_struct(params) do
+    params = Map.new(params, fn {key, value} -> {key, with_gallery_id(value)} end)
+    with %{"gallery" => %{"id" => id}} when not is_nil(id) <- params, do: Map.put(params, "gallery_id", id)
+  end
+
+  defp with_gallery_id(rows) when is_list(rows), do: Enum.map(rows, &with_gallery_id/1)
+  defp with_gallery_id(value), do: value
 
   defp applied(%Changeset{} = changeset), do: Changeset.apply_changes(changeset)
   defp applied(entry_block), do: entry_block
