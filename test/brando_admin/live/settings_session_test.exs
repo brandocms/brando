@@ -131,15 +131,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
   test "settings that are cleared and started again are saved once, as other settings" do
     {english, a, b} = identity_with(%Identity.TypeConfig{legal_name: "Before AS", vat_id: "NO 999"})
 
-    # A component of the site's own clears them
-    source = form_assigns(a).form.source
-
-    Phoenix.LiveView.send_update(a.view.pid, BrandoAdmin.Components.Form,
-      id: "identity_form",
-      action: :update_changeset,
-      changeset: Ecto.Changeset.put_embed(source, :type_config, nil)
-    )
-
+    clear_settings(a)
     for e <- [a, b], do: await(fn -> value(e, "type_config")["vat_id"] in [nil, ""] end)
     type(a, ["type_config", "legal_name"], "MyApp AS")
     await(fn -> value(b, "type_config")["legal_name"] == "MyApp AS" end)
@@ -168,6 +160,30 @@ defmodule BrandoAdmin.SettingsSessionTest do
     assert value(b, "type_config")["vat_id"] == "NO 222"
     save(b)
     assert %{legal_name: "MyApp AS", vat_id: "NO 222", price_range: "$$"} = Repo.reload!(english).type_config
+  end
+
+  test "settings started again with the text they had are saved too" do
+    {english, a, _} = identity_with(nil)
+    type(a, ["type_config", "legal_name"], "MyApp AS")
+    save(a)
+    assert %{legal_name: "MyApp AS"} = Repo.reload!(english).type_config
+
+    clear_settings(a)
+    await(fn -> value(a, "type_config")["legal_name"] in [nil, ""] end)
+    type(a, ["type_config", "legal_name"], "MyApp AS")
+    save(a)
+    assert %{legal_name: "MyApp AS"} = Repo.reload!(english).type_config
+    assert unsaved(english) == []
+    refute has_element?(a.view, "[data-testid=loose-rows]")
+  end
+
+  # As a component of the site's own would
+  defp clear_settings(e) do
+    Phoenix.LiveView.send_update(e.view.pid, BrandoAdmin.Components.Form,
+      id: "identity_form",
+      action: :update_changeset,
+      changeset: Ecto.Changeset.put_embed(form_assigns(e).form.source, :type_config, nil)
+    )
   end
 
   defp form_assigns(e) do

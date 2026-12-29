@@ -308,7 +308,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   def dress(changeset, {ctx, projected, purpose}) do
     changeset = Rows.dress(changeset, ctx, projected)
-    if purpose == :collect, do: Rows.drop_unchanged(changeset, Map.keys(projected)), else: changeset
+    if purpose == :collect, do: Rows.drop_unchanged(changeset, ctx, Map.keys(projected)), else: changeset
   end
 
   @doc """

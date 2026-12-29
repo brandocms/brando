@@ -99,6 +99,22 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     assert [%{name: "Ink", hex_value: "#445566"}, %{name: "Sea"}] = Repo.reload!(c.palette).colors
   end
 
+  # Every color holds what it did, though one of them is another
+  test "a color removed and added again as it was is saved", c do
+    remove(c.a, 2)
+    both(c, ["Ink", "Paper"])
+    c.a |> element("#palette_colors-table .add-entry-button") |> render_click()
+
+    for {name, value} <- [{"name", "Sea"}, {"key", "sea"}, {"hex_value", "#112233"}],
+        do: event(c.a, ["colors", "2", name], value)
+
+    both(c, @names)
+    save(c.a)
+    assert stored(c.palette) == @names
+    operations = c.palette |> EditSession.ref_for() |> EditSession.whereis() |> EditSession.text(:operations)
+    assert for({key, %{pending?: true}} <- operations, do: key) == []
+  end
+
   # Nothing tells which of the colors written elsewhere is which of these
   test "colors written outside the forms are other colors", c do
     rename(c.b, 1, "Paper by B")

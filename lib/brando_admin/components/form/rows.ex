@@ -496,12 +496,15 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @doc """
   `changeset`, a save's, without the lists in `fields` it would store as they
   are. A cast makes new rows of those without an id, and Ecto writes a list
-  with a new row whatever the row holds.
+  with a new row whatever the row holds. A row that another replaces with the
+  same text is a change.
   """
-  def drop_unchanged(%Changeset{data: data} = changeset, fields) do
-    unchanged = Enum.filter(fields, &unchanged?(changeset.changes[&1], Map.get(data, &1)))
+  def drop_unchanged(%Changeset{data: data} = changeset, %Context{} = ctx, fields) do
+    unchanged = Enum.filter(fields, &(stored_rows?(ctx, [&1]) and unchanged?(changeset.changes[&1], Map.get(data, &1))))
     %{changeset | changes: Map.drop(changeset.changes, unchanged)}
   end
+
+  defp stored_rows?(ctx, list), do: Enum.map(rows(ctx, list), &elem(&1, 0)) == stored_keys(ctx, list)
 
   # With an id Ecto tells itself that a one-to-one row is unchanged
   defp unchanged?(%Changeset{} = row, %schema{} = stored),
