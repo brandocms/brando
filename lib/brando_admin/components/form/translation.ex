@@ -453,7 +453,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       schema_version: Brando.Blueprint.Snapshot.get_current_version(schema),
       base_fingerprint: Brando.Drafts.fingerprint(entry),
       payload: %{
-        "main" => Drafts.main_params(socket, Ecto.Changeset.change(payload)),
+        "main" => Drafts.main_params(schema, blueprint, Ecto.Changeset.change(payload)),
         "blocks" => blocks,
         "transformers" => transformers,
         "modules" => Modules.manifest(blocks)

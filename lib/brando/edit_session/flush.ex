@@ -142,9 +142,12 @@ defmodule Brando.EditSession.Flush do
 
   @doc "Push `number` of the page of `pid` has been taken. What it changed came before this."
   def received(session, pid, number) do
-    if enabled?(session) and is_map_key(session.clients, pid),
-      do: changed(put_in(session.recovery.received[pid], number)),
-      else: session
+    if enabled?(session) and is_map_key(session.clients, pid) do
+      {count, last} = Map.get(session.recovery.received, pid, {0, nil})
+      changed(put_in(session.recovery.received[pid], {count + 1, number || last}))
+    else
+      session
+    end
   end
 
   @doc "What the saved rows of `field` have where the caller changed them (`BlockField.Recovery.saved_parts/2`)."
@@ -181,6 +184,19 @@ defmodule Brando.EditSession.Flush do
 
     put(session, %{session.recovery | streams: streams})
   end
+
+  @doc "Whether `op` is typing a page sends again (`again: true` in its stamp), and all of it was taken already."
+  def taken?(session, field, op, %{author_id: author}, %{again: true, stream: stream, sequence: sequence}) do
+    changed = BlockField.Recovery.changed(op)
+
+    changed != [] and
+      Enum.all?(changed, fn {uid, address} ->
+        taken = Map.get(session.recovery.streams, {field, uid}, %{})
+        Map.get(taken, {author, BlockField.Recovery.stream(stream, address)}, 0) >= sequence
+      end)
+  end
+
+  def taken?(_session, _field, _op, _client, _stamp), do: false
 
   @doc "The edits at `addresses` of a client's account were restored from the draft `source`."
   def restored(session, client, source, addresses) do
@@ -295,7 +311,8 @@ defmodule Brando.EditSession.Flush do
     refused = for {account, :refused, _} <- outcomes, into: session.recovery.refused, do: account
     session = put(session, %{session.recovery | state: state, refused: refused})
     outcome = &List.keyfind(outcomes, &1, 0, {&1, :stored, :ok})
-    session = cover(session, covers, &(elem(outcome.(&1), 1) == :stored))
+    written = for {account, :stored, _} <- outcomes, do: account
+    session = cover(session, covers, &(elem(outcome.(&1), 1) == :stored), written)
     for {account, :refused, {:error, reason}} <- outcomes, do: tell(session, account, %{status: :refused, reason: reason})
 
     cond do
@@ -378,25 +395,36 @@ defmodule Brando.EditSession.Flush do
 
   defp accounts(session), do: for({_pid, client} <- session.clients, uniq: true, do: account(client))
 
-  # A page's push is stored when everything its account had by then is
-  defp cover(session, covers, stored?) do
-    covered =
-      for {pid, number} <- uncovered(session, covers), stored?.(account(session.clients[pid])), into: %{} do
-        send(pid, {:edit_text, self(), {:recovery, %{status: :stored, number: number}}})
-        {pid, number}
-      end
+  # A page's push is stored when everything its account had by then is. The
+  # forms of `written` hear of it also when their pages sent nothing: another
+  # editor's save can have stored their work.
+  defp cover(session, covers, stored?, written \\ []) do
+    asked = Map.new(uncovered(session, covers))
 
+    told =
+      for {pid, client} <- session.clients,
+          account = account(client),
+          (is_map_key(asked, pid) and stored?.(account)) or account in written,
+          do: {pid, account}
+
+    for {pid, account} <- told do
+      {_count, number} = Map.get(covers, pid, {0, nil})
+      event = %{status: :stored, number: number, unsaved?: Recovery.held?(session.recovery.state, account)}
+      send(pid, {:edit_text, self(), {:recovery, event}})
+    end
+
+    covered = Map.take(covers, Enum.map(told, &elem(&1, 0)))
     put(session, %{session.recovery | covered: Map.merge(session.recovery.covered, covered)})
   end
 
   defp uncovered?(session), do: uncovered(session, session.recovery.received) != []
 
   defp uncovered(%{recovery: recovery, clients: clients}, numbers) do
-    for {pid, number} <- numbers,
-        recovery.covered[pid] != number,
+    for {pid, taken} <- numbers,
+        recovery.covered[pid] != taken,
         is_map_key(clients, pid),
         not MapSet.member?(recovery.refused, account(clients[pid])),
-        do: {pid, number}
+        do: {pid, taken}
   end
 
   defp account(%{user_id: user_id} = client), do: {user_id, to_string(client[:form] || :default)}

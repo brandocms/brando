@@ -115,10 +115,6 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
     |> update("main", &main(member, &1, List.wrap(payload["actions"])))
     |> update("transformers", &Map.take(&1, for({name, _, _} <- member.form.transformers, do: to_string(name))))
     |> update("blocks", &Map.take(&1, Enum.map(member.form.blocks, fn %{name: name} -> to_string(name) end)))
-    |> update("rows", fn
-      %{"own" => own} = rows when is_list(own) -> %{rows | "own" => Enum.filter(own, &row_operation?(member, &1))}
-      rows -> rows
-    end)
   end
 
   defp update(payload, key, fun) do
@@ -203,10 +199,4 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   end
 
   defp rows(_member, _list, value), do: value
-
-  defp row_operation?(member, %{"op" => "type", "list" => list, "name" => name}),
-    do: row_access(member, list, name |> List.wrap() |> hd()) in [:write, :server]
-
-  defp row_operation?(member, %{"list" => list}), do: row_access(member, list, nil) == :write
-  defp row_operation?(_member, _operation), do: false
 end

@@ -3,6 +3,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
 
   alias Brando.Drafts
@@ -139,13 +140,8 @@ defmodule BrandoAdmin.SharedTextTest do
     {next, _} = live_form(conn, "/admin/pages/update/#{page.id}")
     refute has_element?(next, "[data-text-session]")
     next |> element("button[phx-click=brando_tab_claim]") |> render_click()
-    assert_push_event(a, "b:draft-release", %{}, 5_000)
-    main = a |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
-
-    a
-    |> with_target(cid_of(a, "#page_form-el"))
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => "r1"})
-
+    assert_push_event(a, "b:recovery", %{release: true}, 5_000)
+    hand_typing(a, "page_form", [])
     await(fn -> has_element?(next, "[data-text-session]") end)
     refute has_element?(a, "[data-text-session]")
     assert %{ok: true} = text(next, insert(first, "Next "))
@@ -198,7 +194,9 @@ defmodule BrandoAdmin.SharedTextTest do
     Task.await(task, 5_000)
     await(fn -> shown(a) == "Second First Om oss" end)
     assert Repo.reload!(page).title == "First Om oss"
-    assert Drafts.list(form_assigns(a).draft.identity) == []
+    flush_all()
+    assert stored_edits(form_assigns(a).current_user) == %{}
+    assert %{["title"] => %{"title" => "Second First Om oss"}} = stored_edits(form_assigns(b).current_user)
   end
 
   test "a client cannot subscribe to unlisted or malformed field paths", %{a: a} do
@@ -224,7 +222,7 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   @tag :capture_log
-  test "a refused save preserves a peer’s live text without adopting it in a private recovery copy", %{
+  test "a refused save preserves a peer’s live text without adopting it in a private draft", %{
     a: a,
     b: b,
     page: page,
@@ -235,43 +233,19 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> shown(a) == "Shared Om oss" end)
     params = a |> render() |> form_params("#page_form_form") |> put_in(["page", "uri"], "")
     a |> element("#page_form_form") |> render_change(Map.put(params, "_target", ["page", "uri"]))
-
-    a
-    |> with_target(cid_of(a, "#page_form-el"))
-    |> render_hook("draft_capture", %{
-      "main" => Plug.Conn.Query.encode(params),
-      "blocks" => %{},
-      "generation" => 1,
-      "request_id" => 1
-    })
-
-    assert_push_event(a, "b:draft-saved", %{}, 5_000)
     a |> element("#page_form_form") |> render_submit(params)
     assert_push_event(a, "b:submit", %{}, 5_000)
     a |> element("#page_form_form") |> render_submit(params)
     assert Repo.get!(Page, page.id).title == "Om oss"
     assert shown(a) == "Shared Om oss"
-    [copy] = Drafts.list(Drafts.identity(Page, page.id, me.id))
-    refute Map.has_key?(copy.payload["main"], "title")
-    assert copy.payload["main"]["uri"] == ""
+    flush_all()
+    assert stored_edits(me) == %{["uri"] => %{"uri" => ""}}
 
-    # After contributing text, the merged field belongs in A's copy.
+    # After contributing text, the merged field belongs in A's draft.
     assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "Our "))
     await(fn -> shown(a) == "Our Shared Om oss" end)
-    params = a |> render() |> form_params("#page_form_form")
-
-    a
-    |> with_target(cid_of(a, "#page_form-el"))
-    |> render_hook("draft_capture", %{
-      "main" => Plug.Conn.Query.encode(params),
-      "blocks" => %{},
-      "generation" => 2,
-      "request_id" => 2
-    })
-
-    assert_push_event(a, "b:draft-saved", %{}, 5_000)
-    [copy] = Drafts.list(Drafts.identity(Page, page.id, me.id))
-    assert copy.payload["main"]["title"] == "Our Shared Om oss"
+    flush_all()
+    assert stored_edits(me)[["title"]] == %{"title" => "Our Shared Om oss"}
   end
 
   test "a locked input cannot bind to an editable form's document", %{me: me, conn: conn} do
@@ -2869,10 +2843,10 @@ defmodule BrandoAdmin.SharedTextTest do
   for stage <- [:same_form, :reconnect, :after_save] do
     @tag stage: stage
     test "text typed offline in a quote removed meanwhile is shown to its author, #{stage}", c do
-      {article, a, b, _, _, path} = new_quote(c)
+      {article, a, b, _, key, path} = new_quote(c)
       assert %{ok: true} = text(a, insert(text(a, %{bind: true}, path), "Discard"), path)
       await(fn -> get_in(article_params(b), path) == "Discard" end)
-      params = article_params(b)
+      page = render(b)
       if c.stage != :same_form, do: kill_live(b)
       drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "2")
       if c.stage == :after_save, do: save(a, "article", article_params(a))
@@ -2884,16 +2858,11 @@ defmodule BrandoAdmin.SharedTextTest do
 
       await(fn -> is_nil(get_in(article_params(b), path)) end)
 
-      recovered =
-        params
-        |> put_in(path, "Other")
-        |> Map.put("__offline_edits", "article[quotes][2][text]")
-        |> Map.put("_target", ["image_editor_upload"])
-
-      render_hook(with_target(b, cid_of(b, "#article_form-el")), "recover_form", recovered)
+      page_returns(b, page, "article_form", [typed("article[quotes][2][text]", "Other", rows: [key])])
       assert is_nil(get_in(article_params(b), path))
-      assert b |> element("[data-testid=loose-rows] .loose-row-value") |> render() =~ "Other"
-      refute has_element?(a, "[data-testid=loose-rows]")
+      b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert b |> element("[data-testid=draft-panel]") |> render() =~ "Other"
+      refute has_element?(a, "[data-testid=draft-notice]")
       save(b, "article", put_in(article_params(b), ~w(article title), "Renamed"))
       assert %{title: "Renamed", quotes: [_, _]} = Repo.reload!(article)
       assert is_nil(get_in(article_params(a), path))
@@ -2902,7 +2871,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
   # Rows are told by the key posted with them. A list posted with one key
   # twice names one row, before and after it is stored.
-  for event <- ["validate", "recover_form"] do
+  for event <- ["validate", "unstored"] do
     @tag event: event, shared: false
     test "a quote's key posted at another position names that quote, on #{event}", c do
       {article, a, b, _, key, path} = new_quote(c)
@@ -2922,12 +2891,11 @@ defmodule BrandoAdmin.SharedTextTest do
         |> put_in(~w(article quotes 3), %{"_key" => key, "text" => "Other"})
         |> put_in(~w(article sort_quotes_ids), ~w(0 1 2 3))
 
-      params =
-        if c.event == "recover_form",
-          do: Map.merge(params, %{"__offline_edits" => "article[quotes][3][text]", "_target" => ["image_editor_upload"]}),
-          else: Map.put(params, "_target", ~w(article quotes 3 text))
+      params = Map.put(params, "_target", ~w(article quotes 3 text))
 
-      render_hook(with_target(b, cid_of(b, "#article_form-el")), c.event, params)
+      if c.event == "unstored",
+        do: hand_typing(b, "article_form", [typed("article[quotes][3][text]", "Other", rows: [key])]),
+        else: render_hook(with_target(b, cid_of(b, "#article_form-el")), c.event, params)
 
       for view <- [a, b] do
         await(fn -> get_in(article_params(view), path) == "Other" end)

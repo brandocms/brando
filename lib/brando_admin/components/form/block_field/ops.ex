@@ -1078,6 +1078,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     :gallery_objects
   ]
 
+  @doc "A row of a block (a ref, a variable, a table row) as params, as `block_params/1` has it."
+  @spec row_params(struct()) :: params()
+  def row_params(row), do: struct_to_params(row)
+
   defp struct_to_params(%mod{} = struct) do
     field_params =
       Map.new(mod.__schema__(:fields), fn field ->
@@ -2307,15 +2311,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   """
   @spec name_moved_rows(t(), op(), (-> map() | nil)) :: op()
-  def name_moved_rows(%__MODULE__{} = state, {:set_field, uid, path, value, rev}, saved),
-    do: {:set_field, uid, name_moved_path(Map.get(state.diffs, uid, %{}), path, saved), value, rev}
+  def name_moved_rows(%__MODULE__{} = state, {:set_field, uid, path, value, rev}, saved) do
+    {path, value} = name_moved(Map.get(state.diffs, uid, %{}), {path, value}, saved)
+    {:set_field, uid, path, value, rev}
+  end
 
   def name_moved_rows(%__MODULE__{} = state, {:set_fields, uid, changes, rev}, saved) do
     diff = Map.get(state.diffs, uid, %{})
-    {:set_fields, uid, Enum.map(changes, fn {path, value} -> {name_moved_path(diff, path, saved), value} end), rev}
+    {:set_fields, uid, Enum.map(changes, &name_moved(diff, &1, saved)), rev}
   end
 
   def name_moved_rows(_state, op, _saved), do: op
+
+  defp name_moved(diff, {path, value}, saved) do
+    path = name_moved_path(diff, path, saved)
+    {path, name_moved_list(diff, path, value)}
+  end
+
+  # The names in a list's new order are its rows'
+  defp name_moved_list(diff, [{:at, key, identity, _} | rest], {:list, _, _} = value) do
+    case Map.get(as_map(diff), key) do
+      rows when is_list(rows) -> rows |> Enum.find(&same_item?(&1, identity)) |> name_moved_list(rest, value)
+      _ -> value
+    end
+  end
+
+  defp name_moved_list(diff, [key], {:list, was, now} = value) when is_binary(key) do
+    with {^key, field} <- List.keyfind(@rel_identities, key, 0),
+         rows when is_list(rows) <- Map.get(as_map(diff), key) do
+      field = to_string(field)
+      moved = for %{^field => name} = row when name not in [nil, ""] <- rows, Map.get(row, "id") in [nil, ""], do: name
+      name = &if(&1[field] in moved, do: Map.delete(&1, "id"), else: &1)
+      {:list, Enum.map(was, name), Enum.map(now, name)}
+    else
+      _ -> value
+    end
+  end
+
+  defp name_moved_list(_diff, _path, value), do: value
 
   # Each row along the path (a table row, then its var), with `saved`
   # giving the saved row its rows are in.

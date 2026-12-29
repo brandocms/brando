@@ -1019,6 +1019,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
   end
 
   describe "name_moved_rows/3" do
+    test "names the rows of a list in its new order" do
+      rows = [%{"id" => nil, "sync_uid" => "r1"}, %{"id" => nil, "sync_uid" => "r2"}]
+      state = %Ops{parents: %{"b" => "p"}, diffs: %{"b" => %{"table_rows" => rows}}}
+      [one, two] = [%{"id" => 1, "sync_uid" => "r1"}, %{"id" => 2, "sync_uid" => "r2"}]
+      op = {:set_field, "b", ["table_rows"], {:list, [one, two], [two, one]}, nil}
+
+      assert {:set_field, "b", ["table_rows"], {:list, was, now}, nil} =
+               Ops.name_moved_rows(state, op, fn -> flunk("the saved block is not read") end)
+
+      assert {was, now} ==
+               {[%{"sync_uid" => "r1"}, %{"sync_uid" => "r2"}], [%{"sync_uid" => "r2"}, %{"sync_uid" => "r1"}]}
+    end
+
     # A block moved to another parent holds its table rows, and their vars,
     # as new rows; an edit from its component before the move names both by
     # their saved ids

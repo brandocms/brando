@@ -468,6 +468,69 @@ defmodule Brando.Drafts.Store do
     do: is_integer(collected) and collected >= operation
 
   @doc """
+  The account's draft `id` for this form and entry, or the one that goes on
+  from it: a page still names the draft it had when its edits were saved, or
+  another session stored them. With its `edits`. `nil` for one that isn't the
+  account's, and nothing goes on from a discarded one.
+
+  A new entry's identity finds the draft of one that has been saved since, with
+  its `entry_id`.
+  """
+  @spec follow(map(), Ecto.UUID.t()) :: RecoveryDraft.t() | nil
+  def follow(identity, id), do: follow(identity, id, 20)
+
+  defp follow(_identity, _id, 0), do: nil
+
+  defp follow(identity, id, left) do
+    owned = Map.drop(identity, if(identity.entry_id, do: [], else: [:entry_id]))
+    draft = if Access.authorized?(identity), do: Repo.get_by(RecoveryDraft, Map.put(owned, :id, id), @no_log)
+
+    case draft do
+      %{status: status, next_id: next} when status in [:settled, :moved] and next != nil ->
+        follow(identity, next, left - 1) || with_edits_of(draft)
+
+      %{} ->
+        with_edits_of(draft)
+
+      nil ->
+        nil
+    end
+  end
+
+  defp with_edits_of(draft), do: [draft] |> with_edits() |> hd()
+
+  @doc """
+  The highest input number taken from each page at each address, in the
+  account's draft `id` and those that went on from it, closed ones too: what a
+  page sends again up to there has been taken. `%{address => %{page => number}}`
+  """
+  @spec streams(map(), Ecto.UUID.t()) :: %{optional([String.t()]) => map()}
+  def streams(identity, id) do
+    if Access.authorized?(identity) do
+      from(e in RecoveryEdit,
+        join: d in assoc(e, :draft),
+        where: d.id in ^chain(id, [], 20) and d.owner_id == ^identity.owner_id,
+        select: {e.address, e.streams}
+      )
+      |> Repo.all(@no_log)
+      |> Enum.reduce(%{}, fn {address, streams}, taken ->
+        Map.update(taken, address, streams, &Map.merge(&1, streams, fn _page, a, b -> max(a, b) end))
+      end)
+    else
+      %{}
+    end
+  end
+
+  defp chain(_id, ids, 0), do: ids
+
+  defp chain(id, ids, left) do
+    case Repo.one(from(d in RecoveryDraft, where: d.id == ^id, select: d.next_id), @no_log) do
+      nil -> [id | ids]
+      next -> chain(next, [id | ids], left - 1)
+    end
+  end
+
+  @doc """
   Takes an offered draft for the session with the token `writer`, which then
   moves its edits as it stores them. Of several that take, restore or discard
   the same offer, the first wins; the others are `:taken` or `:closed`.

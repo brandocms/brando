@@ -57,7 +57,7 @@ test('the collection and its write report the input revision even when a second 
   assert.deepEqual(s.pushed.map(({ value }) => value.input_revision), [1, 2, 2])
 })
 
-test('marks the form submitted, so errors show for untouched fields, and tells the recovery copy', t => {
+test('marks the form submitted, so errors show for untouched fields, and tells the form of the save', t => {
   const s = setup(t)
   saveForm(s.hook, s.form)
   for (const input of s.inputs) assert.equal(input.phxPrivate['phx-has-submitted'], true)

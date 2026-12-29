@@ -2,8 +2,10 @@ defmodule BrandoAdmin.FormEntryOpenTest do
   # Opening an entry (`Form.open_entry/1`). The entry is read before the form's
   # first render. Up to `Form.light_block_limit/0` blocks render with it; with
   # more, the fields come first, read-only beside block outlines, and the blocks
-  # follow. Save, the recovery copies and the edit session wait for them.
+  # follow. Save, unsaved work that comes back and the edit session wait for them.
   use Brando.LiveCase, async: true
+
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
 
   alias Brando.Content.Blocks
   alias Brando.Factory
@@ -50,8 +52,9 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       refute present?(html, "#page_form_form[inert]")
       assert find(html, ".form-tool-save-button") |> Floki.attribute("disabled") == []
       assert present?(html, "#page_form-submit")
-      # An untouched entry has nothing to keep a recovery copy of
-      refute_push_event(view, "b:draft-dirty", _, 100)
+      # An untouched entry has nothing to keep
+      flush_all()
+      assert stored_edits(c.current_user) == %{}
     end
 
     for stage <- [:initial, :continuation] do
@@ -228,16 +231,44 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       assert length(saved.entry_blocks) == Form.light_block_limit() + 1
     end
 
-    test "a recovered edit gets a recovery copy as soon as the blocks have loaded", c do
+    test "what the page typed offline waits for the blocks, and is then the editor's and stored", c do
       {view, html, task} = open_held(c)
       form = view |> with_target(cid_of(view, "#page_form_form"))
 
-      params = html |> form_params("#page_form_form") |> put_in(["page", "title"], "Typed offline")
-      render_hook(form, "recover_form", params)
-      refute_push_event(view, "b:draft-dirty", _, 100)
+      render_hook(form, "recover_form", recovery_params(html, "#page_form_form"))
+      hand_typing(view, "page_form", [typed("page[title]", "Typed offline")])
+      flush_all()
+      assert title_value(render(view)) == ["Stored title"]
+      assert stored_edits(c.current_user) == %{}
 
+      assert view |> release(task) |> title_value() == ["Typed offline"]
+      flush_all()
+      assert stored_edits(c.current_user) == %{["title"] => %{"title" => "Typed offline"}}
+    end
+
+    test "a page that is back has its stored work again when the blocks have loaded", c do
+      {view, _html, task} = open_held(c)
       release(view, task)
-      assert_push_event(view, "b:draft-dirty", %{id: "page_form"})
+
+      view
+      |> element("#page_form_form")
+      |> render_change(%{"page" => %{"title" => "Mine"}, "_target" => ["page", "title"]})
+
+      flush_all()
+      html = render(view)
+      kill_live(view)
+
+      {view, _html, task} = open_held(c)
+
+      view
+      |> with_target(cid_of(view, "#page_form_form"))
+      |> render_hook("recover_form", recovery_params(html, "#page_form_form"))
+
+      assert title_value(render(view)) == ["Stored title"]
+      release(view, task)
+      settle(view)
+      assert title_value(render(view)) == ["Mine"]
+      refute has_element?(view, "[data-testid=draft-notice]")
     end
 
     # A reconnect to the entry with its preview open: both recovery forms
@@ -246,7 +277,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       {view, _html, task} = open_held(c)
       html = release(view, task)
       key = open_preview(view)
-      captured = html |> recovery_params("#page_form_form") |> put_in(["page", "title"], "Recovered title")
+      captured = recovery_params(html, "#page_form_form")
       kill_live(view)
 
       {view, _html, task} = open_held(c)
@@ -257,6 +288,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       |> render_hook("recover_live_preview_state", %{"live_preview" => %{"cache_key" => key}})
 
       view |> with_target(cid_of(view, "#page_form_form")) |> render_hook("recover_form", captured)
+      hand_typing(view, "page_form", [typed("page[title]", "Recovered title")])
       {view, task}
     end
 
@@ -301,14 +333,14 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       {view, html, task} = open_held(c)
       form = view |> with_target(cid_of(view, "#page_form_form"))
 
-      params = html |> form_params("#page_form_form") |> put_in(["page", "title"], "Unsaved title")
-      render_hook(form, "recover_form", params)
+      render_hook(form, "recover_form", recovery_params(html, "#page_form_form"))
+      hand_typing(view, "page_form", [typed("page[title]", "Unsaved title")])
       send(view.pid, {:asset_ready, %{"kind" => "entry_field", "field" => "meta_image"}, image})
       render(view)
 
       release(view, task)
 
-      # The asset goes again; the unsaved title stays, and is what a copy keeps
+      # The asset goes again; the unsaved title stays
       Phoenix.LiveView.send_update(view.pid, Form,
         id: "page_form",
         event: "clear_entry_field_asset",
@@ -316,13 +348,9 @@ defmodule BrandoAdmin.FormEntryOpenTest do
         path: []
       )
 
-      main = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
-      render_hook(form, "draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 5, "request_id" => 1})
-      await_selector(view, "[data-testid=draft-status]")
       settle(view)
-
-      assert [copy] = Brando.Drafts.list(Brando.Drafts.identity(Page, c.page.id, c.current_user.id))
-      assert copy.payload["main"]["title"] == "Unsaved title"
+      flush_all()
+      assert %{["title"] => %{"title" => "Unsaved title"}} = stored_edits(c.current_user)
     end
 
     test "keeps what was delivered to the entry while its blocks loaded", c do
@@ -358,37 +386,11 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       for mode <- ["new", "minor"],
           do: assert({:noreply, ^socket} = Form.handle_event("save_form", %{"mode" => mode, "form" => ""}, socket))
     end
-
-    test "no recovery copy is captured", %{socket: socket} do
-      socket = Phoenix.Component.assign(socket, :draft, %{initialized?: true, capture: nil})
-      assert Form.Drafts.capture(socket, %{}) == socket
-    end
   end
 
-  describe "the recovery baseline" do
-    defp form_assigns(view) do
-      {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-      Enum.find(components, &(&1.module == Form and &1.id == "page_form")).assigns
-    end
-
-    test "is the entry as read until recovery starts, then lives in its state", c do
-      {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-      assigns = form_assigns(view)
-
-      assert assigns.draft.initialized?
-      assert assigns.opened_entry == nil
-    end
-
-    test "follows each save while recovery has not started" do
-      opened = %Page{id: 1, title: "Opened"}
-      saved = %Page{id: 1, title: "Saved"}
-      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, draft: nil, opened_entry: opened}}
-
-      assert Form.Drafts.keep_baseline(socket, saved).assigns.opened_entry == saved
-
-      started = Phoenix.Component.assign(socket, :draft, %{initialized?: true})
-      assert Form.Drafts.keep_baseline(started, saved).assigns.opened_entry == nil
-    end
+  defp form_assigns(view) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    Enum.find(components, &(&1.module == Form and &1.id == "page_form")).assigns
   end
 
   test "the block count includes nested blocks", c do

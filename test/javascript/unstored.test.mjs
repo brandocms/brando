@@ -30,7 +30,7 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
   const el = {
     name, value, type, checked, form: owner,
     hasAttribute: attribute => attribute === 'phx-change' && own,
-    closest: selector => (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: owner.block } } : null),
+    closest: selector => (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: owner.block, blockField: 'page[blocks]' } } : null),
   }
   owner.elements.push(el)
   return el
@@ -119,6 +119,7 @@ test("a block's variable is told by the names its form has for it", () => {
   assert.deepEqual(again(buffer), [
     { form: 'b1', rows: [{ id: '7', key: 'heading' }], name: 'entry_block[block][vars][2][value]', value: 'Typed' },
   ])
+  assert.equal(buffer.again().inputs[0].field, 'blocks')
 })
 
 test('typing outlives the element, and is sent again with its own stamp', () => {
@@ -186,6 +187,74 @@ test('checkboxes and selections are held as the form sends them', () => {
   select.selectedOptions = [{ value: '1' }, { value: '2' }]
   buffer.typed(select, 's:4')
   assert.deepEqual(again(buffer)[0].value, ['1', '2'])
+})
+
+test('a list of hidden inputs is held as all of them, also when it is emptied', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const empty = input(main, 'page[tags][]', '', { type: 'hidden' })
+  input(main, 'page[tags][]', '2', { type: 'hidden' })
+  buffer.typed(empty, 's:1')
+  assert.deepEqual(again(buffer)[0].value, ['', '2'])
+})
+
+test('what the server stores nowhere stays here until it is saved or corrected', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const text = input(main, 'article[quotes][1][text]', '<a onclick>', { rows: [['id-5']] })
+  const title = input(main, 'article[title]', 'A')
+  buffer.typed(text, 's:1')
+  buffer.typed(title, 's:2')
+  const number = buffer.number()
+  buffer.sent(number, { form: main })
+  buffer.stored(number, [{ name: 'article[quotes][][text]', rows: ['id-6'] }, { name: 'article[title]', rows: [] }])
+  assert.deepEqual(again(buffer).map(({ name }) => name), ['article[title]'])
+
+  buffer.typed(text, 's:3')
+  const next = buffer.number()
+  buffer.sent(next, { form: main })
+  buffer.stored(next, [{ name: 'article[quotes][][text]', rows: ['id-5'] }])
+  assert.equal(buffer.waiting, true)
+  buffer.stored(undefined, [])
+  assert.equal(buffer.waiting, false)
+})
+
+test("a list's order and the rows taken out say which rows their positions are of", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  // The rows of one list share a parent, and each input of a row its row
+  const list = {}
+  const drawn = ['id-1', 'id-2', 'new-3'].map(rowKey => ({ dataset: { rowKey }, parentElement: list }))
+  list.closest = () => null
+  const of = (index, name, value, options) => {
+    const el = input(main, name, value, options)
+    el.closest = selector => (selector === '[data-row-key]' ? drawn[index] : null)
+    return el
+  }
+  // Dragged: the last row is the first in the page, with the position it was drawn at
+  const sorts = [2, 0, 1].map(index => {
+    of(index, `page[links][${index}][label]`, 'x')
+    return of(index, 'page[sort_links_ids][]', String(index), { type: 'hidden' })
+  })
+  const drop = of(1, 'page[drop_links_ids][]', '1', { type: 'checkbox' })
+  buffer.typed(sorts[0], 's:1')
+  buffer.typed(drop, 's:2')
+  const sent = buffer.again().inputs.map(({ list, drawn, rows, value }) => ({ list, drawn, rows, value }))
+  const rows = { list: 'links', drawn: ['id-1', 'id-2', 'new-3'], rows: [] }
+  assert.deepEqual(sent, [{ ...rows, value: ['2', '0', '1'] }, { ...rows, value: ['1'] }])
+})
+
+test('a slug that follows its source goes with it, until the source is stored', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Ab')
+  buffer.follows(title, 'page[uri]', 'none')
+  assert.equal(buffer.waiting, false)
+  buffer.typed(title, 's:1')
+  buffer.follows(title, 'page[uri]', 'ab')
+  assert.deepEqual(buffer.again().inputs[0].follows, { 'page[uri]': 'ab' })
+  buffer.typed(title, 's:2')
+  assert.equal(buffer.again().inputs[0].follows, undefined)
 })
 
 test('a form drawn from the start goes on with what the one before it held, until the editor leaves', () => {

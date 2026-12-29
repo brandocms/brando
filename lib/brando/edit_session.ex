@@ -347,8 +347,12 @@ defmodule Brando.EditSession do
   def saved_parts(_session, _field, parts) when parts == %{}, do: :ok
   def saved_parts(session, field, parts), do: GenServer.cast(session, {:saved_parts, field, parts})
 
-  @doc "The caller has taken push `number` of its page, and sent here what it changed."
-  @spec received(pid(), pos_integer()) :: :ok
+  @doc """
+  The caller has taken push `number` of its page, and sent here what it changed.
+  Once that is stored, it hears of it: `{:edit_text, session, {:recovery, event}}`.
+  Without a number it hears of what it has sent without one.
+  """
+  @spec received(pid(), pos_integer() | nil) :: :ok
   def received(session, number), do: GenServer.cast(session, {:received, self(), number})
 
   @doc "The caller's draft in this session, and the token that may write to it: `%{id: _, writer: _}`, nil when nothing is stored."
@@ -677,7 +681,7 @@ defmodule Brando.EditSession do
        # the uids of the copies joiners were told to make (`copies/5`):
        # taken, though not in the state until their inserts arrive
        copy_uids: MapSet.new(),
-       grace_ms: grace_period(),
+       grace_ms: grace_period(key),
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
@@ -815,9 +819,11 @@ defmodule Brando.EditSession do
     by = if client, do: operation(client, seq)
 
     result =
-      if read_only?(session, pid),
-        do: {:error, :read_only},
-        else: Data.apply_op(session.data, field, op, {pid, seq}, by)
+      cond do
+        read_only?(session, pid) -> {:error, :read_only}
+        Flush.taken?(session, field, op, client, stamp) -> {:error, :taken}
+        true -> Data.apply_op(session.data, field, op, {pid, seq}, by)
+      end
 
     case result do
       {:ok, data} ->
@@ -838,7 +844,9 @@ defmodule Brando.EditSession do
         {:noreply, if(session.rescues == %{}, do: session, else: settle_rescues(session, field))}
 
       {:error, reason} ->
-        Logger.warning("[EditSession] rejected #{inspect(elem(op, 0))} for #{inspect(field)}: #{inspect(reason)}")
+        if reason != :taken,
+          do: Logger.warning("[EditSession] rejected #{inspect(elem(op, 0))} for #{inspect(field)}: #{category(reason)}")
+
         send(pid, {:edit_session, field, %{kind: :rejected, epoch: session.data.epoch, seq: seq, reason: reason}})
         {:noreply, %{session | data: Data.note_seq(session.data, field, pid, seq)}}
     end
@@ -976,6 +984,11 @@ defmodule Brando.EditSession do
 
   @impl true
   def handle_info(message, session), do: message |> super(session) |> store_changes(session)
+
+  # Why, without what was sent: a refusal can hold the op's values
+  defp category({kind, _detail}) when is_atom(kind), do: kind
+  defp category(kind) when is_atom(kind), do: kind
+  defp category(_reason), do: :invalid
 
   defp store_changes(result, before) do
     case result do
@@ -1330,6 +1343,9 @@ defmodule Brando.EditSession do
   defp text_request(session, _pid, {:block_values, field, uid}) do
     {:reply, Text.block_values(session.text, field, uid), session}
   end
+
+  defp text_request(session, _pid, {:bound_block?, field, uid, target}),
+    do: {:reply, Text.bound_block?(session.text, field, uid, target), session}
 
   defp text_request(session, pid, {:saved, entry, mode}),
     do: text_request(session, pid, {:saved, entry, mode, %{}, session.text_save})
@@ -1924,7 +1940,12 @@ defmodule Brando.EditSession do
     PubSub.broadcast(Brando.pubsub(), session.topic, {:edit_session, field, message})
   end
 
-  defp grace_period do
+  # Nobody comes back to the session of a working copy: a page that does names
+  # its draft, and goes on in another
+  defp grace_period({prefix, schema, {id, _content}, language}), do: grace_period({prefix, schema, id, language})
+  defp grace_period({_, _, "copy-" <> _, _}), do: 0
+
+  defp grace_period(_key) do
     :brando |> Application.get_env(__MODULE__, []) |> Keyword.get(:grace_period, 30_000)
   end
 

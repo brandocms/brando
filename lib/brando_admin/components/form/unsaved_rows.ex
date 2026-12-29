@@ -6,73 +6,66 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   recovered after a reconnect, and the notice `Form.LooseRows` draws.
   """
 
-  alias Brando.EditSession.Text
+  alias Brando.EditSession
+  alias Brando.EditSession.Entry
+  alias Brando.EditSession.Rows, as: Registers
   alias Brando.Translations.Labels
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.Rows.Changes
-  alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.Rows.Recovery
   alias Ecto.Changeset
 
-  ## Recovery copies
+  ## Recovery drafts
 
-  @doc """
-  The work for a recovery copy, nil for a form without lists. It holds no
-  value a copy may not keep, and none of a colleague's.
-
-    * `:entry`: what is stored, when that isn't the form's entry;
-    * `:params`: the entry's params as the browser has them now. What it has
-      not sent yet is in the copy too, marked `"unsent"`;
-    * `:page`: `{params, marker, offline}` from a recovered form, in place of
-      what the session holds.
-
-  A value whose row the copy doesn't have is marked `"loose"`.
-  """
-  def work(socket, opts \\ []) do
-    if EntryRows.lists(socket) != %{} do
-      ctx = EntryRows.context(socket, Keyword.take(opts, [:entry]))
+  @doc "The addresses of `edits` whose row's input is saved with another value than the one they were made over, or is somebody else's now."
+  def overtaken(socket, edits, payload) do
+    if EntryRows.lists(socket) == %{} do
+      []
+    else
+      given = EditSession.Recovery.given(edits, payload)
+      bases = Map.new(edits, &{&1.address, &1.base})
+      ctx = socket |> EntryRows.context() |> Recovery.naming(given.rows)
       user_id = EntryRows.user_id(socket)
-      {ctx, edits} = from_browser(ctx, opts[:page], opts[:params], user_id)
-      ctx = EntryRows.try_edits(socket, ctx, EntryRows.allowed(socket, ctx, edits))
-      work = Recovery.own(ctx, user_id)
-      work = %{work | "own" => Enum.filter(work["own"], &storable?(socket, ctx, &1))}
+
+      for %{"op" => "type", "address" => address} = operation <- given.rows["own"],
+          key = Recovery.key(ctx, operation),
+          saved = Registers.stored(ctx.read, key),
+          (saved != :unloaded and EditSession.Recovery.checksum(saved) != bases[address]) or
+            another_editors?(ctx.registers[key], user_id),
+          do: address
+    end
+  end
+
+  defp another_editors?(%{pending?: true} = held, user_id), do: not Entry.authored?(held, user_id)
+  defp another_editors?(_, _), do: false
+
+  @doc "`work` from a draft, with the values whose row the entry doesn't have marked `\"loose\"`."
+  def marked(socket, work, opts) do
+    if EntryRows.lists(socket) == %{} or work["own"] == [] do
+      work
+    else
+      ctx = EntryRows.context(socket, opts)
       alone = alone(socket, ctx, work)
-      unsent = if opts[:params], do: MapSet.new(edits, & &1.key), else: MapSet.new()
-      %{work | "own" => Enum.map(work["own"], &mark(&1, alone, unsent))}
+
+      own =
+        Enum.map(work["own"], fn operation ->
+          if operation["op"] == "type" and not in_a_row?(alone, operation),
+            do: Map.put(operation, "loose", true),
+            else: operation
+        end)
+
+      %{work | "own" => own}
     end
   end
 
-  def pending?(nil), do: false
-  def pending?(work), do: work["own"] != []
-
-  defp from_browser(ctx, {params, marker, offline}, _, user_id) do
-    ctx = Rows.with_registers(ctx, ctx.state.layer)
-    {ctx, Recovery.page_edits(ctx, params, marker, offline, source: :input, user_id: user_id)}
-  end
-
-  defp from_browser(ctx, _, params, _) when is_map(params),
-    do: {ctx, Changes.event(ctx, params, nil, source: :input, shown: Rows.shown(ctx, Rows.event_rev(params)))}
-
-  defp from_browser(ctx, _, _, _), do: {ctx, []}
-
-  defp storable?(socket, ctx, %{"op" => "type", "value" => value} = operation) do
+  defp in_a_row?(ctx, operation) do
     case Recovery.key(ctx, operation) do
+      {_, list, row, _} -> Recovery.shown?(ctx, list, row)
       nil -> false
-      key -> Grants.access(ctx.grants, key) != :private and Text.safe?(key, value, EntryRows.rich(socket))
     end
   end
-
-  defp storable?(_, _, _), do: true
-
-  defp mark(%{"op" => "type"} = operation, alone, unsent) do
-    {_, list, row, _} = key = Recovery.key(alone, operation)
-    operation = if Recovery.shown?(alone, list, row), do: operation, else: Map.put(operation, "loose", true)
-    if MapSet.member?(unsent, key), do: Map.put(operation, "unsent", true), else: operation
-  end
-
-  defp mark(operation, _, _), do: operation
 
   @doc """
   `main`, the entry's params in a copy, with its lists as the stored rows and
@@ -104,19 +97,44 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     EntryRows.try_edits(socket, ctx, Recovery.edits(ctx, work, source: :restore))
   end
 
-  @doc "This editor goes back to a copy's work, on the rows there are now."
-  def restore(socket, work, opts \\ [author?: true]) do
+  @doc """
+  This editor goes back to a draft's work, on the rows there are now. Returns
+  where media that is gone since was too (`Brando.Drafts.Media`).
+  """
+  def restore(socket, work) do
     ctx = socket |> EntryRows.context() |> Recovery.naming(work)
-    work = %{work | "own" => Enum.filter(List.wrap(work["own"]), &available?(ctx, &1))}
-    author = if opts[:author?], do: EntryRows.user_id(socket)
-    socket |> remember_places(ctx, work) |> EntryRows.submit(Recovery.edits(ctx, work, source: :restore, author: author))
+    {own, gone} = Enum.split_with(List.wrap(work["own"]), &available?(ctx, &1))
+    work = %{work | "own" => own}
+    edits = Recovery.edits(ctx, work, source: :restore, author: EntryRows.user_id(socket))
+    {socket |> remember_places(ctx, work) |> EntryRows.submit(edits), Enum.map(gone, &location(ctx, &1))}
+  end
+
+  defp location(ctx, operation) do
+    {:leaf, list, row, column} = Recovery.key(ctx, operation)
+    %{schema: schema} = Rows.spec(ctx, list)
+    {_, field} = related(schema, column)
+
+    {path, _list} =
+      list
+      |> Enum.chunk_every(2)
+      |> Enum.map_reduce([], fn [name | key], above ->
+        key = List.first(key) || row
+        {{name, position(ctx, above ++ [name], key) || operation["at"], %{}}, above ++ [name, key]}
+      end)
+
+    {path, field}
+  end
+
+  defp position(ctx, list, row) do
+    at = Enum.find_index(Rows.rows(ctx, list), &(elem(&1, 0) == row))
+    at && at + 1
   end
 
   # A picked asset can be in the trash, or gone, since the copy was made
   defp available?(ctx, %{"op" => "type", "value" => id} = operation) when id not in [nil, ""] do
     with {:leaf, list, _, column} <- Recovery.key(ctx, operation),
          %{schema: schema} = Rows.spec(ctx, list),
-         related when related != nil <- related(schema, column),
+         {related, _field} <- related(schema, column),
          {:ok, id} <- Ecto.Type.cast(:id, id) do
       match?(%{deleted_at: nil}, Brando.Repo.get(related, id))
     else
@@ -129,58 +147,35 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   defp related(schema, column) do
     Enum.find_value(schema.__schema__(:associations), fn name ->
       case schema.__schema__(:association, name) do
-        %Ecto.Association.BelongsTo{owner_key: ^column, related: related} -> related
+        %Ecto.Association.BelongsTo{owner_key: ^column, related: related} -> {related, name}
         _ -> nil
       end
     end)
   end
 
-  @doc "What another tab of this editor's had typed and not sent when it handed its copy over."
-  def take_unsent(socket, %{"own" => own} = work) do
-    case Enum.filter(own, & &1["unsent"]) do
-      [] -> socket
-      unsent -> restore(socket, %{work | "own" => unsent}, author?: false)
-    end
-  end
-
-  def take_unsent(socket, _), do: socket
-
   @doc """
-  A revision, or a copy from before copies held work: whole lists, which are
+  A revision, or a whole copy from an earlier release: whole lists, which are
   compared with the stored ones. What the form opened with beside those is
-  not in them.
+  not in them. The rows in them that this editor has removed are there again.
   """
   def replace(socket, %Changeset{} = changeset) do
     if EntryRows.lists(socket) == %{} do
       socket
     else
       socket = EntryRows.put_state(socket, %{EntryRows.state(socket) | layer: %{}})
-      EntryRows.take_stored(socket, changeset, :restore)
+      socket |> EntryRows.submit(removed_since(socket, changeset)) |> EntryRows.take_stored(changeset, :restore)
     end
   end
 
-  ## A recovered form
+  defp removed_since(socket, changeset) do
+    ctx = EntryRows.context(socket)
+    author = EntryRows.user_id(socket)
 
-  @doc "`params` are the entry's as LiveView recovered them, `offline` the paths of the inputs changed while away."
-  def recover(socket, params, marker, offline, identity) do
-    if EntryRows.lists(socket) == %{} or not is_map(params) do
-      socket
-    else
-      ctx = EntryRows.context(socket)
-      used = MapSet.union(ctx.state.used, ctx |> Recovery.page(marker) |> Changes.used(params))
-      opts = [source: :input, identity: identity, user_id: EntryRows.user_id(socket)]
-      edits = Recovery.page_edits(ctx, params, marker, offline, opts)
-      edits = Enum.map(EntryRows.allowed(socket, ctx, edits), &let_go(&1, EntryRows.try_edits(socket, ctx, edits)))
-      socket |> EntryRows.put_state(%{ctx.state | used: used}) |> EntryRows.submit(edits)
-    end
+    for {{:order, list, _, _}, rows} <- Rows.snapshot(changeset, EntryRows.lists(socket), ctx.names),
+        row <- rows,
+        match?(%{value: :absent, operation: %{author_id: ^author}}, ctx.registers[Registers.member(list, row)]),
+        do: Changes.undo_removal(ctx, list, row, source: :restore)
   end
-
-  # Shared text merges what was typed offline once the input is bound again.
-  # An input whose row is gone never is, so its text is taken as it was sent.
-  defp let_go(%{key: {:leaf, list, row, _}} = edit, ctx),
-    do: if(Recovery.shown?(ctx, list, row), do: edit, else: %{edit | source: :restore})
-
-  defp let_go(edit, _), do: edit
 
   ## Without a row
 

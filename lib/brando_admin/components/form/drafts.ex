@@ -1,127 +1,82 @@
 defmodule BrandoAdmin.Components.Form.Drafts do
-  @moduledoc "Recovery capture coordination. It never uses the save/preview accumulators or ships focus."
+  @moduledoc """
+  What a form shows of its editor's unsaved work, and what it offers them back.
+
+  The edit session stores the work (`Brando.EditSession.Flush`); the form writes
+  nothing. It hears when something is stored (`stored/2`) and passes that on to
+  its page, which holds what is typed until then
+  (`assets/src/Presence/unstored.js`).
+
+  An editor who opens the entry is offered the drafts of theirs that no open
+  editor of the entry has, and the whole copies a release before this one wrote
+  (`Brando.Drafts.EntryDraft`). A page that is back after a lost connection
+  names the draft it had (`token/1`), and gets that one back without being asked
+  (`returned/2`). Either way the edits are made again as the editor's own, in
+  the live session (`BrandoAdmin.Components.Form`, "Restoring"). What has no
+  place any more, or may not be theirs any more, stays on offer.
+
+  Everything shown, restored, downloaded or discarded goes through
+  `Form.RecoveryAccess` first.
+  """
   use Brando.Tracing.Decorator
   use Gettext, backend: Brando.Gettext
 
   import Phoenix.Component, only: [assign: 3]
-  import Phoenix.LiveView, only: [connected?: 1, push_event: 3, send_update: 2, send_update_after: 3]
+  import Phoenix.LiveView, only: [connected?: 1, push_event: 3, send_update: 2]
+
   alias Brando.Drafts
   alias Brando.Drafts.Content
   alias Brando.Drafts.Modules
   alias Brando.Drafts.Params
+  alias Brando.Drafts.RecoveryDraft
   alias Brando.Drafts.Restore
-  alias BrandoAdmin.Components.Form.BlockField.Settlement
-  alias BrandoAdmin.Components.Form.DraftPreview
+  alias Brando.EditSession.Recovery
+  alias BrandoAdmin.Components.Form.DraftOffer
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
-  alias BrandoAdmin.Components.Form.LockedFields
-  alias BrandoAdmin.Components.Form.PendingRows
-  alias BrandoAdmin.Components.Form.RelationRows
-  alias BrandoAdmin.Components.Form.Rows
+  alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.UnsavedRows
 
-  def init(%{assigns: %{draft: %{initialized?: true}}} = socket), do: socket
+  require Logger
+
+  @state %{
+    # what the editor can come back to (`DraftOffer`), newest first
+    offers: [],
+    open?: false,
+    selected: nil,
+    preview: [],
+    error: nil,
+    compatible?: false,
+    issues: [],
+    unavailable: [],
+    # an old copy that was restored, until a save has stored it
+    restored: nil,
+    # drafts whose edits are on their way to this session's own
+    taken: [],
+    # `:ready`, `:saving`, `:saved`, `:error` or `:refused`
+    status: :ready,
+    unsaved?: false,
+    saved_at: nil
+  }
+
+  def init(%{assigns: %{draft: %{}}} = socket), do: socket
 
   @decorate span("brando.form.drafts_init",
               schema: [:socket, :assigns, :schema],
               entry_id: [:socket, :assigns, :entry, :id]
             )
   def init(socket) do
-    if connected?(socket) do
-      %{schema: schema, entry: entry, current_user: user, form_blueprint: blueprint} = socket.assigns
-      identity = Drafts.identity(schema, entry.id, user.id, blueprint.name)
-
-      blocks =
-        Map.new(blueprint.blocks, fn field ->
-          {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
-        end)
-
-      transformers =
-        Map.new(blueprint.transformers, fn {name, _, _} ->
-          {to_string(name), Params.snapshot(Map.get(entry, name) || [])}
-        end)
-
-      # The baseline is the saved entry. A heavy entry starts recovery once
-      # its blocks have loaded, and by then the form may hold edits already
-      # (recovered after a reconnect, sent by other editors): those are
-      # changes to keep a copy of, not part of the baseline.
-      payload = %{
-        "main" => main_params(socket, saved_changeset(socket)),
-        "blocks" => blocks,
-        "transformers" => transformers,
-        "modules" => Modules.manifest(blocks)
-      }
-
-      baseline = Content.checksum(payload)
-      {_, own, _} = SharedText.private_params(socket, main_params(socket, socket.assigns.form.source), [])
-      rows = UnsavedRows.work(socket)
-      current = Content.checksum(with_rows(%{payload | "main" => put_rows(socket, own, rows)}, rows))
-
-      state = %{
-        initialized?: true,
-        id: Ecto.UUID.generate(),
-        identity: identity,
-        environment: Drafts.environment(identity),
-        generation: 0,
-        persisted: 0,
-        baseline: baseline,
-        checksum: baseline,
-        base_fingerprint: Drafts.fingerprint(entry),
-        modules: payload["modules"],
-        capture: nil,
-        candidates: candidates(socket, identity, baseline),
-        open?: false,
-        selected: nil,
-        error: nil,
-        compatible?: false,
-        preview: [],
-        issues: [],
-        unavailable: [],
-        save_generation: nil,
-        status: :ready,
-        saved_at: nil
-      }
-
-      socket = put_draft(socket, state)
-      # The browser captures what it shows; it is asked to now, rather than at
-      # the next keystroke.
-      if current != baseline, do: dirty(socket), else: socket
-    else
-      put_draft(socket, nil)
-    end
-  rescue
-    error ->
-      require Logger
-      Logger.error("Recovery copies unavailable: #{inspect(error.__struct__)}")
-      put_draft(socket, nil)
+    if connected?(socket) and SharedText.stores?(socket),
+      do: socket |> put_draft(@state) |> refresh(),
+      else: put_draft(socket, nil)
   end
-
-  # The form an untouched entry opens with (`Form.assign_form/1`), from the
-  # entry as it was read (`:opened_entry`): the form's data can have taken in
-  # edits by then (an asset delivery bakes the changes). A new entry has no
-  # saved state: its baseline is the form with its default values.
-  defp saved_changeset(%{assigns: %{entry: %{id: nil}, form: form}}), do: form.source
-
-  defp saved_changeset(%{assigns: %{schema: schema, current_user: user} = assigns}),
-    do: schema.changeset(assigns[:opened_entry] || assigns.form.source.data, %{}, user)
-
-  @doc """
-  Keeps the entry recovery is baselined against (`:opened_entry`, read by
-  `init/1`) while recovery has not started: the entry as read, then as each
-  save leaves it. Once recovery has started the baseline lives in its state,
-  and nothing more is kept.
-  """
-  def keep_baseline(%{assigns: %{draft: %{initialized?: true}}} = socket, _entry),
-    do: assign(socket, :opened_entry, nil)
-
-  def keep_baseline(socket, entry), do: assign(socket, :opened_entry, entry)
 
   @doc """
   Sets the form's recovery state, and hands it to the status component.
 
-  The form's own template doesn't read `@draft`: the state changes on every
-  autosave, and a change in the form's diff makes LiveView patch the whole
+  The form's own template doesn't read `@draft`: the state changes as the
+  editor types, and a change in the form's diff makes LiveView patch the whole
   form (tens of thousands of elements on a case with blocks). The status
   renders in `DraftRecoveryComponent`, which only gets the state on its first
   render (`:draft_seed`) and from here after that.
@@ -151,716 +106,355 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   # A tab that does not edit (another of the editor's tabs does, see
-  # `LiveView.Form.Tabs`) offers no copies: the editing tab does, and the
-  # copies of a tab still open are that tab's own work. It keeps none of its
-  # own either, so its status is the entry's: when it was saved.
+  # `LiveView.Form.Tabs`) offers nothing back: the editing tab does. What it
+  # shows is that tab's work, so its status is the entry's: when it was saved.
   defp shown(socket, %{} = draft) do
-    if editing?(socket),
+    if socket.assigns[:tab_editing?] != false,
       do: draft,
-      else: %{draft | candidates: [], open?: false, status: :ready, checksum: draft.baseline}
+      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false}
   end
 
-  defp shown(_socket, draft), do: draft
+  defp shown(_socket, nil), do: nil
 
-  defp editing?(socket), do: socket.assigns[:tab_editing?] != false
+  ## Storing
 
-  # This tab edits no more: what it shows is the editing tab's work, which
-  # that tab keeps copies of. Nothing is captured.
+  @doc "The form has changed something, which the session is about to store. It says when it has."
   def dirty(%{assigns: %{tab_editing?: false}} = socket), do: socket
 
-  def dirty(%{assigns: %{draft: %{initialized?: true} = draft}} = socket) do
-    socket
-    |> put_draft(%{draft | generation: draft.generation + 1, status: :saving})
-    |> push_event("b:draft-dirty", %{id: socket.assigns.id})
+  def dirty(%{assigns: %{draft: %{status: status} = draft}} = socket) do
+    SharedText.received(socket, nil)
+    if status in [:saving, :error, :refused], do: socket, else: put_draft(socket, %{draft | status: :saving})
   end
 
   def dirty(socket), do: socket
 
-  def capture(%{assigns: %{draft: nil}} = socket, _), do: socket
-  def capture(%{assigns: %{processing: true}} = socket, _), do: socket
-  def capture(%{assigns: %{blocks_ready?: false}} = socket, _), do: socket
-
-  # The redirect prompt holds back the rows saved elsewhere, so the form's
-  # transformers still hold this tab's saved rows as new. The answer marks the
-  # draft dirty again.
-  def capture(%{assigns: %{pending_permalink_redirect: %{}}} = socket, _), do: socket
-  def capture(%{assigns: %{draft: %{capture: capture}}} = socket, _) when not is_nil(capture), do: socket
-
-  # A tab that edits no more captures twice: once as it hands over (the copy
-  # goes to the tab that takes over, `release/2`), and once more if it came
-  # back from offline with edits it could not apply (`offline/3`).
-  def capture(%{assigns: %{tab_editing?: false} = assigns} = socket, params) do
-    cond do
-      assigns[:tab_release] -> do_capture(socket, params, :release)
-      offline?(socket) -> do_capture(socket, offline_params(socket, params), :offline)
-      true -> acknowledge(socket, params)
-    end
-  end
-
-  def capture(socket, params) do
-    if offline?(socket),
-      do: do_capture(socket, offline_params(socket, params), :offline),
-      else: do_capture(socket, params, nil)
-  end
-
-  defp block_forms(params) do
-    Map.new(params["blocks"] || %{}, fn {uid, encoded} ->
-      decoded = Plug.Conn.Query.decode(encoded)
-      {uid, decoded["entry_block"] || decoded["child_block"] || %{}}
-    end)
-  end
-
-  defp do_capture(socket, params, kind) do
-    draft = socket.assigns.draft
-    id = Ecto.UUID.generate()
-    blueprint = socket.assigns.form_blueprint
-
-    expected =
-      Enum.map(blueprint.blocks, &{:block, to_string(&1.name)}) ++
-        Enum.map(blueprint.transformers, fn {name, _, _} -> {:transformer, to_string(name)} end)
-
-    main = Plug.Conn.Query.decode(params["main"] || "")
-    offline = String.split(main["__offline_edits"] || "", " ", trim: true)
-    rows = captured_rows(socket, main, offline, kind)
-    # Relations another editor's save replaced after the browser drew this
-    # form: the copy has them as the form does (`Form.stale_relations/2`).
-    stale = RelationRows.stale(socket.assigns[:taken_relations] || %{}, main)
-
-    raw =
-      main[socket.assigns.singular]
-      |> LockedFields.lock(
-        socket.assigns.schema,
-        blueprint,
-        BrandoAdmin.Authorization.superuser?(socket.assigns.current_user),
-        socket.assigns[:locked_values] || {%{}, %{}},
-        socket.assigns.entry
-      )
-      |> PendingRows.drop(socket.assigns.schema, stale ++ EntryRows.fields(socket))
-
-    forms = block_forms(params)
-
-    cs =
-      if raw,
-        do: socket.assigns.schema.changeset(socket.assigns.entry, raw, socket.assigns.current_user),
-        else: socket.assigns.form.source
-
-    cs = Brando.RichText.validate_form(cs, blueprint)
-    held = held_relations(main_params(socket, cs), main_params(socket, socket.assigns.form.source), stale)
-    {private, comparison, actions} = SharedText.private_params(socket, put_rows(socket, held, rows), offline)
-
-    capture = %{
-      id: id,
-      generation: draft.generation,
-      client_generation: params["generation"],
-      request_id: params["request_id"],
-      main: private,
-      rows: rows,
-      actions: actions,
-      comparison: comparison,
-      parts: %{},
-      expected: expected,
-      kind: kind
-    }
-
-    socket = put_draft(socket, %{draft | capture: capture, status: :saving})
-
-    for field <- blueprint.blocks do
-      send_update(BrandoAdmin.Components.Form.BlockField,
-        id: "#{socket.assigns.id}-blocks-#{field.name}",
-        event: "capture_draft",
-        capture_id: id,
-        reply_to: socket.assigns.myself,
-        forms: forms
-      )
-    end
-
-    for {name, _, _} <- blueprint.transformers do
-      send_update(BrandoAdmin.Components.Form.Transformer,
-        id: "#{socket.assigns.form.id}-transformer-#{name}",
-        event: "capture_draft",
-        capture_id: id,
-        reply_to: socket.assigns.myself
-      )
-    end
-
-    send_update_after(socket.assigns.myself, [event: "draft_timeout", capture_id: id], 10_000)
-    finish(socket)
-  rescue
-    _ -> fail_capture(socket)
-  end
-
-  # This editor's own work in the embedded rows. What the browser posts for
-  # them is everyone's. A form that came back from offline as a tab that
-  # edits no more has its own on the page alone.
-  defp captured_rows(socket, main, offline, :offline) do
-    singular = socket.assigns.singular
-    paths = for name <- offline, [^singular | path] <- [name_path(name)], do: path
-    UnsavedRows.work(socket, page: {main[singular], main[Rows.marker_param()], paths})
-  end
-
-  defp captured_rows(socket, main, _, _) do
-    params = main[socket.assigns.singular]
-    params = if is_map(params), do: Map.put(params, Rows.rev_param(), main[Rows.rev_param()])
-    UnsavedRows.work(socket, params: params)
-  end
-
-  @doc ~S(`entry[quotes][0][text]` as `["entry", "quotes", "0", "text"]`.)
-  def name_path(name), do: ~r/[^\[\]]+/ |> Regex.scan(name) |> List.flatten()
-
-  # The lists of a copy as this editor's work alone has them
-  defp put_rows(socket, main, rows, entry \\ nil) do
-    %{schema: schema, current_user: user} = socket.assigns
-    entry = entry || socket.assigns.entry
-    UnsavedRows.put_params(socket, main, rows, &main_params(socket, schema.changeset(entry, &1, user)), entry: entry)
-  end
-
-  defp with_rows(payload, nil), do: payload
-  defp with_rows(payload, rows), do: Map.put(payload, "rows", rows)
-
-  defp held_relations(main, held, stale) do
-    Enum.reduce(stale, main, fn field, main ->
-      key = to_string(field)
-      if Map.has_key?(held, key), do: Map.put(main, key, held[key]), else: Map.delete(main, key)
-    end)
-  end
-
-  def part(%{assigns: %{draft: %{capture: %{id: id} = capture} = draft}} = socket, id, kind, field, data) do
-    capture = %{capture | parts: Map.put(capture.parts, {kind, to_string(field)}, data)}
-    socket |> put_draft(%{draft | capture: capture}) |> finish()
-  end
-
-  def part(socket, _, _, _, _), do: socket
-
-  def timeout(%{assigns: %{draft: %{capture: %{id: id}}}} = socket, id), do: fail_capture(socket)
-  def timeout(socket, _), do: socket
-
-  defp finish(%{assigns: %{draft: %{capture: capture} = draft}} = socket) do
-    if Enum.all?(capture.expected, &Map.has_key?(capture.parts, &1)),
-      do: save_capture(socket, draft, capture),
-      else: socket
-  rescue
-    _ -> fail_capture(socket)
-  end
-
-  defp save_capture(socket, draft, capture) do
-    blocks = Map.new(capture.parts, fn {{kind, field}, value} -> {{kind, field}, value} end) |> parts(:block)
-    manifest = Modules.manifest(blocks)
-    modules = Map.merge(manifest, Map.take(draft.modules, Map.keys(manifest)))
-
-    payload = %{
-      "main" => capture.main,
-      "blocks" => blocks,
-      "transformers" => parts(capture.parts, :transformer),
-      "modules" => modules
-    }
-
-    payload = payload |> with_actions(capture[:actions]) |> with_rows(capture[:rows]) |> with_working_copy(socket)
-
-    checksum =
-      if capture.main != capture.comparison and
-           Content.checksum(%{payload | "main" => capture.comparison}) == draft.baseline,
-         do: draft.baseline,
-         else: Content.restore_checksum(payload, draft.baseline)
-
-    generation = max(capture.generation, draft.persisted + if(checksum != draft.checksum, do: 1, else: 0))
-
-    case persist_capture(socket, draft, checksum, generation, payload) do
-      {draft, {:ok, _}} -> mark_capture_saved(socket, draft, capture, modules, checksum, generation)
-      _ -> fail_capture(socket)
-    end
-  end
-
-  # A tab taking over joins the live entry before it restores the copy.
-  # Only edits there were when the copy was first opened may be replaced. Keep opaque
-  # identities without any other editor's details.
-  defp with_working_copy(payload, %{assigns: %{working_copy: revision} = assigns}) when not is_nil(revision) do
-    %{fields: fields, blocks: blocks} = assigns.replaced
-    replaced = Enum.map(Map.values(fields) ++ Enum.sort(blocks), &Drafts.checksum/1)
-    Map.put(payload, "working_copy", %{"revision" => revision, "replaced" => replaced})
-  end
-
-  defp with_working_copy(payload, _), do: payload
-
-  defp with_actions(payload, [_ | _] = names), do: Map.put(payload, "actions", names)
-  defp with_actions(payload, _), do: payload
-
-  defp persist_capture(socket, draft, checksum, generation, payload) do
-    cond do
-      checksum == draft.checksum ->
-        {draft, {:ok, nil}}
-
-      checksum == draft.baseline ->
-        {draft, Drafts.resolve(draft.identity, draft.id, generation)}
-
-      true ->
-        write_capture(socket, draft, generation, payload)
-    end
-  end
-
-  defp mark_capture_saved(socket, draft, capture, modules, checksum, generation) do
-    state = %{
-      draft
-      | capture: nil,
-        modules: modules,
-        generation: max(draft.generation, generation),
-        persisted: generation,
-        checksum: checksum,
-        status: :saved,
-        saved_at: DateTime.utc_now()
-    }
-
-    state =
-      if checksum == draft.baseline && checksum != draft.checksum,
-        do: %{state | id: Ecto.UUID.generate()},
-        else: state
+  @doc "What the session says of its writes (`Brando.EditSession.Flush`), for the form and its page."
+  def stored(socket, %{number: number} = event) when is_integer(number) do
+    kept = SharedText.kept_inputs(socket)
 
     socket
-    |> put_draft(state)
-    |> push_event("b:draft-saved", %{
-      id: socket.assigns.id,
-      generation: capture.client_generation,
-      request_id: capture.request_id,
-      draft_id: state.id
-    })
-    |> captured(Map.get(capture, :kind))
+    |> assign(:kept_inputs?, kept != [])
+    |> push_event("b:recovery", %{id: socket.assigns.id, stored: number, keep: kept})
+    |> stored(%{event | number: nil})
   end
 
-  # The copy is the other tab's now (the one that took over adopts it), or
-  # the editing tab's to offer: this tab writes no more to it.
-  #
-  # A capture that was under way when the release came has the browser's
-  # form from before it: the release's own capture is asked for again, now
-  # that the browser has the reply to the first.
-  defp captured(socket, kind) do
-    socket =
-      case {socket.assigns[:tab_release], kind} do
-        {%{to: to, fields: fields}, :release} ->
-          BrandoAdmin.LiveView.Form.Tabs.hand_over(to, %{draft_id: socket.assigns.draft.id, fields: fields})
-          socket |> assign(:tab_release, nil) |> rotate()
+  def stored(%{assigns: %{draft: %{} = draft}} = socket, event) do
+    case event do
+      %{status: :stored, unsaved?: unsaved?} ->
+        status = if unsaved?, do: :saved, else: :ready
+        saved_at = if unsaved?, do: DateTime.utc_now()
+        taken = draft.taken
+        socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at, taken: []})
+        # What was restored has left the draft it came from
+        if taken == [], do: socket, else: refresh(socket)
 
-        {%{}, _earlier} ->
-          push_event(socket, "b:draft-release", %{id: socket.assigns.id})
+      %{status: :failed} ->
+        put_draft(socket, %{draft | status: :error})
 
-        {nil, _kind} ->
-          socket
-      end
+      # Its entry or account is gone, or the content was replaced
+      %{status: :refused} ->
+        put_draft(socket, %{draft | status: :refused})
+    end
+  end
 
-    if kind == :offline do
-      BrandoAdmin.LiveView.Form.Tabs.offer_copy()
-      socket = socket |> assign(:offline_main, nil) |> assign(:offline_blocks, %{}) |> rotate()
-      if socket.assigns.tab_editing?, do: refresh_candidates(socket), else: socket
+  def stored(socket, _event), do: socket
+
+  ## A page that is back
+
+  @doc "Names this form's draft to the page, which says it when it is back: `returned/2`."
+  def token(%{assigns: assigns} = socket) do
+    if draft = SharedText.draft(socket),
+      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft.id})
+  end
+
+  defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),
+    do: {Drafts.scope(), schema, blueprint.name, user.id}
+
+  @doc """
+  What there is of the draft the page had, by the name it was given
+  (`token/1`): nil when it names none of this editor's.
+
+    * `:draft` — the draft, when no session has it any more: its editor gets it
+      back (`unasked/2`);
+    * `:created` — the entry's ID, when the new entry it was for is saved;
+    * `:streams` — what of the page's typing was stored
+      (`Brando.Drafts.Store.streams/2`).
+  """
+  def returned(%{assigns: assigns} = socket, token) when is_binary(token) do
+    account = account(assigns)
+    mine = SharedText.draft(socket)
+
+    with %{} <- mine,
+         {:ok, {^account, id}} <- Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
+      draft = Drafts.follow(identity(socket), id)
+      created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
+      open? = draft && draft.status == :open && draft.id != mine.id && is_nil(created)
+      %{draft: if(open?, do: draft), created: created, streams: Drafts.streams(identity(socket), id)}
     else
-      socket
+      _ -> nil
     end
   end
 
-  defp rotate(%{assigns: %{draft: %{} = draft}} = socket),
-    do: put_draft(socket, %{draft | id: Ecto.UUID.generate(), checksum: draft.baseline})
-
-  # Nothing to keep: the browser's work is the editing tab's.
-  defp acknowledge(socket, params) do
-    push_event(socket, "b:draft-saved", %{
-      id: socket.assigns.id,
-      generation: params["generation"],
-      request_id: params["request_id"],
-      draft_id: socket.assigns.draft.id
-    })
-  end
-
-  ## One tab per user edits (`BrandoAdmin.LiveView.Form.Tabs`)
+  def returned(_socket, _token), do: nil
 
   @doc """
-  Another of the editor's tabs takes over. This tab captures once more,
-  what the browser has included, and hands the copy to that tab (`to`),
-  naming the `fields` it changed that the field sync doesn't carry (typed
-  values that didn't cast);
-  without recovery, or when the capture does not come back within
-  three seconds, it hands over the copy as it is (`release_timeout/2`).
+  `draft` without what its editor has to be asked about: what somebody has
+  saved or changed since, or a save may have taken already.
   """
-  def release(socket, to, fields \\ [])
+  def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
+    overtaken = UnsavedRows.overtaken(socket, edits, draft.payload)
 
-  def release(%{assigns: %{draft: %{initialized?: true}}} = socket, to, fields) do
-    token = make_ref()
-    send_update_after(socket.assigns.myself, [event: "tab_release_timeout", token: token], release_wait())
-
-    socket
-    |> assign(:tab_release, %{to: to, token: token, fields: fields})
-    |> push_event("b:draft-release", %{id: socket.assigns.id})
-  end
-
-  def release(socket, to, _fields) do
-    BrandoAdmin.LiveView.Form.Tabs.hand_over(to, nil)
-    socket
-  end
-
-  def release_timeout(%{assigns: %{tab_release: %{to: to, token: token} = release, draft: draft}} = socket, token) do
-    BrandoAdmin.LiveView.Form.Tabs.hand_over(to, draft && %{draft_id: draft.id, fields: release.fields})
-    socket |> assign(:tab_release, nil) |> rotate()
-  end
-
-  def release_timeout(socket, _token), do: socket
-
-  defp release_wait, do: 3_000
-
-  @doc """
-  This tab took over from another of the editor's tabs. With the other
-  tab's copy (`%{draft_id: id}`), it writes on in that copy, which is not
-  offered then; returns the copy for the form to take what doesn't sync.
-  Without one, the other tab could not hand over, and its copy is offered
-  as any is.
-  """
-  def adopt(%{assigns: %{draft: %{initialized?: true} = draft}} = socket, %{draft_id: id}) when is_binary(id) do
-    case Drafts.get(draft.identity, id) do
-      %{resolved_at: nil, discarded_at: nil, attempted_at: nil} = copy ->
-        draft = %{
-          draft
-          | id: copy.id,
-            generation: max(draft.generation, copy.generation),
-            persisted: copy.generation,
-            checksum: Content.restore_checksum(copy.payload, draft.baseline),
-            modules: Map.merge(copy.payload["modules"] || %{}, draft.modules)
-        }
-
-        {socket |> assign(:draft, draft) |> refresh_candidates() |> dirty(), copy}
-
-      _ ->
-        {refresh_candidates(socket), nil}
-    end
-  rescue
-    _ -> {socket, nil}
-  end
-
-  def adopt(socket, _handover), do: {refresh_candidates(socket), nil}
-
-  @doc "The copies on offer, read again: another tab handed over, or wrote one."
-  def refresh_candidates(%{assigns: %{draft: %{initialized?: true} = draft}} = socket) do
-    candidates = Enum.reject(candidates(socket, draft.identity, draft.baseline), &(&1.id == draft.id))
-    put_draft(socket, %{draft | candidates: candidates})
-  rescue
-    _ -> socket
-  end
-
-  def refresh_candidates(socket), do: socket
-
-  @doc """
-  Edits this tab could not apply, because it edits no more: the entry form
-  LiveView recovered after a reconnect (`recover_form`, with the fields
-  typed into offline), or a block's form (`validate_block` with
-  `__offline_edits`). The next capture writes them as a copy, which the
-  editing tab offers.
-  """
-  def offline(socket, :main, params), do: assign(socket, :offline_main, params)
-
-  def offline(socket, {:block, uid}, params),
-    do: assign(socket, :offline_blocks, Map.put(socket.assigns[:offline_blocks] || %{}, uid, params))
-
-  defp offline?(socket), do: not is_nil(socket.assigns[:offline_main]) or (socket.assigns[:offline_blocks] || %{}) != %{}
-
-  defp offline_params(socket, params) do
-    main =
-      case socket.assigns[:offline_main] do
-        nil -> params["main"]
-        main -> Plug.Conn.Query.encode(main)
-      end
-
-    blocks =
-      Enum.reduce(socket.assigns[:offline_blocks] || %{}, params["blocks"] || %{}, fn {uid, form}, blocks ->
-        Map.put(blocks, uid, Plug.Conn.Query.encode(form))
-      end)
-
-    Map.merge(params, %{"main" => main, "blocks" => blocks})
-  end
-
-  defp write_capture(socket, draft, generation, payload) do
-    version = Brando.Blueprint.Snapshot.get_current_version(socket.assigns.schema)
-    opts = [environment: draft[:environment]]
-
-    case Drafts.write(draft.identity, draft.id, generation, payload, draft.base_fingerprint, version, opts) do
-      {:error, :closed} ->
-        # Another tab can discard/resolve an equivalent copy. Keep that original
-        # closed, but store this tab's subsequent edit under a fresh session ID.
-        next = %{draft | id: Ecto.UUID.generate()}
-        {next, Drafts.write(next.identity, next.id, generation, payload, next.base_fingerprint, version, opts)}
-
-      result ->
-        {draft, result}
-    end
-  end
-
-  defp candidates(socket, identity, baseline, opts \\ []) do
-    version = Brando.Blueprint.Snapshot.get_current_version(socket.assigns.schema)
-    {:ok, _} = Drafts.resolve_unchanged(identity, baseline, version, opts)
-    Drafts.candidates(identity, baseline: baseline, schema_version: version)
-  end
-
-  defp parts(parts, kind), do: Map.new(for {{^kind, field}, value} <- parts, do: {field, value})
-
-  defp fail_capture(%{assigns: %{draft: draft}} = socket) when is_map(draft) do
-    put_draft(socket, %{draft | capture: nil, status: :error})
-  end
-
-  defp fail_capture(socket), do: socket
-
-  def before_save(%{assigns: %{draft: %{save_generation: nil} = draft}} = socket),
-    do: put_draft(socket, %{draft | save_generation: draft.generation})
-
-  def before_save(socket), do: socket
-
-  def save_result(%{assigns: %{draft: draft, processing: false}} = socket) when is_map(draft),
-    do: put_draft(socket, %{draft | save_generation: nil})
-
-  def save_result(socket), do: socket
-
-  def check_save(%{assigns: %{draft: %{selected: selected} = draft, all_blocks_received?: true}} = socket)
-      when not is_nil(selected) do
-    blocks =
-      Map.new(socket.assigns.block_changesets, fn {field, rows} -> {to_string(field), Params.snapshot(rows || [])} end)
-
-    {_, issues} = Modules.check(blocks, Map.merge(Modules.manifest(blocks), draft.modules))
-
-    if issues == [],
-      do: :ok,
-      else:
-        {:error,
-         put_draft(socket, %{
-           draft
-           | open?: true,
-             issues: issues,
-             error:
-               "A module changed while you were editing. Review the recovery copy or open the saved version before saving.",
-             save_generation: nil
-         })}
-  end
-
-  def check_save(_), do: :ok
-
-  # A scoped read could not verify the write. Keep the previous copy open.
-  def saved(%{assigns: %{draft: draft}} = socket, nil, _save) when is_map(draft) do
-    socket
-    |> put_draft(%{draft | capture: nil, save_generation: nil, status: :error})
-    |> push_event("b:draft-reset", %{id: socket.assigns.id, clean: false})
-  end
-
-  def saved(%{assigns: %{draft: draft}} = socket, entry, save) when is_map(draft) do
-    generation = draft.save_generation || draft.generation
-    cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
-    main = main_params(socket, cs)
-    rows = UnsavedRows.work(socket, entry: entry)
-    left = blocks_left(socket, save)
-    remaining = remaining(socket, cs, main, UnsavedRows.pending?(rows) or left != %{})
-    # Settle copies of the PREVIOUS saved content before switching baselines.
-    # Merely hiding them would turn them into apparent unsaved work after save.
-    {:ok, _} =
-      Drafts.resolve_unchanged(
-        draft.identity,
-        draft.baseline,
-        Brando.Blueprint.Snapshot.get_current_version(socket.assigns.schema),
-        compact: true
-      )
-
-    unless remaining, do: resolve_saved_copy(draft, generation)
-
-    Drafts.rebind_entry(draft.identity, draft.id, entry.id)
-    if draft.selected, do: Drafts.rebind_entry(draft.identity, draft.selected.id, entry.id)
-    identity = %{draft.identity | entry_id: entry.id}
-
-    blocks =
-      Map.new(socket.assigns.form_blueprint.blocks, fn field ->
-        {to_string(field.name), Params.snapshot(Map.get(entry, :"entry_#{field.name}") || [])}
-      end)
-
-    transformers =
-      Map.new(socket.assigns.form_blueprint.transformers, fn {name, _, _} ->
-        {to_string(name), Params.snapshot(Map.get(entry, name) || [])}
-      end)
-
-    payload = %{
-      "main" => main,
-      "blocks" => blocks,
-      "transformers" => transformers,
-      "modules" => Modules.manifest(blocks)
-    }
-
-    checksum = Content.checksum(payload)
-
-    id = if remaining, do: draft.id, else: Ecto.UUID.generate()
-
-    current = %{
+    %{
       draft
-      | id: id,
-        identity: identity,
-        capture: nil,
-        save_generation: nil,
-        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id == id)),
-        selected: nil,
-        issues: [],
-        unavailable: [],
-        error: nil,
-        open?: false,
-        status: :ready,
-        base_fingerprint: Drafts.fingerprint(entry),
-        modules: payload["modules"],
-        baseline: checksum,
-        checksum: checksum,
-        saved_at: nil
+      | edits:
+          Enum.reject(edits, fn edit ->
+            edit.possibly_saved or edit.address in overtaken or DraftOffer.saved_since?(entry, edit) or
+              SharedText.changed_by_another?(socket, edit.address)
+          end)
     }
-
-    socket = keep_remaining(socket, current, payload, remaining, {rows, entry, left})
-
-    push_event(socket, "b:draft-reset", %{
-      id: socket.assigns.id,
-      clean: is_nil(remaining) and draft.generation <= generation
-    })
-  rescue
-    _ -> fail_capture(socket)
   end
 
-  def saved(socket, _, _), do: push_event(socket, "b:draft-reset", %{id: socket.assigns.id, clean: true})
+  def identity(%{assigns: %{schema: schema, entry: entry, current_user: user, form_blueprint: blueprint}}),
+    do: Drafts.identity(schema, entry.id, user.id, blueprint.name)
 
-  # The rows and the blocks can have work left when no other field has
-  defp remaining(socket, saved, main, more?) do
-    case SharedText.remaining(socket, saved, main) do
-      nil -> if more?, do: {if(SharedText.copy?(socket), do: %{}, else: main), []}
-      remaining -> remaining
-    end
-  end
+  ## What there is to come back to
 
-  # The block fields with work of this editor's that the save did not store, as
-  # the copy holds them
-  defp blocks_left(%{assigns: %{current_user: user, block_map: block_map}}, %{blocks_left: blocks_left}) do
-    for {field, block_module, _entry_blocks, _opts} <- block_map,
-        %{rows: rows} = blocks <- [blocks_left[field]],
-        %{authors: authors} = state when authors != %{} <- [own_blocks(blocks, user.id)],
-        into: %{},
-        do: {to_string(field), Settlement.snapshot(state, rows, block_module, user.id)}
-  end
+  @doc "The offers as they are now, also when the editor's rights have changed. An open review is drawn again."
+  def refresh(%{assigns: %{draft: %{} = draft}} = socket) do
+    offers = offers(socket)
+    socket = put_draft(socket, %{draft | offers: offers})
 
-  defp blocks_left(_socket, _save), do: %{}
-
-  # A working copy is this editor's alone
-  defp own_blocks(%{state: state}, _user_id), do: state
-  defp own_blocks(%{left: left, rows: rows}, user_id), do: Settlement.state(rows, Settlement.own(left, user_id))
-
-  defp resolve_saved_copy(draft, generation) do
-    Drafts.resolve(draft.identity, draft.id, generation, compact: true)
-    # Only a complete, successfully saved restore releases the original payload.
-    # Failed/partial restores and newer generations retain their recovery content.
-    if draft.selected && draft.issues == [] && draft.generation <= generation,
-      do: Drafts.resolve_equivalent(draft.identity, draft.selected, compact: true)
-  end
-
-  defp keep_remaining(socket, draft, _, nil, _), do: put_draft(socket, draft)
-
-  # A redirect may unmount the browser before it can recapture. Keep
-  # this author's pending fields immediately, on the newly saved row.
-  defp keep_remaining(socket, draft, payload, {remaining, actions}, {rows, entry, left}) do
-    main = put_rows(socket, remaining, rows, entry)
-    blocks = Map.merge(payload["blocks"], left)
-    payload = %{payload | "main" => main, "blocks" => blocks, "modules" => Modules.manifest(blocks)}
-    payload = payload |> with_actions(actions) |> with_rows(rows) |> with_working_copy(socket)
-    generation = max(draft.generation, draft.persisted) + 1
-    {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
-
-    saved = %{
-      draft
-      | generation: generation,
-        persisted: generation,
-        checksum: Content.restore_checksum(payload, draft.baseline),
-        status: :saved,
-        saved_at: DateTime.utc_now()
-    }
-
-    # The refreshed editor rejoins the live entry. Its next capture
-    # cannot speak for the working copy. Offer that copy separately.
-    socket = put_draft(socket, saved)
-    if SharedText.copy?(socket), do: socket |> rotate() |> refresh_candidates(), else: socket
-  end
-
-  @doc """
-  Another tab saved the entry, and the form took the saved values in the
-  fields it had not edited (`Form.take_saved_entry/1`). Recovery compares
-  with the saved entry from now on: the next capture writes this tab's own
-  edits against it, or resolves its copy when there are none. Unlike
-  `saved/3`, the copy stays open until then: the edits it holds are unsaved.
-  """
-  def rebase(%{assigns: %{draft: %{initialized?: true} = draft}} = socket, entry) do
-    %{schema: schema, form_blueprint: blueprint, current_user: user} = socket.assigns
-    saved = schema.changeset(entry, %{}, user)
-    payload = saved_payload(blueprint, entry, saved)
-    modules = Modules.manifest(payload["blocks"])
-    baseline = payload |> Map.put("modules", modules) |> Content.checksum()
-
-    # A capture can already have resolved an intentional undo against
-    # the old baseline. Check that the new row still covers this author's
-    # edits before leaving their browser idle.
-    baseline_only? = draft.checksum == draft.baseline
-
-    clean? =
-      draft.generation == draft.persisted and baseline_only? and SharedText.uncovered(socket, saved) == %{} and
-        not UnsavedRows.pending?(UnsavedRows.work(socket, entry: entry))
-
-    socket
-    |> put_draft(%{
-      draft
-      | baseline: baseline,
-        checksum: if(baseline_only?, do: baseline, else: draft.checksum),
-        base_fingerprint: Drafts.fingerprint(entry),
-        modules: Map.merge(modules, draft.modules),
-        # This tab's own copy holds the edits the form still shows
-        candidates: Enum.reject(candidates(socket, draft.identity, baseline), &(&1.id == draft.id))
-    })
-    |> then(&if(clean?, do: &1, else: dirty(&1)))
-  rescue
-    _ -> fail_capture(socket)
-  end
-
-  def rebase(socket, entry), do: keep_baseline(socket, entry)
-
-  def review(socket, id) do
-    case Drafts.get(socket.assigns.draft.identity, id) do
-      nil ->
+    cond do
+      is_nil(draft.selected) ->
         socket
 
-      selected ->
-        entry =
-          case fresh_entry(socket) do
-            {:ok, entry} -> entry
-            _ -> socket.assigns.entry
-          end
+      Enum.any?(offers, &(&1.id == draft.selected.id)) ->
+        review(socket, draft.selected.id)
 
-        # Compare with the freshly loaded saved entry, never the working editor.
-        saved_payload =
-          saved_payload(socket.assigns.schema, socket.assigns.form_blueprint, entry, socket.assigns.current_user)
+      draft.issues != [] or draft.unavailable != [] ->
+        put_draft(socket, %{socket.assigns.draft | selected: nil, preview: []})
 
-        %{schema: schema, form_blueprint: blueprint} = socket.assigns
-        loose = UnsavedRows.loose_in(selected.payload["rows"], schema, blueprint)
-
-        put_draft(socket, %{
-          socket.assigns.draft
-          | selected: selected,
-            open?: true,
-            error: nil,
-            issues: [],
-            unavailable: [],
-            compatible?: false,
-            preview:
-              DraftPreview.comparisons(saved_payload, selected.payload, schema: schema, blueprint: blueprint) ++
-                DraftPreview.loose(loose)
-        })
+      true ->
+        close(socket)
     end
   end
 
-  def dismiss(socket) do
-    draft = socket.assigns.draft
-    Enum.each(draft.candidates, &Drafts.dismiss(draft.identity, &1.id))
+  def refresh(socket), do: socket
 
+  defp close(%{assigns: %{draft: draft}} = socket),
+    do: put_draft(socket, %{draft | open?: false, selected: nil, preview: [], error: nil, compatible?: false})
+
+  defp offers(%{assigns: %{draft: draft}} = socket) do
+    held = SharedText.draft(socket)
+    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held && held.id)
+    copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
+
+    (Enum.map(drafts, &settle_saved(socket, &1)) ++ copies)
+    |> Enum.reject(&(&1.id in draft.taken))
+    |> Enum.flat_map(&DraftOffer.new(socket, &1))
+    |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
+  rescue
+    error ->
+      Logger.error("Recovery copies unavailable: #{inspect(error.__struct__)}")
+      []
+  end
+
+  defp settle_saved(socket, draft) do
+    case Enum.split_with(draft.edits, &DraftOffer.saved_already?(socket, &1)) do
+      {[], _edits} ->
+        draft
+
+      {saved, edits} ->
+        Drafts.settle(draft, saved)
+        %{draft | edits: edits}
+    end
+  end
+
+  # What a copy of the saved entry would hold. A copy like it is no choice.
+  defp baseline(%{assigns: %{schema: schema, form_blueprint: blueprint, entry: entry, current_user: user}} = socket) do
+    saved = if entry.id, do: schema.changeset(entry, %{}, user), else: socket.assigns.form.source
+    payload = saved_payload(blueprint, entry, saved)
+    payload |> Map.put("modules", Modules.manifest(payload["blocks"])) |> Content.checksum()
+  end
+
+  defp version(socket), do: Brando.Blueprint.Snapshot.get_current_version(socket.assigns.schema)
+
+  @doc "Opens the offer `id` beside the saved entry. One that can't be read any more is not shown."
+  def review(%{assigns: %{draft: draft}} = socket, id) do
+    with %{} = offer <- Enum.find(draft.offers, &(&1.id == id)),
+         {:ok, entry} <- fresh_entry(socket),
+         {:ok, shown} <- DraftOffer.review(socket, offer, entry) do
+      put_draft(socket, %{
+        draft
+        | selected: shown.offer,
+          open?: true,
+          error: nil,
+          issues: [],
+          unavailable: [],
+          compatible?: false,
+          preview: shown.preview
+      })
+    else
+      _ -> unreadable(socket)
+    end
+  end
+
+  defp unreadable(%{assigns: %{draft: draft}} = socket) do
     put_draft(socket, %{
       draft
-      | candidates: candidates(socket, draft.identity, draft.baseline),
-        open?: false,
-        error: nil
+      | selected: nil,
+        preview: [],
+        open?: true,
+        error: gettext("This recovery copy can't be shown now. It is kept.")
     })
   end
+
+  def dismiss(%{assigns: %{draft: draft}} = socket),
+    do: socket |> put_draft(%{draft | issues: [], unavailable: []}) |> dismiss_all() |> close() |> refresh()
+
+  defp dismiss_all(%{assigns: %{draft: draft}} = socket) do
+    offers =
+      for offer <- draft.offers do
+        if is_nil(offer.dismissed_at) and permitted?(socket, offer), do: dismiss_one(socket, offer), else: offer
+      end
+
+    put_draft(socket, %{draft | offers: offers})
+  end
+
+  defp dismiss_one(socket, offer) do
+    case offer.original do
+      %RecoveryDraft{} = draft -> Drafts.dismiss(draft)
+      copy -> Drafts.dismiss(identity(socket), copy.id)
+    end
+
+    %{offer | dismissed_at: DateTime.utc_now()}
+  end
+
+  def discard(%{assigns: %{draft: draft}} = socket, id) do
+    offer = Enum.find(draft.offers, &(&1.id == id))
+
+    if offer && permitted?(socket, offer) do
+      case offer.original do
+        %RecoveryDraft{} = draft -> Drafts.discard(draft)
+        copy -> Drafts.discard(identity(socket), copy.id)
+      end
+    end
+
+    # What was restored of it stays in the form, which the copy no longer holds up
+    restored = if draft.restored && draft.restored.id != id, do: draft.restored
+    socket |> put_draft(%{draft | restored: restored, issues: [], unavailable: []}) |> close() |> refresh()
+  end
+
+  defp permitted?(socket, _offer), do: match?({:ok, _}, RecoveryAccess.new(socket))
+
+  ## Restoring
+
+  @doc """
+  The editor asked for the offer `id`. Taking it settles the choice: the
+  others stay, without being asked about again.
+
+  Returns `{:draft, socket, draft}`, for the form to make its edits again,
+  `{:copy, socket, changeset, unavailable}` for a whole copy, or `{:error,
+  socket}`.
+  """
+  def restore(%{assigns: %{draft: draft}} = socket, id, opts) do
+    socket = put_draft(socket, %{draft | unavailable: []})
+    offer = Enum.find(draft.offers, &(&1.id == id))
+
+    cond do
+      is_nil(offer) or offer.review_only? or not permitted?(socket, offer) ->
+        {:error, no_longer_available(socket)}
+
+      match?(%RecoveryDraft{}, offer.original) ->
+        socket = dismiss_all(socket)
+
+        case take(offer.original) do
+          {:ok, taken} -> {:draft, close(socket), taken}
+          :error -> {:error, no_longer_available(refresh(socket))}
+        end
+
+      true ->
+        restore_copy(socket, offer, opts)
+    end
+  end
+
+  @doc "Takes `draft` for this form. The first of several wins."
+  def take(%RecoveryDraft{} = draft) do
+    with {:error, _reason} <- Drafts.take(draft, Ecto.UUID.generate()), do: :error
+  end
+
+  @doc """
+  Gives a draft that was taken to the session the form is in by now, a working
+  copy's its own, which moves its edits as it stores them.
+  """
+  def hand_to_session(socket, %RecoveryDraft{} = taken) do
+    with %{writer: writer} <- SharedText.draft(socket), do: Drafts.take(taken, writer)
+    :ok
+  end
+
+  @doc "The edits of `draft` its editor may have, as they are made again (`Recovery.given/2`)."
+  def given(socket, %RecoveryDraft{edits: edits, payload: payload}) do
+    case DraftOffer.permitted_edits(socket, edits, payload) do
+      {:ok, allowed} -> {:ok, Recovery.given(allowed, payload)}
+      :error -> :error
+    end
+  end
+
+  @doc "The edits of `source` are this session's from here on. What is left of it is offered again once they are stored."
+  def taken(%{assigns: %{draft: %{} = draft}} = socket, source),
+    do: put_draft(socket, %{draft | taken: [source | draft.taken], offers: Enum.reject(draft.offers, &(&1.id == source))})
+
+  def taken(socket, _source), do: socket
+
+  defp no_longer_available(%{assigns: %{draft: draft}} = socket) do
+    put_draft(socket, %{
+      draft
+      | error: gettext("This recovery copy is no longer available."),
+        open?: true,
+        unavailable: []
+    })
+  end
+
+  defp restore_copy(%{assigns: %{schema: schema, current_user: user}} = socket, offer, opts) do
+    socket = EntryRows.read_at(socket)
+
+    with {:ok, _original} <- Drafts.begin_restore(identity(socket), offer.id),
+         {:ok, entry} <- fresh_entry(socket) do
+      socket = dismiss_all(socket)
+      draft = socket.assigns.draft
+      state = %{draft | open?: true, selected: draft.selected || offer, compatible?: false, unavailable: []}
+
+      case Restore.prepare_copy(%{offer.original | payload: offer.payload}, entry, schema, user, opts) do
+        {:ok, changeset, issues, unavailable} ->
+          state = %{state | restored: offer, error: nil, issues: issues, open?: issues != []}
+          {:copy, socket |> assign(:entry, entry) |> put_draft(state), changeset, unavailable}
+
+        {:review, reason, issues} ->
+          {:error, put_draft(socket, %{state | error: review_message(reason), issues: issues, compatible?: true})}
+
+        {:error, message} ->
+          {:error, put_draft(socket, %{state | error: message})}
+      end
+    else
+      _ -> {:error, no_longer_available(socket)}
+    end
+  rescue
+    _ ->
+      {:error,
+       put_draft(socket, %{
+         socket.assigns.draft
+         | error: gettext("This recovery copy could not be applied. You can continue with the saved entry."),
+           open?: true,
+           unavailable: []
+       })}
+  end
+
+  defp review_message(:entry_changed),
+    do: gettext("The saved entry changed after this recovery copy was made. Review it before restoring.")
+
+  defp review_message(_modules_changed),
+    do:
+      gettext("Some blocks use modules that have changed. You can recover compatible content and keep the original copy.")
 
   @doc """
   Keep the recovery panel open and name each skipped selection, including
@@ -870,105 +464,101 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def unavailable_assets(%{assigns: %{draft: %{} = draft} = assigns} = socket, fields) do
     labels = Brando.Translations.Labels.field_labels(assigns.schema, assigns.form_blueprint)
-    unavailable = Enum.map(fields, &asset_location(labels, &1))
-    put_draft(socket, %{draft | unavailable: unavailable, open?: true})
+    unavailable = draft.unavailable ++ Enum.map(fields, &DraftOffer.asset_location(labels, &1))
+    put_draft(socket, %{draft | unavailable: Enum.uniq(unavailable), open?: true})
   end
 
   def unavailable_assets(socket, _fields), do: socket
 
-  defp asset_location(labels, {path, field}), do: DraftPreview.media_location(path, field, labels)
-  defp asset_location(labels, field), do: {field, asset_label(labels, field)}
+  @doc """
+  Edits this form can't make in the live entry, kept as a draft their author is
+  offered: typed offline into a shared text that has moved on, or in a tab
+  that edits no more. `edits` is `[{address, value, streams}]`. `entry_id` is
+  the entry's, for one that was saved since the page was opened for a new one.
+  """
+  def keep_apart(socket, edits, entry_id \\ nil)
+  def keep_apart(_socket, [], _entry_id), do: :ok
 
-  defp asset_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(field)
+  def keep_apart(socket, edits, entry_id) do
+    if header = SharedText.header(socket) do
+      header = if entry_id, do: %{header | entry_id: entry_id, creation_id: nil}, else: header
+      id = Ecto.UUID.generate()
+      owner = socket.assigns.current_user.id
+      form = to_string(socket.assigns.form_blueprint.name)
 
-  # The Meta drawer's image, when the form has no input of its own for it
-  defp default_label(:meta_image), do: gettext("Meta image")
-  defp default_label(field), do: Phoenix.Naming.humanize(field)
+      edits =
+        for {{address, value, streams}, operation} <- Enum.with_index(edits, 1),
+            do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
 
-  def discard(socket, id) do
-    draft = socket.assigns.draft
-    Drafts.discard(draft.identity, id)
+      header =
+        Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: %{}})
 
-    put_draft(socket, %{
-      draft
-      | candidates: candidates(socket, draft.identity, draft.baseline),
-        selected: nil,
-        open?: false,
-        error: nil,
-        issues: [],
-        unavailable: []
-    })
-  end
-
-  def prepare_restore(socket, id, opts) do
-    draft = socket.assigns.draft
-    socket = EntryRows.read_at(socket)
-
-    with {:ok, original} <- Drafts.begin_restore(draft.identity, id),
-         {:ok, entry} <- fresh_entry(socket) do
-      # Restoring settles every copy that was on offer, just like "Continue
-      # without restoring" does. `begin_restore` only dismisses the chosen copy,
-      # so without this the notice returns for the copies passed over — and for
-      # equivalent twins of the restored one, since the deduplicated candidate
-      # list may not represent the copy that was actually restored. The copies
-      # stay listed in the panel; only the notice goes quiet.
-      Enum.each(draft.candidates, &Drafts.dismiss(draft.identity, &1.id))
-
-      result = Restore.prepare_copy(original, entry, socket.assigns.schema, socket.assigns.current_user, opts)
-
-      state = %{
-        draft
-        | selected: original,
-          open?: true,
-          candidates: candidates(socket, draft.identity, draft.baseline),
-          compatible?: false,
-          unavailable: []
-      }
-
-      case result do
-        {:ok, cs, issues, unavailable} ->
-          {:ok,
-           socket
-           |> assign(:entry, entry)
-           |> put_draft(%{
-             state
-             | id: Ecto.UUID.generate(),
-               modules: original.payload["modules"] || %{},
-               capture: nil,
-               base_fingerprint: Drafts.fingerprint(entry),
-               error: nil,
-               issues: issues
-           }), cs, unavailable}
-
-        {:review, reason, issues} ->
-          {:error, put_draft(socket, %{state | error: review_message(reason), issues: issues, compatible?: true})}
-
-        {:error, message} ->
-          {:error, put_draft(socket, %{state | error: message})}
+      case Drafts.store([%{draft: struct!(RecoveryDraft, header), edits: edits}]) do
+        %{^id => {:ok, _}} -> :ok
+        _ -> :error
       end
     else
-      _ ->
-        {:error,
-         put_draft(socket, %{draft | error: "This recovery copy is no longer available.", open?: true, unavailable: []})}
+      :error
     end
-  rescue
-    _ ->
-      {:error,
-       put_draft(socket, %{
-         socket.assigns.draft
-         | error: "This recovery copy could not be applied. You can continue with the saved entry.",
-           open?: true,
-           unavailable: []
-       })}
   end
 
-  defp review_message(reason) do
-    if reason == :entry_changed,
-      do: "The saved entry changed after this recovery copy was made. Review it before restoring.",
-      else: "Some blocks use modules that have changed. You can recover compatible content and keep the original copy."
+  ## Saving
+
+  @doc "Whether the modules of an old copy that was restored are still what they were."
+  def check_save(%{assigns: %{draft: %{restored: %{payload: payload}} = draft, all_blocks_received?: true}} = socket) do
+    blocks =
+      Map.new(socket.assigns.block_changesets, fn {field, rows} -> {to_string(field), Params.snapshot(rows || [])} end)
+
+    {_, issues} = Modules.check(blocks, Map.merge(Modules.manifest(blocks), payload["modules"] || %{}))
+
+    if issues == [],
+      do: :ok,
+      else:
+        {:error,
+         put_draft(socket, %{
+           draft
+           | open?: true,
+             selected: draft.restored,
+             issues: issues,
+             error:
+               gettext(
+                 "A module changed while you were editing. Review the recovery copy or open the saved version before saving."
+               )
+         })}
   end
 
-  def main_params(socket, changeset), do: main_params(socket.assigns.schema, socket.assigns.form_blueprint, changeset)
+  def check_save(_socket), do: :ok
+
+  @doc """
+  The form was saved, and `entry` read back, nil when it couldn't be. The
+  session settles what was stored. An old copy closes only when all of it was
+  restored.
+  """
+  def saved(%{assigns: %{kept_inputs?: true}} = socket, entry) when not is_nil(entry) do
+    socket
+    |> assign(:kept_inputs?, false)
+    |> push_event("b:recovery", %{id: socket.assigns.id, keep: []})
+    |> saved(entry)
+  end
+
+  def saved(%{assigns: %{draft: %{restored: %{} = restored} = draft}} = socket, entry) when not is_nil(entry) do
+    if draft.issues == [],
+      do: Drafts.resolve_equivalent(identity(socket), restored.original, compact: true),
+      else: Drafts.rebind_entry(identity(socket), restored.id, entry.id)
+
+    put_draft(socket, %{draft | restored: nil, issues: [], unavailable: [], selected: nil, open?: false})
+  end
+
+  def saved(socket, _entry), do: socket
+
+  @doc "Another editor has saved the entry: what is on offer can differ from it otherwise now."
+  def saved_elsewhere(%{assigns: %{draft: %{offers: [_ | _]}}} = socket), do: refresh(socket)
+  def saved_elsewhere(socket), do: socket
+
+  ## The entry as params
+
+  @doc ~S(`entry[quotes][0][text]` as `["entry", "quotes", "0", "text"]`.)
+  def name_path(name), do: ~r/[^\[\]]+/ |> Regex.scan(name) |> List.flatten()
 
   def main_params(schema, blueprint, changeset) do
     allowed = Enum.map(schema.__schema__(:fields), &to_string/1) ++ input_names(blueprint)
@@ -993,9 +583,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp without_part_rows(changeset, _parts), do: changeset
 
   @doc """
-  A saved entry in the shape of a recovery payload (`"main"`, `"blocks"`,
-  `"transformers"`), so `DraftPreview.comparisons/3` can compare it with a
-  recovery copy or with another saved state of the entry, such as a revision.
+  A saved entry in the shape of a whole recovery copy (`"main"`, `"blocks"`,
+  `"transformers"`), so `DraftPreview.comparisons/3` can compare it with
+  unsaved work or with another saved state of the entry, such as a revision.
   """
   def saved_payload(schema, blueprint, entry, user),
     do: saved_payload(blueprint, entry, schema.changeset(entry, %{}, user))

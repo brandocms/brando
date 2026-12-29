@@ -46,6 +46,35 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     [%{kind: :content, title: gettext("Typed in rows that are gone"), before: [], after: lines}]
   end
 
+  @doc """
+  The work in blocks that has no place in the entry (`BlockField.Recovery`), as
+  one more comparison.
+  """
+  def gone_blocks([]), do: []
+
+  def gone_blocks(values) do
+    contents =
+      for value <- values,
+          do: value["inserted"] || Enum.map(value["fields"] || [], &%{field_name(&1["at"]) => &1["value"]})
+
+    lines =
+      for content <- contents,
+          row <- rows(content, []),
+          line <- [%{text: row.field, key: {row.field, :label}, type: :heading} | value_lines(row.value, row.field)],
+          do: line
+
+    if lines == [],
+      do: [],
+      else: [%{kind: :content, title: gettext("Changed in blocks that are gone"), before: [], after: lines}]
+  end
+
+  defp field_name(address) do
+    Enum.map_join(address, " › ", fn
+      [_list, _name, value] -> value
+      key -> key
+    end)
+  end
+
   @doc "The list, row and input a loose value was typed in, in words."
   def loose_title(item) do
     position = item.position && gettext("row %{number}", number: item.position)

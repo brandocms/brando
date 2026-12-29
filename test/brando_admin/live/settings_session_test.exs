@@ -6,6 +6,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Ecto.Query, only: [where: 2]
 
   alias Brando.EditSession
@@ -25,7 +26,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
   defp open(path, root, user \\ Users.insert_user(role: :superuser)) do
     {view, _} = live_form(log_in_user(build_conn(), user), "/admin/config/#{path}", root <> "_form")
-    %{view: view, root: root, form: "##{root}_form_form"}
+    %{view: view, root: root, form: "##{root}_form_form", user: user}
   end
 
   defp params(e), do: form_params(render(e.view), e.form)
@@ -185,13 +186,14 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
     # A page that comes back when the session is gone gives back its own in them
     type(b, ["type_config", "vat_id"], "NO 222")
-    page = b |> params() |> Map.put("_target", ["image_editor_upload"])
+    page = render(b.view)
+    flush_all()
     for e <- [a, b], do: kill_live(e.view)
     pid = english |> EditSession.ref_for() |> EditSession.whereis()
     if pid, do: Process.exit(pid, :kill)
-    b = open("identity", "identity")
+    b = open("identity", "identity", b.user)
     assert value(b, "type_config")["vat_id"] == "NO 111"
-    b.view |> with_target(cid_of(b.view, "#identity_form-el")) |> render_hook("recover_form", page)
+    page_returns(b.view, page, "identity_form")
     assert value(b, "type_config")["vat_id"] == "NO 222"
     save(b)
     assert %{legal_name: "MyApp AS", vat_id: "NO 222", price_range: "$$"} = Repo.reload!(english).type_config
@@ -280,15 +282,10 @@ defmodule BrandoAdmin.SettingsSessionTest do
     type(peer, "name", "MyApp Norge")
     await(fn -> value(e, "name") == "MyApp Norge" end)
 
-    # So do the recovery copies of what is typed from then on
+    # So does the draft of what is typed from then on
     type(e, "phone", "12345678")
-
-    with_target(e.view, cid_of(e.view, "#identity_form-el"))
-    |> render_hook("draft_capture", %{"main" => Plug.Conn.Query.encode(params(e)), "generation" => 1, "request_id" => 1})
-
-    assert_push_event(e.view, "b:draft-saved", %{request_id: 1})
-
-    assert [%{payload: %{"main" => %{"phone" => "12345678"}}}] =
-             Identity |> Brando.Drafts.identity(norwegian.id, user.id, :default) |> Brando.Drafts.candidates([])
+    assert [draft] = Enum.filter(drafts(user), &edits(&1)[["phone"]])
+    assert draft.entry_id == norwegian.id
+    assert edits(draft)[["phone"]] == %{"phone" => "12345678"}
   end
 end

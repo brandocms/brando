@@ -9,6 +9,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.EditSessionRejoin, only: [hold: 1, release: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [where: 2]
 
@@ -155,6 +156,34 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       "row_key" => view |> posted() |> Enum.at(index) |> key(),
       "expected_asset_id" => "none"
     }
+  end
+
+  # The page that had `html` is back, with typing in its rows the server had
+  # not stored: `{index, column, value}` of the sections, or the
+  # positions of `:sort` or `:drop`
+  defp returns(view, html, typed \\ []) do
+    keys =
+      for {_, row} <- Enum.sort_by(params(html)["brochure"]["sections"], &String.to_integer(elem(&1, 0))), do: key(row)
+
+    inputs =
+      for input <- typed do
+        case input do
+          {index, column, value} ->
+            typed("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
+
+          {change, positions} when change in [:sort, :drop] ->
+            typed("brochure[#{change}_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", keys})
+        end
+      end
+
+    page_returns(view, html, "brochure_form", inputs)
+  end
+
+  # Nobody is in the entry, its session is gone, and what it held is stored
+  defp close(views, entry) do
+    flush_all()
+    for view <- views, do: kill_live(view)
+    if pid = session(entry), do: Process.exit(pid, :kill)
   end
 
   ## What there is in the end
@@ -939,7 +968,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One", "Two", "Three", "Four by B"])
     end
 
-    # B's page is the only copy left. It holds A's row, with B's text in it.
+    # B's work was in A's row too, which went with A's page
     test "a returning page gives back its editor's own work alone", c do
       {a, b} = editors(c)
       add(a)
@@ -950,13 +979,12 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       change(b, heading(1), "Two by B")
       insert(b, 2)
       change(b, heading(2), "Between by B")
-      page = b |> params() |> Map.put("_target", ["image_editor_upload"])
-      for view <- [a, b], do: kill_live(view)
-      if pid = session(c.entry), do: Process.exit(pid, :kill)
+      page = render(b)
+      close([a, b], c.entry)
 
       b = open(c.conns.b, c.entry)
       assert headings(b) == ["One", "Two", "Three"]
-      b |> target() |> render_hook("recover_form", page)
+      returns(b, page)
       assert headings(b) == ["One", "Two by B", "Between by B", "Three"]
       notice = b |> element("[data-testid=loose-rows]") |> render()
       assert notice =~ "44"
@@ -974,144 +1002,79 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     hand_back(b, Ecto.Changeset.put_embed(form_source(b), :sections, [one, row | rest]))
     await(fn -> headings(b) == ["One", "New", "Two", "Three"] end)
     change(b, heading(1), "New by B")
-    page = b |> params() |> Map.put("_target", ["image_editor_upload"])
+    page = render(b)
     refute Map.has_key?(Enum.at(posted(b), 1), "_key")
-    kill_live(b)
-    if pid = session(c.entry), do: Process.exit(pid, :kill)
+    close([b], c.entry)
 
     b = open(c.conns.b, c.entry, "custom")
-
-    page =
-      page
-      |> put_in(["brochure" | heading(1)], "New by B, offline")
-      |> Map.put("__offline_edits", "brochure[sections][1][heading]")
-
-    b |> target() |> render_hook("recover_form", page)
+    # Nothing in the page tells the row
+    typed = put_in(typed("brochure[sections][1][heading]", "New by B, offline")["rows"], nil)
+    page_returns(b, page, "brochure_form", [typed])
     assert headings(b) == ["One", "New by B, offline", "Two", "Three"]
     save(b)
     assert stored_headings(c.entry) == ["One", "New by B, offline", "Two", "Three"]
   end
 
-  # The page of a form the version before this one drew, which says nothing of
-  # its rows, once its editor's connection and the session are gone
-  defp page_from_before(view, entry) do
-    page = view |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> Map.put("_target", ["image_editor_upload"])
-    kill_live(view)
-    if pid = session(entry), do: Process.exit(pid, :kill)
-    page
-  end
-
-  test "a page from before the upgrade gives back its new rows and what was typed in the stored ones", c do
+  # The page of a form that an earlier release drew names no draft, and sends
+  # its form
+  test "what a page from before the upgrade has of its rows is kept as a copy, to restore", c do
     c.entry |> Ecto.Changeset.change(feature: %RowsTest.Feature{title: "Feature"}) |> Repo.update!()
     a = open(c.conns.a, c.entry)
     change(a, heading(0), "One by A")
     add(a)
     change(a, heading(3), "Four by A")
     move(a, [3, 0, 1, 2])
-    remove(a, 3)
     change(a, ["feature", "title"], "Feature by A")
-    page = page_from_before(a, c.entry)
+    page = a |> params() |> Map.drop(["_rows_rev", "__entry_draft"])
+    close([a], c.entry)
+    Repo.delete_all(Brando.Drafts.RecoveryDraft)
 
     a = open(c.conns.a, c.entry)
-    a |> target() |> render_hook("recover_form", page)
-    # The page can't say whether its editor removed Three or never had it
+    a |> target() |> render_hook("recover_form", Map.put(page, "_target", ["image_editor_upload"]))
+    assert headings(a) == ["One", "Two", "Three"]
+    main = Plug.Conn.Query.encode(page)
+    a |> target() |> render_hook("draft_capture", %{"main" => main, "generation" => 1, "request_id" => 1})
+    assert_push_event(a, "b:draft-saved", %{request_id: 1})
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    a |> element("button[phx-click=draft_restore]") |> render_click()
+    settle(a)
     assert headings(a) == ["Four by A", "One by A", "Two", "Three"]
     save(a)
     assert %{sections: sections, feature: %{title: "Feature by A"}} = Repo.reload!(c.entry)
     assert Enum.map(sections, & &1.heading) == ["Four by A", "One by A", "Two", "Three"]
   end
 
-  # Another editor has saved since
-  test "a page from before the upgrade takes back nothing of a colleague's rows", c do
-    a = open(c.conns.a, c.entry)
-    change(a, heading(0), "One by A")
-    change(a, heading(1), "Two by A")
-    add(a)
-    change(a, heading(3), "Four by A")
-    page = page_from_before(a, c.entry)
-    [one, _, three] = c.entry.sections
-    five = %RowsTest.Section{id: Ecto.UUID.generate(), heading: "Five by B"}
-    write_outside(c.entry, sections: [five, three, one])
-
-    a = open(c.conns.a, c.entry)
-    a |> target() |> render_hook("recover_form", page)
-    assert headings(a) == ["Five by B", "Three", "Four by A", "One by A"]
-    refute has_element?(a, "[data-testid=loose-rows]")
-    save(a)
-    assert stored_headings(c.entry) == ["Five by B", "Three", "Four by A", "One by A"]
-  end
-
-  test "a page from before the upgrade shows its editor what they typed offline in a row that is gone", c do
-    a = open(c.conns.a, c.entry)
-    change(a, heading(0), "One by A")
-    page = page_from_before(a, c.entry)
-    [_, _, three] = c.entry.sections
-    write_outside(c.entry, sections: [three])
-
-    page =
-      page
-      |> put_in(["brochure" | heading(1)], "Two by A, offline")
-      |> put_in(["brochure" | heading(2)], "Three by A, offline")
-      |> Map.put("__offline_edits", "brochure[sections][1][heading] brochure[sections][2][heading]")
-
-    a = open(c.conns.a, c.entry)
-    a |> target() |> render_hook("recover_form", page)
-    assert headings(a) == ["Three by A, offline"]
-    notice = a |> element("[data-testid=loose-rows]") |> render()
-    assert notice =~ "Two by A, offline"
-    refute notice =~ "One by A"
-  end
-
-  test "a new entry's page from before the upgrade gives back its rows once", c do
-    open_new = fn -> c.conns.a |> live_form("/admin/brochures/create/starting", "brochure_form") |> elem(0) end
-    view = open_new.()
-    add(view)
-    change(view, heading(1), "First")
-    change(view, ["sections", "0", "pages"], "3")
-    # The row a new entry starts with had no key
-    {_, page} = view |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> pop_in(["brochure", "sections", "0", "_key"])
-    pid = creation_session(view)
-    kill_live(view)
-    if pid && Process.alive?(pid), do: Process.exit(pid, :kill)
-
-    view = open_new.()
-    view |> target() |> render_hook("recover_form", Map.put(page, "_target", ["image_editor_upload"]))
-    assert Enum.map(posted(view), &{&1["heading"], &1["pages"]}) == [{"Contents", "3"}, {"First", ""}]
-  end
-
   describe "typing offline" do
     test "in a row that has moved since goes into that row", c do
       {a, b} = editors(c)
-      page = params(b)
+      page = render(b)
       kill_live(b)
       move(a, [2, 0, 1])
       insert(a, 0)
       change(a, heading(0), "Zero")
       b = open(c.conns.b, c.entry)
-
-      page =
-        page
-        |> put_in(["brochure" | heading(1)], "Two offline")
-        |> Map.merge(%{"__offline_edits" => "brochure[sections][1][heading]", "_target" => ["image_editor_upload"]})
-
-      b |> target() |> render_hook("recover_form", page)
+      returns(b, page, [{1, "heading", "Two offline"}])
       ends_with(c, [a, b], ["Zero", "Three", "One", "Two offline"], b)
+    end
+
+    test "a row taken out offline goes, wherever it is by now", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      move(a, [2, 0, 1])
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: [1])
+      ends_with(c, [a, b], ["Three", "One"], b)
     end
 
     test "a drag made offline moves the row among those there are now", c do
       {a, b} = editors(c)
-      page = params(b)
+      page = render(b)
       kill_live(b)
       add(a)
       change(a, heading(3), "Four")
       b = open(c.conns.b, c.entry)
-
-      page =
-        page
-        |> put_in(["brochure", "sort_sections_ids"], ["2", "0", "1"])
-        |> Map.merge(%{"__offline_edits" => "brochure[sort_sections_ids][]", "_target" => ["image_editor_upload"]})
-
-      b |> target() |> render_hook("recover_form", page)
+      returns(b, page, sort: [2, 0, 1])
       for view <- [a, b], do: await(fn -> hd(headings(view)) == "Three" and "Four" in headings(view) end)
       save(b)
       assert Enum.sort(stored_headings(c.entry)) == ["Four", "One", "Three", "Two"]
@@ -1119,8 +1082,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
-  # One tab per user edits. What the other one had typed and not sent goes to
-  # the tab that takes over, and what it typed offline to a copy
+  # One tab per user edits. What the other one had typed and not heard is
+  # stored goes to the tab that takes over, and what it typed offline to a draft
   describe "another tab of the editor's" do
     defp tab(c, name) do
       params = %{"brando_tab" => name, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
@@ -1136,19 +1099,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       second = tab(c, "second")
       move(colleague, [2, 0, 1])
       await(fn -> headings(first) == ["Three", "One by A", "Two"] end)
-      typed = put_in(params(first), ["brochure" | heading(2)], "Two, not sent")
+      typed = typed("brochure[sections][2][heading]", "Two, not sent", rows: [first |> posted() |> Enum.at(2) |> key()])
       second |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
-      assert_push_event(first, "b:draft-release", %{}, 5_000)
-
-      first
-      |> target()
-      |> render_hook("draft_capture", %{
-        "main" => Plug.Conn.Query.encode(typed),
-        "blocks" => %{},
-        "generation" => 1,
-        "request_id" => 1
-      })
-
+      assert_push_event(first, "b:recovery", %{release: true}, 5_000)
+      hand_typing(first, "brochure_form", [typed])
       await(fn -> mode(second) == :editing end)
       for view <- [second, colleague], do: await(fn -> headings(view) == ["Three", "One by A", "Two, not sent"] end)
       save(second)
@@ -1157,7 +1111,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
     test "is offered what the first one typed offline in a row, to put in that row", c do
       first = tab(c, "first")
-      page = params(first)
+      page = render(first)
       kill_live(first)
       second = tab(c, "second")
       await(fn -> mode(second) == :editing end)
@@ -1165,21 +1119,13 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       # The first comes back, and edits no more
       first = tab(c, "first")
       await(fn -> mode(first) != :editing end)
-
-      page =
-        page
-        |> put_in(["brochure" | heading(1)], "Two offline")
-        |> Map.merge(%{"__offline_edits" => "brochure[sections][1][heading]", "_target" => ["image_editor_upload"]})
-
-      first |> target() |> render_hook("recover_form", page)
-      copies = capture(first, c.entry, hd(c.users))
-      assert Enum.any?(copies, &(inspect(&1.payload) =~ "Two offline"))
+      returns(first, page, [{1, "heading", "Two offline"}])
+      draft = Enum.find(drafts(hd(c.users)), &(inspect(for edit <- &1.edits, do: edit.value) =~ "Two offline"))
       settle(second)
       assert headings(second) == ["Three", "One", "Two"]
       assert stored_headings(c.entry) == ["One", "Two", "Three"]
 
-      copy = Enum.find(copies, &(inspect(&1.payload) =~ "Two offline"))
-      second |> target() |> render_click("draft_restore", %{"id" => copy.id})
+      second |> target() |> render_click("draft_restore", %{"id" => draft.id})
       await(fn -> headings(second) == ["Three", "One", "Two offline"] end)
     end
   end
@@ -1343,17 +1289,13 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       {a, b} = editors(c, "slugs")
       type_heading(a, 0, "One by", "one-by")
       await(fn -> slugs(b) == ["one-by", "two"] end)
-      page = params(a)
+      page = render(a)
+      key = a |> posted() |> hd() |> key()
       kill_live(a)
       a = open(c.conns.a, c.entry, "slugs")
-
-      page =
-        page
-        |> put_in(["brochure" | heading(0)], "One by A")
-        |> put_in(["brochure", "sections", "0", "slug"], "one-by-a")
-        |> Map.merge(%{"__offline_edits" => "brochure[sections][0][heading]", "_target" => ["image_editor_upload"]})
-
-      a |> target() |> render_hook("recover_form", page)
+      slug = %{"brochure[sections][0][slug]" => "one-by-a"}
+      typed = typed("brochure[sections][0][heading]", "One by A", rows: [key], follows: slug)
+      page_returns(a, page, "brochure_form", [typed])
       for view <- [a, b], do: await(fn -> slugs(view) == ["one-by-a", "two"] end)
       save(a)
       assert [%{heading: "One by A", slug: "one-by-a"}, _] = stored(c.entry)
@@ -1468,22 +1410,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert stored_headings(c.entry) == ["Two then", "One now"]
   end
 
-  describe "an author's recovery copy" do
-    defp capture(view, entry, user) do
-      view
-      |> target()
-      |> render_hook("draft_capture", %{
-        "main" => Plug.Conn.Query.encode(params(view)),
-        "blocks" => %{},
-        "generation" => System.unique_integer([:positive]),
-        "request_id" => 1
-      })
-
-      assert_push_event(view, "b:draft-saved", %{}, 5_000)
-      settle(view)
-      Brando.Drafts.list(Brando.Drafts.identity(Brochure, entry.id, user.id))
-    end
-
+  describe "an author's draft" do
     test "holds their rows and text, and nothing of a colleague's", c do
       {a, b} = editors(c)
       change(b, heading(0), "One by B")
@@ -1494,36 +1421,37 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       change(a, ["sections", "3", "pages"], "44")
       insert(a, 2)
       change(a, heading(2), "Between by A")
-      assert [copy] = capture(a, c.entry, hd(c.users))
-      refute inspect(copy.payload) =~ "by B"
-      assert Enum.map(copy.payload["main"]["sections"], & &1["heading"]) == ["One", "Two by A", "Between by A", "Three"]
+      assert [draft] = drafts(hd(c.users))
+      refute inspect(for edit <- draft.edits, do: {edit.address, edit.value, edit.label}) =~ "by B"
 
-      for view <- [a, b], do: kill_live(view)
-      if pid = session(c.entry), do: Process.exit(pid, :kill)
+      close([a, b], c.entry)
       a = open(c.conns.a, c.entry)
       a |> target() |> render_click("draft_open", %{})
       panel = a |> element("[data-testid=draft-panel]") |> render()
       assert panel =~ "Between by A"
       assert panel =~ "44"
-      a |> target() |> render_click("draft_restore", %{"id" => copy.id})
+      refute panel =~ "by B"
+      a |> target() |> render_click("draft_restore", %{"id" => draft.id})
       await(fn -> headings(a) == ["One", "Two by A", "Between by A", "Three"] end)
       assert a |> element("[data-testid=loose-rows]") |> render() =~ "44"
       save(a)
       assert stored_headings(c.entry) == ["One", "Two by A", "Between by A", "Three"]
     end
 
-    # What a colleague did to the same rows since stays
+    # What a colleague has done to the same rows since stays
     test "is restored onto the rows there are now", c do
       {a, b} = editors(c)
       change(a, heading(2), "Three by A")
       move(a, [2, 0, 1])
-      assert [copy] = capture(a, c.entry, hd(c.users))
-      change(b, heading(1), "One by B")
-      insert(b, 3 - 1)
-      change(b, heading(2), "New by B")
-      remove(a, 0)
-      await(fn -> headings(b) == ["One by B", "New by B", "Two"] end)
-      a |> target() |> render_click("draft_restore", %{"id" => copy.id})
+      assert [draft] = drafts(hd(c.users))
+      close([a, b], c.entry)
+
+      {a, b} = editors(c)
+      change(b, heading(0), "One by B")
+      insert(b, 1)
+      change(b, heading(1), "New by B")
+      await(fn -> headings(a) == ["One by B", "New by B", "Two", "Three"] end)
+      a |> target() |> render_click("draft_restore", %{"id" => draft.id})
       await(fn -> headings(a) == ["Three by A", "One by B", "New by B", "Two"] end)
       ends_with(c, [a, b], ["Three by A", "One by B", "New by B", "Two"])
     end
@@ -1604,22 +1532,24 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert stored_labels(c.entry) == [["1a", "1ab", "1b"], [], ["2a", "2b"]]
     end
 
-    test "is given back by a page from before the upgrade as its own list is", c do
+    test "comes back with its row in a draft, on what there is of them now", c do
       a = open(c.conns.a, c.entry, "custom")
       change(a, ["sections", "0", "links", "0", "label"], "1a by A")
       change(a, ["sections", "1", "links", "0", "label"], "2a by A")
       add_in_page(a, ["sections", "0", "links"], 2, %{"label" => "1c by A"})
       await(fn -> hd(labels(a)) == ["1a by A", "1b", "1c by A"] end)
-      page = page_from_before(a, c.entry)
+      page = render(a)
+      close([a], c.entry)
       # A colleague has taken out the second link and the second section
       [%{links: [link, _]} = one, _] = c.entry.sections
       by_b = %RowsTest.Link{id: Ecto.UUID.generate(), label: "By B"}
       write_outside(c.entry, sections: [%{one | links: [by_b, link]}])
 
       a = open(c.conns.a, c.entry, "custom")
-      a |> target() |> render_hook("recover_form", page)
+      page_returns(a, page, "brochure_form")
       assert labels(a) == [["By B", "1a by A", "1c by A"]]
-      refute has_element?(a, "[data-testid=loose-rows]")
+      # Its row is gone, and the text for its author to put elsewhere
+      assert a |> element("[data-testid=loose-rows]") |> render() =~ "2a by A"
     end
 
     # Inputs a component writes by hand can name no row at all
@@ -1889,8 +1819,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert ids_differ?(sections)
   end
 
-  # The browser's page is all there is after the process and its session went
-  test "a new entry's rows come back from its page, the ones it starts with too", c do
+  test "a new entry's rows come back when its session is gone, the ones it starts with too", c do
     open_new = fn ->
       {view, _} = live_form(c.conns.a, "/admin/brochures/create/starting", "brochure_form")
       view
@@ -1905,13 +1834,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     change(view, heading(2), "Second")
     move(view, [2, 0, 1])
     change(view, ["sections", "1", "pages"], "3")
-    page = view |> params() |> Map.put("_target", ["image_editor_upload"])
-    pid = creation_session(view)
-    kill_live(view)
-    if pid && Process.alive?(pid), do: Process.exit(pid, :kill)
-
+    page = close_new(view)
     view = open_new.()
-    view |> target() |> render_hook("recover_form", page)
+    page_returns(view, page, "brochure_form")
     assert headings(view) == ["Second", "Contents", "First"]
     remove(view, 2)
     view |> element(@form) |> render_submit(params(view))
@@ -1921,23 +1846,19 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   # The section a new brochure starts with, and what its editor did to it
   describe "a new entry's page gives back" do
-    defp come_back(c, act, page_of \\ & &1) do
+    defp come_back(c, act) do
       open_new = fn -> c.conns.a |> live_form("/admin/brochures/create/starting", "brochure_form") |> elem(0) end
       view = open_new.()
       act.(view)
-      page = view |> params() |> Map.put("_target", ["image_editor_upload"]) |> page_of.()
-      pid = creation_session(view)
-      kill_live(view)
-      if pid && Process.alive?(pid), do: Process.exit(pid, :kill)
+      page = close_new(view)
       view = open_new.()
-      view |> target() |> render_hook("recover_form", page)
+      page_returns(view, page, "brochure_form")
       view
     end
 
     test "what was typed over the text of a row it starts with", c do
       type = &change(&1, heading(0), "Contents by A")
       assert headings(come_back(c, type)) == ["Contents by A"]
-      assert headings(come_back(c, type, &Map.drop(&1, ["_rows_rev", "_rows_own"]))) == ["Contents by A"]
     end
 
     test "the removal of a row it starts with, and none of its text as the editor's", c do
@@ -1947,6 +1868,16 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       remove(view, 0)
       refute has_element?(view, "[data-testid=loose-rows]", "Contents")
     end
+  end
+
+  # The page of a new entry whose session is gone
+  defp close_new(view) do
+    page = render(view)
+    pid = creation_session(view)
+    flush_all()
+    kill_live(view)
+    if pid && Process.alive?(pid), do: Process.exit(pid, :kill)
+    page
   end
 
   defp creation_session(view), do: Process.info(view.pid, :dictionary) |> elem(1) |> Enum.find_value(&session_pid/1)

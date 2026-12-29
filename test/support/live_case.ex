@@ -546,6 +546,76 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  An input as a page holds it from its editor's first keystroke until it
+  hears that it is stored (`assets/src/Presence/unstored.js`), for
+  `page_returns/4`: `name` as the form has it.
+
+    * `:in` — the block's uid and field (`{uid, "blocks"}`), for one in a block;
+    * `:rows` — the rows it is in: their keys, and in a block their names;
+    * `:list` — for a list's order, or the rows taken out: `{field, keys}`,
+      the rows its positions are of;
+    * `:follows` — the slugs the page made from it, by name;
+    * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
+  """
+  def typed(name, value, opts \\ []) do
+    {form, field} = opts[:in] || {"main", nil}
+    {list, drawn} = opts[:list] || {nil, nil}
+
+    %{
+      "list" => list,
+      "drawn" => drawn,
+      "form" => form,
+      "field" => field,
+      "name" => name,
+      "value" => value,
+      "rows" => opts[:rows] || [],
+      "follows" => opts[:follows] || %{},
+      "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
+      "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
+    }
+  end
+
+  @block_row_names ~w(id uid key sync_uid image_id video_id)
+
+  @doc "`typed/3` in the form of the block `uid`, as `html` has it: `path` is that of its params."
+  def typed_in_block(html, uid, field, [root | _] = path, value, opts \\ []) do
+    form = if root == "entry_block", do: "#entry_block_form-#{uid}", else: "#child_block_form-#{uid}"
+    params = form_params(html, form)
+
+    rows =
+      for {step, index} <- Enum.with_index(path), step =~ ~r/^\d+$/ do
+        params
+        |> get_in(Enum.take(path, index + 1))
+        |> Map.take(@block_row_names)
+        |> Map.reject(fn {_, name} -> name == "" end)
+      end
+
+    typed(root <> Enum.map_join(tl(path), &"[#{&1}]"), value, [in: {uid, field}, rows: rows] ++ opts)
+  end
+
+  @doc """
+  The page that had the form `id` as in `html` is back, in `view`: LiveView
+  sends its form, which names the draft and the new entry it had, and the
+  hook sends what it was typing (`typed/3`).
+  """
+  def page_returns(view, html, id, typed \\ []) do
+    form = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{id}-el"))
+    Phoenix.LiveViewTest.render_hook(form, "recover_form", recovery_params(html, "##{id}_form"))
+    if typed != [], do: hand_typing(view, id, typed)
+    settle(view)
+  end
+
+  @doc "The page sends what it holds, as it does when it is back or another of its editor's tabs takes over."
+  def hand_typing(view, id, typed) do
+    view
+    |> Phoenix.LiveViewTest.with_target(cid_of(view, "##{id}-el"))
+    |> Phoenix.LiveViewTest.render_hook("unstored", %{
+      "inputs" => typed,
+      "push" => System.unique_integer([:positive, :monotonic])
+    })
+  end
+
+  @doc """
   Serializes a form the way LiveView's *recovery* would push it — `form_params/2`
   plus the `_target` the client picks.
 

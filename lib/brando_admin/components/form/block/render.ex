@@ -351,7 +351,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
     <div id={"slot-#{@uid}"} data-block-slot={@uid} data-slot-kind={@slot_kind}>
       <%!-- Every block keeps its own form. Closed drawers stay mounted so
             LiveView recovery and the owner op store retain their drafts. --%>
-      <.form for={@form} phx-change="validate_block" phx-target={@myself} hidden>
+      <.form for={@form} phx-change="validate_block" phx-auto-recover="ignore" phx-target={@myself} hidden>
         <Input.hidden field={@form[:id]} />
         <Input.hidden :if={@belongs_to == :root} field={@form[:sequence]} />
         <Input.hidden :if={@belongs_to == :root} field={@form[:marked_as_deleted]} />
@@ -635,7 +635,13 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         class={["block"]}
         phx-hook="Brando.Block"
       >
-        <.form for={@form} phx-value-id={@form.data.id} phx-change="validate_block" phx-target={@target}>
+        <.form
+          for={@form}
+          phx-value-id={@form.data.id}
+          phx-change="validate_block"
+          phx-auto-recover="ignore"
+          phx-target={@target}
+        >
           <%= if @belongs_to == :root do %>
             <Input.hidden field={@form[:sequence]} />
             <Input.hidden field={@form[:marked_as_deleted]} />
@@ -765,7 +771,13 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         phx-hook="Brando.Block"
         style={"background-color: #{@bg_color}"}
       >
-        <.form for={@form} phx-value-id={@form.data.id} phx-change="validate_block" phx-target={@target}>
+        <.form
+          for={@form}
+          phx-value-id={@form.data.id}
+          phx-change="validate_block"
+          phx-auto-recover="ignore"
+          phx-target={@target}
+        >
           <%= if @belongs_to == :root do %>
             <Input.hidden field={@form[:sequence]} />
             <Input.hidden field={@form[:marked_as_deleted]} />
@@ -937,6 +949,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           method={@form.options[:method]}
           phx-value-id={@form.data.id}
           phx-change="validate_block"
+          phx-auto-recover="ignore"
           phx-target={@target}
         >
           <%= if @belongs_to == :root do %>

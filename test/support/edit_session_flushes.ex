@@ -28,9 +28,40 @@ defmodule Brando.Test.EditSessionFlushes do
     |> Map.new()
   end
 
+  @doc "The open drafts of `owner`, once the sessions of the test have stored what they hold."
+  def drafts(%{id: owner_id}, test \\ self()) do
+    import Ecto.Query, only: [from: 2]
+
+    :ok = flush_all(test)
+
+    from(d in Brando.Drafts.RecoveryDraft,
+      where: d.owner_id == ^owner_id and d.status == :open,
+      preload: :edits
+    )
+    |> Repo.all()
+    |> Enum.map(fn draft -> %{draft | edits: Enum.reject(draft.edits, &is_nil(&1.value))} end)
+  end
+
+  @doc "What is in a draft, `%{address => value}`."
+  def edits(draft), do: Map.new(draft.edits, &{&1.address, &1.value})
+
+  @doc "Waits until every session of the test's has stored what it holds."
+  def flush_all(test \\ self()) do
+    # One that ends meanwhile has stored it first
+    for pid <- sessions(test), EditSession.flush(pid) == :error, do: false = Process.alive?(pid)
+    :ok
+  end
+
+  defp sessions(test) do
+    for {_, pid, _, _} <- DynamicSupervisor.which_children(EditSession.Supervisor),
+        is_pid(pid),
+        joined_by?(pid, test),
+        do: pid
+  end
+
   @doc "Ends the sessions that `test` or a view of its own has joined."
   def stop(test) do
-    for {_, pid, _, _} <- DynamicSupervisor.which_children(EditSession.Supervisor), is_pid(pid), joined_by?(pid, test) do
+    for pid <- sessions(test) do
       monitor = Process.monitor(pid)
 
       receive do

@@ -1515,7 +1515,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       a = open(c.conn, trashed)
       drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
       a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      await(fn -> render(a) =~ ~r/draft-save-state" data-state="dirty"/ end)
+      settle(a)
 
       [uri] = a |> render() |> Floki.parse_document!() |> Floki.attribute(~s(#page_form_form [name$="[uri]"]), "value")
       assert uri == trashed.uri

@@ -219,6 +219,13 @@ defmodule Brando.EditSession.Text do
     for {{:block, ^field, ^uid, path}, %{rev: rev, value: value}} <- text.fields, rev > 0, do: {path, value}
   end
 
+  @doc "Whether the input of the block `uid` at `target` (`Ops.text_target/1`) is bound to a document."
+  def bound_block?(nil, _field, _uid, _target), do: false
+
+  def bound_block?(text, field, uid, target) do
+    Enum.any?(text.fields, &match?({{:block, ^field, ^uid, _}, %{target: ^target, snapshot: _}}, &1))
+  end
+
   def track_target(text, {:block, _, _, _} = key, target) when is_list(target),
     do: put_in(text.fields[key].target, Ops.text_target(target))
 

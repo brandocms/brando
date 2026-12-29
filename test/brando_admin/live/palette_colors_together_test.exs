@@ -167,16 +167,13 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
   end
 
   # The version before this one drew the page, which says nothing of its colors
-  for {names, shown} <- [
-        {["Paper", "Sea"], ["Paper", "Sea", "New"]},
-        {["Ink", "Clay", "Sea"], ["Ink", "Paper by A", "Sea", "New"]}
-      ] do
-    @tag names: names, shown: shown
-    test "a page from before the upgrade puts what it has in the stored colors, #{length(names)} by now", c do
+  for names <- [["Paper", "Sea"], ["Ink", "Clay", "Sea"]] do
+    @tag names: names
+    test "what a page from before the upgrade has is kept as a copy, with #{length(names)} stored colors by now", c do
       c.a |> element("#palette_colors-table .add-entry-button") |> render_click()
       rename(c.a, 1, "Paper by A")
       rename(c.a, 3, "New")
-      page = c.a |> params() |> Map.drop(["_rows_rev", "_rows_own"]) |> Map.put("_target", ["image_editor_upload"])
+      page = c.a |> params() |> Map.drop(["_rows_rev", "__entry_draft"]) |> Map.put("_target", ["image_editor_upload"])
       # A stored color had no key in it
       nameless = fn {index, color} ->
         {index, if(color["_key"] =~ "new-at-", do: Map.delete(color, "_key"), else: color)}
@@ -185,11 +182,21 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
       page = update_in(page["palette"]["colors"], &Map.new(&1, nameless))
       for view <- [c.a, c.b], do: kill_live(view)
       if pid = EditSession.whereis(EditSession.ref_for(c.palette)), do: Process.exit(pid, :kill)
+      Repo.delete_all(Brando.Drafts.RecoveryDraft)
       write_outside(c.palette, c.names)
 
+      # Its script sends the form when it is back, and is answered that it is kept
       {a, _} = live_form(c.conn, c.path, "palette_form")
       a |> target() |> render_hook("recover_form", page)
-      assert names(a) == c.shown
+      assert names(a) == c.names
+      main = Plug.Conn.Query.encode(page)
+      a |> target() |> render_hook("draft_capture", %{"main" => main, "generation" => 1, "request_id" => 1})
+      assert_push_event(a, "b:draft-saved", %{generation: 1, request_id: 1})
+
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("button[phx-click=draft_restore]") |> render_click()
+      settle(a)
+      assert names(a) == ["Ink", "Paper by A", "Sea", "New"]
     end
   end
 

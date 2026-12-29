@@ -2654,7 +2654,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   What reaches the edit session is the fields the event changed
   (`Ops.field_op/5`), so someone working in another field of the block
   keeps their change. `target:` is the input a `validate_block` event
-  names (`_target`).
+  names (`_target`), and `stamp:` which input of the page it was.
   """
   def assign_block_form(socket, form, opts \\ []) do
     op = form_op(socket, form, opts[:target])
@@ -2669,7 +2669,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> refresh_translated_preview()
     |> assign_hidden_block_fields()
     |> watch_carried_var_videos()
-    |> emit_block_op(op)
+    |> emit_block_op(op, opts[:stamp])
     |> assign_unused_collections()
   end
 
@@ -2706,13 +2706,15 @@ defmodule BrandoAdmin.Components.Form.Block do
   Works from any nesting level — the BlockField component id is derived from
   `form_id` + `block_field`, which every block receives.
   """
-  def emit_block_op(socket, nil), do: socket
+  def emit_block_op(socket, op, stamp \\ nil)
+  def emit_block_op(socket, nil, _stamp), do: socket
 
-  def emit_block_op(socket, op) do
+  def emit_block_op(socket, op, stamp) do
     send_update(BlockField,
       id: "#{socket.assigns.form_id}-blocks-#{socket.assigns.block_field}",
       event: "block_op",
-      op: op
+      op: op,
+      stamp: stamp
     )
 
     socket

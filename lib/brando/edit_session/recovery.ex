@@ -289,6 +289,11 @@ defmodule Brando.EditSession.Recovery do
     put_in(recovery.drafts[account], draft)
   end
 
+  @doc "Whether `account` has unsaved work, stored or not."
+  @spec held?(t(), account()) :: boolean()
+  def held?(%__MODULE__{drafts: drafts}, account),
+    do: match?(%{^account => %{held: held}} when held != %{}, drafts)
+
   @doc "Whether something of `account` is still to be written."
   @spec unwritten?(t(), account()) :: boolean()
   def unwritten?(%__MODULE__{drafts: drafts}, account) do
@@ -316,7 +321,8 @@ defmodule Brando.EditSession.Recovery do
     rows = Rows.registers(fields)
 
     for {{:entry, key}, %{operation: operation} = field} <- fields,
-        Text.pending?(field) and field.value != field.initial,
+        not match?({_field, _row, _leaf}, key),
+        Text.pending?(field) and changed?(field),
         author <- authors(key, field, operation),
         not went_along?(rows, key, author),
         reduce: %{} do
@@ -326,6 +332,9 @@ defmodule Brando.EditSession.Recovery do
         Map.update(work, account, %{address(key) => edit}, &Map.put(&1, address(key), edit))
     end
   end
+
+  # An input that is still empty says so with an empty text
+  defp changed?(%{value: value, initial: initial}), do: value != initial and {value, initial} != {"", nil}
 
   # An order is stored by who moved which row. Where an added row goes is
   # said by the row.
@@ -360,9 +369,13 @@ defmodule Brando.EditSession.Recovery do
     %{
       mark: {field.order, field[:observed], field[:moved], field[:row_id], place(rows, key, author)},
       streams: streams,
-      read: fn -> {value(rows, key, field, author), checksum(field.initial), field[:label]} end
+      read: fn -> {value(rows, key, field, author), base(key, field), field[:where][:label]} end
     }
   end
+
+  # Which rows there are, and where, is told by the rows
+  defp base({kind, _, _, _}, _field) when kind in [:member, :order], do: nil
+  defp base(_key, field), do: checksum(field.initial)
 
   @doc "The address of a register."
   @spec address(atom() | tuple()) :: address()
@@ -370,6 +383,8 @@ defmodule Brando.EditSession.Recovery do
     do: ["rows", to_string(kind)] ++ plain(list) ++ List.wrap(row) ++ leaf(name)
 
   def address({field, language}), do: [to_string(field), language]
+  # The text of an association's row, which no draft holds
+  def address({field, row, leaf}), do: [to_string(field), row, inspect(leaf)]
   def address(field), do: [to_string(field)]
 
   defp plain(list), do: Enum.map(list, &to_string/1)
@@ -454,7 +469,7 @@ defmodule Brando.EditSession.Recovery do
 
   def actions(%Text{fields: fields}) do
     for {{:entry, key}, %{operation: %{source: :action} = operation} = field} when is_atom(key) <- fields,
-        Text.pending?(field) and field.value != field.initial,
+        Text.pending?(field) and changed?(field),
         reduce: %{} do
       actions ->
         account = {operation.author_id, form_name(operation.author_id, operation, %{})}

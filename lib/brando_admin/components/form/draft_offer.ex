@@ -1,0 +1,228 @@
+defmodule BrandoAdmin.Components.Form.DraftOffer do
+  @moduledoc """
+  Unsaved work as its author is offered it: a draft of edits
+  (`Brando.Drafts.RecoveryDraft`) or a whole copy from an earlier release
+  (`Brando.Drafts.EntryDraft`), without what they may not have now
+  (`Form.RecoveryAccess`).
+
+  `:original` is what is stored, for the store to act on. The page sees the
+  rest: `:payload` is what it can download.
+  """
+  use Gettext, backend: Brando.Gettext
+
+  alias Brando.Drafts.RecoveryDraft
+  alias Brando.EditSession.Recovery
+  alias Brando.EditSession.Text
+  alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias BrandoAdmin.Components.Form.DraftPreview
+  alias BrandoAdmin.Components.Form.Drafts
+  alias BrandoAdmin.Components.Form.RecoveryAccess
+  alias BrandoAdmin.Components.Form.UnsavedRows
+
+  @type t :: map()
+
+  @doc "`original` as an offer, in a list: empty when nothing of it is for this editor."
+  @spec new(Phoenix.LiveView.Socket.t(), struct()) :: [t()]
+  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft) do
+    with {:ok, [_ | _] = allowed} <- permitted_edits(socket, edits, payload) do
+      blocks = Enum.count(allowed, &match?(["blocks" | _], &1.address))
+
+      [
+        offer(draft, %{
+          kind: :draft,
+          edits: allowed,
+          payload: %{"edits" => Enum.map(allowed, &download/1)},
+          updated_at: allowed |> Enum.map(& &1.updated_at) |> Enum.max(DateTime),
+          attempted_at: nil,
+          title: title(for(%{address: ["title"], value: %{"title" => title}} <- allowed, do: title), socket),
+          blocks: blocks
+        })
+      ]
+    else
+      _ -> []
+    end
+  end
+
+  def new(socket, copy) do
+    case RecoveryAccess.new(socket, copy.payload["main"] || %{}) do
+      {:ok, access} ->
+        payload = RecoveryAccess.payload(access, copy.payload)
+
+        [
+          offer(copy, %{
+            kind: :copy,
+            payload: payload,
+            updated_at: copy.updated_at,
+            attempted_at: copy.attempted_at,
+            title: title([payload["main"]["title"]], socket),
+            blocks: count(payload["blocks"])
+          })
+        ]
+
+      :error ->
+        []
+    end
+  end
+
+  defp offer(original, attrs) do
+    Map.merge(
+      %{
+        id: original.id,
+        original: original,
+        dismissed_at: original.dismissed_at,
+        # The content was replaced since, and has other rows by the same ids
+        review_only?: Map.get(original, :review_only, false),
+        saved_since: [],
+        possibly_saved?: false
+      },
+      attrs
+    )
+  end
+
+  defp title(titles, %{assigns: %{entry: entry}}),
+    do: Enum.find(titles ++ [Map.get(entry, :title)], &(is_binary(&1) and &1 != ""))
+
+  defp count(%{} = blocks), do: blocks |> Map.values() |> Enum.filter(&is_list/1) |> Enum.map(&length/1) |> Enum.sum()
+  defp count(_blocks), do: 0
+
+  defp download(edit), do: %{"address" => edit.address, "value" => edit.value, "changed_at" => edit.updated_at}
+
+  @doc "The `edits` this editor may have now, by the form as the work would leave it. `:error` when that can't be told."
+  @spec permitted_edits(Phoenix.LiveView.Socket.t(), [struct()], map() | nil) :: {:ok, [struct()]} | :error
+  def permitted_edits(socket, edits, payload) do
+    params =
+      for %{address: [_field | rest], value: value} <- edits,
+          length(rest) < 2,
+          into: %{},
+          do: value |> Map.to_list() |> hd()
+
+    with {:ok, access} <- RecoveryAccess.new(socket, params) do
+      actions = List.wrap((payload || %{})["actions"])
+      {:ok, Enum.filter(edits, &RecoveryAccess.allowed?(access, &1.address, &1.value, actions))}
+    end
+  end
+
+  @doc "Whether a save has stored the edit: it left its mark, ended before it could say so, and the entry has the value."
+  @spec saved_already?(Phoenix.LiveView.Socket.t(), struct()) :: boolean()
+  def saved_already?(%{assigns: %{entry: %{id: id} = entry}}, %{possibly_saved: true, address: address} = edit)
+      when not is_nil(id) and length(address) < 3 do
+    case saved_value(entry, address) do
+      {:ok, saved} -> Recovery.checksum(saved) == Recovery.checksum(edited_value(edit))
+      :error -> false
+    end
+  end
+
+  def saved_already?(_socket, _edit), do: false
+
+  defp edited_value(%{address: [field], value: value}), do: value[field]
+  defp edited_value(%{address: [field, language], value: value}), do: (value[field] || %{})[language]
+
+  defp saved_value(%schema{} = entry, [name | language]) do
+    case Enum.find(schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields), &(to_string(&1) == name)) do
+      nil -> :error
+      field when language == [] -> {:ok, Text.stored(entry, field)}
+      field -> {:ok, Text.stored(entry, {field, hd(language)})}
+    end
+  end
+
+  @doc "Whether the field at the address of `edit` is saved with another value than the edit was made over."
+  @spec saved_since?(struct(), struct()) :: boolean()
+  def saved_since?(entry, %{address: address, base: base}) when length(address) < 3 do
+    case saved_value(entry, address) do
+      {:ok, saved} -> base != nil and Recovery.checksum(saved) != base
+      :error -> false
+    end
+  end
+
+  def saved_since?(_entry, _edit), do: false
+
+  ## Beside the saved entry
+
+  @doc "The offer beside `entry`, the entry as it is saved now."
+  @spec review(Phoenix.LiveView.Socket.t(), t(), struct()) :: {:ok, %{offer: t(), preview: list()}} | :error
+  def review(%{assigns: assigns}, %{kind: :copy} = offer, entry) do
+    %{schema: schema, form_blueprint: blueprint, current_user: user} = assigns
+    saved = Drafts.saved_payload(schema, blueprint, entry, user)
+    {:ok, %{offer: offer, preview: DraftPreview.comparisons(saved, offer.payload, schema: schema, blueprint: blueprint)}}
+  rescue
+    _ -> :error
+  end
+
+  def review(%{assigns: assigns} = socket, %{kind: :draft, original: draft} = offer, entry) do
+    %{schema: schema, form_blueprint: blueprint, current_user: user} = assigns
+    saved = Drafts.saved_payload(schema, blueprint, entry, user)
+    given = Recovery.given(offer.edits, draft.payload)
+    main = Enum.reduce(given.fields, saved["main"], &put_field/2)
+    rows = UnsavedRows.marked(socket, given.rows, entry: entry)
+    cast = &Drafts.main_params(schema, blueprint, schema.changeset(entry, &1, user))
+    main = UnsavedRows.put_params(socket, main, rows, cast, entry: entry)
+
+    {blocks, gone} =
+      Enum.reduce(given.blocks, {saved["blocks"], []}, fn {field, edits}, {blocks, gone} ->
+        {snapshot, left} = blocks(schema, entry, field, edits, user)
+        {Map.put(blocks, field, snapshot), gone ++ left}
+      end)
+
+    preview =
+      DraftPreview.comparisons(saved, %{saved | "main" => main, "blocks" => blocks}, schema: schema, blueprint: blueprint)
+
+    loose = UnsavedRows.loose_in(rows, schema, blueprint)
+
+    offer = %{
+      offer
+      | saved_since: saved_since(entry, offer.edits, schema, blueprint),
+        possibly_saved?: Enum.any?(offer.edits, & &1.possibly_saved)
+    }
+
+    {:ok, %{offer: offer, preview: preview ++ DraftPreview.loose(loose) ++ DraftPreview.gone_blocks(gone)}}
+  rescue
+    _ -> :error
+  end
+
+  defp put_field({_address, field, nil, value}, main), do: Map.put(main, field, value)
+
+  defp put_field({_address, field, language, value}, main) do
+    languages = if is_map(main[field]), do: main[field], else: %{}
+    Map.put(main, field, Map.put(languages, language, value))
+  end
+
+  defp blocks(schema, entry, field, edits, user) do
+    assoc = Enum.find(schema.__schema__(:associations), &(to_string(&1) == "entry_#{field}"))
+    module = schema.__schema__(:association, assoc).queryable
+    rows = Map.get(entry, assoc) || []
+    values = Map.new(edits, fn {uid, edit} -> {uid, edit.value} end)
+    state = Ops.from_entry_blocks(rows)
+
+    {ops, refused} =
+      BlockField.Recovery.restore(values, rows, state, moved: &BlockField.moved_child(&1, &2, rows, user.id))
+
+    state =
+      Enum.reduce(ops, state, fn {_uid, op}, state ->
+        {:ok, state} = Ops.apply_op(state, op)
+        state
+      end)
+
+    # What is on a block that is there is in its preview, but for the parts
+    # that have no place in it
+    {Settlement.snapshot(state, rows, module, user.id), Enum.map(refused, &values[&1])}
+  end
+
+  defp saved_since(entry, edits, schema, blueprint) do
+    labels = Brando.Translations.Labels.field_labels(schema, blueprint)
+    for edit <- edits, saved_since?(entry, edit), uniq: true, do: field_label(labels, hd(edit.address))
+  end
+
+  ## Labels
+
+  @doc "Where a selection of media that is gone was: `Brando.Drafts.Media`'s location, or a field of the entry's."
+  def asset_location(labels, {path, field}), do: DraftPreview.media_location(path, field, labels)
+  def asset_location(labels, field), do: {field, field_label(labels, field)}
+
+  defp field_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(to_string(field))
+
+  # The Meta drawer's image, when the form has no input of its own for it
+  defp default_label("meta_image"), do: gettext("Meta image")
+  defp default_label(field), do: Phoenix.Naming.humanize(field)
+end

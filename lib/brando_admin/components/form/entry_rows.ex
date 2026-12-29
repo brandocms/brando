@@ -128,9 +128,19 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def take_stored(socket, %Changeset{} = changeset, source) do
     ctx = context(socket)
     shown = Rows.snapshot(Changeset.change(ctx.entry), lists(socket), ctx.names)
-    edits = Changes.changeset(ctx, changeset, shown, source: source)
+    edits = for edit <- Changes.changeset(ctx, changeset, shown, source: source), not there?(ctx, edit), do: edit
     socket |> put_state(Rows.keep_records(ctx.state, changeset, lists(socket))) |> submit(edits)
   end
+
+  # What a colleague has typed that is in the copy too stays theirs
+  defp there?(ctx, %{key: {:leaf, list, _, name} = key, value: value}) do
+    case ctx.registers[key] do
+      %{pending?: true, value: held} -> Changes.same?(Rows.spec(ctx, list), name, held, value)
+      _ -> false
+    end
+  end
+
+  defp there?(_ctx, _edit), do: false
 
   defp built_on(shown, ctx, {key, %{} = then}) do
     shown = Rows.canonical(shown, ctx.names)
@@ -192,7 +202,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         socket
 
       member ->
-        SharedText.submit_rows(socket, member, shared)
+        SharedText.submit_rows(socket, member, Enum.map(shared, &located(ctx, &1, user_id(socket))))
 
       true ->
         put_state(
@@ -201,6 +211,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         )
     end
   end
+
+  # What was typed is kept with where that was, for when its row is gone
+  defp located(ctx, %{key: {:leaf, list, row, _}} = edit, user_id),
+    do: Map.put(edit, :where, Recovery.place(ctx, list, row, user_id))
+
+  defp located(_ctx, edit, _user_id), do: edit
 
   @doc "`edits` without those this editor may not make here."
   def allowed(socket, ctx, edits), do: Enum.reject(edits, &(sharing(ctx.grants, rich(socket), &1) == :refused))
@@ -393,7 +409,37 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     else
       ctx = context(socket)
       state = ctx |> Rows.number_rows() |> Rows.keep_records(changeset, lists) |> Rows.drawn(changeset, ctx)
-      {put_state(socket, state), Rows.stamp(changeset, state, Recovery.marker(%{ctx | state: state}, user_id(socket)))}
+      {put_state(socket, state), Rows.stamp(changeset, state)}
+    end
+  end
+
+  @doc "The rows' inputs whose value stays in this form (`SharedText.kept_inputs/1`)."
+  def kept_inputs(socket, singular) do
+    for {{:leaf, list, row, name}, _held} <- state(socket).private do
+      {fields, rows} = list |> Enum.chunk_every(2) |> Enum.map(&{hd(&1), Enum.at(&1, 1)}) |> Enum.unzip()
+      column = name |> List.wrap() |> Enum.map(&if(is_tuple(&1), do: Tuple.to_list(&1), else: &1)) |> List.flatten()
+
+      %{
+        name: "#{singular}#{Enum.map_join(fields, &"[#{&1}][]")}#{Enum.map_join(column, &"[#{&1}]")}",
+        rows: Enum.reject(rows, &is_nil/1) ++ [row]
+      }
+    end
+  end
+
+  @doc "Whether the input at `address`, a row's, holds `value` now, unsaved or saved."
+  def holds?(socket, ["rows", "leaf" | path], value) do
+    ctx = context(socket)
+    {list, [row, column | language]} = Enum.split(path, if(rem(length(path), 2) == 1, do: -2, else: -3))
+    name = if language == [], do: column, else: [column | language]
+
+    case Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
+      nil ->
+        false
+
+      key ->
+        held = with nil <- ctx.registers[key], do: %{value: Registers.stored(ctx.read, key)}
+        {:leaf, address, _, leaf} = key
+        Changes.same?(Rows.spec(ctx, address), leaf, held[:value], value)
     end
   end
 

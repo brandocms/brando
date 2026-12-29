@@ -18,17 +18,18 @@ const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 
-// The keys of the rows an input is in, from the outside in. Null when a list
-// around it has no key.
-export function rowKeys(input, key = row => row.dataset.rowKey) {
+// The keys of the rows an input is in, from the outside in, but for the `own`
+// innermost ones. Null when a list around it has no key.
+export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
   const keys = []
   for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
     keys.unshift(key(row))
   }
+  if (own) keys.splice(-own)
   return keys.length === (input.name.match(/\[\d+\]/g)?.length || 0) ? keys : null
 }
 
-const field = (form, name) => {
+const control = (form, name) => {
   const found = form.elements.namedItem(name)
   return found && found.name === undefined && found.length ? found[0] : found
 }
@@ -43,12 +44,33 @@ function blockItems(input) {
     if (!/^\d+$/.test(step)) continue
     const item = {}
     for (const key of NAMES) {
-      const value = field(input.form, `${name}[${key}]`)?.value
+      const value = control(input.form, `${name}[${key}]`)?.value
       if (value) item[key] = value
     }
     items.push(item)
   }
   return items
+}
+
+// The order of a list's rows, and the ones taken out, are positions in the
+// list as it was drawn. Which rows those are goes along.
+const LIST_CHANGE = /^(.+)\[(?:sort|drop)_[^\]]+\]\[\]$/
+
+function listChange(input) {
+  const prefix = input.name.match(LIST_CHANGE)?.[1]
+  const row = prefix && input.closest('[data-row-key]')
+  if (!row) return null
+  const drawn = []
+  let list = null
+  for (const el of input.form.elements) {
+    if (!el.name?.startsWith(`${prefix}[`)) continue
+    const [, field, index] = el.name.slice(prefix.length).match(/^\[([^\]]+)\]\[(\d+)\]\[[^\]]+\]$/) || []
+    const its = field && el.closest('[data-row-key]')
+    if (its?.parentElement !== row.parentElement) continue
+    list = field
+    drawn[Number(index)] = its.dataset.rowKey
+  }
+  return list && { list, drawn, rows: rowKeys(input, undefined, 1) }
 }
 
 const isBlock = form => form.getAttribute('phx-change') === 'validate_block'
@@ -60,27 +82,30 @@ function place(input, main) {
   if (/(^|\[)_/.test(name) || input.hasAttribute('phx-change')) return null
 
   if (form === main) {
+    const change = listChange(input)
+    if (change) return { form: 'main', ...change, key: ['main', change.rows, name.replace(/\[\d+\]/g, '[]')] }
     const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
     return { form: 'main', rows: rowKeys(input), key: ['main', names, name.replace(/\[\d+\]/g, '[]')] }
   }
 
   const uid = isBlock(form) && input.closest('[data-block-uid]')?.dataset.blockUid
   if (!uid) return null
+  const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
   const rows = blockItems(input)
   const names = rows.map((item, i) => item.uid ?? item.key ?? item.sync_uid ?? item.id ?? i)
-  return { form: uid, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
+  return { form: uid, field, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
 }
 
 // The value as the form sends it
 function valueOf(input) {
   if (input.type === 'select-multiple') return Array.from(input.selectedOptions, option => option.value)
-  if (input.type !== 'checkbox') return input.value
   if (input.name.endsWith('[]')) {
     return Array.from(input.form.elements)
-      .filter(el => el.name === input.name && el.type === 'checkbox' && el.checked)
+      .filter(el => el.name === input.name && !el.disabled && (el.type !== 'checkbox' || el.checked))
       .map(el => el.value)
   }
-  return input.checked ? input.value : field(input.form, input.name)?.type === 'hidden' ? field(input.form, input.name).value : 'false'
+  if (input.type !== 'checkbox') return input.value
+  return input.checked ? input.value : control(input.form, input.name)?.type === 'hidden' ? control(input.form, input.name).value : 'false'
 }
 
 export default function unstored(main) {
@@ -88,6 +113,8 @@ export default function unstored(main) {
   // An input keeps its place while it has its name, which has the row's index
   let places = new WeakMap()
   let numbers = 0
+  // The last push the server said is stored
+  let last = 0
 
   const placeOf = input => {
     const known = places.get(input)
@@ -110,9 +137,15 @@ export default function unstored(main) {
     typed(input, stamp) {
       const at = placeOf(input)
       if (!at) return
-      const { form, rows, key } = at
+      const { form, field, rows, key, list, drawn } = at
       entries.delete(key)
-      entries.set(key, { form, rows, name: input.name, value: valueOf(input), stamp, sent: null })
+      entries.set(key, { form, field, rows, list, drawn, name: input.name, value: valueOf(input), stamp, sent: null })
+    },
+
+    // The page made the value of `name`, a slug beside it, from `input`
+    follows(input, name, value) {
+      const entry = entries.get(placeOf(input)?.key)
+      if (entry) entry.follows = { ...entry.follows, [name]: value }
     },
 
     // The number of a push that is going out
@@ -129,8 +162,15 @@ export default function unstored(main) {
       }
     },
 
-    stored(number) {
-      drop(({ sent }) => sent !== null && sent <= number)
+    // What was sent up to `number` is stored, but for the inputs in `keep`,
+    // whose value the server stores nowhere: a secret, or markup it refuses.
+    // Without a number those of the pushes before have been saved or
+    // corrected, except the ones in `keep`.
+    stored(number, keep = []) {
+      last = number ?? last
+      const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
+        name === entry.name.replace(/\[\d+\]/g, '[]') && String(rows) === String(entry.rows ?? []))
+      drop(entry => entry.sent !== null && entry.sent <= last && !kept(entry))
     },
 
     // Everything typed, for a page that is back: the numbers so far were a
@@ -138,11 +178,12 @@ export default function unstored(main) {
     again() {
       places = new WeakMap()
       const number = ++numbers
+      last = 0
       const inputs = []
       for (const [key, entry] of entries) {
         entry.sent = number
-        const { form, rows, name, value, stamp } = entry
-        inputs.push({ key, form, rows, name, value, stamp })
+        const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
+        inputs.push({ key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) })
       }
       return { number, inputs }
     },

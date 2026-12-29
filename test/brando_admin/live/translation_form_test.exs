@@ -510,8 +510,8 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     test "a refused recovery copy's minor save leaves translation review on for a reviewed save", c do
       view = open(c.conn, c.source.id)
-      type_title(view, "Ny tittel")
-      main = view |> render() |> form_params("#article_form_form") |> Plug.Conn.Query.encode()
+      params = view |> render() |> form_params("#article_form_form") |> put_in(~w(article title), "Ny tittel")
+      main = Plug.Conn.Query.encode(params)
 
       view
       |> with_target(cid_of(view, "#article_form-el"))

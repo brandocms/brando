@@ -101,23 +101,11 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccessTest do
              }
     end
 
-    test "leaves out the locked values of its rows, in the rows and in the work" do
-      payload = %{
-        "main" => %{"quotes" => [%{"id" => "q1", "text" => "New", "credit" => "Locked"}]},
-        "blocks" => %{},
-        "rows" => %{
-          "names" => [],
-          "own" => [
-            %{"op" => "type", "list" => ["quotes"], "row" => "id-q1", "name" => "text", "value" => "New"},
-            %{"op" => "type", "list" => ["quotes"], "row" => "id-q1", "name" => "credit", "value" => "Locked"},
-            %{"op" => "remove", "list" => ["quotes"], "row" => "id-q2"}
-          ]
-        }
-      }
+    test "leaves out the locked values of its rows" do
+      payload = %{"main" => %{"quotes" => [%{"id" => "q1", "text" => "New", "credit" => "Locked"}]}, "blocks" => %{}}
 
       allowed = RecoveryAccess.payload(member(:superuser_rows), payload)
       assert allowed["main"]["quotes"] == [%{"id" => "q1", "text" => "New"}]
-      assert Enum.map(allowed["rows"]["own"], & &1["op"]) == ["type", "remove"]
       assert RecoveryAccess.payload(member(:superuser_rows, @superuser), payload) == payload
     end
   end

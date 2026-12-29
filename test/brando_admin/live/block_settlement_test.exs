@@ -8,6 +8,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
@@ -182,8 +183,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(article, "icon") == []
   end
 
-  # A redirect takes the page away before it can capture again
-  test "a save that closes the form keeps what the site's code dropped in its author's recovery copy", c do
+  test "a save that closes the form keeps what the site's code dropped in its author's draft", c do
     describe(c.a, "one", "Described by Ann")
     describe(c.b, "two", "Described by Bob")
     await(fn -> description(c.a, "two") == "Described by Bob" end)
@@ -196,15 +196,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "two") == [c.bob.id]
     await(fn -> description(c.b, "one") == "Described by Ann" end)
 
-    assert [copy] = copies(c.article, c.ann)
-
-    assert for(%{"block" => block} <- copy.payload["blocks"]["blocks"], do: block["description"]) == [
-             "Described by Ann",
-             nil,
-             nil
-           ]
-
-    assert copy.payload["main"]["title"] == "Blocks"
+    assert [draft] = drafts(c.ann)
+    assert %{["blocks", "blocks", "one"] => %{"fields" => [field]}} = edits(draft)
+    assert %{"value" => "Described by Ann"} = field
+    assert map_size(edits(draft)) == 1
   end
 
   # What is typed while the save runs is on top of what it left

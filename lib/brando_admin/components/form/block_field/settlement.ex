@@ -399,9 +399,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
-  # The path of an op to a part of the block as it is stored: its rows by the
-  # names they have there, and an embed whole for a diff without it.
-  defp path(address, stored), do: path(address, stored, [], :block)
+  @doc """
+  The path of an op to a part of the block as it is stored: its rows by the
+  names they have there, and an embed whole for a diff without it.
+  """
+  @spec path([Authors.step()], Ops.params()) :: {:ok, Ops.field_path()} | :error
+  def path(address, stored), do: path(address, stored, [], :block)
 
   defp path([], _stored, path, _level), do: {:ok, Enum.reverse(path)}
 

@@ -135,7 +135,7 @@ defmodule Brando.EditSession.FlushTest do
 
     assert_receive {:told, ^ann, %{number: 1}}
     assert_receive {:told, ^ann, %{number: 3}}
-    refute_receive {:told, ^ann, %{number: 2}}, 0
+    refute_received {:told, ^ann, %{number: 2}}
     assert stored(ref, alice) == %{["title"] => %{"title" => "ABC"}}
   end
 
