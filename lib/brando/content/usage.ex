@@ -389,25 +389,35 @@ defmodule Brando.Content.Usage do
     for {id, block_id} <- rows, entry <- Map.get(entries, block_id, []), do: {id, entry}
   end
 
-  # Ids of `kind` in the current site's open recovery drafts (unsaved
-  # editor copies, `Brando.Drafts`): any `<kind>_id` key, as block refs and
-  # variables have, or the foreign key of a Blueprint field of the kind. One
-  # strict walk of each payload; the keys are field names, safe in a regex.
+  # Ids of `kind` in the current site's unsaved work (`Brando.Drafts`: whole
+  # copies, and the edits of open drafts with what goes with them): any
+  # `<kind>_id` key, as block refs and variables have, or the foreign key of
+  # a Blueprint field of the kind. One strict walk of each stored map; the
+  # keys are field names, safe in a regex.
   defp in_drafts(kind) do
-    now = DateTime.utc_now()
     keys = Enum.uniq([to_string(fk(kind)) | Enum.map(asset_fields(kind), &to_string(elem(&1, 1)))])
 
     path =
       ~s{strict $.** ? (@.type() == "object").keyvalue() ? (@.key like_regex "^(#{Enum.join(keys, "|")})$").value}
 
-    from(d in "entry_drafts",
-      where:
-        d.scope == ^Brando.Drafts.scope() and is_nil(d.discarded_at) and is_nil(d.resolved_at) and
-          (is_nil(d.expires_at) or d.expires_at > ^now),
-      select: fragment("jsonb_path_query(?, (?::text)::jsonpath) #>> '{}'", d.payload, ^path),
+    # Shared tables: every site's work is in `public`, told apart by scope
+    scope = Brando.Drafts.scope()
+
+    copies =
+      from(d in "entry_drafts",
+        where: d.scope == ^scope and is_nil(d.discarded_at) and is_nil(d.resolved_at),
+        select: %{held: d.payload}
+      )
+
+    open = from(d in "entry_recovery_drafts", where: d.scope == ^scope and d.status == "open")
+    payloads = from(d in open, select: %{held: d.payload})
+    edits = from(e in "entry_recovery_edits", join: d in ^open, on: d.id == e.draft_id, select: %{held: e.value})
+    held = copies |> union_all(^payloads) |> union_all(^edits)
+
+    from(h in subquery(held),
+      select: fragment("jsonb_path_query(?, (?::text)::jsonpath) #>> '{}'", h.held, ^path),
       distinct: true
     )
-    # A shared table: every site's drafts are in `public`, told apart by scope.
     |> Brando.Repo.all(prefix: "public")
     |> Enum.flat_map(&draft_id/1)
   end

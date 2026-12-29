@@ -340,11 +340,13 @@ defmodule Brando.Content.BlockAudit do
 
   defp tree_ids(id, children), do: [id | Enum.flat_map(Map.get(children, id, []), &tree_ids(&1.id, children))]
 
-  # Recovery copies, as text to look block uids up in.
+  # Unsaved work, as text to look block uids up in: whole copies, and edits,
+  # which name the block in their address.
   defp draft_texts do
-    from(d in Brando.Drafts.EntryDraft, select: d.payload)
-    |> Repo.all()
-    |> Enum.map(&Jason.encode!/1)
+    copies = Repo.all(from(d in Brando.Drafts.EntryDraft, select: d.payload))
+    drafts = Repo.all(from(d in Brando.Drafts.RecoveryDraft, where: d.status == :open, preload: :edits))
+    drafts = for draft <- drafts, do: [draft.payload | Enum.map(draft.edits, &[&1.address, &1.value])]
+    Enum.map(copies ++ drafts, &Jason.encode!/1)
   end
 
   # What a loose block showed: its first text, and its images.

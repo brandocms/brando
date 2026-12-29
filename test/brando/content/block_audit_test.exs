@@ -107,6 +107,29 @@ defmodule Brando.Content.BlockAuditTest do
     assert %{status: :held_by_draft} = tree(BlockAudit.scan(), loose)
   end
 
+  test "a block an unsaved edit is in, or holds, is not removable until the edit is gone", c do
+    import Brando.Test.RecoveryDrafts
+
+    [edited, inserted, other] = for _ <- 1..3, do: block()
+    draft = draft(c.page, c.user)
+
+    edits = [
+      edit("text", "Hello", 1, address: ["blocks", edited.uid, "text"]),
+      edit("block", %{"uid" => inserted.uid}, 2)
+    ]
+
+    {:ok, :open} = store(draft, edits)
+
+    scan = BlockAudit.scan()
+    assert %{status: :held_by_draft} = tree(scan, edited)
+    assert %{status: :held_by_draft} = tree(scan, inserted)
+    assert %{status: :removable} = tree(scan, other)
+    assert scan.checked.drafts == 1
+
+    {:ok, :settled} = Brando.Drafts.settle(draft, edits)
+    assert %{status: :removable} = tree(BlockAudit.scan(), edited)
+  end
+
   test "remove archives the tree and deletes it with its records; restore puts it back", c do
     loose = block(description: "Old hero")
     child = block(parent_id: loose.id)
