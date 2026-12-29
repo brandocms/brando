@@ -1,0 +1,473 @@
+defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
+  @moduledoc """
+  An account's own unsaved work in a block field, as the edit session has it
+  stored (`Brando.EditSession.Recovery`) and as it is applied again.
+
+  A block somebody has worked in is one edit at `["blocks", field, uid]`. Its
+  value has what of the block is that account's (`Authors`):
+
+    * `"inserted"` — the block, when it is theirs and not saved: whole, without
+      the fields somebody else changed last. With `"parent"`, `"after"` and
+      `"at"`, its place;
+    * `"removed"` — they took a saved block out;
+    * `"place"` — they moved it: `"parent"`, `"after"` and `"at"`;
+    * `"fields"` — what they changed in it: each with its address (`"at"`),
+      the `"value"`, the checksum of the saved value they changed (`"base"`)
+      and, for a list, the names of the rows it had (`"was"`). Rows are named by
+      identity, never by index;
+    * `"module"` — whose definition the block follows.
+
+  Text the session merged is in the work of everyone who has typed in it.
+
+  The session has no rows, only their structure. What was saved is read by the
+  editor who makes the change (`saved_parts/2`), and by whoever writes the rows
+  next.
+
+  Pure: the callers read the rows.
+  """
+
+  alias Brando.Content.IdentifierMetas
+  alias Brando.Drafts.Params
+  alias Brando.EditSession.Recovery
+  alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
+
+  @type saved :: %{optional(Ops.uid()) => %{module: map(), parts: %{optional([Authors.step()]) => map()}}}
+
+  ## What is saved
+
+  @doc """
+  What the saved blocks in `rows` have where somebody has changed them, for the
+  blocks and parts in `authors` (`Ops.authors/0`).
+  """
+  @spec saved_parts([struct()], Ops.authors()) :: saved()
+  def saved_parts(_rows, authors) when authors == %{}, do: %{}
+
+  def saved_parts(rows, authors) do
+    for {uid, block} <- saved_blocks(rows, Map.keys(authors)), into: %{} do
+      params = Ops.block_params(block)
+
+      parts =
+        for {[_ | _] = address, _operations} <- Authors.from_block(authors[uid]), into: %{} do
+          value = saved_part(params, address)
+          {address, %{base: checksum(address, value), was: row_names(value, address)}}
+        end
+
+      {uid, %{module: module(params), parts: parts}}
+    end
+  end
+
+  defp saved_blocks(rows, uids) do
+    uids = MapSet.new(uids)
+    for entry_block <- rows, block <- tree(entry_block.block), MapSet.member?(uids, block.uid), do: {block.uid, block}
+  end
+
+  defp tree(%{children: [_ | _] = children} = block), do: [block | Enum.flat_map(children, &tree/1)]
+  defp tree(block), do: [block]
+
+  defp saved_part(params, address) do
+    case Ops.fetch_part(params, address) do
+      {:ok, value} -> value
+      :error -> nil
+    end
+  end
+
+  # A list is told by its rows and their order; what is in them has addresses
+  # of its own
+  defp checksum(address, value) do
+    case row_names(value, address) do
+      nil -> Recovery.checksum(value)
+      names -> Recovery.checksum(names)
+    end
+  end
+
+  defp row_names([_ | _] = rows, address) do
+    key = List.last(address)
+    names = if is_binary(key), do: Enum.map(rows, &Ops.row_key(&1, key)), else: [:none]
+    unless :none in names, do: Enum.map(rows, &Ops.identity_only(&1, key))
+  end
+
+  defp row_names(_value, _address), do: nil
+
+  defp module(params), do: params |> Map.take(["module_id", "module_origin"]) |> Params.snapshot()
+
+  ## What is stored of it
+
+  @doc """
+  The unsaved work in `state`, the session's of the block field `field`, for
+  `Brando.EditSession.Recovery.plan/4`. `saved` is what `saved_parts/2` gave
+  for its rows.
+  """
+  @spec work(atom() | String.t(), Ops.t(), saved()) :: Recovery.work()
+  def work(field, %Ops{authors: authors} = state, saved) do
+    for {uid, marks} <- authors, account <- accounts(marks), reduce: %{} do
+      work ->
+        edit = edit(state, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
+        address = ["blocks", to_string(field), uid]
+        Map.update(work, account, %{address => edit}, &Map.put(&1, address, edit))
+    end
+  end
+
+  defp accounts(marks) do
+    for {_part, operations} <- marks, %{author_id: id} = operation when not is_nil(id) <- operations, uniq: true do
+      {id, to_string(operation.form || :default)}
+    end
+  end
+
+  defp edit(state, uid, marks, account, saved) do
+    mine = Map.filter(marks, fn {_part, operations} -> by?(operations, account) end)
+    whole? = is_map_key(mine, :inserted)
+    placed = if whole? or is_map_key(mine, :place), do: place(state, uid)
+    named = if whole?, do: marks, else: mine
+    parts = for {part, operations} <- named, do: {part, Enum.map(operations, & &1.id)}
+
+    %{
+      mark: {parts, placed, Map.take(saved.parts, Map.keys(Authors.from_block(mine)))},
+      streams: %{},
+      read: fn -> {value(state, uid, marks, mine, placed, account, saved), nil, nil} end
+    }
+  end
+
+  defp by?(operations, {author_id, form}),
+    do: Enum.any?(operations, &(&1.author_id == author_id and to_string(&1.form || :default) == form))
+
+  # The nearest block before it that will be there: saved, or as new as it is
+  defp place(state, uid) do
+    parent = state.parents[uid]
+    siblings = if parent, do: Map.get(state.child_order, parent, []), else: state.order
+    before = Enum.take_while(siblings, &(&1 != uid))
+    account = state |> Ops.marks(uid) |> Map.get(:inserted, []) |> Enum.map(& &1.author_id)
+
+    lasting? = fn other ->
+      operations = state |> Ops.marks(other) |> Map.get(:inserted, [])
+      operations == [] or Enum.any?(operations, &(&1.author_id in account))
+    end
+
+    %{"parent" => parent, "after" => before |> Enum.reverse() |> Enum.find(lasting?), "at" => length(before)}
+  end
+
+  defp value(state, uid, marks, mine, placed, account, saved) do
+    diff = diff(state, uid)
+    removed = if is_map_key(mine, :removed), do: %{"removed" => true}, else: %{}
+
+    content =
+      cond do
+        is_map_key(mine, :inserted) and Ops.known?(state, uid) ->
+          Map.put(placed, "inserted", whole(diff, marks, account))
+
+        Ops.known?(state, uid) ->
+          place = if placed, do: %{"place" => placed}, else: %{}
+          Map.put(place, "fields", fields(diff, marks, mine, account, saved.parts))
+
+        true ->
+          %{}
+      end
+
+    module = saved.module || module(diff)
+    removed |> Map.merge(content) |> Map.put("module", module)
+  end
+
+  defp diff(state, uid) do
+    diff = Map.get(state.diffs, uid, %{})
+    if uid in state.order, do: diff["block"] || %{}, else: diff
+  end
+
+  # Without what somebody else has changed in it since
+  defp whole(diff, marks, account) do
+    diff
+    |> without_theirs(Authors.from_block(marks), account)
+    |> Map.drop(["children", "rendered_html", "rendered_at"])
+    |> Map.replace_lazy("identifier_metas", &plain_metas/1)
+    |> Params.snapshot()
+  end
+
+  defp plain_metas({:merge, _changes} = metas), do: IdentifierMetas.merge(nil, metas)
+  defp plain_metas(metas), do: metas
+
+  defp without_theirs(params, marks, account) do
+    for {[_ | _] = address, operations} <- marks, not by?(operations, account), reduce: params do
+      params -> if list_part?(params, address), do: params, else: cut(params, address)
+    end
+  end
+
+  # A list whose rows have names: whose order it is, not what is in it
+  defp list_part?(params, address) do
+    case Ops.fetch_part(params, address) do
+      {:ok, value} -> row_names(value, address) != nil
+      :error -> false
+    end
+  end
+
+  defp cut(params, [{key, name}]) when is_list(:erlang.map_get(key, params)),
+    do: Map.update!(params, key, fn rows -> Enum.reject(rows, &Ops.same_item?(&1, name)) end)
+
+  defp cut(params, [{key, name} | below]) when is_list(:erlang.map_get(key, params)) do
+    Map.update!(params, key, fn rows ->
+      Enum.map(rows, &if(Ops.same_item?(&1, name), do: cut(&1, below), else: &1))
+    end)
+  end
+
+  defp cut(params, [key]) when is_map_key(params, key), do: Map.delete(params, key)
+
+  defp cut(params, [key | below])
+       when is_map(:erlang.map_get(key, params)) and not is_struct(:erlang.map_get(key, params)),
+       do: Map.update!(params, key, &cut(&1, below))
+
+  defp cut(params, _address), do: params
+
+  defp fields(diff, marks, mine, account, saved) do
+    marks = Authors.from_block(marks)
+    mine = for {[_ | _] = address, _} <- Authors.from_block(mine), do: address
+    added = Enum.filter(mine, &is_tuple(List.last(&1)))
+
+    for address <- Enum.sort(mine),
+        not Enum.any?(added, &Authors.under?(address, &1)),
+        {:ok, value} <- [Ops.fetch_part(diff, address)] do
+      part = Map.get(saved, address, %{base: nil, was: nil})
+      field = %{"at" => dump_address(address), "value" => dump(address, value, marks, account), "base" => part.base}
+      if part.was, do: Map.put(field, "was", part.was), else: field
+    end
+  end
+
+  defp dump([_ | _] = address, value, marks, account) do
+    cond do
+      is_tuple(List.last(address)) ->
+        below =
+          for {part, operations} <- marks,
+              Authors.under?(part, address),
+              do: {Enum.drop(part, length(address)), operations}
+
+        value |> without_theirs(below, account) |> Params.snapshot()
+
+      row_names(value, address) != nil ->
+        for row <- value, not theirs?(marks, address, row, account), do: Ops.identity_only(row, List.last(address))
+
+      hd(address) == "identifier_metas" ->
+        dump_metas(value)
+
+      true ->
+        Params.snapshot(value)
+    end
+  end
+
+  # A row that will be there only if its author's work is applied too
+  defp theirs?(marks, address, row, account) do
+    {key, above} = List.pop_at(address, -1)
+    operations = marks[above ++ [{key, Ops.row_key(row, key)}]]
+    operations != nil and not by?(operations, account)
+  end
+
+  # What an editor took out of a selection's metas is no value of theirs
+  defp dump_metas({kind, fields}) when kind in [:merge, :replace], do: %{to_string(kind) => dump_metas(fields)}
+  defp dump_metas(%{} = fields), do: %{"set" => Map.new(fields, fn {key, value} -> {key, dump_metas(value)} end)}
+  defp dump_metas(value), do: if(value == IdentifierMetas.removed(), do: %{"removed" => true}, else: %{"value" => value})
+
+  defp load_metas(%{"merge" => fields}), do: {:merge, load_metas(fields)}
+  defp load_metas(%{"replace" => fields}), do: IdentifierMetas.replaced(load_metas(fields))
+  defp load_metas(%{"set" => fields}), do: Map.new(fields, fn {key, value} -> {key, load_metas(value)} end)
+  defp load_metas(%{"removed" => true}), do: IdentifierMetas.removed()
+  defp load_metas(%{"value" => value}), do: value
+
+  defp dump_address(address) do
+    Enum.map(address, fn
+      {key, {name, value}} -> [key, name, value]
+      key -> key
+    end)
+  end
+
+  defp load_address(address) do
+    Enum.map(address, fn
+      [key, name, value] -> {key, {name, value}}
+      key -> key
+    end)
+  end
+
+  ## Applied again
+
+  @doc """
+  The ops that make the work in `values`, by block uid, again on `now`, what the
+  field holds, given its saved `rows`: `{uid, op}` in the order they apply, and
+  the blocks some of whose work has no place any more. That stays with its
+  author to look at: a block that is gone is not made again, nor put anywhere
+  else.
+
+  With `unasked: true`, for an editor who hasn't been asked, what somebody has
+  changed or saved since is left as it is too.
+  """
+  @spec restore(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
+          {[{Ops.uid(), Ops.op()}], [Ops.uid()]}
+  def restore(values, rows, %Ops{} = now, opts \\ []) do
+    ctx = %{
+      saved: Map.new(saved_blocks(rows, Map.keys(values))),
+      account: opts[:account],
+      unasked?: opts[:unasked] == true
+    }
+
+    values
+    |> Enum.sort_by(fn {uid, value} -> {rank(value), depth(values, value), value["at"], uid} end)
+    |> Enum.reduce({[], [], now}, fn {uid, value}, {ops, refused, now} ->
+      case ops(value, uid, now, ctx) do
+        {:ok, more, complete?} ->
+          {now, applied} = apply_ops(now, more)
+          refused = if complete? and length(applied) == length(more), do: refused, else: [uid | refused]
+          {ops ++ Enum.map(applied, &{uid, &1}), refused, now}
+
+        :refused ->
+          {ops, [uid | refused], now}
+      end
+    end)
+    |> then(fn {ops, refused, _now} -> {ops, Enum.reverse(refused)} end)
+  end
+
+  defp apply_ops(now, ops) do
+    {applied, now} =
+      Enum.flat_map_reduce(ops, now, fn op, now ->
+        case Ops.apply_op(now, op) do
+          {:ok, next} -> {[op], next}
+          {:error, _} -> {[], now}
+        end
+      end)
+
+    {now, applied}
+  end
+
+  defp rank(%{"inserted" => _}), do: 0
+  defp rank(%{"removed" => _}), do: 2
+  defp rank(_value), do: 1
+
+  defp depth(values, value) do
+    case values[value["parent"]] do
+      %{"inserted" => _} = parent -> 1 + depth(values, parent)
+      _ -> 0
+    end
+  end
+
+  # A block that moved to another parent is taken out and added there
+  defp ops(%{"inserted" => %{} = params} = value, uid, now, _ctx) do
+    parent = value["parent"]
+
+    cond do
+      not (is_nil(parent) or Ops.known?(now, parent)) -> :refused
+      not Ops.known?(now, uid) -> {:ok, [insertion(uid, parent, position(now, value), params)], true}
+      now.parents[uid] == parent -> {:ok, [], true}
+      value["removed"] -> {:ok, [{:delete, uid}, insertion(uid, parent, position(now, value), params)], true}
+      true -> :refused
+    end
+  end
+
+  # Gone already is as good
+  defp ops(%{"removed" => true}, uid, now, _ctx),
+    do: {:ok, if(Ops.known?(now, uid), do: [{:delete, uid}], else: []), true}
+
+  defp ops(value, uid, now, ctx) do
+    if Ops.known?(now, uid) do
+      {placed, placed?} = placement(value["place"], uid, now)
+      {fields, fields?} = field_ops(value["fields"] || [], uid, now, ctx)
+      {:ok, placed ++ fields, placed? and fields?}
+    else
+      :refused
+    end
+  end
+
+  defp insertion(uid, nil, at, params), do: {:insert, uid, at, %{"block" => params}}
+  defp insertion(uid, parent, at, params), do: {:insert_child, parent, uid, at, params}
+
+  # After the one it was put after. When that is gone, where it was
+  defp position(now, %{"parent" => parent} = place) do
+    siblings = if parent, do: Map.get(now.child_order, parent, []), else: now.order
+
+    cond do
+      is_nil(place["after"]) -> 0
+      index = Enum.find_index(siblings, &(&1 == place["after"])) -> index + 1
+      true -> min(place["at"] || length(siblings), length(siblings))
+    end
+  end
+
+  defp placement(nil, _uid, _now), do: {[], true}
+
+  defp placement(%{"parent" => parent} = place, uid, now) do
+    now = without(now, uid)
+
+    cond do
+      parent && not Ops.known?(now, parent) -> {[], false}
+      parent != now.parents[uid] and is_nil(parent) -> {[], false}
+      parent != now.parents[uid] -> {[{:move_to_parent, uid, parent, position(now, place)}], true}
+      parent -> {[{:reorder_children, parent, List.insert_at(now.child_order[parent], position(now, place), uid)}], true}
+      true -> {[{:move, uid, position(now, place)}], true}
+    end
+  end
+
+  defp without(now, uid) do
+    parent = now.parents[uid]
+    now = %{now | order: List.delete(now.order, uid)}
+    if parent, do: %{now | child_order: Map.update(now.child_order, parent, [], &List.delete(&1, uid))}, else: now
+  end
+
+  defp field_ops([], _uid, _now, _ctx), do: {[], true}
+
+  defp field_ops(fields, uid, now, ctx) do
+    root? = uid in now.order
+    # A colleague's block that isn't saved is told by what the session has
+    stored = if block = ctx.saved[uid], do: Ops.block_params(block), else: diff(now, uid)
+    fields = Enum.map(fields, &Map.update!(&1, "at", fn address -> load_address(address) end))
+    marks = now |> Ops.marks(uid) |> Authors.from_block()
+    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], stored) and not overtaken?(&1, stored, marks, ctx)))
+    diff = Enum.reduce(kept, %{}, &put_part(&2, &1["at"], load(&1)))
+    was = for %{"was" => was, "at" => at} <- kept, into: %{}, do: {at, was}
+    parts = Map.new(kept, &{&1["at"], []})
+
+    ops =
+      for {path, value, _authors} <- Settlement.changes(parts, diff, &Map.get(was, &1, []), stored) do
+        {:set_field, uid, if(root?, do: ["block" | path], else: path), value, nil}
+      end
+
+    {ops, left == []}
+  end
+
+  # The rows it is in are there, and one that was added isn't yet: a row with
+  # its name has been saved since, or is somebody else's
+  defp there?(address, stored) do
+    {last, above} = List.pop_at(address, -1)
+    within = above |> Enum.reverse() |> Enum.drop_while(&is_binary/1) |> Enum.reverse()
+    Ops.fetch_part(stored, within) != :error and (is_binary(last) or Ops.fetch_part(stored, address) == :error)
+  end
+
+  defp overtaken?(_field, _stored, _marks, %{unasked?: false}), do: false
+
+  defp overtaken?(%{"at" => address} = field, stored, marks, %{account: account}) do
+    changed? = not is_tuple(List.last(address)) and field["base"] != checksum(address, saved_part(stored, address))
+    operations = marks[address]
+    changed? or (operations != nil and not by?(operations, account))
+  end
+
+  defp load(%{"at" => ["identifier_metas" | _], "value" => value}), do: load_metas(value)
+  defp load(%{"value" => value}), do: value
+
+  # A diff with the parts of the work alone, and rows by the names they have
+  defp put_part(diff, [{key, name}], %{} = row), do: put_row(diff, key, name, fn _ -> row end)
+
+  defp put_part(diff, [{key, name} | below], value),
+    do: put_row(diff, key, name, &put_part(&1, below, value))
+
+  # The rows a list has. One that was added comes with its own part
+  defp put_part(diff, [key], [%{} | _] = names) do
+    rows = List.wrap(diff[key])
+    Map.put(diff, key, Enum.map(names, fn name -> Enum.find(rows, name, &Ops.same_row?(name, &1)) end))
+  end
+
+  defp put_part(diff, [key], value), do: Map.put(diff, key, value)
+  defp put_part(diff, [key | below], value), do: Map.put(diff, key, put_part(Map.get(diff, key, %{}), below, value))
+
+  defp put_row(diff, key, {field, value} = name, fun) do
+    rows = List.wrap(diff[key])
+
+    rows =
+      case Enum.find_index(rows, &Ops.same_item?(&1, name)) do
+        nil -> rows ++ [fun.(%{field => value})]
+        index -> List.update_at(rows, index, fun)
+      end
+
+    Map.put(diff, key, rows)
+  end
+end
