@@ -53,6 +53,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
 
     assert [pasted, ^uid] = roots(view)
     assert pasted != uid
+    assert_push_event(view, "b:visit_block", %{uid: ^pasted})
   end
 
   test "a pasted block has the copy's var values, and changing one leaves the other", c do
@@ -84,6 +85,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     assert [^child_uid, pasted] = children(view, container.uid)
     assert pasted != child_uid
     assert roots(view) == [container.uid]
+    assert_push_event(view, "b:visit_block", %{uid: ^pasted})
   end
 
   test "a block pasted at the end of the page is saved", c do

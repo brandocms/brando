@@ -107,7 +107,7 @@ test('heex regions retain unsaved content after owner reactivation inside a cont
   await expect(frame.locator('body')).not.toContainText('[$ content $]')
 })
 
-test('a delayed region open yields to a newer field, unlink or another selection', async ({ page }) => {
+test('a delayed region open yields to a newer field, unlink, scroll, outline block or selection', async ({ page }) => {
   const latency = await serverLatency(page)
   const { drawer } = await createRegions(page)
   await toggleLivePreview(page)
@@ -135,6 +135,30 @@ test('a delayed region open yields to a newer field, unlink or another selection
   }
   await link.click()
 
+  // Scrolling away gives it up. Nothing takes the focus or opens later.
+  const scrollY = () => page.evaluate(() => window.scrollY)
+  await selectThen({
+    click: async () => {
+      const before = await scrollY()
+      await page.mouse.move(200, 400)
+      await page.mouse.wheel(0, before > 0 ? -60 : 60)
+      await expect.poll(scrollY).not.toBe(before)
+    },
+  })
+  await expect(drawer).toHaveCount(0)
+  await expect(page.locator('.block-slot-drawer :focus')).toHaveCount(0)
+
+  const container = page.locator('.block[data-block-type="container"]')
+  await page.getByRole('button', { name: 'Config', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Block outline' }).click()
+  const row = page.locator(`#outline-${await container.getAttribute('data-block-uid')} > .outline-item-row`)
+  // The outline fills with a reply of its own, which must not be held back.
+  await expect(row).toBeVisible()
+  await selectThen(row)
+  await expect(drawer).toHaveCount(0)
+  await expect.poll(() => container.evaluate(el => Math.round(el.parentElement.getBoundingClientRect().top))).toBe(50)
+  await page.locator('[id^="block-field-"][id$="-outline"]').getByRole('button', { name: 'Close' }).click()
+
   for (const text of ['Second sidebar block', 'Related block']) {
     await selectThen(frame.getByText(text))
     await expect(drawer.locator('.tiptap', { hasText: text })).toBeFocused()
@@ -144,4 +168,19 @@ test('a delayed region open yields to a newer field, unlink or another selection
 
   await selectThen(sidebar)
   await expect(drawer.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
+})
+
+test('a link to a block in a region opens its drawer', async ({ page }) => {
+  test.setTimeout(90000)
+  const { drawer } = await createRegions(page)
+  await page.getByTestId('split-dropdown-button').click()
+  await page.getByRole('button', { name: /Save and continue editing/ }).click()
+  await expect(page).toHaveURL(/\/update\//)
+  await syncLV(page)
+
+  const second = page.locator('.block-slot-drawer .base-block', { hasText: 'Second sidebar block' }).first()
+  const uid = await second.getAttribute('data-block-uid')
+  await page.goto(`${new URL(page.url()).pathname}?block=${uid}`)
+  await expect(drawer.locator(`#base-block-${uid}`)).toHaveClass(/is-deep-linked/)
+  await expect(drawer.locator(`#base-block-${uid}`)).toBeInViewport()
 })

@@ -10,12 +10,13 @@
 //   notes' ids, so the editors' DOM is never touched.
 //
 // Sticky attributes go through `hook.js()` (DOM.putSticky), so LiveView
-// patches keep them. A block that mounts later (the editor loads after the
-// entry, inserts, restores) decorates itself through `decorateBlock`.
+// patches keep them. A block drawn later (the editor loads after the entry,
+// inserts, restores) gets its count then (`brando:block-mounted`).
 //
 // It also opens the panel, starts a note from a block's button, a field
 // label's button (fixed beside its label, offered on hover or field focus) or a
-// text selection, and scrolls to a note's place when one is clicked.
+// text selection, and goes to a note's place when one is clicked.
+import visitBlock, { visitField } from '../hooks/Form/visitBlock'
 
 const COUNT = 'data-note-count'
 const LABEL = 'data-note-label'
@@ -235,40 +236,33 @@ export default function notes(hook) {
 
   // --- Locating a note's place
 
-  function reveal(el, mark) {
-    const tab = el.closest('.form-tab[data-tab-name]')
-    if (tab && !tab.classList.contains('active')) {
-      const button = root.querySelector(`.form-tab-customs button[phx-value-name="${CSS.escape(tab.dataset.tabName)}"]`)
-      if (button) {
-        button.click()
-        setTimeout(() => reveal(el, mark), 150)
-        return
-      }
-    }
-
+  // Marks the field or block the note is on, and says where to go.
+  function reveal(el, to = el) {
     if (narrow()) close()
-    ;(mark || el).scrollIntoView({ block: 'center', behavior: 'smooth' })
-    const js = hook.js()
-    js.addClass(el, LOCATED)
+    hook.js().addClass(el, LOCATED)
     setTimeout(() => el.isConnected && hook.js().removeClass(el, LOCATED), LOCATED_MS)
+    return { to, align: 'center' }
+  }
+
+  const refOf = path => path?.startsWith('ref:') ? path.slice(4) : null
+
+  // The marked text, the variable or the ref the note is on, in its block
+  function revealIn(block, path, noteId) {
+    const mark = noteId ? block.querySelector(`[data-brando-note="${CSS.escape(noteId)}"]`) : null
+    if (path?.startsWith('var:')) {
+      const variable = block.querySelector(`.variable[data-id="${CSS.escape(path.slice(4))}"]`)
+      const field = variable?.closest('.field-wrapper')
+      return reveal(field || block, mark || field || variable || block)
+    }
+    return reveal(block, mark || document.getElementById(`base-block-${refOf(path)}`) || block)
   }
 
   function locate({ blockUid, fieldPath: path, noteId }) {
     if (blockUid) {
-      const base = document.getElementById(`base-block-${blockUid}`)
-      if (!base) return
-      let target = base
-      if (path?.startsWith('var:')) {
-        const variable = base.querySelector(`.variable[data-id="${CSS.escape(path.slice(4))}"]`)
-        target = variable?.closest('.field-wrapper') || variable || base
-      } else if (path?.startsWith('ref:')) {
-        target = document.getElementById(`base-block-${path.slice(4)}`) || base
-      }
-      const mark = noteId ? base.querySelector(`[data-brando-note="${CSS.escape(noteId)}"]`) : null
-      reveal(target.classList.contains('field-wrapper') ? target : base, mark || (target === base ? null : target))
+      visitBlock(blockUid, block => block && revealIn(block, path, noteId), { inside: !!path, ref: refOf(path) })
     } else if (path) {
       const wrapper = fieldLabels().get(path)?.closest('.field-wrapper')
-      if (wrapper) reveal(wrapper)
+      if (wrapper) visitField(wrapper, () => reveal(wrapper))
     }
   }
 
@@ -287,6 +281,9 @@ export default function notes(hook) {
 
   const onToggle = () => (isOpen() ? close() : open())
   const onClose = () => close()
+  const onBlockMounted = ({ detail: { uid } }) => {
+    if (state.blocks[uid]) decorateBlockUid(hook.js(), uid)
+  }
   const onLocate = event => locate(event.target.closest('[data-block-uid], [data-field-path]')?.dataset || {})
 
   const onClick = event => {
@@ -315,6 +312,7 @@ export default function notes(hook) {
   root.addEventListener('brando:notes:toggle', onToggle)
   root.addEventListener('brando:notes:close', onClose)
   root.addEventListener('brando:notes:locate', onLocate)
+  root.addEventListener('brando:block-mounted', onBlockMounted)
   root.addEventListener('click', onClick)
   root.addEventListener('pointerover', onPointerOver)
   root.addEventListener('pointerout', onPointerOut)
@@ -339,12 +337,6 @@ export default function notes(hook) {
       if (path && state.fields[path]) setCount(hook.js(), label.parentElement, state.fields[path])
     },
 
-    // A block that mounts after the notes arrived.
-    decorateBlock(el) {
-      const uid = el?.dataset?.blockUid
-      if (uid && state.blocks[uid]) decorateBlockUid(hook.js(), uid)
-    },
-
     // "Add note" for selected text, in block-owned rich text only: block
     // renders are where the mark is stripped before it reaches the site.
     canAddText(el) {
@@ -360,6 +352,7 @@ export default function notes(hook) {
       root.removeEventListener('brando:notes:toggle', onToggle)
       root.removeEventListener('brando:notes:close', onClose)
       root.removeEventListener('brando:notes:locate', onLocate)
+      root.removeEventListener('brando:block-mounted', onBlockMounted)
       root.removeEventListener('click', onClick)
       root.removeEventListener('pointerover', onPointerOver)
       root.removeEventListener('pointerout', onPointerOut)

@@ -17,16 +17,18 @@
  * the block as `data-translation-note`, e.g. which linked entries it waits for.
  *
  * Marks are sticky attributes set through `this.js()`, so LiveView patches of
- * the blocks keep them; CSS draws them from `data-translation-work`. Blocks
- * mount after the panel when a pending version is loaded, so marking is
- * repeated shortly after mounting as well as on every update.
+ * the blocks keep them; CSS draws them from `data-translation-work`. A block
+ * drawn after the panel (a pending version is loaded, a block is moved) is
+ * marked when it is (`brando:block-mounted`).
  */
 export default () => ({
   mounted() {
     this.marked = []
     this.noted = []
     this.mark()
-    this.timers = [300, 1000, 2500].map(delay => setTimeout(() => this.mark(), delay))
+    this.form = this.el.closest('.brando-form')
+    this.onBlockMounted = ({ target, detail }) => this.markBlock(target, detail.uid)
+    this.form.addEventListener('brando:block-mounted', this.onBlockMounted)
   },
 
   updated() {
@@ -34,15 +36,26 @@ export default () => ({
   },
 
   destroyed() {
-    this.timers.forEach(clearTimeout)
+    this.form.removeEventListener('brando:block-mounted', this.onBlockMounted)
     this.marked.forEach(el => el.isConnected && this.js().removeAttribute(el, 'data-translation-work'))
     this.noted.forEach(el => el.isConnected && this.js().removeAttribute(el, 'data-translation-note'))
   },
 
-  note() {
-    const notes = JSON.parse(this.el.dataset.notes || '{}')
+  markBlock(el, uid) {
+    if (this.blocks.has(uid)) {
+      this.js().setAttribute(el, 'data-translation-work', 'true')
+      this.marked.push(el)
+    }
+    if (this.notes[uid]) {
+      this.js().setAttribute(el, 'data-translation-note', this.notes[uid])
+      this.noted.push(el)
+    }
+  },
 
-    const noted = Object.entries(notes)
+  note() {
+    this.notes = JSON.parse(this.el.dataset.notes || '{}')
+
+    const noted = Object.entries(this.notes)
       .map(([uid, text]) => [document.querySelector(`[data-block-uid="${CSS.escape(uid)}"] > .block`), text])
       .filter(([el]) => el)
 
@@ -108,11 +121,11 @@ export default () => ({
     this.lock()
     this.note()
 
-    const blocks = JSON.parse(this.el.dataset.blocks || '[]')
+    this.blocks = new Set(JSON.parse(this.el.dataset.blocks || '[]'))
     const fields = JSON.parse(this.el.dataset.fields || '[]')
 
     const targets = [
-      ...blocks.map(uid => document.querySelector(`[data-block-uid="${CSS.escape(uid)}"] > .block`)),
+      ...[...this.blocks].map(uid => document.querySelector(`[data-block-uid="${CSS.escape(uid)}"] > .block`)),
       ...fields.map(name => {
         const input = document.querySelector(`[name="${CSS.escape(name)}"], [name^="${CSS.escape(name)}["]`)
         return input && input.closest('.field-wrapper')

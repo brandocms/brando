@@ -94,6 +94,8 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
     click_undo(a)
     assert roots(a, c) == [c.intro_uid, c.multi_uid]
     refute notice?(a)
+    multi_uid = c.multi_uid
+    assert_push_event(a, "b:visit_block", %{uid: ^multi_uid})
 
     redo(a)
     assert roots(a, c) == [c.multi_uid, c.intro_uid]
