@@ -44,8 +44,25 @@ defmodule Brando.Drafts.StoreTest do
       assert {:ok, :open} = store(%{draft | payload: %{"modules" => [1]}}, [edit("title", "A", 1)])
       assert {:ok, :open} = store(draft, [edit("title", "B", 2)])
       assert header(draft).payload == %{"modules" => [1]}
-      assert {:ok, :open} = store(%{draft | payload: %{"modules" => [2]}}, [])
+      assert {:ok, :open} = store(%{draft | payload: %{"modules" => [2]}, payload_operation: 2}, [])
       assert header(draft).payload == %{"modules" => [2]}
+    end
+
+    test "a payload is as late as the edits it came with, and does not replace a later one", %{draft: draft} do
+      with_payload = fn payload, attrs -> struct!(draft, [payload: %{"modules" => [payload]}] ++ attrs) end
+      assert {:ok, :open} = store(with_payload.("late", []), [edit("title", "New", 5), edit("subtitle", "B", 3)])
+
+      assert {:ok, :open} = store(with_payload.("early", []), [edit("title", "Old", 4)])
+      assert {:ok, :open} = store(with_payload.("early", payload_operation: 4), [])
+      assert {:ok, :open} = Drafts.settle(with_payload.("early", []), [settled("subtitle", 3)])
+      assert header(draft).payload == %{"modules" => ["late"]}
+      assert values(draft) == %{"title" => "New", "subtitle" => nil}
+
+      # The same write again, and a later one of the payload alone
+      assert {:ok, :open} = store(with_payload.("again", []), [edit("title", "New", 5)])
+      assert header(draft).payload == %{"modules" => ["again"]}
+      assert {:ok, :open} = store(with_payload.("later", payload_operation: 6), [edit("title", "New", 5)])
+      assert header(draft).payload == %{"modules" => ["later"]}
     end
 
     test "refuses an operation older than the one it holds, and merges the pages' input numbers", %{draft: draft} do

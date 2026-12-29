@@ -26,6 +26,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddEntryRecovery do
       add :status, :text, null: false, default: "open"
       add :next_id, :uuid
       add :payload, :map, null: false, default: %{}
+      add :payload_operation, :bigint
       add :dismissed_at, :utc_datetime_usec
       add :closed_at, :utc_datetime_usec
     end

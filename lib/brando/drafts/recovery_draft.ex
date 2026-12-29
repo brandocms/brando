@@ -17,6 +17,8 @@ defmodule Brando.Drafts.RecoveryDraft do
       took edits of before its first write.
     * `payload`: the definitions its blocks used and the working copy it is
       of. `nil` when it has not been read, or is not to be changed.
+    * `payload_operation`: the last edit made when the payload was read. Left
+      out of a write, it is the last of the write's edits.
     * `review_only`: set on an offer whose content has been replaced.
   """
   use Ecto.Schema
@@ -41,6 +43,7 @@ defmodule Brando.Drafts.RecoveryDraft do
     field :status, Ecto.Enum, values: [:open, :settled, :moved, :discarded], default: :open
     field :next_id, Ecto.UUID
     field :payload, :map, redact: true
+    field :payload_operation, :integer
     field :dismissed_at, :utc_datetime_usec
     field :closed_at, :utc_datetime_usec
     field :review_only, :boolean, virtual: true, default: false

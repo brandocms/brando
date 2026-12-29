@@ -15,7 +15,8 @@ defmodule Brando.Drafts.Store do
   draft takes writes only from the session whose `writer` token it holds, and
   only while it is open. A closed draft is never opened again. Within a draft
   an edit replaces one with a lower `operation`, and a row emptied for an
-  operation refuses that operation and every earlier one.
+  operation refuses that operation and every earlier one. The payload is
+  ordered the same way, by the last edit it was read with.
 
   ## Lock order
 
@@ -45,7 +46,8 @@ defmodule Brando.Drafts.Store do
   @typedoc """
   What one session has to store for one draft.
 
-    * `draft`: the header, with the writer's token and, to change it, a `payload`;
+    * `draft`: the header, with the writer's token and, to change it, a
+      `payload`, which needs its `payload_operation` when there are no `edits`;
     * `edits`: `RecoveryEdit`s. One without a value settles its address: a
       save was verified to hold that operation;
     * `moved`: the addresses these edits were restored from, by the ID of the
@@ -95,11 +97,18 @@ defmodule Brando.Drafts.Store do
     flush = Map.merge(%{edits: [], moved: %{}, continues: nil}, flush)
 
     transaction("Storing recovery edits", fn ->
-      draft = hold!(draft)
+      draft = draft |> order_payload(flush.edits) |> hold!()
       headers = lock_headers([draft.id, flush.continues | Map.keys(flush.moved)])
       write(headers[draft.id], draft, flush, headers)
     end)
   end
+
+  defp order_payload(%{payload: nil} = draft, _edits), do: %{draft | payload_operation: nil}
+
+  defp order_payload(%{payload_operation: nil} = draft, edits),
+    do: %{draft | payload_operation: edits |> Enum.map(& &1.operation) |> Enum.max()}
+
+  defp order_payload(draft, _edits), do: draft
 
   defp write(nil, _draft, %{edits: [], moved: moved}, _headers) when moved == %{}, do: :settled
 
@@ -239,7 +248,7 @@ defmodule Brando.Drafts.Store do
       struct!(
         RecoveryDraft,
         draft
-        |> Map.take(@belongs ++ [:id, :entry_id, :writer, :payload])
+        |> Map.take(@belongs ++ [:id, :entry_id, :writer, :payload, :payload_operation])
         |> Map.put(:creation_id, creation_id)
       ),
       @no_log
@@ -250,7 +259,11 @@ defmodule Brando.Drafts.Store do
     entry =
       if is_nil(header.entry_id) and draft.entry_id, do: [entry_id: draft.entry_id, creation_id: nil], else: []
 
-    payload = if draft.payload, do: [payload: draft.payload], else: []
+    payload =
+      if draft.payload && draft.payload_operation >= (header.payload_operation || 0),
+        do: [payload: draft.payload, payload_operation: draft.payload_operation],
+        else: []
+
     update_header(header.id, entry ++ payload)
   end
 
