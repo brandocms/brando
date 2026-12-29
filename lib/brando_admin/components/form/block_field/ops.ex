@@ -2632,21 +2632,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     common = MapSet.intersection(MapSet.new(had), MapSet.intersection(MapSet.new(has), MapSet.new(now)))
     [had, has, now] = for list <- keys, do: Enum.filter(list, &(&1 in common))
 
-    if had == has and has != now do
-      by_key = first_by_key(after_list, key)
-
-      {after_list, []} =
-        Enum.map_reduce(after_list, now, fn object, now ->
-          if row_key(object, key) in common, do: {by_key[hd(now)], tl(now)}, else: {object, now}
-        end)
-
-      after_list
-    else
-      after_list
-    end
+    if had == has, do: in_order(after_list, now, common, key), else: after_list
   end
 
   defp in_current_order(after_list, _before, _current, _key), do: after_list
+
+  defp in_order(objects, order, common, key) do
+    by_key = first_by_key(objects, key)
+
+    {objects, []} =
+      Enum.map_reduce(objects, order, fn object, order ->
+        if row_key(object, key) in common, do: {by_key[hd(order)], tl(order)}, else: {object, order}
+      end)
+
+    objects
+  end
 
   # `same` is what the current list has for the object's use of its image
   defp name_object(object, nil, _ids), do: object
