@@ -1,8 +1,7 @@
 import tippy from 'tippy.js'
 import { Dom } from '@brandocms/jupiter'
 import { alertError, alertWarning, alertInfo } from '../../alerts'
-import { prefersReducedMotion } from '../../motion'
-import visitBlock from '../Form/visitBlock'
+import visitBlock, { scrollBehavior } from '../Form/visitBlock'
 
 // For an entry field, which is always there. `Form/visitBlock.js` goes to a
 // block. Smoothly scrolls the window so `node` sits `offsetY` below where it would
@@ -14,7 +13,7 @@ import visitBlock from '../Form/visitBlock'
 // A native smooth scroll ends when the navigation scrolls to the top.
 function scrollToNode(node, offsetY = 0) {
   const top = node.getBoundingClientRect().top + window.scrollY + offsetY
-  window.scrollTo({ top: Math.max(top, 0), behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
+  window.scrollTo({ top: Math.max(top, 0), behavior: scrollBehavior() })
 }
 
 // The error of a field the form does not draw is rendered hidden: it has no

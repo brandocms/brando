@@ -378,6 +378,13 @@ defmodule E2EFixtureController do
     user
   end
 
+  # The same with 115 more
+  defp build_scenario("very-long-entry") do
+    user = get_admin_user()
+    for n <- 1..115, do: add_numbered_root(n, numbered_block(user, n))
+    user
+  end
+
   # Page 1 with a container that holds 60 headings, numbered likewise
   defp build_scenario("long-container") do
     user = get_admin_user()

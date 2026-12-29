@@ -15,6 +15,7 @@ class Page extends EventTarget {
   elements = {}
   isConnected = true
   getElementById(id) { return this.elements[id] || null }
+  querySelectorAll() { return this.placeholder ? [this.placeholder] : [] }
   querySelector(selector) {
     if (!selector.startsWith('[data-block-placeholder]')) return this.alert || null
     return this.placeholder?.blocks.some(uid => selector.includes(`~="${uid}"`)) ? this.placeholder : null
@@ -132,9 +133,28 @@ test('a block the page has a placeholder for is asked for, and jumped to', async
   await settle()
   assert.deepEqual(log, ['ask inner', 'scroll inner start'])
   assert.ok(inner.jumped)
-  visitBlock('inner')
-  await settle()
-  assert.ok(!inner.jumped)
+})
+
+test('the page glides to a block unless there are blocks to draw on the way', async () => {
+  const block = add('a')
+  const field = new Element('field')
+  const jumped = []
+  const visit = async () => {
+    visitBlock('a')
+    await settle()
+    visitField(field)
+    await settle()
+    jumped.push([block.jumped, field.jumped])
+  }
+  // Their answer would move the page, and end the glide before it is there.
+  placeholder('b')
+  await visit()
+  // In a closed drawer or a hidden field nothing is drawn.
+  page.placeholder.getClientRects = () => []
+  await visit()
+  page.placeholder = null
+  await visit()
+  assert.deepEqual(jumped, [[true, true], [false, false], [false, false]])
 })
 
 test('a placeholder that comes after the visit has begun is asked too, until the visit ends', async () => {

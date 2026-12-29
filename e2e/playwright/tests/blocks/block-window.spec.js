@@ -1,7 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { holdUploads, replies } from '../../test-support/latency'
 import {
-  clickPreviewContent, dropConnection, getPreviewFrame, restoreConnection, routeLiveSocket, syncLV, waitForPreviewReady,
+  clickPreviewContent, dropConnection, getPreviewFrame, restoreConnection, routeLiveSocket, syncLV, waitForPreviewReady, withRealMotion,
 } from '../../utils'
 
 // A long entry has its first blocks on the page when it opens, and the others as
@@ -114,6 +114,20 @@ test.describe('A long entry', () => {
       await expect(placeholders(page)).not.toHaveCount(0)
     })
   }
+
+  test('a visit goes all the way, past blocks that are not there yet', async ({ page }) => {
+    await withRealMotion(page)
+    await open(page, 'very-long-entry')
+    await openOutline(page)
+    for (const n of [81, 3, 81]) {
+      await inOutline(page, n).click()
+      await expect(heading(page, n)).toBeInViewport()
+      await settled(page)
+      await syncLV(page)
+      await expect(heading(page, n)).toBeInViewport()
+    }
+    await expect(placeholders(page)).not.toHaveCount(0)
+  })
 
   test('a text keeps its caret and its place while its neighbours are drawn', async ({ page }) => {
     const socket = await replies(page)

@@ -322,12 +322,17 @@ function askToOpen(drawer, opening, closing, signal) {
   })
 }
 
+// The page glides to where it is going, unless it would pass a placeholder that
+// shows: its block is asked for on the way, and the answer moves the page and ends
+// the glide halfway.
+export const scrollBehavior = () => prefersReducedMotion() ||
+  [...document.querySelectorAll('[data-block-placeholder]')].some(el => el.getClientRects().length > 0) ? 'instant' : 'smooth'
+
 async function arrive(block, place, signal, jump = false) {
   const { to, align = 'start', instant = jump, focus } = (await place) || {}
   if (signal.aborted) return
   const target = to?.getClientRects().length ? to : block
-  const behavior = instant || prefersReducedMotion() ? 'instant' : 'smooth'
-  target.scrollIntoView({ block: align, inline: 'nearest', behavior })
+  target.scrollIntoView({ block: align, inline: 'nearest', behavior: instant ? 'instant' : scrollBehavior() })
   if (!focus) return
 
   // The form is inert under an alert, and closing it hands the focus back to
