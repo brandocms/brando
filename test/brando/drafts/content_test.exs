@@ -97,4 +97,23 @@ defmodule Brando.Drafts.ContentTest do
     refute Content.checksum(original) == Content.checksum(put_in(original, ["main", "settings", "creator_id"], 7))
     refute Content.checksum(original) == Content.checksum(put_in(original, ["main", "settings", "sequence"], 1))
   end
+
+  # What an editor did to the entry's rows says how to restore them. The
+  # rows it makes are in "main".
+  test "an editor's work in the rows counts only where it has no row" do
+    payload = %{"main" => %{"title" => "Title", "quotes" => []}, "blocks" => %{}, "transformers" => %{}}
+    typed = %{"op" => "type", "list" => ["quotes"], "row" => "new-a", "name" => "text", "value" => "Mine", "at" => 1}
+
+    rows = fn operations ->
+      Map.put(payload, "rows", %{"own" => operations, "names" => [[["quotes"], "new-a", "id-1"]]})
+    end
+
+    assert Content.checksum(rows.([])) == Content.checksum(payload)
+    assert Content.checksum(rows.([typed])) == Content.checksum(payload)
+
+    loose = Map.put(typed, "loose", true)
+    refute Content.checksum(rows.([loose])) == Content.checksum(payload)
+    assert Content.checksum(rows.([loose])) == Content.checksum(rows.([%{loose | "row" => "new-b"}]))
+    refute Content.checksum(rows.([loose])) == Content.checksum(rows.([%{loose | "value" => "Mine, on"}]))
+  end
 end

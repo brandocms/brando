@@ -51,7 +51,10 @@ defmodule BrandoAdmin.Components.Form.RemoteFieldChangesTest do
           field_clocks: %{},
           live_preview_active?: false,
           updated_entry_assocs: %{},
-          blocks_wanting_entry: %{}
+          blocks_wanting_entry: %{},
+          # The transport carries a schema's collections. These plain columns
+          # stand in for one: applying a change is the same whatever it holds.
+          collection_fields: [:title, :body, :caption, :cover_id]
         ],
         assigns
       )

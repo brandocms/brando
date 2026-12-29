@@ -275,6 +275,20 @@ defmodule BrandoIntegrationWeb.ArticleHTML do
   end
 end
 
+defmodule BrandoIntegrationWeb.BrochureHTML do
+  @moduledoc false
+  use Phoenix.Component
+
+  def sections(assigns) do
+    ~H"""
+    <main>
+      <h2 :for={section <- @entry.sections}>{section.heading} {section.cover && section.cover.path}</h2>
+      <h3 :if={@entry.feature}>{@entry.feature.title}</h3>
+    </main>
+    """
+  end
+end
+
 defmodule BrandoIntegrationWeb.LivePreview do
   @moduledoc false
   use Brando.LivePreview
@@ -409,6 +423,13 @@ defmodule BrandoIntegrationWeb.LivePreview do
     template {BrandoIntegrationWeb.ArticleHTML, "related"}
     layout {BrandoIntegrationWeb.Layouts, "app"}
     schema_preloads [:related_entries]
+  end
+
+  # The brochure's embedded rows (EmbeddedRowSequencesTest)
+  preview_target Brando.RowsTest.Brochure do
+    label "Sections"
+    template {BrandoIntegrationWeb.BrochureHTML, "sections"}
+    layout {BrandoIntegrationWeb.Layouts, "app"}
   end
 
   # A type with a record policy (PreviewProposalTest)

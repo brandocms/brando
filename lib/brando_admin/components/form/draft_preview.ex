@@ -31,6 +31,34 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end)
   end
 
+  @doc """
+  What a copy holds that has no row in it (`UnsavedRows.loose_in/3`), as one
+  more comparison.
+  """
+  def loose([]), do: []
+
+  def loose(items) do
+    lines =
+      for item <- items,
+          line <- [%{text: loose_title(item), key: {item, :label}, type: :heading} | item.value],
+          do: line
+
+    [%{kind: :content, title: gettext("Typed in rows that are gone"), before: [], after: lines}]
+  end
+
+  @doc "The list, row and input a loose value was typed in, in words."
+  def loose_title(item) do
+    position = item.position && gettext("row %{number}", number: item.position)
+    place = [item.list, position] |> Enum.reject(&is_nil/1) |> Enum.join(", ")
+    "#{place}#{item.row && " (#{item.row})"} › #{item.input}"
+  end
+
+  @doc "The lines of `column`'s value in a row of `schema`."
+  def value(schema, column, value) do
+    {_, content} = References.prepare(%{}, %{column => value}, schema: schema)
+    for row <- rows(content, []), line <- value_lines(row.value, column), do: line
+  end
+
   defp lines(content, labels, review) do
     rows = review_rows(content, review) ++ rows(content, [])
 

@@ -79,7 +79,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
             <Subform.Field.list
               inputs={@subform.sub_fields}
               cardinality={:one}
-              sub_form={sub_form}
+              sub_form={SubformHelpers.name_implicit(sub_form, @field)}
               label={@label}
               instructions={@instructions}
               placeholder={@placeholder}
@@ -140,6 +140,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   <div
                     id={"#{sub_form.id}-entry"}
                     data-row-key={SubformHelpers.row_key(sub_form)}
+                    data-row-name={SubformHelpers.row_name(sub_form)}
                     class={[
                       "subform-entry",
                       @subform.style == :inline && "inline",

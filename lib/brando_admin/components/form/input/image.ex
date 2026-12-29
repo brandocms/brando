@@ -98,7 +98,7 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
     relation_field_atom = String.to_existing_atom("#{assigns.field.field}_id")
     relation_field = assigns.field.form[relation_field_atom]
     image_id = changeset |> get_field(relation_field_atom) |> try_force_int()
-    image_from_changeset = get_field(changeset, assigns.field.field)
+    image_from_changeset = SubformHelpers.held_record(changeset, assigns.field.field)
     full_path_fk = socket.assigns.path ++ [relation_field_atom]
 
     {socket, image} = resolve_image(socket, image_id, image_from_changeset, full_path_fk)

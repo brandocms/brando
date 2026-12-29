@@ -41,8 +41,7 @@ defmodule Brando.Sites.Identity.TypeConfig do
     attribute :knows_about, Brando.Type.StringList, default: []
 
     # LocalBusiness / Restaurant / ArtGallery — structured opening hours
-    # Stored as map keyed by day: %{"monday" => %{"opens" => "09:00", "closes" => "17:00", "closed" => false}, ...}
-    attribute :opening_hours_specification, :map, default: %{}
+    attribute :opening_hours_specification, Brando.Type.OpeningHours, default: %{}
     attribute :price_range, :string
 
     # Restaurant only

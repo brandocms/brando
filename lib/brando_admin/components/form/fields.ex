@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.Fields do
   alias BrandoAdmin.Components.Form.AlternatesDrawer
   alias BrandoAdmin.Components.Form.MetaDrawer
   alias BrandoAdmin.Components.Form.RevisionsDrawer
+  alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.ScheduledPublishingDrawer
 
   def update(%{seed: %{ref: ref, form: form}} = assigns, socket) do
@@ -26,6 +27,7 @@ defmodule BrandoAdmin.Components.Form.Fields do
   def render(assigns) do
     ~H"""
     <div id={"#{@id}-fields"} style="display: contents">
+      <Rows.page_inputs id={@id} form={@form} />
       <MetaDrawer.render
         :if={@has_meta?}
         id={"#{@id}-meta-drawer"}

@@ -170,35 +170,52 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
     assert blank_to_nil(blank) == nil
   end
 
-  # The relation ships as one value: while a row's text is refused, an added
-  # row waits with it (#3790)
-  test "a row added beside a refused one waits with it", c do
+  # Refused text stays with its author, and keeps nothing else back (#3790)
+  test "a row added beside a refused one arrives, without the refused text", c do
     {a, b} = editors(c, "rich_quotes")
+    refused = ~s{<p><a href="javascript:alert(1)">link</a></p>}
 
-    type(a, ["quotes", "1", "text"], ~s{<p><a href="javascript:alert(1)">link</a></p>})
+    type(a, ["quotes", "1", "text"], refused)
     add_row(a)
-    assert length(quotes(a)) == 4
+    assert Enum.at(quotes(a), 1) == refused
     assert Brando.RichText.refused?(form_assigns(a).form.source, :quotes)
 
-    Enum.each([a, b, a, b], &settle/1)
-    assert quotes(b) == @rows
+    await(fn -> length(quotes(b)) == 4 end)
+    assert Enum.take(quotes(b), 3) == @rows
+
+    type(a, ["quotes", "1", "text"], "<p>Rettet</p>")
+    await(fn -> Enum.at(quotes(b), 1) == "<p>Rettet</p>" end)
   end
 
-  # A change to the relation the editor is in waits until they leave it,
-  # so the row they type in is drawn as it was, their text and focus kept
-  for op <- [:add, :remove] do
+  # The editor is in a row while the list changes above and below it
+  for op <- [:add, :insert, :remove, :move] do
     @tag op: op
     test "an editor typing in a row keeps the row and their text when the other editor's #{op} arrives", c do
       {a, b} = editors(c, "rich_quotes")
-      b |> form() |> render_hook("focus", %{"field" => "article[quotes][0][text]"})
-      type(b, ["quotes", "0", "text"], "<p>Første, B</p>")
+      b |> form() |> render_hook("focus", %{"field" => "article[quotes][1][text]"})
+      type(b, ["quotes", "1", "text"], "<p>Andre, B</p>")
+      await(fn -> Enum.at(quotes(a), 1) == "<p>Andre, B</p>" end)
 
-      if c.op == :add, do: add_row(a), else: remove_row(a, 2)
-      Enum.each([a, b, a, b], &settle/1)
+      {index, rows} =
+        case c.op do
+          :add -> {1, ["<p>Første</p>", "<p>Andre, B</p>", "<p>Tredje</p>", ""]}
+          :insert -> {2, ["", "<p>Første</p>", "<p>Andre, B</p>", "<p>Tredje</p>"]}
+          :remove -> {0, ["<p>Andre, B</p>", "<p>Tredje</p>"]}
+          :move -> {2, ["<p>Tredje</p>", "<p>Første</p>", "<p>Andre, B</p>"]}
+        end
 
-      assert form_assigns(b).focused_field == "article[quotes][0][text]"
-      assert hd(quotes(b)) == "<p>Første, B</p>"
-      assert Map.has_key?(form_assigns(b).held_remote, :quotes)
+      case c.op do
+        :add -> add_row(a)
+        :insert -> insert_row(a, 0)
+        :remove -> remove_row(a, 0)
+        :move -> reorder(a, [2, 0, 1])
+      end
+
+      for editor <- [a, b], do: await(fn -> quotes(editor) == rows end)
+      # The input they are in goes by its new name, and what they type next is in it
+      assert form_assigns(b).focused_field == "article[quotes][#{index}][text]"
+      type(b, ["quotes", to_string(index), "text"], "<p>Andre, B igjen</p>")
+      for editor <- [a, b], do: await(fn -> Enum.at(quotes(editor), index) == "<p>Andre, B igjen</p>" end)
     end
   end
 

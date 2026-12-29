@@ -1,0 +1,65 @@
+/* Text typed in a row that is gone (`Form.LooseRows`). */
+.loose-rows {
+  margin-bottom: 20px;
+  padding: 24px;
+  border: 1px solid var(--brando-line);
+  border-radius: 10px;
+  background: var(--brando-surface-shaded);
+  color: var(--brando-ink);
+  font-size: var(--brando-text-lg);
+  line-height: 1.5;
+
+  h2, h3, p, ul {
+    margin: 0;
+  }
+  h2 {
+    margin-bottom: 4px;
+    font-size: var(--brando-text-2xl);
+    font-weight: 600;
+  }
+  > p {
+    color: var(--brando-muted);
+  }
+  ul {
+    padding: 12px 0 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 12px 0;
+    border-top: 1px solid var(--brando-line);
+
+    &:last-child {
+      padding-bottom: 0;
+    }
+  }
+}
+
+.loose-row {
+  min-width: 0;
+
+  h3 {
+    color: var(--brando-muted);
+    font-size: var(--brando-text-md);
+    font-weight: 500;
+  }
+}
+
+.loose-row-value {
+  overflow-wrap: anywhere;
+
+  span {
+    white-space: pre-wrap;
+  }
+  img {
+    width: 40px;
+    height: 40px;
+    margin-right: 12px;
+    border-radius: 6px;
+    object-fit: cover;
+    vertical-align: middle;
+  }
+}

@@ -1,7 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { getPreviewFrame, syncLV, routeLiveSocket, dropConnection, restoreConnection, waitForPreviewDocument } from '../../utils'
 import { replies } from '../../test-support/latency'
-import { drag } from '../../test-support/richTextRows'
+import { drag, quoteRows, editorOf, inputOf } from '../../test-support/richTextRows'
 import { recordFormPatches } from '../../test-support/formPatches'
 
 const flag = async (page, action) => {
@@ -727,6 +727,49 @@ test.describe('Shared text', () => {
     await syncLV(page)
     await expect(name(page)).toHaveValue('Child')
     await expect(price(page)).toHaveValue('50')
+  })
+
+  // The row was added under a key of its own, and goes by its id from then on
+  test('a colleague’s first save of a row leaves the caret and a composition in its rich text', async ({ page, secondUserPage: other }) => {
+    const response = await page.request.post('/__e2e/db/factory', {
+      data: {
+        schema: 'E2eProject.SyncTest.Article', creator_id: 1, fields: ['id'],
+        attributes: { title: 'Quotes', slug: 'quotes', language: 'en', status: 'published', quotes: [{ text: '<p>First</p>' }] },
+      },
+    })
+    expect(response.ok(), await response.text()).toBe(true)
+    const url = '/admin/sync_test/articles/update/' + (await response.json()).id
+    for (const user of [page, other]) {
+      await user.goto(url)
+      await syncLV(user)
+    }
+    await page.locator('#article_quotes-table .add-entry-button').click()
+    const row = quoteRows(other).nth(1)
+    await expect(row).toHaveAttribute('data-row-key', /^new-/)
+    await editorOf(row).click()
+    await expect.poll(() => inputOf(row).evaluate(el => !!el.brandoText?.binding)).toBe(true)
+    await other.keyboard.type('Second')
+    await expect(inputOf(quoteRows(page).nth(1))).toHaveValue('<p>Second</p>')
+    for (let i = 0; i < 3; i++) await other.keyboard.press('ArrowLeft')
+    const editor = await editorOf(row).elementHandle()
+    const ime = await other.context().newCDPSession(other)
+    await ime.send('Input.imeSetComposition', { text: 'ご', selectionStart: 1, selectionEnd: 1 })
+    await expect(editorOf(row)).toHaveText('Secごond')
+
+    await page.getByTestId('submit').click()
+    await expect(page).toHaveURL(/\/admin\/sync_test\/articles$/)
+    await expect(row).toHaveAttribute('data-row-key', /^id-/)
+    await syncLV(other)
+    await ime.send('Input.insertText', { text: '語' })
+    await other.keyboard.type('!')
+    await expect(editorOf(row)).toHaveText('Sec語!ond')
+    expect(await editor.evaluate(el => el === document.activeElement)).toBe(true)
+
+    await other.getByTestId('submit').click()
+    await expect(other).toHaveURL(/\/admin\/sync_test\/articles$/)
+    await page.goto(url)
+    await syncLV(page)
+    await expect(inputOf(quoteRows(page).nth(1))).toHaveValue('<p>Sec語!ond</p>')
   })
 
   test('a working copy replaces the bound title and block editor before saving', async ({ page }) => {
