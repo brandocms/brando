@@ -440,6 +440,9 @@ defmodule BrandoAdmin.SyncTest.ArticleMediaFormLive do
   @moduledoc false
   use BrandoAdmin.LiveView.Form, schema: Brando.SyncTest.Article
 
+  def render(%{live_action: :settings} = assigns),
+    do: Brando.Test.LiveViews.form(assigns, "article_form", "Article", name: :media, layout: :settings)
+
   def render(assigns), do: Brando.Test.LiveViews.form_for_action(assigns, "article_form", "Article")
 end
 
@@ -529,6 +532,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/update/:entry_id/locked-slug", BrandoAdmin.SyncTest.ArticleLockedSlugFormLive, :update
     live "/articles/create/media", BrandoAdmin.SyncTest.ArticleMediaFormLive, :media
     live "/articles/update/:entry_id/media", BrandoAdmin.SyncTest.ArticleMediaFormLive, :media
+    live "/articles/update/:entry_id/settings", BrandoAdmin.SyncTest.ArticleMediaFormLive, :settings
     live "/articles/update/:entry_id/locked_media", BrandoAdmin.SyncTest.ArticleMediaFormLive, :locked_media
     live "/articles/update/:entry_id/superuser_media", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_media
     live "/articles/update/:entry_id/superuser_items", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_items

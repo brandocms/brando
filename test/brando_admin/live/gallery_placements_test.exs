@@ -572,6 +572,19 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     end
   end
 
+  test "a gallery on a settings screen is ordered in the session too", c do
+    [quay, ferry, reef] = c.images
+    a = open(c.conns.a, c.entry, "settings")
+    b = open(c.conns.b, c.entry, "settings")
+    [first, second, last] = keys(a)
+    in_order(c.entry, [fn -> pick(a, reef) end, fn -> move(b, [last, first, second]) end])
+    alt(a, first, "By A")
+    expected = [{quay.id, "Last"}, {quay.id, "By A"}, {ferry.id, "Second"}, {reef.id, nil}]
+    for view <- [a, b], do: await(fn -> pictures(view) == expected end)
+    save(b)
+    assert stored_pictures(c.entry) == expected
+  end
+
   describe "a gallery something else shows too" do
     setup c do
       other = article(hd(c.users), Repo.get!(Gallery, c.entry.photos_id))
