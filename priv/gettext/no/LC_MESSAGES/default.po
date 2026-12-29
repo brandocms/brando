@@ -7910,6 +7910,7 @@ msgstr "Deaktivert konto"
 #: lib/brando_admin/components/form/alt_text_suggestion.ex
 #: lib/brando_admin/components/form/field_actions.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
+#: lib/brando_admin/components/form/loose_rows.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Discard"
@@ -23325,6 +23326,11 @@ msgstr "Ruten ble satt på pause"
 msgid "The row was saved or moved"
 msgstr "Raden ble lagret eller flyttet"
 
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "The row you typed in is gone"
+msgstr "Raden du skrev i, er borte"
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The saved target is not one this site may deploy to."
@@ -25206,6 +25212,11 @@ msgstr "Type og plassering"
 #, elixir-autogen, elixir-format
 msgid "Type · language"
 msgstr "Type · språk"
+
+#: lib/brando_admin/components/form/draft_preview.ex
+#, elixir-autogen, elixir-format
+msgid "Typed in rows that are gone"
+msgstr "Skrevet i rader som er borte"
 
 #: lib/brando/seo/checks.ex
 #: lib/brando_admin/components/content/select_identifier.ex
@@ -27325,6 +27336,11 @@ msgstr "Gjenopprettingskodene dine"
 msgid "Your recovery codes stop working too. Enter your password or a code from your app to continue."
 msgstr "Gjenopprettingskodene slutter også å virke. Skriv inn passordet ditt eller en kode fra appen for å fortsette."
 
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "Your text is not part of the entry any more. Copy what you need into another row."
+msgstr "Teksten din er ikke en del av oppføringen lenger. Kopier det du trenger, til en annen rad."
+
 #: lib/brando_admin/components/form/input.ex
 #, elixir-autogen, elixir-format
 msgid "Your timezone is"
@@ -28401,6 +28417,11 @@ msgstr "påkr."
 #, elixir-autogen, elixir-format
 msgid "retrying"
 msgstr "prøver igjen"
+
+#: lib/brando_admin/components/form/draft_preview.ex
+#, elixir-autogen, elixir-format
+msgid "row %{number}"
+msgstr "rad %{number}"
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format

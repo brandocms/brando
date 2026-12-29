@@ -5,12 +5,15 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   everything in a changeset is a list of inputs the editor can write.
   """
 
+  import Brando.EditSession.RowKey
+
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Text
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.LockedFields
+  alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.Visibility
   alias Ecto.Changeset
 
@@ -27,6 +30,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         else: inputs
 
     rich = for {key, %{type: :rich_text}} <- forms, uniq: true, do: key
+    lists = Grants.lists(schema, assigns.form_blueprint)
 
     meta = if assigns[:has_meta?], do: @meta, else: []
     dates = if assigns[:has_scheduled_publishing?], do: [:publish_at, :unpublish_at], else: []
@@ -38,6 +42,8 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
       declared: Enum.uniq(Keyword.keys(forms ++ drawers)),
       localized: for({key, _} <- inputs, schema.__schema__(:type, key) == I18nString, uniq: true, do: key),
       rich: rich,
+      lists: lists,
+      rich_rows: Grants.rich(schema, assigns.form_blueprint),
       mixed: mixed_inputs(inputs, forms, rich),
       scalar:
         (schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields)) -- (schema.__schema__(:embeds) ++ @system)
@@ -95,8 +101,14 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
           into: %{},
           do: {leaf, input}
 
-    Map.merge(member, %{access: access, locked: locked, visible: visible, offered: Map.keys(offered)})
+    grants = rows(member, locked, access.superuser?)
+    Map.merge(member, %{access: access, locked: locked, visible: visible, offered: Map.keys(offered), rows: grants})
   end
+
+  # Embedded rows have grants of their own, by the same rules: the list has
+  # to be on the form and open, and so does each input in it.
+  defp rows(%{fields: %{lists: lists}, frontend: frontend}, locked, superuser?),
+    do: Grants.new(lists, Grants.offered(lists, locked, frontend), superuser?)
 
   defp permitted?(:publish_at, access), do: access.schedule?
   defp permitted?(:unpublish_at, access), do: access.schedule? and access.publish?
@@ -116,6 +128,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   # A server action can explicitly change a hidden sibling of a custom
   # control. Only that user's form can collect such a change. Never treat
   # a browser posting an absent input as a grant.
+  def allowed?(member, key, held) when is_row_key(key), do: Grants.visible?(member.rows, key, held)
   def allowed?(member, key, %{retired?: true}), do: Map.has_key?(member.visible, key)
 
   def allowed?(member, key, held) do

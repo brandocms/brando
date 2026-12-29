@@ -63,6 +63,21 @@ defmodule Brando.JSONLD.Schema.IdentityTypeFieldsTest do
       assert geo == %{"@type" => "GeoCoordinates", "latitude" => 59.9226, "longitude" => 10.7589}
     end
 
+    test "#{type} publishes the days with hours, and none without" do
+      hours = %{
+        "monday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"},
+        "tuesday" => %{"opens" => "10:00", "closed" => "false"},
+        "sunday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "true"}
+      }
+
+      built = unquote(mod).build({identity(unquote(type), opening_hours_specification: hours), seo()})
+      assert [%{dayOfWeek: "Monday", opens: "10:00", closes: "16:00"}] = built.openingHoursSpecification
+
+      hours = Map.delete(hours, "monday")
+      built = unquote(mod).build({identity(unquote(type), opening_hours_specification: hours), seo()})
+      assert built.openingHoursSpecification == nil
+    end
+
     test "#{type} omits the LocalBusiness fields when unconfigured" do
       built = unquote(mod).build({identity(unquote(type)), seo()})
 

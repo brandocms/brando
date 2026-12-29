@@ -93,7 +93,7 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
       |> get_field(relation_field_atom)
       |> try_force_int()
 
-    video_from_changeset = get_field(changeset, assigns.field.field)
+    video_from_changeset = SubformHelpers.held_record(changeset, assigns.field.field)
     socket = sync_video(socket, changeset, video_id, full_path_fk, video_from_changeset)
 
     {:ok,

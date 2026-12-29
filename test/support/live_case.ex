@@ -582,6 +582,16 @@ defmodule Brando.LiveCase do
   defp option_pair({_, attrs, text}, name), do: [{name, Map.new(attrs)["value"] || Floki.text(text)}]
 
   @doc """
+  `params` with the number the form's hook gives each input
+  (`__entry_operation`). Every call is a later input in `view`'s browser.
+  """
+  def with_operation(params, view) do
+    <<stream::binary-size(16), _::binary>> = :crypto.hash(:sha256, :erlang.term_to_binary(view.pid))
+    number = System.unique_integer([:positive, :monotonic])
+    Map.put(params, "__entry_operation", "#{Ecto.UUID.load!(stream)}:#{number}")
+  end
+
+  @doc """
   Serializes a form the way LiveView's *recovery* would push it — `form_params/2`
   plus the `_target` the client picks.
 

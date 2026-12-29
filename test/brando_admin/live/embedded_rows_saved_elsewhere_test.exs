@@ -1,13 +1,9 @@
 defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
   # Two editors in one article; A saves the quotes, an embedded list stored
-  # in one column, while B is working in them. B's form keeps the rows B
-  # changed, added or removed, and takes A's saved values in the rest, as a
-  # has_many already is kept. Before, B kept every row as its form loaded
-  # them, and B's next save undid A's rows.
-  #
-  # B is in a quote's input when A saves: the quotes A ships, and A's save
-  # itself, wait until B leaves them (`held_remote`). Until then B's rows
-  # stay where B's browser draws them, so B's typing goes into B's rows.
+  # in one column, while B is working in them. Each editor's change to a row
+  # or an input stands beside the other's, and a save writes what both
+  # editors see. Nothing waits for B to leave the row, so B's browser can
+  # send what it drew before the rows moved.
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
@@ -104,20 +100,20 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
     a_saves_then_b(c, ["One by A", "Two by B", "Three"])
   end
 
-  # A's save removes the first row while B types in the second: B's rows
-  # stay as B's browser draws them until B leaves the field, so the next
-  # keystroke goes into B's own row, not the one A's save moved there.
-  test "B's keystroke while A's save waits goes into B's own row", c do
+  # A's save removes the first row while B types in the second. B's browser
+  # sends the next keystroke from the page it had: it goes into B's own row,
+  # not the one A's save moved there.
+  test "B's keystroke from before A's save goes into B's own row", c do
     focus(c.b, 1)
     type(c.b, 1, "Two by B")
+    drawn = render(c.b)
 
     focus(c.a, 0)
     remove(c.a, c.article, "One")
     save(c.a)
-    settle(c.b)
-    assert quotes(c.b) == ["One", "Two by B", "Three"]
+    await(fn -> quotes(c.b) == ["Two by B", "Three"] end)
 
-    type(c.b, 1, "Two by B!")
+    type_in(c.b, drawn, 1, "Two by B!")
     leave(c.b)
     await(fn -> quotes(c.b) == ["Two by B!", "Three"] end)
 
@@ -125,17 +121,18 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
     await(fn -> stored(c.article) == ["Two by B!", "Three"] end)
   end
 
-  test "B's keystroke while A's save adds a row before it goes into B's own row", c do
+  test "B's keystroke from before A's save added a row above goes into B's own row", c do
     focus(c.b, 1)
     type(c.b, 1, "Two by B")
+    drawn = render(c.b)
 
     c.a |> subform() |> render_click("insert_subentry", %{"index" => 0})
     focus(c.a, 0)
     type(c.a, 0, "Zero by A")
     save(c.a)
-    settle(c.b)
+    await(fn -> quotes(c.b) == ["Zero by A", "One", "Two by B", "Three"] end)
 
-    type(c.b, 1, "Two by B!")
+    type_in(c.b, drawn, 1, "Two by B!")
     leave(c.b)
     await(fn -> quotes(c.b) == ["Zero by A", "One", "Two by B!", "Three"] end)
 
@@ -181,13 +178,23 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
     a_saves_then_b(c, ["One by B", "Three"])
   end
 
-  test "a row A removed that B changed stays", c do
+  # The row does not come back because B typed in it. B gets the text to put
+  # elsewhere, and only B.
+  test "a row A removed that B changed goes, and B is shown the text", c do
     focus(c.b, 1)
     type(c.b, 1, "Two by B")
 
     focus(c.a, 0)
     remove(c.a, c.article, "Two")
-    a_saves_then_b(c, ["One", "Two by B", "Three"])
+    a_saves_then_b(c, ["One", "Three"])
+
+    notice = c.b |> element("[data-testid=loose-rows]") |> render()
+    assert notice =~ "Two by B"
+    assert notice =~ "row 2"
+    refute has_element?(c.a, "[data-testid=loose-rows]")
+
+    c.b |> element("[data-testid=loose-rows] button") |> render_click()
+    refute has_element?(c.b, "[data-testid=loose-rows]")
   end
 
   # B changed the title only
@@ -237,8 +244,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
   # A new row is told by its key alone (`_key`), which the saver maps to
   # the row it wrote; never by what it holds.
   describe "a new quote" do
-    # Each adds one while B is in the list; A is in it too, and holds B's
-    # until it leaves, so A's save is without it.
+    # Two empty rows are two rows, and A's save writes them both.
     test "each editor added and left empty stays, one each", c do
       focus(c.b, 0)
       type(c.b, 0, "One by B")
@@ -249,7 +255,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       type(c.b, 0, "One by B, on")
 
       save(c.a)
-      await(fn -> stored(c.article) == ["One", "Two", "Three", nil] end)
+      await(fn -> stored(c.article) == ["One by B, on", "Two", "Three", nil, nil] end)
       settle(c.b)
       leave(c.b)
       await(fn -> quotes(c.b) == ["One by B, on", "Two", "Three", "", ""] end)
@@ -258,9 +264,8 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       await(fn -> stored(c.article) == ["One by B, on", "Two", "Three", nil, nil] end)
     end
 
-    # A is in the list when B's last change to its row comes, and saves the
-    # row as B sent it before
-    test "B changed after A had it is in B's form once, with B's text", c do
+    # A is in the list when B's last change to its row comes
+    test "B changed after A had it is saved and in B's form once, with B's text", c do
       add(c.b)
       focus(c.b, 3)
       type(c.b, 3, "Four by B")
@@ -273,7 +278,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       leave(c.b)
 
       save(c.a)
-      await(fn -> stored(c.article) == ["One", "Two", "Three", "Four by B"] end)
+      await(fn -> stored(c.article) == ["One", "Two", "Three", "Four by B, on"] end)
       settle(c.b)
       assert quotes(c.b) == ["One", "Two", "Three", "Four by B, on"]
 
@@ -284,7 +289,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
 
   # B is in the list through two saves of A's: the second replaces the
   # first, though its rows are the ones B's form was built on.
-  describe "a save held while B is in the list" do
+  describe "a save while B is in the list" do
     test "a later save that set a row back replaces it", c do
       focus(c.b, 1)
       type(c.b, 1, "Two by B")
@@ -293,7 +298,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       type(c.a, 0, "X")
       leave(c.a)
       save(c.a)
-      await(fn -> stored(c.article) == ["X", "Two", "Three"] end)
+      await(fn -> stored(c.article) == ["X", "Two by B", "Three"] end)
 
       focus(c.a, 0)
       type(c.a, 0, "One")
@@ -310,7 +315,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       type(c.a, 3, "Four by A")
       leave(c.a)
       save(c.a)
-      await(fn -> stored(c.article) == ["One", "Two", "Three", "Four by A"] end)
+      await(fn -> stored(c.article) == ["One", "Two by B", "Three", "Four by A"] end)
 
       focus(c.a, 0)
       remove(c.a, c.article, "Four by A")
@@ -318,9 +323,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       a_saves_then_b(c, ["One", "Two by B", "Three"])
     end
 
-    # C's change reached A and B while both were in the list: A's save is
-    # without it, and C's change applies over the save when B leaves, as one
-    # that came after the save does.
+    # C's change reached A and B while both were in the list
     test "keeps a change a third editor sent before it", c do
       other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
       {third, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), other), c.path, "article_form")
@@ -342,8 +345,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
     end
 
     # C adds a row while B is in the list; A, elsewhere, takes it and saves
-    # it. C's change, held at B with the save, applies when B leaves: the
-    # row keeps the id A's save gave it, and no form shows it twice.
+    # it. The row keeps the id A's save gave it, and no form shows it twice.
     test "takes a row a third editor added that the save wrote, once", c do
       other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
       {third, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), other), c.path, "article_form")
@@ -417,9 +419,8 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
     end
   end
 
-  # A row another editor added reaches B through field sync without a key:
-  # keys are made when the repo writes. Rows only the form received are the
-  # saved ones once saved, and a new row the save wrote is that row, once.
+  # A new row goes by the key it was added with, also once it is stored under
+  # an id: a new row the save wrote is that row, once.
   describe "a row added and sent before the save" do
     defp add_and_send(view, index, text) do
       add(view)
@@ -483,7 +484,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
       type(c.b, 3, "Four by B, on")
 
       save(c.a)
-      await(fn -> stored(c.article) == ["One", "Two", "Three", "Four by B"] end)
+      await(fn -> stored(c.article) == ["One", "Two", "Three", "Four by B, on"] end)
       settle(c.b)
       leave(c.b)
       await(fn -> quotes(c.b) == ["One", "Two", "Three", "Four by B, on"] end)

@@ -1,8 +1,10 @@
 defmodule BrandoAdmin.Components.Form.SharedText.Rows do
   @moduledoc """
-  Text in a subform travels by the same row key as uploads and recovery.
-  The submitted index is useful only for finding the row on this form.
-  Both receiving a change and overlaying a stale submit match by key.
+  Text in an associated subform (`has_many`, `has_one`) travels by the same
+  row key as uploads and recovery. The submitted index is useful only for
+  finding the row on this form. Both receiving a change and overlaying a
+  stale submit match by key. An embedded row's text is a leaf of the
+  session's rows (`BrandoAdmin.Components.Form.Rows`).
   """
 
   alias Brando.Blueprint.Forms.Input
@@ -29,146 +31,6 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
 
   def resolve(_, _, _), do: :error
 
-  # Compare the raw rows, without wrapping stored embeds in changesets
-  # on every patch. Ambiguous keys cannot identify shared text.
-  def keys(%Changeset{data: %schema{} = data, changes: changes}) do
-    for field <- lists(schema),
-        rows = Map.get(changes, field, Map.get(data, field)) || [],
-        {key, 1} <- rows |> Enum.reject(&removed?/1) |> Enum.frequencies_by(&SubformHelpers.row_key/1),
-        is_binary(key),
-        into: MapSet.new(),
-        do: {field, key}
-  end
-
-  defp removed?(%Changeset{action: action}), do: action in [:replace, :delete]
-  defp removed?(_), do: false
-
-  defp lists(schema) do
-    for field <- schema.__schema__(:embeds),
-        %{cardinality: :many} <- [schema.__schema__(:embed, field)],
-        do: field
-  end
-
-  # Use the same IDs Ecto would generate inside the write, but make
-  # them known before a committed row can be read by another editor.
-  def assign_ids(%Changeset{data: %schema{}, changes: changes} = source) do
-    for field <- lists(schema),
-        rows when is_list(rows) <- [changes[field]],
-        reduce: {source, %{}} do
-      {source, keys} ->
-        {rows, ids} = Enum.map_reduce(rows, %{}, &assign_id/2)
-        if ids == %{}, do: {source, keys}, else: {put_in(source.changes[field], rows), Map.put(keys, field, ids)}
-    end
-  end
-
-  defp assign_id(%Changeset{action: :insert, data: %schema{id: nil}} = row, ids) do
-    with "new-" <> _ = key <- SubformHelpers.row_key(row),
-         {:id, _, :binary_id} <- schema.__schema__(:autogenerate_id) do
-      id = Changeset.get_field(row, :id) || Brando.Repo.repo().__adapter__().autogenerate(:embed_id)
-      {Changeset.put_change(row, :id, id), Map.put(ids, key, "id-#{id}")}
-    else
-      _ -> {row, ids}
-    end
-  end
-
-  defp assign_id(row, ids), do: {row, ids}
-
-  # A late write error returns the prepared changeset to the form. Only
-  # undo IDs we supplied. An existing ID, even on an insert, belongs to
-  # the caller. Keep the returned rows and their validation errors.
-  def rejected(changeset, %{written_rows: keys, changeset: original}) do
-    for {field, ids} <- keys, rows when is_list(rows) <- [changeset.changes[field]], reduce: changeset do
-      changeset ->
-        generated =
-          for %Changeset{action: :insert} = row <- List.wrap(original.changes[field]),
-              is_nil(Changeset.get_field(row, :id)),
-              id = ids[SubformHelpers.row_key(row)],
-              into: MapSet.new(),
-              do: id
-
-        put_in(changeset.changes[field], Enum.map(rows, &clear_id(&1, generated)))
-    end
-  end
-
-  def rejected(changeset, _), do: changeset
-
-  defp clear_id(%Changeset{data: %{id: nil}, changes: %{id: id}} = row, generated) do
-    if "id-#{id}" in generated, do: Changeset.delete_change(row, :id), else: row
-  end
-
-  defp clear_id(row, _), do: row
-
-  # The joining form has the committed row. Carry the peer's pending
-  # changes on that row, leaving the rest of its list alone.
-  def joined(changes, entry, ids) do
-    Enum.map(changes, fn
-      %{field: field, value: rows} = change when is_list(rows) and is_map_key(ids, field) ->
-        saved = Map.new(Map.get(entry, field) || [], &{SubformHelpers.row_key(&1), &1})
-        by_previous = Map.new(ids[field], fn {previous, id} -> {previous, saved[id]} end)
-        %{change | value: Enum.map(rows, &on_joined_row(&1, by_previous[SubformHelpers.row_key(&1)]))}
-
-      change ->
-        change
-    end)
-  end
-
-  defp on_joined_row(row, nil), do: row
-
-  defp on_joined_row(%Changeset{} = row, saved),
-    do: %{row | data: saved, changes: Map.delete(row.changes, :id), action: :update}
-
-  defp on_joined_row(_, saved), do: saved
-
-  # Only this form's existing rows may keep their temporary keys. A key
-  # supplied for an extra row might still name a peer's promoted row, or
-  # turn up in a delayed save notice after everyone took the saved list.
-  def fresh_keys(params, %Changeset{data: %schema{}} = source, visible) do
-    for field <- lists(schema),
-        name = Atom.to_string(field),
-        rows = params[name],
-        is_map(rows) or is_list(rows),
-        reduce: params do
-      params -> Map.put(params, name, fresh_rows(rows, field, source, visible))
-    end
-  end
-
-  defp fresh_rows(rows, field, source, visible) do
-    owners = duplicate_owners(rows, source, field)
-
-    update = fn
-      %{"_key" => key} = row, index when is_binary(key) and key != "" ->
-        if SubformHelpers.new_key?(key) and MapSet.member?(visible, {field, key}) and
-             (not is_map_key(owners, key) or owners[key] == index),
-           do: row,
-           else: Map.put(row, "_key", SubformHelpers.generate_row_key())
-
-      row, _ ->
-        row
-    end
-
-    if is_list(rows),
-      do: Enum.with_index(rows, fn row, index -> update.(row, to_string(index)) end),
-      else: Map.new(rows, fn {index, row} -> {index, update.(row, index)} end)
-  end
-
-  # Sort controls reorder the rows during the cast. Only a repeated
-  # key needs its original input index to identify its owner. If the
-  # form has no such row, none of the submitted copies can claim it.
-  defp duplicate_owners(rows, source, field) do
-    values = if is_map(rows), do: Map.values(rows), else: rows
-    keys = for %{"_key" => "new-" <> _ = key} <- values, do: key
-    duplicates = for {key, n} <- Enum.frequencies(keys), n > 1, do: key
-
-    if duplicates == [] do
-      %{}
-    else
-      positions =
-        source |> SubformHelpers.row_keys(field) |> Enum.with_index() |> Map.new(fn {k, i} -> {k, to_string(i)} end)
-
-      Map.new(duplicates, &{&1, positions[&1]})
-    end
-  end
-
   defp locate(%Changeset{} = row, [name]), do: {row, name}
 
   defp locate(entries, [index, name]) when is_list(entries) do
@@ -188,7 +50,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Rows do
         %Subform{name: field} = subform <- group.fields,
         field not in locked,
         not Sensitive.field?(schema, field),
-        schema.__schema__(:embed, field) || match?(%Ecto.Association.Has{}, schema.__schema__(:association, field)),
+        match?(%Ecto.Association.Has{}, schema.__schema__(:association, field)),
         into: %{},
         do: {to_string(field), subform}
   end

@@ -28,9 +28,21 @@ defmodule Brando.Drafts.Content do
       {"blocks", fields} -> {"blocks", Map.new(fields, fn {name, rows} -> {name, ordered(rows, &entry_block/1)} end)}
       {key, value} -> {key, normalize(value)}
     end)
+    |> normalize_rows()
   end
 
   defp normalize_payload(payload), do: normalize(payload)
+
+  # An editor's work in the entry's rows says how to restore them, and "main"
+  # holds the result. Only text whose row is gone is in the work alone.
+  defp normalize_rows(%{"rows" => %{"own" => own}} = payload) when is_list(own) do
+    case for %{"loose" => true} = operation <- own, do: Map.take(operation, ["list", "name", "value"]) do
+      [] -> Map.delete(payload, "rows")
+      loose -> Map.put(payload, "rows", loose)
+    end
+  end
+
+  defp normalize_rows(payload), do: payload
 
   defp normalize(values) when is_list(values), do: Enum.map(values, &normalize/1)
   defp normalize(value) when is_map(value), do: Map.new(value, &normalize_field/1)

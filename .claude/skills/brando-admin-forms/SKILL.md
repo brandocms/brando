@@ -84,13 +84,53 @@ area in [the section map](form-map.md) and grep for the names it lists.
   `SharedText.private_params/3` keeps a received change out of the
   observer's private copy. See `ordered_entry_test.exs` and
   `shared_text_test.exs` under `test/brando_admin/live`.
-- Collections still use the field sync topic. A button or drag can send
-  neither focus nor blur, so a local subform operation and a validation
-  targeting a relation's drop or sort param (`row_control?/2`) ship at
-  once. A `has_many` row never ships. An `embeds_many` goes as one value.
-  An editor in a row holds the incoming list (`held_remote`) until they
-  leave it, and their own row edit wins. The form checks rich text
-  before shipping and compares clocks on receipt. See
+- Embedded rows (`embeds_many`, `embeds_one`, nested ones too) are registers
+  in the same session: a row's membership, a list's order and each input
+  (`Brando.EditSession.Rows` has the keys and the row names). A posted list
+  never reaches the cast. Follow one change through:
+  1. `Form.EntryRows.take_event/4` or `take_changeset/4` turns it into edits
+     (`Form.Rows.Changes`). An event names one input, told by the row key
+     posted at that index. An event without a target, and a component's
+     changeset, are compared with what their sender last drew: the event names
+     the revision (`_rows_rev`, `Form.Rows.shown/2`), the changeset carries it
+     (`Form.Rows.base/1`), however old the component's copy is. So a new
+     writer keeps the changeset it was given, params included, or sends its
+     operation (`SubformHelpers.send_op/3`). One built on an entry of its own
+     can only add rows and change values (`Changes.unbased/3`). A component or
+     hook that writes an input follows the form's value and dispatches `input`
+     on each input it writes. Without the event the value waits for the save,
+     which takes it as this editor's change, however old it is.
+  2. `Form.Rows.Grants.access/2` decides whether an edit goes to the session,
+     stays private in this form, or is refused.
+  3. `Form.Rows.project/3` puts the stored rows and the registers together.
+     The cast, the form, the preview, the blocks, a save and a recovery copy
+     all read that. Never patch rows into the form's changeset afterwards:
+     the next cast starts from the projection.
+  4. A save collects what `EntryRows.collectable/2` allows and casts it
+     (`cast_save/3` in Form). If that writes a list, the save takes the
+     session's turn (`EditSession.take_turn/2`), reads the entry again and
+     collects again, then reserves the new rows' ids (`EntryRows.reserve/2`).
+     A turn goes with its session: a save whose session has died by the write
+     is refused (`SharedText.holds_turn?/1`), and the next one collects anew.
+     Never decide on the turn from the form's replica: the collection can
+     hold rows it hasn't heard of. A new row with a value the saver may not
+     write is left out whole.
+  An editor's own work in the rows, apart from a colleague's, is
+  `Form.Rows.Recovery`; copies, the recovered page and the notice about text
+  whose row is gone go through `Form.UnsavedRows`. A path with an index
+  (`["quotes", 0]`) is only right for the form as drawn: open drawers follow
+  their row (`follow_rows/2` in Form), and a delivery names the row's key
+  (`EntryRows.row_path/3`). Coverage: `embedded_row_sequences_test.exs`,
+  `embed_row_sync_test.exs` and `embedded_rows_saved_elsewhere_test.exs`
+  under `test/brando_admin/live`, `test/brando/edit_session_rows_test.exs`.
+- Which path a relation takes is decided by its shape, the same on every form
+  of the schema: an embed is a list of registers (`EntryRows.lists/1`),
+  unless some form draws it with a transformer. That embed, and every
+  association, is kept by `RelationRows` (below).
+- Galleries still use the field sync topic: one ships as a value at once
+  (`row_control?/2`), and an editor in it holds the incoming one
+  (`held_remote`) until they leave. A `has_many` row never ships. The form
+  checks rich text before shipping and compares clocks on receipt. See
   `test/brando_admin/live/entry_field_sync_test.exs`.
 - A save reaches the other forms of the entry as `{:entry_saved, …}`
   ("Saves by other editors" in Form): each reads the entry back without its
@@ -100,27 +140,10 @@ area in [the section map](form-map.md) and grep for the names it lists.
   when the editor changes them, never by another editor's multi-select),
   and moves its recovery baseline (`Drafts.rebase/2`; the blocks part when
   the block field reads the saved rows, `entry_blocks_reloaded`). A kept
-  relation keeps the editor's rows whole (`RelationRows.keep/5`), with the
-  saved values in rows it didn't change; rows are never merged. An
-  embedded list whose rows carry keys (`RelationRows.embedded_rows?/4`)
-  is kept by the editor's own edits (`row_edits`, `Form.RowEdits`: the
-  row and field each `validate` names, and the rows a change of theirs
-  added, removed or moved, recorded as they make them, never a value
-  received; a row's field another editor sends otherwise is theirs again,
-  `RowEdits.received/5`), put on the saved rows (`RelationRows.keep_list/5`);
-  it takes the rows the save added, and one without keys stays whole. An
-  embedded one keeps only its recorded fields over the saved row. A new row
-  is told by its `_key` alone: the saver's notice maps the keys of the
-  new rows it wrote to their ids (`keys`, `RelationRows.written/2`); a
-  save no form made (the identifier-link rewrite) has no map, and every
-  new row stays. A list the form only received takes the saved list
-  (`received_lists`), and `synced_values` takes the saved rows too, so a
-  joiner isn't given the old ones. While the editor is in the list the
-  save waits in `held_remote` (`held_lists`, rows compared as stored,
-  applied on leaving or on save by `take_held_rows`; a later save
-  replaces it, a change another editor sent stays with it, a discard
-  drops it), and their typing is cast onto the rows the form was built on, so
-  it can't land in a row the save moved. When the
+  relation keeps the editor's rows whole (`RelationRows.keep/4`), with the
+  saved values in rows it didn't change; rows are never merged. Embedded rows
+  need none of this: the saved ones are the form's new base, and the session's
+  pending edits go over them again (`SharedText.after_save/2`). When the
   save changed that relation too, the form asks which to keep
   (`relation_conflicts`, `Form.SavedElsewhere`). The browser sends the rows
   it showed before until it has drawn the new ones: the form revision
@@ -196,8 +219,9 @@ after a patch it gets the editor's text back), and not during a rejoin: from
 `disconnected()` the input keeps the editor's text, and `reconnected()` puts
 in what the recovered form's patch left in it, changed or not (a text another
 editor saved meanwhile is in the join patch, which renders the saved entry,
-and the recovery keeps it), and follows that once. With only the join patch
-in, nothing is put in: a recovered form that comes later is followed as any
+and the recovery keeps it), and follows that once. The recovery draws no
+input it leaves as the join patch had it, so it also pushes
+`b:form_recovered`. With only the join patch in, nothing is put in: a recovered form that comes later is followed as any
 patch. Once activated, an editor stays mounted to
 retain undo history.
 Open a dormant editor programmatically with `brando:tiptap:activate` on its hook
@@ -209,6 +233,7 @@ The main form and preview recovery form reconnect independently. Follow
 
 Choose the regression matching the changed boundary:
 `test/brando_admin/live/form_recovery_test.exs` for reconnects,
+`test/brando_admin/live/embedded_row_sequences_test.exs` for embedded rows,
 `test/brando_admin/components/form/input/subform_helpers_test.exs` for pending
 nested edits, and the transformer routing test above for asynchronous delivery.
 For browser verification, exercise an edit followed by an unrelated update,

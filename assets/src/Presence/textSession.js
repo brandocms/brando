@@ -65,11 +65,26 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     field.doc?.destroy()
   }
 
+  // The keys of the rows an input of the entry's form is in, from the
+  // outside in. Null when one of them has none.
+  function rows(input, key = row => row.dataset.rowKey) {
+    if (input.form !== hook.$form) return null
+    const keys = []
+    for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
+      keys.unshift(key(row))
+    }
+    return keys.length && keys.length === input.name.match(/\[\d+\]/g)?.length ? keys : null
+  }
+
   // LiveView can reuse the same input name and element for a different
-  // row. Its ancestors have already been patched when the input is visited.
+  // row, and a row that moves gives its inputs other names. A new row's key
+  // becomes its id when anyone saves it; its name stays. Its ancestors have
+  // already been patched when the input is visited.
   function identity(input) {
     const row = input.closest('[data-row-key], [data-table-row-key]')
-    return [root.dataset.textSession, input.form?.id, row?.dataset.rowKey ?? row?.dataset.tableRowKey, input.name].join('/')
+    const keys = rows(input, row => row.dataset.rowName ?? row.dataset.rowKey)
+    const name = keys ? [...keys, input.name.replace(/\[\d+\]/g, '[]')] : [row?.dataset.rowKey ?? row?.dataset.tableRowKey, input.name]
+    return [root.dataset.textSession, input.form?.id, ...name].join('/')
   }
 
   function bind(input, tiptap) {
@@ -77,16 +92,16 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     if (!epoch || !current() || !root.contains(input)) return false
     if ((!tiptap && !plain(input)) || !input.name || !form || bindings.has(input)) return false
     if (form !== hook.$form && form.getAttribute('phx-change') !== 'validate_block') return false
-    const path = input.name.match(/[^\[\]]+/g)
+    const path = () => input.name.match(/[^\[\]]+/g)
     const key = identity(input)
     const field = {
-      input, path, tiptap,
+      input, tiptap,
       current: () => input.isConnected && root.contains(input) && input.form === form && identity(input) === key,
     }
     if (!tiptap) field.pending = plainText(input)
     // A plain input cannot merge typing into a rich document. Wait only
     // when another form can bind this same column as rich text.
-    if (!tiptap && form === hook.$form && path.length === 2 && mixed.has(path[1])) {
+    if (!tiptap && form === hook.$form && path().length === 2 && mixed.has(path()[1])) {
       field.waiting = true
       input.readOnly = true
     }
@@ -113,7 +128,8 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
 
     function push(payload, reply) {
       if (payload.update) hook.markInput()
-      return hook.pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { path, ...payload }, reply)
+      const target = { path: path(), rows: rows(input) }
+      return hook.pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
     }
 
     // Release cancels a collection waiting on this edit. Return the input to
