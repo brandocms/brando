@@ -315,6 +315,27 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert possibly_saved(next) == %{"title" => true}
     end
 
+    test "a second save is kept when the first settled just before it", c do
+      store(c.draft, [edit("title", "First", 1)])
+      assert {:ok, :settled} = Drafts.settle(c.draft, [settled("title", 1)])
+
+      # The session has not heard yet, and names the draft it knows
+      assert {:ok, _} = update(c, [flush(c.draft, [settled("title", 2)])])
+      next = %{c.draft | id: Ecto.UUID.generate()}
+      assert {:ok, :open} = store(next, [edit("title", "Second", 2)], continues: c.draft.id)
+      assert possibly_saved(next) == %{"title" => true}
+    end
+
+    # The save of an account holds that account's row, and can hold edits of
+    # another one whose own save holds edits of this one
+    test "a save does not wait for the account of another whose edits it took", c do
+      locked = hold(fn -> Repo.one(from(u in User, where: u.id == ^c.other.id, select: u.id, lock: "FOR UPDATE")) end)
+      theirs = draft(c.page, c.other)
+      save = Task.async(fn -> update(c, [flush(theirs, [settled("title", 1)])]) end)
+      assert {:ok, {:ok, %{title: "Collected"}}} = Task.yield(save, 5_000) || Task.shutdown(save)
+      assert commit(locked) == c.other.id
+    end
+
     test "what a save took of an account that is purged does not stop it", c do
       gone = draft(c.page, %{id: 0})
       assert {:ok, _} = update(c, [flush(gone, [settled("uri", 1)]), flush(c.draft, [settled("title", 1)])])

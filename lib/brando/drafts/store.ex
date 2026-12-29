@@ -171,6 +171,7 @@ defmodule Brando.Drafts.Store do
     query =
       case lock do
         :share -> from(e in query, lock: "FOR KEY SHARE")
+        :share_if_free -> from(e in query, lock: "FOR KEY SHARE SKIP LOCKED")
         :update -> from(e in query, lock: "FOR UPDATE")
       end
 
@@ -575,9 +576,12 @@ defmodule Brando.Drafts.Store do
 
   defp mark_collected(entry_id, flushes) do
     flushes = Enum.reject(flushes, &((&1[:edits] || []) == []))
-    # A new header needs its owner's row, which comes before any draft
-    owners = flushes |> Enum.map(& &1.draft.owner_id) |> Enum.uniq() |> Enum.sort()
-    owners = Enum.filter(owners, &hold_entry(User, &1, :share, "public"))
+    # A new header needs its owner's row, which comes before any draft. Not
+    # waited for: the entry being saved can be an account itself, and two
+    # accounts saving each other's edits would deadlock. One is held only by a
+    # save of that account, or its purge, and costs a mark.
+    owners = flushes |> Enum.map(& &1.draft.owner_id) |> Enum.uniq()
+    owners = Enum.filter(owners, &hold_entry(User, &1, :share_if_free, "public"))
     headers = flushes |> Enum.map(& &1.draft.id) |> lock_headers()
 
     for %{draft: draft, edits: edits} <- flushes,
@@ -585,7 +589,12 @@ defmodule Brando.Drafts.Store do
         do: put_marks(id, edits)
   end
 
-  defp marked_header(%{status: :open, writer: writer}, %{writer: writer, id: id}, _owners), do: id
+  # One the last save settled a moment ago, before the session heard of it: the
+  # draft that goes on from it takes the mark along (`take_marks/1`)
+  defp marked_header(%{status: status, writer: writer}, %{writer: writer, id: id}, _owners)
+       when status in [:open, :settled],
+       do: id
+
   defp marked_header(nil, draft, owners), do: if(draft.owner_id in owners, do: insert_closed!(draft))
   defp marked_header(_closed_or_taken, _draft, _owners), do: nil
 
