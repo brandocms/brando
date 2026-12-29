@@ -977,6 +977,24 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert {:ok, _} = Proposals.undo(proposal.id, c.user)
       assert for(child <- children.(), do: Map.delete(child, "datasource")) == before
     end
+
+    # An old module's form stored them so. The child is put back as a new row, and
+    # a save reads "" as nothing and nil as every extension
+    test "a removed child block whose text has an empty extension", c do
+      c = ProposalFixtures.multi_context(c)
+
+      extensions = fn ->
+        for uid <- c.child_uids, Repo.get_by(Brando.Content.Block, uid: uid), do: slot(uid, "info")["extensions"]
+      end
+
+      for {uid, values} <- Enum.zip(c.child_uids, [["", "bold"], [""], [nil]]),
+          do: put_slot!(uid, "info", %{"extensions" => values})
+
+      proposal = apply!(for(uid <- c.child_uids, do: %DeleteBlock{target: {Page, c.work.id}, block_uid: uid}), c.user)
+      assert extensions.() == []
+      assert {:ok, _} = Proposals.undo(proposal.id, c.user)
+      assert extensions.() == [["bold"], [], ["all"]]
+    end
   end
 
   # What the proposal replaced comes back as a save writes it now
@@ -1282,7 +1300,10 @@ defmodule Brando.Content.Proposals.UndoTest do
 
       # A date to come is scheduling
       date = DateTime.add(DateTime.utc_now(:second), 1, :day)
-      snapshot = Map.take(%{c.page | status: :pending, publish_at: date}, [:__struct__, :__meta__, :id, :status, :publish_at])
+
+      snapshot =
+        Map.take(%{c.page | status: :pending, publish_at: date}, [:__struct__, :__meta__, :id, :status, :publish_at])
+
       assert {:error, :forbidden} = Revisions.set_entry_to_snapshot(Page, c.page.id, snapshot, c.editor)
       assert %{status: :draft, publish_at: nil} = Repo.get!(Page, c.page.id)
     end

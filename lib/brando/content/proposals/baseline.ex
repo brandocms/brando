@@ -436,6 +436,7 @@ defmodule Brando.Content.Proposals.Baseline do
   #   * a caption without a text becomes none.
   #   * rich text is stored as browsers read it: `&` as `&amp;`, `<br/>` as `<br>`.
   #   * a link to an address lets go of the entry it pointed to.
+  #   * an empty text extension goes, and one that is none is every one.
   defp written(%schema{} = record, name, value, holder) when is_binary(value) do
     caption? = name == :title and schema in [Blocks.PictureBlock.Data, Blocks.VideoBlock.Data]
 
@@ -448,6 +449,10 @@ defmodule Brando.Content.Proposals.Baseline do
   end
 
   defp written(%{type: :link, link_type: :url} = var, :identifier_id, _id, _holder) when is_struct(var, Var), do: nil
+
+  defp written(%Blocks.TextBlock.Data{}, :extensions, extensions, _holder) when is_list(extensions),
+    do: for(extension <- extensions, extension != "", do: extension || "all")
+
   defp written(_record, _name, value, _holder), do: value
 
   defp rich_text?(%{type: type} = var, name, _holder) when is_struct(var, Var), do: type == :rich_text and name == :value
