@@ -70,7 +70,8 @@ defmodule Brando.Worker.EntryPublisher do
   # Publish an entry at its publish_at, or deactivate it at its unpublish_at,
   # through the context's update like a status change made by hand. A job
   # whose date has since moved (the entry was rescheduled after it was
-  # queued) or that no longer applies does nothing.
+  # queued) or that no longer applies does nothing. Asked here, and again
+  # under the entry's lock as it is saved (`save_if_due/6`).
   defp perform_tenant(
          %Oban.Job{
            args: %{
@@ -101,7 +102,9 @@ defmodule Brando.Worker.EntryPublisher do
   # A scheduled revision's time is its job's: moving it (in the revisions
   # drawer or the calendar) cancels the job and queues another. A job that
   # is no longer the revision's one waiting job, or whose time has not come,
-  # is stale and does nothing, so it cannot publish early. A job built
+  # is stale and does nothing, so it cannot publish early. Asked before the
+  # restore and again under the entry's lock, which moving or cancelling a
+  # schedule takes too. A job built
   # without a row (a test, a manual run) has nothing to compare with.
   defp current_revision_job?(%Oban.Job{id: nil}), do: true
 
@@ -135,7 +138,9 @@ defmodule Brando.Worker.EntryPublisher do
 
     schema = Module.concat(List.wrap(schema))
 
-    case Revisions.set_entry_to_revision(schema, id, revision, user, publish?: true) do
+    current? = fn -> current_revision_job?(job) end
+
+    case Revisions.set_entry_to_revision(schema, id, revision, user, publish?: true, still_current?: current?) do
       {:ok, new_entry} ->
         Logger.info("""
 
@@ -146,21 +151,23 @@ defmodule Brando.Worker.EntryPublisher do
         BrandoAdmin.LiveView.Listing.update_list_entries(schema)
         {:ok, new_entry}
 
+      # Moved or cancelled since the job looked: the schedule there is now,
+      # if any, has a job of its own.
+      {:error, :replaced} ->
+        :ok
+
       # An entry in the trash is not published. The schedule is dropped,
       # with a note in Activity, so a restore brings back the entry as it
       # was; an editor can schedule the revision again.
       {:error, :in_trash} ->
-        Revisions.drop_schedule_in_trash(schema, id, revision, user, fn -> current_revision_job?(job) end)
+        Revisions.drop_schedule_in_trash(schema, id, revision, user, current?)
         {:cancel, :in_trash}
 
       # The revision would bring back a block of a module in the trash:
       # trying again gives the same answer. The schedule is dropped, with a
       # note in Activity naming the module and the block.
       {:error, {:module_in_trash, refusal}} ->
-        Revisions.drop_schedule_with_trashed_module(schema, id, revision, user, refusal, fn ->
-          current_revision_job?(job)
-        end)
-
+        Revisions.drop_schedule_with_trashed_module(schema, id, revision, user, refusal, current?)
         {:cancel, :module_in_trash}
 
       # The revision no longer validates, such as a fragment key that no
@@ -257,12 +264,12 @@ defmodule Brando.Worker.EntryPublisher do
   end
 
   defp save_status(job, schema_module, entry, status, user, user_id, now) do
-    params = status_params(status, user, user_id, now)
-
-    context = schema_module.__modules__().context
     singular = schema_module.__naming__().singular
 
-    case apply(context, :"update_#{singular}", [entry.id, params, user]) do
+    case save_if_due(schema_module, entry.id, status, now, status_params(status, user, user_id, now), user) do
+      {:ok, :not_due} ->
+        :ok
+
       {:ok, _} ->
         Logger.info("""
 
@@ -280,6 +287,25 @@ defmodule Brando.Worker.EntryPublisher do
         {:error, reason}
     end
   end
+
+  # The entry may have been moved to another date, or set back to a draft,
+  # since the job read it. A save of it still being written is waited for.
+  defp save_if_due(schema_module, id, status, now, params, user) do
+    import Ecto.Query, only: [from: 2]
+
+    update = :"update_#{schema_module.__naming__().singular}"
+
+    Repo.transaction(fn ->
+      entry = Repo.one(from e in schema_module, where: e.id == ^id, lock: "FOR UPDATE")
+
+      if entry && is_nil(Map.get(entry, :deleted_at)) && due?(entry, status, now),
+        do: schema_module.__modules__().context |> apply(update, [id, params, user]) |> commit_or_rollback(),
+        else: :not_due
+    end)
+  end
+
+  defp commit_or_rollback({:ok, entry}), do: entry
+  defp commit_or_rollback({:error, reason}), do: Repo.rollback(reason)
 
   defp status_params("published", user, user_id, now) do
     # A user who is gone can't be the creator; the entry keeps its own
@@ -543,13 +569,13 @@ defmodule Brando.Worker.EntryPublisher do
   end
 
   defp release_failed_revision_schedule(
-         %Oban.Job{attempt: attempt, max_attempts: max_attempts},
+         %Oban.Job{attempt: attempt, max_attempts: max_attempts} = job,
          schema,
          id,
          revision
        )
        when is_integer(attempt) and is_integer(max_attempts) and attempt >= max_attempts do
-    Revisions.mark_revision_scheduled(schema, id, revision, false)
+    Revisions.release_schedule(schema, id, revision, fn -> current_revision_job?(job) end)
   end
 
   defp release_failed_revision_schedule(_job, _schema, _id, _revision), do: :ok
