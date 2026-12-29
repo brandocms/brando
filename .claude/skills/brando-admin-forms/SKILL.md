@@ -125,7 +125,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
 - What an association adds to that:
   - A pick is told by what it points to (`:pick` in `Rows.Grants`), so two
     editors' picks of one thing are one row. Send the pick itself (`{:pick,
-    row}`, `{:unpick, keys}`), never the whole selection.
+    row}`, `{:unpick, keys}`), never the whole selection. A click says which
+    of them it is, by what the browser showed (`SubformHelpers.pick?/2`): the
+    other editor's pick can be there before it.
   - A row the entry's query didn't load is `:unloaded`, not absent. Such a
     list takes no edits and gives the cast no params.
   - Ecto needs the stored `has_one` in the changeset's data to delete it, so
@@ -134,7 +136,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
     stamps on a stored row are no columns of the document. The sequence is
     the row's place in the cast.
   - A relation without `cast: true` that a form draws is cast by the form
-    (`Rows.cast_rest/4`).
+    (`Rows.cast_rest/4`), unless the changeset has cast it by then.
   - A gallery in a row is one leaf with all of its pictures.
 - The entry's own galleries still use the field sync topic: one ships as a
   value at once (`row_control?/2`), and an editor in it holds the incoming one

@@ -149,8 +149,9 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp stored_rows(ctx, list), do: with(rows when is_atom(rows) <- Rows.stored_rows(ctx.entry, list, ctx.names), do: [])
 
   # Ecto cannot take a row out of a relation that raises on a replace, unless
-  # the row itself says that it goes (`marked/4`), nor a has_one out of one
-  # that updates its row in place
+  # the row itself says that it goes (`marked/4`). Out of a has_one that updates
+  # its row in place it takes it by clearing the row's foreign key, and leaves
+  # a row nobody owns in its table.
   defp fixed?(%{on_replace: :raise} = spec), do: not marks?(spec)
   defp fixed?(spec), do: spec.kind == :assoc and spec.cardinality == :one and spec.on_replace == :update
 

@@ -1468,6 +1468,9 @@ entry: a map, a struct, or a function receiving the parent entry and the
 uploaded asset (`nil` when adding an empty entry). Without it, each entry
 starts as an empty struct of the related schema.
 
+A single file dropped on an entry replaces its image or video. The entry keeps
+the one it has until the file has arrived, and is saved with that.
+
 * `listing`: a summary component. It receives `@entry` (the related struct
   with its assets), `@dom_id` and `@target`. A button can change a field in
   place with `BrandoAdmin.Components.Form.Transformer.set_field(@target,
