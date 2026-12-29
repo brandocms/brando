@@ -630,17 +630,14 @@ defmodule Brando.Query.Runtime do
 
     case try_cache(query_key, cache_args) do
       {:miss, cache_key, ttl} ->
-        query =
-          run_list_query_reducer(
-            context,
-            Map.delete(args, :cache),
-            initial_query,
-            module
-          )
+        args = Map.delete(args, :cache)
 
-        result = Repo.all(query)
+        result =
+          Cache.Query.fill(cache_key, ttl, fn ->
+            context |> run_list_query_reducer(args, initial_query, module) |> Repo.all()
+          end)
+
         Tracing.set_attributes(%{"brando.cache": "miss", "brando.result_count": length(result)})
-        Brando.Cache.Query.put(cache_key, result, ttl)
         {:ok, result}
 
       {:hit, result} ->
@@ -761,9 +758,7 @@ defmodule Brando.Query.Runtime do
 
     case try_cache(query_key, cache_args) do
       {:miss, cache_key, ttl} ->
-        context
-        |> fetch_single(args, module, block, schema_atom)
-        |> cache_single(cache_key, ttl)
+        Cache.Query.fill(cache_key, ttl, fn -> fetch_single(context, args, module, block, schema_atom) end)
 
       {:hit, result} ->
         {:ok, result}
@@ -807,14 +802,6 @@ defmodule Brando.Query.Runtime do
         end
     end
   end
-
-  # A projection without the ID cannot be evicted when its row changes.
-  defp cache_single({:ok, %{id: id} = entry} = result, cache_key, ttl) when not is_nil(id) do
-    Brando.Cache.Query.put(cache_key, entry, ttl, id)
-    result
-  end
-
-  defp cache_single(result, _cache_key, _ttl), do: result
 
   def sanitize_ilike_pattern(text) when is_binary(text) do
     text

@@ -3,10 +3,18 @@ defmodule Brando.Cache.Query do
   Interactions with query cache
 
   Lists and singles are stored under the exact key from `hash_query/1`.
-  Store singles with `put/4`, which keeps the result ID alongside the value
-  so `evict_entry/2` can find every query that returned that entry. A single
-  without this ID is a miss. Evictions and clears operate on this node's
-  Cachex `:query` table, which a configured cache module must also use.
+  Fill a miss with `fill/3`. It stores a single with `put/4`, which keeps the
+  result ID alongside the value so `evict_entry/2` can find every query that
+  returned that entry. A single without this ID is a miss. Evictions and
+  clears operate on this node's Cachex `:query` table, which a configured
+  cache module must also use.
+
+  ## Reads that overlap a write
+
+  A read that began before a write has committed can end after the write's
+  last eviction, and would put the old rows back for the whole TTL, or until
+  the next write. `fill/3` leaves out what was read while the source's
+  queries were evicted: the next read stores it.
 
   ## Evict after commit
 
@@ -114,6 +122,46 @@ defmodule Brando.Cache.Query do
 
   def put({:single, _, _} = key, val, ttl, id), do: put(key, {:single, id, val}, ttl)
   def put({:tenant, _, {:single, _, _}} = key, val, ttl, id), do: put(key, {:single, id, val}, ttl)
+
+  @doc """
+  Runs `read` for a miss of `try_cache/2` and returns what it returns: the
+  entries of a list query, or a single query's `{:ok, entry}` or error. It is
+  cached under `key`, unless the queries of its source have been evicted since
+  `read` began, on this node: then it may be from before the write that did.
+  An entry selected without its ID is not cached, as no eviction finds it.
+  """
+  @spec fill(term(), term(), (-> result)) :: result when result: term()
+  def fill(key, ttl, read) do
+    before = evictions(key)
+    result = read.()
+
+    if evictions(key) == before do
+      store(key, result, ttl)
+      if evictions(key) != before, do: @cache_module.del(:query, key)
+    end
+
+    result
+  end
+
+  defp store({:tenant, _, {:single, _, _}} = key, result, ttl), do: store_single(key, result, ttl)
+  defp store({:single, _, _} = key, result, ttl), do: store_single(key, result, ttl)
+  defp store(key, entries, ttl), do: put(key, entries, ttl)
+
+  defp store_single(key, {:ok, %{id: id} = entry}, ttl) when not is_nil(id), do: put(key, entry, ttl, id)
+  defp store_single(_key, _result, _ttl), do: nil
+
+  # The last eviction of the key's source, of its whole site and of every site.
+  # An eviction is marked before it deletes, so a fill that stores after the
+  # deletion sees the mark, and one that stored before it is deleted.
+  defp evictions(key) do
+    {prefix, _source} = source = source_of(key)
+    Enum.map([:all, prefix, source], &@cache_module.get(:cache, {__MODULE__, :evicted, &1}))
+  end
+
+  defp mark_evicted(scope), do: @cache_module.put(:cache, {__MODULE__, :evicted, scope}, System.unique_integer())
+
+  defp source_of({:tenant, prefix, {_type, source, _hash}}), do: {prefix, source}
+  defp source_of({_type, source, _hash}), do: {nil, source}
 
   @doc """
   Caches no query result, and reads none from the cache, for the rest of the
@@ -274,6 +322,8 @@ defmodule Brando.Cache.Query do
 
   # `:all`, a site's prefix, or nil for the unprefixed entries
   defp clear_scope(:all) do
+    mark_evicted(:all)
+
     case Cachex.clear(:query) do
       {:ok, count} -> count
       _ -> 0
@@ -281,6 +331,7 @@ defmodule Brando.Cache.Query do
   end
 
   defp clear_scope(prefix) do
+    mark_evicted(prefix)
     {:ok, keys} = Cachex.keys(:query)
     keys = Enum.filter(keys, &(prefix_of(&1) == prefix))
     Enum.each(keys, &Cachex.del(:query, &1))
@@ -317,6 +368,7 @@ defmodule Brando.Cache.Query do
   @spec perform_eviction(:list | :single, binary(), term()) :: :ok
   defp perform_eviction(type, source, value_pattern \\ :_) do
     key_pattern = Brando.Tenant.cache_key({type, source, :_})
+    key_pattern |> source_of() |> mark_evicted()
     pattern = entry(key: key_pattern, value: value_pattern, _: :_)
 
     # Respect Cachex key locks without enabling transactions on the default cache.

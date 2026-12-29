@@ -33,9 +33,7 @@ defmodule Brando.Pages.FragmentQuery do
 
     case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
       {:miss, cache_key, ttl} ->
-        fragments = Repo.all(query)
-        QueryCache.put(cache_key, fragments, ttl)
-        {:ok, fragments}
+        {:ok, QueryCache.fill(cache_key, ttl, fn -> Repo.all(query) end)}
 
       {:hit, fragments} ->
         {:ok, fragments}

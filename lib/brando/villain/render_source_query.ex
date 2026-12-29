@@ -39,23 +39,27 @@ defmodule Brando.Villain.RenderSourceQuery do
   def get_module(nil, _opts), do: nil
 
   def get_module(id, opts) do
-    RenderScope.fetch({__MODULE__, :module, id, opts}, fn ->
-      query_key = {:list, @module_schema.__schema__(:source), Map.put(opts, :render_module_id, id)}
+    RenderScope.fetch({__MODULE__, :module, id, opts}, fn -> fetch_module(id, opts) end)
+  end
 
-      case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
-        {:miss, cache_key, ttl} ->
-          {:ok, modules} = list_modules(opts)
-          entry = Enum.find(modules, &(&1.id == id))
-          QueryCache.put(cache_key, entry, ttl)
-          entry
+  defp fetch_module(id, opts) do
+    query_key = {:list, @module_schema.__schema__(:source), Map.put(opts, :render_module_id, id)}
 
-        {:hit, entry} ->
-          entry
+    case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
+      {:miss, cache_key, ttl} ->
+        QueryCache.fill(cache_key, ttl, fn -> find_module(id, opts) end)
 
-        :no_cache ->
-          load_module(id, opts)
-      end
-    end)
+      {:hit, entry} ->
+        entry
+
+      :no_cache ->
+        load_module(id, opts)
+    end
+  end
+
+  defp find_module(id, opts) do
+    {:ok, modules} = list_modules(opts)
+    Enum.find(modules, &(&1.id == id))
   end
 
   defp load_module(id, opts) do
@@ -103,9 +107,7 @@ defmodule Brando.Villain.RenderSourceQuery do
 
     case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
       {:miss, cache_key, ttl} ->
-        entries = Repo.all(query)
-        QueryCache.put(cache_key, entries, ttl)
-        {:ok, entries}
+        {:ok, QueryCache.fill(cache_key, ttl, fn -> Repo.all(query) end)}
 
       {:hit, entries} ->
         {:ok, entries}
