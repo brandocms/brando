@@ -2463,7 +2463,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     do: marks |> mark_list(path, value, by) |> only_held(diff)
 
   defp mark_field(marks, path, _value, was, _diff, {:merged, _} = by), do: mark_merged(marks, path, was, by)
-  defp mark_field(marks, path, _value, _was, _diff, by), do: Authors.put(marks, Authors.address(path), by)
+
+  defp mark_field(marks, path, value, _was, _diff, by) do
+    address = Authors.address(path)
+    marks |> Authors.put(address, by) |> mark_rows_set(address, value, by)
+  end
+
+  # A list set whole has its new rows from whoever set it, also when it is
+  # changed row by row from then on
+  defp mark_rows_set(marks, address, [%{} | _] = rows, by) do
+    {key, above} = List.pop_at(address, -1)
+    names = Enum.map(rows, &row_key(&1, key))
+
+    if :none in names or repeated?(names),
+      do: marks,
+      else:
+        for(
+          {row, name} <- Enum.zip(rows, names),
+          not saved_row?(row),
+          reduce: marks,
+          do: (marks -> Authors.put(marks, above ++ [{key, name}], by))
+        )
+  end
+
+  defp mark_rows_set(marks, _address, _value, _by), do: marks
 
   # Text the session merged is everyone's who wrote some of it: whoever added
   # the block or the row too, unless its text was empty.
@@ -2561,7 +2584,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     was = if is_list(was), do: was
 
     if :none in Enum.map(rows ++ (was || []), &row_key(&1, key)),
-      do: Authors.put(marks, above ++ [key], by),
+      do: marks |> Authors.put(above ++ [key], by) |> mark_rows_set(above ++ [key], rows, by),
       else: mark_rows(marks, key, was, rows, at)
   end
 

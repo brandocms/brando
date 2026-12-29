@@ -364,6 +364,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
 
       assert {images.(:ann), images.(:bob)} == {[1], [2]}
     end
+
+    # Pictures there are two of have no names, so the one who takes one out sets
+    # the list. The rest have names then.
+    test "a list somebody set whole in a colleague's new block is theirs with its rows" do
+      pictures = &for(image <- &1, do: %{"image_id" => image})
+      gallery = %{"config_target" => "default", "gallery_objects" => pictures.([1, 1, 2])}
+      ref = %{"uid" => "n-ref", "name" => "album", "gallery" => gallery, "data" => %{"type" => "gallery", "data" => %{}}}
+      path = ["block", {:at, "refs", {"uid", "n-ref"}, []}, {:map, "gallery", %{}}, "gallery_objects"]
+      insert = {:insert, "n", :end, %{"block" => new_block("n", %{"refs" => [ref]})}}
+      ops = [{:ann, insert}, {:bob, set("n", path, pictures.([1, 2]))}]
+
+      [anns, bobs] = for who <- [:ann, :bob], [ref] = root(own(ops, who), "n")["refs"], do: ref["gallery"]
+      assert anns == %{"config_target" => "default"}
+      assert bobs == %{"gallery_objects" => pictures.([1, 2])}
+
+      # one Ann adds then is hers, and the rest still his
+      added = pictures.([1, 2, 3])
+      ops = ops ++ [{:ann, set("n", path, {:list, pictures.([1, 2]), added})}]
+
+      [anns, bobs] =
+        for who <- [:ann, :bob], [ref] = root(own(ops, who), "n")["refs"], do: ref["gallery"]["gallery_objects"]
+
+      assert {anns, bobs} == {pictures.([3]), pictures.([1, 2])}
+    end
   end
 
   describe "where blocks are" do

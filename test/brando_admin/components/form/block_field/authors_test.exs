@@ -69,6 +69,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
       assert Ops.marks(state, "a") == %{@anchor => [by(:ann, 2), by(:bob)]}
       # and to one alone once the text is replaced
       assert state |> apply_all([{set("a", @anchor, "C"), by(:cat)}]) |> who("a", @anchor) == [:cat]
+
+      # to whoever set the value it is in, too: what a slot was filled with
+      ref = ["block", {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}]
+      picked = %{"type" => "picture", "data" => %{"alt" => "A"}}
+      alt = ref ++ ["data", "data", "alt"]
+
+      state =
+        apply_all(rows(), [{set("a", ref ++ ["data"], picked), by(:ann)}, {set("a", alt, "AB"), merged.(:bob, 1)}])
+
+      assert who(state, "a", Authors.address(alt)) == [:bob, :ann]
     end
 
     test "an op leaves as it is keeps its author" do
