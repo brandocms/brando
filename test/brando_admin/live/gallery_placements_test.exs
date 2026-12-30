@@ -462,9 +462,12 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       hook(a, "open_config_modal", %{"key" => configured})
       hook(a, "open_image_editor", %{"key" => copied})
       copied = copy_reply(a, copy)
+      elements = fn -> a |> render() |> Floki.parse_document!() |> Floki.attribute("#{@photos} figure", "id") end
+      drawn = elements.()
 
       save(if c.saver == :own, do: a, else: b)
       await(fn -> Enum.all?(new, &(&1 not in keys(a))) end)
+      assert elements.() == drawn
       popover = a |> render() |> Floki.parse_document!() |> Floki.find("#{@photos} .gallery-text-editor")
       assert [params] = Floki.attribute(popover, "data-params")
 
