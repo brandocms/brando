@@ -18,6 +18,7 @@ function setup(t) {
     const root = {
       dataset: { textSession: epoch },
       contains: el => !!el?.isConnected,
+      closest: () => null,
       querySelector: () => null,
       addEventListener: (event, fn) => { handlers[event] = fn },
     }

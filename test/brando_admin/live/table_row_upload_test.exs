@@ -763,6 +763,31 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
+  for row <- [:new, :saved], since <- [:unsaved, :saved] do
+    test "a name changed since the session died stays as it is when the other editor is late (#{row} row, #{since})", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      if unquote(row) == :saved, do: save_and_stay(a)
+      shows(b, c, ~w(Alice Bob Carol))
+      set(a, c.uid, name_path(2), "Caroline")
+      set(b, c.uid, name_path(0), "Alicia")
+      pick(b, c, portrait(b, 2))
+      for view <- [a, b], do: shows(view, c, ~w(Alicia Bob Caroline))
+
+      hold(b)
+      kill_session(c.page)
+      await_joined(a, c.page)
+      set(a, c.uid, name_path(2), "Carolina")
+      if unquote(since) == :saved, do: save_and_stay(a)
+      release(b)
+      await_joined(b, c.page)
+
+      for view <- [a, b], do: shows(view, c, ~w(Alicia Bob Carolina))
+      save_and_stay(b)
+      assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carolina", c.image.id}]
+    end
+  end
+
   # B comes back with the rows from before a save it never heard of. What was
   # typed is handled before the rows it reads again are in its form.
   test "typing that crosses the return to a new session keeps a row saved meanwhile", c do

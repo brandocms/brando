@@ -231,6 +231,9 @@ defmodule Brando.EditSession do
     * `:unconfirmed` — `{confirmed, ops}`: the state the last session had
       confirmed to the caller, and the ops of the caller it had not. They
       say what `state` changes in a table (`Ops.carry/4`).
+    * `:own` — `state` with only the caller's own unsaved work, where it
+      holds other editors' too. A session that has the field already takes
+      this: it can have newer from them.
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """
@@ -1957,11 +1960,8 @@ defmodule Brando.EditSession do
 
   defp do_join(session, pid, field, base, held, opts) do
     rebase? = opts[:rebase] == true
-    # Someone who may not change the entry brings nothing into the session,
-    # not even through a rejoin with work it holds.
-    {held, held_base} = if opts[:read_only], do: {base, base}, else: {held, opts[:held_base] || base}
-
     before = Data.state(session.data, field)
+    {held, held_base} = brought(held, base, before, opts)
 
     case Data.join(session.data, field, base, held, held_base, opts) do
       {result, data} when result in [:seeded, :joined] ->
@@ -1986,6 +1986,18 @@ defmodule Brando.EditSession do
 
       {:mismatch, data} ->
         {{:error, :base_mismatch}, %{session | data: data}}
+    end
+  end
+
+  # Someone who may not change the entry brings nothing into the session,
+  # not even through a rejoin with work it holds. Everybody's work is for a
+  # session that begins with it: one that went on without the joiner can have
+  # newer from the others.
+  defp brought(held, base, before, opts) do
+    cond do
+      opts[:read_only] -> {base, base}
+      before && opts[:own] -> {opts[:own], opts[:held_base] || base}
+      true -> {held, opts[:held_base] || base}
     end
   end
 

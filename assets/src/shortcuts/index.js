@@ -26,6 +26,7 @@ import {
   matches,
 } from './registry'
 import { flushPendingEdits } from '../hooks/Form/saveForm.js'
+import { besideBlocks } from '../hooks/PushSource/index.js'
 
 const handlers = new Map()
 const sequencer = createSequencer()
@@ -145,7 +146,7 @@ function builtIn(app, id) {
       // has lost the focus, out of sight. A held key's repeats are too, and
       // change nothing: each would take one more change back, past the one
       // the editor meant.
-      if (field.dataset[`${id}At`] && !event?.repeat) app.liveSocket.execJS(field, field.dataset[id])
+      if (field.dataset[`${id}At`] && !event?.repeat) app.liveSocket.execJS(besideBlocks(field) || field, field.dataset[id])
       return true
     }
   }

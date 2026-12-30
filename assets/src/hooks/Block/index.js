@@ -1,6 +1,7 @@
 import autosize from 'autosize'
 import { fieldOf } from '../../Presence/fieldPresence'
 import pending from '../../Presence/pending'
+import { beside } from '../PushSource'
 
 const PRESENCE_THROTTLE_MS = 500
 // Focus-settle delay before telling the server focus left the block — long
@@ -80,9 +81,10 @@ export default () => ({
   },
 
   // With no connection there is nobody to tell: the server let go of this
-  // editor's place when it lost it.
+  // editor's place when it lost it. Not pushed from the block, which would lock
+  // the blocks in it (`PushSource`).
   pushPresence(event, payload) {
-    this.pushEvent(event, payload).catch(() => {})
+    beside(this).pushEvent(event, payload).catch(() => {})
   },
 
   autosizeElements() {

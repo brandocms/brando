@@ -76,7 +76,7 @@ const openPreview = async page => {
 // The chooser and history drawer need their own server replies to open.
 // Let those through while keeping the real bind result from the field.
 async function holdBind(page) {
-  await page.locator('.brando-form').evaluate(el => window.liveSocket.owner(el, view => {
+  await page.locator('.brando-form > [data-push-source]').evaluate(el => window.liveSocket.owner(el, view => {
     const hook = view.getHook(el)
     const push = hook.pushEventTo.bind(hook)
     hook.pushEventTo = (...args) => {
@@ -393,7 +393,7 @@ async function refuseNextBind(input) {
   // Request an unknown path once. The server refuses the binding and the
   // real input must return to ordinary block validation, even after blur.
   await input.evaluate(el => window.liveSocket.owner(el, view => {
-    const hook = view.getHook(el.closest('.brando-form'))
+    const hook = view.getHook(el.closest('.brando-form').querySelector('[data-push-source]'))
     const push = hook.pushEventTo.bind(hook)
     hook.pushEventTo = (target, event, payload, reply) => {
       if (event === 'shared_text' && payload.bind) {

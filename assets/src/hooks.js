@@ -47,6 +47,7 @@ import NavigationHook from './hooks/Navigation'
 import NoteComposerHook from './hooks/NoteComposer'
 import PublishClosestInputHook from './hooks/PublishClosestInput'
 import PublishInputHook from './hooks/PublishInput'
+import PushSourceHook from './hooks/PushSource'
 import PreviewChoicesHook from './hooks/PreviewChoices'
 import RememberScrollPositionHook from './hooks/RememberScrollPosition'
 import SelectFilterHook from './hooks/SelectFilter'
@@ -133,6 +134,7 @@ export default (app) => {
     'Brando.NoteComposer': NoteComposerHook(app),
     'Brando.PublishClosestInput': PublishClosestInputHook(app),
     'Brando.PublishInput': PublishInputHook(app),
+    'Brando.PushSource': PushSourceHook(app),
     'Brando.PreviewChoices': PreviewChoicesHook(app),
     'Brando.RememberScrollPosition': RememberScrollPositionHook(app),
     'Brando.SelectFilter': SelectFilterHook(app),

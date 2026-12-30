@@ -19,3 +19,15 @@
 - A recovery copy says when its text was typed in a revision that was open as a working copy.
 
 - What you type in a block right after you press save stays on the screen. The block could go back to the text that was saved, while the form had the new one.
+
+- An entry moved to another row of its module keeps its fields on the screen. Moved while the page was sending something else, by you or by a colleague, it could be drawn with empty ones, and what you typed in those was lost.
+
+- Dragging an entry in a row that another one is just leaving no longer takes the page down.
+
+- An editor whose blocks were closed for a while, or whose page was slow to come back after a lost edit session, no longer puts colleagues' older text back over what they have written since.
+
+- What you type right before you undo a move or a deletion of an entry stays on the screen, as does what you type while the blocks are drawn again after a revision is activated.
+
+- Once blocks that were closed can be edited again, the page no longer sends all it holds with every key.
+
+- Footnotes, and a block edited on the website, say so when they can't be edited for a while. They took no clicks and gave no reason.

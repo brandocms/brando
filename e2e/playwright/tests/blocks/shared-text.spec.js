@@ -38,7 +38,7 @@ const ready = async input => {
 }
 
 const holdBind = async other => {
-  await other.locator('.brando-form').evaluate(el => {
+  await other.locator('.brando-form > [data-push-source]').evaluate(el => {
     window.liveSocket.owner(el, view => {
       const hook = view.getHook(el)
       hook.handleEvent('b:text', () => { window.peerArrived = true })
@@ -889,7 +889,7 @@ test.describe('Shared text', () => {
       }
       await remove(other, first)
       // Both copies must reach the session before the waiting editor binds.
-      await page.locator('.brando-form').evaluate(el => {
+      await page.locator('.brando-form > [data-push-source]').evaluate(el => {
         window.liveSocket.owner(el, view => {
           const hook = view.getHook(el)
           const push = hook.pushEventTo.bind(hook)

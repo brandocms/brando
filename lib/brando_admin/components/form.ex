@@ -360,7 +360,7 @@ defmodule BrandoAdmin.Components.Form do
   # A block field is without its session, and takes nothing (`BlockField`). The page
   # sends what it has typed there once more, which is kept in a draft.
   def update(%{event: "block_session", field: field, closed?: true}, socket),
-    do: {:ok, socket |> update(:closed_fields, &[field | &1]) |> ask_for_typing()}
+    do: {:ok, socket |> update(:closed_fields, &[field | List.delete(&1, field)]) |> ask_for_typing()}
 
   def update(%{event: "block_session", field: field, closed?: false}, socket),
     do: {:ok, update(socket, :closed_fields, &List.delete(&1, field))}
@@ -4887,6 +4887,8 @@ defmodule BrandoAdmin.Components.Form do
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
         <%!-- Saves are pushed from this one, see `saveForm.js` --%>
         <span id={"#{@id}-save-source"} data-save-source phx-target={@myself} hidden></span>
+        <%!-- Pushes that would lock the blocks go from this one, see `PushSource` --%>
+        <span id={"#{@id}-push-source"} data-push-source phx-hook="Brando.PushSource" hidden></span>
         <.follow_frame id={@id} />
         <div class={["form-content", @live_preview_active? && "with-live-preview"]}>
           <EntryHeader.header
