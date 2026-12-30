@@ -691,25 +691,39 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   test "a keystroke that waits behind the copy's save goes along to the entry's session", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
-    form = "#entry_block_form-three"
-    path = text_path()
-    params = c.a |> render() |> form_params(form) |> put_in(path, "<p>Behind the save</p>") |> Map.put("_target", path)
-    value = Plug.Conn.Query.encode(params)
-    payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(c.a, form)}
-    keystroke = %Phoenix.Socket.Message{topic: "lv:" <> c.a.id, event: "event", ref: nil, payload: payload}
-
-    in_update(c.a, fn changeset ->
-      send(self(), keystroke)
-      changeset
-    end)
-
-    save(c.a)
+    save_before(c.a, "three", "<p>Behind the save</p>")
     assert List.last(stored(c.article)) == {"three", nil, "<p>three</p>"}
     assert unsaved(c.article, "three") == [c.ann.id]
     for view <- [c.a, c.b], do: await(fn -> shown_text(view, "three") == "<p>Behind the save</p>" end)
 
     save(c.b)
     assert List.last(stored(c.article)) == {"three", nil, "<p>Behind the save</p>"}
+  end
+
+  # The block that is saved gets its saved row then, and the keystroke has gone by
+  test "a keystroke that waits behind a save stays in its block, which the save has written", c do
+    for text <- ["<p>Behind the save</p>", "<p>Behind the next</p>"] do
+      type(c.a, "three", "<p>Saved</p>")
+      save_before(c.a, "three", text)
+      assert List.last(stored(c.article)) == {"three", nil, "<p>Saved</p>"}
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, "three") == text end)
+    end
+  end
+
+  defp save_before(view, uid, text) do
+    form = "#entry_block_form-#{uid}"
+    path = text_path()
+    params = view |> render() |> form_params(form) |> put_in(path, text) |> Map.put("_target", path)
+    value = Plug.Conn.Query.encode(params)
+    payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(view, form)}
+    keystroke = %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", ref: nil, payload: payload}
+
+    in_update(view, fn changeset ->
+      send(self(), keystroke)
+      changeset
+    end)
+
+    save(view)
   end
 
   defp form_assigns(view) do

@@ -17,3 +17,5 @@
 - When the server has lost the unsaved blocks of an entry and can't start on them again, the form says so and doesn't save until it can.
 
 - A recovery copy says when its text was typed in a revision that was open as a working copy.
+
+- What you type in a block right after you press save stays on the screen. The block could go back to the text that was saved, while the form had the new one.

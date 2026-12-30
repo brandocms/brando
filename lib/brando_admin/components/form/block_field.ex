@@ -2038,7 +2038,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The op is the one field and the store is right, but the block's own form
   # took the old values: show the root from the store again. Only a keystroke
   # that arrives within a round trip of the refresh can have crossed it, or
-  # one that still holds a table row removed here (`shown`: the store before).
+  # one that still holds a table row removed here (`shown`: the store before). The
+  # same goes for the row a block gets after a save (`reseed/2`).
   defp recheck_after_race(socket, op, shown) when elem(op, 0) in [:set_field, :set_fields, :update] do
     uid = elem(op, 1)
     ops = socket.assigns.block_ops
@@ -2238,22 +2239,27 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # it with another value while the copy is open (`SharedText.follow_saves/1`).
   defp only_changes(%Ops{} = ops, saved, :copy) do
     diffs =
-      Map.new(ops.diffs, fn {uid, diff} ->
-        root? = uid in ops.order
-        block = if root?, do: diff["block"] || %{}, else: diff
-        changed = if saved[uid] && ops.statuses[uid] == :persisted, do: differing(block, saved[uid]), else: block
-
-        cond do
-          Map.drop(changed, Ops.not_input()) == %{} -> {uid, %{}}
-          root? -> {uid, Map.put(diff, "block", changed)}
-          true -> {uid, changed}
-        end
+      Enum.flat_map(ops.diffs, fn {uid, diff} ->
+        if saved[uid] != nil and ops.statuses[uid] == :persisted,
+          do: changes_in(uid, diff, saved[uid], uid in ops.order),
+          else: [{uid, diff}]
       end)
 
-    %{ops | diffs: diffs}
+    %{ops | diffs: Map.new(diffs)}
   end
 
   defp only_changes(ops, _saved, _source), do: ops
+
+  # Of a root, `diff` is its row's
+  defp changes_in(uid, diff, was, root?) do
+    changed = differing(if(root?, do: diff["block"] || %{}, else: diff), was)
+
+    cond do
+      Map.drop(changed, Ops.not_input()) == %{} -> []
+      root? -> [{uid, Map.put(diff, "block", changed)}]
+      true -> [{uid, changed}]
+    end
+  end
 
   defp differing(%{} = now, %{} = was) do
     for {key, value} <- now, key in Ops.not_input() or Map.fetch(was, key) != {:ok, value}, into: %{} do
@@ -3508,11 +3514,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         if uid in changed, do: {uid, materialized_form(socket, state, uid)}, else: {uid, form}
       end)
 
-    for {uid, form} <- forms, scope == :all or uid in changed or not holds_persisted?(socket, form) do
-      send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
-    end
+    again = for {uid, form} <- forms, scope == :all or uid in changed or not holds_persisted?(socket, form), do: form
 
     socket
+    |> reseed(again)
     |> assign(:seed_forms, Map.merge(forms, seeds_for_new_roots(socket, state, Map.keys(forms))))
     |> assign_ops(state)
     |> clear_undo()
@@ -3520,17 +3525,28 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp reseed_from_rows(socket, entry_blocks_forms, base, scope) do
-    for form <- entry_blocks_forms, scope == :all or not holds_persisted?(socket, form) do
-      send_update(Block, id: "block-#{get_form_block_uid(form)}", event: "replace_form", form: form)
-    end
+    again = for form <- entry_blocks_forms, scope == :all or not holds_persisted?(socket, form), do: form
 
     socket
+    |> reseed(again)
     |> assign(:seed_forms, Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1}))
     |> assign_ops(base)
     # bin snapshots don't survive a save — the save deleted the underlying
     # rows, so their captured db ids are stale.
     |> clear_undo()
     |> blocks_changed(false)
+  end
+
+  # A keystroke can be on its way from one of them. It gets here before the form gets
+  # there, and the block would show the row without it (`recheck_after_race/3`).
+  defp reseed(socket, forms) do
+    uids = Enum.map(forms, &get_form_block_uid/1)
+
+    for {uid, form} <- Enum.zip(uids, forms),
+        do: send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
+
+    refreshed_at = Map.new(uids, &{&1, System.monotonic_time(:millisecond)})
+    assign(socket, :refreshed_at, Map.merge(socket.assigns[:refreshed_at] || %{}, refreshed_at))
   end
 
   # Whether the mounted root behind `form` (freshly loaded after a save)
