@@ -591,6 +591,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/tours/create", BrandoAdmin.RowsTest.TourFormLive, :create
     live "/tours/update/:entry_id", BrandoAdmin.RowsTest.TourFormLive, :update
     live "/tours/update/:entry_id/cards", BrandoAdmin.RowsTest.TourFormLive, :cards
+    live "/tours/update/:entry_id/grid_cards", BrandoAdmin.RowsTest.TourFormLive, :grid_cards
     live "/tours/update/:entry_id/locked_photos", BrandoAdmin.RowsTest.TourFormLive, :locked_photos
     live "/tours/update/:entry_id/title_only", BrandoAdmin.RowsTest.TourFormLive, :title_only
     live "/brochures/create", BrandoAdmin.RowsTest.BrochureFormLive, :default

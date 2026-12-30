@@ -78,6 +78,12 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       socket
     end
 
+    # What the page says of the text of the placement `key`
+    defp text(socket, key, kind, value \\ nil) do
+      [uid] = for {uid, ^key} <- socket.assigns.named, do: uid
+      %{"uid" => uid, "kind" => kind, "value" => value}
+    end
+
     test "keeps a separate override for an image and a video with the same id", ctx do
       socket = update_gallery_block(ctx.gallery, ctx.overrides)
       id = to_string(ctx.shared_id)
@@ -355,7 +361,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
         Diff.render(socket, render_objects(socket.assigns), Diff.new_fingerprints(), Diff.new_components())
 
       socket = %{socket | assigns: %{socket.assigns | __changed__: %{}}}
-      params = %{"type" => "image", "id" => to_string(ctx.shared_id), "kind" => "alt"}
+      params = text(socket, {:image, to_string(ctx.shared_id), nil}, "alt")
       {:noreply, socket} = GalleryBlock.handle_event("open_text_editor", params, socket)
       {patch, _, _} = Diff.render(socket, render_objects(socket.assigns), prints, components)
       full = Jason.encode!(full)
@@ -406,7 +412,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       {:noreply, socket} =
         GalleryBlock.handle_event(
           "save_object_text",
-          %{"type" => "image", "id" => id, "kind" => "caption", "value" => "<p><em>Rich</em></p>"},
+          text(socket, {:image, id, nil}, "caption", "<p><em>Rich</em></p>"),
           socket
         )
 
@@ -418,7 +424,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       # A video's caption is its own field, so its title keeps naming the player.
       GalleryBlock.handle_event(
         "save_object_text",
-        %{"type" => "video", "id" => id, "kind" => "caption", "value" => "<p>Film</p>"},
+        text(socket, {:video, id, nil}, "caption", "<p>Film</p>"),
         socket
       )
 
@@ -434,7 +440,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       GalleryBlock.handle_event(
         "save_object_text",
-        %{"type" => "image", "id" => id, "kind" => "alt", "value" => " "},
+        text(socket, {:image, id, nil}, "alt", " "),
         socket
       )
 
@@ -445,7 +451,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert {:noreply, _} =
                GalleryBlock.handle_event(
                  "save_object_text",
-                 %{"type" => "video", "id" => id, "kind" => "alt", "value" => "x"},
+                 text(socket, {:video, id, nil}, "alt", "x"),
                  socket
                )
 
@@ -612,9 +618,11 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       {:noreply, socket} =
         GalleryBlock.handle_event(
           "open_text_editor",
-          %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption"},
+          text(socket, {:image, id, 1}, "caption"),
           socket
         )
+
+      saved = text(socket, {:image, id, 1}, "caption", "<p>Edited</p>")
 
       # The second object is now first, and its caption with it
       [first, second] = ctx.repeated.gallery_objects
@@ -639,12 +647,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       socket = update_gallery_block(socket, ref_form, block_form)
       assert %{placement: 0} = socket.assigns.text_editor
 
-      # A save sent before the browser saw the reorder still names placement 1
-      GalleryBlock.handle_event(
-        "save_object_text",
-        %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption", "value" => "<p>Edited</p>"},
-        socket
-      )
+      # A save sent before the browser saw the reorder
+      GalleryBlock.handle_event("save_object_text", saved, socket)
 
       assert_receive {:phoenix, :send_update, {{Block, "block-galleryblk"}, %{event: "update_ref_data", ref_data: data}}}
       assert Enum.map(data.gallery_object_overrides, &{&1.placement, &1.title}) == [{0, "<p>Edited</p>"}, {1, "First"}]
@@ -662,7 +666,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       {:noreply, socket} =
         GalleryBlock.handle_event(
           "open_text_editor",
-          %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption"},
+          text(socket, {:image, id, 1}, "caption"),
           socket
         )
 
@@ -670,7 +674,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       GalleryBlock.handle_event(
         "save_object_text",
-        %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption", "value" => "<p>Edited</p>"},
+        text(socket, {:image, id, 1}, "caption", "<p>Edited</p>"),
         socket
       )
 

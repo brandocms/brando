@@ -9,8 +9,10 @@ defmodule Brando.Galleries do
   import Ecto.Query
 
   alias Brando.Authorization.Boundary
+  alias Brando.Content.Usage
   alias Brando.Galleries.Gallery
   alias Brando.Users.User
+  alias Ecto.Changeset
 
   @type id :: binary | integer
   @type changeset :: changeset
@@ -120,6 +122,39 @@ defmodule Brando.Galleries do
 
   defp used_by?(schema, gallery_id, _except),
     do: Brando.Repo.one(from(s in schema, where: s.gallery_id == ^gallery_id, select: 1, limit: 1)) == 1
+
+  @doc """
+  `owner`, a changeset that clears its gallery `field` or puts another
+  gallery there. Ecto deletes the one it had, unless something else shows
+  that too (`Brando.Content.Usage.used_elsewhere?/3`): then the field alone
+  lets go of it.
+
+  This is decided in the write, with the gallery locked. So an entry that has
+  begun to show it since `owner` was made counts, and one that is about to
+  waits.
+  """
+  def keep_shared(%Changeset{data: data, changes: changes} = owner, field) do
+    case {Map.get(data, field), changes} do
+      {_, %{^field => %Changeset{action: :update}}} -> owner
+      {%Gallery{id: id}, %{^field => _}} -> Changeset.prepare_changes(owner, &let_go(&1, field, id))
+      _ -> owner
+    end
+  end
+
+  defp let_go(%Changeset{data: %schema{} = data} = owner, field, id) do
+    key = schema.__schema__(:association, field).owner_key
+    Brando.Repo.one(from(g in Gallery, where: g.id == ^id, select: g.id, lock: "FOR UPDATE"))
+
+    if Usage.used_elsewhere?(:gallery, id, {schema, key, data.id}) do
+      owner = %{owner | data: Map.put(data, field, nil)}
+
+      if match?(%{^field => %Changeset{action: :insert}}, owner.changes),
+        do: owner,
+        else: owner |> Changeset.delete_change(field) |> Changeset.put_change(key, nil)
+    else
+      owner
+    end
+  end
 
   @gallery_preloads [gallery_objects: [:image, video: [:thumbnail]]]
 

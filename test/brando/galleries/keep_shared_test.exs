@@ -1,0 +1,82 @@
+defmodule Brando.Galleries.KeepSharedTest do
+  # Not async: commits outside the sandbox
+  use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Galleries
+  alias Brando.Galleries.Gallery
+  alias Brando.RowsTest.Tour
+  alias Brando.RowsTest.TourStop
+  alias Brando.Test.CommittedRows
+  alias BrandoIntegration.Repo
+  alias Ecto.Adapters.SQL.Sandbox
+
+  setup do
+    before = CommittedRows.last_ids()
+    on_exit(fn -> CommittedRows.delete_since!(before) end)
+
+    committed(fn ->
+      gallery = Repo.insert!(%Gallery{config_target: "default"})
+      tour = Repo.insert!(%Tour{title: "Tour"})
+
+      [one, two] =
+        for id <- [gallery.id, nil], do: Repo.insert!(%TourStop{label: "Stop", tour_id: tour.id, photos_id: id})
+
+      %{gallery: gallery, one: Repo.preload(one, :photos), two: two}
+    end)
+  end
+
+  test "a gallery stays when a write that isn't committed yet begins to show it", c do
+    test = self()
+
+    showing =
+      Task.async(fn ->
+        committed(fn ->
+          Repo.transaction(fn ->
+            Repo.update!(Ecto.Changeset.change(c.two, photos_id: c.gallery.id))
+            send(test, :written)
+            assert_receive :commit, 30_000
+          end)
+        end)
+      end)
+
+    assert_receive :written, 30_000
+
+    clearing =
+      Task.async(fn ->
+        committed(fn ->
+          c.one
+          |> Ecto.Changeset.change()
+          |> Ecto.Changeset.put_assoc(:photos, nil)
+          |> Galleries.keep_shared(:photos)
+          |> Repo.update!()
+        end)
+      end)
+
+    await_waiter()
+    send(showing.pid, :commit)
+    Task.await_many([showing, clearing], 30_000)
+
+    committed(fn ->
+      assert Repo.get(Gallery, c.gallery.id)
+      shown = from(s in TourStop, where: s.tour_id == ^c.one.tour_id, order_by: s.id, select: s.photos_id)
+      assert Repo.all(shown) == [nil, c.gallery.id]
+    end)
+  end
+
+  defp committed(fun), do: Sandbox.unboxed_run(Repo, fun)
+
+  # Until the clearing write waits for the one that holds the gallery
+  defp await_waiter(tries \\ 1_500)
+  defp await_waiter(0), do: flunk("the write never waited for the gallery")
+
+  defp await_waiter(tries) do
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+
+    if committed(fn -> Repo.query!(waiting).rows end) == [[0]] do
+      Process.sleep(20)
+      await_waiter(tries - 1)
+    end
+  end
+end

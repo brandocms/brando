@@ -78,6 +78,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
             wrapped_labels={@wrapped_labels}
             sequenced?={@sequenced?}
             field={@field}
+            row={@row}
             empty_array?={@array_touched || (@presets != [] && is_list(@field.value))}
           />
         </div>
@@ -279,6 +280,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign_new(:inner_block, fn -> nil end)
      |> assign_new(:subform_id, fn -> nil end)
      |> assign_new(:form_id, fn -> nil end)
+     |> assign(:row, nil)
      |> assign(:open, false)
      |> assign(:wrapped_labels, false)
      |> assign(:initial_run, true)
@@ -722,7 +724,9 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         data-sortable-id={"sortable-#{@field.id}-identifiers"}
         data-sortable-handle=".selected-label"
         data-sortable-selector=".selected-label"
-        data-sortable-dispatch-event="true"
+        data-sortable-dispatch-event={!@row && "true"}
+        data-sortable-push-event={@row && "true"}
+        data-sortable-order-key="key"
       >
         <.inputs_for :let={selected_option} field={@field} skip_hidden>
           <%= if Changeset.get_change(selected_option.source, :marked_as_deleted) in [false, nil] do %>
@@ -973,6 +977,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     <div
       :if={Changeset.get_change(@selected_option.source, :marked_as_deleted) in [false, nil]}
       id={"#{@selected_option.id}-selected"}
+      data-key={SubformHelpers.row_key(@selected_option)}
       class="selected-label"
     >
       <div class="selected-label-text">
@@ -1289,6 +1294,12 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign(:count_label, label)
      |> assign_label()
      |> publish_array_selection()}
+  end
+
+  # On a transformer's card, whose inputs no form posts
+  def handle_event("reposition", %{"order" => keys}, socket) do
+    SubformHelpers.edit_list(socket, [{:reorder, keys}])
+    {:noreply, socket}
   end
 
   def handle_event("show_form", _, socket) do

@@ -433,6 +433,47 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
     end
   end
 
+  # The form isn't posted a card's inputs. What is picked on one goes by its key.
+  describe "on a transformer's card" do
+    setup %{conn: conn} do
+      put_test_env(:authorization_mode, :legacy)
+      {:ok, conn: superuser(conn)}
+    end
+
+    test "entries are picked, moved, taken out and saved", %{conn: conn} = c do
+      view = open(conn, c.article, "transformer_item_entries")
+      field = "#transformer-item-#{c.item.id}_related_entries-field-wrapper"
+      list = field <> " .selected-entries"
+
+      shown = fn name ->
+        view |> render() |> Floki.parse_document!() |> Floki.find("#{list} .identifier") |> Floki.attribute(name)
+      end
+
+      view |> element("#{field} button", "Select entries") |> render_click()
+      view |> element("#{field} .entry-picker-options [data-id='#{c.picked.id}']") |> render_click()
+      settle(view)
+      assert shown.("data-id") == [to_string(c.linked.id), to_string(c.picked.id)]
+
+      [linked, picked] = shown.("data-key")
+      view |> with_target(cid_of(view, list)) |> render_hook("reposition", %{"order" => [picked, linked]})
+      settle(view)
+      assert shown.("data-key") == [picked, linked]
+      stay(view)
+      save(view)
+      assert saved(c.item, c.join, [c.picked.id, c.linked.id]) == [c.picked.id, c.linked.id]
+
+      settle(view)
+      view |> element("#{list} [data-id='#{c.linked.id}'] button[aria-label=Remove]") |> render_click()
+      settle(view)
+      assert shown.("data-id") == [to_string(c.picked.id)]
+      view |> element("#{field} button", "Clear all") |> render_click()
+      settle(view)
+      assert shown.("data-id") == []
+      save(view)
+      assert saved(c.item, c.join, []) == []
+    end
+  end
+
   # A record read policy decides: the owner reads the page. The rows have no
   # edit to draw them again; a change of permissions must.
   describe "once permissions change" do

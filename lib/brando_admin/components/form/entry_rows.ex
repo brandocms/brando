@@ -378,8 +378,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   # What goes to the session is checked as a typed field is. A default is the
   # server's value, so a lock on its input doesn't keep it back.
-  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit),
-    do: if(Rows.unloaded?(ctx, list), do: :refused, else: granted(ctx.grants, rich, edit))
+  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit) do
+    if Rows.unloaded?(ctx, list) or creator?(ctx, edit), do: :refused, else: granted(ctx.grants, rich, edit)
+  end
+
+  # Whoever puts a picture in is its creator. A browser's event doesn't say who.
+  defp creator?(ctx, %{key: {:leaf, list, _, :creator_id}, source: :input}),
+    do: Rows.spec(ctx, list).schema == GalleryObject
+
+  defp creator?(_, _), do: false
 
   defp granted(grants, rich, %{key: {kind, _, _, _} = key, source: source} = edit) do
     case Grants.access(grants, key) do
@@ -1101,13 +1108,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   The key each new row of `changeset`, a save's, had, and the one it is stored
   under (`reserve/2`, `learn_ids/3`): an upload that began in the row names the
-  first. The key of a one-to-one row is only its own within its field, and the
-  form finds that one by it (`row_path/3`).
+  first. Without the rows of one-to-one fields: a gallery and a `has_one` are
+  both `new-only` while they are new, and the form finds each by its field and
+  that key, saved or not (`row_path/3`).
   """
   def saved_keys(socket, %Changeset{} = changeset) do
     ctx = context(socket)
 
     for {{list, row}, _} <- added_rows(changeset, Map.values(lists(socket)), [], ctx.names),
+        Rows.spec(ctx, list).cardinality == :many,
         id = reserved(ctx, list, row),
         into: %{},
         do: {row, "id-#{id}"}

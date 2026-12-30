@@ -130,6 +130,10 @@ area in [the section map](form-map.md) and grep for the names it lists.
     row}`, `{:unpick, keys}`), never the whole selection. A click says which
     of them it is, by what the browser showed (`SubformHelpers.pick?/2`): the
     other editor's pick can be there before it.
+  - The form isn't posted the inputs on a transformer's card. A picker there
+    sends its operations by the card's row (`SubformHelpers.edit_list/2`,
+    `row`), also for a removal and a drag, which are drop and sort params
+    elsewhere.
   - A row the entry's query didn't load is `:unloaded`, not absent. Such a
     list takes no edits and gives the cast no params.
   - Ecto needs the stored `has_one` in the changeset's data to delete it, so
@@ -153,10 +157,15 @@ area in [the section map](form-map.md) and grep for the names it lists.
     params}` (in the picker), `{:insert, row, :last}`, `{:remove, key}`, `{:reorder, keys}`
     and `{:put, key, values}`. An upload's picture is named by the upload
     (`{:upload, ref, object}`), so it is added once, whichever form it lands in.
-  - Whoever put a picture in is its creator, whoever saves it.
+  - The first save of a row gives it another key, also when a colleague saves.
+    What is open on it, or waits for an answer, goes by its name
+    (`SubformHelpers.row_name/1`), which stays.
+  - Whoever put a picture in is its creator, whoever saves it. A browser can't
+    say who.
   - The field keeps its own gallery record whatever pictures it is given (a
-    revision, a translation), and a gallery that something else shows is
-    unlinked, not deleted (`Rows.keep_shared`).
+    revision, a translation), and a gallery that something else shows, another
+    field of the entry too, is unlinked, not deleted. The write decides that,
+    with the gallery locked (`Brando.Galleries.keep_shared/2`).
   - A page drawn before Brando 0.55 names its pictures by image or video alone.
     One used twice can't be told from the other there, so the document's stay
     (`Rows.Recovery`).

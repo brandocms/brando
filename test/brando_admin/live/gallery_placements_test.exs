@@ -229,6 +229,29 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     end
   end
 
+  # The row of any one-to-one field is "new-only" until it is stored, and a
+  # gallery is one too
+  @tag :empty
+  test "an upload into a one-to-one row lands after a save that began a gallery", c do
+    [quay, ferry, _] = c.images
+    a = open(c.conns.a, c.entry)
+    a |> with_target(cid_of(a, ~s([name="article[author][portrait_id]"]))) |> render_click("open_image", %{})
+    drawer = a |> render() |> Floki.parse_document!() |> Floki.find("[data-kind=entry_field][data-field=portrait]")
+    assert ["new-only"] = Floki.attribute(drawer, "data-row-key")
+    a |> form() |> render_hook("save_image", %{})
+    pick(a, quay)
+    save(a)
+
+    target = %{"kind" => "entry_field", "field" => "portrait", "path" => ["author"], "row_key" => "new-only"}
+    send(a.pid, {:asset_ready, Map.put(target, "expected_asset_id", "none"), ferry})
+    portrait = fn view -> view |> render() |> form_params(@form) |> get_in(~w(article author portrait_id)) end
+    await(fn -> portrait.(a) == to_string(ferry.id) end)
+    save(a)
+    assert %{portrait_id: id} = Repo.get_by!(Brando.SyncTest.ArticleAuthor, article_id: c.entry.id)
+    assert id == ferry.id
+    assert stored_pictures(c.entry) == [{quay.id, nil}]
+  end
+
   test "an upload lands once, and stays out when its picture was taken out", c do
     [_, _, reef] = c.images
     {a, b} = editors(c)
@@ -244,6 +267,22 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     deliver(a, "u3", reef)
     await(fn -> length(keys(a)) == 5 end)
     assert Enum.count(pictures(b), &(&1 == {reef.id, nil})) == 2
+  end
+
+  test "who put a picture in isn't the browser's to say", c do
+    [creator, _, other] = c.users
+    a = open(c.conns.a, c.entry)
+    deliver(a, "u1", hd(c.images))
+    await(fn -> length(keys(a)) == 4 end)
+
+    for index <- ["0", "3"] do
+      path = ~w(article photos gallery_objects) ++ [index, "creator_id"]
+      params = a |> render() |> form_params(@form) |> put_in(path, to_string(other.id)) |> Map.put("_target", path)
+      a |> form() |> render_hook("validate", with_operation(params, a))
+    end
+
+    save(a)
+    assert Enum.map(stored(c.entry), & &1.creator_id) == List.duplicate(creator.id, 4)
   end
 
   test "two editors' settings of one picture are both kept", c do
@@ -309,6 +348,13 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       ends_with(c, [a, b], [{ferry.id, "Second"}, {reef.id, nil}])
     end
 
+    test "used by two editors at once adds a picture for each", c do
+      [_, _, reef] = c.images
+      {a, b} = editors(c)
+      in_order(c.entry, for(view <- [a, b], do: fn -> pick(view, reef) end))
+      for view <- [a, b], do: await(fn -> Enum.count(pictures(view), &(&1 == {reef.id, nil})) == 2 end)
+    end
+
     test "that lets go of an image starts no gallery", c do
       entry = article(hd(c.users), nil)
       a = open(c.conns.a, entry)
@@ -367,14 +413,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       [_, _, last] = keys(a)
       hook(a, "open_image_editor", %{"key" => last})
 
-      # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
-      %{edit_image: %{block_target: {module, id}} = edit} = component(a, Form)
-
-      reply =
-        [id: id, event: "image_editor_new_copy", new_image: copy] ++
-          Map.to_list(Map.take(edit, [:old_image_id, :gallery_object]))
-
-      %{a: a, b: b, copy: copy, last: last, reply: fn -> Phoenix.LiveView.send_update(a.pid, module, reply) end}
+      %{a: a, b: b, copy: copy, last: last, reply: copy_reply(a, copy)}
     end
 
     test "takes the place of the picture it was made from, wherever that is by then", c do
@@ -408,6 +447,39 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert has_element?(a, ~s(figure[data-key="#{last}"] #{editor}))
     remove(b, last)
     await(fn -> not has_element?(a, editor) end)
+  end
+
+  # Its first save gives a new picture another key
+  for saver <- [:own, :colleague] do
+    @tag saver: saver
+    test "what is open on new pictures stays with them through their first save (#{saver})", c do
+      [quay, ferry, reef] = c.images
+      copy = image(hd(c.users), "images/copy.jpg")
+      {a, b} = editors(c)
+      for ref <- ~w(u1 u2 u3), do: deliver(a, ref, reef)
+      await(fn -> length(keys(b)) == 6 end)
+      new = [captioned, configured, copied] = a |> keys() |> Enum.drop(3)
+      hook(a, "open_text_editor", %{"key" => captioned, "kind" => "caption"})
+      hook(a, "open_config_modal", %{"key" => configured})
+      hook(a, "open_image_editor", %{"key" => copied})
+      copied = copy_reply(a, copy)
+      elements = fn -> a |> render() |> Floki.parse_document!() |> Floki.attribute("#{@photos} figure", "id") end
+      drawn = elements.()
+
+      save(if c.saver == :own, do: a, else: b)
+      await(fn -> Enum.all?(new, &(&1 not in keys(a))) end)
+      assert elements.() == drawn
+      popover = a |> render() |> Floki.parse_document!() |> Floki.find("#{@photos} .gallery-text-editor")
+      assert [params] = Floki.attribute(popover, "data-params")
+
+      copied.()
+      hook(a, "save_object_text", params |> Jason.decode!() |> Map.put("value", "<p>Typed</p>"))
+      hook(a, "save_config", %{"config" => %{"alt" => "Set"}}, ".gallery-object-config-fields")
+
+      before = [{quay.id, "First"}, {ferry.id, "Second"}, {quay.id, "Last"}]
+      ends_with(c, [a, b], before ++ [{reef.id, nil}, {reef.id, "Set"}, {copy.id, nil}])
+      assert Enum.at(stored(c.entry), 3).config == %{"title" => "<p>Typed</p>"}
+    end
   end
 
   test "an image that is processed late shows in every gallery that has it", c do
@@ -448,6 +520,20 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     for key <- previews, do: await(fn -> previewed.(key) == [quay.id, quay.id, ferry.id, reef.id] end)
     remove(b, first)
     for key <- previews, do: await(fn -> previewed.(key) == [quay.id, ferry.id, reef.id] end)
+  end
+
+  # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
+  defp copy_reply(view, copy) do
+    %{edit_image: %{block_target: {module, id}} = edit} = component(view, Form)
+
+    reply =
+      [id: id, event: "image_editor_new_copy", new_image: copy] ++
+        Map.to_list(Map.take(edit, [:old_image_id, :gallery_object]))
+
+    fn ->
+      Phoenix.LiveView.send_update(view.pid, module, reply)
+      settle(view)
+    end
   end
 
   defp component(view, module) do
@@ -851,6 +937,51 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       assert Enum.map(stops(c.tour), &{&1.label, &1.photos_id}) == [{"Two", nil}]
     end
 
+    # As a revision from before the stop had photos
+    test "leaves its pictures in another field that shows them", c do
+      [quay, ferry, _] = c.images
+      %{id: id} = gallery(hd(c.users), [{quay, "First"}, {ferry, "Second"}])
+      [one | _] = stops(c.tour)
+      Repo.update!(Ecto.Changeset.change(one, photos_id: id, plans_id: id))
+      a = open_tour(c.conns.a, c.tour)
+      clear_photos(a)
+      save_tour(a)
+      assert %{photos_id: nil, plans_id: ^id} = Repo.reload!(one)
+      assert length(objects(id)) == 2
+    end
+
+    test "leaves its pictures with an entry that began to show them while it was saved", c do
+      [quay, _, _] = c.images
+      %{id: id} = gallery(hd(c.users), [{quay, "First"}])
+      [one | _] = stops(c.tour)
+      Repo.update!(Ecto.Changeset.change(one, photos_id: id))
+      a = open_tour(c.conns.a, c.tour)
+      clear_photos(a)
+
+      begin = fn changeset ->
+        Repo.update!(Ecto.Changeset.change(c.entry, photos_id: id))
+        changeset
+      end
+
+      :sys.replace_state(a.pid, fn state ->
+        Process.put({:rows_test, :prepare_update}, begin)
+        state
+      end)
+
+      save_tour(a)
+      assert Repo.reload!(one).photos_id == nil
+      assert stored_pictures(c.entry) == [{quay.id, "First"}]
+    end
+
+    defp clear_photos(view) do
+      entry = component(view, Form).entry
+      revision = %{entry | stops: Enum.map(entry.stops, &%{&1 | photos: nil, photos_id: nil})}
+      load = [id: "tour_form", action: :load_working_copy, revision: 1, revision_entry: revision]
+      Phoenix.LiveView.send_update(view.pid, Form, load)
+      settle(view)
+      assert at(view, 0) == []
+    end
+
     test "locked, takes nothing and is saved as it was", c do
       [quay, _, reef] = c.images
       [one | _] = stops(c.tour)
@@ -871,22 +1002,44 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       assert stored_pictures(one) == [{quay.id, "First"}, {reef.id, nil}]
     end
 
-    test "on a transformer's card is the same gallery", c do
-      [quay, ferry, _] = c.images
-      a = open_tour(c.conns.a, c.tour, "cards")
-      b = open_tour(c.conns.b, c.tour)
-      [one | _] = stops(c.tour)
-      pick(a, quay, trigger(a, one))
-      await(fn -> at(b, 0) == [{quay.id, nil}] end)
-      deliver(a, "u1", ferry, %{"path" => ["stops"], "row_key" => "id-#{one.id}"})
-      await(fn -> at(b, 0) == [{quay.id, nil}, {ferry.id, nil}] end)
-      [first, _] = keys(b, trigger(b, one))
-      alt(a, first, "On the card", trigger(a, one))
-      await(fn -> hd(at(b, 0)) == {quay.id, "On the card"} end)
-      move(b, Enum.reverse(keys(b, trigger(b, one))), trigger(b, one))
-      await(fn -> keys(a, trigger(a, one)) == keys(b, trigger(b, one)) end)
-      save_cards(a)
-      assert stored_pictures(Repo.reload!(one)) == [{ferry.id, nil}, {quay.id, "On the card"}]
+    for form <- ["cards", "grid_cards"] do
+      @tag form: form
+      test "on a transformer's card is the same gallery (#{form})", c do
+        [quay, ferry, _] = c.images
+        a = open_tour(c.conns.a, c.tour, c.form)
+        b = open_tour(c.conns.b, c.tour)
+        [one | _] = stops(c.tour)
+        if c.form == "grid_cards", do: open_card(a, one)
+        pick(a, quay, trigger(a, one))
+        await(fn -> at(b, 0) == [{quay.id, nil}] end)
+        deliver(a, "u1", ferry, upload_target(a, trigger(a, one)))
+        await(fn -> at(b, 0) == [{quay.id, nil}, {ferry.id, nil}] end)
+        [first, _] = keys(b, trigger(b, one))
+        alt(a, first, "On the card", trigger(a, one))
+        await(fn -> hd(at(b, 0)) == {quay.id, "On the card"} end)
+        move(b, Enum.reverse(keys(b, trigger(b, one))), trigger(b, one))
+        await(fn -> keys(a, trigger(a, one)) == keys(b, trigger(b, one)) end)
+        save_cards(a)
+        assert stored_pictures(Repo.reload!(one)) == [{ferry.id, nil}, {quay.id, "On the card"}]
+      end
+    end
+
+    defp open_card(view, %{id: id}) do
+      view |> element("#transformer-item-#{id} button[phx-click*=toggle_entry]") |> render_click()
+      settle(view)
+    end
+
+    # Where the browser says an upload goes (`UploadTrigger.uploadTarget`)
+    defp upload_target(view, trigger) do
+      page = view |> render() |> Floki.parse_document!()
+      hook = Floki.find(page, trigger)
+      around = for row <- Floki.find(page, "[data-row-key]"), Floki.find(row, trigger) != [], do: row
+      [path] = Floki.attribute(hook, "data-path")
+
+      key =
+        Enum.concat(Floki.attribute(hook, "data-row-key"), around |> Enum.reverse() |> Floki.attribute("data-row-key"))
+
+      %{"path" => Jason.decode!(path), "row_key" => List.first(key)}
     end
   end
 
