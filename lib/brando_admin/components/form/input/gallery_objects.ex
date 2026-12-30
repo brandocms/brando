@@ -177,7 +177,6 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
   end
 
   def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
-  def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
 
   defp click(socket, type, id, params) do
     case Media.row(type, id, socket.assigns.current_user) do

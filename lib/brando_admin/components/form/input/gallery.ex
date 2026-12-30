@@ -849,7 +849,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   end
 
   def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
-  def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
 
   defp open_image_editor(socket, name, image_id) do
     {:ok, image} = Brando.Images.get_image(image_id)

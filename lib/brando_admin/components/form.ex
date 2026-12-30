@@ -1879,9 +1879,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # Events a tab that edits no more still takes (`handle_event/3`)
   @read_only_events ~w(blur noop draft_capture recover_form unstored select_tab open_live_preview open_live_preview_standalone
-                       select_preview_target change_preview_target
-                       refresh_live_preview recover_live_preview_state recover_drawer_state share_link
-                       toggle_revisions_drawer_status)
+                       select_preview_target refresh_live_preview recover_live_preview_state recover_drawer_state
+                       share_link toggle_revisions_drawer_status)
 
   @doc "What the page asks when an editor leaves it with typing that isn't stored."
   def leave_message, do: gettext("Your latest edits have not reached recovery storage. Leave this editor anyway?")
@@ -6414,10 +6413,6 @@ defmodule BrandoAdmin.Components.Form do
       _ ->
         {:noreply, socket}
     end
-  end
-
-  def handle_event("change_preview_target", %{"target" => target}, socket) do
-    {:noreply, assign(socket, :live_preview_target, target)}
   end
 
   # A locked field keeps its file; the drawer closes.
