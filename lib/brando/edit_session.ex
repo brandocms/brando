@@ -231,9 +231,11 @@ defmodule Brando.EditSession do
     * `:unconfirmed` — `{confirmed, ops}`: the state the last session had
       confirmed to the caller, and the ops of the caller it had not. They
       say what `state` changes in a table (`Ops.carry/4`).
-    * `:own` — `state` with only the caller's own unsaved work, where it
-      holds other editors' too. A session that has the field already takes
-      this: it can have newer from them.
+    * `:own` — `{own, with_version}`: `state` with only the caller's own
+      unsaved work, where it holds other editors' too, and that with what the
+      pending version it loaded changed, which is nobody's. A session in which
+      somebody has begun on the field takes one of these: it can have newer
+      from the others. It takes the second until it has a version.
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """
@@ -1961,7 +1963,7 @@ defmodule Brando.EditSession do
   defp do_join(session, pid, field, base, held, opts) do
     rebase? = opts[:rebase] == true
     before = Data.state(session.data, field)
-    {held, held_base} = brought(held, base, before, opts)
+    {held, held_base, opts} = brought(session.data, field, {base, held}, opts)
 
     case Data.join(session.data, field, base, held, held_base, opts) do
       {result, data} when result in [:seeded, :joined] ->
@@ -1991,13 +1993,24 @@ defmodule Brando.EditSession do
 
   # Someone who may not change the entry brings nothing into the session,
   # not even through a rejoin with work it holds. Everybody's work is for a
-  # session that begins with it: one that went on without the joiner can have
-  # newer from the others.
-  defp brought(held, base, before, opts) do
+  # field nobody has begun on: a session that went on without the joiner can
+  # have newer from the others.
+  defp brought(data, field, {base, held}, opts) do
+    held_base = opts[:held_base] || base
+
     cond do
-      opts[:read_only] -> {base, base}
-      before && opts[:own] -> {opts[:own], opts[:held_base] || base}
-      true -> {held, opts[:held_base] || base}
+      opts[:read_only] ->
+        {base, base, opts}
+
+      opts[:own] == nil ->
+        {held, held_base, opts}
+
+      Data.begun?(data, field) ->
+        own = elem(opts[:own], if(Data.version(data) == :unset, do: 1, else: 0))
+        {own, held_base, Keyword.update(opts, :unconfirmed, nil, fn {_own, ops} -> {own, ops} end)}
+
+      true ->
+        {held, held_base, Keyword.delete(opts, :unconfirmed)}
     end
   end
 

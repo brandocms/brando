@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV } from '../../utils'
+import { blockLocks } from '../../test-support/blockLocks'
 import { baseURL } from '../../test-support/e2eUrl'
 
 // Frontend edit mode on a published page (E2EFixtureController `frontend-edit`):
@@ -106,9 +107,11 @@ test('a block in a container opens alone, and other blocks of the entry open in 
   await expect(editor.locator('.frontend-edit-status .lucide-circle-check')).toBeVisible({ timeout: 15000 })
 
   // Saved, so another block of the page opens at once
+  const locks = await blockLocks(page.frames().find(frame => frame.url().includes('/admin/frontend-edit')))
   await headline(page, 'Welcome to the page').click()
   await expect(headlineInput(editor)).toHaveValue('Welcome to the page', { timeout: 15000 })
   await expect(editor.locator('.base-block.focus-ancestor')).toHaveCount(0)
+  expect(await locks()).toEqual({ sent: expect.arrayContaining(['select']), around: [] })
 })
 
 // A shared fragment's notice and full-editor link: frontend_edit_live_test.exs

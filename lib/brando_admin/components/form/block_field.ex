@@ -977,42 +977,43 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     field = socket.assigns.block_field
     ref = session_ref(socket)
     subscribe_session(ref)
-    base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
+    # A field that comes back knows the rows its work was built on (`held_work/2`)
+    rows = opts[:loaded] || socket.assigns.entry_blocks || []
+    base = Ops.from_entry_blocks(rows)
     held = Keyword.get(opts, :held, base)
-
-    join_opts =
-      join_options(socket) ++
-        [
-          changed: Keyword.get(opts, :changed, []),
-          wrote: Keyword.get(opts, :wrote, [])
-        ]
-
-    # the rows `held` was built on, for the copies of removed blocks, and those the
+    # The rows `held` was built on, for the copies of removed blocks, and those the
     # forms show
-    loaded = opts[:shown] || socket.assigns.entry_blocks
-
-    {socket, result} =
-      if unconfirmed = opts[:unconfirmed],
-        do: ask_to_rejoin(socket, ref, {base, held}, unconfirmed, join_opts),
-        else: ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
+    loaded = opts[:shown] || rows
+    {asked, result} = ask(socket, ref, {base, held, loaded}, opts)
 
     case {result, opts[:running?]} do
       # A session that began just now has no working copy in it
       {{:ok, %{seeded?: true, session: session}}, true} ->
         EditSession.leave(session, field)
-        without_session(socket, :gone)
+        without_session(asked, :gone)
 
       {{:ok, info}, _running?} ->
         # The rows an editor's unsaved work was made on, for a session that
         # begins with it
         if held != base,
-          do: EditSession.saved_parts(info.session, field, Recovery.saved_parts(loaded || [], info.state.authors))
+          do: EditSession.saved_parts(info.session, field, Recovery.saved_parts(loaded, info.state.authors))
 
-        in_session(socket, ref, info, loaded, opts)
+        in_session(asked, ref, info, loaded, opts)
 
+      # With the rows it had: what it holds was built on them
       {{:error, reason}, _running?} ->
         without_session(socket, reason)
     end
+  end
+
+  defp ask(socket, ref, {base, held, loaded}, opts) do
+    join_opts =
+      join_options(socket) ++
+        [changed: Keyword.get(opts, :changed, []), wrote: Keyword.get(opts, :wrote, [])]
+
+    if unconfirmed = opts[:unconfirmed],
+      do: ask_to_rejoin(socket, ref, {base, held, loaded}, unconfirmed, join_opts),
+      else: ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
   end
 
   defp ask_to_join(%{assigns: %{block_field: field}} = socket, ref, {base, held}, join_opts) do
@@ -1022,10 +1023,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         # on. Read them again: if they still differ, they are newer, written
         # outside the session, and the session moves onto them, with what
         # this editor holds carried over (it was built on the old rows).
-        socket = reload_entry_blocks(socket)
-        new_base = Ops.from_entry_blocks(socket.assigns.entry_blocks)
-        join_opts = Keyword.merge(join_opts, rebase: true, held_base: base)
-        {socket, EditSession.join(ref, field, {new_base, held}, join_opts)}
+        with_stored(socket, fn rows ->
+          join_opts = Keyword.merge(join_opts, rebase: true, held_base: base)
+          EditSession.join(ref, field, {Ops.from_entry_blocks(rows), held}, join_opts)
+        end)
 
       result ->
         {socket, result}
@@ -1033,18 +1034,43 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # A field without a session hears of no save, and what it holds of the others'
-  # is old after one, as are the rows it shows. Before one, a session that begins
-  # with it takes everybody's. One that went on without it takes this editor's
-  # own. `unconfirmed`: the ops no session has taken, and what they are named.
-  defp ask_to_rejoin(%{assigns: assigns} = socket, ref, {base, held}, {pending, ids}, join_opts) do
-    loaded = assigns.entry_blocks || []
-    socket = reload_entry_blocks(socket)
-    rows = socket.assigns.entry_blocks || []
-    own = Settlement.work_of(held, assigns.current_user.id, {loaded, rows}, ids)
-    held = if rows_by_uid(rows) == rows_by_uid(loaded), do: held, else: own
-    join_opts = [rebase: true, held_base: base, own: own, unconfirmed: {own, pending}] ++ join_opts
-    {socket, EditSession.join(ref, assigns.block_field, {Ops.from_entry_blocks(rows), held}, join_opts)}
+  # is old after one, as are the rows it shows. Before one, a session in which
+  # nobody has begun on the field takes everybody's. One that went on without it
+  # takes this editor's own, and what nobody has brought of a pending version.
+  # `unconfirmed`: the ops no session has taken, and what they are named.
+  defp ask_to_rejoin(%{assigns: assigns} = socket, ref, {base, held, loaded}, {pending, ids}, join_opts) do
+    with_stored(socket, fn rows ->
+      [own, with_version] =
+        for authors <- [[assigns.current_user.id], [assigns.current_user.id, nil]],
+            do: Settlement.work_of(held, authors, {loaded, rows}, ids)
+
+      held = if content(rows) == content(loaded), do: held, else: with_version
+      join_opts = [rebase: true, held_base: base, own: {own, with_version}, unconfirmed: {own, pending}] ++ join_opts
+      EditSession.join(ref, assigns.block_field, {Ops.from_entry_blocks(rows), held}, join_opts)
+    end)
   end
+
+  # `join` with the rows as they are stored now. The form hears of them from a field
+  # that shows them. When the database is away, or has no connection to spare, the
+  # field can't join now: it is closed, says so and tries again, as without a session.
+  defp with_stored(socket, join) do
+    with {:ok, rows} <- fetch_entry_blocks(socket),
+         {:ok, _info} = joined <- join.(rows) do
+      {put_entry_blocks(socket, rows), joined}
+    else
+      error -> {socket, error}
+    end
+  end
+
+  defp fetch_entry_blocks(socket) do
+    {:ok, read_entry_blocks(socket) || []}
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, error.__struct__}
+  end
+
+  # What a save writes of the rows, without the module, the pictures and the entries
+  # they have beside them
+  defp content(entry_blocks), do: Map.new(entry_blocks, &{&1.block.uid, Brando.Drafts.Params.snapshot(&1)})
 
   # `loaded`: the rows this editor had before the join read them again
   defp in_session(socket, ref, info, loaded, opts) do
@@ -1068,8 +1094,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # none of it (`Form`, `"block_session"`). What it has is kept for the next try.
   defp without_session(%{assigns: %{block_field: field}} = socket, reason) do
     Logger.warning("BlockField (#{field}) could not join its edit session: #{inspect(reason)}")
-    socket |> tell_closed(true) |> assign(edit_session: :failed, rejoin: nil)
+    socket |> tell_closed(true) |> assign(edit_session: :failed, rejoin: held_work(socket, {[], []}))
   end
+
+  # What the field shows, the rows it was built on, and the ops in it that no session has
+  # confirmed: what a rejoin brings, however often it is tried. The form can have other
+  # rows for a closed field by then.
+  defp held_work(%{assigns: %{block_ops: held, entry_blocks: loaded}}, unconfirmed),
+    do: [held: held, loaded: loaded || [], unconfirmed: unconfirmed]
 
   defp tell_closed(%{assigns: %{closed?: closed?}} = socket, closed?), do: socket
 
@@ -1081,7 +1113,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A field that couldn't join tries again when something is to go in it, or when it
   # is to be saved
   defp open_again(%{assigns: %{edit_session: :failed}} = socket) do
-    opts = socket.assigns[:rejoin] || [held: socket.assigns.block_ops, unconfirmed: {[], []}]
+    opts = socket.assigns[:rejoin] || held_work(socket, {[], []})
 
     socket =
       if connected?(socket),
@@ -1824,7 +1856,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # holds in another version than the session's comes back as a copy
     # only if it changed it itself (`Brando.EditSession.join/4`).
     changed = Replica.changed(replica)
-    opts = [held: socket.assigns.block_ops, changed: changed, unconfirmed: Replica.unconfirmed(replica)]
+    opts = [changed: changed] ++ held_work(socket, Replica.unconfirmed(replica))
     socket |> assign(:edit_session, nil) |> join_session(opts) |> keep_for_later(opts)
   end
 
@@ -2136,17 +2168,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # Read this field's rows again, for a rebase onto rows someone else wrote.
   # The Form's copy of the entry follows, so its save starts from them too. A
   # new entry has none to read.
-  defp reload_entry_blocks(%{assigns: %{entry: %{id: nil}}} = socket), do: socket
+  defp reload_entry_blocks(socket), do: put_entry_blocks(socket, read_entry_blocks(socket))
 
-  defp reload_entry_blocks(socket) do
-    %{entry: %{__struct__: schema, id: entry_id}, block_field: field} = socket.assigns
+  defp read_entry_blocks(%{assigns: %{entry: %{id: nil}, entry_blocks: entry_blocks}}), do: entry_blocks
+
+  defp read_entry_blocks(%{assigns: %{entry: %{__struct__: schema, id: entry_id}, block_field: field}}) do
     {_assoc, query} = schema |> Brando.Content.BlockPreloads.for_schema() |> List.keyfind(:"entry_#{field}", 0)
-    entry_blocks = Brando.Repo.all(from(j in query, where: j.entry_id == ^entry_id))
+    Brando.Repo.all(from(j in query, where: j.entry_id == ^entry_id))
+  end
 
+  defp put_entry_blocks(%{assigns: %{entry: %{id: nil}}} = socket, _entry_blocks), do: socket
+
+  defp put_entry_blocks(socket, entry_blocks) do
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
       event: "entry_blocks_reloaded",
-      block_field: field,
+      block_field: socket.assigns.block_field,
       entry_blocks: entry_blocks
     )
 

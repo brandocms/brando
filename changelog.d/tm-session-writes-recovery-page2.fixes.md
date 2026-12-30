@@ -31,3 +31,7 @@
 - Once blocks that were closed can be edited again, the page no longer sends all it holds with every key.
 
 - Footnotes, and a block edited on the website, say so when they can't be edited for a while. They took no clicks and gave no reason.
+
+- After a lost edit session, unsaved work of a colleague who has left, and a loaded translation, stay in the form also when the first page back only shows the entry, or when a module or a picture was changed meanwhile.
+
+- A form whose edit session is lost while the database is away stays open, with its blocks closed until they can be read again. It could go down, with what it held.

@@ -30,7 +30,8 @@ defmodule Brando.EditSessionRejoin do
   * `await_joined/2` — wait until a LiveView's block field has joined the
     entry's current session.
   * `shut_out/2`, `let_in/1` — kill a session, and refuse every join until its
-    editors are let in again, as when it can't be started.
+    editors are let in again, as when it can't be started. `keep_out/1` refuses
+    without killing one.
   * `shown_rows/3` — the ids of a block's rows (`"table_rows"`, `"refs"`,
     `"vars"`) a LiveView's form shows.
   """
@@ -169,7 +170,26 @@ defmodule Brando.EditSessionRejoin do
     end
   end
 
+  @doc """
+  Refuse everybody who comes to the session with `ref`, whether there is one or not,
+  until `let_in/1`. Those who are in it go on.
+  """
+  def keep_out(%{key: key} = ref) do
+    session = EditSession.whereis(ref)
+    if session, do: in_session(session, fn -> Registry.unregister(EditSession.Registry, key) end)
+    {refuse({:via, Registry, {EditSession.Registry, key}}), session, key}
+  end
+
+  def let_in({refusing, nil, _key}), do: let_in(refusing)
+
+  def let_in({refusing, session, key}) do
+    let_in(refusing)
+    in_session(session, fn -> {:ok, _} = Registry.register(EditSession.Registry, key, nil) end)
+  end
+
   def let_in(refusing), do: GenServer.stop(refusing)
+
+  defp in_session(session, fun), do: :sys.replace_state(session, &tap(&1, fn _state -> fun.() end))
 
   @doc """
   Wait until `view`'s block field has joined the entry's current session,
