@@ -1023,10 +1023,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         # on. Read them again: if they still differ, they are newer, written
         # outside the session, and the session moves onto them, with what
         # this editor holds carried over (it was built on the old rows).
-        socket = reload_entry_blocks(socket)
-        new_base = Ops.from_entry_blocks(socket.assigns.entry_blocks)
-        join_opts = Keyword.merge(join_opts, rebase: true, held_base: base)
-        {socket, EditSession.join(ref, field, {new_base, held}, join_opts)}
+        with_stored(socket, fn rows ->
+          join_opts = Keyword.merge(join_opts, rebase: true, held_base: base)
+          EditSession.join(ref, field, {Ops.from_entry_blocks(rows), held}, join_opts)
+        end)
 
       result ->
         {socket, result}
@@ -1039,17 +1039,33 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # takes this editor's own, and what nobody has brought of a pending version.
   # `unconfirmed`: the ops no session has taken, and what they are named.
   defp ask_to_rejoin(%{assigns: assigns} = socket, ref, {base, held, loaded}, {pending, ids}, join_opts) do
-    rows = read_entry_blocks(socket) || []
+    with_stored(socket, fn rows ->
+      [own, with_version] =
+        for authors <- [[assigns.current_user.id], [assigns.current_user.id, nil]],
+            do: Settlement.work_of(held, authors, {loaded, rows}, ids)
 
-    [own, with_version] =
-      for authors <- [[assigns.current_user.id], [assigns.current_user.id, nil]],
-          do: Settlement.work_of(held, authors, {loaded, rows}, ids)
+      held = if content(rows) == content(loaded), do: held, else: with_version
+      join_opts = [rebase: true, held_base: base, own: {own, with_version}, unconfirmed: {own, pending}] ++ join_opts
+      EditSession.join(ref, assigns.block_field, {Ops.from_entry_blocks(rows), held}, join_opts)
+    end)
+  end
 
-    held = if content(rows) == content(loaded), do: held, else: with_version
-    join_opts = [rebase: true, held_base: base, own: {own, with_version}, unconfirmed: {own, pending}] ++ join_opts
-    result = EditSession.join(ref, assigns.block_field, {Ops.from_entry_blocks(rows), held}, join_opts)
-    # The form hears of the rows from a field that shows them
-    {if(match?({:ok, _info}, result), do: put_entry_blocks(socket, rows), else: socket), result}
+  # `join` with the rows as they are stored now. The form hears of them from a field
+  # that shows them. When the database is away, or has no connection to spare, the
+  # field can't join now: it is closed, says so and tries again, as without a session.
+  defp with_stored(socket, join) do
+    with {:ok, rows} <- fetch_entry_blocks(socket),
+         {:ok, _info} = joined <- join.(rows) do
+      {put_entry_blocks(socket, rows), joined}
+    else
+      error -> {socket, error}
+    end
+  end
+
+  defp fetch_entry_blocks(socket) do
+    {:ok, read_entry_blocks(socket) || []}
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, error.__struct__}
   end
 
   # What a save writes of the rows, without the module, the pictures and the entries
