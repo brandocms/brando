@@ -167,12 +167,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
 
-  # The first successful insert changes the session key. Transfer only
-  # this creation's outstanding edits, with their original identities, and
-  # which stored row each added one is.
-  defp held(%{ref: ref} = member, %{created_ref: ref} = old) do
+  # The first save of a new entry or a working copy changes the session key.
+  # What the form has open goes by the names of its rows, so which stored row
+  # each added one is goes along. So do a creation's outstanding edits, with
+  # their original identities. What a copy's save left is in its recovery copy
+  # (`remaining/3`), a row it didn't store too.
+  defp held(%{ref: ref} = member, %{saved_ref: ref} = old) do
     added = Map.filter(old.operations, fn {_, held} -> held[:row_id] != nil end)
-    visible(member, Map.merge(added, private_edits(old)))
+
+    if old.replaced,
+      do: visible(member, Map.reject(added, fn {_, held} -> held.pending? end)),
+      else: visible(member, Map.merge(added, private_edits(old)))
   end
 
   defp held(_, _), do: %{}
@@ -353,7 +358,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def committed(socket, entry, {receipts, operations}) do
     if member = membership(socket) do
       current = %{member | operations: visible(member, operations || member.operations)}
-      remember(if is_nil(member.entry.id), do: Map.put(current, :created_ref, EditSession.ref_for(entry)), else: current)
+      remember(Map.put(current, :saved_ref, EditSession.ref_for(entry)))
     end
 
     assign(socket, :saved_operations, receipts)

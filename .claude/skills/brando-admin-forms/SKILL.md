@@ -74,7 +74,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
   and `SharedText.copy?/1` for whether the others see what it shows, never
   `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
   the entry's session it replaced (`:replaced`). Its save settles those there
-  (`settle_replaced/2` in Form) after its own session, from the one write. See
+  (`settle_replaced/2` in Form) after its own session, from the one write. The
+  names of the rows it added go along to the entry's session, as a new entry's
+  do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
 - `EditSession.Entry` orders whole-field edits and accepted Yjs updates
   on the same field. A validation overlays the session's values except
