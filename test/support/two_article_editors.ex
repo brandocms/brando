@@ -75,6 +75,36 @@ defmodule Brando.TwoArticleEditors do
   end
 
   @doc """
+  Adds the root `photos` to the article, with two image variables of one key.
+  Gives the images there are to pick.
+  """
+  def two_photos(c) do
+    photos = for label <- ~w(First Second), do: %{"type" => "image", "key" => "photo", "label" => label}
+    module = ProposalFixtures.module!(c.user, "Photos", "{{ photo }}", vars: photos)
+    vars = for {photo, n} <- Enum.with_index(photos), do: Map.put(photo, "sequence", n)
+    add_root!(c, %{"uid" => "photos", "type" => "module", "module_id" => module.id, "vars" => vars})
+    for _ <- 1..2, do: Factory.insert(:image, creator_id: c.user.id, status: :processed).id
+  end
+
+  @doc "Picks an image for the variable at `index` of a block."
+  def pick_photo(view, uid, index, image),
+    do: Brando.EditSessionEditors.set(view, uid, photo_path(index), to_string(image))
+
+  defp photo_path(index), do: ["entry_block", "block", "vars", to_string(index), "image_id"]
+
+  @doc "The images a view shows in the two variables of `two_photos/1`."
+  def shown_photos(view, uid \\ "photos") do
+    params = view |> render() |> form_params("#entry_block_form-#{uid}")
+    for index <- 0..1, id = get_in(params, photo_path(index)), do: if(id != "", do: String.to_integer(id))
+  end
+
+  @doc "The images that are stored in them."
+  def stored_photos(article, uid \\ "photos") do
+    rows = EditSession.saved_rows(Article, article.id).blocks
+    for %{block: %{uid: ^uid, vars: vars}} <- rows, var <- vars, do: var.image_id
+  end
+
+  @doc """
   Adds two rows to the article, `left` with the blocks `x` and `y` and `right`
   with `z`, that take each other's blocks. Gives their modules too.
   """

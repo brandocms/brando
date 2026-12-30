@@ -35,8 +35,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias Ecto.Changeset
 
   @kinds ~w(text header html markdown svg map comment input picture video file media gallery twice old_captions
-            text_var select_var boolean_var link_var image_var file_var video_var gallery_var
-            table entries region footnote fragment multi container)a
+            text_var select_var boolean_var link_var image_var file_var video_var gallery_var same_key
+            table same_cells entries region footnote fragment multi container)a
 
   # Galleries and slots for media hold the most that two can do together
   @runs String.to_integer(System.get_env("SWEEP", "8"))
@@ -107,6 +107,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         Map.put(owners, part, MapSet.put(before, who))
       end)
 
+    owners = for part <- set_whole(op, now), into: owners, do: {part, MapSet.new([who])}
+
     # A place is the work of whoever gave it last, among the siblings too
     owners =
       for {uid, %{place: [%{author_id: author_id} | _]}} <- ops.authors, reduce: owners do
@@ -129,6 +131,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     %{state | ops: ops, was: now, owners: owners, binned: binned}
   end
+
+  # Variables without ids that share a key can only be set together
+  defp set_whole({:set_field, uid, path, [%{} | _], _rev}, now) do
+    {list, above} = path |> Authors.address() |> List.delete("block") |> List.pop_at(-1)
+    in_list? = &(List.starts_with?(&1, above) and &1 |> Enum.at(length(above)) |> key() == list)
+    if list == "vars", do: for({{^uid, [_ | _] = part}, _} <- now, in_list?.(part), do: {uid, part}), else: []
+  end
+
+  defp set_whole(_op, _now), do: []
+
+  defp key({key, _name}), do: key
+  defp key(key), do: key
 
   # What an editor does next, by the number `n` out of 20
   defp draw(c, state, n, tag) when n <= 9, do: edit(c, state, some_block(state), tag)
@@ -609,7 +623,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp names(rows, key, galleries) do
     fields = Map.get(@names, key, [])
     fields = if galleries, do: fields, else: ["id" | fields]
-    for row <- rows, do: Enum.find_value(fields, &(row[&1] && {&1, row[&1]}))
+    names = for row <- rows, do: Enum.find_value(fields, &(row[&1] && {&1, row[&1]}))
+    if galleries && key == "vars", do: numbered(names), else: names
+  end
+
+  # Two variables with one key are told apart by their places
+  defp numbered(names) do
+    for {{field, name}, n} <- Enum.with_index(names, 1) do
+      if Enum.count(names, &(&1 == {field, name})) > 1, do: {field, "#{name} #{n}"}, else: {field, name}
+    end
   end
 
   # A gallery in a moved block is there by its id alone. One that was taken out
@@ -752,27 +774,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     var_block(c, "gallery", %{"gallery_id" => gallery.id})
   end
 
+  defp content(:same_key, c) do
+    vars = for text <- ~w(one two), do: var("it", "string", %{"value" => "saved #{text}"})
+    module = Fixtures.module!(c.user, "Two", "{{ it }}", vars: Enum.map(vars, &Map.delete(&1, "value")))
+    fn -> block(module, vars: vars) end
+  end
+
+  defp content(:same_cells, c) do
+    vars = for text <- ~w(one two), do: var("name", "string", %{"value" => "saved #{text}"})
+    table(c, [string: "name", string: "name"], vars)
+  end
+
   defp content(:table, c) do
-    template = Repo.insert!(%Brando.Content.TableTemplate{uid: uid(), name: "People"})
-
-    for {{type, key}, n} <- Enum.with_index(string: "name", image: "photo") do
-      Repo.insert!(%Brando.Content.Var{
-        type: type,
-        key: key,
-        label: %{"en" => key},
-        table_template_id: template.id,
-        sequence: n
-      })
-    end
-
-    module = Fixtures.module!(c.user, "People", "<table></table>", table_template_id: template.id)
-
-    row = fn ->
-      cells = [var("name", "string", %{"value" => "saved"}), var("photo", "image", %{"image_id" => hd(c.images)})]
-      %{"sync_uid" => uid(), "vars" => in_sequence(cells)}
-    end
-
-    fn -> block(module, table_rows: [row.(), row.(), row.()]) end
+    vars = [var("name", "string", %{"value" => "saved"}), var("photo", "image", %{"image_id" => hd(c.images)})]
+    table(c, [string: "name", image: "photo"], vars)
   end
 
   defp content(:entries, c) do
@@ -824,6 +839,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp content(:container, c), do: fn -> container([text_block(c, "saved"), container([text_block(c, "saved")])]) end
+
+  # Three rows of `cells`, in a table of these columns
+  defp table(c, columns, cells) do
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: uid(), name: "People"})
+
+    for {{type, key}, n} <- Enum.with_index(columns) do
+      Repo.insert!(%Brando.Content.Var{
+        type: type,
+        key: key,
+        label: %{"en" => key},
+        table_template_id: template.id,
+        sequence: n
+      })
+    end
+
+    module = Fixtures.module!(c.user, "People", "<table></table>", table_template_id: template.id)
+    fn -> block(module, table_rows: for(_ <- 1..3, do: %{"sync_uid" => uid(), "vars" => in_sequence(cells)})) end
+  end
 
   # The same in every run, for the same changes to be drawn
   defp uid do

@@ -865,6 +865,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   for stands in for them. What stays pending is made
   again as the ops an editor sends. A move is stored with new rows, so a moved block's changes are
   looked for by the names its rows keep (`Ops.with_lasting_names/2`), not by the ids they had.
+  Variables of one block, or cells of one row, can share a key: `rel_ids` leaves such a name out,
+  they go by their ids alone, and without ids they are one value.
   Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
   (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). Work whose block, or the parent it was put
   in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).

@@ -460,7 +460,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp leaves(key, [_ | _] = rows) do
     names = Enum.map(rows, &Ops.row_key(&1, key))
 
-    if :none in names,
+    if alike?(names),
       do: [[key]],
       else: for({row, name} <- Enum.zip(rows, names), leaf <- leaves(row), do: [{key, name} | leaf])
   end
@@ -538,7 +538,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     # Rows that can't be told apart, a picture added twice or a text stored
     # before it had a name, were set whole and are again
-    if names != Enum.uniq(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
+    if alike?(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
       do: rows,
       else: changed_rows(rows, was, now, key)
   end
@@ -632,7 +632,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     do: is_map_key(trees.before, uid) and not is_map_key(trees.returned, uid) and not is_map_key(trees.stored, uid)
 
   # A list is its rows, in order, by the names they keep through a save. A
-  # row's own fields are parts of their own.
+  # row's own fields are parts of their own, when it has a name to itself.
   defp part(nil, _address), do: nil
 
   defp part(block, address) do
@@ -668,7 +668,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
-  defp names_or(names, rows), do: if(:none in names, do: comparable(rows), else: names)
+  defp names_or(names, rows), do: if(alike?(names), do: comparable(rows), else: names)
+
+  # Rows that can't be told apart are one value, as two new variables with one
+  # key are
+  defp alike?(names), do: :none in names or names != Enum.uniq(names)
 
   # What an editor sees no difference between: how a value was typed or loaded
   defp comparable(value) do
