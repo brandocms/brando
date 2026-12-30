@@ -378,7 +378,8 @@ defmodule Brando.EntryDocument do
   names of fields, each row in them as `{name, value}`, a column that names it
   (`{:id, "7"}`, `{"uid", "note"}`). What is restored from the document leaves
   the rest as the entry has it. A row that a list lacks is said to be gone, with
-  all there is in it.
+  all there is in it, and so is a field of another kind of record than the one it
+  has: a slot with a video in it says that there is no picture.
   """
   @spec says?(term(), [atom() | String.t() | {atom() | String.t(), term()}]) :: boolean()
   def says?(rows, [{name, value} | address]) when is_list(rows) do
@@ -389,9 +390,11 @@ defmodule Brando.EntryDocument do
   # A one-to-one field has one row, whatever its id
   def says?(%_{} = row, [{_name, _value} | address]), do: says?(row, address)
 
-  def says?(%_{} = document, [name | address]) do
-    key = key(document, name)
-    held?(document, key) and says?(Map.get(document, key), address)
+  def says?(%schema{} = document, [name | address]) do
+    case key(document, name) do
+      nil -> not (schema?(schema) and key(struct(schema), name) != nil)
+      key -> held?(document, key) and says?(Map.get(document, key), address)
+    end
   end
 
   def says?(_value, _address), do: true

@@ -11,8 +11,11 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   import Brando.TwoArticleEditors
 
   alias Brando.EditSession
+  alias Brando.ProposalFixtures
   alias Brando.Revisions
+  alias Brando.StoredVersions
   alias Brando.SyncTest.Article
+  alias Brando.Villain.Blocks
 
   setup :two_editors
 
@@ -249,6 +252,80 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert unsaved(c.article, "one") == [c.bob.id]
     assert unsaved_title(c.article) == "By Bob, after"
     for view <- [a, c.b], do: await(fn -> description(view, "one") == "By Bob, after" end)
+  end
+
+  describe "a slot that a revision has another kind of media in" do
+    # The block `slot`, whose module takes a picture or a video in it
+    setup c do
+      data = %{available_blocks: ["picture", "video"], template_picture: %{}, template_video: %{}}
+      slot = ProposalFixtures.ref("it", %{type: "media", data: data})
+      module = ProposalFixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
+      empty = %{"available_blocks" => ["picture", "video"], "template_picture" => %{}, "template_video" => %{}}
+      ref = %{"uid" => "slot-ref", "name" => "it", "data" => %{"type" => "media", "data" => empty}}
+      add_root!(c, %{"uid" => "slot", "type" => "module", "module_id" => module.id, "refs" => [ref]})
+      %{empty: stored_slot(c.article)}
+    end
+
+    defp stored_slot(article) do
+      rows = EditSession.saved_rows(Article, article.id).blocks
+      Enum.find_value(rows, &(&1.block.uid == "slot" && hd(&1.block.refs).data))
+    end
+
+    # Revision 0 has `data` in the slot
+    defp revision_with!(article, data) do
+      entry = Article |> Repo.get!(article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+
+      StoredVersions.revision!(%{entry | title: "Then"}, 0, fn entry ->
+        at = Enum.find_index(entry.entry_blocks, &(&1.block.uid == "slot"))
+        change = fn row -> update_in(row.block.refs, fn [ref] -> [%{ref | data: data}] end) end
+        %{entry | entry_blocks: List.update_at(entry.entry_blocks, at, change)}
+      end)
+    end
+
+    @kind ~w(entry_block block refs 0 data type)
+    @alt ~w(entry_block block refs 0 data data alt)
+
+    defp in_slot(view, path), do: view |> render() |> form_params("#entry_block_form-slot") |> get_in(path)
+
+    defp pick_picture(view) do
+      slot = "#block-slot-ref-media-wrapper"
+      await(fn -> has_element?(view, slot) end)
+      view |> with_target(cid_of(view, slot)) |> render_click("select_block", %{"block" => "picture"})
+      await(fn -> in_slot(view, @kind) == "picture" end)
+    end
+
+    for kind <- ["video", "media"] do
+      test "keeps the revision's (#{kind}), whatever a colleague had typed in the picture it had", c do
+        video = %Blocks.VideoBlock{type: "video", data: %Blocks.VideoBlock.Data{title: "Then"}}
+        revision_with!(c.article, if(unquote(kind) == "video", do: video, else: c.empty))
+        pick_picture(c.a)
+        save(c.a)
+        assert %Blocks.PictureBlock{} = stored_slot(c.article)
+        await(fn -> in_slot(c.b, @kind) == "picture" end)
+        Brando.EditSessionEditors.set(c.b, "slot", @alt, "By Bob")
+        await(fn -> in_slot(c.a, @alt) == "By Bob" end)
+
+        load_revision(c.a, 0)
+        assert in_slot(c.a, @kind) == unquote(kind)
+        save(c.a)
+        for view <- [c.a, c.b], do: await(fn -> in_slot(view, @kind) == unquote(kind) end)
+        assert unsaved(c.article, "slot") == []
+        save(c.b)
+        assert stored_slot(c.article).type == unquote(kind)
+      end
+    end
+
+    test "is empty again when the picture its editor picked is replaced by the revision", c do
+      revision_with!(c.article, c.empty)
+      pick_picture(c.a)
+      load_revision(c.a, 0)
+      assert in_slot(c.a, @kind) == "media"
+      save(c.a)
+      settle(c.a)
+      for view <- [c.a, c.b], do: await(fn -> in_slot(view, @kind) == "media" end)
+      save(c.a)
+      assert stored_slot(c.article).type == "media"
+    end
   end
 
   # A revision with the blocks the entry has now

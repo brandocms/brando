@@ -144,6 +144,9 @@ defmodule Brando.EntryDocumentTest do
       refute EntryDocument.says?(older, text)
       refute EntryDocument.says?(older, ["anchor"])
 
+      # A text has no field for what a picture is described with
+      assert EntryDocument.says?(story, ["refs", {"uid", uid}, "data", "data", "alt"])
+
       # A revision that is gone lacks nothing
       assert EntryDocument.says?(nil, [:subtitle])
     end
