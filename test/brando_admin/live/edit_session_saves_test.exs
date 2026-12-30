@@ -690,66 +690,31 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   end
 
   # Two editors held the same new block when the session died. The one who
-  # came back second had changed it (its op never reached the session):
-  # the session keeps the first's version, and the second's comes back as
-  # a copy beside it.
-  test "a new block both editors held comes back as a copy for the one whose version the session did not keep", c do
+  # came back second had changed it (its op never reached the session): that is
+  # later than all the first one brought.
+  test "what an editor typed in a new block as the session died goes in it, whoever is back first", c do
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
     uid = added_block(a, b, c)
 
     hold_session(c.identity)
-    # a footnote marker in the text names a block of the copied subtree
-    type(b, uid, ~s(<p>B's version<sup data-footnote-uid="#{uid}">1</sup></p>))
+    type(b, uid, "<p>B's version</p>")
     hold(b)
     kill_session(c.identity)
     # A comes back first and seeds the new session with its version
     await_joined(a, c.identity)
-    refute session_state(c.identity).statuses[uid <> "-kept"]
+    order = session_state(c.identity).order
+    refute shown_text(a, uid) =~ "B's version"
     release(b)
     await_joined(b, c.identity)
 
-    kept = uid <> "-kept"
-    await(fn -> session_state(c.identity).statuses[kept] == :inserted end)
-    state = session_state(c.identity)
-    assert Enum.find_index(state.order, &(&1 == kept)) == Enum.find_index(state.order, &(&1 == uid)) + 1
-    copied? = fn view -> (shown_text(view, kept) || "") =~ ~r/version<sup data-footnote-uid="#{kept}">/ end
-    await(fn -> copied?.(b) end)
-    await(fn -> copied?.(a) end)
-    refute shown_text(a, uid) =~ "B's version"
-    refute state.diffs[kept]["block"]["sync_uid"] == uid
-  end
-
-  # Copies placed by positions read before any went in would land before the
-  # second original.
-  test "copies of two new blocks each come right after their own", c do
-    a = open(c.conn, c.identity)
-    b = open(c.other_conn, c.identity)
-    first = added_block(a, b, c)
-    second = added_block(a, b, %{c | uids: [first | c.uids]})
-
-    old = session_pid(c.identity)
-    :sys.suspend(old)
-    type(b, first, "<p>B's first</p>")
-    type(b, second, "<p>B's second</p>")
-    :sys.suspend(b.pid)
-    Process.exit(old, :kill)
-    # A comes back first and seeds the new session with its versions
-    await(fn -> session_pid(c.identity) not in [nil, old] end)
-    refute session_state(c.identity).statuses[first <> "-kept"]
-    :sys.resume(b.pid)
-
-    await(fn -> Enum.all?([first, second], &(session_state(c.identity).statuses[&1 <> "-kept"] == :inserted)) end)
-    order = session_state(c.identity).order
-
-    for uid <- [first, second] do
-      assert Enum.find_index(order, &(&1 == uid <> "-kept")) == Enum.find_index(order, &(&1 == uid)) + 1
-    end
+    for view <- [a, b], do: await(fn -> shown_text(view, uid) == "<p>B's version</p>" end)
+    assert session_state(c.identity).order == order
   end
 
   # The editor who never changed the block, coming back after the one who
-  # did, is not given a copy of the older version.
-  test "a new block is not copied for the editor who did not change it", c do
+  # did, holds the older version.
+  test "a new block is as the editor who changed it left it, when the other is back last", c do
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
     uid = added_block(a, b, c)
@@ -770,7 +735,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   # The same, when the editor finds itself behind and the session gone at
   # once: it asks for the session's state, gets no answer, and joins again.
-  test "a new block is not copied for the editor who did not change it, after a failed resync", c do
+  test "a new block is as the editor who changed it left it, when the other is back last after a failed resync", c do
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
     uid = added_block(a, b, c)
@@ -792,7 +757,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     refute Map.has_key?(session_state(c.identity).statuses, uid <> "-kept")
   end
 
-  test "a new block both editors held in the same version is not copied when one rejoins", c do
+  test "a new block both editors held in the same version is there once when one rejoins", c do
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
     uid = added_block(a, b, c)

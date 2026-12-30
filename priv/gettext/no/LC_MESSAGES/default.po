@@ -3403,16 +3403,6 @@ msgstr "En annen redaktør har endret blokkene her siden, så flyttingen ble ikk
 
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
-msgid "Another editor kept their version of a new block you had changed too. Your version is kept as a copy next to it."
-msgstr "En annen redaktør beholdt sin versjon av en ny blokk du også hadde endret. Din versjon er tatt vare på som en kopi ved siden av."
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor kept their version of a new block you had changed too. Yours could not be kept."
-msgstr "En annen redaktør beholdt sin versjon av en ny blokk du også hadde endret. Din versjon kunne ikke tas vare på."
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
 msgid "Another editor removed the block it was in, so the deleted block was not put back."
 msgstr "En annen redaktør fjernet blokken den lå i, så den slettede blokken ble ikke satt tilbake."
 

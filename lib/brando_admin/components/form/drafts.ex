@@ -63,6 +63,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # drafts whose edits are on their way to this session's own, by the answers
     # still to come from it (`taken/3`)
     taken: %{},
+    # what is still to be stored of `keep_late/2`
+    late: [],
     # `:ready`, `:saving`, `:saved`, `:error` or `:refused`
     status: :ready,
     unsaved?: false,
@@ -178,6 +180,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         status = if unsaved?, do: :saved, else: :ready
         saved_at = if unsaved?, do: DateTime.utc_now()
         socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at})
+        socket = if draft.late == [], do: socket, else: keep_late(socket, [])
         socket |> offer_kept(event[:kept?] == true) |> moved(moving)
 
       %{status: :restored, source: source, moving: moving} ->
@@ -688,6 +691,20 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       :error -> {[], [], Enum.map(typed, &elem(&1, 0))}
     end
   end
+
+  @doc """
+  `edits` of this form's that its session had later work of others' in place of,
+  `[{address, value, streams}]`, as a draft its editor is offered at once. When they
+  can't be stored, it is tried again once the session says it has stored something.
+  """
+  def keep_late(%{assigns: %{draft: %{} = draft}} = socket, edits) do
+    case store_draft(socket, draft.late ++ edits, nil, %{}) do
+      :ok -> socket |> put_draft(%{draft | late: []}) |> refresh()
+      :error -> put_draft(socket, %{draft | late: draft.late ++ edits, status: :error})
+    end
+  end
+
+  def keep_late(socket, _edits), do: socket
 
   defp store_apart(socket, {allowed, refused}, actions) do
     {kept, failed} =

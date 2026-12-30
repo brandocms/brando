@@ -1,0 +1,321 @@
+defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
+  # Which of two changes to one part stays when an editor comes back to a session
+  # that went on without them, and what is left for them to look at. Every kind of
+  # content is in `OwnWorkSweepTest`, and the pages are in `BrandoAdmin.LateRejoinTest`.
+  use ExUnit.Case, async: true
+
+  alias Brando.Content.Block
+  alias Brando.Content.Ref
+  alias Brando.Content.TableRow
+  alias Brando.Content.Var
+  alias Brando.Villain.Blocks.TextBlock
+  alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.LateWork
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Recovery
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
+
+  @seen [{1, 9}]
+
+  defp entry_block(uid, id, opts \\ []) do
+    block = %Block{uid: uid, id: id * 10, type: :module, module_id: 5, children: [], refs: [], vars: [], table_rows: []}
+    %{id: id, block: struct(%{block | block_identifiers: []}, opts)}
+  end
+
+  defp by(who, n), do: Authors.operation(who, :default, "#{who}:#{n}")
+
+  defp state(%Ops{} = state, ops) do
+    Enum.reduce(ops, state, fn {op, by}, state ->
+      {:ok, state} = Ops.apply_op(state, op, by)
+      state
+    end)
+  end
+
+  defp state(rows, ops), do: rows |> Ops.from_entry_blocks() |> state(ops)
+
+  defp described(uid, text), do: {:set_field, uid, ["block", "description"], text, nil}
+  defp in_var(uid, key, text), do: {:set_field, uid, ["block", {:at, "vars", {"key", key}, []}, "value"], text, nil}
+
+  # Ann comes back to `now` with `held`, all of it confirmed, and with the ops nobody has
+  # heard of. The session has seen as much as she had, unless it began otherwise
+  defp late(held, now, rows, opts \\ []) do
+    pending = opts[:pending] || []
+    by_id = pending |> Enum.with_index() |> Enum.map(fn {op, n} -> {op, by(:ann, "pending#{n}")} end)
+
+    joiner = %{
+      account: {:ann, "default"},
+      held: state(held, by_id),
+      loaded: opts[:loaded] || rows,
+      confirmed: Ops.operation_ids(held),
+      pending: pending,
+      seen: @seen,
+      apart: []
+    }
+
+    began = %{seen: opts[:began] || @seen, known: opts[:known] || []}
+    {ops, left} = LateWork.bring(joiner, %{state: now, rows: rows, seen: [{2, 3} | began.seen], began: began})
+    {state(now, for({op, n} <- Enum.with_index(ops), do: {op, by(:ann, "again#{n}")})), left}
+  end
+
+  defp shown(state, uid) do
+    case state.diffs[uid] do
+      %{"block" => block} -> block
+      diff -> diff || %{}
+    end
+  end
+
+  defp values(left), do: for({uid, %{"fields" => fields}} <- left, field <- fields, into: %{}, do: {uid, field["value"]})
+
+  describe "in a session that has had the editor's work" do
+    test "what somebody has changed since stays, and the editor's is left" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      held = state(rows, [{described("a", "Ann"), by(:ann, 1)}, {described("b", "Ann"), by(:ann, 2)}])
+      now = state(held, [{described("a", "Bob"), by(:bob, 1)}])
+
+      {after_it, left} = late(held, now, rows)
+      assert {shown(after_it, "a")["description"], shown(after_it, "b")["description"]} == {"Bob", "Ann"}
+      assert after_it == now
+      assert values(left) == %{"a" => "Ann"}
+    end
+
+    test "nothing is left of what is saved, of what they have changed again, or of text they typed in together" do
+      rows = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+      held = state(rows, for({uid, n} <- [{"a", 1}, {"b", 2}, {"c", 3}], do: {described(uid, "Ann"), by(:ann, n)}))
+      saved = [entry_block("a", 1, description: "Bob, saved"), entry_block("b", 2), entry_block("c", 3)]
+
+      now =
+        state(saved, [
+          {described("b", "Ann, elsewhere"), by(:ann, "other")},
+          {described("c", "Ann"), by(:ann, 3)},
+          {described("c", "Ann and Bob"), {:merged, by(:bob, 3)}}
+        ])
+
+      assert late(held, now, saved, loaded: rows) == {now, %{}}
+    end
+
+    test "a block or a row somebody has taken out since stays out, and the session keeps what was in it" do
+      rows = [entry_block("a", 1, vars: [%Var{id: 1, key: "title", type: :string}]), entry_block("b", 2)]
+      held = state(rows, [{in_var("a", "title", "Ann"), by(:ann, 1)}, {described("b", "Ann"), by(:ann, 2)}])
+      out = {:set_field, "a", ["block", "vars"], {:list, [%{"id" => 1, "key" => "title"}], []}, nil}
+      now = state(held, [{out, by(:bob, 1)}, {{:delete, "b"}, by(:bob, 2)}])
+
+      assert late(held, now, rows) == {now, %{}}
+      assert [_] = Ops.rows_out(now)
+      assert [_] = Ops.taken_out(now)
+    end
+
+    test "what somebody typed over in the ref that took the place of the editor's is left" do
+      rows = [entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}])]
+      reset = &{:set_field, "a", ["block", "refs"], {:list, [&1], [new_ref(&2, &3)]}, nil}
+      in_ref = &["block", {:at, "refs", {"uid", &1}, []}, {:map, "data", %{}}, "data", "text"]
+      held = state(rows, [{reset.(%{"id" => 1, "uid" => "r"}, "one", "Ann"), by(:ann, 1)}])
+      held = state(held, [{{:set_field, "a", in_ref.("one"), "Ann, typed", nil}, by(:ann, 2)}])
+
+      now = state(held, [{reset.(%{"uid" => "one"}, "two", "Ann, typed"), by(:bob, 1)}])
+      assert {^now, _left} = late(held, now, rows)
+      now = state(now, [{{:set_field, "a", in_ref.("two"), "Bob", nil}, by(:bob, 2)}])
+      assert {^now, %{"a" => %{"fields" => [%{"value" => %{"data" => %{"data" => data}}} | _]}}} = late(held, now, rows)
+      assert data == %{"text" => "Ann, typed"}
+    end
+
+    test "a place somebody has given a block since stays" do
+      rows = for {uid, n} <- [{"a", 1}, {"b", 2}, {"c", 3}], do: entry_block(uid, n)
+      held = state(rows, [{{:move, "a", 2}, by(:ann, 1)}])
+      now = state(held, [{{:move, "a", 1}, by(:bob, 1)}])
+
+      {after_it, left} = late(held, now, rows)
+      assert after_it.order == ["b", "a", "c"]
+
+      assert %{"a" => %{"place" => %{"after" => ["c" | _]}}} = left
+    end
+  end
+
+  describe "what no session had confirmed" do
+    test "goes over what somebody has done since, and leaves what is beside it" do
+      rows = &[entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "body", data: text(&1)}])]
+      loaded = rows.(:paragraph)
+      held = Ops.from_entry_blocks(loaded)
+
+      # An op has the data of the ref as the form had it
+      %{"refs" => [%{"data" => data}]} = Ops.block_params(hd(loaded).block)
+      in_ref = &["block", {:at, "refs", {"id", 1}, [%{"id" => 1}]}, {:map, "data", data}, "data", &1]
+      set = &{:set_field, "a", in_ref.(&1), &2, 7}
+      now = state(held, [{set.("text", "Bob"), by(:bob, 1)}, {set.("type", :lede), by(:bob, 2)}])
+
+      for {now, rows} <- [{now, loaded}, {Ops.from_entry_blocks(rows.(:lede)), rows.(:lede)}] do
+        {after_it, %{}} = late(held, now, rows, pending: [set.("text", "Ann")], loaded: loaded)
+        assert [%{"data" => %{"data" => %{"text" => "Ann", "type" => :lede}}}] = shown(after_it, "a")["refs"]
+      end
+    end
+
+    defp text(type), do: %TextBlock{type: "text", data: %TextBlock.Data{text: "Saved", type: type}}
+
+    defp new_ref(uid, text),
+      do: %{"uid" => uid, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => text}}}
+
+    test "is left when what it was in is gone, and goes in the ref of its name when that is another" do
+      rows = [
+        entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}]),
+        entry_block("b", 2)
+      ]
+
+      held = Ops.from_entry_blocks(rows)
+      text = {:set_field, "a", ["block", {:at, "refs", {"id", 1}, []}, {:map, "data", %{}}, "data", "text"], "Ann", nil}
+      reset = {:set_field, "a", ["block", "refs"], {:list, [%{"id" => 1, "uid" => "r"}], [new_ref("new", "New")]}, nil}
+      now = state(held, [{reset, by(:bob, 1)}, {{:delete, "b"}, by(:bob, 2)}])
+
+      {after_it, left} = late(held, now, rows, pending: [text, described("b", "Ann")])
+      assert [%{"uid" => "new", "data" => %{"data" => %{"text" => "Ann"}}}] = shown(after_it, "a")["refs"]
+      assert values(left) == %{"b" => "Ann"}
+    end
+
+    test "puts back a block its editor had taken out" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      held = state(rows, [{{:delete, "a"}, by(:ann, 1)}])
+      {after_it, %{}} = late(held, held, rows, pending: [{:restore, held.bins["a"]}])
+      assert after_it.order == ["a", "b"]
+    end
+  end
+
+  describe "the rows of a table" do
+    setup do
+      cells =
+        &[%Var{id: &1 * 10, key: "name", type: :string, value: &2}, %Var{id: &1 * 10 + 1, key: "portrait", type: :image}]
+
+      rows =
+        for {id, name} <- [{1, "Alice"}, {2, "Bob"}], do: %TableRow{id: id, sync_uid: "r#{id}", vars: cells.(id, name)}
+
+      rows = [entry_block("a", 1, table_rows: rows)]
+      %{"table_rows" => saved} = Ops.block_params(hd(rows).block)
+      carol = %{"sync_uid" => "new", "vars" => [%{"key" => "name", "value" => "Carol"}, %{"key" => "portrait"}]}
+      list = &{:set_field, "a", ["block", "table_rows"], {:list, &1, &2}, nil}
+      both = state(rows, [{list.(saved, saved ++ [carol]), by(:bob, 1)}])
+
+      cell = fn key, field, value ->
+        row = {:at, "table_rows", {"sync_uid", "new"}, []}
+        {:set_field, "a", ["block", row, {:at, "vars", {"key", key}, []}, field], value, nil}
+      end
+
+      {:ok, rows: rows, saved: saved, carol: carol, both: both, list: list, cell: cell}
+    end
+
+    defp names(state), do: for(row <- shown(state, "a")["table_rows"], do: row["id"] || row["sync_uid"])
+
+    test "keep what two editors did in one, and a move, whoever is first", c do
+      name = {c.cell.("name", "value", "Carla"), by(:bob, 2)}
+      move = {c.list.(c.saved ++ [c.carol], Enum.reverse(c.saved) ++ [c.carol]), by(:bob, 3)}
+      portrait = c.cell.("portrait", "image_id", 5)
+
+      {after_it, %{}} = late(c.both, state(c.both, [name, move]), c.rows, pending: [portrait])
+      assert names(after_it) == [2, 1, "new"]
+      assert %{"vars" => [%{"value" => "Carla"}, %{"image_id" => 5}]} = List.last(shown(after_it, "a")["table_rows"])
+    end
+
+    test "are without a new one that its editor had taken out, whatever a colleague has typed in it", c do
+      typed = {c.cell.("name", "value", "Carla"), by(:bob, 2)}
+      out = c.list.(c.saved ++ [c.carol], c.saved)
+      {after_it, %{}} = late(c.both, state(c.both, [typed]), c.rows, pending: [out])
+      assert names(after_it) == [1, 2]
+
+      # The other way round, what was typed is for who typed it to look at
+      {after_it, left} = late(c.both, state(c.both, [{out, by(:bob, 2)}]), c.rows, pending: [elem(typed, 0)])
+      assert names(after_it) == [1, 2]
+      assert values(left) == %{"a" => "Carla"}
+    end
+
+    test "that a save wrote meanwhile stay, whatever is changed in the ones before", c do
+      carol = %TableRow{id: 3, sync_uid: "r3", vars: [%Var{id: 30, key: "name", type: :string, value: "Carol"}]}
+      rows = [entry_block("a", 1, table_rows: hd(c.rows).block.table_rows ++ [carol])]
+      [alice, bob] = c.saved
+
+      path = [
+        "block",
+        {:at, "table_rows", {"id", 1}, [%{"id" => 1}, %{"id" => 2}]},
+        {:at, "vars", {"id", 10}, []},
+        "value"
+      ]
+
+      for {op, expected} <- [
+            {{:set_field, "a", path, "Alicia", 1}, [1, 2, 3]},
+            {c.list.([alice, bob], [bob, alice]), [2, 3, 1]},
+            {c.list.([alice, bob], [bob]), [2, 3]},
+            {c.list.([alice, bob], [alice, bob, c.carol]), [1, 2, 3, "new"]}
+          ] do
+        now = Ops.from_entry_blocks(rows)
+        {after_it, %{}} = late(Ops.from_entry_blocks(c.rows), now, rows, pending: [op], loaded: c.rows)
+        assert names(after_it) == expected
+      end
+    end
+
+    # A row that wasn't saved is in a change to the list as its editor had it
+    test "have what a save wrote in them meanwhile, when their list is changed", c do
+      [%{vars: [name | cells]} = alice, bob] = hd(c.rows).block.table_rows
+      rows = [entry_block("a", 1, table_rows: [%{alice | vars: [%{name | value: "Alicia"} | cells]}, bob])]
+      new = &Map.merge(&1, %{"id" => nil, "vars" => Enum.map(&1["vars"], fn var -> %{var | "id" => nil} end)})
+      [was, other] = had = Enum.map(c.saved, new)
+      loaded = [entry_block("a", 1)]
+      held = state(loaded, [{c.list.([], had), by(:ann, 1)}])
+
+      for {changed, expected} <- [{[other, was], [2, 1]}, {[was], [1]}] do
+        # A new session has the ids of the rows by their names for work that it holds alone
+        now = rows |> Ops.from_entry_blocks() |> Ops.keep_rel_ids()
+        {after_it, %{}} = late(held, now, rows, pending: [c.list.(had, changed)], loaded: loaded)
+        table_rows = Recovery.shown(after_it, rows, ["a"])["a"]["table_rows"]
+        assert Enum.map(table_rows, & &1["id"]) == expected
+        assert %{"vars" => [%{"value" => "Alicia"} | _]} = Enum.find(table_rows, &(&1["id"] == 1))
+      end
+    end
+  end
+
+  # One that was closed for a while was the first back, or somebody who has just opened the entry
+  describe "in a session that began without the editor's work" do
+    test "it is later than what the session began with, when they had seen that, and earlier than what was done there" do
+      rows = for {uid, n} <- [{"a", 1}, {"b", 2}, {"c", 3}], do: entry_block(uid, n)
+      bobs = state(rows, for({uid, n} <- [{"a", 1}, {"b", 2}], do: {described(uid, "Bob, first"), by(:bob, n)}))
+      held = state(bobs, for({uid, n} <- [{"a", 1}, {"b", 2}, {"c", 3}], do: {described(uid, "Ann"), by(:ann, n)}))
+      now = state(bobs, [{described("b", "Bob, again"), by(:bob, 9)}])
+
+      {after_it, left} = late(held, now, rows, began: [{1, 5}], known: Ops.operation_ids(bobs))
+      assert for(uid <- ~w(a b c), do: shown(after_it, uid)["description"]) == ["Ann", "Bob, again", "Ann"]
+      assert values(left) == %{"b" => "Ann"}
+    end
+
+    test "a new block comes, and one that would take a colleague's later work along isn't taken out" do
+      container = entry_block("c", 1, type: :container, children: [entry_block("k", 3).block])
+      rows = [container, entry_block("b", 2)]
+
+      held =
+        state(rows, [
+          {{:insert, "n", 2, %{"block" => %{"uid" => "n", "description" => "Ann"}}}, by(:ann, 1)},
+          {{:delete, "c"}, by(:ann, 2)}
+        ])
+
+      now = state(rows, [{{:set_field, "k", ["description"], "Bob", nil}, by(:bob, 1)}])
+
+      {after_it, left} = late(held, now, rows, began: [])
+      assert after_it.order == ["c", "b", "n"]
+      assert after_it.child_order["c"] == ["k"]
+      assert %{"c" => %{"removed" => true}, "k" => %{"removed" => true, "in" => "c"}} = left
+    end
+
+    test "what somebody had saved over isn't brought back, and is left" do
+      rows = [entry_block("a", 1, description: "Old")]
+      saved = [entry_block("a", 1, description: "Bob, saved")]
+      held = state(rows, [{described("a", "Ann"), by(:ann, 1)}])
+
+      {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, loaded: rows, began: [])
+      assert shown(after_it, "a") == %{}
+      assert values(left) == %{"a" => "Ann"}
+    end
+
+    test "a pending version is nobody's, and earlier than an editor's work on it" do
+      rows = [entry_block("a", 1)]
+      version = [{described("a", "Loaded"), by(nil, 1)}]
+      held = rows |> state(version) |> state([{described("a", "Ann"), by(:ann, 1)}])
+      {after_it, %{}} = late(held, state(rows, version), rows, began: [])
+      assert shown(after_it, "a")["description"] == "Ann"
+      assert shown(Settlement.of_version(state(rows, version), rows, rows), "a")["description"] == "Loaded"
+      assert Settlement.of_version(held, rows, rows).authors == %{}
+    end
+  end
+end

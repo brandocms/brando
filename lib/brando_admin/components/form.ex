@@ -383,6 +383,10 @@ defmodule BrandoAdmin.Components.Form do
   # A block field has taken the typing of a page that is back
   def update(%{event: "block_inputs_taken", apart: apart}, socket), do: {:ok, block_inputs_taken(socket, apart)}
 
+  # What somebody has done over in the blocks before this editor's page was back
+  # (`BlockField.LateWork`)
+  def update(%{event: "late_work", edits: edits}, socket), do: {:ok, Drafts.keep_late(socket, edits)}
+
   ## One tab per user edits
   #
   # Of an editor's tabs on the entry, one edits (`LiveView.Form.Tabs`). The

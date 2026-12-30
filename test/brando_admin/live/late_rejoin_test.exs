@@ -5,6 +5,7 @@ defmodule BrandoAdmin.LateRejoinTest do
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
   import Brando.EditSessionRejoin
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
 
@@ -172,6 +173,100 @@ defmodule BrandoAdmin.LateRejoinTest do
     await(fn -> has_element?(c.a, "#entry_block_form-three") end)
     assert has_element?(c.b, "#entry_block_form-three")
     assert state(c.article).deleted == []
+  end
+
+  # Bob's page is back in a new session, and does `fun` there before Ann's is
+  defp late(c, fun) do
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    fun.()
+    release(c.a)
+    await_joined(c.a, c.article)
+    settle(c.a)
+  end
+
+  defp shown(c, fun, value), do: for(view <- [c.a, c.b], do: await(fn -> fun.(view) == value end))
+
+  defp offered(view) do
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    view |> element("[data-testid=draft-panel]") |> render()
+  end
+
+  defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+
+  describe "what a colleague has done since and not saved" do
+    test "in an editor's own text stays, and theirs is on offer", c do
+      unsaved_by_both(c)
+      describe(c.a, "one", "Described by Ann")
+      shown(c, &description(&1, "one"), "Described by Ann")
+      late(c, fn -> type(c.b, "one", "<p>Typed over by Bob</p>") end)
+
+      shown(c, &shown_text(&1, "one"), "<p>Typed over by Bob</p>")
+      shown(c, &description(&1, "one"), "Described by Ann")
+      assert unsaved(c.article, "one") == Enum.sort([c.ann.id, c.bob.id])
+
+      offer = offered(c.a)
+      assert offer =~ "Ann&#39;s"
+      refute offer =~ "Described by Ann"
+      refute offered?(c.b)
+
+      c.a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      shown(c, &shown_text(&1, "one"), "<p>Ann's</p>")
+      flush_all()
+      await(fn -> not offered?(c.a) end)
+    end
+
+    test "in a new block of an editor's stays, and their text is on offer", c do
+      blocks(c.a, event: "insert_block", sequence: 0, module_id: c.text_module.id)
+      await(fn -> new_blocks(c) != [] end)
+      [new] = new_blocks(c)
+      type(c.a, new, "<p>Ann's</p>")
+      shown(c, &shown_text(&1, new), "<p>Ann's</p>")
+      late(c, fn -> type(c.b, new, "<p>Typed over by Bob</p>") end)
+
+      shown(c, &shown_text(&1, new), "<p>Typed over by Bob</p>")
+      assert new_blocks(c) == [new]
+      assert offered(c.a) =~ "Ann&#39;s"
+    end
+
+    test "to the order of the blocks stays", c do
+      blocks(c.a, event: "move_block", uid: "three", by: -1)
+      shown_order = fn -> state(c.article).order end
+      await(fn -> shown_order.() == ~w(one three two) end)
+      settle(c.b)
+      late(c, fn -> blocks(c.b, event: "move_block", uid: "three", by: -1) && settle(c.b) end)
+
+      assert shown_order.() == ~w(three one two)
+      assert unsaved(c.article, "three") == [c.bob.id]
+      assert offered?(c.a)
+    end
+
+    test "to a block an editor has written in stays: it is gone, and their text is kept for them", c do
+      unsaved_by_both(c)
+      late(c, fn -> blocks(c.b, event: "delete_block", uid: "one") && settle(c.b) end)
+
+      assert state(c.article).order == ~w(two three)
+      refute offered?(c.a)
+      save(c.b)
+      flush_all()
+      await(fn -> offered?(c.a) end)
+      assert offered(c.a) =~ "Ann&#39;s"
+    end
+
+    test "is overtaken by what no session had confirmed of an editor's, in what both have changed", c do
+      hold_session(c.article)
+      type(c.a, "one", "<p>Ann's</p>")
+
+      late(c, fn ->
+        type(c.b, "one", "<p>Bob's</p>")
+        describe(c.b, "one", "Described by Bob")
+      end)
+
+      shown(c, &shown_text(&1, "one"), "<p>Ann's</p>")
+      shown(c, &description(&1, "one"), "Described by Bob")
+      refute offered?(c.a)
+    end
   end
 
   test "a closed field that is the first one back brings what the others had unsaved", c do
