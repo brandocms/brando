@@ -40,30 +40,39 @@ defmodule BrandoAdmin.RowEditCostTest do
   defp change(view, place, label),
     do: send_event(view, FormRows.change(params(view), @stops ++ [to_string(place), "label"], label))
 
-  defp edit(:type, view, _), do: change(view, 1, "Typed")
-  defp edit(:remove, view, _), do: send_event(view, FormRows.remove(params(view), @stops, 0))
+  defp edit(:type, view), do: change(view, 1, Enum.at(labels(view), 1) <> "!")
+  defp edit(:remove, view), do: send_event(view, FormRows.remove(params(view), @stops, 0))
 
-  defp edit(:move, view, rows),
-    do: send_event(view, FormRows.reorder(params(view), @stops, [rows - 1 | Enum.to_list(0..(rows - 2))]))
-
-  defp edit(:insert, view, _) do
-    [first | _] = FormRows.rows(params(view)["tour"], "stops")
-    view |> element(~s([data-row-key="id-#{first["id"]}"] .subform-insert)) |> render_click()
+  defp edit(:move, view) do
+    last = length(labels(view)) - 1
+    send_event(view, FormRows.reorder(params(view), @stops, [last | Enum.to_list(0..(last - 1))]))
   end
 
-  # The bytes of the page both browsers are sent for `edit`, after an earlier one
+  defp edit(:insert, view) do
+    stored = Enum.find(FormRows.rows(params(view)["tour"], "stops"), &(&1["id"] not in [nil, ""]))
+    view |> element(~s([data-row-key="id-#{stored["id"]}"] .subform-insert)) |> render_click()
+  end
+
+  # The bytes of the page both browsers are sent for `edit`, after an earlier
+  # one. Something else can come meanwhile, such as who is in the entry, so
+  # this is the least of three.
   defp cost(edit, rows) do
-    [a, b] = editors(rows)
-    change(a, 1, "Before")
-    await(fn -> Enum.at(labels(b), 1) == "Before" end)
-    settle(a)
+    [a, b] = views = editors(rows)
+    edit(:type, a)
+    await(fn -> labels(b) == labels(a) end)
+    costs = for _ <- 1..3, do: cost_of_one(edit, views)
+    Enum.zip_with(costs, &Enum.min/1)
+  end
+
+  defp cost_of_one(edit, [a, b] = views) do
+    for view <- views, do: settle(view)
     before = labels(a)
-    for view <- [a, b], do: :erlang.trace(browser(view), true, [:receive])
-    edit(edit, a, rows)
+    for view <- views, do: :erlang.trace(browser(view), true, [:receive])
+    edit(edit, a)
     await(fn -> labels(a) != before and labels(b) == labels(a) end)
-    for view <- [a, b], do: settle(view)
-    for view <- [a, b], do: :erlang.trace(browser(view), false, [:receive])
-    for view <- [a, b], do: view |> browser() |> received(0)
+    for view <- views, do: settle(view)
+    for view <- views, do: :erlang.trace(browser(view), false, [:receive])
+    for view <- views, do: view |> browser() |> received(0)
   end
 
   # The process that is a view's browser here
@@ -83,7 +92,7 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   for {edit, a_row} <- [type: 0, insert: 30, move: 30, remove: 30] do
     test "an edit costs the same in a long list: #{edit}" do
-      [short, long] = for rows <- [3, 12], do: cost(unquote(edit), rows)
+      [short, long] = for rows <- [4, 13], do: cost(unquote(edit), rows)
 
       for {short, long} <- Enum.zip(short, long) do
         assert short > 0
