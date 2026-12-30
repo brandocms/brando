@@ -5,8 +5,10 @@ defmodule BrandoAdmin.CreationSessionTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
-  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+  import Brando.TwoArticleEditors, only: [in_form: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0, stored_edits: 1]
 
+  alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
@@ -67,6 +69,9 @@ defmodule BrandoAdmin.CreationSessionTest do
     end)
   end
 
+  # How long the session waits for somebody to come back
+  defp grace(pid, ms), do: :sys.replace_state(pid, &%{&1 | grace_ms: ms})
+
   defp session(view), do: EditSession.ref(Page, form_assigns(view).private_session)
 
   defp state(ref) do
@@ -108,6 +113,133 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert {shown_text(b, c.one), shown_text(b, c.two)} == {"One", "Two, unsent"}
 
     assert saved(save(b)) == [{c.one, "One"}, {c.two, "Two, unsent"}]
+  end
+
+  test "a page that is back before its session ends isn't offered what it goes on with, and loses none of it", c do
+    page = render(c.a)
+    flush_all()
+    held = stored_edits(c.current_user)
+    assert is_map_key(held, ["title"]) and is_map_key(held, ["blocks", "blocks", c.two])
+    pid = c.a |> session() |> EditSession.whereis()
+    grace(pid, 30_000)
+    kill_live(c.a)
+
+    # The page opens as any new one does, before it says which it was
+    b = create(c.conn)
+    [%{id: id}] = drafts(c.current_user)
+    assert has_element?(b, "[data-testid=draft-notice]")
+    page_returns(b, page, "page_form")
+    grace(pid, 0)
+    assert EditSession.whereis(session(b)) == pid
+    refute has_element?(b, "[data-testid=draft-notice]")
+    refute has_element?(b, ".draft-save-history")
+
+    # A click on it that was on its way
+    for event <- ~w(draft_restore draft_discard),
+        do: b |> with_target(cid_of(b, "#page_form-el")) |> render_hook(event, %{"id" => id})
+
+    type(b, c.two, "Two, after")
+    flush_all()
+    assert Map.keys(stored_edits(c.current_user)) == Map.keys(held)
+
+    monitor = Process.monitor(pid)
+    kill_live(b)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+    view = create(c.conn)
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> uids(view) == [c.one, c.two] end)
+    assert {shown_text(view, c.one), shown_text(view, c.two)} == {"One", "Two, after"}
+    assert form_params(render(view), "#page_form_form")["page"]["title"] == "New page"
+  end
+
+  test "another tab with a new entry isn't offered what this one is writing", c do
+    flush_all()
+    b = create(c.conn)
+    refute has_element?(b, "[data-testid=draft-notice]")
+    refute has_element?(b, ".draft-save-history")
+  end
+
+  # Its tab was asleep when the other one opened, and is awake again
+  test "work another tab was offered can't be taken or discarded there once its own tab goes on with it", c do
+    page = render(c.a)
+    flush_all()
+    pid = c.a |> session() |> EditSession.whereis()
+    grace(pid, 30_000)
+    kill_live(c.a)
+    other = create(c.conn)
+    [%{id: id}] = drafts(c.current_user)
+    assert has_element?(other, "[data-testid=draft-notice]")
+    held = stored_edits(c.current_user)
+
+    a = create(c.conn)
+    page_returns(a, page, "page_form")
+    grace(pid, 0)
+
+    for event <- ~w(draft_restore draft_discard) do
+      other |> with_target(cid_of(other, "#page_form-el")) |> render_hook(event, %{"id" => id})
+      settle(other)
+      assert uids(other) == []
+      refute has_element?(other, "[data-testid=draft-notice]")
+    end
+
+    type(a, c.one, "One, after")
+    flush_all()
+    assert [%{id: ^id} = draft] = drafts(c.current_user)
+    assert draft |> edits() |> Map.keys() == Map.keys(held)
+  end
+
+  # The other tab took the draft while this one slept, and works on it
+  test "a page that is back leaves the draft its work went on in to the tab that has it", c do
+    page = render(c.a)
+    flush_all()
+    kill_live(c.a)
+    b = create(c.conn)
+    b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> uids(b) == [c.one, c.two] end)
+    flush_all()
+
+    a = create(c.conn)
+    page_returns(a, page, "page_form", [typed_input("page[meta_title]", "Typed asleep")])
+    assert uids(a) == []
+    type(b, c.one, "One, in the other tab")
+    flush_all()
+
+    assert [%{"meta_title" => "Typed asleep"}, %{} = theirs] =
+             for(draft <- drafts(c.current_user), do: draft |> edits() |> Map.values() |> Enum.reduce(&Map.merge/2))
+             |> Enum.sort_by(&map_size/1)
+
+    assert %{"title" => "New page", "uri" => "new-page"} = theirs
+    assert inspect(theirs) =~ "One, in the other tab"
+  end
+
+  test "a page whose draft was discarded elsewhere has what it typed since when it is back", c do
+    flush_all()
+    [draft] = Drafts.offers(Drafts.identity(Page, nil, c.current_user.id)).drafts
+    :ok = Drafts.discard(draft)
+    c.a |> form("#page_form_form", %{"page" => %{"meta_title" => "Since"}}) |> render_change()
+    flush_all()
+    assert stored_edits(c.current_user) == %{["meta_title"] => %{"meta_title" => "Since"}}
+
+    page = settle(c.a)
+    kill_live(c.a)
+    b = create(c.conn)
+    page_returns(b, page, "page_form")
+    assert %{"meta_title" => "Since", "title" => ""} = form_params(render(b), "#page_form_form")["page"]
+  end
+
+  # Pasted from a PDF. PostgreSQL has no place for it, in a draft or an entry
+  test "a null character in what is typed goes, and the rest is stored and saved", c do
+    c.a |> form("#page_form_form", %{"page" => %{"title" => "Pas\0ted"}}) |> render_change()
+    type(c.a, c.one, "O\0ne")
+    page = render(c.a)
+    hand_typing(c.a, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "T\0wo")])
+    flush_all()
+    assert %{["title"] => %{"title" => "Pasted"}} = stored = stored_edits(c.current_user)
+    assert inspect(stored[["blocks", "blocks", c.two]]) =~ ~s("Two")
+    page = save(c.a)
+    assert {page.title, saved(page)} == {"Pasted", [{c.one, "One"}, {c.two, "Two"}]}
   end
 
   test "a page that reconnects after the session is gone has its blocks in a new one", c do
@@ -175,6 +307,37 @@ defmodule BrandoAdmin.CreationSessionTest do
     type(c.a, c.one, "One, after")
     assert state(ref).order == [c.one, c.two]
     assert saved(save(c.a)) == [{c.one, "One, after"}, {c.two, "Two"}]
+  end
+
+  test "what is typed during a first save whose callback raises is on offer in the entry it made", c do
+    page = render(c.a)
+    in_form(c.a, &put_in(&1.form_blueprint.after_save, fn _page, _user -> raise "after the save" end), "page_form")
+    push_save(c.a, "page_form", %{"stay" => true}, &put_in(&1, ["page", "status"], "draft"))
+    assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+    type(c.a, c.two, "Two, during the save")
+    Process.flag(:trap_exit, true)
+    catch_exit(push_save(c.a, "page_form", %{"token" => token}, &put_in(&1, ["page", "status"], "draft")))
+    %{id: id} = saved = Repo.get_by!(Page, uri: "new-page")
+    assert saved(saved) == [{c.one, "One"}, {c.two, "Two"}]
+
+    # The page is back, and is led to the entry
+    b = create(c.conn)
+    form = with_target(b, cid_of(b, "#page_form-el"))
+    render_hook(form, "recover_form", recovery_params(page, "#page_form_form"))
+    hand_typing(b, "page_form", [])
+    path = "/admin/pages/update/#{id}"
+    assert_redirect(b, path)
+
+    {view, _html} = live_form(c.conn, path)
+    assert shown_text(view, c.two) == "Two"
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert view |> element("[data-testid=draft-panel]") |> render() =~ "Two, during the save"
+    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(view, c.two) == "Two, during the save" end)
+    assert uids(view) == [c.one, c.two]
+    await(fn -> flush_all() == :ok and length(drafts(c.current_user)) == 1 end)
+    [draft] = drafts(c.current_user)
+    assert for(["blocks", "blocks", uid] <- draft |> edits() |> Map.keys(), do: uid) == [c.two]
   end
 
   test "what is typed during the first save goes to the entry's session as its author's", c do

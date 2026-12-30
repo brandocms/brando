@@ -130,6 +130,28 @@ test('typing holds the page until the push that carried it is stored', t => {
   assert.equal(e.classes.has('draft-pending'), false)
 })
 
+test('what is sent again says which draft the page had when it was typed', t => {
+  const main = form('main')
+  const draft = { value: 'first' }
+  main.elements.namedItem = name => (name === '__entry_draft' ? draft : null)
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  e.recovery.disconnected()
+  // The page is drawn by another process by now
+  draft.value = 'second'
+  e.type(title, 'AB')
+  e.recovery.reconnected()
+  const [again] = e.sent.filter(({ event }) => event === 'unstored')
+  assert.equal(again.draft, 'first')
+
+  e.tell({ stored: again.push })
+  e.type(title, 'ABC')
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.equal(e.sent.findLast(({ event }) => event === 'unstored').draft, 'second')
+})
+
 test("a word for another form on the page changes nothing", t => {
   const main = form('main')
   const e = editor(t, { main })

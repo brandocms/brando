@@ -7,8 +7,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   its page, which holds what is typed until then
   (`assets/src/Presence/unstored.js`).
 
-  An editor who opens the entry is offered the drafts of theirs that no open
-  editor of the entry has, and the whole copies a release before this one wrote
+  An editor who opens the entry is offered the drafts of theirs that no running
+  session works on, and the whole copies a release before this one wrote
   (`Brando.Drafts.EntryDraft`). A page that is back after a lost connection
   names the draft it had (`token/1`), and gets that one back without being asked
   (`returned/2`). Either way the edits are made again as the editor's own, in
@@ -42,8 +42,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   require Logger
 
   @state %{
-    # what the editor can come back to (`DraftOffer`), newest first
+    # what the editor can come back to (`DraftOffer`), newest first, and the
+    # session's own draft when that was found out
     offers: [],
+    held: nil,
     open?: false,
     selected: nil,
     preview: [],
@@ -126,11 +128,21 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def dirty(socket), do: socket
 
-  @doc "The form has joined a session, another than the one its status is about: the new one says what is unsaved."
-  def joined(%{assigns: %{draft: %{status: status}}} = socket) when status != :ready,
-    do: tap(socket, &SharedText.received(&1, nil))
+  @doc """
+  The form has joined a session, another than the one its status is about: the
+  new one says what is unsaved. What it works on is no offer any more.
+  """
+  def joined(%{assigns: %{draft: %{} = draft}} = socket) do
+    if draft.status != :ready, do: SharedText.received(socket, nil)
+    if held(socket) == draft.held, do: socket, else: put_offers(socket)
+  end
 
   def joined(socket), do: socket
+
+  defp held(socket), do: with(%{id: id} <- SharedText.draft(socket), do: id)
+
+  defp put_offers(%{assigns: %{draft: draft}} = socket),
+    do: put_draft(socket, %{draft | offers: offers(socket), held: held(socket)})
 
   @doc """
   The session has what push `number` of the page changed. It says itself when that
@@ -162,6 +174,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
       %{status: :restored, source: source, moving: moving} ->
         restored(socket, source, moving)
+
+      %{status: :another, draft: id} ->
+        SharedText.goes_to(socket, id)
+        assign(socket, :draft_token, token(socket))
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
@@ -197,7 +213,34 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     if draft = SharedText.draft(socket),
-      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft.id})
+      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft.id, content(socket)})
+  end
+
+  defp content(socket), do: SharedText.header(socket)[:content_id]
+
+  defp named(%{assigns: assigns}, token) when is_binary(token) do
+    account = account(assigns)
+
+    case Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
+      {:ok, {^account, id, content}} -> {id, content}
+      _ -> nil
+    end
+  end
+
+  defp named(_socket, _token), do: nil
+
+  @doc """
+  The content a page was opened on, by the name of its draft, when an environment
+  copy has put another in its place: `{:replaced, content_id}`. Its entry, rows
+  and blocks can be others by the same ids.
+  """
+  def content_of(socket, token) do
+    now = content(socket)
+
+    case named(socket, token) do
+      {_id, content} when content != now -> {:replaced, content}
+      _ -> nil
+    end
   end
 
   defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),
@@ -207,28 +250,24 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   What there is of the draft the page had, by the name it was given
   (`token/1`): nil when it names none of this editor's.
 
-    * `:draft` — the draft, when no session has it any more: its editor gets it
-      back (`unasked/2`);
+    * `:draft` — the draft, when no session works on it any more: its editor
+      gets it back (`unasked/2`);
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
   """
-  def returned(%{assigns: assigns} = socket, token) when is_binary(token) do
-    account = account(assigns)
-    mine = SharedText.draft(socket)
-
-    with %{} <- mine,
-         {:ok, {^account, id}} <- Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
+  def returned(%{assigns: assigns} = socket, token) do
+    with true <- SharedText.stores?(socket),
+         {id, content} <- named(socket, token),
+         true <- content == content(socket) do
       draft = Drafts.follow(identity(socket), id)
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
-      open? = draft && draft.status == :open && draft.id != mine.id && is_nil(created)
+      open? = draft && draft.status == :open && is_nil(created) && not SharedText.writes?(socket, draft)
       %{draft: if(open?, do: draft), created: created, streams: Drafts.streams(identity(socket), id)}
     else
       _ -> nil
     end
   end
-
-  def returned(_socket, _token), do: nil
 
   @doc """
   `draft` without what its editor has to be asked about: what somebody has
@@ -254,8 +293,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc "The offers as they are now, also when the editor's rights have changed. An open review is drawn again."
   def refresh(%{assigns: %{draft: %{} = draft}} = socket) do
-    offers = offers(socket)
-    socket = put_draft(socket, %{draft | offers: offers})
+    %{assigns: %{draft: %{offers: offers}}} = socket = put_offers(socket)
 
     cond do
       is_nil(draft.selected) ->
@@ -278,8 +316,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     do: put_draft(socket, %{draft | open?: false, selected: nil, preview: [], error: nil, compatible?: false})
 
   defp offers(%{assigns: %{draft: draft}} = socket) do
-    held = SharedText.draft(socket)
-    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held && held.id)
+    mine = SharedText.draft(socket)
+    held = if mine && SharedText.writes?(socket, mine), do: mine.id
+    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held)
+    drafts = Enum.reject(drafts, &SharedText.writes?(socket, &1))
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
     (Enum.map(drafts, &settle_saved(socket, &1)) ++ copies)
@@ -366,7 +406,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def discard(%{assigns: %{draft: draft}} = socket, id) do
     offer = Enum.find(draft.offers, &(&1.id == id))
 
-    if offer && permitted?(socket, offer) do
+    if offer && permitted?(socket, offer) && not worked_on?(socket, offer) do
       case offer.original do
         %RecoveryDraft{} = draft -> Drafts.discard(draft)
         copy -> Drafts.discard(identity(socket), copy.id)
@@ -379,6 +419,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp permitted?(socket, _offer), do: match?({:ok, _}, RecoveryAccess.new(socket))
+
+  # A session can go on with it after it was offered
+  defp worked_on?(socket, %{original: %RecoveryDraft{} = draft}), do: SharedText.writes?(socket, draft)
+  defp worked_on?(_socket, _copy), do: false
 
   ## Restoring
 
@@ -397,6 +441,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cond do
       is_nil(offer) or offer.review_only? or not permitted?(socket, offer) ->
         {:error, no_longer_available(socket)}
+
+      worked_on?(socket, offer) ->
+        {:error, no_longer_available(refresh(socket))}
 
       match?(%RecoveryDraft{}, offer.original) ->
         socket = dismiss_all(socket)
@@ -511,21 +558,29 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc """
   Inputs of a page whose edits this form can't make in the live entry, kept as
-  a draft their author is offered: typed offline into a shared text that has
-  moved on, or in a tab that edits no more. `typed` has each input
-  (`Form.TypedInput`) with its edits, `[{address, value, streams}]`. `entry_id`
-  is the entry's, for one that was saved since the page was opened for a new one.
+  drafts their author is offered: typed offline into a shared text that has moved
+  on, or in a tab that edits no more. `typed` has each input (`Form.TypedInput`)
+  with its edits, `[{address, value, streams}]`. Its `:of` says what it is of when
+  that isn't what the form shows: `{:entry, id}`, one that was saved since the page
+  was opened for a new one, or `{:replaced, content_id}` (`content_of/2`), which can
+  be looked at and no more.
+
 
   Returns the inputs that are stored, and those that aren't: the write failed, or
   their editor may not have them stored, by the rules any edit is accepted by. The
   page goes on holding those.
   """
-  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}], term()) :: {[map()], [map()]}
-  def keep_apart(socket, typed, entry_id \\ nil) do
+  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()]}
+  def keep_apart(socket, typed) do
     {allowed, refused} = Enum.split_with(typed, permitted_edits(socket, typed))
-    edits = Enum.flat_map(allowed, &elem(&1, 1))
-    {kept, left} = if store_apart(socket, edits, entry_id) == :ok, do: {allowed, refused}, else: {[], typed}
-    {Enum.map(kept, &elem(&1, 0)), Enum.map(left, &elem(&1, 0))}
+
+    {kept, left} =
+      allowed
+      |> Enum.group_by(fn {input, _edits} -> input.of end)
+      |> Enum.split_with(fn {of, typed} -> store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of) == :ok end)
+
+    inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
+    {inputs.(kept), Enum.map(refused, &elem(&1, 0)) ++ inputs.(left)}
   end
 
   # Whether an input may be stored: every edit it has
@@ -538,11 +593,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  defp store_apart(_socket, [], _entry_id), do: :ok
+  defp store_apart(_socket, [], _of), do: :ok
 
-  defp store_apart(socket, edits, entry_id) do
+  defp store_apart(socket, edits, of) do
     if header = SharedText.header(socket) do
-      header = if entry_id, do: %{header | entry_id: entry_id, creation_id: nil}, else: header
+      header =
+        case of do
+          {:entry, id} -> %{header | entry_id: id, creation_id: nil}
+          {:replaced, content} -> %{header | content_id: content}
+          nil -> header
+        end
+
       id = Ecto.UUID.generate()
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
@@ -554,7 +615,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       header =
         Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: %{}})
 
-      case Drafts.store([%{draft: struct!(RecoveryDraft, header), edits: edits}]) do
+      flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _}, of)}
+
+      case Drafts.store([flush]) do
         %{^id => {:ok, _}} -> :ok
         _ -> :error
       end

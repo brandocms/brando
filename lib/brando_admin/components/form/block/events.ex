@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   use Gettext, backend: Brando.Gettext
   import Phoenix.LiveView, only: [attach_hook: 4, push_event: 3, send_update: 2]
   import Phoenix.Component
+  import Brando.Utils, only: [without_null_characters: 1]
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
@@ -25,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         {:halt, BrandoAdmin.Authorization.Events.refuse(socket)}
 
       Tabs.editing?() ->
+        params = without_null_characters(params)
         event |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
 
       true ->
@@ -46,7 +48,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   def handle_block_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
       when is_binary(form) and is_list(target) do
-    params = Map.put(Plug.Conn.Query.decode(form), "_target", target)
+    params = form |> Plug.Conn.Query.decode() |> without_null_characters() |> Map.put("_target", target)
     "validate_block" |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
   end
 

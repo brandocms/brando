@@ -15,6 +15,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:stamp` — which input of the page it is, so that one that did arrive is
       not taken twice;
     * `:key` — what the page calls it;
+    * `:of` — what it was typed in, when that isn't what the form shows
+      (`Drafts.keep_apart/2`);
     * `:sent` — all of it as the page sent it, which is how it gets it back.
   """
 
@@ -37,7 +39,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       form = if form == "main", do: :main, else: form
       stamp = Map.put(stamp, :again, true)
       typed = %{form: form, field: input["field"], path: path, rows: input["rows"], value: value, stamp: stamp, key: key}
-      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input), sent: input})]
+      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input), of: nil, sent: input})]
     else
       _ -> []
     end

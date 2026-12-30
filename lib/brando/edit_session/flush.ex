@@ -11,9 +11,9 @@ defmodule Brando.EditSession.Flush do
   stored: nothing says so before.
 
   A write that fails is made again, later each time, and the forms are told.
-  The session doesn't stop while work of its editors is unwritten. When its
-  node stops, it waits for the write that is under way and makes the last one
-  itself (`finish/1`).
+  One account's waits by itself. The session doesn't stop while work of its
+  editors is unwritten that can be written. When its node stops, it waits for
+  the write that is under way and makes the last one itself (`finish/1`).
 
   A session that replaces one that died, or that a new entry's first save
   leads to, goes on from the drafts of the one before it: its first flush
@@ -25,9 +25,11 @@ defmodule Brando.EditSession.Flush do
 
   alias Brando.Drafts
   alias Brando.Drafts.Modules
+  alias Brando.EditSession.Data
   alias Brando.EditSession.Recovery
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   require Logger
 
@@ -54,12 +56,15 @@ defmodule Brando.EditSession.Flush do
             covered: %{},
             # accounts whose work can never be stored
             refused: MapSet.new(),
-            # edits whose value can't be made (`Recovery.unread/1`)
+            # edits whose value can't be made or held (`Recovery.unread/1`)
             unread: %{},
             job: nil,
+            # when the next write starts, `{timer, at}`
             timer: nil,
             started_at: nil,
-            failures: 0,
+            # accounts whose write failed, how often and when it is made again,
+            # and `:take_over`
+            delays: %{},
             waiting: []
 
   @type t :: %__MODULE__{}
@@ -73,6 +78,8 @@ defmodule Brando.EditSession.Flush do
       still to be emptied there;
     * `%{status: :restored, source: id, moving: ids}`: the answer to
       `Brando.EditSession.restored/3`;
+    * `%{status: :another, draft: id}`: somebody else closed or took its draft,
+      and what is unwritten goes to this one;
     * `%{status: :failed}`, to be tried again, and `%{status: :refused, reason: _}`,
       which can never be stored.
   """
@@ -106,6 +113,13 @@ defmodule Brando.EditSession.Flush do
 
   def open(session, _client), do: session
 
+  @doc "Whether the draft `id` is an account's here, or its edits are on their way from it."
+  def writes?(session, %{id: id, writer: writer}) do
+    recovery = session.recovery
+    going = for {account, %{moves: %{^id => _}}} <- recovery.state.drafts, do: account
+    Recovery.writes?(recovery.state, id) or writer in recovery.before or Enum.any?(going, &(id in moving(session, &1)))
+  end
+
   @doc "The draft the work of an account goes to, and the token that may write to it."
   def draft(session, user_id, form) do
     {id, state} = Recovery.draft_id(session.recovery.state, {user_id, to_string(form || :default)})
@@ -118,32 +132,62 @@ defmodule Brando.EditSession.Flush do
   ## When
 
   @doc "The session has taken something: it is written within a second."
-  def changed(session, wait \\ nil) do
+  def changed(session) do
     recovery = session.recovery
 
-    cond do
-      not enabled?(session) or recovery.job != nil -> session
-      recovery.timer != nil and wait != 0 -> session
-      true -> schedule(session, wait || interval() - since(recovery.started_at))
+    if enabled?(session) and recovery.job == nil,
+      do: schedule(session, interval() - since(recovery.started_at)),
+      else: session
+  end
+
+  @doc "The same at once, and with it what waits because it failed."
+  def now(session) do
+    now = monotonic()
+    delays = Map.new(session.recovery.delays, fn {whose, delay} -> {whose, %{delay | until: now}} end)
+    session = put(session, %{session.recovery | delays: delays})
+    if enabled?(session) and session.recovery.job == nil, do: schedule(session, 0), else: session
+  end
+
+  # The earliest one asked for stands
+  defp schedule(%{recovery: %{timer: timer} = recovery} = session, wait) do
+    at = monotonic() + max(wait, 0)
+
+    case timer do
+      {_timer, before} when before <= at ->
+        session
+
+      _ ->
+        with {timer, _at} <- timer, do: Process.cancel_timer(timer)
+        put(session, %{recovery | timer: {Process.send_after(self(), :flush, max(wait, 0)), at}})
     end
   end
 
-  @doc "The same at once."
-  def now(session), do: changed(session, 0)
-
-  defp schedule(session, wait) do
-    if timer = session.recovery.timer, do: Process.cancel_timer(timer)
-    put(session, %{session.recovery | timer: Process.send_after(self(), :flush, max(wait, 0))})
-  end
-
   defp since(nil), do: interval()
-  defp since(at), do: System.monotonic_time(:millisecond) - at
+  defp since(at), do: monotonic() - at
+  defp monotonic, do: System.monotonic_time(:millisecond)
 
   defp interval, do: :brando |> Application.get_env(Brando.EditSession, []) |> Keyword.get(:flush_interval, 1_000)
 
   # A database that is away is asked again after 1 s, 2 s and so on up to half
   # a minute
-  defp backoff(failures), do: min(1_000 * Integer.pow(2, failures - 1), 30_000)
+  defp delay(session, whose) do
+    delays = session.recovery.delays
+    failures = if delay = delays[whose], do: delay.failures + 1, else: 1
+    until = monotonic() + min(1_000 * Integer.pow(2, failures - 1), 30_000)
+    put(session, %{session.recovery | delays: Map.put(delays, whose, %{failures: failures, until: until})})
+  end
+
+  defp delayed(%{recovery: %{delays: delays}}) do
+    now = monotonic()
+    for {whose, %{until: until}} <- delays, until > now, do: whose
+  end
+
+  # The next of them to be tried again
+  defp wake(%{recovery: %{delays: delays}} = session) do
+    if delays == %{},
+      do: session,
+      else: schedule(session, (delays |> Map.values() |> Enum.map(& &1.until) |> Enum.min()) - monotonic())
+  end
 
   @doc "`from` hears `:ok` once everything the session holds now is stored, or `:error` when it couldn't be."
   def await(session, from) do
@@ -201,9 +245,50 @@ defmodule Brando.EditSession.Flush do
     put_in(session.recovery.saved[field], merged)
   end
 
-  @doc "`field` has other rows: what is said of the ones before them holds no more."
-  def rows_written(session, field),
-    do: put(session, %{session.recovery | saved: Map.delete(session.recovery.saved, field)})
+  @doc """
+  `field` has other rows than it had in the session `before`, and nothing of
+  what was unsaved in the blocks `lost`. What was in them, and in the ones
+  somebody took out before, is no part of a save: it is kept for its authors.
+  """
+  def rows_written(session, before, field, lost) do
+    if enabled?(session),
+      do: session |> keep_lost(before, field, lost) |> forget_saved(field) |> now(),
+      else: session
+  end
+
+  defp keep_lost(session, before, field, lost) do
+    old = Data.state(before.data, field)
+
+    if old == nil or (lost == [] and Ops.taken_out(old) == []) do
+      session
+    else
+      {was, is} = {work(before), work(session)}
+      state = Recovery.number(session.recovery.state, was)
+      lost = MapSet.new(lost ++ Enum.flat_map(lost, &Ops.descendants(old, &1)))
+
+      state =
+        for {account, edits} <- was,
+            gone = Map.filter(edits, &lost?(&1, is[account] || %{}, to_string(field), lost)),
+            gone != %{},
+            reduce: state,
+            do: (state -> Recovery.keep(state, account, gone))
+
+      put(session, %{session.recovery | state: state})
+    end
+  end
+
+  defp lost?({["blocks", field, uid] = address, edit}, now, field, lost),
+    do: not is_map_key(now, address) and (Map.get(edit, :gone?, false) or uid in lost)
+
+  defp lost?(_edit, _now, _field, _lost), do: false
+
+  # What is said of the rows before these holds no more, but for the blocks
+  # that were taken out
+  defp forget_saved(session, field) do
+    gone = for {_state, authors, _by} <- Ops.taken_out(Data.state(session.data, field)), uid <- Map.keys(authors), do: uid
+    saved = Map.update(session.recovery.saved, field, %{}, &Map.take(&1, gone))
+    put(session, %{session.recovery | saved: saved})
+  end
 
   @doc """
   `op` came from the input of a page that `stamp` names. The highest number of
@@ -282,18 +367,20 @@ defmodule Brando.EditSession.Flush do
 
     cond do
       not enabled?(session) or recovery.job != nil -> session
+      recovery.before != [] and :take_over in delayed(session) -> wake(session)
       recovery.before != [] -> run(session, {:take_over, recovery.before}, %{})
       true -> write(session)
     end
   end
 
   defp write(session) do
-    {flushes, state} = plan(session)
+    later = delayed(session)
+    {flushes, state} = plan(session, later)
     session = session |> put(%{session.recovery | state: state}) |> tell_unread()
     covers = session.recovery.received
 
     if flushes == [],
-      do: session |> cover(covers, fn _ -> true end) |> settled(:ok),
+      do: session |> cover(covers, &(&1 not in later)) |> settled(),
       else: run(session, {:store, flushes}, covers)
   end
 
@@ -313,9 +400,9 @@ defmodule Brando.EditSession.Flush do
     put(session, %{session.recovery | unread: unread})
   end
 
-  defp plan(session) do
+  defp plan(session, later \\ []) do
     recovery = session.recovery
-    Recovery.plan(recovery.state, work(session), recovery.header, payloads(session), &saved?(session, &1, &2))
+    Recovery.plan(recovery.state, work(session), recovery.header, payloads(session), &saved?(session, &1, &2), later)
   end
 
   # What an account has no work at now, and had before this session. A form that
@@ -333,7 +420,7 @@ defmodule Brando.EditSession.Flush do
     context = Tenant.capture_context(fn -> perform(work, session.recovery.state.writer, pid) end)
     task = Task.Supervisor.async_nolink(@tasks, context)
     job = %{task: task, work: work, covers: covers}
-    put(session, %{session.recovery | job: job, started_at: System.monotonic_time(:millisecond)})
+    put(session, %{session.recovery | job: job, started_at: monotonic()})
   end
 
   # What is left of a browser test that is over has no database any more
@@ -388,9 +475,12 @@ defmodule Brando.EditSession.Flush do
           state -> Recovery.moved(state, {draft.owner_id, draft.form_name}, draft.id, draft.addresses, draft.taken)
         end
 
-      session |> put(%{session.recovery | state: state, before: session.recovery.before -- writers}) |> start()
+      recovery = session.recovery
+      delays = Map.delete(recovery.delays, :take_over)
+      session |> put(%{recovery | state: state, before: recovery.before -- writers, delays: delays}) |> start()
     else
-      failed(session, fn _ -> true end)
+      for account <- accounts(session), do: tell(session, account, %{status: :failed})
+      session |> delay(:take_over) |> answer(:error) |> wake()
     end
   end
 
@@ -402,49 +492,64 @@ defmodule Brando.EditSession.Flush do
         {{flush.account, outcome, result}, state}
       end)
 
+    failed = for {account, _, {:error, :failed}} <- outcomes, do: account
+    delays = Map.drop(session.recovery.delays, Enum.map(flushes, & &1.account) -- failed)
     refused = for {account, :refused, _} <- outcomes, into: session.recovery.refused, do: account
-    session = put(session, %{session.recovery | state: state, refused: refused})
-    outcome = &List.keyfind(outcomes, &1, 0, {&1, :stored, :ok})
-    written = for {account, :stored, _} <- outcomes, do: account
-    session = cover(session, covers, &(elem(outcome.(&1), 1) == :stored), written)
-    for {account, :refused, {:error, reason}} <- outcomes, do: tell(session, account, %{status: :refused, reason: reason})
+    session = put(session, %{session.recovery | state: state, refused: refused, delays: delays})
 
-    cond do
-      Enum.any?(outcomes, &match?({_, :retry, {:error, :failed}}, &1)) ->
-        failed(session, &match?({_, :retry, {:error, :failed}}, outcome.(&1)))
+    # What waits for a try of its own had no flush here
+    unwritten = delayed(session) ++ for {account, outcome, _} <- outcomes, outcome != :stored, do: account
+    # Nor is all of an account's stored when more has come since
+    now = Recovery.number(state, work(session))
+    written = for {account, :stored, _} <- outcomes, not Recovery.unwritten?(now, account), do: account
+    session = cover(session, covers, &(&1 not in unwritten), written)
 
-      # Not everything was written: another draft's edits were left to it
-      Enum.any?(outcomes, &match?({_, :retry, _}, &1)) ->
-        start(session)
+    for outcome <- outcomes, do: tell_outcome(session, outcome)
+    session = Enum.reduce(failed, session, &delay(&2, &1))
 
-      true ->
-        settled(session, :ok)
+    # Some of it is to be written otherwise: into another draft, or without a part
+    if Enum.any?(outcomes, &match?({_, :retry, {:error, reason}} when reason != :failed, &1)),
+      do: start(session),
+      else: settled(session)
+  end
+
+  defp tell_outcome(session, {account, outcome, result}) do
+    case {outcome, result} do
+      {:refused, {:error, reason}} ->
+        tell(session, account, %{status: :refused, reason: reason})
+
+      {_, {:error, :failed}} ->
+        tell(session, account, %{status: :failed})
+
+      {_, {:error, reason}} when reason in [:closed, :taken] ->
+        tell(session, account, %{status: :another, draft: session.recovery.state.drafts[account].id})
+
+      _ ->
+        :ok
     end
   end
 
   # What came while it was written is written next
-  defp settled(session, reply) do
-    recovery = %{session.recovery | failures: 0}
-    {flushes, _state} = plan(session)
+  defp settled(session) do
+    later = delayed(session)
+    {flushes, _state} = plan(session, later)
 
-    if flushes == [] and not uncovered?(session) do
-      reply = if recovery.unread == %{}, do: reply, else: :error
-      for from <- recovery.waiting, do: GenServer.reply(from, reply)
-      session = put(session, %{recovery | waiting: []})
-      send(self(), :flushed)
-      session
-    else
-      session = put(session, recovery)
-      if recovery.waiting == [], do: changed(session), else: now(session)
+    cond do
+      flushes != [] or uncovered?(session, later) ->
+        if session.recovery.waiting == [], do: changed(session), else: schedule(session, 0)
+
+      session.recovery.delays != %{} ->
+        session |> answer(:error) |> wake()
+
+      true ->
+        send(self(), :flushed)
+        answer(session, if(session.recovery.unread == %{}, do: :ok, else: :error))
     end
   end
 
-  defp failed(session, whose?) do
-    failures = session.recovery.failures + 1
-    for from <- session.recovery.waiting, do: GenServer.reply(from, :error)
-    session = put(session, %{session.recovery | failures: failures, waiting: []})
-    for account <- accounts(session), whose?.(account), do: tell(session, account, %{status: :failed})
-    schedule(session, backoff(failures))
+  defp answer(session, reply) do
+    for from <- session.recovery.waiting, do: GenServer.reply(from, reply)
+    put(session, %{session.recovery | waiting: []})
   end
 
   @doc """
@@ -465,25 +570,26 @@ defmodule Brando.EditSession.Flush do
         _ -> :failed
       end
 
-    session = put(session, %{session.recovery | job: nil})
-
-    case work do
-      {:store, flushes} when is_map(result) ->
-        state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, result[&1.draft.id]), 1))
-        put(session, %{session.recovery | state: state})
-
-      {:store, flushes} ->
-        state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, {:error, :failed}), 1))
-        put(session, %{session.recovery | state: state})
-
-      _ ->
-        session
-    end
+    finished(session, work, result)
   end
 
-  defp finish_rest(session) do
-    {flushes, _state} = plan(session)
-    if flushes != [], do: perform({:store, flushes}, session.recovery.state.writer, self())
+  defp finished(session, {:store, flushes}, results) do
+    result = &if(is_map(results), do: results[&1.draft.id], else: {:error, :failed})
+    state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, result.(&1)), 1))
+    put(session, %{session.recovery | state: state, job: nil})
+  end
+
+  defp finished(session, _work, _result), do: put(session, %{session.recovery | job: nil})
+
+  # Once more for what goes to another draft than was thought, or without a part
+  defp finish_rest(session, tries \\ 3) do
+    {flushes, state} = plan(session)
+
+    if flushes != [] and tries > 0 do
+      work = {:store, flushes}
+      results = perform(work, state.writer, self())
+      session |> put(%{session.recovery | state: state}) |> finished(work, results) |> finish_rest(tries - 1)
+    end
   end
 
   ## What the forms hear
@@ -513,7 +619,11 @@ defmodule Brando.EditSession.Flush do
     put(session, %{session.recovery | covered: Map.merge(session.recovery.covered, covered)})
   end
 
-  defp uncovered?(session), do: uncovered(session, session.recovery.received) != []
+  defp uncovered?(session, later) do
+    session
+    |> uncovered(session.recovery.received)
+    |> Enum.any?(fn {pid, _taken} -> account(session.clients[pid]) not in later end)
+  end
 
   defp uncovered(%{recovery: recovery, clients: clients}, numbers) do
     for {pid, taken} <- numbers,
