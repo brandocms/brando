@@ -724,11 +724,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {back, refused} = put_back([{who, values}], c.rows, state.base),
         values = Map.drop(values, Enum.map(refused, &elem(&1, 1))),
         {{uid, [first | _] = address}, value} <- draft_leaves(values),
-        first != "identifier_metas",
+        first != "identifier_metas" and not twin?(c, values[uid], first, {uid, block_diff(back, uid)}),
         there = with({:ok, value} <- Ops.fetch_part(block_diff(back, uid), address), do: plain(value)),
         there != value and {there, value} != {:error, nil},
         do: "#{who}'s draft alone gives #{inspect(there)} for #{inspect({uid, address})}, not #{inspect(value)}"
   end
+
+  # A ref that is gone while the block has another of its name: what was typed in it
+  # is in that (BlockField.RecoveryTest)
+  defp twin?(c, value, {"refs", _id} = ref, {uid, back}) do
+    of = Enum.find_value(value["fields"] || [], &(loaded(&1["at"]) == [ref] and &1["value"]["name"]))
+    saved = c.rows |> BlockIdentity.index() |> Map.get(uid, empty_block()) |> rows(:refs) |> Enum.map(& &1.name)
+    names = if back["refs"], do: Enum.map(back["refs"], & &1["name"]), else: saved
+    # A change in a saved one has its id and no name
+    is_binary(of) and Ops.fetch_part(back, [ref]) == :error and (of in names or of in saved)
+  end
+
+  defp twin?(_c, _value, _step, _back), do: false
 
   defp without_place(value), do: with(%{} <- value, do: Map.drop(value, ~w(after at place)))
 
@@ -821,7 +833,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         Ops.known?(there, uid),
         {back, []} <- [put_back([{who, %{uid => value}}], rows, there)],
         leaves = leaves(%{c | rows: rows}, back),
-        do: differ("saved early, the new #{uid} is made again", of_block(leaves, uid), of_block(state.was, uid))
+        [again, was] = for(leaves <- [leaves, state.was], do: leaves |> of_block(uid) |> refs_by_name()),
+        do: differ("saved early, the new #{uid} is made again", again, was)
+  end
+
+  # A ref that was taken from the module again is in the one there was of its name
+  defp refs_by_name(leaves) do
+    for {{uid, address}, value} <- leaves, address != ["refs", :rows], into: %{} do
+      case address do
+        [{"refs", {_field, _id}} = ref | below] -> {{uid, [{"refs", leaves[{uid, [ref, "name"]}]} | below]}, value}
+        _ -> {{uid, address}, value}
+      end
+    end
   end
 
   defp of_block(leaves, uid), do: Map.filter(leaves, fn {{at, address}, _value} -> at == uid and address != :parent end)
