@@ -482,8 +482,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def base_entry(entry, {ctx, _, _, _}), do: Rows.base_entry(ctx, entry)
 
   @doc """
-  `owner`, the entry or a changeset of it, with `media`, an image or a video,
-  as it is now in every gallery that shows it. `lists` are the owner's.
+  `owner`, the entry or a changeset of it, with `media`, an image, a video or a
+  file, as it is now in every row that shows it. `lists` are the owner's.
   """
   def refresh_media(%Changeset{data: data, changes: changes} = owner, lists, media) do
     changes = Map.new(changes, fn {field, rows} -> {field, refresh_rows(rows, lists[field], media)} end)
@@ -499,23 +499,29 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp refresh_rows(rows, spec, media) when is_list(rows), do: Enum.map(rows, &refresh_rows(&1, spec, media))
   defp refresh_rows(nil, _, _), do: nil
 
-  defp refresh_rows(row, %{schema: GalleryObject}, %{id: id} = media) do
-    {key, field} = if is_struct(media, Brando.Images.Image), do: {:image_id, :image}, else: {:video_id, :video}
+  defp refresh_rows(row, %{schema: schema} = spec, %media_schema{} = media) do
+    fields =
+      for name <- schema.__schema__(:associations),
+          %Ecto.Association.BelongsTo{related: ^media_schema, owner_key: key} <- [schema.__schema__(:association, name)],
+          do: {name, key}
 
-    case row do
-      %Changeset{data: data} ->
-        if Changeset.get_field(row, key) == id, do: %{row | data: Map.put(data, field, media)}, else: row
-
-      %{^key => ^id} ->
-        Map.put(row, field, media)
-
-      _ ->
-        row
-    end
+    row
+    |> refresh_media(Map.new(Grants.nested(spec), &{&1, Grants.spec_in(spec, &1)}), media)
+    |> refresh_fields(fields, media)
   end
 
-  defp refresh_rows(row, spec, media),
-    do: refresh_media(row, Map.new(Grants.nested(spec), &{&1, Grants.spec_in(spec, &1)}), media)
+  defp refresh_fields(%Changeset{data: data} = row, fields, %{id: id} = media) do
+    fields = Enum.filter(fields, fn {_, key} -> Changeset.get_field(row, key) == id end)
+    %{row | data: Enum.reduce(fields, data, fn {name, _}, data -> Map.put(data, name, media) end)}
+  end
+
+  # An unsaved pick is on the stored row under the key it had
+  defp refresh_fields(row, fields, %{id: id} = media) do
+    for {name, key} <- fields,
+        Map.get(row, key) == id or match?(%{id: ^id}, Map.get(row, name)),
+        reduce: row,
+        do: (row -> Map.put(row, name, media))
+  end
 
   @doc "The stored rows of every list, as what `changes/2` gives is cast on."
   def base_lists(socket) do

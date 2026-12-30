@@ -635,6 +635,40 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     end
   end
 
+  # The job that processes it has the path its input had, with the row's number
+  for {row, place} <- [stored: 1, new: 3] do
+    test "an image shows as it was processed in a #{row} row, wherever that is by then", c do
+      target = "image:Elixir.Brando.RowsTest.TourStop:cover"
+
+      raw =
+        Factory.insert(:image, creator_id: hd(c.users).id, status: :unprocessed, path: "raw.jpg", config_target: target)
+
+      {_, view} = editors(c)
+      if unquote(row) == :new, do: add(view)
+      change(view, label(unquote(place)), "Ferry")
+      ["tour", "stops", number, _] = FormRows.input_path(params(view), ["tour" | label(unquote(place))])
+      upload = view |> upload(unquote(place)) |> Map.put("path", ["stops", String.to_integer(number)])
+      move(view, [unquote(place) | List.delete(Enum.to_list(0..(length(labels(view)) - 1)), unquote(place))])
+      await(fn -> hd(labels(view)) == "Ferry" end)
+      send(view.pid, {:asset_ready, upload, raw})
+      await(fn -> covers_shown(view) == [{"Ferry", "raw.jpg"}] end)
+      assert_push_event(view, "b:validate", %{})
+
+      processed = raw |> Ecto.Changeset.change(status: :processed, path: "processed.jpg") |> Repo.update!()
+      report = {processed, [:image, :updated], [:stops, String.to_integer(number), :cover]}
+      Phoenix.PubSub.broadcast(Brando.pubsub(), Brando.Images.image_topic(raw.id), report)
+      assert_push_event(view, "b:validate", %{})
+      send_event(view, Map.put(params(view), "_target", ["tour", "__force_change"]))
+      assert covers_shown(view) == [{"Ferry", "processed.jpg"}]
+    end
+  end
+
+  # What a preview and the rows' summaries have
+  defp covers_shown(view) do
+    for %{label: label, cover: %{path: path}} <- Brando.Utils.apply_changes_recursively(source(view)).stops,
+        do: {label, path}
+  end
+
   describe "a gallery in a row" do
     # What happens to its pictures is in BrandoAdmin.GalleryPlacementsTest
     test "reaches the other editor with its pictures, and is stored in its row", c do

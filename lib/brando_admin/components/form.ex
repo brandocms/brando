@@ -2813,7 +2813,7 @@ defmodule BrandoAdmin.Components.Form do
     # 2. Optionally update entry
     socket =
       if update_entry? or force_validation? do
-        update_entry_with_relation(socket, path, updated_relation)
+        update_entry_relation_at(socket, path, updated_relation)
       else
         socket
       end
@@ -2834,6 +2834,21 @@ defmodule BrandoAdmin.Components.Form do
     |> then(&if(force_live_preview_update, do: Preview.queue(&1, :live_preview_update, 0), else: &1))
     |> then(&{:ok, &1})
   end
+
+  # A job that processed an asset has the path of the input it was put in, and
+  # an index there is the row's number, or the place it had. The asset is
+  # refreshed in the rows that hold it.
+  defp update_entry_relation_at(socket, [field, index | _] = path, relation) when is_integer(index) do
+    case {EntryRows.lists(socket), socket.assigns.entry, relation} do
+      {%{^field => _} = lists, %{} = entry, %{id: _}} ->
+        assign(socket, :entry, EntryRows.refresh_media(entry, lists, relation))
+
+      _ ->
+        update_entry_with_relation(socket, path, relation)
+    end
+  end
+
+  defp update_entry_relation_at(socket, path, relation), do: update_entry_with_relation(socket, path, relation)
 
   defp update_entry_assocs(socket, [field], updated_relation) do
     assign(socket, :updated_entry_assocs, Map.put(socket.assigns.updated_entry_assocs, field, updated_relation))
