@@ -49,8 +49,8 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
       number: SubformHelpers.row_number(row),
       key: SubformHelpers.row_key(row),
       # What the page tells the row by (`SubformHelpers.row_attrs/2`)
-      page_key: SubformHelpers.row_key(row) || assigns.place_key,
-      name: SubformHelpers.row_name(row) || assigns.place_key,
+      page_key: SubformHelpers.row_key(row) || assigns[:place_key],
+      name: SubformHelpers.row_name(row) || assigns[:place_key],
       identity: Subform.identity(row),
       open?: not listing? or Subform.entry_open?(row, open_entries),
       summary: listing? && Changeset.apply_changes(row.source),
