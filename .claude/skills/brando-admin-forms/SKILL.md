@@ -143,10 +143,13 @@ area in [the section map](form-map.md) and grep for the names it lists.
   follow their row (`follow_rows/2` in Form), and a delivery names the row's key
   (`EntryRows.row_path/3`). The inputs in a subform Brando draws have the
   row's number there instead (`SubformHelpers.row_forms/1`), which stays when
-  rows move, so an edit redraws no other row. Each form numbers its rows
-  itself. What an input sends the form has its `row_key` beside the path, a
-  name for this browser is made by `EntryRows.input_path/2`, and one for the
-  other editors by `EntryRows.shared_name/2`. Coverage: `embedded_row_sequences_test.exs`,
+  rows move, so an edit redraws no other row. The row's `index` is its place.
+  Each form numbers its rows itself. What an input sends the form has its
+  `row_key` beside the path, a name for this browser is made by
+  `EntryRows.input_path/2`, and one for the other editors by
+  `EntryRows.shared_name/2`. What is stored has the row's key, as a note does
+  (`assets/src/Notes/fieldPath.js`). A processing job has the number, so what it
+  processed is found by its id (`EntryRows.refresh_media/3`). Coverage: `embedded_row_sequences_test.exs`,
   `association_row_sequences_test.exs`, `embed_row_sync_test.exs` and
   `embedded_rows_saved_elsewhere_test.exs` under `test/brando_admin/live`,
   `test/brando/edit_session_rows_test.exs`.
