@@ -712,21 +712,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # A row that was added can be there: somebody else has changed something in
   # it, and that is back before it, or it took the place of a saved one with its
   # name, as the ones of a revision do. What it holds is put in that then.
-  defp in_row(%{"at" => address, "value" => value, "base" => base} = field, saved, shown, known) do
+  defp in_row(%{"at" => address, "value" => value} = field, saved, shown, known) do
     with true <- is_tuple(List.last(address)),
          {:ok, %{} = row} <- Ops.fetch_part(shown, address),
          was = saved_part(saved, address),
          true <- was == nil or replaced?(address, known) do
-      same? = was != nil and checksum(address, was) == base
-
-      for {at, value} <- leaves(value, row), at = address ++ at do
-        base = if same?, do: checksum(at, saved_part(saved, at)), else: base
-        %{field | "at" => at, "value" => value, "base" => base}
-      end
+      for {at, value} <- leaves(value, row),
+          at = address ++ at,
+          do: %{field | "at" => at, "value" => value, "base" => base_in(field, was, at, saved)}
     else
       _ -> [field]
     end
   end
+
+  # What is in a row that hasn't changed hasn't either
+  defp base_in(%{"at" => address, "base" => base}, was, at, saved),
+    do: if(was != nil and checksum(address, was) == base, do: checksum(at, saved_part(saved, at)), else: base)
 
   defp replaced?(address, known) do
     {{key, name}, above} = List.pop_at(address, -1)
