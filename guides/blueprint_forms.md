@@ -734,9 +734,11 @@ code that needs markup, such as a colour swatch, is passed as
 
 <!-- usage-rules:end -->
 
-Select and multi-select cache their options. A function runs when the input
-mounts, when the picker opens, and on an explicit refresh, not on every
-change. When its options depend on other fields, list them in
+Select and multi-select run the function when the picker opens, so the list is
+current. While the picker is closed they keep only the options they show, the
+selected ones, and run the function to name those: when the form opens, on an
+explicit refresh, and when a value they haven't shown before is selected. They
+don't run it on every change. When its options depend on other fields, list them in
 `options_depends_on:` so the options also reload when those values change:
 
 ```elixir

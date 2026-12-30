@@ -77,7 +77,7 @@ defmodule BrandoAdmin.Components.Form.Input.OptionReadsTest do
       %{socket: OptionReads.attach(%Socket{transport_pid: self(), private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}}})}
     end
 
-    defp read(fun, form \\ :form, opts \\ [], as \\ :select), do: OptionReads.read(fun, form, opts, as, & &1)
+    defp read(fun, form \\ :form, opts \\ []), do: OptionReads.read(fun, form, opts, & &1)
 
     defp times(count \\ 0) do
       receive do
@@ -100,11 +100,10 @@ defmodule BrandoAdmin.Components.Form.Input.OptionReadsTest do
       assert times() == 1
     end
 
-    test "tells functions, their options and who shows them apart" do
+    test "tells functions and their options apart" do
       assert read(&Trip.named/2, :form, extra: "a") != read(&Trip.named/2, :form, extra: "b")
-      read(&Trip.named/2, :form, [extra: "a"], :multi_select)
       read(&Trip.plain/2)
-      assert times() == 4
+      assert times() == 3
     end
 
     test "gives each form its own when the function takes it" do
@@ -121,7 +120,7 @@ defmodule BrandoAdmin.Components.Form.Input.OptionReadsTest do
   end
 
   test "another page reads for each input" do
-    for _ <- 1..2, do: OptionReads.read(&Trip.plain/2, :form, [], :select, & &1)
+    for _ <- 1..2, do: OptionReads.read(&Trip.plain/2, :form, [], & &1)
     OptionReads.forget()
     assert_received :read
     assert_received :read

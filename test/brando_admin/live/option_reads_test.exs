@@ -51,6 +51,14 @@ defmodule BrandoAdmin.OptionReadsLiveTest do
     assert c.reads.() == 2
   end
 
+  test "a new row, which has nothing selected to name, reads none", c do
+    c.reads.()
+    c.view |> element("#tour_stops-table .add-entry-button") |> render_click()
+    await(fn -> has_element?(c.view, "#tour_stops_3_stop_modules-field-base") end)
+    settle(c.view)
+    assert c.reads.() == 0
+  end
+
   test "an open picker has what is there now, also what no message tells of", c do
     field = "stops_1_stop_modules"
     toggle(c.view, field)

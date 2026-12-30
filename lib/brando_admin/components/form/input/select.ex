@@ -31,7 +31,8 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   # data open, :boolean
   # data narrow, :boolean
   # data selected_option, :any
-  # data input_options, :list
+  # data input_options, :list, all of them while the picker is open
+  # data shown_options, :map, the selected one
   # data select_label, :string
   # data select_form, :form
   # data select_changeset, :any
@@ -151,7 +152,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
             </:header>
             <%= if @open do %>
               <div class="select-modal">
-                <%= if @show_filter && !Enum.empty?(@input_options) do %>
+                <%= if @show_filter && @input_options != [] do %>
                   <div
                     id={"#{@field.id}-select-modal-filter"}
                     class="select-filter"
@@ -187,7 +188,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
 
                 <div id={"#{@field.id}-options"} class="options">
                   <h2 class="titlecase">{gettext("Available options")}</h2>
-                  <%= if Enum.empty?(@input_options) do %>
+                  <%= if @input_options == [] do %>
                     {gettext("No options found")}
                   <% end %>
                   <div class="no-results">{gettext("No matching options")}</div>
@@ -199,7 +200,8 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
                     type="button"
                     class={[
                       "options-option",
-                      option_selected?(opt, @selected_option, @selected_origin) && "option-selected"
+                      @selected_option && option_key(opt, @selected_origin) == {@selected_option, @selected_origin} &&
+                        "option-selected"
                     ]}
                     data-label={filter_label(opt)}
                     data-select-label={option_label_html(opt)}
@@ -310,19 +312,15 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      |> assign(:initial_run, true)}
   end
 
-  def update(%{action: :open_options}, socket), do: {:ok, Options.finish_open(socket, &update_input_options/1)}
-
-  def update(%{action: :force_refresh_options}, socket) do
-    {:ok, update_input_options(socket, socket.assigns.open)}
-  end
+  def update(%{action: :open_options}, socket), do: {:ok, Options.finish_open(socket, &assign_input_options(&1, true))}
+  def update(%{action: :force_refresh_options}, socket), do: {:ok, assign_input_options(socket, true)}
 
   # Only the rows of a list in the form have changed (`Form.Fields`). The
   # options can be made of them.
   def update(%{action: :take_form, field: field}, socket) do
     if Options.overtaken?(socket, field),
       do: {:ok, socket},
-      else:
-        {:ok, socket |> assign(:field, field) |> assign_input_options() |> assign_label() |> assign_custom_input_value()}
+      else: {:ok, socket |> assign(:field, field) |> assign_input_options()}
   end
 
   def update(assigns, socket) do
@@ -344,13 +342,11 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      |> assign(assigns)
      |> assign_display_field()
      |> prepare_input_component()
-     |> assign_input_options(opening?)
      |> assign(:selected_option, selected_option)
      |> assign(:selected_origin, selected_origin)
      |> assign(:origin_field, origin_field)
      |> assign(:allow_custom, Map.get(assigns, :allow_custom, allow_custom))
-     |> assign_label()
-     |> assign_custom_input_value()
+     |> assign_input_options(opening?)
      |> assign(:inline, Map.get(assigns, :inline, inline))
      |> assign(:narrow, Map.get(assigns, :narrow, narrow))
      |> assign(:resetable, Map.get(assigns, :resetable, resetable))
@@ -372,16 +368,16 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
       else: assign(socket, :display_field, assigns.field)
   end
 
-  def assign_input_options(socket, force? \\ false) do
-    open? = socket.assigns[:open]
-    Options.assign_options(socket, &get_input_options(&1, &2, open?), force?)
-  end
+  defp assign_input_options(%{assigns: assigns} = socket, force? \\ false) do
+    %{selected_option: value, selected_origin: origin} = assigns
+    selected = {value, origin}
+    socket = Options.assign_options(socket, if(value, do: [selected], else: []), &option_key(&1, origin), force?)
+    option = socket.assigns.shown_options[selected]
+    custom = if assigns.allow_custom && is_nil(option) && value != "", do: value
 
-  def update_input_options(socket, open? \\ true) do
     socket
-    |> Options.assign_options(&get_input_options(&1, &2, open?), true)
-    |> assign_label()
-    |> assign_custom_input_value()
+    |> assign(:select_label, if(option, do: option_label(option), else: custom || gettext("No selection")))
+    |> assign(:custom_input_value, custom || "")
   end
 
   defp get_selected_option(field) do
@@ -394,75 +390,12 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     end
   end
 
-  defp get_input_options(field, opts, open?) do
-    field
-    |> Options.read(opts, __MODULE__, fn options ->
-      options |> Enum.map(&ensure_string_values/1) |> Enum.reject(&is_nil/1)
-    end)
-    |> Enum.map(&prepare_option(&1, open?))
-  end
+  # A value and, for a select that has them, where it is from
+  defp option_key(opt, origin),
+    do: {to_string(extract_value(opt)), origin && to_string(extract_origin(opt) || "local")}
 
-  # A closed select only needs values and origins to find its label. Opening
-  # reloads the options and renders each identifier once for the whole picker.
-  defp prepare_option(%{label: _, value: _} = opt, _open?), do: opt
-
-  defp prepare_option(%module{} = entry, open?) do
-    if function_exported?(module, :__identifier__, 2) do
-      option = %{value: to_string(entry.id), entry: entry, origin: Map.get(entry, :library_origin)}
-      if open?, do: with_identifier(option), else: option
-    else
-      entry
-    end
-  end
-
-  defp prepare_option(opt, _open?), do: opt
-
-  defp with_identifier(%{entry: entry} = option) do
-    identifier = entry.__struct__.__identifier__(entry, skip_cover: true)
-    Map.merge(option, %{label: Brando.Content.Identifier.title_text(identifier), status: identifier.status})
-  end
-
-  defp option_selected?(opt, selected_value, nil),
-    do: to_string(extract_value(opt)) == selected_value
-
-  defp option_selected?(opt, selected_value, selected_origin) do
-    to_string(extract_value(opt)) == selected_value and
-      to_string(extract_origin(opt) || "local") == selected_origin
-  end
-
-  defp ensure_string_values(%{label: _label, value: value} = opt) when not is_binary(value) do
-    %{opt | value: to_string(value)}
-  end
-
-  defp ensure_string_values(%Ecto.Changeset{action: :replace}), do: nil
-
-  defp ensure_string_values(%Ecto.Changeset{} = changeset),
-    do: Ecto.Changeset.apply_changes(changeset)
-
-  defp ensure_string_values(map), do: map
-
-  def assign_label(%{assigns: assigns} = socket) do
-    %{input_options: options, selected_option: value, selected_origin: origin} = assigns
-
-    case Enum.find(options, &option_selected?(&1, value, origin)) do
-      nil ->
-        label = if assigns.allow_custom && value && value != "", do: value, else: gettext("No selection")
-        assign(socket, :select_label, label)
-
-      %{label: label} ->
-        assign(socket, :select_label, label)
-
-      %{entry: _} = option ->
-        # The parent can change the selection without reloading the options.
-        # Keep the label with its option for subsequent form updates.
-        labeled = with_identifier(option)
-        options = put_in(options, [Access.find(&(&1 === option))], labeled)
-        assign(socket, select_label: labeled.label, input_options: options)
-
-      option ->
-        assign(socket, :select_label, extract_label(option))
-    end
-  end
+  defp option_label(%{label: label}), do: label
+  defp option_label(option), do: extract_label(option)
 
   # The option's text, for `data-label` (what the filter matches)
   defp extract_label(%Brando.Content.Var.Option{label: label}), do: Options.label_text(label)
@@ -553,23 +486,10 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   defp option_label_html(%{label: label}), do: Options.label_html(label)
   defp option_label_html(opt), do: opt |> extract_label() |> Options.label_html()
 
-  defp assign_custom_input_value(
-         %{assigns: %{selected_option: selected, input_options: options, allow_custom: true}} =
-           socket
-       ) do
-    is_custom =
-      selected && selected != "" &&
-        !Enum.any?(options, fn opt -> extract_value(opt) == selected end)
-
-    assign(socket, :custom_input_value, if(is_custom, do: selected, else: ""))
-  end
-
-  defp assign_custom_input_value(socket), do: socket
-
   def handle_event("close_modal", _, socket), do: {:noreply, Options.close(socket)}
 
   def handle_event(event, _, socket) when event in ["toggle_modal", "toggle_inline_options"],
-    do: {:noreply, Options.toggle(socket, &update_input_options/1)}
+    do: {:noreply, Options.toggle(socket, &assign_input_options(&1, true))}
 
   def handle_event("show_form", _, socket) do
     {:noreply, CreateEntry.open(socket)}
@@ -585,7 +505,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
 
   def handle_event("save_new_entry", params, socket) do
     case CreateEntry.save(socket, params) do
-      {:ok, entry, socket} -> {:noreply, select_created(update_input_options(socket), entry)}
+      {:ok, entry, socket} -> {:noreply, socket |> assign_input_options(true) |> select_created(entry)}
       {:error, socket} -> {:noreply, socket}
     end
   end
@@ -610,7 +530,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
     socket
     |> assign(:selected_option, value)
     |> assign(:selected_origin, selected_origin(socket, params, value))
-    |> assign_label()
+    |> assign_input_options()
     |> then(&{:noreply, &1})
   end
 
@@ -619,7 +539,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
      socket
      |> assign(:selected_option, nil)
      |> assign(:selected_origin, nil)
-     |> assign_label()}
+     |> assign_input_options()}
   end
 
   def handle_event("update_custom_value", %{"value" => value}, socket) do
@@ -632,7 +552,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
 
     socket
     |> assign(:selected_option, value)
-    |> assign_label()
+    |> assign_input_options()
     |> then(&{:noreply, &1})
   end
 
@@ -643,7 +563,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   defp select_created(socket, entry) do
     id = to_string(entry.id)
 
-    case Enum.find(socket.assigns.input_options, &(to_string(extract_value(&1)) == id)) do
+    case socket |> Options.all() |> Enum.find(&(to_string(extract_value(&1)) == id)) do
       nil ->
         CreateEntry.notify_created(socket, :not_listed)
         socket
@@ -654,7 +574,8 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
         {:noreply, socket} = handle_event("select_option", params, socket)
 
         socket
-        |> assign(created_option: option, open: false)
+        |> Options.close()
+        |> assign(:created_option, option)
         |> push_event("js-exec", %{to: "##{socket.assigns.field.id}-created-option", attr: "data-js-select"})
         |> close_picker()
     end

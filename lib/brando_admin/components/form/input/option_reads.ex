@@ -25,17 +25,16 @@ defmodule BrandoAdmin.Components.Form.Input.OptionReads do
   end
 
   @doc """
-  What `read` makes of the options `fun` gives `form` and `opts`. `as` tells apart
-  what different inputs make of them.
+  What `prepare` makes of the options `fun` gives `form` and `opts`.
   """
-  def read(fun, form, opts, as, read) do
+  def read(fun, form, opts, prepare) do
     reads = Process.get(__MODULE__)
-    key = {as, fun, opts}
+    key = {fun, opts}
 
     cond do
-      is_nil(reads) or not SharedOptions.shared?(fun) -> read.(fun.(form, opts))
+      is_nil(reads) or not SharedOptions.shared?(fun) -> prepare.(fun.(form, opts))
       is_map_key(reads, key) -> reads[key]
-      true -> remember(key, read.(fun.(form, opts)))
+      true -> remember(key, prepare.(fun.(form, opts)))
     end
   end
 

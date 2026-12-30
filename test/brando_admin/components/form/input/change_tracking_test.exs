@@ -162,52 +162,56 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
     assert Block.resolve_ref_association(to_form(Changeset.change(cleared), as: "ref"), :image, :image_id, fetch) == nil
   end
 
-  for component <- [Select, MultiSelect] do
-    test "#{inspect(component)} refreshes literal options and runtime language tokens" do
-      component = unquote(component)
-      field = to_form(%{"choice" => "one"}, as: "entry")[:choice]
+  for {component, name, value} <- [{Select, :placeholder, "one"}, {MultiSelect, :link_identifier_schemas, ["one"]}],
+      open? <- [true, false] do
+    @tag component: component, field: name, value: value, open?: open?
+    test "#{inspect(component)} (open: #{open?}) refreshes literal options and runtime language tokens", c do
+      choices = fn socket, options -> c |> choice([], options: options) |> pick_from(c, socket) end
 
-      socket =
-        Component.assign(%Phoenix.LiveView.Socket{}, :field, field)
-        |> Component.assign(:opts, options: [%{label: "Old", value: "one"}])
-
-      socket = component.assign_input_options(socket)
-      socket = Component.assign(socket, :opts, options: [%{label: "New", value: "one"}, %{label: "Two", value: "two"}])
-      socket = component.assign_input_options(socket)
-      assert Enum.map(socket.assigns.input_options, & &1.label) == ["New", "Two"]
+      socket = choices.(nil, [%{label: "Old", value: "one"}])
+      assert labels(socket) == ["Old"]
+      socket = choices.(socket, [%{label: "New", value: "one"}, %{label: "Two", value: "two"}])
+      assert labels(socket) == if(c.open?, do: ["New", "Two"], else: ["New"])
       previous = Brando.config(:languages)
       on_exit(fn -> Application.put_env(:brando, :languages, previous) end)
-      socket = component.assign_input_options(Component.assign(socket, :opts, options: :languages))
-      Application.put_env(:brando, :languages, [[value: "zz", text: "Updated language"]])
-      socket = component.assign_input_options(socket)
-      assert socket.assigns.input_options == [%{label: "Updated language", value: "zz"}]
+      Application.put_env(:brando, :languages, [[value: "one", text: "A language"]])
+      socket = choices.(socket, :languages)
+      assert labels(socket) == ["A language"]
+      Application.put_env(:brando, :languages, [[value: "one", text: "Updated language"]])
+      assert labels(choices.(socket, :languages)) == ["Updated language"]
     end
 
-    test "#{inspect(component)} reloads callable options only for declared dependencies" do
-      component = unquote(component)
-
+    @tag component: component, field: name, value: value, open?: open?
+    test "#{inspect(component)} (open: #{open?}) reloads callable options only for declared dependencies", c do
       provider = fn form, _opts ->
-        send(self(), {:options_loaded, form[:language].value})
-        [%{label: form[:language].value, value: "one"}]
+        send(self(), {:options_loaded, form[:key].value})
+        [%{label: form[:key].value, value: "one"}]
       end
 
-      form = to_form(%{"choice" => "one", "language" => "en", "title" => "Old"}, as: "entry")
+      edit = fn socket, attrs ->
+        c |> choice(attrs, options: provider, options_depends_on: [:key]) |> pick_from(c, socket)
+      end
 
-      socket =
-        Component.assign(%Phoenix.LiveView.Socket{}, :field, form[:choice])
-        |> Component.assign(:opts, options: provider, options_depends_on: [:language])
-
-      socket = component.assign_input_options(socket)
-      assert_receive {:options_loaded, "en"}
-      changed = to_form(%{"choice" => "one", "language" => "en", "title" => "New"}, as: "entry")
-      socket = component.assign_input_options(Component.assign(socket, :field, changed[:choice]))
+      socket = edit.(nil, key: "a", label: "Old")
+      assert_receive {:options_loaded, "a"}
+      socket = edit.(socket, key: "a", label: "New")
       refute_receive {:options_loaded, _}
-      changed = to_form(%{"choice" => "one", "language" => "no", "title" => "New"}, as: "entry")
-      socket = component.assign_input_options(Component.assign(socket, :field, changed[:choice]))
-      assert_receive {:options_loaded, "no"}
-      assert hd(socket.assigns.input_options).label == "no"
+      socket = edit.(socket, key: "b", label: "New")
+      assert_receive {:options_loaded, "b"}
+      assert labels(socket) == ["b"]
     end
   end
+
+  defp choice(c, attrs, opts) do
+    var = struct!(Brando.Content.Var, [{c.field, c.value} | attrs])
+    %{id: "choice", field: to_form(Changeset.change(var), as: "var")[c.field], opts: opts, open: c.open?}
+  end
+
+  defp pick_from(props, c, nil), do: pick_from(props, c, elem(c.component.mount(%Phoenix.LiveView.Socket{}), 1))
+  defp pick_from(props, c, socket), do: elem(c.component.update(props, socket), 1)
+
+  # What the picker lists, or the field shows while it is closed
+  defp labels(%{assigns: assigns}), do: Enum.map(assigns.input_options || Map.values(assigns.shown_options), & &1.label)
 
   test "MultiSelect follows parent selections and options while retaining its open state" do
     make_field = fn values ->
