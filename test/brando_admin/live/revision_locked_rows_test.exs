@@ -17,6 +17,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
   alias Brando.Content.Proposals.SetFields
   alias Brando.Publisher
   alias Brando.Revisions
+  alias Brando.RowsTest
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
@@ -24,7 +25,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
 
   @form "#article_form_form"
   @group ~w(brando.admin.access brando.synctest_articles.read brando.synctest_articles.update
-            brando.synctest_articles.publish)
+            brando.synctest_articles.publish brando.rows_test.brochure.read brando.rows_test.brochure.update)
 
   defp put_mode(:legacy), do: %{superuser: Users.insert_user(role: :superuser)}
 
@@ -87,23 +88,30 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
     view
   end
 
-  defp activate(view, number) do
+  defp activate(view, number, form \\ "article_form") do
     view
-    |> with_target(cid_of(view, "#article_form-revisions-drawer"))
+    |> with_target(cid_of(view, "##{form}-revisions-drawer"))
     |> render_hook("activate_revision", %{"value" => number})
   end
 
-  defp load_working_copy(view, article, number) do
-    {:ok, {_revision, {_number, entry}}} = Revisions.get_revision(Article, article.id, number)
+  # What the drawer says was not restored, by its label
+  defp not_restored(view) do
+    assert_push_event(view, "b:alert", %{type: "warning", message: message})
+    [_, fields] = Regex.run(~r/superuser can restore.*: (.*)\.$/, message)
+    fields |> String.split([", ", " and "]) |> Enum.sort()
+  end
 
-    Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
-      id: "article_form",
-      action: :load_working_copy,
-      revision: number,
-      revision_entry: entry
-    )
+  # What the drawer lists, the latest first
+  defp activity(view) do
+    view |> element(~s(button[aria-controls="article_form-revisions-drawer"])) |> render_click()
+    html = view |> element("#article_form-revisions-drawer .activity-timeline") |> render()
+    for event <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(event)
+  end
 
-    render(view)
+  defp load_working_copy(view, number) do
+    view
+    |> with_target(cid_of(view, "#article_form-revisions-drawer"))
+    |> render_hook("select_revision", %{"revision" => number})
   end
 
   defp save(view) do
@@ -172,7 +180,8 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
         [{_, _, _, cover}, _] = items(article)
         number = article |> changed(c.superuser) |> revision(c.superuser)
 
-        c.editor |> open(article) |> activate(number)
+        view = open(c.editor, article)
+        activate(view, number)
 
         assert load(article).title == "Then"
 
@@ -182,16 +191,32 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
                ]
 
         assert quotes(article) == [{"One then", "First"}, {"Two then", "Second"}]
+        assert not_restored(view) == ["items → cover", "items → link", "items → uid", "quotes → credit"]
+        assert hd(activity(view)) =~ ~r/Locked, and not restored: .*quotes → credit/
+      end
+
+      test "an editor is told of nothing when the locked inputs are as they were", %{article: article} = c do
+        [a, b] = article.items
+        number = revision(%{article | title: "Then", items: [%{a | label: "A then"}, b]}, c.superuser)
+
+        view = open(c.editor, article)
+        activate(view, number)
+
+        assert [{"A then", _, _, _}, _] = items(article)
+        refute_push_event(view, "b:alert", %{}, 0)
+        refute hd(activity(view)) =~ "not restored"
       end
 
       test "a superuser who activates one gets all of them back", %{article: article} = c do
         then = changed(article, c.superuser)
         number = revision(then, c.superuser)
 
-        c.superuser |> open(article) |> activate(number)
+        view = open(c.superuser, article)
+        activate(view, number)
 
         assert items(article) == for(item <- then.items, do: {item.label, item.link, item.uid, item.cover_id})
         assert quotes(article) == [{"One then", "Then"}, {"Two then", "Then"}]
+        refute_push_event(view, "b:alert", %{}, 0)
       end
 
       # A row it brings back is a new one: it has the input's `default:`, the
@@ -208,7 +233,8 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
 
         article |> Article.changeset(params, c.superuser) |> Repo.update!()
         assert [{"B", _, _, _}, {"C", _, _, _}] = items(article)
-        c.editor |> open(article) |> activate(number)
+        view = open(c.editor, article)
+        activate(view, number)
 
         assert items(article) == [
                  {"A", "https://example.com/default", "a", nil},
@@ -216,6 +242,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
                ]
 
         assert quotes(article) == [{"One", "Desk"}, {"Two", "Second"}]
+        assert not_restored(view) == ["items → cover", "items → link", "items → uid", "quotes → credit", "quotes → uid"]
       end
 
       # Another form offers the link and the cover unlocked, so only a form that
@@ -235,6 +262,10 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
         publish_on_schedule!(article, revision(then, c.superuser), c.superuser)
         assert quotes(article) == [{"One then", "Then"}, {"Two then", "Then"}]
         assert [{_, _, "then", _}, {_, _, "then-b", _}] = items(article)
+
+        assert [by_superuser, by_editor | _] = c.editor |> open(article) |> activity()
+        assert by_editor =~ ~r/as scheduled.*Locked, and not restored: .*quotes → credit/s
+        refute by_superuser =~ "not restored"
       end
 
       test "and by their rights when it runs", %{article: article} = c do
@@ -249,7 +280,8 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
         before = items(article)
         number = article |> changed(c.superuser) |> revision(c.superuser)
         view = open(c.editor, article)
-        load_working_copy(view, article, number)
+        load_working_copy(view, number)
+        assert not_restored(view) == ["items → cover", "items → link", "items → uid", "quotes → credit"]
 
         params = (view |> render() |> form_params(@form))["article"]
         assert %{"0" => %{"label" => "A then", "link" => "https://a.example", "uid" => "uid-a"}} = params["items"]
@@ -276,6 +308,32 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
 
         assert {:ok, _} = restore.(nil)
         assert {picks.(), load(article).author.name} == {[[], []], "Grace"}
+      end
+
+      # The heading is required, and the server has none for a new row
+      test "a row whose locked input can't be left empty is for a superuser to restore", c do
+        rows = for heading <- ["One", "Two"], do: %RowsTest.Section{heading: heading}
+        brochure = Repo.insert!(%RowsTest.Brochure{title: "Then", sections: rows})
+        number = revision(brochure, c.superuser)
+        brochure |> RowsTest.Brochure.changeset(%{sections: [%{id: hd(brochure.sections).id}]}) |> Repo.update!()
+        headings = fn -> for(row <- Repo.get!(RowsTest.Brochure, brochure.id).sections, do: row.heading) end
+
+        open = fn user ->
+          conn = log_in_user(Phoenix.ConnTest.build_conn(), user)
+          {view, _html} = live_form(conn, "/admin/brochures/update/#{brochure.id}/locked_heading", "brochure_form")
+          view
+        end
+
+        view = open.(c.editor)
+        activate(view, number, "brochure_form")
+        assert_push_event(view, "b:alert", %{type: "error", message: message})
+        assert message =~ "Sections 2 → Heading: can't be blank"
+        assert message =~ "superuser"
+        refute message =~ "correct this"
+        assert headings.() == ["One"]
+
+        c.superuser |> open.() |> activate(number, "brochure_form")
+        assert headings.() == ["One", "Two"]
       end
     end
   end

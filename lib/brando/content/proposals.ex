@@ -2218,14 +2218,18 @@ defmodule Brando.Content.Proposals do
     end
   end
 
-  # As above, the locked inputs in the rows of `entry` (`LockedFields.written_rows/3`).
+  # As above, the locked inputs in the rows of `entry` (`LockedFields.written_rows/4`).
   # A list that is none of the entry's is refused as such (`list_fields/3`).
   defp locked_rows(fields, schema, entry, actor) do
     rows = Map.take(fields, LockedFields.held_relations(schema))
 
     if rows == %{} or Boundary.superuser?(actor) or EntryFields.problems(schema, rows, actor) != [],
       do: [],
-      else: schema |> EntryFields.params(rows) |> LockedFields.written_rows(schema, entry) |> Enum.map(&protected_field/1)
+      else:
+        schema
+        |> EntryFields.params(rows)
+        |> LockedFields.written_rows(schema, nil, entry)
+        |> Enum.map(&protected_field/1)
   end
 
   # Templates output entry fields as they are, so each text in a field — a
@@ -4510,7 +4514,7 @@ defmodule Brando.Content.Proposals do
 
   defp writes_locked_rows?(%SetFields{target: {schema, id}, fields: fields}, %schema{id: id} = before, user),
     do:
-      LockedFields.written_rows(EntryFields.params(schema, fields), schema, before) != [] and
+      LockedFields.written_rows(EntryFields.params(schema, fields), schema, nil, before) != [] and
         not Boundary.superuser?(user)
 
   defp writes_locked_rows?(_op, _before, _user), do: false

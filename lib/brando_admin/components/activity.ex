@@ -406,16 +406,31 @@ defmodule BrandoAdmin.Components.Activity do
   defp status_label("disabled"), do: gettext("Deactivated")
   defp status_label(status), do: status
 
-  @doc "The changed fields as one phrase: `title, blocks and SEO description`."
-  def fields_phrase(schema, fields) do
-    fields
-    |> Enum.reject(&(&1 == "status"))
-    |> Enum.map(&field_label(schema, &1))
-    |> sentence()
-  end
+  @doc "The changed fields as one phrase, without the status, which has a line of its own (`names_phrase/2`)."
+  def fields_phrase(schema, fields), do: names_phrase(schema, Enum.reject(fields, &(&1 == "status")))
+
+  @doc """
+  Fields as one phrase: `title, blocks and SEO description`. An input in a row
+  (`"items.link"`) is under the list it is in: `items → link`.
+  """
+  def names_phrase(schema, fields), do: fields |> Enum.map(&field_label(schema, &1)) |> Enum.uniq() |> sentence()
 
   defp field_label(nil, field), do: field |> Phoenix.Naming.humanize() |> downcase_first()
-  defp field_label(schema, field), do: schema |> Labels.field(field) |> downcase_first()
+
+  defp field_label(schema, field) do
+    case String.split(field, ".") do
+      [field] -> schema |> Labels.field(field) |> downcase_first()
+      [list, input] -> field_label(schema, list) <> " → " <> field_label(row_schema(schema, list), input)
+    end
+  end
+
+  # nil for a list the schema no longer has
+  defp row_schema(schema, list) do
+    name = String.to_existing_atom(list)
+    Map.get(schema.__schema__(:association, name) || schema.__schema__(:embed, name) || %{}, :related)
+  rescue
+    ArgumentError -> nil
+  end
 
   # "Title" reads as "title" mid-sentence; "SEO title" and "URI" keep their capitals.
   defp downcase_first(<<_first::utf8, second::utf8, _::binary>> = label) when second in ?A..?Z or second in ?0..?9,
@@ -655,8 +670,13 @@ defmodule BrandoAdmin.Components.Activity do
   end
 
   defp detail_lines(event, states) do
-    fields = fields_phrase(schema(event.schema), event.fields || [])
-    event |> lines(fields, states) |> Enum.reject(&is_nil/1)
+    schema = schema(event.schema)
+    fields = fields_phrase(schema, event.fields || [])
+    not_restored = names_phrase(schema, event.details["not_restored"] || [])
+
+    (lines(event, fields, states) ++
+       [not_restored && gettext("Locked, and not restored: %{fields}", fields: not_restored)])
+    |> Enum.reject(&is_nil/1)
   end
 
   defp lines(%{schema: @image, details: %{"replaced_file" => %{"from" => from}}}, _fields, _states)

@@ -275,6 +275,8 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
         drawer = cid_of(view, "#article_form-revisions-drawer")
 
         view |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
+        assert_push_event(view, "b:alert", %{type: "warning", message: message})
+        assert message =~ "subtitle and year"
 
         saved = Repo.get!(Article, article.id)
         assert saved.title == "Revised"
@@ -340,6 +342,22 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
     refute Map.has_key?(params, :subtitle)
 
     assert %{subtitle: "Crafted"} = Revisions.restore_params(revised, article, superuser, locked)
+  end
+
+  test "a locked status and a fragment's wrapper are named as not restored, but to a superuser" do
+    [editor, superuser] = for role <- [:editor, :superuser], do: Users.insert_user(role: role)
+    fragment = Factory.insert(:fragment, wrapper: nil)
+    params = %{title: "Now", slug: "now", year: 2020, status: :draft}
+    note = Repo.insert!(struct!(Brando.LockedProposalTest.Note, params))
+
+    for {then, fields, phrase} <- [
+          {%{fragment | title: "Then", wrapper: "<b>{{ content }}</b>"}, ["wrapper"], "wrapper"},
+          {%{note | title: "Then", year: 1999, status: :published}, ["status", "year"], "status and year"}
+        ] do
+      assert Enum.sort(Revisions.not_restored(then, editor)) == fields
+      assert Revisions.not_restored(then, superuser) == []
+      assert BrandoAdmin.Components.Activity.names_phrase(then.__struct__, fields) == phrase
+    end
   end
 
   test "a form restoring a revision holds what it has no input for and no form offers" do

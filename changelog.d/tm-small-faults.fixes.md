@@ -8,4 +8,6 @@
 
 - The color picker shows whole in a short inline table, where the table's frame cut it off, and stays within the screen.
 
-- Activating a revision, by hand or on a schedule, or undoing a proposal no longer lets anyone but a superuser change an input that is locked (`readonly:` or `disabled:`) in a subform's rows.
+- Activating a revision, by hand or on a schedule, or undoing a proposal no longer lets anyone but a superuser change an input that is locked (`readonly:` or `disabled:`) in a subform's rows. The drawer and Activity name the locked fields a revision had another value for.
+
+- A content proposal by anyone but a superuser that sets a locked input in a subform's row is refused, as one that sets a locked field of the entry is. A proposal prepared before the upgrade is checked when it is applied.

@@ -17,6 +17,8 @@ defmodule Brando.RowsTest.Brochure do
   authorization(key: "brando.rows_test.brochure")
 
   trait Brando.RowsTest.BeforeSave
+  # A row's required heading is locked in one form (RevisionLockedRowsTest)
+  trait :revisioned
 
   attributes do
     attribute :title, :string, required: true

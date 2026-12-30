@@ -26,7 +26,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   A writer past the form (a transfer bundle, a stored revision) holds the same
   fields for anyone but a superuser (`held_keys/2`, `hold/3`). A stored revision
   holds the locked inputs of the entry's rows too (`hold_rows/4`), and a content
-  proposal that sets one is refused (`written_rows/3`).
+  proposal that sets one is refused (`written_rows/4`).
 
   A locked `:slug` input whose value is empty is filled in from its source
   on the server (`derive_slugs/5`), as the browser's Slug hook fills in an
@@ -201,19 +201,20 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  @doc "The relations and embeds of `schema` whose rows have inputs that `hold_rows/4` holds without a form."
+  @doc "Where `written_rows/4` looks without a form: the relations and embeds of `schema` with a locked input in their rows."
   @spec held_relations(module()) :: [String.t()]
   def held_relations(schema), do: for(%{subform: %{name: name}} <- held_subforms(schema, nil), do: to_string(name))
 
   @doc """
-  The locked inputs of `entry`'s rows, those `hold_rows/4` holds without a form,
-  that string-keyed `params` give a value of their own, as `"quotes.credit"`: one
-  a stored row does not have, and that a save by anyone but a superuser would not
-  give the row either.
+  The locked inputs of `entry`'s rows, those `hold_rows/4` holds, that `params`
+  give a value of their own, as `"quotes.credit"`: one a stored row does not
+  have, and that a save by anyone but a superuser would not give the row either.
   """
-  @spec written_rows(map(), module(), struct()) :: [String.t()]
-  def written_rows(params, schema, entry) do
-    for %{subform: %{name: name}} = locked <- held_subforms(schema, nil),
+  @spec written_rows(map(), module(), struct() | nil, struct()) :: [String.t()]
+  def written_rows(params, schema, form, entry) do
+    params = string_keys(params)
+
+    for %{subform: %{name: name}} = locked <- held_subforms(schema, form),
         stored = stored_row(locked, entry),
         %{} = row <- param_rows(params[to_string(name)], locked),
         input <- written_inputs(string_keys(row), stored, locked, entry),
@@ -238,8 +239,27 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     same? = &same_value?(related.__schema__(:type, key), row[param], &1)
 
     # A relation or an embed in a row has no value to compare
-    is_map_key(row, param) and
-      (row_key(related, key) == nil or not (same?.(has) or same?.(Map.get(held, param, has))))
+    cond do
+      not is_map_key(row, param) -> false
+      row_key(related, key) == nil -> stored != nil or row[param] not in [nil, []]
+      true -> not (same?.(has) or same?.(Map.get(held, param, has)))
+    end
+  end
+
+  @doc """
+  Whether `changeset`, one of a writer past `form`, has an error on what it holds
+  for anyone but a superuser (`held_keys/2`, `hold_rows/4`), who can't correct it.
+  """
+  @spec refuses_held?(Changeset.t(), module(), struct() | nil) :: boolean()
+  def refuses_held?(%Changeset{} = changeset, schema, form) do
+    errors = Changeset.traverse_errors(changeset, & &1)
+
+    Enum.any?(held_keys(schema, form), &is_map_key(errors, &1)) or
+      Enum.any?(held_subforms(schema, form), fn %{subform: %{name: name}, locked: inputs, related: related} ->
+        keys = Enum.flat_map(inputs, &[&1.name, row_key(related, &1.name)])
+
+        for %{} = row <- List.wrap(errors[name]), key <- keys, is_map_key(row, key), reduce: false, do: (_ -> true)
+      end)
   end
 
   defp same_value?(type, one, other), do: Ecto.Type.equal?(type, cast_value(type, one), cast_value(type, other))

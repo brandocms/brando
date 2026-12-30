@@ -478,6 +478,7 @@ defmodule Brando.Revisions do
   nothing, for an entry in the trash. A restore never moves the entry into or
   out of the trash. For anyone but a superuser, the fields a form locks keep
   their value (`restore_params/4`); pass `form:` for the form restoring it.
+  Activity names those the revision has another value for (`not_restored/3`).
 
   `still_current?:`, a function asked once the entry is locked, says whether
   the restore still stands: a scheduled activation passes whether its job is
@@ -572,10 +573,12 @@ defmodule Brando.Revisions do
             do: load_for_restore(entry_schema, entry_id),
             else: current_entry
 
-        restore_params =
+        {restore_params, not_restored} =
           if revision,
-            do: prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
-            else: prepare_snapshot_params(target_entry, current_entry)
+            do:
+              {prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
+               locked_differences(target_entry, current_entry, user, opts[:form])},
+            else: {prepare_snapshot_params(target_entry, current_entry), []}
 
         cast_opts = [cast_blocks: true, restore_revision: true, keep_dates: is_nil(revision)]
 
@@ -594,7 +597,7 @@ defmodule Brando.Revisions do
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
-          activate_restored!(updated_entry, revision, changeset, user, publish?)
+          activate_restored!(updated_entry, revision, changeset, user, publish?: publish?, not_restored: not_restored)
 
           %{
             changeset: changeset,
@@ -647,14 +650,14 @@ defmodule Brando.Revisions do
   end
 
   # Makes the restored revision the active one, or a new one of a snapshot
-  defp activate_restored!(%entry_schema{} = entry, revision, changeset, user, publish?) do
+  defp activate_restored!(%entry_schema{} = entry, revision, changeset, user, opts) do
     replaced = active_revision_number(to_string(entry_schema), entry.id)
 
     cond do
       revision ->
         deactivate_all_revisions(to_string(entry_schema), entry.id)
         activate_revision!(revision)
-        Activity.revision_restored(entry, user, revision.revision, replaced, publish?: publish?)
+        Activity.revision_restored(entry, user, revision.revision, replaced, opts)
 
       entry_schema.has_trait(Brando.Trait.Revisioned) ->
         {:ok, created} = create_revision(entry, user)
@@ -666,12 +669,10 @@ defmodule Brando.Revisions do
   end
 
   # As deep as a document: with the rows of its rows, which are cast too
-  defp load_for_restore(entry_schema, entry_id) do
-    entry_schema
-    |> Repo.get!(entry_id)
-    |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema))
-    |> EntryCodec.preload()
-  end
+  defp load_for_restore(entry_schema, entry_id), do: entry_schema |> Repo.get!(entry_id) |> preload_for_restore()
+
+  defp preload_for_restore(%entry_schema{} = entry),
+    do: entry |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema)) |> EntryCodec.preload()
 
   # What a snapshot's restore is authorized for. A save that publishes stamps an
   # entry without a date once it is authorized, so taking the stamp away again is
@@ -876,6 +877,38 @@ defmodule Brando.Revisions do
   def restore_params(revision_entry, current_entry, user, form \\ nil),
     do: prepare_restore_params(revision_entry, current_entry, false, user, form)
 
+  @doc """
+  What restoring `revision_entry`, a decoded revision, leaves as the entry has it
+  though the revision has another value, because it is locked for `user`: fields,
+  and inputs in its rows as `"items.link"`. A superuser gets all of them back.
+  """
+  @spec not_restored(struct(), term(), struct() | nil) :: [String.t()]
+  def not_restored(%entry_schema{id: id} = revision_entry, user, form \\ nil) do
+    case not superuser?(user) && Repo.get(entry_schema, id) do
+      %{} = entry -> locked_differences(revision_entry, preload_for_restore(entry), user, form)
+      _ -> []
+    end
+  end
+
+  defp locked_differences(revision_entry, %schema{} = entry, user, form) do
+    if superuser?(user) do
+      []
+    else
+      fields = Enum.uniq(Catalog.superuser_only_fields(schema) ++ LockedFields.held_keys(schema, form))
+      # Its blocks hold nothing that is locked
+      names = [:__struct__, :deleted_at | fields ++ EntryDocument.content(schema)]
+
+      differing =
+        revision_entry
+        |> Map.take(names)
+        |> revised_params(entry)
+        |> differing_params(entry |> Map.take(names) |> Utils.map_from_struct())
+
+      for(field <- fields, is_map_key(differing, field), do: to_string(field)) ++
+        LockedFields.written_rows(differing, schema, form, entry)
+    end
+  end
+
   # As a revision's, except that the caller answers for who may restore a field,
   # and that the entry's expiry comes back, and an attribute named as rendered
   # HTML is (what a block field is rendered to is no attribute, and not cast).
@@ -941,11 +974,7 @@ defmodule Brando.Revisions do
   defp prepare_restore_params(target_entry, current_entry, publish?, user, form) do
     params =
       target_entry
-      |> EntryDocument.to_params(current_entry)
-      |> Map.reject(fn {key, _value} -> rendered?(key) end)
-      |> Map.drop([:unpublish_at, :deleted_at])
-      |> drop_obfuscated_if_trashed(target_entry)
-      |> drop_obfuscated_if_trashed(current_entry)
+      |> revised_params(current_entry)
       |> drop_superuser_fields(current_entry, user)
       |> hold_locked_fields(current_entry, user, form)
       |> name_collections_by_id(current_entry)
@@ -958,6 +987,15 @@ defmodule Brando.Revisions do
     else
       params
     end
+  end
+
+  defp revised_params(target_entry, current_entry) do
+    target_entry
+    |> EntryDocument.to_params(current_entry)
+    |> Map.reject(fn {key, _value} -> rendered?(key) end)
+    |> Map.drop([:unpublish_at, :deleted_at])
+    |> drop_obfuscated_if_trashed(target_entry)
+    |> drop_obfuscated_if_trashed(current_entry)
   end
 
   # A many_to_many is cast from the ids of its records, not from the records

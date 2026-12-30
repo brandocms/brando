@@ -52,8 +52,10 @@ is one holding a block that is gone, or that belongs to another entry by now.
 For anyone but a superuser, a field the form locks, and a locked input in a subform's row, keeps its
 value when a revision is activated or loaded as a working copy, whatever the snapshot holds; the rest of
 the revision restores. A row that has been removed since comes back as a new one: its locked inputs get
-what they do in a row added in the form. A scheduled revision goes by the rights of whoever scheduled
-it, as they are when it is activated.
+what they do in a row added in the form. When one of them is required and gets nothing, the revision is
+not activated, and a superuser has to do it. A scheduled revision goes by the rights of whoever scheduled
+it, as they are when it is activated. The drawer names what was not restored when the revision is
+activated or loaded, and **Activity** when it is activated, also on a schedule.
 
 Ordinary successful context saves capture revisions synchronously. There is one active revision per entry; storing
 an inactive working copy leaves the active marker where it was.
