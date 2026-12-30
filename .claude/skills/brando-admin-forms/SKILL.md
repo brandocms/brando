@@ -97,8 +97,11 @@ area in [the section map](form-map.md) and grep for the names it lists.
   1. `Form.EntryRows.take_event/4`, `take_changeset/4` or `edit/3` turns it
      into edits (`Form.Rows.Changes`). An event names one input, told by the row key
      posted at that index, and has only the rows that input is in
-     (`Rows.on_change/0`, `assets/src/hooks/Form/oneInput.js`; a move has every
-     row's identity, and an event without a target has everything). An event without a target, and a component's
+     (`assets/src/hooks/Form/oneInput.js`; a move has every row's identity and
+     the order the page drew (`rememberOrder` in `hooks/shared/sorted.js`), and
+     an event without a target has everything). The form's `phx-change` stays
+     `"validate"`: LiveView recovers only a form whose `phx-change` is what it
+     was, also over an upgrade. An event without a target, and a component's
      changeset, are compared with what their sender last drew: the event names
      the revision (`_rows_rev`, `Form.Rows.shown/2`), the changeset carries it
      (`Form.Rows.base/1`), however old the component's copy is. So a new
@@ -118,8 +121,10 @@ area in [the section map](form-map.md) and grep for the names it lists.
      form to the rows an edit changed, and to the fields around them when
      those show another thing. Each row of a subform is a LiveComponent
      (`Subform.Row`) that draws again when `drawn/1` differs, so what a row
-     shows of the form is compared there. A seed (`fields_seed`) draws all of
-     it, and an edit from before the seed is dropped by its `:drawn`.
+     shows of the form is compared there. The revision goes last (`Rows.Page`):
+     the browser can post between two of these patches, and rows that are older
+     than their revision would be its editor's own edits. A seed (`fields_seed`)
+     draws all of it, and an edit from before the seed is dropped by its `:drawn`.
   4. A save collects what `EntryRows.collectable/2` allows and casts it
      (`cast_save/3` in Form). If that writes a list, the save takes the
      session's turn (`EditSession.take_turn/2`), reads the entry again and

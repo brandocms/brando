@@ -7,6 +7,8 @@ defmodule Brando.Test.FormRows do
   subform's rows go by their number, which they keep when they are moved.
   """
 
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
+
   @doc "The rows of the list `field` of `owner`, the entry's params or a row's, as the page shows them."
   def rows(owner, field), do: for(index <- indexes(owner, field), do: owner[field][index])
 
@@ -33,13 +35,19 @@ defmodule Brando.Test.FormRows do
     params |> put_in(target, [index, ""]) |> one_input(row) |> Map.put("_target", target)
   end
 
-  @doc "The event of a drag in the list at `path`. `order` has the places the rows had."
+  @doc """
+  The event of a drag in the list at `path`. `order` has the places the rows had.
+  The page says which order that was (`assets/src/hooks/shared/sorted.js`).
+  """
   def reorder(params, [root, field], order) do
     indexes = indexes(params[root], field)
-    target = [root, control(params[root], "sort", field)]
+    sort = control(params[root], "sort", field)
+    target = [root, sort]
+    drawn = for index <- indexes, do: SubformHelpers.param_key(params[root][field][index])
 
     params
     |> put_in(target, Enum.map(order, &Enum.at(indexes, &1)))
+    |> put_in([root, "_drawn_#{sort}"], Jason.encode!(drawn))
     |> Map.update!(root, &without_values/1)
     |> Map.put("_target", target)
   end

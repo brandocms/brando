@@ -18,6 +18,8 @@ export const ONE_INPUT = 'brando:one-input'
 
 const ROW = '[data-row-key]'
 const SORT = '[data-sort-input]'
+// What the page says of a list that was dragged in (`rememberOrder`)
+const ORDER = '[data-drawn-order]'
 
 // Whether what is posted of the rows around `input` tells the form which one
 // it is about. A row without a key goes by its place among the others, and a
@@ -46,7 +48,9 @@ function otherRows(form, input) {
     if (!other.name) continue
     const row = other.closest(ROW)
     const elsewhere = row && !row.contains(input)
-    const drop = sorts ? elsewhere && !identifies(other, row) : elsewhere || (row && other.matches(SORT))
+    const drop = sorts
+      ? elsewhere && !identifies(other, row)
+      : elsewhere || (row && other.matches(SORT)) || other.matches(ORDER)
     ;(drop ? dropped : kept).add(other.name)
   }
   for (const name of kept) dropped.delete(name)

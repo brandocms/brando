@@ -470,12 +470,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end
   end
 
-  @doc "`params` without the entry's lists, and their sort and drop params."
+  @doc "`params` without the entry's lists, and what is posted of their order and of the rows taken out."
   def drop_params(socket, params) when is_map(params), do: Map.drop(params, posted(socket))
   def drop_params(_, params), do: params
 
   defp posted(socket),
-    do: Enum.flat_map(lists(socket), fn {field, spec} -> [Atom.to_string(field), spec.sort, spec.drop] end)
+    do:
+      Enum.flat_map(lists(socket), fn {field, spec} ->
+        [Atom.to_string(field), spec.sort, spec.drop, Changes.order_param(spec)]
+      end)
 
   @doc "`entry` as what `put_params/4` gives is cast on (`Rows.base_entry/2`)."
   def base_entry(entry, nil), do: entry

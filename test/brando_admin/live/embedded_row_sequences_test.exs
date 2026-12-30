@@ -1096,6 +1096,30 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["Zero", "Three", "One", "Two offline"], b)
     end
 
+    # What was dragged is told from the order the page drew, not from the one
+    # there is by then. A component of the site's own names its rows by it.
+    for {rows, form} <- [{"", nil}, {" of a site's own list", "custom"}] do
+      @tag sections: for(heading <- ~w(A B C D), do: %{heading: heading})
+      test "a drag#{rows} made offline leaves what a colleague moved meanwhile", c do
+        {a, b} = editors(c, unquote(form))
+        move(b, [3, 0, 1, 2])
+        for view <- [a, b], do: await(fn -> headings(view) == ~w(D A B C) end)
+        dragged = b |> params() |> FormRows.reorder(["brochure", "sections"], [2, 0, 1, 3])
+
+        dragged =
+          if unquote(form), do: update_in(dragged["brochure"], &Map.delete(&1, "_drawn_sort_sections_ids")), else: dragged
+
+        kill_live(b)
+        move(a, [3, 0, 1, 2])
+
+        b = open(c.conns.b, c.entry, unquote(form))
+        assert headings(b) == ~w(C D A B)
+        offline = %{"__offline_edits" => "brochure[sort_sections_ids][]", "_target" => ["image_editor_upload"]}
+        b |> target() |> render_hook("recover_form", Map.merge(dragged, offline))
+        for view <- [a, b], do: await(fn -> headings(view) == ~w(B C D A) end)
+      end
+    end
+
     test "a drag made offline moves the row among those there are now", c do
       {a, b} = editors(c)
       page = params(b)

@@ -20,6 +20,11 @@ async function openRows(page, id) {
   await syncLV(page)
 }
 
+const moveLastFirst = page => rows(page).last().evaluate(row => {
+  row.parentElement.prepend(row)
+  row.querySelector('[data-sort-input]').dispatchEvent(new Event('input', { bubbles: true }))
+})
+
 let id
 let sent
 
@@ -89,10 +94,7 @@ test('a row that is moved, inserted or removed leaves the others as they are', a
   for (const user of users) await mark(user)
   const order = await titles(page)
 
-  await rows(page).last().evaluate(row => {
-    row.parentElement.prepend(row)
-    row.querySelector('[data-sort-input]').dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await moveLastFirst(page)
   order.unshift(order.pop())
   await each(order, [])
 
@@ -116,4 +118,31 @@ test('a page opened before an upgrade keeps what is typed during it', async ({ p
 
   await expect(titleOf(rows(page).nth(3))).toHaveValue('Typed during the deploy')
   await expect(titleOf(rows(secondUserPage).nth(3))).toHaveValue('Typed during the deploy')
+})
+
+// The rows are in the new order when the connection is back. The page says
+// which one it had drawn, so the drag is told from the colleague's.
+test('a row dragged offline leaves the one a colleague moved meanwhile', async ({ page, secondUserPage }) => {
+  // The rows' numbers, which name their inputs, don't say where they are
+  await moveLastFirst(page)
+  const order = await titles(page)
+  await expect.poll(() => titles(secondUserPage)).toEqual(order)
+  for (const user of [page, secondUserPage]) await syncLV(user)
+  await dropConnection(page)
+
+  const [from, to] = [rows(page).nth(4), rows(page).nth(2)].map(row => row.locator('.subform-handle'))
+  await from.scrollIntoViewIfNeeded()
+  const [start, end] = [await from.boundingBox(), await to.boundingBox()]
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
+  await page.mouse.up()
+  const dragged = order.toSpliced(4, 1).toSpliced(2, 0, order[4])
+  await expect.poll(() => titles(page)).toEqual(dragged)
+
+  await moveLastFirst(secondUserPage)
+  await syncLV(secondUserPage)
+  await restoreConnection(page)
+  const both = [dragged.at(-1), ...dragged.slice(0, -1)]
+  for (const user of [page, secondUserPage]) await expect.poll(() => titles(user)).toEqual(both)
 })

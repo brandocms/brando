@@ -18,7 +18,7 @@ const element = (parentElement, props = {}) => ({
     return null
   },
   matches(selector) {
-    return selector === '[data-row-key]' ? !!this.key : !!this.sort
+    return !!{ '[data-row-key]': this.key, '[data-sort-input]': this.sort, '[data-drawn-order]': this.order }[selector]
   },
   contains(other) {
     for (let el = other; el; el = el.parentElement) if (el === this) return true
@@ -55,6 +55,7 @@ function setup(name, at = 0) {
     }
   }
   input(null, 'tour[drop_stop_ids][]', { type: 'hidden', value: '' })
+  input(null, 'tour[_drawn_sort_stop_ids]', { type: 'hidden', order: true })
   input(null, 'tour[tags][]')
   input(element(null), 'tour[vars][0][value]')
 
@@ -133,6 +134,7 @@ test('a new order sends which row is where, and no values', () => {
   const sorted = names('tour[sort_stop_ids][]', 1)
   assert.deepEqual(sorted.filter(name => name === 'tour[sort_stop_ids][]').length, 3)
   for (const n of [0, 1, 2]) assert.ok(sorted.includes(`tour[stops][${n}][id]`))
+  assert.ok(sorted.includes('tour[_drawn_sort_stop_ids]'))
   assert.ok(!sorted.includes('tour[stops][0][label]'))
   assert.ok(!sorted.includes('tour[stops][2][cover_id]'))
 })
