@@ -772,13 +772,13 @@ defmodule BrandoAdmin.SharedTextTest do
     test = self()
 
     pause = fn entry, _user ->
+      gone = Process.monitor(test)
       send(test, {:written, entry})
 
       receive do
-        :announce -> :ok
+        :announce -> Process.demonitor(gone, [:flush])
         :fail_callback -> raise "after_save failed"
-      after
-        5_000 -> flunk("the second save never finished")
+        {:DOWN, ^gone, _, _, _} -> :ok
       end
     end
 
@@ -1362,14 +1362,16 @@ defmodule BrandoAdmin.SharedTextTest do
   def pause_render(_, _, _, {test, view, ref}) when view == self(), do: pause_writer(test, ref)
   def pause_render(_, _, _, _), do: :ok
 
+  # A held writer waits for its test, which opens other pages meanwhile. That
+  # takes as long as the machine needs. It stops waiting when the test is gone.
   defp pause_writer(test, ref) do
     :telemetry.detach(ref)
+    gone = Process.monitor(test)
     send(test, {:collected, ref})
 
     receive do
-      {:write, ^ref} -> :ok
-    after
-      5_000 -> flunk("the first writer never committed")
+      {:write, ^ref} -> Process.demonitor(gone, [:flush])
+      {:DOWN, ^gone, _, _, _} -> :ok
     end
   end
 
@@ -1745,12 +1747,12 @@ defmodule BrandoAdmin.SharedTextTest do
     :telemetry.detach(ref)
 
     Brando.Repo.after_commit(fn ->
+      gone = Process.monitor(test)
       send(test, :committed)
 
       receive do
-        :announce -> :ok
-      after
-        5_000 -> flunk("the first save never finished")
+        :announce -> Process.demonitor(gone, [:flush])
+        {:DOWN, ^gone, _, _, _} -> :ok
       end
     end)
   end
