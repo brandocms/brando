@@ -76,6 +76,7 @@ defmodule Brando.Revisions.RevisionsTest do
       assigns: %{
         __changed__: %{},
         block_changesets: Map.new(form_blueprint.blocks, &{&1.name, nil}),
+        collections: %{},
         current_user: user,
         form: Phoenix.Component.to_form(changeset, as: :page),
         form_blueprint: form_blueprint,
@@ -85,7 +86,7 @@ defmodule Brando.Revisions.RevisionsTest do
     }
 
     {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
-    assert_received {:collect_entry, "page-form", [:blocks], tag}
+    assert_received {:collect_entry, "page-form", [:blocks], tag, _}
     {:ok, _} = Form.update(%{event: "provide_root_blocks", tag: tag, block_field: :blocks, root_changesets: []}, socket)
 
     assert {:ok, {_revision, {0, snapshot}}} = Revisions.get_revision(Page, page.id, 0)

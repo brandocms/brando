@@ -28,7 +28,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
   # data extracted_path, :string
   # data uid, :string
   # data block_data, :form
-  # data images, :list
   # data image, :any
   # data upload_formats, :string
 
@@ -52,7 +51,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
 
   def mount(socket) do
     socket
-    |> assign(:images, [])
     |> assign(:form_id, nil)
     |> assign(:alt_suggesting, false)
     |> then(&{:ok, &1})
@@ -467,10 +465,5 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
        block_target: {__MODULE__, socket.assigns.id},
        old_image_id: image.id
      )}
-  end
-
-  def handle_event("show_image_picker", _, socket) do
-    {:ok, images} = Brando.Images.list_images()
-    {:noreply, assign(socket, :images, images)}
   end
 end

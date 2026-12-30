@@ -89,6 +89,7 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
                   module={RenderVar}
                   id={"#{@field.id}-render-var-#{SubformHelpers.row_name(var)}"}
                   var={var}
+                  list={@field}
                   render={:all}
                   form_id={@form_id}
                   source_locked={@source_locked}
@@ -144,19 +145,6 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
 
   def handle_event("insert_subentry", %{"index" => index} = params, socket) do
     SubformHelpers.insert_subentry(socket, params["key"], index, new_var())
-  end
-
-  def handle_event("remove_subentry", %{"key" => key}, socket) do
-    SubformHelpers.remove_subentry(socket, key)
-  end
-
-  def handle_event("force_validate", _, socket) do
-    event_id = "#{socket.assigns.field.id}-add-entry"
-    {:noreply, push_event(socket, "b:validate:#{event_id}", %{})}
-  end
-
-  def handle_event("sequenced_subform", %{"ids" => order_indices}, socket) do
-    SubformHelpers.sequenced_subform(socket, order_indices)
   end
 
   defp new_var do

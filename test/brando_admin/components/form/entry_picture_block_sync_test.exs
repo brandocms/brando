@@ -34,7 +34,6 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
     |> Component.assign(:schema, Brando.Pages.Page)
     |> Component.assign(:singular, "page")
     |> Component.assign(:current_user, user)
-    |> Component.assign(:processing_images, [])
     |> Component.assign(:editing_image?, false)
     |> Component.assign(:editing_video?, false)
     |> Component.assign(:editing_file?, false)

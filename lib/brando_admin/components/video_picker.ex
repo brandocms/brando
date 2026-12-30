@@ -56,7 +56,6 @@ defmodule BrandoAdmin.Components.VideoPicker do
        :upload_strategy,
        assigns[:upload_strategy] || resolved_config.upload_strategy
      )
-     |> assign(:allow_uploads?, resolved_config.allow_uploads)
      |> assign(:allow_external_urls?, resolved_config.allow_external_urls)
      # Opened by a field's "Add from URL" with the URL input showing; every
      # other opening starts on the library.
@@ -228,14 +227,12 @@ defmodule BrandoAdmin.Components.VideoPicker do
     |> assign_new(:can_delete?, fn -> false end)
     |> assign_new(:can_organize?, fn -> false end)
     |> assign_new(:upload_strategy, fn -> Brando.default_video_upload_strategy() end)
-    |> assign_new(:allow_uploads?, fn -> true end)
     |> assign_new(:allow_external_urls?, fn -> true end)
     |> assign_new(:video_config, fn -> Brando.Type.VideoConfig.default_config() end)
     |> assign_new(:upload_progress, fn -> nil end)
     |> assign_new(:show_url_input, fn -> false end)
     |> assign_new(:library_providers, fn -> [] end)
     |> assign_new(:library, fn -> nil end)
-    |> assign_new(:url_input, fn -> "" end)
     |> assign_new(:creating_video, fn -> false end)
     |> assign_new(:url_video_ref, fn -> nil end)
     |> assign_new(:playing_video, fn -> nil end)
@@ -1003,7 +1000,11 @@ defmodule BrandoAdmin.Components.VideoPicker do
         </.live_component>
       </Content.drawer>
 
-      <Content.modal title={gettext("Video Preview")} id="video-player-modal">
+      <Content.modal
+        title={gettext("Video Preview")}
+        id="video-player-modal"
+        close={JS.push("close_video_player", target: @myself) |> hide_modal("#video-player-modal")}
+      >
         <div
           class="video-player-container"
           style={"padding-bottom: #{if @playing_video, do: get_aspect_ratio(@playing_video), else: "56.25%"}"}

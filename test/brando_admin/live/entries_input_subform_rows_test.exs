@@ -258,7 +258,7 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
       assert new_key =~ "new-"
 
       open_picker(view, 1)
-      edit_rows(view, op: {:reorder, [new_key, "id-#{c.item.id}"], false})
+      edit_rows(view, op: {:reorder, [new_key, "id-#{c.item.id}"]})
       assert [%{"_key" => ^new_key}, %{"id" => id}] = FormRows.rows(params(view)["article"], "items")
       assert id == to_string(c.item.id)
 

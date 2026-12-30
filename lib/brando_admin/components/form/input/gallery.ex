@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   use Gettext, backend: Brando.Gettext
 
   import Brando.Utils, only: [loaded_assoc?: 2]
+  import BrandoAdmin.Components.Form.Input.Gallery.Media, only: [edit: 2, form_id: 1]
 
   alias Brando.Images.Focal
   alias Brando.Uploads
@@ -66,10 +67,14 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   # An image or a video in the gallery finished processing, whoever put it in
   # (`ProcessingWatch`)
-  def update(%{event: event} = params, socket) when event in ["image_processed", "video_processed"] do
-    send_update(Form, id: form_id(socket), event: "gallery_media_processed", media: params[:image] || params[:video])
-    {:ok, socket}
-  end
+  def update(%{event: event} = params, socket) when event in ["image_processed", "video_processed"],
+    do: {:ok, Media.processed(socket, params[:image] || params[:video])}
+
+  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
+    do: {:ok, Media.click(socket, :video, id, %{"pick" => true})}
+
+  # A video uploaded in the picker
+  def update(%{event: "select_video", id: id}, socket), do: {:ok, Media.put_uploaded(socket, id)}
 
   # "Save as new copy" in the image editor (`Form.image_editor_copy_created/2`):
   # the copy takes the place of the picture the editor was opened from, which
@@ -78,17 +83,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   def update(%{event: "image_editor_new_copy", new_image: new_image, old_image_id: old} = params, socket) do
     case find(socket, params[:gallery_object]) do
       %{key: key, object: %{image_id: ^old}} -> {:ok, edit(socket, [{:put, key, %{image_id: new_image.id}}])}
-      _ -> {:ok, socket}
-    end
-  end
-
-  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
-    do: {:ok, click(socket, :video, id, %{"pick" => true})}
-
-  # A video uploaded in the picker
-  def update(%{event: "select_video", id: id}, socket) do
-    case Media.uploaded_video(id, socket.assigns.current_user) do
-      {:ok, op} -> {:ok, edit(socket, [op])}
       _ -> {:ok, socket}
     end
   end
@@ -832,14 +826,10 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     {:noreply, socket}
   end
 
-  def handle_event("select_image", %{"id" => id} = params, socket), do: {:noreply, click(socket, :image, id, params)}
-
   def handle_event("open_video_picker", _, socket) do
-    {_video_config, video_config_target} = Uploads.resolve_video_config(socket.assigns.config_target)
-
     send_update(VideoPicker,
       id: "video-picker",
-      config_target: video_config_target,
+      config_target: socket.assigns.config_target,
       event_target: socket.assigns.myself,
       multi: true,
       selected_videos: Media.selected_ids(socket.assigns.placements, :video_id)
@@ -848,8 +838,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     {:noreply, socket}
   end
 
-  def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
-  def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
+  def handle_event("select_image", %{"id" => id} = click, socket), do: {:noreply, Media.click(socket, :image, id, click)}
+  def handle_event("select_video", %{"id" => id} = click, socket), do: {:noreply, Media.click(socket, :video, id, click)}
 
   defp open_image_editor(socket, name, image_id) do
     {:ok, image} = Brando.Images.get_image(image_id)
@@ -916,21 +906,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     end
   end
 
-  defp click(socket, type, id, params) do
-    case Media.row(type, id, socket.assigns.current_user) do
-      {:ok, row} -> edit(socket, [{:click, row, params}])
-      _ -> socket
-    end
-  end
-
-  # What was done to the pictures, for the form that has them
-  # (`Form.EntryRows.edit/3`)
-  defp edit(%{assigns: %{field: field, owner: owner}} = socket, ops) do
-    gallery = with {fields, key} <- owner, do: {fields, key, field.field}
-    send_update(Form, id: form_id(socket), action: :edit_rows, field: gallery || field.field, ops: ops)
-    socket
-  end
-
   # A picture by its key or its name, or by its place among those drawn
   defp find(socket, %{"key" => key}), do: find(socket, key)
   defp find(socket, %{"index" => index}), do: find(socket, index)
@@ -944,10 +919,4 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   end
 
   defp find(_, _), do: nil
-
-  # The entry's form. A gallery drawn by a component of the site's own can come
-  # without it: the root of the form's name ("page[items][0]") is the entry's.
-  defp form_id(%{assigns: %{form_id: form_id}}) when is_binary(form_id), do: form_id
-  defp form_id(%{assigns: %{parent_form_id: form_id}}) when is_binary(form_id), do: form_id
-  defp form_id(%{assigns: %{field: %{form: form}}}), do: "#{form.name |> String.split("[", parts: 2) |> hd()}_form"
 end

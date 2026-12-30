@@ -9,6 +9,7 @@ defmodule BrandoAdmin.PageVarsTest do
 
   alias Brando.Content.Identifier
   alias Brando.Content.Var
+  alias Brando.Sites.GlobalSet
 
   setup %{current_user: user} do
     page = Factory.insert(:page, creator: user, title: "Variables", uri: "variables")
@@ -143,6 +144,47 @@ defmodule BrandoAdmin.PageVarsTest do
 
     save(view)
     assert [%Var{key: "hero_image", image_id: nil}] = saved_vars(c.page)
+  end
+
+  describe "\"Add option\" on a select variable" do
+    defp select_var(owner) do
+      attrs = %{type: :select, key: "layout", label: %{"en" => "Layout"}, value: "grid", sequence: 0}
+      options = [%Var.Option{label: %{"en" => "Grid"}, value: "grid"}]
+      Repo.insert!(struct!(Var, attrs |> Map.merge(owner) |> Map.put(:options, options)))
+    end
+
+    # The second click comes before the first is on the page
+    defp add_two_options(view) do
+      [click] =
+        view
+        |> element("button[phx-click*=add_select_var_option]")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.attribute("phx-click")
+
+      [["push", push]] = Jason.decode!(click)
+      queue_events(view, fn send -> for _ <- 1..2, do: send.(push["target"], "click", push["event"], push["value"]) end)
+    end
+
+    defp option_values(var), do: Var |> Repo.get!(var.id) |> Map.get(:options) |> Enum.map(& &1.value)
+
+    test "adds one a click to a page's, which the save keeps", c do
+      var = select_var(%{page_id: c.page.id})
+      {view, _html} = live_form(c.conn, c.path)
+      add_two_options(view)
+      save(view)
+      assert option_values(var) == ~w(grid option option)
+    end
+
+    test "adds one a click to a global set's, which the save keeps", c do
+      set = Repo.insert!(%GlobalSet{label: "Settings", key: "settings", language: :en, creator_id: c.current_user.id})
+      var = select_var(%{global_set_id: set.id})
+      {view, _html} = live_form(c.conn, "/admin/config/global_sets/update/#{set.id}", "global_set_form")
+      add_two_options(view)
+      view |> form("#global_set_form_form") |> render_submit()
+      assert_redirect(view, 5_000)
+      assert option_values(var) == ~w(grid option option)
+    end
   end
 
   describe "a link variable's entry" do

@@ -329,23 +329,6 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
      |> assign(:open_item_modal, :ref)}
   end
 
-  def handle_event("delete_ref", params, %{assigns: %{form: form}} = socket) do
-    changeset = form.source
-    refs = Changeset.get_assoc(changeset, :refs)
-    ref_to_delete = find_assoc(refs, params, :name)
-
-    filtered_refs =
-      Enum.reject(refs, fn
-        %Changeset{action: :replace} -> true
-        ref_cs -> ref_cs == ref_to_delete
-      end)
-
-    updated_changeset = Changeset.put_assoc(changeset, :refs, filtered_refs)
-    updated_form = to_form(updated_changeset, [])
-
-    {:noreply, assign(socket, :form, updated_form)}
-  end
-
   def handle_event("duplicate_ref", params, %{assigns: %{form: form}} = socket) do
     changeset = form.source
     refs = Changeset.get_assoc(changeset, :refs)

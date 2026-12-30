@@ -370,12 +370,6 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
         singular = schema.__naming__().singular
         target_id = "#{singular}_form"
 
-        send_update(BrandoAdmin.Components.Form,
-          id: target_id,
-          action: :image_processed,
-          image_id: image.id
-        )
-
         route_image_update(socket, singular, target_id, full_path, image, :deliver_pending)
 
       ["gallery" | _] ->
@@ -1422,17 +1416,18 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, clear_block_focus(socket)}
   end
 
-  defp handle_hooks_block_sync_info({:collect_entry, id, [], tag}, socket) do
+  defp handle_hooks_block_sync_info({:collect_entry, id, [], tag, _from_session?}, socket) do
     send_update(BrandoAdmin.Components.Form, id: id, action: :collect_entry, tag: tag)
     {:halt, socket}
   end
 
-  defp handle_hooks_block_sync_info({:collect_entry, id, fields, tag}, socket) do
+  defp handle_hooks_block_sync_info({:collect_entry, id, fields, tag, from_session?}, socket) do
     for field <- fields do
       send_update(BrandoAdmin.Components.Form.BlockField,
         id: "#{id}-blocks-#{field}",
         event: "fetch_root_blocks",
-        tag: tag
+        tag: tag,
+        from_session?: from_session?
       )
     end
 

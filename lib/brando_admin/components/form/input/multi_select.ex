@@ -323,7 +323,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign(:relation, relation)
      |> assign_relation_type(assigns.field)
      |> assign_selected_options(changeset, assigns.field)
-     |> assign_selected_options_structs()
      |> update_input_options(opening?)
      |> assign_sequenced?(assigns.field)
      |> assign_relation_fields(assigns.field)
@@ -492,20 +491,6 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     assign(socket, :selected_options, selected_options)
   end
 
-  defp assign_selected_options_structs(socket) do
-    assign(socket, :selected_options_structs, selected_options_structs(socket))
-  end
-
-  defp selected_options_structs(socket) do
-    selected_options = socket.assigns.selected_options
-
-    if socket.assigns.relation_type in [:has_many, {:subform, :has_many}] do
-      Enum.map(selected_options, &Changeset.apply_changes/1)
-    else
-      selected_options
-    end
-  end
-
   defp assign_relation_type(socket, field) do
     module = field.form.data.__struct__
 
@@ -533,17 +518,9 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     Changeset.get_field(changeset, field.field) || []
   end
 
-  defp get_selected_options(changeset, field, :many_to_many) do
-    Changeset.get_assoc(changeset, field.field, :struct)
-  end
-
   # Without the rows a save takes out
   defp get_selected_options(changeset, field, relation_type) when relation_type in [:has_many, {:subform, :has_many}] do
     SubformHelpers.current_entries(changeset, field.field)
-  end
-
-  defp get_selected_options(changeset, field, :embeds_many) do
-    Changeset.get_embed(changeset, field.field, :struct)
   end
 
   def assign_input_options(socket, force? \\ false) do

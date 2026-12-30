@@ -64,7 +64,6 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
               label={@label}
               instructions={@instructions}
               current_user={@current_user}
-              form_cid={@form_cid}
               form_id={@form_id}
               read_generation={@read_generation}
             />
@@ -75,12 +74,9 @@ defmodule BrandoAdmin.Components.Form.Fieldset.Field do
               field={@field}
               subform={@input}
               label={@label}
-              relations={@relations}
               instructions={@instructions}
               placeholder={@placeholder}
               current_user={@current_user}
-              form_cid={@form_cid}
-              form_id={@form_id}
               read_generation={@read_generation}
             />
           <% end %>

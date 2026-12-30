@@ -275,7 +275,6 @@ defmodule BrandoAdmin.Components.Form.Transformer do
       |> assign(:relation_key, subform.name)
       |> assign(:image_field, image_field)
       |> assign(:video_field, video_field)
-      |> assign(:image_cfg, image_cfg)
       |> assign(:video_cfg, video_cfg)
       |> assign(:asset_fields, asset_fields)
       |> assign(:relation_module, relation_module)

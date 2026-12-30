@@ -69,12 +69,11 @@ defmodule BrandoAdmin.Components.Form.ModuleProps do
 
   # prop create_ref, :event, required: true
   # prop create_var, :event, required: true
-  # data open_col_vars, :list
 
   def mount(socket) do
     {:ok,
      socket
-     |> assign(open_col_vars: [], datasource: false)
+     |> assign(:datasource, false)
      |> assign_new(:ref_types, fn -> translate_types(@ref_types) end)
      |> assign_new(:var_types, fn -> translate_types(@var_types) end)
      |> assign_new(:entry_form, fn -> false end)
@@ -711,24 +710,8 @@ defmodule BrandoAdmin.Components.Form.ModuleProps do
     {:noreply, socket}
   end
 
-  def handle_event("toggle_col_var", %{"id" => col_name}, %{assigns: %{open_col_vars: open_col_vars}} = socket) do
-    updated_open_col_vars =
-      if col_name in open_col_vars do
-        Enum.reject(open_col_vars, &(&1 == col_name))
-      else
-        [col_name | open_col_vars]
-      end
-
-    {:noreply, assign(socket, :open_col_vars, updated_open_col_vars)}
-  end
-
   def handle_event("add_select_var_option", %{"var_key" => var_key}, socket) do
     send(self(), {:add_select_var_option, var_key})
-    {:noreply, socket}
-  end
-
-  def handle_event("del_select_var_option", params, socket) do
-    send(self(), {:del_select_var_option, params})
     {:noreply, socket}
   end
 

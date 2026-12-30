@@ -117,8 +117,7 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
   test "video ref refreshes document, type and cover on replacement and clears all on removal" do
     a = %Brando.Videos.Video{id: 11, type: :youtube, thumbnail: %Brando.Images.Image{id: 31}}
     b = %Brando.Videos.Video{id: 22, type: :upload, thumbnail: %Brando.Images.Image{id: 32}}
-    socket = Component.assign(%Phoenix.LiveView.Socket{}, :video_upload_strategy, :local)
-    {:ok, socket} = VideoBlock.update(video_assigns(a), socket)
+    {:ok, socket} = VideoBlock.update(video_assigns(a), %Phoenix.LiveView.Socket{})
     {:ok, socket} = VideoBlock.update(video_assigns(b), socket)
     assert socket.assigns.video.id == 22
     assert socket.assigns.video_data.id == 22
@@ -222,7 +221,6 @@ defmodule BrandoAdmin.Components.Form.Input.ChangeTrackingTest do
     props = %{props | field: make_field.(["two"]), opts: [options: [%{label: "Two", value: "two"}]]}
     {:ok, socket} = MultiSelect.update(props, socket)
     assert socket.assigns.selected_options == ["two"]
-    assert socket.assigns.selected_options_structs == ["two"]
     assert socket.assigns.input_options == [%{label: "Two", value: "two"}]
     assert socket.assigns.invalid_options == []
     assert socket.assigns.open

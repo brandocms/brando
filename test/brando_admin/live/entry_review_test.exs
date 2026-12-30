@@ -146,9 +146,9 @@ defmodule BrandoAdmin.EntryReviewTest do
     {:noreply, socket} = Form.handle_event("close_entry_review", %{}, socket)
 
     {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
-    assert_received {:collect_entry, "page_form", [:blocks], revision}
+    assert_received {:collect_entry, "page_form", [:blocks], revision, _}
     {:noreply, socket} = Form.handle_event("review_entry", %{}, socket)
-    assert_received {:collect_entry, "page_form", [:blocks], review}
+    assert_received {:collect_entry, "page_form", [:blocks], review, _}
 
     reply = %{event: "provide_root_blocks", block_field: :blocks, root_changesets: [], tag: revision}
     {:ok, socket} = Form.update(reply, socket)
@@ -237,11 +237,11 @@ defmodule BrandoAdmin.EntryReviewTest do
           :open ->
             {:noreply, socket} = Form.handle_event("close_entry_review", %{}, socket)
             {:noreply, socket} = Form.handle_event("review_entry", %{}, socket)
-            {socket, {:impact, socket.assigns.impact_collection.ref}}
+            {socket, {:rows, socket.assigns.collections |> Map.keys() |> hd()}}
 
           action when action in [:store, :queued_store] ->
             socket = accept_review(socket, "store_revision")
-            {socket, {:impact, socket.assigns.impact_collection.ref}}
+            {socket, {:rows, socket.assigns.collections |> Map.keys() |> hd()}}
 
           :save ->
             id = socket.assigns.impact_review.id
@@ -269,7 +269,7 @@ defmodule BrandoAdmin.EntryReviewTest do
 
       assert Revisions.comparison_options(Page, page.id) == []
       assert is_nil(socket.assigns.impact_review)
-      assert is_nil(socket.assigns.impact_collection)
+      assert socket.assigns.collections == %{}
       assert is_nil(socket.assigns[:save_token])
       assert is_nil(socket.assigns.review_guard)
       refute socket.assigns.processing

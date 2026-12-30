@@ -166,7 +166,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
               <div
                 id={"#{@heading.id}-sortable"}
                 class={@table? && "subform-table-body"}
-                data-embeds={@embeds?}
                 phx-hook={@sortable? && "Brando.SortableEmbeds"}
                 data-sortable-handle=".subform-handle"
                 data-sortable-id={"#{@heading.name}-sortable"}
@@ -330,6 +329,8 @@ defmodule BrandoAdmin.Components.Form.Subform do
     {:noreply, socket}
   end
 
+  # From a sortable list of the site's own in a row (`Subform.Row`), or a page
+  # opened before the upgrade, whose script sends it after a drag here
   def handle_event("reposition", _, socket) do
     {:noreply, socket}
   end
@@ -338,7 +339,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
     {:noreply, socket |> update(:open_entries, &Map.put(&1, to_string(index), open)) |> assign_rows()}
   end
 
-  # Adds, removals and reorders go to the form as operations on its latest
+  # Adds go to the form as operations on its latest
   # changeset (`SubformHelpers.send_op/3`): building them here, on the copy
   # this component last rendered with, lost a row when "Add entry" was
   # clicked twice before the form re-rendered it.
@@ -350,18 +351,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
     rows = socket.assigns.rows
     place = Enum.find_index(rows, &(SubformHelpers.row_number(&1) == number)) || length(rows)
     SubformHelpers.insert_subentry(socket, params["key"], place, new_entry(socket))
-  end
-
-  def handle_event("remove_subentry", %{"key" => key}, socket) do
-    SubformHelpers.remove_subentry(socket, key)
-  end
-
-  def handle_event("force_validate", _, socket) do
-    {:noreply, push_event(socket, "b:validate", %{})}
-  end
-
-  def handle_event("sequenced_subform", %{"ids" => keys} = event_params, socket) do
-    SubformHelpers.sequenced_subform(socket, keys, sequence: !event_params["embeds"])
   end
 
   defp assign_rows(%{assigns: %{subform: %{cardinality: :one}}} = socket), do: socket
@@ -381,14 +370,12 @@ defmodule BrandoAdmin.Components.Form.Subform do
       else: assign(socket, heading: field, shown_heading: shown)
   end
 
-  # How the relation is sequenced, whether it embeds, and the names of its
-  # sort and drop params
+  # How the relation is sequenced, and the names of its sort and drop params
   defp assign_relation(%{assigns: %{subform: %{name: name}, field: field}} = socket) do
     relation = fn -> Relations.__relation__(field.form.data.__struct__, name) end
 
     socket
     |> assign_new(:sequenced?, fn -> sequenced?(relation.()) end)
-    |> assign_new(:embeds?, fn -> match?(%Relations.Relation{type: :embeds_many}, relation.()) end)
     |> assign_new(:sort_param, fn -> relation_param(relation.(), :sort_param, :"sort_#{name}_ids") end)
     |> assign_new(:drop_param, fn -> relation_param(relation.(), :drop_param, :"drop_#{name}_ids") end)
     |> assign_new(:sortable?, fn -> control?(relation.(), :sort_param) end)

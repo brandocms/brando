@@ -524,6 +524,23 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       assert form_row_clips(view) == [nil]
     end
 
+    # As when a revision without the row is opened, and left again. A row is told
+    # by its key, wherever it is by then.
+    test "goes to its row when that was gone for a moment", %{conn: conn, article: article, rows: rows} do
+      {view, _html} = open(conn, article, :media)
+      [first, _] = rows
+      target = Map.put(row_drawer(0), :row_key, "id-#{first.id}")
+      {video_id, token} = start_drawer_upload(view, target, "drawer-7")
+
+      entry = form_assigns(view).entry
+      send_form(view, action: :update_entry, updated_entry: %{entry | items: tl(entry.items)})
+      assert form_row_clips(view) == [nil]
+      send_form(view, action: :update_entry, updated_entry: entry)
+      complete_drawer_upload(view, "drawer-7", token)
+
+      assert form_row_clips(view) == [video_id, nil]
+    end
+
     # A new row's key (`_key`) is gone once the form is rebuilt from its
     # changeset, as a delivery to another field does: the row is still the
     # one at its index while no row was added or removed

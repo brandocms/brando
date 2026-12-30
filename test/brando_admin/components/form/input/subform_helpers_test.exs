@@ -190,20 +190,9 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpersTest do
 
     test "a reorder moves the named rows and keeps one added since" do
       entries = [row("a"), row("b"), row("c"), row("new")]
-      assert keys(SubformHelpers.apply_op(entries, {:reorder, ~w(c a b), false})) == ~w(c a b new)
-      assert keys(SubformHelpers.apply_op(entries, {:reorder, ~w(gone c), false})) == ~w(c a b new)
-      assert SubformHelpers.apply_op(entries, {:reorder, ~w(gone), false}) == :stale
-    end
-
-    test "a reorder of a sequenced relation numbers the rows", %{pending: pending} do
-      entries = SubformHelpers.current_entries(pending, :vars)
-      [one, two] = keys(entries)
-      reordered = SubformHelpers.apply_op(entries, {:reorder, [two, one], true})
-
-      assert Enum.map(reordered, &Changeset.get_field(&1, :key)) == ["two", "one"]
-      assert Enum.map(reordered, &Changeset.get_field(&1, :sequence)) == [0, 1]
-      # the pending edit rides along
-      assert Enum.at(reordered, 1).changes[:value] == "PENDING"
+      assert keys(SubformHelpers.apply_op(entries, {:reorder, ~w(c a b)})) == ~w(c a b new)
+      assert keys(SubformHelpers.apply_op(entries, {:reorder, ~w(gone c)})) == ~w(c a b new)
+      assert SubformHelpers.apply_op(entries, {:reorder, ~w(gone)}) == :stale
     end
 
     test "a replacement and a function both work on the latest list" do

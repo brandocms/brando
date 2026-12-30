@@ -38,7 +38,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   # data extracted_path, :string
   # data uid, :string
   # data block_data, :form
-  # data available_images, :list
   # data images, :list
   # data has_images?, :boolean
   # data image, :any
@@ -52,14 +51,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   #   has no id until it is saved, and its placement changes when others do, so
   #   what waits for an answer goes by the uid
   # data text_editor, :map — the open caption/alt popover, `%{type, id, placement, kind, uid}`
-  # data show_only_selected?, :boolean
   # data upload_formats, :string
 
   def mount(socket) do
     {:ok,
      assign(socket,
-       available_images: [],
-       show_only_selected?: false,
        form_id: nil,
        view: nil,
        text_editor: nil
@@ -159,7 +155,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     {:ok,
      socket
      |> assign(assigns)
-     |> assign(:initialized_overrides, initialized_overrides)
      |> assign(:form_id, form_id)
      |> assign(:gallery, gallery)
      |> assign(:gallery_objects, gallery_objects)
@@ -500,10 +495,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   def handle_event("tiptap_link_result", params, socket) do
     TipTapLinkDialog.receive_result(params)
     {:noreply, socket}
-  end
-
-  def handle_event("toggle_only_selected", _, socket) do
-    {:noreply, assign(socket, :show_only_selected?, !socket.assigns.show_only_selected?)}
   end
 
   def handle_event("select_image", %{"id" => id} = params, socket) do

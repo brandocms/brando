@@ -96,6 +96,7 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
                   module={RenderVar}
                   id={"#{@field.id}-render-var-#{Enum.at(@row_names, var.index)}"}
                   var={var}
+                  list={@field}
                   render={:all}
                   source_locked={@source_locked}
                   publish
@@ -153,17 +154,6 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
     SubformHelpers.remove_subentry(socket, key)
   end
 
-  def handle_event("force_validate", _, socket) do
-    field_name = socket.assigns.subform.name
-    event_id = "#{socket.assigns.field.form.id}-#{field_name}-add-entry"
-    {:noreply, push_event(socket, "b:validate:#{event_id}", %{})}
-  end
-
-  # Was reading `socket.assigns.form.source`, but this component is rendered by
-  # `fieldset/field.ex` with a `field=` prop and no `form=` — so that assign does
-  # not exist and every drag-reorder raised KeyError, killing the LiveView. The
-  # shared helper reads `field.form.source`, which is what the sibling handlers
-  # here already use.
   def handle_event("sequenced_subform", %{"ids" => order_indices}, socket) do
     SubformHelpers.sequenced_subform(socket, order_indices)
   end

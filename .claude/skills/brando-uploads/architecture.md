@@ -295,7 +295,7 @@ subscribe to their own `deliver_topic` the same way.
   a row's drawer completes through `deliver_uploaded_video/3`, which finds the
   row by the drawer's `row_key` too. Input names stay positional (#3160).
 - **Gallery fields** (`input/gallery.ex`): `kind: "entry_field_gallery"`; delivery
-  adds a picture named by the upload (`Form` `deliver_picture`, the target's
+  adds a picture named by the upload (`{:upload, ref, picture}`, the target's
   `upload_ref`), so one delivered twice is there once, and one removed
   meanwhile stays out. Video uploads show when `Brando.Uploads.video_upload_available?/1` holds.
   The wrapper uses `data-click-mode="trigger"`. Blueprint gallery configs may set

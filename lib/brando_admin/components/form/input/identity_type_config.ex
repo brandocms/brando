@@ -75,7 +75,6 @@ defmodule BrandoAdmin.Components.Form.Input.IdentityTypeConfig do
     {:ok,
      socket
      |> assign(assigns)
-     |> assign(:identity_type, identity_type)
      |> assign(:type_fields, fields)
      |> assign(:has_opening_hours, has_opening_hours)
      |> assign(:days, @days)}

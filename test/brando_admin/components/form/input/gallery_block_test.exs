@@ -78,6 +78,9 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       socket
     end
 
+    defp held_overrides(socket),
+      do: socket.assigns.block |> Block.get_block_data_changeset() |> Changeset.get_field(:gallery_object_overrides)
+
     # What the page says of the text of the placement `key`
     defp text(socket, key, kind, value \\ nil) do
       [uid] = for {uid, ^key} <- socket.assigns.named, do: uid
@@ -88,7 +91,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       socket = update_gallery_block(ctx.gallery, ctx.overrides)
       id = to_string(ctx.shared_id)
 
-      assert Enum.map(socket.assigns.initialized_overrides, &{media_key(&1), &1.title}) == [
+      assert Enum.map(held_overrides(socket), &{media_key(&1), &1.title}) == [
                {{:image, id}, "Image caption"},
                {{:video, id}, "Video caption"}
              ]
@@ -102,7 +105,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       socket = update_gallery_block(ctx.gallery, [untyped])
       id = to_string(ctx.shared_id)
 
-      assert Enum.map(socket.assigns.initialized_overrides, &{media_key(&1), &1.title}) == [
+      assert Enum.map(held_overrides(socket), &{media_key(&1), &1.title}) == [
                {{:image, id}, "Legacy caption"},
                {{:video, id}, "Legacy caption"}
              ]
@@ -489,7 +492,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
     end
 
     defp captions(socket) do
-      Enum.map(socket.assigns.initialized_overrides, &{&1.placement, &1.title})
+      Enum.map(held_overrides(socket), &{&1.placement, &1.title})
     end
 
     test "a caption stored for the image is copied into each placement", ctx do
@@ -509,13 +512,13 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       stored = %{placed(ctx.repeated_image, 0, "First") | uid: "kept"}
 
       socket = update_gallery_block(ctx.repeated, [stored, placed(ctx.repeated_image, 1, "Second")])
-      assert Enum.map(socket.assigns.initialized_overrides, & &1.uid) == ["kept", "g#{second.id}"]
+      assert Enum.map(held_overrides(socket), & &1.uid) == ["kept", "g#{second.id}"]
 
       socket = update_gallery_block(ctx.repeated, [%{override(ctx.repeated_image.id, :image, "Shared") | uid: "shared"}])
-      assert Enum.map(socket.assigns.initialized_overrides, & &1.uid) == ["shared", "g#{second.id}"]
+      assert Enum.map(held_overrides(socket), & &1.uid) == ["shared", "g#{second.id}"]
 
       socket = update_gallery_block(ctx.repeated, [])
-      assert Enum.map(socket.assigns.initialized_overrides, & &1.uid) == ["g#{first.id}", "g#{second.id}"]
+      assert Enum.map(held_overrides(socket), & &1.uid) == ["g#{first.id}", "g#{second.id}"]
     end
 
     # An override keeps its uid when its media is replaced, so another
@@ -529,7 +532,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       socket = update_gallery_block(ctx.repeated, [placed(ctx.repeated_image, 0, "First"), elsewhere])
 
-      assert Enum.map(socket.assigns.initialized_overrides, &{&1.uid, &1.placement}) == [
+      assert Enum.map(held_overrides(socket), &{&1.uid, &1.placement}) == [
                {"g#{first.id}", 0},
                {"g#{second.id}", 1}
              ]
@@ -549,7 +552,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       socket = update_gallery_block(ctx.repeated, stored)
 
-      assert Enum.map(socket.assigns.initialized_overrides, &{&1.uid, &1.placement, &1.title}) == [
+      assert Enum.map(held_overrides(socket), &{&1.uid, &1.placement, &1.title}) == [
                {"a", 1, "Second"},
                {"b", 0, "First"}
              ]
@@ -576,7 +579,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
 
       # The first stored override kept its persistent id after a deletion.
       # The new one needs its own id even though its index is now 1.
-      [second, first] = socket.assigns.initialized_overrides
+      [second, first] = held_overrides(socket)
       rows = [Changeset.cast(second, %{"_persistent_id" => "1"}, []), Changeset.change(first)]
       data = Changeset.put_embed(Changeset.change(%GalleryBlockData.Data{}), :gallery_object_overrides, rows)
 

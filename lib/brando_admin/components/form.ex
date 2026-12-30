@@ -123,7 +123,6 @@ defmodule BrandoAdmin.Components.Form do
         do: attach_hook(socket, :entry_fields, :after_render, &update_fields/1),
         else: socket
 
-    # TODO: maybe check oban queue for :processing_images?
     {:ok,
      socket
      |> assign(:edit_image, %{path: [], field: nil, relation_field: nil})
@@ -155,8 +154,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
      |> assign(:impact_review, nil)
      |> assign(:review_guard, nil)
-     |> assign(:impact_collection, nil)
-     |> assign(:revision_collection, nil)
      |> assign(:hidden_block_fields, [])
      |> assign(:server_owned_assets, %{})
      |> assign(:draft, nil)
@@ -181,7 +178,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:editing_file?, false)
      |> assign(:editing_video?, false)
      |> assign(:video_context, :asset)
-     |> assign(:processing_images, [])
      |> assign(:presences, %{})
      |> assign(:notes_open_count, 0)
      |> assign(:has_meta?, false)
@@ -194,7 +190,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:live_preview_schema_target, nil)
      |> assign(:pending_live_preview_target, nil)
      |> assign(:sharing_preview?, false)
-     |> assign(:preview_collections, %{})
+     |> assign(:collections, %{})
      |> assign(:live_preview_active?, false)
      |> assign(:live_preview_cache_key, nil)
      |> assign(:preview_update, nil)
@@ -203,7 +199,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:site_key, Brando.Tenant.current_site_key())
      # What its editor may read can have changed since (`assign_read_entry/2`)
      |> assign(:read_generation, Brando.Authorization.Boundary.read_generation())
-     |> assign(:blocks_ready_for_sharing, false)
      |> assign(:fields_demanding_full_live_preview_rerender, [])
      |> assign(:fields_demanding_live_preview_reassign, [])
      |> assign_new(:footer, fn -> [] end)
@@ -495,81 +490,15 @@ defmodule BrandoAdmin.Components.Form do
     {:ok,
      socket
      |> join_text()
-     |> assign(
-       read_generation: Brando.Authorization.Boundary.read_generation(),
-       impact_review: nil,
-       impact_collection: nil,
-       revision_collection: nil
-     )
+     |> assign(read_generation: Brando.Authorization.Boundary.read_generation(), impact_review: nil)
+     |> drop_collections(&(&1 in [:review, :store_revision]))
      |> Drafts.refresh()}
   end
 
-  def update(%{action: :image_processed, image_id: id}, socket) do
-    {:ok, update(socket, :processing_images, &Enum.reject(&1, fn proc_id -> proc_id == id end))}
-  end
-
-  # edit_file
-  def update(
-        %{action: :update_edit_file, file: file},
-        %{assigns: %{edit_file: edit_file}} = socket
-      ) do
-    {:ok, select_drawer_asset(socket, :file, edit_file, file)}
-  end
-
-  def update(%{action: :update_edit_file, edit_file: %{file: nil} = edit_file}, socket) do
-    file_changeset = change(%Brando.Files.File{})
-
-    {:ok,
-     socket
-     |> assign(:edit_file, in_its_row(socket, edit_file))
-     |> assign(:editing_file?, true)
-     |> assign(:file_changeset, file_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  def update(%{action: :update_edit_file, edit_file: %{file: file} = edit_file}, socket) do
-    file_changeset = change(file)
-
-    {:ok,
-     socket
-     |> assign(:edit_file, in_its_row(socket, edit_file))
-     |> assign(:editing_file?, true)
-     |> assign(:file_changeset, file_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  # edit_image
-  def update(
-        %{action: :update_edit_image, image: image},
-        %{assigns: %{edit_image: edit_image}} = socket
-      ) do
-    {:ok, select_drawer_asset(socket, :image, edit_image, image)}
-  end
-
-  def update(
-        %{action: :update_edit_image, edit_image: %{image: nil} = edit_image},
-        socket
-      ) do
-    image_changeset = change(%Images.Image{})
-
-    {:ok,
-     socket
-     |> assign(:edit_image, in_its_row(socket, edit_image))
-     |> assign(:editing_image?, true)
-     |> assign(:image_changeset, image_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  def update(%{action: :update_edit_image, edit_image: %{image: image} = edit_image}, socket) do
-    image_changeset = change(image)
-
-    {:ok,
-     socket
-     |> assign(:edit_image, in_its_row(socket, edit_image))
-     |> assign(:editing_image?, true)
-     |> assign(:image_changeset, image_changeset)
-     |> assign_drawer_recovery_state()}
-  end
+  # The picker's choice for the drawer that is open, or the asset a field opens its drawer with
+  def update(%{action: :update_edit_file} = message, socket), do: {:ok, update_drawer(socket, :file, message)}
+  def update(%{action: :update_edit_image} = message, socket), do: {:ok, update_drawer(socket, :image, message)}
+  def update(%{action: :update_edit_video} = message, socket), do: {:ok, update_drawer(socket, :video, message)}
 
   def update(
         %{action: :open_image_editor_from_picker, image: image},
@@ -593,39 +522,6 @@ defmodule BrandoAdmin.Components.Form do
        old_image_id: params[:old_image_id],
        gallery_object: params[:gallery_object]
      })}
-  end
-
-  # edit_video
-  def update(
-        %{action: :update_edit_video, video: video},
-        %{assigns: %{edit_video: edit_video}} = socket
-      ) do
-    {:ok, select_drawer_asset(socket, :video, edit_video, video)}
-  end
-
-  def update(
-        %{action: :update_edit_video, edit_video: %{video: nil} = edit_video},
-        socket
-      ) do
-    video_changeset = change(%Brando.Videos.Video{})
-
-    {:ok,
-     socket
-     |> assign(:edit_video, in_its_row(socket, edit_video))
-     |> assign(:editing_video?, true)
-     |> assign(:video_changeset, video_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  def update(%{action: :update_edit_video, edit_video: %{video: video} = edit_video}, socket) do
-    video_changeset = change(video)
-
-    {:ok,
-     socket
-     |> assign(:edit_video, in_its_row(socket, edit_video))
-     |> assign(:editing_video?, true)
-     |> assign(:video_changeset, video_changeset)
-     |> assign_drawer_recovery_state()}
   end
 
   # Open video drawer with context awareness
@@ -657,13 +553,8 @@ defmodule BrandoAdmin.Components.Form do
         change(new_video)
       end
 
-    {:ok,
-     socket
-     |> assign(:video_context, context)
-     |> assign(:edit_video, in_its_row(socket, edit_video))
-     |> assign(:editing_video?, true)
-     |> assign(:video_changeset, video_changeset)
-     |> assign_drawer_recovery_state()}
+    edit_video = in_its_row(socket, edit_video)
+    {:ok, socket |> assign(:video_context, context) |> open_drawer(:video, edit_video, video_changeset)}
   end
 
   # Video upload actions - generic, works with any upload strategy
@@ -895,12 +786,15 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "entry_field_upload_complete", asset_type: type, field: field} = params, socket)
       when type in [:gallery, :gallery_video] do
     path = params[:path] || []
-    key = params[:row_key] || with({key, _} <- List.last(path_row_keys(socket.assigns.form.source, path)), do: key)
+    key = params[:row_key] || List.last(path_row_keys(socket.assigns.form.source, path))
     gallery = if path == [], do: field, else: {Enum.filter(path, &is_atom/1), saved_row_key(socket, path, key), field}
 
-    if EntryRows.list?(socket, gallery),
-      do: {:ok, deliver_picture(socket, gallery, params)},
-      else: {:ok, upload_row_gone(socket, params)}
+    if EntryRows.list?(socket, gallery) do
+      picture = Media.picture(params.asset, socket.assigns.current_user)
+      {:ok, edit_rows(socket, gallery, [{:upload, params[:ref], picture}])}
+    else
+      {:ok, upload_row_gone(socket, params)}
+    end
   end
 
   # An upload into a subform row names the row by its key as well as its
@@ -991,7 +885,8 @@ defmodule BrandoAdmin.Components.Form do
         %{event: "entry_field_upload_complete", asset_type: :image, field: field, path: path, asset: image},
         socket
       ) do
-    {:ok, socket |> follow_new_image(image) |> deliver_entry_field_asset(:image, field, path, image)}
+    send_update(ImagePicker, id: "image-picker", refresh_images: true)
+    {:ok, deliver_entry_field_asset(socket, :image, field, path, image)}
   end
 
   def update(
@@ -1123,19 +1018,6 @@ defmodule BrandoAdmin.Components.Form do
      |> force_svelte_remounts(:all)}
   end
 
-  def update(
-        %{updated_entry: updated_entry},
-        %{assigns: %{schema: schema, current_user: current_user}} = socket
-      ) do
-    raise "DEPRECATE form.ex:updated_entry —— use action: :update_entry instead"
-    new_changeset = schema.changeset(updated_entry, %{}, current_user)
-
-    {:ok,
-     socket
-     |> put_form(to_form(new_changeset, []))
-     |> force_svelte_remounts()}
-  end
-
   # A block field read its rows again because someone else wrote them (the
   # edit session moved onto them, see `Brando.EditSession`). The entry this
   # form saves from follows, so the save matches the rows by id instead of
@@ -1179,8 +1061,11 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{tag: {:save, _}}, socket), do: {:ok, socket}
 
-  def update(%{event: "provide_root_blocks", root_changesets: :unavailable, tag: {:impact, _ref}}, socket),
-    do: {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)}
+  def update(%{event: "provide_root_blocks", root_changesets: :unavailable, tag: {:rows, ref}}, socket) do
+    if is_map_key(socket.assigns.collections, ref),
+      do: {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)},
+      else: {:ok, socket}
+  end
 
   # The other fields answer too, to a save that is over
   def update(%{event: "provide_root_blocks", root_changesets: :unavailable}, socket) do
@@ -1192,9 +1077,16 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  def update(%{event: "provide_root_blocks", tag: {:impact, ref}, block_field: field, root_changesets: roots}, socket) do
+  def update(%{event: "provide_root_blocks", tag: {:rows, ref}, block_field: field, root_changesets: roots}, socket) do
     rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
-    {:ok, impact_part(socket, ref, {:block, field}, rows)}
+    {:ok, collected(socket, ref, field, rows)}
+  end
+
+  def update(%{event: "rows_unanswered", ref: ref}, socket) do
+    case Map.pop(socket.assigns.collections, ref) do
+      {%{continue: continue}, collections} -> {:ok, socket |> assign(:collections, collections) |> continue.(:unanswered)}
+      {nil, _} -> {:ok, socket}
+    end
   end
 
   def update(
@@ -1220,30 +1112,12 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{action: :accept_review}, socket), do: {:ok, socket}
 
-  def update(
-        %{event: "provide_root_blocks", tag: {:preview, action, ref}, block_field: field, root_changesets: roots},
-        socket
-      ) do
-    {:ok, preview_part(socket, action, ref, field, roots)}
-  end
-
   # got all root changesets for the block field
   def update(
         %{event: "provide_root_blocks", tag: {:preview_update, token}, block_field: field, root_changesets: roots},
         socket
       ) do
     {:ok, Preview.receive_blocks(socket, token, field, roots, &render_preview_update/3)}
-  end
-
-  def update(
-        %{event: "provide_root_blocks", tag: {:ai_context, token}, block_field: field, root_changesets: roots},
-        socket
-      ) do
-    {:ok, receive_ai_blocks(socket, token, field, roots)}
-  end
-
-  def update(%{event: "ai_blocks_unanswered", token: token}, socket) do
-    {:ok, give_up_ai_request(socket, token)}
   end
 
   def update(
@@ -1276,11 +1150,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{action: :collect_entry, tag: :save}, socket), do: {:ok, event_tag_received(socket, :save)}
 
-  def update(%{action: :collect_entry, tag: {:impact, ref}}, socket),
-    do: {:ok, impact_part(socket, ref, nil, [])}
-
-  def update(%{action: :collect_entry, tag: {:preview, action, ref}}, socket),
-    do: {:ok, preview_part(socket, action, ref, nil, [])}
+  def update(%{action: :collect_entry, tag: {:rows, ref}}, socket), do: {:ok, collected(socket, ref, nil, [])}
 
   # A subform's add, insert, remove or reorder, applied to this form's own
   # changeset — always the latest — rather than to the copy the subform last
@@ -1363,62 +1233,14 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{action: :update_changeset, changeset: updated_changeset}, socket),
     do: {:ok, socket |> put_local_form(to_form(updated_changeset, []), :action) |> Drafts.dirty()}
 
-  def update(
-        %{action: :refresh_entry},
-        %{
-          assigns: %{
-            schema: schema,
-            entry_id: entry_id,
-            singular: singular,
-            context: context,
-            form_blueprint: form_blueprint
-          }
-        } = socket
-      ) do
-    query_params =
-      entry_id
-      |> maybe_query(form_blueprint)
-      |> add_preloads(schema, form_blueprint)
-      |> Map.put(:with_deleted, true)
-
-    socket = EntryRows.read_at(socket)
-    updated_entry = apply(context, :"get_#{singular}!", [query_params])
+  def update(%{action: :refresh_entry}, %{assigns: %{entry: shown}} = socket) do
+    socket = socket |> assign_refreshed_entry() |> assign_refreshed_form()
 
     # A settings screen can have moved on to another language's entry, which
     # has an edit session and recovery copies of its own.
-    moved? = socket.assigns.entry.id != updated_entry.id
-    socket = socket |> assign_read_entry(updated_entry) |> assign_refreshed_form()
-    socket = if moved?, do: assign(socket, :draft, nil), else: socket
+    socket = if socket.assigns.entry.id == shown.id, do: socket, else: assign(socket, :draft, nil)
 
     {:ok, socket |> announce_join() |> force_svelte_remounts(:all)}
-  end
-
-  # only used for allowing global sets to add "select" options.
-  def update(%{action: :add_select_var_option, var_key: var_key}, socket) do
-    changeset = socket.assigns.form.source
-    globals = get_field(changeset, :globals) || []
-
-    updated_globals =
-      Enum.reduce(globals, [], fn
-        %{key: ^var_key} = var, acc ->
-          acc ++
-            [
-              put_in(
-                var,
-                [Access.key(:options)],
-                (var.options || []) ++
-                  [%Brando.Content.Var.Option{label: "label", value: "option"}]
-              )
-            ]
-
-        var, acc ->
-          acc ++ [var]
-      end)
-
-    updated_changeset = put_change(changeset, :globals, updated_globals)
-    updated_form = to_form(updated_changeset, [])
-
-    {:ok, put_local_form(socket, updated_form)}
   end
 
   # A note goes by the name its row had when the composer opened. A save can
@@ -1806,7 +1628,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp never(_field), do: false
 
-  defp replace_loaded_values(socket, previous, changeset, shown?) do
+  defp replace_loaded_values(socket, previous, changeset, shown? \\ fn _field -> true end) do
     replaced =
       socket
       |> changed_fields(previous, changeset)
@@ -1847,23 +1669,14 @@ defmodule BrandoAdmin.Components.Form do
     rich_fields = for {key, {:field, field}, _text} <- writes, key in written, do: field
     previous = socket.assigns.form.source
 
+    # The browser shows the fields' old values until the written ones reach
+    # it: a `validate` sent meanwhile carries them, and the written values are
+    # kept over them (`drop_echoes/4`), as for another editor's save.
     socket
     |> put_written_form(to_form(changeset, []))
-    |> replace_written_values(previous, changeset)
+    |> replace_loaded_values(previous, changeset)
     |> force_svelte_remounts(rich_fields)
     |> TranslationFill.fields_written(written, failed)
-  end
-
-  # The browser shows the fields' old values until the written ones reach
-  # it: a `validate` sent meanwhile carries them, and the written values are
-  # kept over them (`drop_echoes/4`), as for another editor's save.
-  defp replace_written_values(socket, previous, changeset) do
-    replaced =
-      socket
-      |> changed_fields(previous, changeset)
-      |> Enum.reduce(replaced_values(socket), &replace_value(&2, previous, changeset, &1))
-
-    assign(socket, :replaced_values, replaced)
   end
 
   # Opening an existing entry. The entry is read before the form's first
@@ -1907,9 +1720,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # Events a tab that edits no more still takes (`handle_event/3`)
   @read_only_events ~w(blur noop draft_capture recover_form unstored select_tab open_live_preview open_live_preview_standalone
-                       select_preview_target change_preview_target
-                       refresh_live_preview recover_live_preview_state recover_drawer_state share_link
-                       toggle_revisions_drawer_status)
+                       select_preview_target refresh_live_preview recover_live_preview_state recover_drawer_state
+                       share_link toggle_revisions_drawer_status)
 
   @doc "What the page asks when an editor leaves it with typing that isn't stored."
   def leave_message, do: gettext("Your latest edits have not reached recovery storage. Leave this editor anyway?")
@@ -2207,18 +2019,6 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # An image already processed (inline-Oban race) gets no later [:image,
-  # :updated] broadcast. An unconditional add would leave a stale
-  # never-cleared processing_images entry.
-  defp deliver_picture(socket, gallery, %{asset: asset} = params) do
-    socket =
-      if match?(%Images.Image{}, asset) and asset.status != :processed and not EntryRows.locked?(socket, gallery),
-        do: update(socket, :processing_images, &[asset.id | &1]),
-        else: socket
-
-    edit_rows(socket, gallery, [{:upload, params[:ref], Media.picture(asset, socket.assigns.current_user)}])
-  end
-
   defp clear_entry_field_asset(socket, field, path) do
     relation_key = String.to_existing_atom("#{field}_id")
 
@@ -2274,6 +2074,28 @@ defmodule BrandoAdmin.Components.Form do
     |> push_event("b:image_editor:init", image_editor_payload(image))
   end
 
+  @drawer_schemas %{image: Images.Image, file: Brando.Files.File, video: Brando.Videos.Video}
+
+  defp update_drawer(socket, type, message) do
+    key = :"edit_#{type}"
+
+    case message do
+      %{^type => asset} ->
+        select_drawer_asset(socket, type, socket.assigns[key], asset)
+
+      %{^key => target} ->
+        open_drawer(socket, type, in_its_row(socket, target), change(target[type] || struct(@drawer_schemas[type])))
+    end
+  end
+
+  defp open_drawer(socket, type, target, changeset) do
+    socket
+    |> assign(:"edit_#{type}", target)
+    |> assign(:"editing_#{type}?", true)
+    |> assign(:"#{type}_changeset", changeset)
+    |> assign_drawer_recovery_state()
+  end
+
   # A picker's selection (or a duplicate) in the image, file or video drawer.
   # A locked field's drawer keeps its asset.
   defp select_drawer_asset(socket, asset_type, edit_asset, asset) do
@@ -2299,21 +2121,6 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp commit_selected_asset(socket, _edit_asset, _asset), do: socket
-
-  # A new image for an entry field, uploaded in its drawer or made by the
-  # image editor (`own_or_field_copy/3`): followed while it processes, and
-  # shown in the picker.
-  defp follow_new_image(socket, image) do
-    socket =
-      if image.status != :processed do
-        update(socket, :processing_images, &[image.id | &1])
-      else
-        socket
-      end
-
-    send_update(ImagePicker, id: "image-picker", refresh_images: true)
-    socket
-  end
 
   # Delivery for the three single-asset entry fields. They differ only in which
   # pair of assigns they write (`edit_image`/`image_changeset` and so on), so one
@@ -2867,26 +2674,10 @@ defmodule BrandoAdmin.Components.Form do
     |> put_form(%{form | source: %{changeset | data: data}, data: data})
   end
 
-  defp assign_refreshed_entry(
-         %{
-           assigns: %{
-             schema: schema,
-             entry_id: entry_id,
-             singular: singular,
-             context: context,
-             form_blueprint: form_blueprint
-           }
-         } = socket
-       ) do
-    query_params =
-      entry_id
-      |> maybe_query(form_blueprint)
-      |> add_preloads(schema, form_blueprint)
-      |> Map.put(:with_deleted, true)
-
+  # The entry is there: it was saved, or shown, just now
+  defp assign_refreshed_entry(socket) do
     socket = EntryRows.read_at(socket)
-    entry = apply(context, :"get_#{singular}!", [query_params])
-
+    {:ok, entry} = fetch_entry(entry_source(socket), [])
     assign_read_entry(socket, entry)
   end
 
@@ -3190,10 +2981,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp follow_uploads(%{assigns: %{video_uploads: uploads}} = socket, before) when uploads != %{} do
     uploads =
-      Map.new(uploads, fn {ref, %{edit_video: edit_video, rows: rows} = target} ->
-        followed = follow_row(socket, Map.put(edit_video, :rows, rows), before)
-        {ref, %{target | edit_video: %{edit_video | path: followed.path}, rows: followed.rows}}
-      end)
+      Map.new(uploads, fn {ref, target} -> {ref, update_in(target.edit_video, &follow_row(socket, &1, before))} end)
 
     assign(socket, :video_uploads, uploads)
   end
@@ -3202,19 +2990,11 @@ defmodule BrandoAdmin.Components.Form do
 
   defp follow_row(socket, %{path: [field | _] = path} = target, before) do
     if EntryRows.field?(socket, field) and is_nil(Map.get(target, :block_target)),
-      do: name_target_rows(socket, %{target | path: EntryRows.follow(socket, before, path)}),
+      do: %{target | path: EntryRows.follow(socket, before, path)},
       else: target
   end
 
   defp follow_row(_, target, _), do: target
-
-  # A copy or an upload checks that its rows are still there (`same_rows?/2`)
-  defp name_target_rows(socket, %{path: path, rows: _} = target) do
-    rows = path_row_keys(socket.assigns.form.source, path)
-    if :gone in rows, do: target, else: %{target | rows: rows}
-  end
-
-  defp name_target_rows(_, target), do: target
 
   # A save, recovery or row/asset operation needs its new DOM in the
   # same response as the event that uses it (scroll to an error, focus a
@@ -3319,8 +3099,6 @@ defmodule BrandoAdmin.Components.Form do
       }
     )
   end
-
-  defp add_preloads(query_params, schema, form_blueprint, opts \\ [])
 
   defp add_preloads(query_params, schema, %{query: nil}, opts) do
     default_preloads = Map.get(query_params, :preload, [])
@@ -4616,41 +4394,47 @@ defmodule BrandoAdmin.Components.Form do
     })
   end
 
-  # An entry can be previewed while a save waits for its token. Give each
-  # action its own replies so it cannot use or clear the save's rows. A
-  # later request for the same action supersedes only that request.
-  defp collect_preview(socket, action) do
+  # Asks the block `fields` for their rows, and goes on with
+  # `continue.(socket, rows)`, by field, once each has answered. An entry can be
+  # previewed while a save waits for its blocks, and read by a Write with AI
+  # request meanwhile, so each has replies of its own. A later one with the same
+  # `key` takes the place of the first. One that waits only so long (`within:`,
+  # in ms) goes on with `:unanswered`. What is stored, or compared with what is,
+  # has to be the edit session's rows (`from_session?:`). Others can have what a
+  # field without one shows.
+  defp collect(socket, key, fields, continue, opts \\ []) do
     ref = make_ref()
-    tag = {:preview, action, ref}
-    parts = Map.new(socket.assigns.block_map, fn {field, _, _, _} -> {field, nil} end)
-    pending = Map.put(socket.assigns.preview_collections, action, {ref, parts})
+    waiting = %{key: key, parts: Map.new(fields, &{&1, nil}), continue: continue}
+    ask_for_rows(socket, fields, {:rows, ref}, opts[:from_session?] == true)
 
-    collect_entry(socket, Map.keys(parts), tag)
+    if within = opts[:within],
+      do: send_update_after(__MODULE__, [id: socket.assigns.id, event: "rows_unanswered", ref: ref], within)
 
-    assign(socket, :preview_collections, pending)
+    socket |> drop_collections(&(&1 == key)) |> update(:collections, &Map.put(&1, ref, waiting))
   end
 
-  defp preview_part(socket, action, ref, field, roots) do
-    pending = socket.assigns.preview_collections
-
-    case pending[action] do
-      {^ref, parts} when is_map_key(parts, field) or (is_nil(field) and map_size(parts) == 0) ->
-        rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
+  # The answer of the block field `field`, nil when there was none to ask
+  defp collected(socket, ref, field, rows) do
+    case socket.assigns.collections do
+      %{^ref => %{parts: parts, continue: continue} = waiting} when is_nil(field) or is_map_key(parts, field) ->
         parts = if field, do: Map.put(parts, field, rows), else: parts
 
-        if nil in Map.values(parts) do
-          assign(socket, :preview_collections, Map.put(pending, action, {ref, parts}))
-        else
-          changeset = assoc_all_block_fields(parts, socket.assigns.form.source)
-
-          socket
-          |> assign(:preview_collections, Map.delete(pending, action))
-          |> open_preview(action, changeset)
-        end
+        if nil in Map.values(parts),
+          do: update(socket, :collections, &Map.put(&1, ref, %{waiting | parts: parts})),
+          else: socket |> update(:collections, &Map.delete(&1, ref)) |> continue.(parts)
 
       _ ->
         socket
     end
+  end
+
+  defp drop_collections(socket, drop?),
+    do: update(socket, :collections, &Map.reject(&1, fn {_ref, %{key: key}} -> drop?.(key) end))
+
+  defp collect_preview(socket, action) do
+    collect(socket, {:preview, action}, Enum.map(socket.assigns.block_map, &elem(&1, 0)), fn socket, rows ->
+      open_preview(socket, action, assoc_all_block_fields(rows, socket.assigns.form.source))
+    end)
   end
 
   defp open_preview(socket, :share, changeset) do
@@ -6351,12 +6135,9 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:image_editor_copy_of, copy_destination(socket, image_editor_target(socket)))}
   end
 
-  # A locked field keeps its video; the drawer closes.
-  def handle_event("reset_video_field", _, %{assigns: %{edit_video: edit_video}} = socket) do
-    if edit_asset_locked?(socket, edit_video),
-      do: {:noreply, socket |> assign(:editing_video?, false) |> assign_drawer_recovery_state()},
-      else: reset_video_field(socket)
-  end
+  def handle_event("reset_image_field", _, socket), do: reset_drawer_field(socket, :image)
+  def handle_event("reset_file_field", _, socket), do: reset_drawer_field(socket, :file)
+  def handle_event("reset_video_field", _, socket), do: reset_drawer_field(socket, :video)
 
   def handle_event("browse_video_thumbnail", _, socket) do
     video = socket.assigns.edit_video.video
@@ -6444,24 +6225,6 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  def handle_event("change_preview_target", %{"target" => target}, socket) do
-    {:noreply, assign(socket, :live_preview_target, target)}
-  end
-
-  # A locked field keeps its file; the drawer closes.
-  def handle_event("reset_file_field", _, %{assigns: %{edit_file: edit_file}} = socket) do
-    if edit_asset_locked?(socket, edit_file),
-      do: {:noreply, socket |> assign(:editing_file?, false) |> assign_drawer_recovery_state()},
-      else: reset_file_field(socket)
-  end
-
-  # A locked field keeps its image; the drawer closes.
-  def handle_event("reset_image_field", _, %{assigns: %{edit_image: edit_image}} = socket) do
-    if edit_asset_locked?(socket, edit_image),
-      do: {:noreply, socket |> assign(:editing_image?, false) |> assign_drawer_recovery_state()},
-      else: reset_image_field(socket)
-  end
-
   def handle_event("validate_file", %{"file" => file_params}, socket) do
     file = socket.assigns.edit_file.file || %Brando.Files.File{}
 
@@ -6493,16 +6256,16 @@ defmodule BrandoAdmin.Components.Form do
 
       {:noreply,
        with_ai_blocks(socket, request, config[:from] || [], fn
-         socket, {:ok, blocks} ->
+         socket, :unanswered ->
+           push_event(socket, "b:tiptap:ai:#{params["tiptap_id"]}", %{request_id: params["request_id"], error: true})
+
+         socket, blocks ->
            RichTextAI.start(
              socket,
              params,
              write_with_ai_prompt(socket, config, params, blocks),
              RichTextAI.ai_opts(config)
            )
-
-         socket, :unanswered ->
-           push_event(socket, "b:tiptap:ai:#{params["tiptap_id"]}", %{request_id: params["request_id"], error: true})
        end)}
     else
       _ ->
@@ -6529,13 +6292,13 @@ defmodule BrandoAdmin.Components.Form do
 
       {:noreply,
        with_ai_blocks(socket, {:field_action, panel}, ai_action.from, fn
-         socket, {:ok, blocks} ->
-           send_update(FieldActions, id: panel, run: field_action_run(socket, field_atom, ai_action, type, blocks))
-           socket
-
          socket, :unanswered ->
            run = field_action_run(socket, field_atom, ai_action, type, nil)
            send_update(FieldActions, id: panel, run: %{run | build: fn -> {:error, :blocks_unanswered} end})
+           socket
+
+         socket, blocks ->
+           send_update(FieldActions, id: panel, run: field_action_run(socket, field_atom, ai_action, type, blocks))
            socket
        end)}
     else
@@ -6902,14 +6665,8 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event("recover_drawer_state", %{"drawer" => drawer_params}, socket) do
     case drawer_params do
-      %{"type" => "image", "resource_id" => id} when id != "" ->
-        with_drawer_target(socket, drawer_params, &restore_image_drawer/3)
-
-      %{"type" => "video", "resource_id" => id} when id != "" ->
-        with_drawer_target(socket, drawer_params, &restore_video_drawer/3)
-
-      %{"type" => "file", "resource_id" => id} when id != "" ->
-        with_drawer_target(socket, drawer_params, &restore_file_drawer/3)
+      %{"type" => type, "resource_id" => id} when type in ~w(image video file) and id != "" ->
+        restore_drawer(socket, drawer_params)
 
       # A drawer was open but carried no resource id — recovery cannot rebuild
       # it, and any edits inside it are gone. Rare, so log it; the clause below
@@ -6936,7 +6693,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("close_entry_review", _, socket) do
-    {:noreply, assign(socket, impact_review: nil, impact_collection: nil)}
+    {:noreply, socket |> assign(:impact_review, nil) |> drop_collections(&(&1 == :review))}
   end
 
   def handle_event("review_entry", params, socket) do
@@ -7027,7 +6784,7 @@ defmodule BrandoAdmin.Components.Form do
     |> Preview.cancel()
     |> assign(:live_preview_active?, false)
     |> assign(:pending_live_preview_target, nil)
-    |> assign(:preview_collections, Map.take(socket.assigns.preview_collections, [:share]))
+    |> drop_collections(&match?({:preview, action} when action != :share, &1))
     |> put_live_preview_key(nil)
     |> push_event("js-exec", %{to: "#sidebar", attr: "data-js-show"})
     |> then(&{:noreply, &1})
@@ -7785,100 +7542,35 @@ defmodule BrandoAdmin.Components.Form do
   defp field_name(%{assigns: %{singular: singular}} = socket, path),
     do: singular <> Enum.map_join(EntryRows.input_path(socket, path), &"[#{&1}]")
 
-  defp reset_video_field(%{assigns: %{form: form, edit_video: edit_video, entry: entry, schema: schema}} = socket) do
-    relation_key = relation_field_key(edit_video.relation_field, edit_video.field)
+  # The drawer closes with its asset (`toggle_drawer`), so its flag comes down:
+  # left up, no save would go through for a drawer that isn't there. A locked
+  # field keeps its asset.
+  defp reset_drawer_field(%{assigns: %{form: form, entry: entry, schema: schema}} = socket, type) do
+    key = :"edit_#{type}"
+    %{path: path, field: field} = target = socket.assigns[key]
+    socket = assign(socket, :"editing_#{type}?", false)
 
-    changeset =
-      form.source
-      |> put_key_at(edit_video.path, relation_key, nil)
-      |> put_asset_in_data(edit_video.path, edit_video.field, nil)
+    if edit_asset_locked?(socket, target) do
+      {:noreply, assign_drawer_recovery_state(socket)}
+    else
+      relation_key = relation_field_key(target.relation_field, field)
 
-    {:noreply,
-     socket
-     |> assign(
-       :entry,
-       entry_with_relation(entry || struct(schema), changeset, edit_video.path ++ [edit_video.field], fn _ -> nil end)
-     )
-     |> relation_changed(edit_video.path, edit_video.field, nil)
-     |> assign(:video_changeset, nil)
-     |> assign(:editing_video?, false)
-     |> assign(:edit_video, %{edit_video | video: nil})
-     |> put_local_form(to_form(changeset, []))
-     |> own_asset(edit_video.path, relation_key, :id)
-     |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{target: field_name(socket, edit_video.path ++ [relation_key]), value: ""})}
-  end
+      changeset =
+        form.source
+        |> put_key_at(path, relation_key, nil)
+        |> put_asset_in_data(path, field, nil)
 
-  defp reset_file_field(%{assigns: %{form: form, edit_file: edit_file, entry: entry, schema: schema}} = socket) do
-    changeset = form.source
-    relation_key = relation_field_key(edit_file.relation_field, edit_file.field)
-
-    updated_changeset =
-      changeset
-      |> put_key_at(edit_file.path, relation_key, nil)
-      |> put_asset_in_data(edit_file.path, edit_file.field, nil)
-
-    updated_edit_file = Map.put(edit_file, :file, nil)
-
-    {:noreply,
-     socket
-     |> assign(
-       :entry,
-       entry_with_relation(entry || struct(schema), updated_changeset, edit_file.path ++ [edit_file.field], fn _ ->
-         nil
-       end)
-     )
-     |> relation_changed(edit_file.path, edit_file.field, nil)
-     |> assign(:file_changeset, nil)
-     # `reset_file_field/2` closes the drawer (`toggle_drawer`), so the flag has
-     # to come down with it — leaving it set stranded the main save behind
-     # "close the file drawer before saving" with no drawer to close.
-     |> assign(:editing_file?, false)
-     |> assign(:edit_file, updated_edit_file)
-     |> put_local_form(to_form(updated_changeset, []))
-     |> own_asset(edit_file.path, relation_key, :id)
-     |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{
-       target: field_name(socket, edit_file.path ++ [relation_key]),
-       value: ""
-     })}
-  end
-
-  defp reset_image_field(
-         %{assigns: %{form: form, edit_image: edit_image, entry: entry, schema: schema}} =
-           socket
-       ) do
-    changeset = form.source
-    relation_key = relation_field_key(edit_image.relation_field, edit_image.field)
-
-    updated_changeset =
-      changeset
-      |> put_key_at(edit_image.path, relation_key, nil)
-      |> put_asset_in_data(edit_image.path, edit_image.field, nil)
-
-    updated_edit_image = Map.put(edit_image, :image, nil)
-
-    {:noreply,
-     socket
-     |> assign(
-       :entry,
-       entry_with_relation(entry || struct(schema), updated_changeset, edit_image.path ++ [edit_image.field], fn _ ->
-         nil
-       end)
-     )
-     |> relation_changed(edit_image.path, edit_image.field, nil)
-     |> assign(:image_changeset, nil)
-     # Same as reset_file_field above — this closes the image drawer, so the
-     # guard flag must come down or the entry can never be saved again.
-     |> assign(:editing_image?, false)
-     |> assign(:edit_image, updated_edit_image)
-     |> put_local_form(to_form(updated_changeset, []))
-     |> own_asset(edit_image.path, relation_key, :id)
-     |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{
-       target: field_name(socket, edit_image.path ++ [relation_key]),
-       value: ""
-     })}
+      {:noreply,
+       socket
+       |> assign(:entry, entry_with_relation(entry || struct(schema), changeset, path ++ [field], fn _ -> nil end))
+       |> relation_changed(path, field, nil)
+       |> assign(:"#{type}_changeset", nil)
+       |> assign(key, Map.put(target, type, nil))
+       |> put_local_form(to_form(changeset, []))
+       |> own_asset(path, relation_key, :id)
+       |> assign_drawer_recovery_state()
+       |> push_event("b:validate", %{target: field_name(socket, path ++ [relation_key]), value: ""})}
+    end
   end
 
   # The picker's editor in a locked field's drawer: the drawer keeps the
@@ -8085,8 +7777,9 @@ defmodule BrandoAdmin.Components.Form do
   # BlockField directly would get there before the op. Forward the request
   # through the LiveView so it follows both messages. With no block fields,
   # the reply to Form also follows a gallery edit or shared text notification.
-  defp collect_entry(socket, fields, tag) do
-    send(self(), {:collect_entry, socket.assigns.id, fields, tag})
+  # `from_session?`: a field without an edit session answers `:unavailable`.
+  defp ask_for_rows(socket, fields, tag, from_session?) do
+    send(self(), {:collect_entry, socket.assigns.id, fields, tag, from_session?})
   end
 
   # Repeated saves are one request while collecting rows and while
@@ -8111,7 +7804,7 @@ defmodule BrandoAdmin.Components.Form do
   defp save_tag(_socket), do: :save
 
   defp cancel_review(socket) do
-    socket = assign(socket, impact_review: nil, impact_collection: nil, revision_collection: nil)
+    socket = socket |> assign(:impact_review, nil) |> drop_collections(&(&1 in [:review, :store_revision]))
     if socket.assigns[:review_guard], do: discard_submit(socket), else: socket
   end
 
@@ -8152,7 +7845,7 @@ defmodule BrandoAdmin.Components.Form do
       socket.assigns.form_blueprint.transformers != [] and
           (not socket.assigns.has_blocks? or socket.assigns.block_map == []) ->
         # The answer follows the edits already on their way to this form
-        collect_entry(socket, [], save_tag(socket))
+        ask_for_rows(socket, [], save_tag(socket), true)
         {:noreply, socket}
 
       socket.assigns.block_map == [] ->
@@ -8161,7 +7854,7 @@ defmodule BrandoAdmin.Components.Form do
         {:noreply, event_tag_received(socket, save_tag(socket))}
 
       true ->
-        collect_entry(socket, Map.keys(socket.assigns.block_changesets), save_tag(socket))
+        ask_for_rows(socket, Map.keys(socket.assigns.block_changesets), save_tag(socket), true)
         {:noreply, socket}
     end
   end
@@ -8174,7 +7867,13 @@ defmodule BrandoAdmin.Components.Form do
 
   defp recollect_blocks(%{assigns: %{processing: true, block_changesets: collected}} = socket, field)
        when is_map_key(collected, field) and not is_nil(:erlang.map_get(field, collected)) do
-    send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: save_tag(socket))
+    send_update(BlockField,
+      id: "#{socket.assigns.id}-blocks-#{field}",
+      event: "fetch_root_blocks",
+      tag: save_tag(socket),
+      from_session?: true
+    )
+
     assign(socket, :block_changesets, Map.put(collected, field, nil))
   end
 
@@ -9319,58 +9018,29 @@ defmodule BrandoAdmin.Components.Form do
   # A second review supersedes the first even when the last block field
   # has yet to answer. Storing a revision from History uses the same rows
   # but must survive opening or closing a comparison while it collects.
+  # With no rows to collect, the reply still follows a queued gallery edit.
   defp collect_impact(socket, action) do
-    ref = make_ref()
-    blocks = Map.keys(socket.assigns.block_changesets)
+    key = if action == {:store, nil}, do: :store_revision, else: :review
+    generation = Tabs.edit_generation()
 
-    pending = %{
-      ref: ref,
-      assign_key: if(action == {:store, nil}, do: :revision_collection, else: :impact_collection),
-      generation: Tabs.edit_generation(),
-      count: length(blocks),
-      parts: %{},
-      action: action
-    }
-
-    # With no rows to collect, the reply still follows a queued gallery edit.
-    collect_entry(socket, blocks, {:impact, ref})
-    assign(socket, pending.assign_key, pending)
-  end
-
-  defp impact_part(socket, ref, key, rows) do
-    case pending_impact(socket, ref) do
-      nil -> socket
-      pending when is_nil(key) -> finish_impact(socket, pending)
-      pending -> finish_impact(socket, %{pending | parts: Map.put(pending.parts, key, rows)})
+    continue = fn socket, rows ->
+      # The parent changes editing access before the Form gets tab_access.
+      # A reply already in the mailbox can arrive between those two events.
+      if generation && generation == Tabs.edit_generation(),
+        do: complete_impact(socket, action, rows),
+        else: cancel_review(socket)
     end
+
+    collect(socket, key, Map.keys(socket.assigns.block_changesets), continue, from_session?: true)
   end
 
-  defp pending_impact(%{assigns: %{impact_collection: %{ref: ref} = pending}}, ref), do: pending
-  defp pending_impact(%{assigns: %{revision_collection: %{ref: ref} = pending}}, ref), do: pending
-  defp pending_impact(_, _), do: nil
-
-  defp finish_impact(socket, %{parts: parts, count: count} = pending) when map_size(parts) < count,
-    do: assign(socket, pending.assign_key, pending)
-
-  # The parent changes editing access before the Form gets tab_access.
-  # A reply already in the mailbox can arrive between those two events.
-  defp finish_impact(socket, %{generation: generation} = pending) do
-    if generation && generation == Tabs.edit_generation(),
-      do: complete_impact(socket, pending),
-      else: cancel_review(socket)
-  end
-
-  defp complete_impact(socket, %{parts: parts, action: action, assign_key: assign_key}) do
-    assigns = socket.assigns
-    blocks = for {{:block, field}, rows} <- parts, into: %{}, do: {field, rows}
+  defp complete_impact(%{assigns: assigns} = socket, action, blocks) do
     fields = Enum.map(Map.keys(blocks), &:"entry_#{&1}")
 
     changeset =
       blocks
       |> assoc_all_block_fields(without_rows(assigns.form.source, fields))
       |> check_rich_text(socket, &Brando.RichText.recheck_form/2)
-
-    socket = assign(socket, assign_key, nil)
 
     case action do
       {:store, guard} ->
@@ -9785,22 +9455,24 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, push_navigate(socket, to: Images.Image.__admin_route__(:update, [new_image.id]))}
   end
 
-  defp own_or_field_copy(socket, %{field: field, path: path, rows: _} = copy_of, image) when not is_nil(field) do
+  defp own_or_field_copy(socket, %{field: field, rows: _} = copy_of, image) when not is_nil(field) do
+    %{path: path} = copy_of = in_its_row(socket, copy_of)
     changeset = socket.assigns.form.source
     relation_key = relation_field_key(copy_of.relation_field, field)
     rows = path_row_keys(changeset, path)
     shown = shown_asset(changeset, path, rows, relation_key)
 
-    if edit_asset_locked?(socket, copy_of) or not same_rows?(copy_of.rows, rows) or
+    if edit_asset_locked?(socket, copy_of) or not same_rows?(socket, path, copy_of.rows, rows) or
          not Brando.Uploads.AssetIntent.current_selection?(copy_of.shown, shown) do
       copy_left_in_library(
         socket,
         gettext("The copy is in the library. The form could not add it to the field it was made for.")
       )
     else
+      send_update(ImagePicker, id: "image-picker", refresh_images: true)
+
       {:noreply,
        socket
-       |> follow_new_image(image)
        |> commit_entry_field_asset(field, path, relation_key, image)
        |> show_delivered_asset(:image, copy_of, image)}
     end
@@ -10262,12 +9934,11 @@ defmodule BrandoAdmin.Components.Form do
 
   # An AI request that reads block fields asks their BlockFields for the
   # editor's blocks first (as save and preview do: the op store, not the
-  # rows the form loaded), and `continue.(socket, {:ok, blocks})` makes the
-  # request once every one has answered (`receive_ai_blocks/4`). Without
-  # blocks to ask for, or before they have loaded, it goes at once with
-  # `blocks` nil. `request` names what asks; asking again for the same thing
-  # replaces the request that is still waiting, also when the new one needs
-  # no blocks.
+  # rows the form loaded), and `continue.(socket, blocks)` makes the request
+  # once every one has answered (`collect/5`). Without blocks to ask for, or
+  # before they have loaded, it goes at once with nil. `request` names what
+  # asks; asking again for the same thing replaces the request that is still
+  # waiting, also when the new one needs no blocks.
   #
   # A block field that has not answered in `@ai_blocks_collect_ms` (its
   # blocks reloaded while asked) is given up on as a save gives up on its
@@ -10294,36 +9965,11 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp with_ai_blocks(socket, request, context_fields, continue) do
-    waiting =
-      socket.assigns
-      |> Map.get(:ai_block_requests, %{})
-      |> Map.reject(fn {_token, waiting} -> same_ai_request?(waiting.request, request) end)
-
-    socket = assign(socket, :ai_block_requests, waiting)
+    socket = drop_collections(socket, &same_ai_request?(&1, request))
 
     case ai_block_fields(socket, context_fields) do
-      [] ->
-        continue.(socket, {:ok, nil})
-
-      fields ->
-        token = make_ref()
-
-        send_update_after(
-          __MODULE__,
-          [id: socket.assigns.id, event: "ai_blocks_unanswered", token: token],
-          ai_blocks_collect_ms()
-        )
-
-        for field <- fields do
-          send_update(BlockField,
-            id: "#{socket.assigns.id}-blocks-#{field}",
-            event: "fetch_root_blocks",
-            tag: {:ai_context, token}
-          )
-        end
-
-        request = %{request: request, parts: Map.new(fields, &{&1, nil}), continue: continue}
-        assign(socket, :ai_block_requests, Map.put(waiting, token, request))
+      [] -> continue.(socket, nil)
+      fields -> collect(socket, {:ai, request}, fields, continue, within: ai_blocks_collect_ms())
     end
   end
 
@@ -10336,58 +9982,17 @@ defmodule BrandoAdmin.Components.Form do
   defp ai_block_fields(_socket, _context_fields), do: []
 
   # A Write with AI request is one editor's, whichever request id it has.
-  defp same_ai_request?({:tiptap, id, _}, {:tiptap, id, _}), do: true
-  defp same_ai_request?(request, request), do: true
-  defp same_ai_request?(_waiting, _request), do: false
-
-  defp receive_ai_blocks(socket, token, field, roots) do
-    waiting = Map.get(socket.assigns, :ai_block_requests, %{})
-
-    case waiting do
-      %{^token => %{parts: parts} = request} when is_map_key(parts, field) ->
-        parts = Map.put(parts, field, for({_uid, cs} <- roots, not is_nil(cs), do: cs))
-        maybe_continue_ai_request(socket, waiting, token, %{request | parts: parts})
-
-      _ ->
-        socket
-    end
-  end
-
-  defp maybe_continue_ai_request(socket, waiting, token, %{parts: parts, continue: continue} = request) do
-    if Enum.any?(parts, fn {_field, part} -> is_nil(part) end) do
-      assign(socket, :ai_block_requests, Map.put(waiting, token, request))
-    else
-      socket
-      |> assign(:ai_block_requests, Map.delete(waiting, token))
-      |> continue.({:ok, parts})
-    end
-  end
-
-  defp give_up_ai_request(socket, token) do
-    case Map.pop(Map.get(socket.assigns, :ai_block_requests, %{}), token) do
-      {%{continue: continue}, waiting} ->
-        socket
-        |> assign(:ai_block_requests, waiting)
-        |> continue.(:unanswered)
-
-      {nil, _waiting} ->
-        socket
-    end
-  end
+  defp same_ai_request?({:ai, {:tiptap, id, _}}, {:tiptap, id, _}), do: true
+  defp same_ai_request?(key, request), do: key == {:ai, request}
 
   # A Write with AI request cancelled while its blocks were on their way.
   defp cancel_ai_blocks(socket, %{"tiptap_id" => id} = params) do
     expected = params["request_id"]
 
-    waiting =
-      socket.assigns
-      |> Map.get(:ai_block_requests, %{})
-      |> Map.reject(fn
-        {_token, %{request: {:tiptap, ^id, request_id}}} -> is_nil(expected) or request_id == expected
-        _ -> false
-      end)
-
-    assign(socket, :ai_block_requests, waiting)
+    drop_collections(socket, fn
+      {:ai, {:tiptap, ^id, request_id}} -> is_nil(expected) or request_id == expected
+      _ -> false
+    end)
   end
 
   defp cancel_ai_blocks(socket, _params), do: socket
@@ -11015,22 +10620,10 @@ defmodule BrandoAdmin.Components.Form do
   # or whose row is gone (removed, or moved under a removed one) stays in
   # the library, and the editor is told. So does one for a locked field,
   # and one whose field shows another video by then, picked since.
-  # A drawer in a row names the row by its key too (`row_key`): the video
-  # goes to the row where it is now, as an upload manager's delivery does.
   defp deliver_uploaded_video(socket, nil, _video), do: video_left_in_library(socket)
 
-  defp deliver_uploaded_video(socket, %{edit_video: %{row_key: row_key, path: path} = edit_video} = target, video)
-       when is_binary(row_key) do
-    case keyed_row_path(socket, path, row_key) do
-      {:ok, path} ->
-        deliver_uploaded_video(socket, %{target | edit_video: %{edit_video | row_key: nil, path: path}}, video)
-
-      :gone ->
-        video_left_in_library(socket)
-    end
-  end
-
-  defp deliver_uploaded_video(socket, %{edit_video: %{path: path, field: field} = edit_video} = target, video) do
+  defp deliver_uploaded_video(socket, target, video) do
+    %{path: path, field: field} = edit_video = in_its_row(socket, target.edit_video)
     changeset = socket.assigns.form.source
     relation_key = relation_field_key(edit_video.relation_field, field)
     rows = path_row_keys(changeset, path)
@@ -11040,7 +10633,7 @@ defmodule BrandoAdmin.Components.Form do
       edit_asset_locked?(socket, edit_video) ->
         socket
 
-      not same_rows?(target.rows, rows) ->
+      not same_rows?(socket, path, target.rows, rows) ->
         video_left_in_library(socket)
 
       not (Brando.Uploads.AssetIntent.current_selection?(target.shown, shown) or to_string(shown) == to_string(video.id)) ->
@@ -11109,13 +10702,16 @@ defmodule BrandoAdmin.Components.Form do
 
   # Where the field of an input is in the form. An input in a subform's row
   # knows the row's number (`SubformHelpers.row_forms/1`), not its place, and
-  # an upload the place it had, so both say which row it is.
-  defp input_path(socket, path, key) when is_binary(key),
-    do: keyed_row_path(socket, path, saved_row_key(socket, path, key))
+  # an upload the place it had, so both say which row it is. `:gone` when the
+  # form has no such row. A field in no list is where it says.
+  defp input_path(socket, path, key) when is_binary(key) do
+    with :other <- EntryRows.row_path(socket, path, saved_row_key(socket, path, key)), do: {:ok, path}
+  end
 
   defp input_path(_socket, path, _key), do: {:ok, path}
 
-  # What an input opens a drawer for
+  # What an input opens a drawer for, or what was started in one: a row can have
+  # been gone for a moment (a revision without it), and its path with it
   defp in_its_row(socket, %{path: path} = target) do
     case input_path(socket, path, target[:row_key]) do
       {:ok, path} -> %{target | path: path}
@@ -11123,72 +10719,18 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # `path` with the index the row `key` names has now in its list, counted
-  # as the form shows the rows (`SubformHelpers.row_key/1`); the rows above
-  # it in the path are taken by index. :gone when the form shows no such
-  # row, or shows it marked for deletion: every row is given a key when it
-  # is added (`SubformHelpers.new_row/1`), so a row without one is another
-  # row. A path through no list is as it is.
-  # An embedded row is found by any of its names, also one a colleague's
-  # save gave it.
-  defp keyed_row_path(socket, path, key) do
-    with :other <- EntryRows.row_path(socket, path, key) do
-      if Enum.any?(path, &is_integer/1), do: keyed_path(socket.assigns.form.source, path, key), else: {:ok, path}
-    end
-  end
-
-  defp keyed_path(data, [field, index | rest], key) when is_atom(field) and is_integer(index) do
-    rows = path_child(data, field)
-
-    cond do
-      not is_list(rows) ->
-        :gone
-
-      Enum.any?(rest, &is_integer/1) ->
-        with row when not is_nil(row) <- form_row_at(rows, index),
-             {:ok, rest} <- keyed_path(row, rest, key),
-             do: {:ok, [field, index | rest]},
-             else: (_ -> :gone)
-
-      true ->
-        case keyed_index(rows, key) do
-          nil -> :gone
-          index -> {:ok, [field, index | rest]}
-        end
-    end
-  end
-
-  defp keyed_path(data, [field | rest], key) when is_atom(field) do
-    case path_child(data, field) do
-      %{} = row when not is_struct(row, Ecto.Association.NotLoaded) ->
-        with {:ok, rest} <- keyed_path(row, rest, key), do: {:ok, [field | rest]}
-
-      _ ->
-        :gone
-    end
-  end
-
-  defp keyed_path(_data, path, _key), do: {:ok, path}
-
-  defp keyed_index(rows, key) do
-    shown = rows |> shown_rows() |> Enum.map(&elem(&1, 0))
-    index = Enum.find_index(shown, &(SubformHelpers.row_key(&1) == key))
-    if index && not marked_for_deletion?(Enum.at(shown, index)), do: index
-  end
-
   # The asset id a field shows, unless its row is gone
   defp shown_asset(changeset, path, rows, relation_key),
     do: if(:gone in rows, do: nil, else: get_shown(changeset, path ++ [relation_key]))
 
-  # The subform rows a form path runs through, a one-to-one's included, as
-  # `{key, rows in its list}` (`SubformHelpers.row_key/1`, rows counted as
-  # the form shows them); `:gone` for a row the form doesn't show, or one
-  # marked for deletion.
+  # The keys of the subform rows a form path runs through, a one-to-one's
+  # included (`SubformHelpers.row_key/1`); `:gone` for a row the form doesn't
+  # show, or one marked for deletion.
   defp path_row_keys(data, [key, index | rest]) when is_atom(key) and is_integer(index) do
     with rows when is_list(rows) <- path_child(data, key),
          row when not is_nil(row) <- form_row_at(rows, index),
          false <- marked_for_deletion?(row) do
-      [{SubformHelpers.row_key(row), length(shown_rows(rows))} | path_row_keys(row, rest)]
+      [SubformHelpers.row_key(row) | path_row_keys(row, rest)]
     else
       _ -> [:gone]
     end
@@ -11200,7 +10742,7 @@ defmodule BrandoAdmin.Components.Form do
         [:gone]
 
       %{} = row when not is_struct(row, Ecto.Association.NotLoaded) ->
-        [{SubformHelpers.row_key(row), 1} | path_row_keys(row, rest)]
+        [SubformHelpers.row_key(row) | path_row_keys(row, rest)]
 
       _ ->
         [:gone]
@@ -11212,20 +10754,12 @@ defmodule BrandoAdmin.Components.Form do
   defp marked_for_deletion?(%Changeset{action: action}), do: action in [:delete, :ignore]
   defp marked_for_deletion?(_row), do: false
 
-  # Whether a path runs through the rows it did (`path_row_keys/2`). A saved
-  # row keeps its key. A new row's (`_key`) is gone once the form is rebuilt
-  # from its changeset (`apply_changes/1`), so a new row is the one at its
-  # index while its list has as many rows.
-  defp same_rows?([recorded | recorded_rest], [current | current_rest]),
-    do: same_row?({recorded, current}) and same_rows?(recorded_rest, current_rest)
-
-  defp same_rows?([], []), do: true
-  defp same_rows?(_recorded, _current), do: false
-
-  defp same_row?({{"id-" <> _ = key, _}, {key, _}}), do: true
-  defp same_row?({{"id-" <> _, _}, _current}), do: false
-  defp same_row?({{key, count}, {current, count}}), do: current in [key, nil]
-  defp same_row?(_rows), do: false
+  # Whether a target's path runs through the rows it did when they were
+  # `recorded` (`path_row_keys/2`). It has followed its row (`follow_rows/2`), so
+  # that is there or gone. A `belongs_to` subform is no list of rows, and
+  # nothing follows it: its record has to be the one it was.
+  defp same_rows?(socket, path, recorded, now),
+    do: :gone not in now and (recorded == now or EntryRows.field?(socket, hd(path)))
 
   defp path_child(%Changeset{changes: changes, data: data}, key), do: Map.get(changes, key, Map.get(data, key))
   defp path_child(%{} = data, key), do: Map.get(data, key)
@@ -11290,7 +10824,7 @@ defmodule BrandoAdmin.Components.Form do
       get_field(socket.assigns.form.source, relation_field_key(nil, field)) != resource_id
   end
 
-  defp with_drawer_target(socket, params, restore) do
+  defp restore_drawer(socket, params) do
     with id when is_binary(id) <- params["resource_id"],
          {resource_id, ""} when resource_id in 1..@max_id//1 <- Integer.parse(id),
          schema when is_binary(schema) <- params["schema"],
@@ -11309,7 +10843,15 @@ defmodule BrandoAdmin.Components.Form do
         form_id: params["form_id"]
       }
 
-      restore.(socket, target, params)
+      case drawer_asset(type, resource_id) do
+        {:ok, asset} ->
+          changeset = replay_drawer_changes(asset, params, drawer_fields(params["type"]))
+          socket = open_drawer(socket, type, Map.put(target, type, asset), changeset)
+          {:noreply, push_event(socket, "b:show_drawer", %{drawer_id: "#{type}-drawer"})}
+
+        {:error, _} ->
+          {:noreply, socket}
+      end
     else
       _ ->
         Logger.debug("Form (#{socket.assigns.id}) ignored drawer recovery params it could not read: #{inspect(params)}")
@@ -11317,59 +10859,9 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp restore_image_drawer(socket, target, params) do
-    case Images.get_image(target.id) do
-      {:ok, image} ->
-        edit_image = Map.put(target, :image, image)
-
-        {:noreply,
-         socket
-         |> assign(:edit_image, edit_image)
-         |> assign(:editing_image?, true)
-         |> assign(:image_changeset, replay_drawer_changes(image, params, @image_drawer_fields))
-         |> assign_drawer_recovery_state()
-         |> push_event("b:show_drawer", %{drawer_id: "image-drawer"})}
-
-      {:error, _} ->
-        {:noreply, socket}
-    end
-  end
-
-  defp restore_video_drawer(socket, target, params) do
-    case Brando.Videos.get_video(%{matches: %{id: target.id}, preload: [:thumbnail, :file]}) do
-      {:ok, video} ->
-        edit_video = Map.put(target, :video, video)
-
-        {:noreply,
-         socket
-         |> assign(:edit_video, edit_video)
-         |> assign(:editing_video?, true)
-         |> assign(:video_changeset, replay_drawer_changes(video, params, @video_drawer_fields))
-         |> assign_drawer_recovery_state()
-         |> push_event("b:show_drawer", %{drawer_id: "video-drawer"})}
-
-      {:error, _} ->
-        {:noreply, socket}
-    end
-  end
-
-  defp restore_file_drawer(socket, target, params) do
-    case Brando.Files.get_file(target.id) do
-      {:ok, file} ->
-        edit_file = Map.put(target, :file, file)
-
-        {:noreply,
-         socket
-         |> assign(:edit_file, edit_file)
-         |> assign(:editing_file?, true)
-         |> assign(:file_changeset, replay_drawer_changes(file, params, @file_drawer_fields))
-         |> assign_drawer_recovery_state()
-         |> push_event("b:show_drawer", %{drawer_id: "file-drawer"})}
-
-      {:error, _} ->
-        {:noreply, socket}
-    end
-  end
+  defp drawer_asset(:image, id), do: Images.get_image(id)
+  defp drawer_asset(:file, id), do: Brando.Files.get_file(id)
+  defp drawer_asset(:video, id), do: Brando.Videos.get_video(%{matches: %{id: id}, preload: [:thumbnail, :file]})
 
   defp drawer_fields("image"), do: @image_drawer_fields
   defp drawer_fields("video"), do: @video_drawer_fields

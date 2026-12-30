@@ -294,15 +294,6 @@ defmodule BrandoAdmin.UploadManager do
     {:noreply, drop_item(socket, ref)}
   end
 
-  def handle_event("dismiss_finished", _params, socket) do
-    finished =
-      socket.assigns.items
-      |> Enum.filter(fn {_ref, item} -> item.status in [:done, :error] end)
-      |> Enum.map(&elem(&1, 0))
-
-    {:noreply, Enum.reduce(finished, socket, &drop_item(&2, &1))}
-  end
-
   # Catch-all: the sticky manager must never crash on a malformed event —
   # that would kill the queue for every in-flight upload.
   def handle_event(event, params, socket) do

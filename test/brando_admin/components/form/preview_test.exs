@@ -12,7 +12,7 @@ defmodule BrandoAdmin.Components.Form.PreviewTest do
       live_preview_active?: true,
       block_map: Enum.map(fields, &{&1, nil, nil, nil}),
       block_changesets: %{save: :untouched},
-      preview_collections: %{},
+      collections: %{},
       preview_update: nil
     })
   end
@@ -30,16 +30,16 @@ defmodule BrandoAdmin.Components.Form.PreviewTest do
 
   test "a repeated share collects immediately and ignores earlier replies without touching a save" do
     {:noreply, socket} = Form.handle_event("share_link", %{}, socket())
-    assert_received {:collect_entry, "preview-test", fields, first}
+    assert_received {:collect_entry, "preview-test", fields, first, _}
     assert Enum.sort(fields) == [:blocks, :sidebar]
 
     {:noreply, socket} = Form.handle_event("share_link", %{}, socket)
-    assert_received {:collect_entry, "preview-test", ^fields, second}
+    assert_received {:collect_entry, "preview-test", ^fields, second, _}
     assert second != first
 
     reply = %{event: "provide_root_blocks", block_field: :blocks, root_changesets: [], tag: second}
     {:ok, collecting} = Form.update(reply, socket)
-    assert collecting.assigns.preview_collections != socket.assigns.preview_collections
+    assert collecting.assigns.collections != socket.assigns.collections
     assert {:ok, ^collecting} = Form.update(%{reply | block_field: :sidebar, tag: first}, collecting)
     assert collecting.assigns.block_changesets == %{save: :untouched}
   end

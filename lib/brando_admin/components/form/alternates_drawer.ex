@@ -47,7 +47,6 @@ defmodule BrandoAdmin.Components.Form.AlternatesDrawer do
   attr :id, :string
   attr :entry, :map
   attr :on_close, :any
-  attr :on_remove_link, :any, default: nil
 
   def render(assigns) do
     ~H"""
