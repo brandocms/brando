@@ -57,8 +57,10 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   # data text_editor, :map — the open caption/alt popover, `%{key, kind}` with the picture's name
   # data config_modal, :map — the picture whose settings are open, as they were then
 
-  def update(%{event: "update_object_config", key: key, config: config}, socket),
-    do: {:ok, socket |> put_config(key, config) |> assign(:config_modal, nil)}
+  def update(%{event: "update_object_config", key: key, config: config}, socket) do
+    socket = if find(socket, key), do: put_config(socket, key, config), else: BrandoAdmin.Toast.picture_gone(socket)
+    {:ok, assign(socket, :config_modal, nil)}
+  end
 
   def update(%{event: "close_config_modal"}, socket), do: {:ok, assign(socket, :config_modal, nil)}
 

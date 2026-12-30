@@ -25,8 +25,8 @@ defmodule BrandoAdmin.Toast do
   end
 
   @doc """
-  Tells the editor in this tab that the caption or alt text they saved goes
-  nowhere: its image or video was taken out of the gallery while they typed.
+  Tells the editor in this tab that the caption, alt text or settings they saved
+  go nowhere: the image or video was taken out of the gallery while they typed.
   """
   def picture_gone(socket) do
     Phoenix.LiveView.push_event(socket, "b:toast", %{

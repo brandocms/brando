@@ -343,6 +343,18 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert Enum.at(stored(c.entry), 1).config == Map.delete(config, "alt")
   end
 
+  test "settings whose picture a colleague took out are refused, and say so", c do
+    [quay, ferry, _] = c.images
+    {a, b} = editors(c)
+    last = List.last(keys(a))
+    hook(a, "open_config_modal", %{"key" => last})
+    remove(b, last)
+    await(fn -> last not in keys(a) end)
+    hook(a, "save_config", %{"config" => %{"alt" => "Too late"}}, ".gallery-object-config-fields")
+    assert_push_event(a, "b:toast", %{message: "The text was not saved." <> _})
+    ends_with(c, [a, b], [{quay.id, "First"}, {ferry.id, "Second"}])
+  end
+
   describe "a picker" do
     test "takes every use of an image out, and shows what a colleague changed", c do
       [quay, ferry, reef] = c.images
