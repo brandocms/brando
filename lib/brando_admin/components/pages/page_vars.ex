@@ -96,6 +96,7 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
                   module={RenderVar}
                   id={"#{@field.id}-render-var-#{Enum.at(@row_names, var.index)}"}
                   var={var}
+                  list={@field}
                   render={:all}
                   source_locked={@source_locked}
                   publish

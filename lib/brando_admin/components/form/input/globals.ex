@@ -76,6 +76,7 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
                   module={RenderVar}
                   id={"#{@field.id}-render-var-#{Enum.at(@row_names, var.index)}"}
                   var={var}
+                  list={@field}
                   render={:all}
                   form_id={@form_id}
                   edit

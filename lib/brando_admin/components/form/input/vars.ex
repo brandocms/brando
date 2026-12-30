@@ -89,6 +89,7 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
                   module={RenderVar}
                   id={"#{@field.id}-render-var-#{SubformHelpers.row_name(var)}"}
                   var={var}
+                  list={@field}
                   render={:all}
                   form_id={@form_id}
                   source_locked={@source_locked}

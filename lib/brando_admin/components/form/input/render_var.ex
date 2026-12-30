@@ -25,6 +25,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   # prop var, :any
   # prop render, :atom, values: [:all, :content, :config], default: :all
   # prop edit, :boolean, default: false
+  # prop list, :form_field — with `edit` in an entry's form, the list the
+  #   variable is a row of. The module editor takes the event itself (`target`)
 
   # data should_render?, :boolean
   # data label, :string
@@ -1006,7 +1008,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                           <button
                             type="button"
                             class="btn"
-                            phx-click={JS.push("add_select_var_option", value: %{var_key: @key}, target: @target)}
+                            phx-click={JS.push("add_select_var_option", value: %{var_key: @key}, target: @target || @myself)}
                           >
                             <.icon name="plus" />
                             {gettext("Add option")}
@@ -1969,6 +1971,14 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   defp gallery_objects(_), do: []
 
   def handle_event("focus", _, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("add_select_var_option", _, %{assigns: %{list: list, var: var}} = socket) do
+    %{data: %schema{}} = changeset = list.form.source
+    key = changeset |> SubformHelpers.row_keys(list.field) |> Enum.at(var.index)
+    option = SubformHelpers.new_row(%Brando.Content.Var.Option{label: "label", value: "option"})
+    SubformHelpers.edit_rows(schema, {list.field, key, :options}, [{:insert, option, :last}])
     {:noreply, socket}
   end
 

@@ -1393,34 +1393,6 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, socket |> announce_join() |> force_svelte_remounts(:all)}
   end
 
-  # only used for allowing global sets to add "select" options.
-  def update(%{action: :add_select_var_option, var_key: var_key}, socket) do
-    changeset = socket.assigns.form.source
-    globals = get_field(changeset, :globals) || []
-
-    updated_globals =
-      Enum.reduce(globals, [], fn
-        %{key: ^var_key} = var, acc ->
-          acc ++
-            [
-              put_in(
-                var,
-                [Access.key(:options)],
-                (var.options || []) ++
-                  [%Brando.Content.Var.Option{label: "label", value: "option"}]
-              )
-            ]
-
-        var, acc ->
-          acc ++ [var]
-      end)
-
-    updated_changeset = put_change(changeset, :globals, updated_globals)
-    updated_form = to_form(updated_changeset, [])
-
-    {:ok, put_local_form(socket, updated_form)}
-  end
-
   # A note goes by the name its row had when the composer opened. A save can
   # have stored the row since, and named the notes that were there.
   def update(%{action: :name_note_rows}, %{assigns: assigns} = socket) do

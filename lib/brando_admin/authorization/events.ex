@@ -203,7 +203,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.RenderVar" => [
       read:
-        ~w(focus reset_file reset_gallery reset_image reset_video select_file set_file_target set_gallery_image_target set_gallery_video_target set_target set_video_target toggle_visible upload_error video_upload_progress),
+        ~w(add_select_var_option focus reset_file reset_gallery reset_image reset_video select_file set_file_target set_gallery_image_target set_gallery_video_target set_target set_video_target toggle_visible upload_error video_upload_progress),
       checked: ~w(video_upload_complete),
       write: ~w(get_video_upload_url remove_gallery_object select_image select_video)
     ],
@@ -393,9 +393,6 @@ defmodule BrandoAdmin.Authorization.Events do
         ~w(draft_hosts refresh review_environment close_environment_review review_environment_page filter_environment_pages),
       write:
         ~w(cancel_operation create_environment delete_environment prune_archives queue_copy set_reviewed_live queue_set_live rollback schedule_copy schedule_set_live update_domain)
-    ],
-    "BrandoAdmin.Sites.GlobalSetFormLive" => [
-      read: ~w(add_select_var_option)
     ],
     "BrandoAdmin.Sites.MCPLive" => [
       read:
