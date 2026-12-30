@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { setEntryStatus, syncLV } from '../../utils'
+import { syncLV } from '../../utils'
 
 const values = options => options.evaluateAll(rows => rows.map(row => row.querySelector('input[name$="[value]"]').value))
 
