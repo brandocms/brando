@@ -160,6 +160,25 @@ defmodule Brando.EditSession.Recovery do
     end)
   end
 
+  @doc """
+  With nothing on its way any more: what is kept and stored needs no value now,
+  which holds on to the block it was in.
+  """
+  @spec let_go(t()) :: t()
+  def let_go(%__MODULE__{drafts: drafts} = recovery) do
+    drafts =
+      Map.new(drafts, fn {account, draft} ->
+        {account, %{draft | held: Map.new(draft.held, fn {address, held} -> {address, without_value(held)} end)}}
+      end)
+
+    %{recovery | drafts: drafts}
+  end
+
+  defp without_value(%{operation: operation, written: operation, kept: %{} = kept} = held),
+    do: %{held | kept: %{kept | edit: nil}}
+
+  defp without_value(held), do: held
+
   # Stored, or on its way: what it holds has to be emptied when the edit goes
   defp written?(%{written: written}), do: written != nil
 
@@ -268,6 +287,8 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp edit(_address, %{refused?: true}, _work), do: []
+  # Kept, and stored (`let_go/1`)
+  defp edit(_address, %{kept: %{edit: nil}}, nil), do: []
   defp edit(address, %{operation: operation}, nil), do: [%RecoveryEdit{address: address, operation: operation}]
   defp edit(_address, %{unread: kind}, _work) when kind != nil, do: []
   defp edit(_address, %{operation: operation, written: operation}, _work), do: []
