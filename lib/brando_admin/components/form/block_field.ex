@@ -679,8 +679,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       Enum.reduce(inputs, {socket, []}, fn input, {socket, apart} ->
         case take_input(socket, input) do
           {:ok, socket} -> {socket, apart}
-          {:apart, edit} -> {socket, [edit | apart]}
-          :gone -> {socket, [Recovery.apart(socket.assigns.block_field, input.uid, input) | apart]}
+          {:apart, edit} -> {socket, [{input, [edit]} | apart]}
+          :gone -> {socket, [{input, [Recovery.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
         end
       end)
 

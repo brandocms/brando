@@ -139,6 +139,7 @@ export default function draftRecovery(hook) {
     if (!ours(event)) return
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget)
+    if (event.hold) buffer.hold(event.hold)
     const left = buffer.left()
     if (left) send(left)
     showPending()

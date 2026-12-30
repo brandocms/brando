@@ -502,15 +502,37 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def unavailable_assets(socket, _fields), do: socket
 
   @doc """
-  Edits this form can't make in the live entry, kept as a draft their author is
-  offered: typed offline into a shared text that has moved on, or in a tab
-  that edits no more. `edits` is `[{address, value, streams}]`. `entry_id` is
-  the entry's, for one that was saved since the page was opened for a new one.
-  """
-  def keep_apart(socket, edits, entry_id \\ nil)
-  def keep_apart(_socket, [], _entry_id), do: :ok
+  Inputs of a page whose edits this form can't make in the live entry, kept as
+  a draft their author is offered: typed offline into a shared text that has
+  moved on, or in a tab that edits no more. `typed` has each input
+  (`Form.TypedInput`) with its edits, `[{address, value, streams}]`. `entry_id`
+  is the entry's, for one that was saved since the page was opened for a new one.
 
-  def keep_apart(socket, edits, entry_id) do
+  Returns the inputs that are stored, and those that aren't: the write failed, or
+  their editor may not have them stored, by the rules any edit is accepted by. The
+  page goes on holding those.
+  """
+  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}], term()) :: {[map()], [map()]}
+  def keep_apart(socket, typed, entry_id \\ nil) do
+    {allowed, refused} = Enum.split_with(typed, permitted_edits(socket, typed))
+    edits = Enum.flat_map(allowed, &elem(&1, 1))
+    {kept, left} = if store_apart(socket, edits, entry_id) == :ok, do: {allowed, refused}, else: {[], typed}
+    {Enum.map(kept, &elem(&1, 0)), Enum.map(left, &elem(&1, 0))}
+  end
+
+  # Whether an input may be stored: every edit it has
+  defp permitted_edits(socket, typed) do
+    edits = for {_input, edits} <- typed, {address, value, _streams} <- edits, do: %{address: address, value: value}
+
+    case DraftOffer.permitted_edits(socket, edits, nil, &RecoveryAccess.typed?/4) do
+      {:ok, allowed} -> &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
+      :error -> fn _typed -> false end
+    end
+  end
+
+  defp store_apart(_socket, [], _entry_id), do: :ok
+
+  defp store_apart(socket, edits, entry_id) do
     if header = SharedText.header(socket) do
       header = if entry_id, do: %{header | entry_id: entry_id, creation_id: nil}, else: header
       id = Ecto.UUID.generate()

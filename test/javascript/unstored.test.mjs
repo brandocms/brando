@@ -284,6 +284,32 @@ test('what the server keeps for the editor to look at is let go of here', () => 
   assert.deepEqual(again(buffer).map(({ name }) => name), ['page[uri]'])
 })
 
+test('what the server could put nowhere stays, whatever else is stored, and is not sent again by itself', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const [title, uri] = ['title', 'uri'].map(name => input(main, `page[${name}]`, 'Offline'))
+  buffer.typed(title, 's:1')
+  buffer.typed(uri, 's:2')
+  title.isConnected = false
+  const { number, inputs } = buffer.again()
+  title.value = 'Typed since'
+  buffer.typed(uri, 's:3')
+
+  const other = { key: 'theirs', form: 'b1', name: 'entry_block[block][description]', value: 'From another tab', stamp: 't:1' }
+  buffer.hold([...inputs, other])
+  buffer.stored(number)
+  buffer.stored(undefined)
+  assert.equal(buffer.left(), null)
+
+  const sent = buffer.again()
+  assert.deepEqual(sent.inputs.map(({ name, stamp }) => [name, stamp]), [
+    ['page[title]', 's:1'], ['page[uri]', 's:3'], ['entry_block[block][description]', 't:1'],
+  ])
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.inputs[2])), other)
+  buffer.stored(sent.number)
+  assert.equal(buffer.waiting, false)
+})
+
 test('passwords, files, internal inputs and those with an event of their own are never held', () => {
   const main = form()
   const buffer = unstored(() => main)

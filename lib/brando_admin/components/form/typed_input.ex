@@ -14,7 +14,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       field: they have no typing of their own, and go with their source;
     * `:stamp` — which input of the page it is, so that one that did arrive is
       not taken twice;
-    * `:key` — what the page calls it.
+    * `:key` — what the page calls it;
+    * `:sent` — all of it as the page sent it, which is how it gets it back.
   """
 
   alias Brando.EditSession.Rows, as: Registers
@@ -34,7 +35,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       form = if form == "main", do: :main, else: form
       stamp = Map.put(stamp, :again, true)
       typed = %{form: form, field: input["field"], path: path, rows: input["rows"], value: value, stamp: stamp, key: key}
-      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input)})]
+      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input), sent: input})]
     else
       _ -> []
     end

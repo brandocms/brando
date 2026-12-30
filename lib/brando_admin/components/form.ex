@@ -338,7 +338,7 @@ defmodule BrandoAdmin.Components.Form do
   # are inert, events that would change the entry are ignored
   # (`@read_only_events`), its block fields send no ops, uploads finishing
   # there are not attached (`LiveView.Form.Hooks`), and what its page typed
-  # offline goes to a draft the editing tab offers (`keep_typing_apart/2`).
+  # offline goes to a draft the editing tab offers (`keep_typing_apart/3`).
 
   # This tab's mode changed. A tab that came to edit takes what the other tab
   # handed over (`handover`): what its page had typed and not sent, and the
@@ -8356,8 +8356,11 @@ defmodule BrandoAdmin.Components.Form do
     do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
 
   defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id}, typed) when not is_nil(id) do
-    Drafts.keep_apart(socket, Enum.flat_map(typed.inputs, &typed_edit/1), id)
-    push_navigate(socket, to: schema.__admin_route__(:update, [id]))
+    case keep_typing_apart(socket, Enum.map(typed.inputs, &apart/1), id) do
+      {:ok, socket} -> push_navigate(socket, to: schema.__admin_route__(:update, [id]))
+      # What this page still holds would be gone with it
+      {:error, socket} -> assign(socket, :typed_waiting, nil)
+    end
   end
 
   defp take_waiting(socket, returned, typed) do
@@ -8380,10 +8383,8 @@ defmodule BrandoAdmin.Components.Form do
   # is the page's for the push they came in, nil when another tab sent them.
   defp take_typing(socket, inputs, number \\ nil)
 
-  defp take_typing(%{assigns: %{tab_editing?: false}} = socket, inputs, _number) do
-    keep_typing_apart(socket, Enum.flat_map(inputs, &typed_edit/1))
-    forget_typing(socket, inputs)
-  end
+  defp take_typing(%{assigns: %{tab_editing?: false}} = socket, inputs, _number),
+    do: socket |> keep_typing_apart(Enum.map(inputs, &apart/1)) |> elem(1)
 
   defp take_typing(socket, inputs, number) do
     streams = socket.assigns[:stored_streams] || %{}
@@ -8398,7 +8399,7 @@ defmodule BrandoAdmin.Components.Form do
       send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "take_inputs", inputs: inputs)
     end
 
-    typed = %{fields: map_size(by_field), number: number, apart: apart ++ Enum.flat_map(gone, &typed_edit/1)}
+    typed = %{fields: map_size(by_field), number: number, apart: apart ++ Enum.map(gone, &apart/1)}
     socket |> assign(:typed_in_blocks, typed) |> typing_taken()
   end
 
@@ -8411,7 +8412,7 @@ defmodule BrandoAdmin.Components.Form do
     else
       event = TypedInput.event(input, socket.assigns.singular)
       {:noreply, socket} = event |> with_shown(socket) |> validate(socket)
-      if typed_in?(socket, address, input), do: {socket, apart}, else: {socket, apart ++ typed_edit(input)}
+      if typed_in?(socket, address, input), do: {socket, apart}, else: {socket, apart ++ [apart(input)]}
     end
   end
 
@@ -8436,13 +8437,13 @@ defmodule BrandoAdmin.Components.Form do
   defp typed_in?(socket, ["rows" | _] = address, input), do: EntryRows.holds?(socket, address, input.value)
   defp typed_in?(socket, address, input), do: SharedText.holds?(socket, address, input.value)
 
-  defp typed_edit(input) do
-    streams = %{input.stamp.stream => input.stamp.sequence}
-
-    if input.form == :main,
-      do: for({address, value} <- TypedInput.edits(input), do: {address, value, streams}),
-      else: [BlockField.Recovery.apart(input.field, input.form, input)]
+  # An input that can't go into the form, with its edits as a draft has them
+  defp apart(%{form: :main, stamp: stamp} = input) do
+    streams = %{stamp.stream => stamp.sequence}
+    {input, for({address, value} <- TypedInput.edits(input), do: {address, value, streams})}
   end
+
+  defp apart(input), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
 
   defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
     do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()
@@ -8450,7 +8451,7 @@ defmodule BrandoAdmin.Components.Form do
   defp block_inputs_taken(socket, _apart), do: socket
 
   defp typing_taken(%{assigns: %{typed_in_blocks: %{fields: 0, number: number, apart: apart}}} = socket) do
-    keep_typing_apart(socket, apart)
+    {_, socket} = keep_typing_apart(socket, apart)
     tell_received(socket, %{"push" => number})
     socket = assign(socket, :typed_in_blocks, nil)
     if apart == [], do: socket, else: Drafts.refresh(socket)
@@ -8467,16 +8468,31 @@ defmodule BrandoAdmin.Components.Form do
       do: send_update(__MODULE__, id: socket.assigns.id, event: "push_received", number: number)
   end
 
-  defp keep_typing_apart(_socket, []), do: :ok
+  # What can't go into the form goes to a draft that its editor is offered. The
+  # page lets go of what is stored there, and of nothing else: the rest is its
+  # to hold, also what another tab typed, and the editor is told.
+  defp keep_typing_apart(socket, apart, entry_id \\ nil)
+  defp keep_typing_apart(socket, [], _entry_id), do: {:ok, socket}
 
-  defp keep_typing_apart(socket, edits) do
-    Drafts.keep_apart(socket, edits)
-    Tabs.offer_copy()
+  defp keep_typing_apart(socket, apart, entry_id) do
+    {kept, left} = Drafts.keep_apart(socket, apart, entry_id)
+    if kept != [], do: Tabs.offer_copy()
+    socket = forget_typing(socket, kept, Enum.map(left, & &1.sent))
+
+    if left == [],
+      do: {:ok, socket},
+      else:
+        {:error,
+         push_event(socket, "b:alert", %{
+           title: gettext("Not saved"),
+           message: gettext("Recovery copy could not be saved — keep this editor open"),
+           type: "error"
+         })}
   end
 
-  # The page lets go of what is kept elsewhere
-  defp forget_typing(socket, inputs),
-    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, forget: Enum.map(inputs, & &1.key)})
+  # The page lets go of what is kept elsewhere, and holds `left`
+  defp forget_typing(socket, inputs, left \\ []),
+    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, forget: Enum.map(inputs, & &1.key), hold: left})
 
   defp keep_omitted(socket, changeset, source, working_copy) when working_copy in [nil, false] do
     case SharedText.keep_missing(socket, changeset, source) do

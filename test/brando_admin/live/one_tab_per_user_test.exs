@@ -17,9 +17,11 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
   # A browser tab: its id is in sessionStorage and goes with every join,
   # which it counts.
-  defp open(conn, path, tab) do
+  defp open(conn, path, tab), do: open_form(conn, path, tab, "page_form")
+
+  defp open_form(conn, path, tab, id) do
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    {view, _html} = conn |> Phoenix.LiveViewTest.put_connect_params(params) |> live_form(path)
+    {view, _html} = conn |> Phoenix.LiveViewTest.put_connect_params(params) |> live_form(path, id)
     view
   end
 
@@ -265,6 +267,34 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert Brando.Repo.get!(Page, c.page.id).title == "Om oss"
   end
 
+  test "typing that can't be kept for the editor stays with its page, which says so", c do
+    b = open(c.conn, c.path, "tab-b")
+    take_over(b, c.a)
+    # Deleted for good, by somebody else
+    Brando.Repo.delete!(c.page)
+    typed = typed_input("page[title]", "Typed offline")
+    answer(c.a, [typed])
+    assert_push_event(c.a, "b:recovery", %{forget: [], hold: [^typed]})
+    assert_push_event(c.a, "b:alert", %{type: "error"})
+    assert stored_edits(c.current_user) == %{}
+  end
+
+  test "a value no draft may hold is stored nowhere, and stays with its page", c do
+    entry = Brando.Repo.insert!(%Brando.SelectCreateTest.Category{title: "Original", note: "Stored"})
+    path = "/admin/categories/update/#{entry.id}"
+    [a, b] = for tab <- ["category-a", "category-b"], do: open_form(c.conn, path, tab, "category_form")
+    b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    assert_released(a)
+    hand_typing(a, "category_form", [])
+    await_mode(b, :editing)
+
+    [title, note] = typed = for name <- ~w(title note), do: typed_input("category[#{name}]", "Typed offline")
+    title_key = title["key"]
+    hand_typing(a, "category_form", typed)
+    assert_push_event(a, "b:recovery", %{forget: [^title_key], hold: [^note]})
+    assert stored_edits(c.current_user) == %{["title"] => %{"title" => "Typed offline"}}
+  end
+
   test "the tab that takes over has the picks made with the options still open", c do
     alias Brando.Content.ModuleSet
 
@@ -272,15 +302,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     set = Brando.Repo.insert!(%ModuleSet{title: "Set", creator_id: c.current_user.id})
     path = "/admin/config/content/module_sets/update/#{set.id}"
 
-    open_set = fn tab ->
-      {view, _} =
-        c.conn |> Phoenix.LiveViewTest.put_connect_params(%{"brando_tab" => tab}) |> live_form(path, "module_set_form")
-
-      view
-    end
-
-    a = open_set.("set-a")
-    b = open_set.("set-b")
+    [a, b] = for tab <- ["set-a", "set-b"], do: open_form(c.conn, path, tab, "module_set_form")
     a |> element("#module_set_module_set_modules-field-base button.button-edit") |> render_click()
     a |> element("button.multiselect-option[value='#{hero.id}']") |> render_click()
 

@@ -323,6 +323,21 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       restore(view)
       assert field(view, "title") == "Autumn campaign, on"
     end
+
+    test "stays open with what it typed when the entry its first save made is gone", %{conn: conn, current_user: user} do
+      view = mount(conn)
+      html = type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+      save(view)
+      assert_redirect(view, 5_000)
+      saved = Repo.delete!(Repo.get_by!(Page, uri: "autumn-campaign"))
+
+      view = mount(conn)
+      typed = typed_input("page[title]", "Autumn campaign, on")
+      page_returns(view, html, "page_form", [typed])
+      assert_push_event(view, "b:recovery", %{forget: [], hold: [^typed]})
+      refute_redirected(view, path(saved))
+      assert stored_edits(user) == %{}
+    end
   end
 
   describe "whole copies from an earlier release" do

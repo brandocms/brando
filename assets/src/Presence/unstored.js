@@ -181,7 +181,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      entry.sent = push
+      Object.assign(entry, { sent: push, refused: false })
       const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
       return { key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) }
     })
@@ -243,8 +243,8 @@ export default function unstored(main, number = counter()) {
     // What no push will carry any more: its input was taken out of the page, or
     // is another row's, before its own went. Null when there is none.
     left() {
-      const gone = ([key, { input, sent }]) =>
-        sent === null && (input.isConnected === false || placeOf(input)?.key !== key)
+      const gone = ([key, { input, sent, refused }]) =>
+        sent === null && !refused && (input.isConnected === false || placeOf(input)?.key !== key)
       const held = [...entries].filter(gone)
       return held.length ? carry(held) : null
     },
@@ -252,6 +252,15 @@ export default function unstored(main, number = counter()) {
     // Without a connection nothing is on its way
     lost() {
       for (const entry of entries.values()) entry.sent = null
+    },
+
+    // These could go nowhere, this page's or what another tab handed over. The
+    // server stores none of it: it is sent again when the page is back.
+    hold(inputs) {
+      for (const sent of inputs) {
+        const held = entries.get(sent.key)
+        if (!held || held.stamp === sent.stamp) entries.set(sent.key, { ...sent, ...held, sent: null, refused: true })
+      }
     },
 
     // The server has these in another place, where the editor is offered them

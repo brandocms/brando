@@ -198,6 +198,20 @@ test('what the server keeps elsewhere is let go of', t => {
   assert.equal(e.unloads(), false)
 })
 
+test('what the server could not keep warns on leaving, and is sent when the page is back again', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  const { push, inputs } = e.sent.at(-1)
+  e.tell({ forget: [], hold: inputs })
+  e.tell({ stored: push })
+  assert.equal(e.unloads(), true)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(e.again(), [[['page[title]', 'A']], [['page[title]', 'A']]])
+})
+
 test('a tab that another one takes over from sends what it has, first what its widgets hold back', t => {
   const main = form('main')
   const e = editor(t, { main })
