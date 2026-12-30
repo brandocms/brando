@@ -172,6 +172,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {_now, []} = again(values, saved, [], account: @ann, unasked: true)
     end
 
+    test "what an empty slot was given leaves what a colleague has set in it since" do
+      slot = %Ref{id: 3, uid: "r", name: "it", data: %Blocks.MediaBlock{type: "media"}}
+      rows = [entry_block("a", 1, refs: [slot])]
+      set = fn changes -> {:set_fields, "a", for({path, value} <- changes, do: {in_slot(path), value}), nil} end
+
+      ops = [
+        {set.([{["data"], %{"fetchpriority" => "auto"}}, {["type"], "picture"}]), by(@ann)},
+        {set.([{["data", "img_class"], "Bob's"}]), by(@bob)}
+      ]
+
+      bobs = [{set.([{["type"], "picture"}, {["data", "img_class"], "Bob's"}]), by(@bob)}]
+
+      for unasked <- [true, false] do
+        # The kind that both gave it is on offer until it is saved
+        {back, ["a"]} =
+          rows |> stored(state(rows, ops), @ann) |> again(rows, bobs, account: @ann, unasked: unasked)
+
+        assert [%{"data" => data}] = back.diffs["a"]["block"]["refs"]
+        assert data == %{"type" => "picture", "data" => %{"fetchpriority" => "auto", "img_class" => "Bob's"}}
+      end
+    end
+
+    defp in_slot(path), do: ["block", {:at, "refs", {"id", 3}, [%{"id" => 3}]}, {:map, "data", %{}} | path]
+
     test "a block or a variable that is gone is not made again" do
       rows = [entry_block("a", 1, vars: vars([{"title", "Old"}])), entry_block("b", 2)]
       state = state(rows, [{set_var("a", "title", "Ann"), by(@ann)}])

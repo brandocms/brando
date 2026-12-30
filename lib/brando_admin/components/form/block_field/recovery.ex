@@ -1010,15 +1010,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   # A row that was added can be there: somebody else has changed something in it,
   # and that is back before it, or it took the place of a saved one with its name,
-  # as the ones of a revision do. So can a gallery that isn't saved. What it holds
-  # is put in that then.
+  # as the ones of a revision do. So can a gallery that isn't saved, and the data of
+  # what an empty slot was given. What it holds is put in that then.
   defp pieces(%{"new" => true} = part, _saved, _shown), do: [part]
 
   defp pieces(%{"at" => at, "value" => %{} = value} = part, saved, shown) do
     there = saved_part(shown, at)
     unsaved? = List.last(at) == "gallery" and value["id"] == nil and there["id"] == nil
+    in_kind? = List.last(at) == "data" and part["kind"] != nil and part["kind"] == kind(shown, at)
 
-    if is_map(there) and (unsaved? or is_tuple(List.last(at))) do
+    if is_map(there) and (unsaved? or in_kind? or is_tuple(List.last(at))) do
       others =
         for {at, other} <- differences(value, there, at), other not in [:only_there, :no_place], do: part(at, other)
 
