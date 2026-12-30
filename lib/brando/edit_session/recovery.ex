@@ -50,13 +50,15 @@ defmodule Brando.EditSession.Recovery do
   One edit as it is now. `mark` changes with it. `read` gives its value, the
   stored value it was made over and its label, and is asked only for an edit
   that is to be written. `gone?` when it is in something somebody else took out:
-  no save has it. `module` is the one a block follows.
+  no save has it. `left?` when the entry has been written without that since.
+  `module` is the one a block follows.
   """
   @type edit :: %{
           required(:mark) => term(),
           required(:streams) => map(),
           required(:read) => (-> {map(), String.t() | nil, String.t() | nil}),
           optional(:gone?) => boolean(),
+          optional(:left?) => boolean(),
           optional(:module) => map()
         }
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
@@ -117,6 +119,7 @@ defmodule Brando.EditSession.Recovery do
           operation: next,
           mark: mark,
           module: edit[:module],
+          left?: edit[:left?] == true,
           written: written,
           refused?: false,
           unread: nil,
@@ -156,6 +159,25 @@ defmodule Brando.EditSession.Recovery do
       end)
     end)
   end
+
+  @doc """
+  With nothing on its way any more: what is kept and stored needs no value now,
+  which holds on to the block it was in.
+  """
+  @spec let_go(t()) :: t()
+  def let_go(%__MODULE__{drafts: drafts} = recovery) do
+    drafts =
+      Map.new(drafts, fn {account, draft} ->
+        {account, %{draft | held: Map.new(draft.held, fn {address, held} -> {address, without_value(held)} end)}}
+      end)
+
+    %{recovery | drafts: drafts}
+  end
+
+  defp without_value(%{operation: operation, written: operation, kept: %{} = kept} = held),
+    do: %{held | kept: %{kept | edit: nil}}
+
+  defp without_value(held), do: held
 
   # Stored, or on its way: what it holds has to be emptied when the edit goes
   defp written?(%{written: written}), do: written != nil
@@ -265,6 +287,8 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp edit(_address, %{refused?: true}, _work), do: []
+  # Kept, and stored (`let_go/1`)
+  defp edit(_address, %{kept: %{edit: nil}}, nil), do: []
   defp edit(address, %{operation: operation}, nil), do: [%RecoveryEdit{address: address, operation: operation}]
   defp edit(_address, %{unread: kind}, _work) when kind != nil, do: []
   defp edit(_address, %{operation: operation, written: operation}, _work), do: []
@@ -450,7 +474,7 @@ defmodule Brando.EditSession.Recovery do
 
   @doc """
   Whether an account's work goes to the draft `id` now. One with nothing in it but
-  what is kept (`keep/3`) is for its author to look at.
+  what is kept (`held?/2`) is for its author to look at.
   """
   @spec writes?(t(), Ecto.UUID.t()) :: boolean()
   def writes?(%__MODULE__{drafts: drafts} = recovery, id),
@@ -478,11 +502,11 @@ defmodule Brando.EditSession.Recovery do
     end
   end
 
-  @doc "Whether `account` has unsaved work, stored or not, beside what is kept for it (`keep/3`)."
+  @doc "Whether `account` has unsaved work, stored or not, beside what is kept for it (`keep/3`, `left?`)."
   @spec held?(t(), account()) :: boolean()
   def held?(%__MODULE__{drafts: drafts}, account) do
     case drafts do
-      %{^account => %{held: held}} -> Enum.any?(held, fn {_address, held} -> held.kept == nil end)
+      %{^account => %{held: held}} -> Enum.any?(held, fn {_, held} -> held.kept == nil and not held.left? end)
       _ -> false
     end
   end

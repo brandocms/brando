@@ -8,14 +8,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     * `"inserted"` — the block, when it is theirs and not saved: whole, without
       the fields somebody else changed last. With `"parent"`, `"after"` and
-      `"at"`, its place;
+      `"at"`, its place, and in `"theirs"` the rows others have in it;
     * `"removed"` — they took a saved block out. What was in it and is somewhere
       else now, by whoever moved it, is not gone: `"left"` has its place, by uid;
     * `"place"` — they moved it: `"parent"`, `"after"` and `"at"`;
     * `"fields"` — what they changed in it: each with its address (`"at"`),
       the `"value"`, the checksum of the saved value they changed (`"base"`),
       for a list the names of the rows it had (`"was"`), and in a ref's data its
-      type (`"kind"`): as any other the value would be lost. Rows are named by
+      type (`"kind"`): as any other the value would be lost. `"taken"` when it was
+      in a row somebody else took out (`Ops.rows_out/1`). Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -23,7 +24,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   Text the session merged is in the work of everyone who has typed in it. A
   block somebody took out goes on holding what others had in it (`:gone?` in
-  their edits): that it isn't there says nothing of theirs.
+  their edits): that it isn't there says nothing of theirs. So does a block
+  somebody took a row out of.
 
   The session has no rows, only their structure. What was saved is read by the
   editor who makes the change (`saved_parts/2`), and by whoever writes the rows
@@ -136,9 +138,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   """
   @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
-    gone = for {state, authors, remover} <- Ops.taken_out(state), do: {state, authors, &(&1 != remover), %{gone?: true}}
+    gone =
+      for {state, authors, remover} <- Ops.taken_out(state),
+          do: {state, authors, &(&1 != remover), &Map.put(&1, :gone?, true)}
 
-    for {state, authors, whose?, gone} <- gone ++ [{state, authors, fn _author -> true end, %{}}],
+    rows =
+      for {state, authors, remover, written?} <- Ops.rows_out(state),
+          do: {state, authors, &(&1 != remover), &row_out(&1, written?)}
+
+    for {state, authors, whose?, as_gone} <- [{state, authors, fn _author -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
         {author, _form} = account <- accounts(marks),
         whose?.(author),
@@ -146,11 +154,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       work ->
         edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
         streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
-        edit = edit |> Map.put(:streams, streams) |> Map.merge(gone)
+        edit = edit |> Map.put(:streams, streams) |> as_gone.()
         address = ["blocks", to_string(field), uid]
-        Map.update(work, account, %{address => edit}, &Map.put(&1, address, edit))
+        Map.update(work, account, %{address => edit}, &Map.update(&1, address, edit, fn first -> both(first, edit) end))
     end
   end
+
+  # What was in a row that somebody took out
+  defp row_out(edit, written?) do
+    read = fn ->
+      {%{"fields" => fields} = value, nil, nil} = edit.read.()
+      {%{value | "fields" => Enum.map(fields, &Map.put(&1, "taken", true))}, nil, nil}
+    end
+
+    Map.merge(edit, %{mark: {edit.mark, written?}, read: read, gone?: true, left?: written?})
+  end
+
+  # With what the account has in the block beside it. Last of its fields, it puts
+  # the row back also when the list without it is the account's.
+  defp both(first, row) do
+    read = fn ->
+      {{value, nil, nil}, {%{"fields" => taken}, nil, nil}} = {first.read.(), row.read.()}
+      fields = List.wrap(value["fields"])
+      typed = Enum.map(fields, & &1["at"])
+      {Map.put(value, "fields", fields ++ Enum.reject(taken, &(&1["at"] in typed))), nil, nil}
+    end
+
+    [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and row[flag]
+    Map.merge(first, %{mark: {first.mark, row.mark}, read: read, gone?: gone?, left?: left?})
+  end
+
+  @doc "Whether the work in a block has a new row that somebody took out, which nobody puts back unasked."
+  @spec row_taken?(map()) :: boolean()
+  def row_taken?(value), do: Enum.any?(value["fields"] || [], &(&1["taken"] == true and is_list(List.last(&1["at"]))))
 
   @doc "The fields `op` sets: `{uid, address}`, named from the block."
   @spec changed(Ops.op()) :: [{Ops.uid(), [Authors.step()]}]
@@ -239,7 +275,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     cond do
       is_map_key(mine, :inserted) and Ops.known?(state, uid) ->
-        Map.put(placed, "inserted", whole(diff, uid, marks, account))
+        own = whole(diff, uid, marks, account)
+        theirs = for {address, _new?} <- Ops.taken_rows(diff, own), do: dump_address(address)
+        placed |> Map.put("inserted", own) |> Map.merge(if(theirs == [], do: %{}, else: %{"theirs" => theirs}))
 
       Ops.known?(state, uid) ->
         place = if placed, do: %{"place" => placed}, else: %{}
@@ -635,7 +673,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     cond do
       not (is_nil(parent) or Ops.known?(now, parent)) -> {[], false}
       not Ops.known?(now, uid) -> {[insertion.()], true}
-      now.parents[uid] == parent -> content_ops(params, uid, now, ctx)
+      now.parents[uid] == parent -> content_ops(value, uid, now, ctx)
       # taken out, and brought back somewhere else as a new one
       value["removed"] -> {[{:delete, uid}, insertion.()], true}
       true -> {[], false}
@@ -694,51 +732,86 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     if parent, do: %{now | child_order: Map.update(now.child_order, parent, [], &List.delete(&1, uid))}, else: now
   end
 
-  # Who changed it, the draft or what is there, is not for us to say unasked
-  defp content_ops(params, uid, now, ctx) do
-    {_saved, stored, shown} = there(uid, now, ctx)
-
-    fields =
-      for {address, value} <- others(params, shown, []), address = Enum.reverse(address) do
-        put_known(%{"at" => with_ids(address, stored), "value" => value, "base" => nil}, "kind", kind(params, address))
-      end
+  # Who changed it, the draft or what is there, is not for us to say unasked. Nor
+  # can we ever say whether a row that only what is there has was taken out by the
+  # draft's author, or added by somebody since.
+  defp content_ops(value, uid, now, ctx) do
+    {fields, complete?} = differences(value, uid, now, ctx)
+    {moves, placed?} = if moved?(value, uid, now), do: placement(value, uid, now, ctx), else: {[], true}
 
     cond do
-      fields == [] -> {[], true}
+      fields == [] and moves == [] -> {[], complete? and placed?}
       ctx.unasked? -> {[], false}
-      true -> set_fields(fields, uid, now, ctx)
+      true -> with {ops, set?} <- set_fields(fields, uid, now, ctx), do: {moves ++ ops, set? and complete? and placed?}
     end
   end
 
-  # The values of a block or a row that are others there, and the rows that
-  # aren't there. Rows of one name are told by their place, and what is another
-  # value in one finds none: it can't be told for certain
+  # As fields, and whether that is all of it
+  defp differences(%{"inserted" => params} = value, uid, now, ctx) do
+    {_saved, stored, shown} = there(uid, now, ctx)
+    theirs = Enum.map(value["theirs"] || [], &load_address/1)
+    others = for {address, other} <- others(params, shown, []), do: {Enum.reverse(address), other}
+    {left, changed} = Enum.split_with(others, &match?({_address, :only_there}, &1))
+    fields = for {address, other} <- changed, do: changed_field(address, other, params, stored)
+    {fields, Enum.all?(left, fn {address, _} -> address in theirs end)}
+  end
+
+  defp changed_field(address, {:order, was, rows}, _params, stored),
+    do: %{"at" => with_ids(address, stored), "value" => rows, "was" => was, "base" => nil}
+
+  defp changed_field(address, value, params, stored),
+    do: put_known(%{"at" => with_ids(address, stored), "value" => value, "base" => nil}, "kind", kind(params, address))
+
+  # As long as something it was put after is there
+  defp moved?(%{"parent" => parent, "after" => before} = place, uid, now) do
+    siblings = if parent, do: now.child_order[parent], else: now.order
+
+    Enum.any?(before, &(is_nil(&1) or &1 in siblings)) and
+      position(without(now, uid), place) != Enum.find_index(siblings, &(&1 == uid))
+  end
+
+  # The values of a block or a row that are others there, the rows that aren't
+  # there, that only what is there has, or that are in another order. Rows of one
+  # name are told by their place, and what is another value in one finds none: it
+  # can't be told for certain
   defp others(%{} = params, there, above) do
     for {key, value} <- Map.drop(params, Ops.not_input()),
         other <- other(value, step(there, key), [key | above]),
         do: other
   end
 
-  defp other([%{} | _] = rows, there, [key | above]) do
+  defp other([%{} | _] = rows, there, [key | above] = address) do
     names = Enum.map(rows, &Ops.lasting_name(&1, key))
     there = List.wrap(there)
 
     if :none not in names and names == Enum.uniq(names),
-      do: Enum.flat_map(rows, &other_row(&1, there, key, above)),
+      do: Enum.flat_map(rows, &other_row(&1, there, key, above)) ++ other_list(names, there, address),
       else: by_place(Enum.zip(names, rows), there, key, above)
   end
+
+  defp other(none, [%{} | _] = there, address) when none in [nil, []], do: other_list([], there, address)
 
   defp other(%{} = value, %{} = there, address), do: others(value, there, address)
   defp other(value, there, address), do: differing(value, there, address)
 
   defp by_place(rows, there, key, above) do
     others = for {{name, row}, at} <- Enum.with_index(rows), do: {name, others(row, Enum.at(there, at), [])}
+    fewer = if length(rows) < length(there), do: [{[key | above], :only_there}], else: []
 
     cond do
       length(rows) == length(there) and Enum.all?(others, &match?({_name, []}, &1)) -> []
       Enum.any?(rows, &match?({:none, _row}, &1)) -> [{[key | above], Enum.map(rows, &elem(&1, 1))}]
-      true -> for {name, others} <- others, {at, value} <- others, do: {at ++ [{key, name} | above], value}
+      true -> for({name, others} <- others, {at, value} <- others, do: {at ++ [{key, name} | above], value}) ++ fewer
     end
+  end
+
+  # Refs are drawn in the order of their module
+  defp other_list(names, there, [key | above] = address) do
+    named = Enum.map(there, &{Ops.lasting_name(&1, key), Ops.identity_only(&1, key)})
+    was = for {name, row} <- named, name in names, do: row
+    now = for name <- names, {^name, row} <- named, do: row
+    only = for {name, _row} <- named, name not in names, do: {[{key, name} | above], :only_there}
+    if was == now or key == "refs", do: only, else: [{address, {:order, was, now}} | only]
   end
 
   defp other_row(row, there, key, above) do
@@ -784,7 +857,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
-    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown) and not overtaken?(&1, stored, marks, ctx)))
+    out = for %{"was" => was, "at" => at, "value" => value} <- fields, into: %{}, do: {at, was -- value}
+    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, out) and not overtaken?(&1, stored, marks, ctx)))
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     parts = Map.new(kept, &{&1["at"], []})
 
@@ -793,7 +867,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         {:set_field, uid, if(root?, do: ["block" | path], else: path), value, nil}
       end
 
-    {ops, left == []}
+    # A table takes no row back that somebody has removed from it
+    {ops, left == [] and not Enum.any?(ops, &Ops.removed_rows?(now, &1))}
   end
 
   defp put_kind(diff, %{"kind" => kind, "at" => address}), do: put_part(diff, kind_address(address), kind)
@@ -862,11 +937,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp with_ids([], _stored), do: []
 
   # The rows it is in are there, and one that was added isn't yet: a row with
-  # its name has been saved since, or is somebody else's
-  defp there?(address, stored) do
+  # its name has been saved since, or is somebody else's. Not so a picture that
+  # was picked again for one of those the draft takes out (`out`, by list).
+  defp there?(address, stored, out) do
     {last, above} = List.pop_at(address, -1)
-    named_once?(rows_of(above), stored) and (is_binary(last) or Ops.fetch_part(stored, address) == :error)
+    named_once?(rows_of(above), stored) and (is_binary(last) or free?(Ops.fetch_part(stored, address), above, last, out))
   end
+
+  defp free?(:error, _above, _row, _out), do: true
+  defp free?({:ok, row}, above, {key, _name}, out), do: Enum.any?(out[above ++ [key]] || [], &Ops.same_row?(&1, row))
 
   defp rows_of(address), do: address |> Enum.reverse() |> Enum.drop_while(&is_binary/1) |> Enum.reverse()
 
@@ -899,7 +978,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # The rows a list has. One that was added comes with its own part
   defp put_part(diff, [key], [%{} | _] = names) do
     rows = List.wrap(diff[key])
-    Map.put(diff, key, Enum.map(names, fn name -> Enum.find(rows, name, &Ops.same_row?(name, &1)) end))
+    Map.put(diff, key, Enum.map(names, fn name -> Enum.find(rows, name, &Ops.same_item?(&1, Ops.row_key(name, key))) end))
   end
 
   defp put_part(diff, [key], value), do: Map.put(diff, key, value)

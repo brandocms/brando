@@ -389,6 +389,21 @@ defmodule Brando.EditSession.RecoveryTest do
       assert stored([flush]) == [{@a, @block, nil}]
     end
 
+    test "holds on to no block once it is stored, and isn't emptied for it" do
+      edit = block_edit(1)
+      {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))
+      # The colleague's save came while it was being written, and that failed first
+      recovery = recovery |> Recovery.keep(@a, %{@block => edit}) |> store([flush], %{@a => {:error, :failed}})
+      {[flush], recovery} = recovery |> Recovery.let_go() |> plan_work(%{})
+      assert stored([flush]) == [{@a, @block, %{"fields" => ["Hers"]}}]
+
+      recovery = recovery |> store([flush]) |> Recovery.let_go()
+      refute inspect(recovery, limit: :infinity) =~ "#Function"
+      assert {[], _} = plan_work(recovery, %{})
+      {[flush], _} = plan_work(recovery, of_a(%{@copy => block_edit(2)}))
+      assert {@a, @block, nil} in stored([flush])
+    end
+
     test "is let go once a copy of its block has it" do
       edit = block_edit(1)
       {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))

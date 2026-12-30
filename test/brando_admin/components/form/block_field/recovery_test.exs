@@ -9,6 +9,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
+  alias Brando.Pages.Page
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -58,7 +61,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   # What is stored of the work of `account`, by uid
   defp stored(rows, state, account) do
     authors =
-      for {_state, gone, _by} <- Ops.taken_out(state),
+      for {_state, gone, _by} <- Ops.taken_out(state) ++ Enum.map(Ops.rows_out(state), &Tuple.delete_at(&1, 3)),
           reduce: state.authors,
           do: (all -> Map.merge(gone, all, fn _uid, a, b -> Map.merge(a, b) end))
 
@@ -212,6 +215,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       now = [entry_block("a", 1, table_rows: [row(@one), row(@two), row({3, "r3", "Three"})])]
       {state, []} = rows |> stored(state, @ann) |> again(now)
       assert Enum.sort(cells(state)) == Enum.sort([{2, nil}, {3, nil}, {"new", "New"}])
+    end
+
+    test "one that was added and that a colleague has removed since is refused where that is known" do
+      rows = [entry_block("a", 1, table_rows: [row(@one)])]
+      added = {list([@one], [@one, @new]), by(@ann)}
+      removed = {list([@one, @new], [@one]), by(@bob)}
+      values = stored(rows, state(rows, [added]), @ann)
+      assert {_, ["a"]} = Recovery.restore(values, rows, state(rows, [added, removed]), account: @ann)
+      assert {[_], []} = Recovery.restore(values, rows, state(rows, []), account: @ann)
     end
 
     test "an unsaved one of a colleague's is not in it, nor what they typed in mine" do
@@ -436,6 +448,220 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       {:ok, %{"block" => block}} = Ops.materialize_root(state, "n")
       assert [%{"id" => 7, "data" => %{"type" => "text", "data" => %{"text" => "Later"}}}] = block["refs"]
       assert [%{"sync_uid" => "new"}] = block["table_rows"]
+    end
+
+    # Its table, which was saved with both rows, and what was done to it after that
+    defp with_table(c, ops) do
+      set = &{:set_field, "n", ["block", "table_rows"], {:list, params(&1), params(&2)}, nil}
+      unsaved = for {_id, sync_uid, value} <- [@one, @two], do: {nil, sync_uid, value}
+      made = [c.inserted, {set.([], unsaved), by(@ann, 2)} | ops.(set, unsaved)]
+      saved = List.update_at(c.saved, 1, &put_in(&1.block.table_rows, Enum.map([@one, @two], fn row -> row(row) end)))
+      {stored(c.rows, state(c.rows, made), @ann), saved}
+    end
+
+    test "is refused while it has a row that was taken out after that", c do
+      {values, saved} = with_table(c, fn set, [one, two] -> [{set.([one, two], [one]), by(@ann, 3)}] end)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: true)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann)
+
+      # All of them
+      {values, saved} = with_table(c, fn set, rows -> [{set.(rows, []), by(@ann, 3)}] end)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann)
+    end
+
+    test "has its rows in the order they were given after that", c do
+      {values, saved} = with_table(c, fn set, rows -> [{set.(rows, Enum.reverse(rows)), by(@ann, 3)}] end)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: true)
+      {state, []} = again(values, saved)
+      {:ok, %{"block" => %{"table_rows" => rows}}} = Ops.materialize_root(state, "n")
+      assert Enum.map(rows, & &1["id"]) == [2, 1]
+    end
+
+    test "goes where it was moved after that", c do
+      values = stored(c.rows, state(c.rows, [c.inserted, {{:move, "n", 0}, by(@ann, 2)}]), @ann)
+      assert {[], ["n"]} = Recovery.restore(values, c.saved, state(c.saved, []), account: @ann, unasked: true)
+      {state, []} = again(values, c.saved)
+      assert state.order == ["n", "a"]
+      assert {[], []} = Recovery.restore(values, Enum.reverse(c.saved), state(Enum.reverse(c.saved), []), account: @ann)
+    end
+
+    test "is not refused for a row a colleague had in it", c do
+      {values, saved} =
+        with_table(c, fn set, [one, two] = rows -> [{set.(rows, [one, {nil, "bobs", "Bob"}, two]), by(@bob)}] end)
+
+      saved =
+        List.update_at(
+          saved,
+          1,
+          &put_in(&1.block.table_rows, Enum.map([@one, {3, "bobs", "Bob"}, @two], fn row -> row(row) end))
+        )
+
+      for unasked <- [false, true],
+          do: assert({[], []} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: unasked))
+    end
+  end
+
+  describe "the pictures of a gallery" do
+    setup do
+      objects = for {id, image, text} <- [{3, 20, "Saved"}, {4, 30, nil}], do: object(id, image, text)
+      data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{}}
+      ref = %Ref{id: 1, uid: "ref", name: "it", data: data, gallery_id: 9}
+      gallery = %Gallery{id: 9, config_target: "default", gallery_objects: objects}
+      {:ok, rows: [entry_block("a", 1, refs: [%{ref | gallery: gallery}])], gallery: gallery}
+    end
+
+    defp object(id, image, text), do: %GalleryObject{id: id, image_id: image, config: text && %{"alt" => text}}
+
+    # What an editor's form sends when it shows `now` in the ref where it had `was`
+    defp pictures(rows, was, now) do
+      [before, after_it] =
+        for gallery <- [was, now] do
+          %{block: block} = hd(rows)
+          ref = %{hd(block.refs) | gallery: gallery, gallery_id: gallery && gallery.id}
+          Ecto.Changeset.change(%Page.Blocks{block_id: block.id, block: %{block | refs: [ref]}})
+        end
+
+      {:ok, op} = Ops.field_op(before, after_it, "a")
+      op
+    end
+
+    defp shown(state) do
+      %{"gallery" => %{"gallery_objects" => objects}} = hd(state.diffs["a"]["block"]["refs"])
+      for object <- objects, do: {object["id"], to_string(object["image_id"]), object["config"]["alt"]}
+    end
+
+    test "one that was added comes back whole", %{rows: rows, gallery: %{gallery_objects: saved} = gallery} do
+      op = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 40, "Ann's") | saved]})
+      {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
+      assert [{nil, "40", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
+    end
+
+    test "one that is taken out and picked again is the new one, whole", %{
+      rows: rows,
+      gallery: %{gallery_objects: saved} = gallery
+    } do
+      for text <- ["Ann's", "Saved", nil] do
+        left = %{gallery | gallery_objects: tl(saved)}
+        picked = %{left | gallery_objects: [object(nil, 20, text) | tl(saved)]}
+        ops = [{pictures(rows, gallery, left), by(@ann)}, {pictures(rows, left, picked), by(@ann, 2)}]
+        {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+        assert [{nil, "20", ^text}, {4, _, _}] = shown(state)
+      end
+    end
+
+    test "in a gallery that is made new are the ones it has", %{rows: rows, gallery: gallery} do
+      new = %Gallery{config_target: "default", gallery_objects: [object(nil, 20, "Ann's")]}
+      ops = [{pictures(rows, gallery, nil), by(@ann)}, {pictures(rows, nil, new), by(@ann, 2)}]
+      {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+      assert [{nil, "20", "Ann's"}] = shown(state)
+    end
+  end
+
+  describe "rows somebody has taken out of a block" do
+    setup do
+      text = &%Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: &1}}
+
+      refs =
+        for {name, id} <- [{"body", 1}, {"aside", 2}], do: %Ref{id: id, uid: "ref-#{name}", name: name, data: text.(name)}
+
+      table = for {id, uid, value} <- [@one, @two], do: row({id, uid, value})
+      {:ok, rows: [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old"}]), refs: refs, table_rows: table)]}
+    end
+
+    @cell [{:at, "vars", {"id", "200"}, []}, "value"]
+
+    # What Ann typed in a row of each list, and the list without the row
+    defp typed_and_taken(rows) do
+      block = Ops.block_params(hd(rows).block)
+      text = ["block", {:at, "refs", {"id", "2"}, []}, {:map, "data", %{"type" => "text", "data" => %{}}}, "data", "text"]
+
+      for {list, path} <- [
+            {"vars", ["block", {:at, "vars", {"id", "2"}, []}, "value"]},
+            {"refs", text},
+            {"table_rows", ["block", {:at, "table_rows", {"id", "2"}, []} | @cell]}
+          ] do
+        now = block[list]
+        {{:set_field, "a", path, "Ann", nil}, {:set_field, "a", ["block", list], {:list, now, [hd(now)]}, nil}, list}
+      end
+    end
+
+    test "leave their author what they typed in one", %{rows: rows} do
+      for {{:set_field, "a", path, _, nil} = typed, taken, list} <- typed_and_taken(rows) do
+        before = state(rows, [{typed, by(@ann)}])
+        state = apply_all(before, [{taken, by(@bob)}])
+        assert %{"a" => %{"fields" => [%{"value" => "Ann"}]}} = values = stored(rows, state, @ann)
+        was = put_in(stored(rows, before, @ann), ["a", "fields", Access.all(), "taken"], true)
+        assert values == was
+        refute inspect(stored(rows, state, @bob)) =~ "Ann"
+
+        # Bob leaves without saving, and she has it back
+        assert {again, []} = again(values, rows)
+        assert Ops.fetch_part(again.diffs["a"], Authors.address(path)) == {:ok, "Ann"}
+        assert length(again.diffs["a"]["block"][list]) == 2
+        # Bob saves: it has no place any more, and is hers to look at
+        gone =
+          List.update_at(
+            rows,
+            0,
+            &update_in(&1.block, fn b -> Map.update!(b, String.to_atom(list), fn l -> [hd(l)] end) end)
+          )
+
+        assert {_, ["a"]} = again(values, gone)
+      end
+    end
+
+    test "leave their author what they typed in one when the entry is written without it elsewhere", %{rows: rows} do
+      for {typed, _taken, list} <- typed_and_taken(rows) do
+        before = state(rows, [{typed, by(@ann)}])
+
+        written =
+          List.update_at(
+            rows,
+            0,
+            &update_in(&1.block, fn b -> Map.update!(b, String.to_atom(list), fn l -> [hd(l)] end) end)
+          )
+
+        {state, []} = Ops.carry(before, Ops.from_entry_blocks(rows), Ops.from_entry_blocks(written))
+        assert %{"a" => %{"fields" => [%{"value" => "Ann", "taken" => true}]}} = stored(written, state, @ann)
+        {state, []} = Ops.carry(before, Ops.from_entry_blocks(rows), Ops.from_entry_blocks(rows))
+        assert state.row_bins == %{}
+      end
+    end
+
+    test "are gone from their author's work when they took them out themselves", %{rows: rows} do
+      for {typed, taken, _list} <- typed_and_taken(rows) do
+        state = state(rows, [{typed, by(@ann)}, {taken, by(@ann, 2)}])
+        refute inspect(stored(rows, state, @ann)) =~ ~s("Ann")
+      end
+    end
+
+    test "are their author's again when they are back as they were, and nobody's once that is saved", %{rows: rows} do
+      for {typed, {:set_field, "a", path, {:list, _, left}, nil} = taken, list} <- typed_and_taken(rows) do
+        before = state(rows, [{typed, by(@ann)}])
+        with_text = before.diffs["a"]["block"][list]
+        state = apply_all(before, [{taken, by(@bob)}])
+        # A table never takes a row back that somebody has removed
+        back = {:set_field, "a", path, {:list, left, with_text}, nil}
+        state = apply_all(state, [{back, by(@bob, 2)}, {back, by(@bob, 3)}])
+        assert %{"a" => %{"fields" => fields}} = stored(rows, state, @ann)
+        assert [%{"value" => "Ann"}] = Enum.filter(fields, &(&1["value"] == "Ann"))
+        assert state.row_bins == if(list == "table_rows", do: state.row_bins, else: %{})
+      end
+    end
+
+    test "leave a new row and a new block of a colleague's whole", %{rows: rows} do
+      new = %{"key" => "new", "type" => "string", "value" => "Ann's"}
+      saved = Ops.block_params(hd(rows).block)["vars"]
+      list = &{:set_field, &1, ["block", "vars"], {:list, &2, &3}, nil}
+      state = state(rows, [{list.("a", saved, saved ++ [new]), by(@ann)}, {list.("a", saved ++ [new], saved), by(@bob)}])
+      assert {state, []} = rows |> stored(state, @ann) |> again(rows)
+      assert "Ann's" in Enum.map(state.diffs["a"]["block"]["vars"], & &1["value"])
+
+      vars = [%{"key" => "one", "value" => "1"}, %{"key" => "two", "value" => "2"}]
+      insert = {:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "vars" => vars}}}
+      state = state(rows, [{insert, by(@ann)}, {list.("n", vars, tl(vars)), by(@bob)}])
+      assert {state, []} = rows |> stored(state, @ann) |> again(rows)
+      assert Enum.sort(Enum.map(state.diffs["n"]["block"]["vars"], & &1["value"])) == ["1", "2"]
     end
   end
 

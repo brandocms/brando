@@ -397,8 +397,12 @@ defmodule Brando.EditSession.Data do
   end
 
   # The rows a save wrote, with what the state knows and they do not say
-  defp saved_state(new_base, entry),
-    do: new_base |> Ops.adopt_keys(entry.state) |> Ops.keep_removed_rows(entry.state, entry.base)
+  defp saved_state(new_base, entry) do
+    new_base
+    |> Ops.adopt_keys(entry.state)
+    |> Ops.keep_removed_rows(entry.state, entry.base)
+    |> Ops.rows_written(entry.state)
+  end
 
   # An op that no longer applies is an insert the save already made or a
   # delete of a row it already removed: its effect is in the rows.

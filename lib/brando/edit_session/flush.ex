@@ -206,7 +206,7 @@ defmodule Brando.EditSession.Flush do
 
     enabled?(session) and
       (recovery.job != nil or recovery.before != [] or
-         match?({[_ | _], _}, plan(session)))
+         match?({[_ | _], _}, plan(session, work(session))))
   end
 
   ## What a client says
@@ -379,14 +379,15 @@ defmodule Brando.EditSession.Flush do
 
   defp write(session) do
     later = delayed(session)
-    {flushes, state} = plan(session, later)
+    work = work(session)
+    {flushes, state} = plan(session, work, later)
     # One whose time has come and has nothing left to write waits for nothing
     delays = Map.take(session.recovery.delays, later ++ Enum.map(flushes, & &1.account))
     session = session |> put(%{session.recovery | state: state, delays: delays}) |> tell_unread()
     covers = session.recovery.received
 
     if flushes == [],
-      do: session |> cover(covers, &(&1 not in later)) |> settled(),
+      do: session |> cover(covers, &(&1 not in later)) |> settled(work),
       else: run(session, {:store, flushes}, covers)
   end
 
@@ -406,9 +407,9 @@ defmodule Brando.EditSession.Flush do
     put(session, %{session.recovery | unread: unread})
   end
 
-  defp plan(session, later \\ []) do
+  defp plan(session, work, later \\ []) do
     recovery = session.recovery
-    Recovery.plan(recovery.state, work(session), recovery.header, payloads(session), &saved?(session, &1, &2), later)
+    Recovery.plan(recovery.state, work, recovery.header, payloads(session), &saved?(session, &1, &2), later)
   end
 
   # What an account has no work at now, and had before this session. A form that
@@ -421,9 +422,10 @@ defmodule Brando.EditSession.Flush do
       (MapSet.member?(came, account) and Recovery.taken?(state, account, address))
   end
 
+  # The task gets a copy of what its function names, so not the session
   defp run(session, work, covers) do
-    pid = self()
-    context = Tenant.capture_context(fn -> perform(work, session.recovery.state.writer, pid) end)
+    {pid, writer} = {self(), session.recovery.state.writer}
+    context = Tenant.capture_context(fn -> perform(work, writer, pid) end)
     task = Task.Supervisor.async_nolink(@tasks, context)
     job = %{task: task, work: work, covers: covers}
     put(session, %{session.recovery | job: job, started_at: monotonic()})
@@ -506,7 +508,8 @@ defmodule Brando.EditSession.Flush do
     # What waits for a try of its own had no flush here
     unwritten = delayed(session) ++ for {account, outcome, _} <- outcomes, outcome != :stored, do: account
     # Nor is all of an account's stored when more has come since
-    now = Recovery.number(state, work(session))
+    work = work(session)
+    now = Recovery.number(state, work)
     written = for {account, :stored, _} <- outcomes, not Recovery.unwritten?(now, account), do: account
     session = cover(session, covers, &(&1 not in unwritten), written)
 
@@ -516,7 +519,7 @@ defmodule Brando.EditSession.Flush do
     # Some of it is to be written otherwise: into another draft, or without a part
     if Enum.any?(outcomes, &match?({_, :retry, {:error, reason}} when reason != :failed, &1)),
       do: start(session),
-      else: settled(session)
+      else: settled(session, work)
   end
 
   defp result(session, flush, results) when is_map(results) do
@@ -549,10 +552,11 @@ defmodule Brando.EditSession.Flush do
     end
   end
 
-  # What came while it was written is written next
-  defp settled(session) do
+  # What came while it was written is written next. Nothing is on its way now.
+  defp settled(session, work) do
+    session = put(session, %{session.recovery | state: Recovery.let_go(session.recovery.state)})
     later = delayed(session)
-    {flushes, _state} = plan(session, later)
+    {flushes, _state} = plan(session, work, later)
 
     cond do
       flushes != [] or uncovered?(session, later) ->
@@ -602,7 +606,7 @@ defmodule Brando.EditSession.Flush do
 
   # Once more for what goes to another draft than was thought, or without a part
   defp finish_rest(session, tries \\ 3) do
-    {flushes, state} = plan(session)
+    {flushes, state} = plan(session, work(session))
 
     if flushes != [] and tries > 0 do
       work = {:store, flushes}

@@ -41,7 +41,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     assert saved_names(c.page) == ["First", "Second"]
 
     view = open(c)
-    remove_row(view, c.uid, 0)
+    EditSessionEditors.remove_row(view, c.uid, 0)
     assert names(view, c.uid) == ["Second"]
 
     add_row(view, c.uid)
@@ -125,7 +125,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     c = %{c | page: page}
     view = open(c)
     "#entry_block_form-" <> uid = form
-    remove_row(view, uid, 0)
+    EditSessionEditors.remove_row(view, uid, 0)
     set_title(view, form, "Nobody")
     assert table(view, form) == shown_table([])
     save(view)
@@ -235,32 +235,6 @@ defmodule BrandoAdmin.BlockTableRowsTest do
 
   defp set_name(view, uid, row, name),
     do: EditSessionEditors.set(view, uid, ["entry_block", "block", "table_rows", "#{row}", "vars", "0", "value"], name)
-
-  # Remove posts the form with its own name and value added, as its
-  # `JS.dispatch("change")` does
-  defp remove_row(view, uid, row) do
-    selector = "#entry_block_form-#{uid}"
-    html = render(view)
-
-    [{_, attrs, _}] =
-      html |> Floki.parse_document!() |> Floki.find(~s(#{selector} .table-row[data-id="#{row}"] .subform-delete))
-
-    attrs = Map.new(attrs)
-    path = attrs["name"] |> String.trim_trailing("[]") |> Plug.Conn.Query.decode() |> key_path()
-
-    params =
-      html
-      |> form_params(selector)
-      |> update_in(path, &(List.wrap(&1) ++ [attrs["value"]]))
-      |> Map.put("_target", path)
-
-    view |> element(selector) |> render_change(params)
-    settle(view)
-  end
-
-  defp key_path(map) when map == %{}, do: []
-  defp key_path(map) when is_map(map), do: map |> Enum.at(0) |> then(fn {k, v} -> [k | key_path(v)] end)
-  defp key_path(_), do: []
 
   defp names(view, uid) do
     rows = view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(["entry_block", "block", "table_rows"])

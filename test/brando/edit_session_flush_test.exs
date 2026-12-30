@@ -110,6 +110,19 @@ defmodule Brando.EditSession.FlushTest do
     assert stored_edits(alice) == %{["title"] => %{"title" => "New"}}
   end
 
+  test "a write has with it what it writes, and not the session's entry", %{page: page, ref: ref, alice: alice} do
+    {ann, session} = editor(page, alice)
+    base = Ops.new(for n <- 1..5_000, do: "block-#{n}")
+    run(ann, fn -> EditSession.join(ref, :blocks, {base, base}, user_id: alice.id, form: :default) end)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    run(ann, fn -> type(session, :title, "New") end)
+    writer = QueryPause.await(pause)
+    {:memory, memory} = Process.info(writer, :memory)
+    assert memory < :erlang.external_size(base)
+    QueryPause.resume(pause, writer)
+    assert stored(ref, alice) == %{["title"] => %{"title" => "New"}}
+  end
+
   test "a push that changed nothing is stored at once", %{page: page, alice: alice} do
     {ann, session} = editor(page, alice)
     run(ann, fn -> EditSession.received(session, 4) end)
