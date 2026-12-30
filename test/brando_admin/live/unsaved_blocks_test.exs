@@ -285,6 +285,55 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert offered =~ "Offline note"
   end
 
+  # The page sends it when it next hears from the server: LiveView drops what an
+  # input still held back when its element goes
+  test "the last keystrokes in a block a colleague takes out meanwhile are offered, and heard of", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid, other] = uids(view)
+    typed = typed_in_block(render(view), uid, "blocks", text_path(), "<p>Not sent yet</p>")
+    bob = build_conn() |> log_in_user(Brando.Test.Users.insert_user(role: :superuser)) |> open(page)
+    bob |> element("#block-#{uid}-dropdown button[phx-click=delete_block]") |> render_click()
+    await(fn -> uids(view) == [other] end)
+
+    hand_typing(view, "page_form", [typed])
+    settle(view)
+    key = typed["key"]
+    assert_push_event(view, "b:recovery", %{forget: [^key], hold: []})
+    view |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    assert view |> element("[data-testid=draft-panel]") |> render() =~ "Not sent yet"
+    assert uids(view) == [other]
+  end
+
+  # A page can send what has no input any more while the blocks still have what it
+  # sent before
+  test "typing sent twice, one right after the other, is all in the form or on offer", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid, gone] = uids(view)
+    html = render(view)
+    view |> element("#block-#{gone}-dropdown button[phx-click=delete_block]") |> render_click()
+    await(fn -> uids(view) == [uid] end)
+
+    first =
+      for {uid, text} <- [{uid, "<p>In the block</p>"}, {gone, "<p>In no block</p>"}],
+          do: typed_in_block(html, uid, "blocks", text_path(), text)
+
+    cid = cid_of(view, "#page_form-el")
+
+    queue_events(view, fn push ->
+      push.(cid, "hook", "unstored", %{"inputs" => first, "push" => 101})
+      push.(cid, "hook", "unstored", %{"inputs" => [typed_input("page[title]", "In the entry")], "push" => 102})
+    end)
+
+    key = first |> List.last() |> Map.fetch!("key")
+    assert_push_event(view, "b:recovery", %{forget: [^key], hold: []})
+    assert shown_text(view, uid) == "<p>In the block</p>"
+    assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == "In the entry"
+    flush_all()
+    assert_push_event(view, "b:recovery", %{stored: 102})
+  end
+
   # Its script knows nothing of the server's numbers. LiveView sends the page's
   # forms as they were, and then puts what is saved in them. The script collects
   # them after that.

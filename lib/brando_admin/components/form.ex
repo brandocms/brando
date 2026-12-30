@@ -5618,7 +5618,7 @@ defmodule BrandoAdmin.Components.Form do
 
     if socket.assigns.tab_release,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
-      else: {:noreply, socket |> assign(:typed_waiting, %{inputs: inputs, number: number}) |> take_waiting()}
+      else: {:noreply, socket |> add_typed(:typed_waiting, %{inputs: inputs, number: number}) |> take_waiting()}
   end
 
   # A page opened before 0.55 collects its forms, and holds its text nowhere
@@ -8406,7 +8406,22 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     typed = %{fields: map_size(by_field), number: number, apart: apart ++ Enum.map(gone, &apart(socket, &1))}
-    socket |> assign(:typed_in_blocks, typed) |> typing_taken()
+    socket |> add_typed(:typed_in_blocks, typed) |> typing_taken()
+  end
+
+  # The page can send more before this has come through the block fields
+  defp add_typed(%{assigns: assigns} = socket, key, typed) do
+    earlier = assigns[key] || %{}
+
+    assign(
+      socket,
+      key,
+      Map.merge(earlier, typed, fn
+        :number, earlier, number -> [earlier, number] |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+        :fields, earlier, fields -> earlier + fields
+        _inputs_or_apart, earlier, more -> earlier ++ more
+      end)
+    )
   end
 
   defp take_input(input, {socket, apart}, streams) do
