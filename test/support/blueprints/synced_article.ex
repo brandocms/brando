@@ -488,9 +488,12 @@ defmodule Brando.SyncTest.Article do
     # LockedMediaDeliveriesTest): a locked one takes no asset, however it is
     # delivered.
     form :media do
+      default_params %{"language" => "en", "status" => "draft"}
+
       tab "Content" do
         fieldset do
           input :title, :text
+          input :status, :hidden
           input :slug, :slug, source: :title
           input :cover, :image
           input :pdf, :file

@@ -115,6 +115,50 @@ defmodule Brando.RowsTest.Tour do
             input :label, :text
             input :minutes, :number
             input :note, :i18n_text
+            input :photos, :gallery
+          end
+        end
+      end
+    end
+
+    # The same in a grid, where a card's inputs are in a modal
+    form :grid_cards do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :stops do
+            cardinality :many
+            style {:transformer, :cover}
+            layout :grid
+            listing &Brando.SyncTest.ItemSummary.row/1
+            default %{label: "New stop"}
+
+            input :label, :text
+            input :photos, :gallery
+
+            input :stop_modules, :multi_select,
+              options: &__MODULE__.modules/2,
+              relation_key: :module_id,
+              relation: :module
+          end
+        end
+      end
+    end
+
+    # The stops' galleries are locked
+    form :locked_photos do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :stops do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :label, :text
+            input :photos, :gallery, readonly: true
           end
         end
       end
@@ -155,6 +199,8 @@ defmodule Brando.RowsTest.TourStop do
   assets do
     asset :cover, :image, cfg: :default
     asset :photos, :gallery, cfg: :default
+    # In no form. It can show the gallery `photos` has.
+    asset :plans, :gallery, cfg: :default
   end
 
   relations do

@@ -28,10 +28,14 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   use Phoenix.Component
 
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.Blueprint.Relations
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows
+  alias Brando.Galleries
+  alias Brando.Videos.Video
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Rows.Grants
   alias Ecto.Changeset
@@ -57,8 +61,6 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @key "_key"
   @number "_persistent_id"
   @name "_row_name"
-  # What an object of a gallery points to
-  @media [:image_id, :video_id]
 
   defmodule Context do
     @moduledoc "One reading of a form's rows: the entry, the registers over it and what its editor may do."
@@ -182,6 +184,14 @@ defmodule BrandoAdmin.Components.Form.Rows do
     if stored, do: Map.filter(held, fn {_, leaf} -> newer?(ctx, leaf) end), else: held
   end
 
+  @doc "What the row has in `column`, as the document holds it: typed, stored, or neither yet."
+  def value(%Context{} = ctx, list, {row, _} = held, column) do
+    case leaves(ctx, list, held) do
+      %{^column => %{value: value}} -> value
+      _ -> with :unloaded <- Rows.stored(ctx.read, Rows.leaf(list, row, column)), do: nil
+    end
+  end
+
   @doc """
   Whether the entry was read without the rows of `list`, which this form then
   can't edit. A row, or an entry, that isn't stored has none yet.
@@ -259,8 +269,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp cast_values(%{schema: schema, columns: columns}, stored, values) do
     params = Enum.reduce(values, %{}, fn {name, value}, params -> put_leaf(params, stored, name, value) end)
-    # A gallery is a column here, and an association to Ecto
-    Changeset.cast(stored || struct(schema), params, columns -- Map.keys(Rows.galleries(schema)))
+    Changeset.cast(stored || struct(schema), params, columns)
   end
 
   ## Projection
@@ -293,7 +302,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp needed?(ctx, spec, list, purpose) do
     touched?(ctx, list) or (purpose == :cast and field_offered?(ctx, spec) and by_id?(ctx, spec, list)) or
-      (not named?(ctx, spec, list) and replaceable?(spec)) or renumbered?(ctx, list)
+      (not named?(ctx, spec, list) and replaceable?(spec)) or renumbered?(ctx, list, rows(ctx, list))
   end
 
   # Whether a cast may start a row without an id over at all
@@ -322,11 +331,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
   # LiveView numbers the rows of a list by position until a cast says
   # otherwise, and a row's inputs are its number's. A row that was added goes
   # by that name when it is stored.
-  defp renumbered?(ctx, list) do
+  defp renumbered?(ctx, list, rows) do
     numbers = ctx.state.numbers[list] || %{}
 
-    ctx
-    |> rows(list)
+    rows
     |> Enum.with_index()
     |> Enum.any?(fn {{row, stored}, index} -> Map.get(numbers, row, index) != index or renamed?(row, stored) end)
   end
@@ -400,10 +408,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  defp put_leaf(params, stored, {column, language}, value) do
+  # A key without a value isn't in the map
+  defp put_leaf(params, stored, {column, key}, value) do
     name = to_string(column)
     held = params[name] || (stored && Rows.input(stored, column)) || %{}
-    Map.put(params, name, Map.put(if(is_map(held), do: held, else: %{}), language, value))
+    held = if is_map(held), do: held, else: %{}
+    Map.put(params, name, if(is_nil(value), do: Map.delete(held, key), else: Map.put(held, key, value)))
   end
 
   defp put_leaf(params, _, column, value), do: Map.put(params, to_string(column), value)
@@ -533,42 +543,70 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   @doc """
   `changeset`, cast from a projection, as the form draws it: a list whose cast
-  found nothing to change still carries its rows' names and numbers, and a row
-  shows the image, video or file its input names. A row that says it goes
-  (`marked/4`) is for a save (`:collect`) alone.
+  found nothing to change still carries its rows' names and numbers, the lists
+  in its rows too, and a row shows the image, video or file its input names. A
+  row that says it goes (`marked/4`) is for a save (`:collect`) alone.
   """
   def dress(%Changeset{} = changeset, %Context{} = ctx, projected, purpose \\ :show) do
+    ctx = read_records(ctx, changeset, Map.keys(projected))
+
     Enum.reduce(projected, changeset, fn
       {field, params}, changeset when is_map(params) or params == "" ->
         spec = spec(ctx, [field])
 
-        changeset =
-          if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, spec, params))
-
-        changeset = dress_list(changeset, ctx, spec)
-        if purpose == :collect, do: changeset, else: leave_out(changeset, spec)
+        if purpose == :collect,
+          do: changeset |> dress_list(ctx, spec) |> keep_creators(spec) |> keep_shared(spec),
+          else: changeset |> name_rows(ctx, [field], params) |> dress_list(ctx, spec) |> leave_out(spec)
 
       _, changeset ->
         changeset
     end)
   end
 
-  defp name_rows(changeset, ctx, %{field: field} = spec, params) do
-    with %{cardinality: :many} <- spec,
-         true <- is_map(params) and renumbered?(ctx, [field]) do
-      rows =
-        ctx
-        |> rows([field])
-        |> Enum.with_index()
-        |> Enum.map(fn {{_, stored}, index} ->
-          %{Changeset.change(stored) | params: params[Integer.to_string(index)], action: :update}
-        end)
+  defp name_rows(owner, ctx, list, params) when is_map(params) do
+    %{field: field} = spec = spec(ctx, list)
 
-      %{changeset | changes: Map.put(changeset.changes, field, rows)}
+    if is_map_key(owner.changes, field) do
+      update_rows(owner, field, fn row ->
+        name_lists(row, ctx, list, Rows.canonical_row(list, SubformHelpers.row_key(row), ctx.names))
+      end)
     else
-      _ -> changeset
+      rows = named_rows(ctx, spec, list, params)
+      if rows, do: put_in(owner.changes[field], rows), else: owner
     end
   end
+
+  defp name_rows(owner, _, _, _), do: owner
+
+  # The stored rows of a list, as changesets without a change of their own. Nil
+  # when nothing in them has a name or a number to carry.
+  defp named_rows(ctx, %{cardinality: :one}, list, params) do
+    with [{key, %{} = stored}] <- rows(ctx, list),
+         %{changes: changes} = row when changes != %{} <- named_row(stored, params, ctx, list, key),
+         do: row,
+         else: (_ -> nil)
+  end
+
+  defp named_rows(ctx, _, list, params) do
+    rows = rows(ctx, list)
+
+    named =
+      for {{key, %{} = stored}, index} <- Enum.with_index(rows),
+          do: named_row(stored, params[Integer.to_string(index)], ctx, list, key)
+
+    if renumbered?(ctx, list, rows) or Enum.any?(named, &(&1.changes != %{})), do: named
+  end
+
+  defp named_row(stored, params, ctx, list, key),
+    do: name_lists(%{Changeset.change(stored) | params: params, action: :update}, ctx, list, key)
+
+  defp name_lists(%Changeset{params: %{} = params} = row, ctx, list, key) do
+    for field <- Grants.nested(spec(ctx, list)), reduce: row do
+      row -> name_rows(row, ctx, list ++ [key, field], params[Atom.to_string(field)])
+    end
+  end
+
+  defp name_lists(row, _, _, _), do: row
 
   defp dress_list(changeset, ctx, spec), do: update_rows(changeset, spec.field, &dress_row(&1, ctx, spec))
 
@@ -587,32 +625,55 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  defp dress_row(%Changeset{data: %schema{}} = row, ctx, spec) do
-    row = put_records(row, ctx, spec.columns)
+  # The cast makes whoever saves a new row its creator. Whoever put a picture
+  # in a gallery is in the row.
+  defp keep_creators(changeset, spec) do
+    update_rows(changeset, spec.field, fn row ->
+      row = if :creator_id in spec.columns, do: keep_creator(row), else: row
+      Enum.reduce(Grants.nested(spec), row, &keep_creators(&2, Grants.spec_in(spec, &1)))
+    end)
+  end
 
-    row =
-      for {gallery, _} <- Rows.galleries(schema), reduce: row do
-        row ->
-          update_rows(row, gallery, fn held -> update_rows(held, :gallery_objects, &put_records(&1, ctx, @media)) end)
-      end
+  defp keep_creator(%Changeset{action: :insert, params: %{"creator_id" => id}} = row) when id not in [nil, ""],
+    do: Changeset.cast(row, %{"creator_id" => id}, [:creator_id])
 
+  defp keep_creator(row), do: row
+
+  # Something else can show the gallery a field no longer points to: a
+  # translation saved outside the form, a copy made before copies got a gallery
+  # of their own, another field.
+  defp keep_shared(owner, %{kind: :gallery, field: field}), do: Galleries.keep_shared(owner, field)
+
+  defp keep_shared(owner, spec) do
+    update_rows(owner, spec.field, fn row ->
+      Enum.reduce(Grants.nested(spec), row, &keep_shared(&2, Grants.spec_in(spec, &1)))
+    end)
+  end
+
+  defp dress_row(%Changeset{} = row, ctx, spec) do
+    row = put_records(row, ctx, shown_columns(spec))
     Enum.reduce(Grants.nested(spec), row, &dress_list(&2, ctx, Grants.spec_in(spec, &1)))
   end
 
   defp dress_row(row, _, _), do: row
 
-  defp put_records(%Changeset{data: %schema{} = data} = row, ctx, columns) do
+  defp put_records(row, ctx, columns) do
     data =
-      for name <- schema.__schema__(:associations),
-          not is_map_key(row.changes, name),
-          %Ecto.Association.BelongsTo{owner_key: key, related: related} <- [schema.__schema__(:association, name)],
-          reduce: data do
-        data ->
-          held = if added?(data) and key in columns, do: nil, else: Map.get(data, name)
-          Map.put(data, name, record(held, related, Changeset.get_field(row, key), ctx.state.records))
+      for {name, related, held, id} <- held_records(row, columns), reduce: row.data do
+        data -> Map.put(data, name, record(held, related, id, ctx.state.records))
       end
 
     %{row | data: data}
+  end
+
+  # What a row points to: `{relation, schema, the record it holds, id}`
+  defp held_records(%Changeset{data: %schema{} = data} = row, columns) do
+    for name <- schema.__schema__(:associations),
+        not is_map_key(row.changes, name),
+        %Ecto.Association.BelongsTo{owner_key: key, related: related} <- [schema.__schema__(:association, name)] do
+      held = if added?(data) and key in columns, do: nil, else: Map.get(data, name)
+      {name, related, held, Changeset.get_field(row, key)}
+    end
   end
 
   # No query has read this row, so what it points to was never loaded. The
@@ -624,7 +685,43 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp record(_, _, nil, _), do: nil
   defp record(%Ecto.Association.NotLoaded{} = none, related, id, records), do: records[{related, id}] || none
   defp record(%{id: id} = held, _, id, _), do: held
-  defp record(_, related, id, records), do: records[{related, id}] || Brando.Repo.get(related, id)
+  defp record(_, related, id, records), do: records[{related, id}]
+
+  # The records the rows in `fields` point to and nobody has read yet: a query
+  # a schema, however many pictures a colleague has put in.
+  defp read_records(ctx, changeset, fields) do
+    missing =
+      for field <- fields,
+          {related, held, id} <- pointed_to(changeset, spec(ctx, [field])),
+          id != nil and not match?(%{id: ^id}, held) and not match?(%Ecto.Association.NotLoaded{}, held),
+          not is_map_key(ctx.state.records, {related, id}),
+          uniq: true,
+          do: {related, id}
+
+    read =
+      for {related, ids} <- Enum.group_by(missing, &elem(&1, 0), &elem(&1, 1)),
+          [key] = related.__schema__(:primary_key),
+          record <- Brando.Repo.all(from record in related, where: field(record, ^key) in ^ids),
+          into: ctx.state.records,
+          do: {{related, Map.fetch!(record, key)}, with_preview(record)}
+
+    put_in(ctx.state.records, read)
+  end
+
+  defp pointed_to(changeset, spec) do
+    for %Changeset{} = row <- changeset.changes |> Map.get(spec.field) |> List.wrap(),
+        found <-
+          for({_, related, held, id} <- held_records(row, shown_columns(spec)), do: {related, held, id}) ++
+            Enum.flat_map(Grants.nested(spec), &pointed_to(row, Grants.spec_in(spec, &1))),
+        do: found
+  end
+
+  # Nobody sees who put a picture in
+  defp shown_columns(spec), do: spec.columns -- [:creator_id]
+
+  # A video is shown by its thumbnail
+  defp with_preview(%Video{} = video), do: Brando.Repo.preload(video, :thumbnail)
+  defp with_preview(record), do: record
 
   @doc """
   `changeset`, a save's, with the ids of the stored rows it holds inside one
@@ -778,13 +875,13 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
-  @doc "What `row` has in `columns`, by leaf name: a localized column has one value per language."
+  @doc "What `row` has in `columns`, by leaf name: a column with inputs by key (`Rows.keyed?/2`) has one value for each."
   def values(row, columns) do
     for column <- columns, leaf <- leaves(column, column_value(row, column)), do: leaf
   end
 
   defp leaves(_, %Ecto.Association.NotLoaded{}), do: []
-  defp leaves(column, {:languages, values}), do: Enum.map(values, fn {language, value} -> {{column, language}, value} end)
+  defp leaves(column, {:parts, values}), do: Enum.map(values, fn {key, value} -> {{column, key}, value} end)
   defp leaves(column, value), do: [{column, value}]
 
   defp column_value(%Changeset{data: %schema{}} = row, column) do
@@ -799,13 +896,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
   defp column_value(%schema{} = row, column), do: typed_value(schema, column, Map.get(row, column))
 
   defp typed_value(_, _, %Ecto.Association.NotLoaded{} = none), do: none
-  defp typed_value(_, _, %Brando.Galleries.Gallery{} = gallery), do: Rows.gallery(gallery)
 
   defp typed_value(schema, column, value) do
-    case Rows.type(schema, column) do
-      Brando.Type.I18nString -> {:languages, Rows.languages(value)}
-      type -> Rows.to_input(type, value)
-    end
+    if Rows.keyed?(schema, column),
+      do: {:parts, Rows.parts(schema, column, value)},
+      else: Rows.to_input(Rows.type(schema, column), value)
   end
 
   @doc """

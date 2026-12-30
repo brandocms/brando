@@ -40,7 +40,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
   do not exercise this path. The regression in
   `test/brando_admin/live_view/form/transformer_routing_test.exs` demonstrates the
   silent delivery failure when those IDs diverge.
-- Top-level asset ids and galleries become server-owned once Form writes them
+- Top-level asset ids become server-owned once Form writes them
   (`own_asset/4`): the cast (`cast_entry_edit/6`, which `cast_entry_params/4`
   wraps for save) keeps their current value when params arrive, because the hidden inputs lag one render behind delivery. New writers
   of those fields must go through Form and mark ownership. Do not read them back
@@ -53,8 +53,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   (a translation's, a revision's working copy's, recovered or handed over
   too), and every writer checks
   `locked_field?/3` (`edit_asset_locked?/2` for a drawer) before writing it;
-  a new writer does the same. Nor does a locked field ship to the other
-  editors (`pending_changes`), who could save it
+  a new writer does the same. Nor does a locked field's value go to the edit
+  session, from which another editor could save it
   (`locked_media_deliveries_test.exs`). A locked input in a subform's row is
   not refused by its writers: the save casts the browser's rows with the
   server's values (`LockedFields.lock_row_params/5`), so the rows'
@@ -74,7 +74,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
   and `SharedText.copy?/1` for whether the others see what it shows, never
   `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
   the entry's session it replaced (`:replaced`). Its save settles those there
-  (`settle_replaced/2` in Form) after its own session, from the one write. See
+  (`settle_replaced/2` in Form) after its own session, from the one write. The
+  names of the rows it added go along to the entry's session, as a new entry's
+  do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
 - `EditSession.Entry` orders whole-field edits and accepted Yjs updates
   on the same field. A validation overlays the session's values except
@@ -135,6 +137,10 @@ area in [the section map](form-map.md) and grep for the names it lists.
     row}`, `{:unpick, keys}`), never the whole selection. A click says which
     of them it is, by what the browser showed (`SubformHelpers.pick?/2`): the
     other editor's pick can be there before it.
+  - The form isn't posted the inputs on a transformer's card. A picker there
+    sends its operations by the card's row (`SubformHelpers.edit_list/2`,
+    `row`), also for a removal and a drag, which are drop and sort params
+    elsewhere.
   - A row the entry's query didn't load is `:unloaded`, not absent. Such a
     list takes no edits and gives the cast no params.
   - Ecto needs the stored `has_one` in the changeset's data to delete it, so
@@ -144,16 +150,37 @@ area in [the section map](form-map.md) and grep for the names it lists.
     the row's place in the cast.
   - A relation without `cast: true` that a form draws is cast by the form
     (`Rows.cast_rest/4`), unless the changeset has cast it by then.
-  - A gallery in a row is one leaf with all of its pictures.
-- The entry's own galleries still use the field sync topic: one ships as a
-  value at once (`row_control?/2`), and an editor in it holds the incoming one
-  (`held_remote`) until they leave. The form compares clocks on receipt. See
-  `test/brando_admin/live/entry_field_sync_test.exs`.
+- A gallery field, on the entry or in a row, is a list of at most one row (the
+  `Gallery`), and its pictures are the rows of the list in it. So
+  `[:photos, "id-3", :gallery_objects]` holds a row per use of an image, and
+  an image used twice is two rows. A gallery without a record yet has the key
+  `new-only`, the same in every form, so the first pictures two editors add
+  meet in one gallery.
+  - The image or video is a leaf of its picture, and so is each key of
+    `config` (`{:config, "alt"}`). `{:put, key, %{config: map}}` has the
+    settings that changed alone, nil for one that is removed.
+  - `Input.Gallery` draws from the form and holds no pictures of its own. It
+    sends the form operations, which name a picture by its key: `{:click, row,
+    params}` (in the picker), `{:insert, row, :last}`, `{:remove, key}`, `{:reorder, keys}`
+    and `{:put, key, values}`. An upload's picture is named by the upload
+    (`{:upload, ref, object}`), so it is added once, whichever form it lands in.
+  - The first save of a row gives it another key, also when a colleague saves.
+    What is open on it, or waits for an answer, goes by its name
+    (`SubformHelpers.row_name/1`), which stays.
+  - Whoever put a picture in is its creator, whoever saves it. A browser can't
+    say who.
+  - The field keeps its own gallery record whatever pictures it is given (a
+    revision, a translation), and a gallery that something else shows, another
+    field of the entry too, is unlinked, not deleted. The write decides that,
+    with the gallery locked (`Brando.Galleries.keep_shared/2`).
+  - An embedded row can't hold a gallery: Ecto doesn't write associations of
+    an embed.
+  Coverage: `gallery_placements_test.exs` under `test/brando_admin/live`.
+- The entry's `field_sync` topic carries no value: only that an editor has
+  come, and that the entry is saved.
 - A save reaches the other forms of the entry as `{:entry_saved, …}`
   ("Saves by other editors" in Form): each reads the entry back without its
-  blocks and rebuilds on it, applying pending operations and keeping its
-  unsent gallery edits (`unshipped_fields`, `synced_values` that differ from
-  the save).
+  blocks and rebuilds on it, applying pending operations.
   The saved rows are the form's new base, and the session's pending edits go
   over them again (`SharedText.after_save/2`). A save that arrives while the
   form saves is taken once that save fails (`take_after_save`). A server-side value set at
@@ -181,7 +208,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
   rich text commits after a pause), otherwise from the panel's button
   (`"load_session_version"`); never while the form saves or holds a
   working copy. Any version load keeps the values received from other
-  editors (`SharedText.keep_missing/3` and `keep_received`) and
+  editors (`SharedText.keep_missing/3`) and
   records the replaced input values as the AI fill does, against a
   `validate` sent before the load reached the browser. A read-only client (no update permission, a tab that
   does not edit) shows a version without setting it; after a session crash
@@ -223,8 +250,8 @@ its changes reach the session as registers or block ops.
    server keeps nowhere (refused rich text, a redacted field) is named back in
    `keep`.
 3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
-   `"recover_form"`, which takes nothing else from the form but an entry
-   gallery and review ticks, and sends what it holds as `"unstored"`. Both wait
+   `"recover_form"`, which takes nothing else from the form but review
+   ticks, and sends what it holds as `"unstored"`. Both wait
    for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
    unasked, without what somebody has changed since (`Drafts.unasked/2`). A
    fresh visit is asked.

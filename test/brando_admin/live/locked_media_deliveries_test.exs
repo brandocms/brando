@@ -61,8 +61,6 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
 
   defp saved(article), do: Repo.get!(Article, article.id)
 
-  defp messages, do: self() |> Process.info(:messages) |> elem(1)
-
   defp form_assigns(view) do
     {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
     Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
@@ -181,13 +179,9 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       test "a gallery edit", %{conn: conn, article: article, stored: stored} = ctx do
         {view, _html} = open(conn, article, ctx.form)
 
-        # What the gallery input sends when its last object is removed
-        send_form(view,
-          action: :put_gallery,
-          path: [],
-          key: :photos,
-          gallery: %{config_target: "default", gallery_objects: []}
-        )
+        # What the gallery input sends when its last picture is removed
+        [%{id: id}] = Repo.preload(article, photos: :gallery_objects).photos.gallery_objects
+        send_form(view, action: :edit_rows, field: :photos, ops: [{:remove, "id-#{id}"}])
 
         expected = if ctx.locked, do: [stored.id], else: []
         save(view)
@@ -385,14 +379,10 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
               limit: 1
           )
 
-        Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("field_sync", Article, article.id))
         view |> with_target(form_cid) |> render_hook("draft_restore", %{"id" => copy.id})
 
         # A restore orders the title and visible media. A locked input
         # cannot supply a value another editor could save.
-        view |> with_target(form_cid) |> render_hook("blur", %{"field" => "article[title]"})
-        shipped = for {:fields_shipped, %{changes: changes}} <- messages(), change <- changes, do: change.field
-        refute :title in shipped or :cover_id in shipped
         pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(article))
         values = Brando.EditSession.text(pid, :values)
         assert values.title == "Restored"
@@ -867,7 +857,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       send_form(view,
         event: "tab_access",
         access: form_assigns(view).tab_access,
-        handover: %{inputs: Form.TypedInput.read(typed_input("article[title]", "")), copy: nil}
+        handover: %{inputs: Form.TypedInput.read(typed_input("article[title]", ""), "article"), copy: nil}
       )
 
       assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)

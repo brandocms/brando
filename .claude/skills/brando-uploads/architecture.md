@@ -204,6 +204,7 @@ A string-keyed map that rides the trigger dataset, the intake event, the item, t
 | `folder`, `folder_id` | confirmed destination folder |
 | `expected_asset_id` | selection the upload replaces; a stale completion leaves a newer selection alone |
 | `ref` | client correlation token echoed to transformers and conversations |
+| `upload_ref` | the upload's own name, added by the manager for `ai_conversation`, `entry_field_gallery` and `resource_gallery`: the picture it adds is known by it (`Rows.Changes.upload_key/1`) |
 | `file_id` | file being replaced (`file_replace`) |
 | `row_key` | key of the subform row (`SubformHelpers.row_key/1`) or block table row (`Block.TableRows.keys/1`) the target is in; `path` names the row by index, and the delivery finds it by this key after a reorder. A one-to-one embed has no index, and the key tells its row from another that has replaced it (`SubformHelpers.path_row_key/2`) |
 | `scope_token` | signed authorization scope (added by the bridge) |
@@ -292,8 +293,9 @@ subscribe to their own `deliver_topic` the same way.
   a row's drawer completes through `deliver_uploaded_video/3`, which finds the
   row by the drawer's `row_key` too. Input names stay positional (#3160).
 - **Gallery fields** (`input/gallery.ex`): `kind: "entry_field_gallery"`; delivery
-  appends a gallery object (`put_assoc` + `sequence`) and updates the picker and
-  input. Video uploads show when `Brando.Uploads.video_upload_available?/1` holds.
+  adds a picture named by the upload (`Form` `deliver_picture`, the target's
+  `upload_ref`), so one delivered twice is there once, and one removed
+  meanwhile stays out. Video uploads show when `Brando.Uploads.video_upload_available?/1` holds.
   The wrapper uses `data-click-mode="trigger"`. Blueprint gallery configs may set
   separate `image:` and `video:` configs; a flat config is the image config only.
 - **Block refs** (`block/render.ex`, ref inputs): `block_ref_picture`,

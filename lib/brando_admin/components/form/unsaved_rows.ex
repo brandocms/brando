@@ -101,7 +101,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   """
   def restore(socket, work) do
     ctx = socket |> EntryRows.context() |> Recovery.naming(work)
-    {own, gone} = Enum.split_with(List.wrap(work["own"]), &available?(ctx, &1))
+    {own, gone} = available(ctx, List.wrap(work["own"]))
     work = %{work | "own" => own}
     edits = Recovery.edits(ctx, work, source: :restore, author: EntryRows.user_id(socket))
     {socket |> remember_places(ctx, work) |> EntryRows.submit(edits), Enum.map(gone, &location(ctx, &1))}
@@ -126,6 +126,21 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   defp position(ctx, list, row) do
     at = Enum.find_index(Rows.rows(ctx, list), &(elem(&1, 0) == row))
     at && at + 1
+  end
+
+  # What is gone goes on its own, but for a new picture in a gallery: that is
+  # nothing without its image or video
+  defp available(ctx, own) do
+    {own, gone} = Enum.split_with(own, &available?(ctx, &1))
+    row = &{&1["list"], &1["row"]}
+    pictures = for operation <- gone, picture?(ctx, operation), do: row.(operation)
+    added = for %{"op" => "add"} = operation <- own, row.(operation) in pictures, do: row.(operation)
+    {Enum.reject(own, &(row.(&1) in added)), gone}
+  end
+
+  defp picture?(ctx, operation) do
+    {:leaf, list, _, _} = Recovery.key(ctx, operation)
+    Rows.spec(ctx, list).schema == Brando.Galleries.GalleryObject
   end
 
   # A picked asset can be in the trash, or gone, since the copy was made

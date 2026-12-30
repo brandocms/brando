@@ -476,8 +476,8 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       assert Enum.sort(chosen(c.b)) == Enum.sort([c.hero.id, c.text.id])
     end
 
-    # B reconnects (`recover_form`): its browser sends the form it had, which
-    # says what in it is B's own (`Rows.Recovery.marker/2`).
+    # B reconnects (`recover_form`): its browser sends the form it had, which is
+    # no edit. What is B's own is in the session.
     defp reconnect(c, html) do
       recovered = html |> form_params("#module_set_form_form") |> Map.put("_target", ["image_editor_upload"])
       {b, _} = live_form(c.other_conn, c.path, "module_set_form")

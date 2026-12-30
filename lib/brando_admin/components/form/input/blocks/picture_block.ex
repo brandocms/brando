@@ -133,6 +133,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
     end
   end
 
+  # Another image was chosen while the copy was made: that stays, and the copy
+  # is in the library
+  def update(%{event: "image_editor_new_copy", old_image_id: old}, %{assigns: %{image: image}} = socket)
+      when not is_nil(old) and (is_nil(image) or image.id != old),
+      do: {:ok, socket}
+
   def update(%{event: "image_editor_new_copy", new_image: new_image}, socket) do
     socket
     |> Block.commit_ref_data(
@@ -456,7 +462,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
   def handle_event("open_image_editor", _, socket) do
     image = socket.assigns.image
 
-    {:noreply, Block.push_image_editor_init(socket, image, block_target: {__MODULE__, socket.assigns.id})}
+    {:noreply,
+     Block.push_image_editor_init(socket, image,
+       block_target: {__MODULE__, socket.assigns.id},
+       old_image_id: image.id
+     )}
   end
 
   def handle_event("show_image_picker", _, socket) do

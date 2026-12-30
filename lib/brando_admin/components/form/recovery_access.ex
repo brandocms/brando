@@ -100,7 +100,7 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   defp list_address(_member, _list), do: nil
 
   defp nested_list(member, [_ | _] = list, [row, field]) do
-    fields = Grants.spec(member.rows.lists, list).schema.__schema__(:embeds)
+    fields = member.rows.lists |> Grants.spec(list) |> Grants.nested()
     if name = known(fields, field), do: list ++ [row, name]
   end
 
@@ -181,14 +181,14 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
 
   defp rows(member, list, %{} = row) do
     case Grants.spec(member.rows.lists, list) do
-      %{schema: schema, columns: columns} ->
-        embeds = schema.__schema__(:embeds)
+      %{columns: columns} = spec ->
+        nested = Grants.nested(spec)
 
         for {name, value} <- row,
-            column = known(columns ++ embeds, name) || :other,
-            in_row?(member, list, column, embeds),
+            column = known(columns ++ nested, name) || :other,
+            in_row?(member, list, column, nested),
             into: %{},
-            do: {name, if(column in embeds, do: rows(member, list ++ [nil, column], value), else: value)}
+            do: {name, if(column in nested, do: rows(member, list ++ [nil, column], value), else: value)}
 
       _ ->
         row
@@ -197,8 +197,8 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
 
   defp rows(_member, _list, value), do: value
 
-  defp in_row?(member, list, column, embeds) do
-    column == :other or column in embeds or
+  defp in_row?(member, list, column, nested) do
+    column == :other or column in nested or
       Grants.access(member.rows, Rows.leaf(list, nil, column)) in [:write, :server]
   end
 end

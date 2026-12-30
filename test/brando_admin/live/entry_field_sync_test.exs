@@ -285,22 +285,6 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     assert_both(c, %{"title" => "Om oss, B"})
   end
 
-  # B's block field joins the edit session a moment after its form loads,
-  # so its join can reach A after B has shipped. A, holding B's title for
-  # the field it is in, must not send B the title its form still shows.
-  test "an editor who joins late is sent the held value, not the one on screen", c do
-    focus(c.a, "title")
-
-    edit(c.b, "title", "Om oss, B")
-    settle(c.a)
-    send(c.a.pid, {:editor_joined, %{user_id: c.other.id}})
-    settle(c.a)
-    settle(c.b)
-    blur(c.a)
-
-    assert_both(c, %{"title" => "Om oss, B"})
-  end
-
   test "what was typed in a focused field wins over a change that arrived meanwhile", c do
     focus(c.a, "title")
 
@@ -331,24 +315,19 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     end)
   end
 
-  # A join reads the document directly. No scalar is rebroadcast on the
-  # collection topic, even when B is still typing.
+  # Also what B is still typing
   test "an editor who joins gets the unsaved fields", c do
     edit(c.a, "title", "Om oss, A")
     await_shown(c.b, "title", "Om oss, A")
     focus(c.b, "uri")
     type(c.b, "uri", "om-oss-b")
 
-    Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("field_sync", Page, c.page.id))
     third = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     joiner = open(log_in_user(Phoenix.ConnTest.build_conn(), third), c.page)
 
     await_shown(joiner, "title", "Om oss, A")
     await_shown(joiner, "uri", "om-oss-b")
     assert_both(c, %{"title" => "Om oss, A", "uri" => "om-oss-b"})
-
-    to_everyone = for {:fields_shipped, %{to: nil, changes: changes}} <- messages(), change <- changes, do: change.field
-    assert to_everyone == []
   end
 
   # The reconnected tab's browser sends its old form (`recover_form`); the

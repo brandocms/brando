@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows, as: Registers
   alias Brando.EditSession.Text
+  alias Brando.Galleries.GalleryObject
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.Rows
@@ -203,14 +204,19 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     * `{:deliver, key, ref, values}`: what the upload `ref` puts in the row
       `key`, unless its card is gone;
     * `{:pick, row}` and `{:unpick, keys}`: a choice made or taken back. One
-      made just now, which the form hasn't drawn, goes by `pick_key/1`.
+      made just now, which the form hasn't drawn, goes by `pick_key/1`;
+    * `{:click, row, params}`: the image or video of `row`, a picture, was
+      clicked in a picker, which sent `params` (`SubformHelpers.pick?/2`);
+    * `{:upload, ref, entry}`: the upload `ref` puts `entry`, a struct, in last.
 
-  `field` can be `{field, key, nested}`, the list `nested` in the row `key`.
-  `identity` says which input of the page it was (`SharedText.identity/1`).
+  `field` can be `{fields, key, nested}`, the list `nested` in the row `key`,
+  which `fields`, one or a path of them, lead to. The rows of a gallery field
+  are its pictures. The gallery starts with the first one. `identity` says which
+  input of the page it was (`SharedText.identity/1`).
   """
   def edit(socket, field, ops, identity \\ nil) do
     Enum.reduce(ops, socket, fn op, socket ->
-      socket = start_row(socket, field, op)
+      socket = start_rows(socket, field, op)
       ctx = context(socket)
 
       case list_at(ctx, field) do
@@ -234,8 +240,13 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp use_inputs(socket, _, _, _), do: socket
 
   # What a new row points to, as the component that made it has loaded it
-  defp keep_records(socket, {:insert, row, _}), do: put_state(socket, Rows.keep_records(state(socket), [row]))
+  defp keep_records(socket, {op, row, _}) when op in [:insert, :click],
+    do: put_state(socket, Rows.keep_records(state(socket), [row]))
+
   defp keep_records(socket, {:pick, row}), do: put_state(socket, Rows.keep_records(state(socket), [row]))
+
+  defp keep_records(socket, {:upload, _, entry}), do: put_state(socket, Rows.keep_records(state(socket), [entry]))
+
   defp keep_records(socket, _), do: socket
 
   @doc """
@@ -258,27 +269,85 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp use_columns(socket, used),
     do: put_state(socket, Map.update!(state(socket), :used, &MapSet.union(&1, MapSet.new(used))))
 
-  # A choice in a one-to-one row that nobody has started starts it
-  defp start_row(socket, {field, key, _}, op) when elem(op, 0) in [:insert, :pick] do
+  # A choice in a one-to-one row that nobody has started starts it, and the
+  # first picture in a gallery field its gallery
+  defp start_rows(socket, _, {:click, _, %{"pick" => pick}}) when pick in [false, "false"], do: socket
+
+  defp start_rows(socket, field, op) when elem(op, 0) in [:insert, :pick, :click, :upload] do
     ctx = context(socket)
 
-    submit(
-      socket,
-      if(is_map_key(ctx.grants.lists, field), do: Changes.start(ctx, [field], key, source: :action), else: [])
-    )
+    around =
+      case field_at(ctx, field) do
+        nil -> []
+        list -> list |> rows_around() |> Enum.concat(for({list, row} <- gallery_at(ctx, list), do: {list, row}))
+      end
+
+    submit(socket, Enum.flat_map(around, fn {list, row} -> Changes.start(ctx, list, row, source: :action) end))
   end
 
-  defp start_row(socket, _, _), do: socket
+  defp start_rows(socket, _, _), do: socket
 
-  defp list_at(ctx, {field, key, nested}) do
-    with list when list != nil <- Rows.locate(ctx, [field], key),
+  defp rows_around([_]), do: []
+
+  defp rows_around(list) do
+    {outer, [row, _]} = Enum.split(list, -2)
+    rows_around(outer) ++ [{outer, row}]
+  end
+
+  defp list_at(ctx, field) do
+    with list when list != nil <- field_at(ctx, field) do
+      case gallery_at(ctx, list) do
+        [{list, row}] -> list ++ [row, :gallery_objects]
+        [] -> list
+      end
+    end
+  end
+
+  @doc "Whether the form has the list `field`, as `edit/3` names it."
+  def list?(socket, field), do: field_at(context(socket), field) != nil
+
+  @doc "Whether `field`, as `edit/3` names it, is a gallery that this editor may not change here."
+  def locked?(socket, field) do
+    ctx = context(socket)
+    list = field_at(ctx, field)
+    list != nil and Rows.spec(ctx, list).kind == :gallery and Grants.access(ctx.grants, Registers.order(list)) != :write
+  end
+
+  # The gallery in the field `list`, or the one it would start
+  defp gallery_at(ctx, list) do
+    case {Rows.spec(ctx, list), Rows.rows(ctx, list)} do
+      {%{kind: :gallery}, [{row, _}]} -> [{list, row}]
+      {%{kind: :gallery}, []} -> [{list, Rows.implicit_key(ctx, list)}]
+      _ -> []
+    end
+  end
+
+  # Whichever row a one-to-one field has, or starts
+  defp field_at(ctx, {[field], nil, nested}) do
+    list = [field]
+
+    case Grants.spec(ctx.grants.lists, list) do
+      %{cardinality: :one} ->
+        key = Enum.find_value(Rows.rows(ctx, list), &elem(&1, 0)) || Rows.implicit_key(ctx, list)
+        field_at(ctx, {list, key, nested})
+
+      _ ->
+        nil
+    end
+  end
+
+  defp field_at(ctx, {fields, key, nested}) do
+    fields = List.wrap(fields)
+
+    with %{} <- Grants.spec(ctx.grants.lists, fields),
+         list when list != nil <- Rows.locate(ctx, fields, key),
          row = Registers.canonical_row(list, key, ctx.names),
          inner = list ++ [row, nested],
          %{} <- Rows.spec(ctx, inner),
          do: inner
   end
 
-  defp list_at(ctx, field), do: if(is_map_key(ctx.grants.lists, field), do: [field])
+  defp field_at(ctx, field), do: if(is_map_key(ctx.grants.lists, field), do: [field])
 
   defdelegate upload_key(ref), to: Changes
   defdelegate pick_key(value), to: Changes
@@ -327,8 +396,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   # What goes to the session is checked as a typed field is. A default is the
   # server's value, so a lock on its input doesn't keep it back.
-  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit),
-    do: if(Rows.unloaded?(ctx, list), do: :refused, else: granted(ctx.grants, rich, edit))
+  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit) do
+    if Rows.unloaded?(ctx, list) or creator?(ctx, edit), do: :refused, else: granted(ctx.grants, rich, edit)
+  end
+
+  # Whoever puts a picture in is its creator. A browser's event doesn't say who.
+  defp creator?(ctx, %{key: {:leaf, list, _, :creator_id}, source: :input}),
+    do: Rows.spec(ctx, list).schema == GalleryObject
+
+  defp creator?(_, _), do: false
 
   defp granted(grants, rich, %{key: {kind, _, _, _} = key, source: source} = edit) do
     case Grants.access(grants, key) do
@@ -423,6 +499,42 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def base_entry(entry, nil), do: entry
   def base_entry(entry, {ctx, _, _, _}), do: Rows.base_entry(ctx, entry)
 
+  @doc """
+  `owner`, the entry or a changeset of it, with `media`, an image or a video,
+  as it is now in every gallery that shows it. `lists` are the owner's.
+  """
+  def refresh_media(%Changeset{data: data, changes: changes} = owner, lists, media) do
+    changes = Map.new(changes, fn {field, rows} -> {field, refresh_rows(rows, lists[field], media)} end)
+    %{owner | data: refresh_media(data, lists, media), changes: changes}
+  end
+
+  def refresh_media(owner, lists, media) do
+    Enum.reduce(lists, owner, fn {field, spec}, owner -> Map.update!(owner, field, &refresh_rows(&1, spec, media)) end)
+  end
+
+  defp refresh_rows(rows, nil, _), do: rows
+  defp refresh_rows(%Ecto.Association.NotLoaded{} = rows, _, _), do: rows
+  defp refresh_rows(rows, spec, media) when is_list(rows), do: Enum.map(rows, &refresh_rows(&1, spec, media))
+  defp refresh_rows(nil, _, _), do: nil
+
+  defp refresh_rows(row, %{schema: GalleryObject}, %{id: id} = media) do
+    {key, field} = if is_struct(media, Brando.Images.Image), do: {:image_id, :image}, else: {:video_id, :video}
+
+    case row do
+      %Changeset{data: data} ->
+        if Changeset.get_field(row, key) == id, do: %{row | data: Map.put(data, field, media)}, else: row
+
+      %{^key => ^id} ->
+        Map.put(row, field, media)
+
+      _ ->
+        row
+    end
+  end
+
+  defp refresh_rows(row, spec, media),
+    do: refresh_media(row, Map.new(Grants.nested(spec), &{&1, Grants.spec_in(spec, &1)}), media)
+
   @doc "The stored rows of every list, as what `changes/2` gives is cast on."
   def base_lists(socket) do
     case {socket.assigns[:entry], fields(socket)} do
@@ -443,7 +555,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   @doc """
-  The form's rows in `fields` as ordered values for the form
+  The form's rows in `fields` as values for the form
   (`Form.cast_remote/4`): each list's params, or `:stored` for one with
   nothing to put over the stored rows.
   """
@@ -457,7 +569,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       projected = Rows.project(%{ctx | state: Rows.number_rows(ctx)}, :show, fields)
 
       for field <- fields,
-          do: %{field: field, value: Map.get(projected, field, :stored), ordered?: true, list?: true, assoc?: false}
+          do: %{field: field, value: Map.get(projected, field, :stored), list?: true}
     end
   end
 
@@ -834,9 +946,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          key = Registers.leaf(list, row, column),
          :write <- Grants.access(ctx.grants, key),
          spec = Rows.spec(ctx, list),
-         kind when kind != nil <- text_kind(spec, column, &column_value(ctx, list, held, &1)),
+         kind when kind != nil <- text_kind(spec, column, &Rows.value(ctx, list, held, &1)),
          :string <- Registers.type(spec.schema, column) do
-      {:ok, {:entry, key}, kind, column_value(ctx, list, held, column), nil}
+      {:ok, {:entry, key}, kind, Rows.value(ctx, list, held, column), nil}
     else
       _ -> :error
     end
@@ -859,14 +971,6 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       %{type: :rich_text} -> :rich
       %{type: type} when type in [:text, :textarea, :email, :url, :phone, :slug] -> :plain
       _ -> nil
-    end
-  end
-
-  # What the row has in `column`: typed, stored, or neither yet
-  defp column_value(ctx, list, {row, _} = held, column) do
-    case Rows.leaves(ctx, list, held) do
-      %{^column => %{value: value}} -> value
-      _ -> with :unloaded <- Registers.stored(ctx.read, Registers.leaf(list, row, column)), do: nil
     end
   end
 
@@ -1007,13 +1111,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   The key each new row of `changeset`, a save's, had, and the one it is stored
   under (`reserve/2`, `learn_ids/3`): an upload that began in the row names the
-  first. The key of a one-to-one row is only its own within its field, and the
-  form finds that one by it (`row_path/3`).
+  first. Without the rows of one-to-one fields: a gallery and a `has_one` are
+  both `new-only` while they are new, and the form finds each by its field and
+  that key, saved or not (`row_path/3`).
   """
   def saved_keys(socket, %Changeset{} = changeset) do
     ctx = context(socket)
 
     for {{list, row}, _} <- added_rows(changeset, Map.values(lists(socket)), [], ctx.names),
+        Rows.spec(ctx, list).cardinality == :many,
         id = reserved(ctx, list, row),
         into: %{},
         do: {row, "id-#{id}"}

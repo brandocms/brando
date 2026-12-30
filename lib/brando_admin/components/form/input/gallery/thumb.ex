@@ -1,6 +1,6 @@
 defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
   @moduledoc """
-  The gallery editor's thumbnail and the media lookup shared by both gallery editors.
+  A picture in the gallery's own form (`Input.GalleryObjects`).
   """
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
@@ -8,29 +8,23 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
   import Brando.Utils, only: [loaded_assoc?: 2]
 
   alias Brando.Utils
-  alias Phoenix.LiveView.JS
 
-  attr :media_index, :map, required: true
-  attr :gallery_object_field, :any, required: true
-  attr :form_name, :string, required: true
-
-  attr :remove, :any,
-    default: nil,
-    doc: "A server event that removes the object. Without it the button submits the gallery's drop param."
+  attr :object, :any, required: true, doc: "The `Brando.Galleries.GalleryObject`, with its image or video"
+  attr :remove, :any, required: true, doc: "A server event that takes the picture out"
 
   def thumb(assigns) do
-    object = find(assigns.media_index, assigns.gallery_object_field)
-    thumb_url = if object && loaded_assoc?(object, :video), do: Brando.Videos.Helpers.thumbnail_url(object.video)
-    assigns = assign(assigns, gallery_object: object, thumb_url: thumb_url)
+    object = assigns.object
+    thumb_url = if loaded_assoc?(object, :video), do: Brando.Videos.Helpers.thumbnail_url(object.video)
+    assigns = assign(assigns, :thumb_url, thumb_url)
 
     ~H"""
-    <div :if={@gallery_object}>
-      <%= if Map.get(@gallery_object, :image_id) && loaded_assoc?(@gallery_object, :image) do %>
-        <%= if @gallery_object.image.status == :processed do %>
+    <div>
+      <%= if @object.image_id && loaded_assoc?(@object, :image) do %>
+        <%= if @object.image.status == :processed do %>
           <img
             width="25"
             height="25"
-            src={"#{Utils.img_url(@gallery_object.image, :thumb, prefix: Utils.media_url())}"}
+            src={"#{Utils.img_url(@object.image, :thumb, prefix: Utils.media_url())}"}
           />
         <% else %>
           <div class="img-placeholder">
@@ -48,54 +42,10 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Thumb do
           </div>
         <% end %>
       <% end %>
-      <button :if={@remove} type="button" class="delete-object" data-sortable-filter phx-click={@remove}>
-        <.icon name="x" />
-      </button>
-      <button
-        :if={!@remove}
-        type="button"
-        class="delete-object"
-        name={"#{@form_name}[drop_gallery_object_ids][]"}
-        value={@gallery_object_field.index}
-        data-sortable-filter
-        phx-click={JS.dispatch("change")}
-      >
+      <button type="button" class="delete-object" data-sortable-filter phx-click={@remove}>
         <.icon name="x" />
       </button>
     </div>
     """
-  end
-
-  @doc """
-  Index loaded media once per gallery. Keep the first match in list order,
-  including when a row carries both ids. The form can carry ids as strings.
-  """
-  def index(objects) do
-    for {object, position} <- Enum.with_index(objects),
-        key <- [:image_id, :video_id],
-        id = Map.get(object, key),
-        id != "",
-        reduce: %{} do
-      index -> Map.put_new(index, {key, to_string(id)}, {position, object})
-    end
-  end
-
-  def find(index, field) do
-    matches =
-      for key <- [:image_id, :video_id],
-          match = index[{key, to_string(field[key].value)}],
-          do: match
-
-    case Enum.min(matches, fn -> nil end) do
-      nil -> nil
-      {_position, object} -> object
-    end
-  end
-
-  def media_id(field) do
-    case field[:image_id].value do
-      value when value in [nil, ""] -> field[:video_id].value
-      value -> value
-    end
   end
 end

@@ -797,24 +797,6 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       view |> form() |> render_hook("blur", %{"field" => "page[title]"})
       assert_receive {:active_field, nil, _, _}
     end
-
-    test "a form drops a message claiming to come from a :user", c do
-      {editor, _} = live_form(c.editor_conn, "/admin/pages/update/#{c.page.id}")
-
-      forged =
-        {:fields_shipped,
-         %{
-           changes: [%{field: :title, value: "Forged", assoc?: false, clock: {1000, "someone"}}],
-           clocks: nil,
-           user_id: c.user.id,
-           tab: "someone",
-           to: nil
-         }}
-
-      Phoenix.PubSub.broadcast(Brando.pubsub(), Brando.Tenant.Topic.entry("field_sync", Page, c.page.id), forged)
-      :timer.sleep(100)
-      assert shown(editor, "title") == "Om oss"
-    end
   end
 
   describe "what a :user keeps" do

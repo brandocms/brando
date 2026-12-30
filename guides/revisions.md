@@ -176,7 +176,7 @@ moved or removed, values that failed validation included. What a colleague
 changed is in theirs. If you both typed in one text with collaborative text
 enabled, both copies have the merged text. Passwords, fields marked as
 sensitive, files, uploads that haven't finished and unsaved edits in the asset
-drawers are left out. A gallery field of the entry is left out too.
+drawers are left out.
 
 **After a lost connection** or a server restart, a page that is still open gets
 its changes back by itself, also in blocks and rows it doesn't show. A change

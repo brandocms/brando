@@ -274,17 +274,15 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
 
       pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(article))
       send(a.pid, {:edit_text, pid, {:fields, [:subtitle]}})
-      late = %{field: :subtitle, value: "<p>Late</p>", assoc?: false, clock: {10, "tab-late"}}
-      send(a.pid, {:fields_shipped, %{changes: [late], clocks: nil, user_id: c.other.id, tab: "tab-late", to: nil}})
       settle(a)
 
       assert subtitle(a) == @unsafe
       assert Brando.RichText.refused?(form_source(a), :subtitle)
     end
 
-    # The clock the recovery gives a refused value protects it in this form
-    # alone: a joining editor gets the value the others hold, with its clock
-    test "typed offline keeps its clock from an editor who joins", %{conn: conn, article: article} = c do
+    # A refused value is this form's alone: an editor who joins gets the one
+    # the others hold
+    test "typed offline stays from an editor who joins", %{conn: conn, article: article} = c do
       a = open(conn, article, "notes")
       b = open(c.other_conn, article, "notes")
 

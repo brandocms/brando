@@ -174,7 +174,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       header ->
         # The one after a session that died, or after the new entry's own, goes
         # on from its drafts
-        same? = old && (old.ref == member.ref or old[:created_ref] == member.ref)
+        same? = old && (old.ref == member.ref or (is_nil(old.entry.id) and old[:saved_ref] == member.ref))
         [recovery: %{header: header, copy: copy(socket), before: if(same?, do: old[:draft][:writer])}]
     end
   end
@@ -289,12 +289,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
 
-  # The first successful insert changes the session key. Transfer only
-  # this creation's outstanding edits, with their original identities, and
-  # which stored row each added one is.
-  defp held(%{ref: ref} = member, %{created_ref: ref} = old) do
+  # The first save of a new entry or a working copy changes the session key.
+  # What the form has open goes by the names of its rows, so which stored row
+  # each added one is goes along. So do a creation's outstanding edits, with
+  # their original identities. What a copy's save left is in its draft, a row it
+  # didn't store too.
+  defp held(%{ref: ref} = member, %{saved_ref: ref} = old) do
     added = Map.filter(old.operations, fn {_, held} -> held[:row_id] != nil end)
-    visible(member, Map.merge(added, private_edits(old)))
+
+    if old.replaced,
+      do: visible(member, Map.reject(added, fn {_, held} -> held.pending? end)),
+      else: visible(member, Map.merge(added, private_edits(old)))
   end
 
   defp held(_, _), do: %{}
@@ -479,7 +484,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def committed(socket, entry, {receipts, operations}) do
     if member = membership(socket) do
       current = %{member | operations: visible(member, operations || member.operations)}
-      remember(if is_nil(member.entry.id), do: Map.put(current, :created_ref, EditSession.ref_for(entry)), else: current)
+      remember(Map.put(current, :saved_ref, EditSession.ref_for(entry)))
     end
 
     assign(socket, :saved_operations, receipts)
@@ -1059,7 +1064,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           Map.put(acc, field, value)
       end)
 
-    for {field, value} <- values, do: %{field: field, value: value, assoc?: false, ordered?: true}
+    for {field, value} <- values, do: %{field: field, value: value}
   end
 
   defp permitted(socket, member, values, versions \\ nil) do
@@ -1123,10 +1128,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          do: {:ok, member, purpose}
   end
 
-  # A page that is back sends no edit in its form
-  defp request(member, params, target, {:validate, event, recovery?, identity}) do
+  defp request(member, params, target, {:validate, event, identity}) do
     member = Map.put(member, :observed_inputs, [observed(event)])
-    targets = if recovery?, do: %{}, else: Inputs.targets(member, params, target, event["_target"])
+    targets = Inputs.targets(member, params, target, event["_target"])
     {{:validate, Map.keys(targets), identity}, targets}
   end
 
@@ -1359,7 +1363,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp protected_literals(member, source, purpose, targets, params) do
     identity =
       case purpose do
-        {:validate, _, _, identity} -> identity
+        {:validate, _, identity} -> identity
         _ -> member[:submission]
       end
 
@@ -1375,7 +1379,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp overlay_input({key, %{retired?: true}} = edit, params, source, purpose, member) do
     cond do
-      match?({:validate, _, _, _}, purpose) -> keep_change(edit, params, source)
+      match?({:validate, _, _}, purpose) -> keep_change(edit, params, source)
       Inputs.echo?(member, key, params[to_string(key)]) -> drop_input(edit, params)
       true -> params
     end

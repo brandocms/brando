@@ -552,12 +552,9 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
       )
     end
 
-    held = held_fields(socket)
-
     {writes, kept} =
       Enum.split_with(field_texts, fn {key, _text} ->
-        same_text?(field_value(socket.assigns.form.source, targets[key]), Map.get(fill.baseline, key)) and
-          not held?(targets[key], held)
+        same_text?(field_value(socket.assigns.form.source, targets[key]), Map.get(fill.baseline, key))
       end)
 
     marks =
@@ -568,14 +565,6 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
     socket = assign(socket, :translation_fill, %{fill | status: :done, marks: marks})
     {socket, Enum.map(writes, fn {key, text} -> {key, targets[key], text} end)}
   end
-
-  # The fields with another editor's change held while this editor is in
-  # them (the Form's `held_remote`): it is not in the form yet, and is put
-  # in when the editor leaves the field, so the field has changed.
-  defp held_fields(socket), do: for({field, _change} <- socket.assigns[:held_remote] || %{}, do: to_string(field))
-
-  defp held?({:field, field}, held), do: field in held
-  defp held?(_target, _held), do: false
 
   @doc "Marks what the Form wrote (`:filled`) and could not write (`:kept`)."
   def fields_written(socket, written, failed), do: mark(socket, nil, written, failed)
