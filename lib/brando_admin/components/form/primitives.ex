@@ -79,26 +79,25 @@ defmodule BrandoAdmin.Components.Form.Primitives do
 
   def field_base(assigns) do
     relation = Map.get(assigns, :relation, false)
-    failed = has_error(assigns.field, relation)
     label = get_label(assigns)
-    hidden = label == :hidden
 
-    assigns =
-      assigns
-      |> assign_new(:uid, fn -> nil end)
-      |> assign_new(:id_prefix, fn -> "" end)
-      |> assign_new(:class, fn -> nil end)
-      |> assign_new(:left_justify_meta, fn -> nil end)
-      |> assign(:relation, relation)
-      |> assign(:failed, failed)
-      |> assign(:hidden, hidden)
-      |> assign(:label, label)
-      |> assign(:raw_instructions, assigns[:instructions])
+    derived = %{
+      uid: assigns[:uid],
+      id_prefix: Map.get(assigns, :id_prefix, ""),
+      class: assigns[:class],
+      left_justify_meta: assigns[:left_justify_meta],
+      relation: relation,
+      failed: has_error(assigns.field, relation),
+      hidden: label == :hidden,
+      label: label,
+      raw_instructions: assigns[:instructions],
+      f_id: field_id(assigns),
+      f_name: assigns.field.name
+    }
 
-    assigns =
-      assigns
-      |> assign(:f_id, field_id(assigns))
-      |> assign(:f_name, assigns[:field] && assigns[:field].name)
+    # What is set here counts as changed, and is sent again. Where only
+    # something in the field has changed (a row of a subform), it hasn't.
+    assigns = if only_slots_changed?(assigns), do: Map.merge(assigns, derived), else: assign(assigns, derived)
 
     ~H"""
     <div
@@ -147,6 +146,11 @@ defmodule BrandoAdmin.Components.Form.Primitives do
     </div>
     """
   end
+
+  @field_slots [:inner_block, :value, :header, :meta]
+
+  defp only_slots_changed?(%{__changed__: %{} = changed}), do: Enum.all?(Map.keys(changed), &(&1 in @field_slots))
+  defp only_slots_changed?(_), do: false
 
   # The instructions container is rendered whether or not the field has any,
   # and always under `"<field id>-instructions"`, for the same reason the error

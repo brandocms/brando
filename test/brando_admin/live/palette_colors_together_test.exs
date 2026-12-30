@@ -10,6 +10,7 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
 
   alias Brando.Content.Palette
   alias Brando.EditSession
+  alias Brando.Test.FormRows
 
   @names ["Ink", "Paper", "Sea"]
 
@@ -28,22 +29,15 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
   defp params(html) when is_binary(html), do: form_params(html, "#palette_form_form")
   defp params(view), do: view |> render() |> params()
 
-  defp names(view) do
-    case params(view)["palette"]["colors"] do
-      %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1)["name"])
-      _ -> []
-    end
-  end
+  defp names(view), do: for(color <- FormRows.rows(params(view)["palette"], "colors"), do: color["name"])
+  defp send_event(view, event), do: view |> target() |> render_hook("validate", with_operation(event, view))
 
-  defp event(view, path, value, html \\ nil) do
-    path = ["palette" | path]
-    params = (html || render(view)) |> params() |> put_in(path, value) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", with_operation(params, view))
-  end
+  defp event(view, path, value, html \\ nil),
+    do: send_event(view, FormRows.change(params(html || render(view)), ["palette" | path], value))
 
   defp rename(view, index, name, html \\ nil), do: event(view, ["colors", to_string(index), "name"], name, html)
-  defp remove(view, index), do: event(view, ["drop_colors_ids"], [to_string(index), ""])
-  defp move(view, order), do: event(view, ["sort_colors_ids"], Enum.map(order, &to_string/1))
+  defp remove(view, index), do: send_event(view, FormRows.remove(params(view), ["palette", "colors"], index))
+  defp move(view, order), do: send_event(view, FormRows.reorder(params(view), ["palette", "colors"], order))
 
   defp save(view) do
     view |> target() |> render_hook("save_redirect_target", %{})

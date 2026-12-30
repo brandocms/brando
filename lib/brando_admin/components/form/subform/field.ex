@@ -6,6 +6,9 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Primitives
 
+  # prop inputs, :list
+  # prop cells, :list — what `FieldState.inputs/2` gives for them, where the
+  #   subform has it already
   # prop input, :map
   # prop sub_form, :form
   # prop current_user, :any
@@ -20,11 +23,9 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   # path and the user. Put them in the keyed values too, so only a real
   # change to them redraws the other cells.
   def list(assigns) do
-    row = Map.drop(assigns, [:__changed__, :sub_form, :inputs])
-
-    cells =
-      for {index, input, state} <- FieldState.inputs(assigns.sub_form, assigns.inputs), do: {index, input, state, row}
-
+    cells = assigns[:cells] || FieldState.inputs(assigns.sub_form, assigns.inputs)
+    row = Map.drop(assigns, [:__changed__, :sub_form, :inputs, :cells])
+    cells = for {index, input, state} <- cells, do: {index, input, state, row}
     assigns = assigns |> assign(:cells, cells) |> Map.put(:current_form, assigns.sub_form)
 
     ~H"""
