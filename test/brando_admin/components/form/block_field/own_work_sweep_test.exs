@@ -151,7 +151,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         [named] <- [Map.keys(by_ref_name(%{part => value}, state.ops))],
         # What was typed in a ref is let go when more is typed in the next one of its name
         value == Map.get(newest, named, value),
-        Map.fetch(left, named) != {:ok, value} and not no_data?(address, value),
+        Map.fetch(left, named) != {:ok, value} and not no_data?(address, value) and not name?(address),
         do: "#{who}'s change #{n} takes #{inspect(part)} from #{other}: #{inspect(value)}, not #{inspect(left[named])}"
   end
 
@@ -176,6 +176,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # A ref without data has none, or says that it is empty
   defp no_data?(address, value), do: value == nil and match?([{"refs", _ref}, "data", "data"], address)
 
+  # What a picture shows names it for whoever has changed something else in it
+  defp name?(address), do: match?([{_list, {field, _value}}, field], Enum.take(address, -2))
+
   # What is kept of rows that were taken out, which nothing others do changes
   defp taken_parts(work, who) do
     for {uid, value} <- stored(work, who),
@@ -197,7 +200,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         new = if(value["inserted"], do: [{[], value["inserted"]}], else: []),
         {at, value} <- new ++ Enum.map(value["fields"] || [], &{loaded(&1["at"]), &1["value"]}),
         {address, value} <- if(is_map(value), do: leaves_in(value, at, nil), else: [{at, value}]),
-        not is_list(value) and is_binary(List.last(address)),
+        not match?([%{} | _], value) and is_binary(List.last(address)),
         into: %{},
         do: {{uid, Enum.map(address, &named/1)}, plain(value)}
   end
@@ -233,6 +236,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         Map.put(owners, part, MapSet.put(before, who))
       end)
 
+    owners = Map.merge(owners, came_apart(state, now))
     whole = set_whole(op, Enum.uniq(Map.keys(now) ++ Map.keys(state.owners)))
     owners = for part <- whole, into: owners, do: {part, MapSet.new([who])}
     # What a block that is gone held is changed no more, nor when it comes back
@@ -265,6 +269,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp hidden?(op, {_uid, address}) do
     is_list(address) and List.last(address) == "identifier_id" and
       Enum.any?(values_set(op), fn {_uid, path, _value} -> List.last(path) == "link_type" end)
+  end
+
+  # The pictures that were one value are whose that was once they are rows
+  defp came_apart(state, now) do
+    for {{uid, [_ | _] = address} = part, _} <- now,
+        other_shape?(part, state.was, now),
+        {above, [{"gallery_objects", _} | _]} <- [Enum.split_while(address, &(not match?({"gallery_objects", _}, &1)))],
+        owners = state.owners[{uid, above ++ ["gallery_objects"]}],
+        into: %{},
+        do: {part, owners}
   end
 
   # What is set as one: variables without ids that share a key, and the data of
@@ -642,7 +656,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # changed it. Saved, its pictures have ids, and each copy has the texts its own
   # account gave them (BlockField.OwnWorkTest).
   defp shared_pictures?(state, {_uid, address} = part) do
-    is_list(address) and List.last(address) == "gallery_objects" and MapSet.size(state.touched[part] || MapSet.new()) > 1
+    is_list(address) and List.last(address) == "gallery_objects" and touched_by(state, part) > 1
+  end
+
+  defp touched_by(state, {uid, address}) do
+    above = Enum.drop(address, -1)
+    by = for {{^uid, part}, by} <- state.touched, part == address or in_pictures?(part, above), who <- by, do: who
+    by |> Enum.uniq() |> length()
   end
 
   # What is in a slot that is empty again is the module's to say
@@ -660,14 +680,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # What is not the account's own is as it is saved or, in a block or a row that
   # isn't, as it is when nobody has given it a value
-  defp leaks(c, state, who, copied) do
+  defp leaks(c, state, who, copied, came_back? \\ fn _part, _value -> false end) do
     own? = fn part -> who in Map.get(state.owners, part, []) end
     [copy, saved, bare] = for ops <- [copied, Ops.from_entry_blocks(c.rows), bare(copied)], do: leaves(c, ops)
 
     for {part, value} <- copy,
         not own?.(part) and not own?.(told_by(part)) and not shape?(part),
         not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
-        value not in [saved[part], bare[part]],
+        value not in [saved[part], bare[part]] and not came_back?.(part, value),
         do: "#{who} gets #{inspect(part)}: #{inspect(value)}"
   end
 
@@ -938,13 +958,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
     changes =
-      for part <- parts -- not_told_apart(c, rows, state.was),
+      for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
           comparable?(c, state, stored, part),
           expected <- [if(Map.get(state.last, part, 0) > opened, do: state.was[part], else: stored[part])],
           now[part] != expected and not entry_of_url?(part, now),
           do: "on a copy's rows: #{inspect(part)} is #{inspect(now[part])}, not #{inspect(expected)}"
 
-    changes ++ for({who, copied} <- own, leak <- leaks(there, state, who, copied), do: "on a copy's rows: #{leak}")
+    # The list of a gallery that somebody has changed since is as they had it, with
+    # a caption that the copy took out (`Settlement.known_rows/3`)
+    came_back? = fn {uid, address} = part, value ->
+      out? = &(is_map_key(state.saved, {uid, &1}) and not is_map_key(stored, {uid, &1}))
+      value == state.saved[part] and is_list(address) and Enum.any?(rows_of(address), out?)
+    end
+
+    leaks = for {who, copied} <- own, leak <- leaks(there, state, who, copied, came_back?), do: leak
+    changes ++ Enum.map(leaks, &"on a copy's rows: #{&1}")
   end
 
   # A value of a block and rows that are there in all three. In a slot, a change
@@ -1032,7 +1060,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     if listed?(part) do
       {key, above} = address |> Enum.drop(-1) |> List.pop_at(-1)
       saved = Map.get(state.saved, part, []) ++ pictures(state.saved[{uid, above ++ [key]}])
-      own? = &(own?.({uid, above ++ [key]}) or in_row?(state, {uid, above ++ [{key, &1}]}, own?))
+      own? = &in_row?(state, {uid, above ++ [{key, &1}]}, own?)
       names |> Enum.filter(&(&1 in saved or own?.(&1))) |> filled()
     else
       names
