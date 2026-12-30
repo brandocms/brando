@@ -920,24 +920,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # A block has a ref of a name once. What was typed in one that was added goes in
   # the one the block has by then, as it does while both are open (`Ops`), unless
   # the draft takes that out. What the draft has of that itself is newer. But for a
-  # gallery: that is another one.
+  # gallery, that is another one, and for one of another type, where it is lost.
   defp in_refs(fields, shown) do
     out = for %{"at" => ["refs"], "was" => was, "value" => value} <- fields, ref <- was -- List.wrap(value), do: ref
     there = for ref <- List.wrap(shown["refs"]), not Enum.any?(out, &Ops.same_row?(&1, ref)), do: ref
 
     added =
-      for %{"at" => [{"refs", id} = step], "value" => %{"name" => name} = value} when is_binary(name) <- fields,
+      for %{"at" => [{"refs", id} = step], "value" => %{"name" => name} = value} = field when is_binary(name) <- fields,
           Ops.fetch_part(shown, [step]) == :error,
           ref = Enum.find(there, &(&1["name"] == name)),
-          do: {id, ref, gallery?(ref) or gallery?(value)}
+          do: {id, ref, gallery?(ref) or gallery?(value) or (field["typed"] != [] and type(ref) != type(value))}
 
-    twins = Map.new(added, fn {id, ref, _gallery?} -> {id, ref} end)
+    twins = Map.new(added, fn {id, ref, _another?} -> {id, ref} end)
     left = for {id, _ref, true} <- added, do: [{"refs", id}]
     {refs, rest} = Enum.split_with(fields, &match?(%{"at" => [{"refs", id}]} when is_map_key(twins, id), &1))
     {for(field <- refs ++ rest, field["at"] not in left, field <- in_ref(field, twins), do: field), left == []}
   end
 
   defp gallery?(ref), do: ref["gallery"] != nil or ref["gallery_id"] != nil
+  defp type(ref), do: with(%{"type" => type} <- ref["data"], do: type)
 
   defp in_ref(%{"at" => [{"refs", id}], "value" => value} = field, twins) when is_map_key(twins, id) do
     at = {"refs", Ops.row_key(twins[id], "refs")}

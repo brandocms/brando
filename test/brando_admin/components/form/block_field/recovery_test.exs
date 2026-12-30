@@ -805,6 +805,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [_] = List.wrap(back.diffs["n"]["block"]["refs"] || [:saved])
     end
 
+    test "leave their author what they typed in a ref whose type is another by now", c do
+      ref = &%{"uid" => &1, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => &2}}}
+      saved = &%Ref{id: &1, uid: &2, name: "body", data: &3}
+      text = %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "Old"}}
+      header = %Blocks.HeaderBlock{type: "header", data: %Blocks.HeaderBlock.Data{text: "Default"}}
+      rows = c.rows ++ [entry_block("b", 3, refs: [saved.(8, "old", text)])]
+
+      # Ann resets the refs, and Bob does once the module's is a header, and saves
+      now = c.rows ++ [entry_block("b", 3, refs: [saved.(9, "bobs", header)])]
+      old = Ops.block_params(List.last(rows).block)["refs"]
+      reset = {{:set_field, "b", ["block", "refs"], {:list, old, [ref.("anns", "Default")]}, nil}, by(@ann)}
+      path = ["block", {:at, "refs", {"uid", "anns"}, []}, "data", "data", "text"]
+      typed = {{:set_field, "b", path, "Ann's", nil}, by(@ann, 2)}
+
+      assert {back, ["b"]} = rows |> stored(state(rows, [reset, typed]), @ann) |> again(now)
+      refute inspect(back.diffs) =~ "Ann's"
+      # Without a word of hers in it there is nothing to leave
+      assert {_, []} = rows |> stored(state(rows, [reset]), @ann) |> again(now)
+    end
+
     test "come back without media that is gone since, in a new block too" do
       picture = %{"at" => [["refs", "uid", "r"], "image_id"], "value" => 40, "base" => nil, "taken" => true}
       new = %{"uid" => "n", "refs" => []}
