@@ -218,6 +218,14 @@ defmodule Brando.EditSession.Data do
     end
   end
 
+  @doc "Forgets what `account` had in rows that were taken out and are saved without (`Ops.forget_rows_out/2`)."
+  @spec forget_rows_out(t(), {term(), String.t()}) :: t()
+  def forget_rows_out(%__MODULE__{} = data, account) do
+    Enum.reduce(Map.keys(data.fields), data, fn field, data ->
+      update_field(data, field, fn entry -> %{entry | state: Ops.forget_rows_out(entry.state, account)} end)
+    end)
+  end
+
   @doc "The rows the state of `field` is built on, or `nil`."
   @spec base(t(), field()) :: Ops.t() | nil
   def base(%__MODULE__{} = data, field) do

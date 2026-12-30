@@ -312,17 +312,42 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp fields({diff, uid, marks}, mine, account, saved) do
     mine = for {[_ | _] = address, _} <- Authors.from_block(mine), address != ["sequence"], do: address
     added = Enum.filter(mine, &is_tuple(List.last(&1)))
+    alike = Enum.filter(mine, &alike?(Ops.fetch_part(diff, &1), &1))
 
     for address <- Enum.sort(mine),
         not Enum.any?(added, &Authors.under?(address, &1)),
+        not Enum.any?(alike, &in_list?(address, &1)),
         {:ok, value} <- [Ops.fetch_part(diff, address)],
-        part = Map.get(saved, address, %{base: nil, was: nil, names: nil}),
+        part = saved[address] || %{base: nil, was: came_with(value, address, Authors.from_block(marks)), names: nil},
         own <- own({uid, address}, value, part.was, marks, account) do
       %{"at" => dump_address(address), "value" => dump(address, own, part.was, added), "base" => part.base}
       |> put_known("was", part.was)
       |> put_known("names", part.names && dump_address(part.names))
       |> put_known("kind", kind(diff, address))
     end
+  end
+
+  # The rows a list in something new has that nobody has added to it by themselves:
+  # they are there when that is, whoever's it is. Pictures without ids are told by
+  # what they show, which is no name to find one by.
+  defp came_with(value, address, marks) do
+    if row_names(value, address) do
+      {key, above} = List.pop_at(address, -1)
+
+      for row <- value,
+          not is_map_key(marks, above ++ [{key, Ops.row_key(row, key)}]),
+          Ops.same_row?(row, row),
+          do: Ops.identity_only(row, key)
+    end
+  end
+
+  # A list whose rows can't be told apart, which is a value with all they hold
+  defp alike?({:ok, [%{} | _] = rows}, address), do: row_names(rows, address) == nil
+  defp alike?(_value, _address), do: false
+
+  defp in_list?(address, list) do
+    {key, above} = List.pop_at(list, -1)
+    match?({^above, [{^key, _name} | _]}, Enum.split(address, length(above)))
   end
 
   defp put_known(field, _key, nil), do: field
@@ -556,20 +581,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end)
   end
 
-  defp in_block(%{"inserted" => %{} = params} = value, _saved, filter) do
+  defp in_block(%{"inserted" => %{} = params} = value, saved, filter) do
     {params, missing} = filter.(nil, params)
-    {%{value | "inserted" => params}, missing}
+    {value, in_fields} = in_fields(%{value | "inserted" => params}, saved, filter)
+    {value, missing ++ in_fields}
   end
 
-  defp in_block(%{"fields" => [_ | _] = fields} = value, %{} = saved, filter) do
-    stored = Ops.block_params(saved)
+  defp in_block(value, saved, filter), do: in_fields(value, saved, filter)
+
+  defp in_fields(%{"fields" => [_ | _] = fields} = value, saved, filter) do
+    stored = if saved, do: Ops.block_params(saved), else: %{}
     diff = Enum.reduce(fields, %{}, &put_part(&2, address(&1, stored), load(&1)))
     {filtered, missing} = filter.(saved, diff)
     fields = if missing == [], do: fields, else: Enum.flat_map(fields, &left(&1, diff, filtered, stored))
     {%{value | "fields" => fields}, missing}
   end
 
-  defp in_block(value, _saved, _filter), do: {value, []}
+  defp in_fields(value, _saved, _filter), do: {value, []}
 
   defp left(field, before, now, stored) do
     address = address(field, stored)
@@ -857,8 +885,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
-    out = for %{"was" => was, "at" => at, "value" => value} <- fields, into: %{}, do: {at, was -- value}
-    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, out) and not overtaken?(&1, stored, marks, ctx)))
+    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, was) and not overtaken?(&1, stored, marks, ctx)))
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     parts = Map.new(kept, &{&1["at"], []})
 
@@ -937,15 +964,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp with_ids([], _stored), do: []
 
   # The rows it is in are there, and one that was added isn't yet: a row with
-  # its name has been saved since, or is somebody else's. Not so a picture that
-  # was picked again for one of those the draft takes out (`out`, by list).
-  defp there?(address, stored, out) do
+  # its name has been saved since, or is somebody else's. Not so one its list
+  # had already (`was`, by list): that shows the same picture, which was picked
+  # once more.
+  defp there?(address, stored, was) do
     {last, above} = List.pop_at(address, -1)
-    named_once?(rows_of(above), stored) and (is_binary(last) or free?(Ops.fetch_part(stored, address), above, last, out))
+
+    named_once?(rows_of(above), stored) and
+      (is_binary(last) or another?(Ops.fetch_part(stored, address), above, last, was))
   end
 
-  defp free?(:error, _above, _row, _out), do: true
-  defp free?({:ok, row}, above, {key, _name}, out), do: Enum.any?(out[above ++ [key]] || [], &Ops.same_row?(&1, row))
+  defp another?(:error, _above, _row, _was), do: true
+  defp another?({:ok, row}, above, {key, _}, was), do: Enum.any?(was[above ++ [key]] || [], &Ops.same_row?(&1, row))
 
   defp rows_of(address), do: address |> Enum.reverse() |> Enum.drop_while(&is_binary/1) |> Enum.reverse()
 
