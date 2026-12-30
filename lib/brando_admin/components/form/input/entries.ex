@@ -56,6 +56,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     {:ok,
      socket
      |> assign(assigns)
+     |> assign_new(:row, fn -> nil end)
      |> assign(:has_entries, active_count > 0)
      |> prepare_input_component()
      |> assign_new(:join_schema, fn -> join_schema end)
@@ -279,7 +280,9 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
                 data-sortable-id={"sortable-#{@field.id}-identifiers"}
                 data-sortable-handle=".identifier"
                 data-sortable-selector=".identifier"
-                data-sortable-dispatch-event="true"
+                data-sortable-dispatch-event={!@row && "true"}
+                data-sortable-push-event={@row && "true"}
+                data-sortable-order-key="key"
                 data-sortable-filter=".remove button"
               >
                 <input type="hidden" name={@field.name} id={@field.id} />
@@ -303,7 +306,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
                         name={"#{@field.form.name}[drop_#{@field.field}_ids][]"}
                         value={identifier_form.index}
                         aria-label={gettext("Remove")}
-                        phx-click={JS.dispatch("change")}
+                        phx-click={remove(@row, identifier_form, @myself)}
                       >
                         <.icon name="x" />
                       </button>
@@ -357,6 +360,11 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     </div>
     """
   end
+
+  # A form takes a row out by its drop param. It isn't posted the inputs of a
+  # transformer's card.
+  defp remove(nil, _, _), do: JS.dispatch("change")
+  defp remove(_, row, target), do: JS.push("remove_entry", target: target, value: %{key: SubformHelpers.row_key(row)})
 
   attr :id, :string, required: true
   attr :field, :any, required: true
@@ -422,6 +430,14 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
       end)
 
     for identifier <- identifiers, do: {identifier, Map.get(selected, identifier.id, false)}
+  end
+
+  # On a transformer's card, whose inputs no form posts
+  def handle_event("remove_entry", %{"key" => key}, socket), do: {:noreply, unpick(socket, [], [key])}
+
+  def handle_event("reposition", %{"order" => keys}, socket) do
+    SubformHelpers.edit_list(socket, [{:reorder, keys}])
+    {:noreply, socket}
   end
 
   def handle_event("clear_all", _, socket) do
@@ -654,6 +670,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     <article
       id={"#{@assoc_identifier.id}-entry"}
       data-id={@identifier && @identifier.id}
+      data-key={SubformHelpers.row_key(@assoc_identifier)}
       data-label={if @identifier, do: Brando.Content.Identifier.title_text(@identifier), else: IdentifierRow.masked_label()}
       class={[
         "draggable",

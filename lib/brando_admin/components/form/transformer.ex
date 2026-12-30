@@ -369,13 +369,13 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # A listing that reads its neighbours (`listing_context`) is stale as soon as
   # any entry changes, and LiveView only re-renders a stream entry that is
   # inserted again — so put them all back.
-  defp draw(%{assigns: %{subform: %{listing_context: true}, relation_module: module}} = socket, before, items) do
-    if Enum.map(before, &drawn(&1, module)) == Enum.map(items, &drawn(&1, module)),
+  defp draw(%{assigns: %{subform: %{listing_context: true} = subform, relation_module: module}} = socket, before, items) do
+    if Enum.map(before, &drawn(&1, module, subform)) == Enum.map(items, &drawn(&1, module, subform)),
       do: socket,
       else: stream(socket, :transformer_items, Enum.map(items, &stream_entry/1), reset: true)
   end
 
-  defp draw(%{assigns: %{relation_module: module}} = socket, before, items) do
+  defp draw(%{assigns: %{relation_module: module, subform: subform}} = socket, before, items) do
     held = Map.new(before, &{&1.dom_id, &1})
     order = Enum.map(items, & &1.dom_id)
     kept = Enum.filter(Map.keys(held), &(&1 in order))
@@ -397,7 +397,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
         not is_map_key(held, item.dom_id) ->
           stream_insert(socket, :transformer_items, entry, at: index)
 
-        drawn(held[item.dom_id], module) != drawn(item, module) ->
+        drawn(held[item.dom_id], module, subform) != drawn(item, module, subform) ->
           stream_insert(socket, :transformer_items, entry)
 
         true ->
@@ -407,15 +407,21 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   end
 
   # What a card draws. An input that didn't cast shows what was typed.
-  defp drawn(%{row: row} = item, module) do
+  defp drawn(%{row: row} = item, module, subform) do
     refused = for {column, _} <- row.errors, name <- [to_string(column), "_unused_#{column}"], do: name
     raw = Map.take(row.params || %{}, refused)
 
     galleries =
       for field <- Registers.galleries(module), do: row |> SubformHelpers.current_entries(field) |> Media.placements()
 
+    picks =
+      for %{name: field, type: type} when type in [:multi_select, :entries] <- subform.sub_fields,
+          is_list(row.changes[field] || Map.get(row.data, field)),
+          module.__schema__(:association, field),
+          do: SubformHelpers.row_keys(row, field)
+
     {item.dom_id, Map.take(item.entry, drawn_fields(row, module)), row.errors, raw, item.assets, item.pending,
-     item.replacing, galleries}
+     item.replacing, galleries, picks}
   end
 
   # Not what a cast makes up for a new row, another time each time (a uid), nor
@@ -902,7 +908,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
           type={input.type}
           current_user={@current_user}
           target={@myself}
-          form_id={input.type == :gallery && @form_id}
+          form_id={input.type in [:gallery, :multi_select, :entries] && @form_id}
           row={{[@relation_key], @item.key}}
         />
       </div>

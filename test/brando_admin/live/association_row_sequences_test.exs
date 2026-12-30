@@ -126,12 +126,12 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   end
 
   # Opens a multi-select's options, clicks some, and closes them
-  defp pick(view, field, modules) do
-    toggle = "#tour_#{field}-field-base button.button-edit"
+  defp pick(view, field, modules, form \\ "tour_") do
+    toggle = "##{form}#{field}-field-base button.button-edit"
     view |> element(toggle) |> render_click()
 
     for module <- List.wrap(modules),
-        do: view |> element("#tour_#{field}-options button.multiselect-option[value='#{module.id}']") |> render_click()
+        do: view |> element("##{form}#{field}-options button.multiselect-option[value='#{module.id}']") |> render_click()
 
     view |> element(toggle) |> render_click()
   end
@@ -720,6 +720,31 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     await(fn -> cards.() == Enum.map(rows(a), &key/1) end)
     save(a)
     assert stored_labels(c.entry) == ["Three", "Between", "One", "Two"]
+  end
+
+  # The form isn't posted a card's inputs. What is picked on one goes by its key.
+  test "picks on a card are made, moved and taken back for both editors", c do
+    [walk, swim, row] = c.modules
+    [stop | _] = stored(c.entry).stops
+    a = open(c.conns.a, c.entry, "grid_cards")
+    b = open(c.conns.b, c.entry)
+    a |> element("#transformer-item-#{stop.id} button[phx-click*=toggle_entry]") |> render_click()
+    field = "transformer-item-#{stop.id}_stop_modules"
+    label = "##{field}-selected-options .selected-label"
+    keys = fn -> a |> render() |> Floki.parse_document!() |> Floki.find(label) |> Floki.attribute("data-key") end
+    theirs = fn -> picked(b, ~w(stops 0 stop_modules)) end
+
+    pick(a, field, [walk, swim, row], "")
+    await(fn -> theirs.() == [walk.id, swim.id, row.id] end)
+    [first, second, third] = keys.()
+    order = %{"order" => [third, first, second]}
+    a |> with_target(cid_of(a, "##{field}-selected-options")) |> render_hook("reposition", order)
+    await(fn -> theirs.() == [row.id, walk.id, swim.id] and keys.() == [third, first, second] end)
+    pick(a, field, walk, "")
+    await(fn -> theirs.() == [row.id, swim.id] and keys.() == [third, second] end)
+
+    save(b)
+    assert Enum.map(hd(stored(c.entry).stops).stop_modules, & &1.module_id) == [row.id, swim.id]
   end
 
   # A card sends a text with all its languages, as its browser shows them

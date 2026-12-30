@@ -167,7 +167,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(get_video_upload_url)
     ],
     "BrandoAdmin.Components.Form.Input.Entries" => [
-      read: ~w(clear_all close_picker open_picker select_identifier select_schema)
+      read: ~w(clear_all close_picker open_picker remove_entry reposition select_identifier select_schema)
     ],
     "BrandoAdmin.Components.Form.Input.File" => [
       read: ~w(browse_file open_file remove_file select_file)
@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.MultiSelect" => [
       read:
-        ~w(add_preset clear_invalid_options focus hide_form reset select_option show_form toggle_modal validate_new_entry),
+        ~w(add_preset clear_invalid_options focus hide_form reposition reset select_option show_form toggle_modal validate_new_entry),
       write: ~w(save_new_entry)
     ],
     "BrandoAdmin.Components.Form.Input.RenderVar" => [
