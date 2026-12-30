@@ -103,7 +103,9 @@ function place(input, main) {
   const change = listChange(input, TABLE_ROW)
   if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.taken] }
   const rows = blockItems(input)
-  const names = rows.map((item, i) => item.uid ?? item.key ?? item.sync_uid ?? item.id ?? i)
+  // Two variables of a block can have one key
+  const at = name.match(/\[\d+\]/g) || []
+  const names = rows.map((item, i) => item.uid ?? item.sync_uid ?? item.id ?? `${item.key} ${at[i]}`)
   return { form: uid, field, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
 }
 

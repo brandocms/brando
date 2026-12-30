@@ -9,13 +9,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     * `"inserted"` — the block, when it is theirs and not saved: whole, without
       the fields somebody else changed last. With `"parent"`, `"after"` and
       `"at"`, its place;
-    * `"removed"` — they took a saved block out;
+    * `"removed"` — they took a saved block out. What was in it and is somewhere
+      else now, by whoever moved it, is not gone: `"left"` has its place, by uid;
     * `"place"` — they moved it: `"parent"`, `"after"` and `"at"`;
     * `"fields"` — what they changed in it: each with its address (`"at"`),
       the `"value"`, the checksum of the saved value they changed (`"base"`),
       for a list the names of the rows it had (`"was"`), and in a ref's data its
       type (`"kind"`): as any other the value would be lost. Rows are named by
-      identity, never by index;
+      identity, never by index: a saved one by its id, and beside it
+      (`"names"`) by what it keeps when the block is moved and saved as new
+      rows. A name two rows of a list have names neither;
     * `"module"` — whose definition the block follows.
 
   Text the session merged is in the work of everyone who has typed in it.
@@ -54,7 +57,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       parts =
         for {[_ | _] = address, _operations} <- Authors.from_block(authors[uid]), into: %{} do
           value = saved_part(params, address)
-          {address, %{base: checksum(address, value), was: row_names(value, address)}}
+          {address, %{base: checksum(address, value), was: row_names(value, address), names: lasting(params, address)}}
         end
 
       {uid, %{module: module(params), parts: parts}}
@@ -93,6 +96,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp row_names(_value, _address), do: nil
 
+  # The address with what names its rows whatever ids they get, when that is
+  # another one
+  defp lasting(params, address) do
+    {names, _row} =
+      Enum.map_reduce(address, params, fn
+        {key, name}, params ->
+          rows = List.wrap(params[key])
+          row = Enum.find(rows, &Ops.same_item?(&1, name)) || %{}
+          lasting = for field <- ~w(uid sync_uid key), value = row[field], once?(rows, {field, value}), do: {field, value}
+          {{key, List.first(lasting, name)}, row}
+
+        key, params ->
+          {key, step(params, key)}
+      end)
+
+    if names != address, do: names
+  end
+
+  defp once?(rows, name), do: Enum.count(rows, &Ops.same_item?(&1, name)) == 1
+
   @doc "Whose definition the unsaved block `uid` follows."
   @spec module(Ops.t(), Ops.uid()) :: map()
   def module(%Ops{} = state, uid), do: state |> diff(uid) |> module()
@@ -103,15 +126,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   @doc """
   The unsaved work in `state`, the session's of the block field `field`, for
-  `Brando.EditSession.Recovery.plan/4`. `saved` is what `saved_parts/2` gave
+  `Brando.EditSession.Recovery.plan/4`. `base` is the field as it is saved,
+  its structure without its rows, `saved` is what `saved_parts/2` gave
   for its rows, `streams` the last input taken from each page in a block, by
   account and `stream/2`.
   """
-  @spec work(atom() | String.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
-  def work(field, %Ops{authors: authors} = state, saved, streams \\ fn _uid -> %{} end) do
+  @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
+  def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
     for {uid, marks} <- authors, {author, _form} = account <- accounts(marks), reduce: %{} do
       work ->
-        edit = edit(state, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
+        edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
         edit = %{edit | streams: for({{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence})}
         address = ["blocks", to_string(field), uid]
         Map.update(work, account, %{address => edit}, &Map.put(&1, address, edit))
@@ -141,41 +165,52 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  defp edit(state, uid, marks, account, saved) do
+  defp edit({state, base}, uid, marks, account, saved) do
     mine = Map.filter(marks, fn {_part, operations} -> by?(operations, account) end)
     whole? = is_map_key(mine, :inserted)
-    placed = if whole? or is_map_key(mine, :place), do: place(state, uid)
+    placed = if whole? or is_map_key(mine, :place), do: place(state, uid, account)
     named = if whole?, do: marks, else: mine
     parts = for {part, operations} <- named, do: {part, Enum.map(operations, & &1.id)}
 
+    removed =
+      if is_map_key(mine, :removed), do: %{"removed" => true, "left" => left_in({state, base}, uid, account)}, else: %{}
+
     %{
-      mark: {parts, placed, Map.take(saved.parts, Map.keys(Authors.from_block(mine)))},
+      mark: {parts, placed, removed, Map.take(saved.parts, Map.keys(Authors.from_block(mine)))},
       streams: %{},
-      read: fn -> {value(state, uid, marks, mine, placed, account, saved), nil, nil} end
+      read: fn -> {Map.merge(removed, value(state, uid, marks, mine, placed, account, saved)), nil, nil} end
     }
   end
 
   defp by?(operations, {author_id, form}),
     do: Enum.any?(operations, &(&1.author_id == author_id and to_string(&1.form || :default) == form))
 
-  # The nearest block before it that will be there: saved, or as new as it is
-  defp place(state, uid) do
+  # After which blocks: the one before it, and as long as it will only be there
+  # if a colleague's work is, the one before that. `nil` is the top
+  defp place(state, uid, account) do
     parent = state.parents[uid]
     siblings = if parent, do: Map.get(state.child_order, parent, []), else: state.order
     before = Enum.take_while(siblings, &(&1 != uid))
-    account = state |> Ops.marks(uid) |> Map.get(:inserted, []) |> Enum.map(& &1.author_id)
 
     lasting? = fn other ->
       operations = state |> Ops.marks(other) |> Map.get(:inserted, [])
-      operations == [] or Enum.any?(operations, &(&1.author_id in account))
+      operations == [] or by?(operations, account)
     end
 
-    %{"parent" => parent, "after" => before |> Enum.reverse() |> Enum.find(lasting?), "at" => length(before)}
+    {colleagues, rest} = before |> Enum.reverse() |> Enum.split_while(&(not lasting?.(&1)))
+    %{"parent" => parent, "after" => colleagues ++ [List.first(rest)], "at" => length(before)}
+  end
+
+  # The places of the saved blocks that were in `uid` and are elsewhere now
+  defp left_in({state, base}, uid, account) do
+    for below <- Ops.descendants(base, uid),
+        Ops.known?(state, below) and not Ops.known?(state, base.parents[below]),
+        into: %{},
+        do: {below, place(state, below, account)}
   end
 
   defp value(state, uid, marks, mine, placed, account, saved) do
     diff = diff(state, uid)
-    removed = if is_map_key(mine, :removed), do: %{"removed" => true}, else: %{}
 
     content =
       cond do
@@ -190,8 +225,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           %{}
       end
 
-    module = saved.module || module(diff)
-    removed |> Map.merge(content) |> Map.put("module", module)
+    Map.put(content, "module", saved.module || module(diff))
   end
 
   defp diff(state, uid) do
@@ -214,17 +248,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp plain_metas({:merge, _changes} = metas), do: IdentifierMetas.merge(nil, metas)
   defp plain_metas(metas), do: metas
 
+  # Where the block is, is its place's to say
   defp fields({diff, uid, marks}, mine, account, saved) do
-    mine = for {[_ | _] = address, _} <- Authors.from_block(mine), do: address
+    mine = for {[_ | _] = address, _} <- Authors.from_block(mine), address != ["sequence"], do: address
     added = Enum.filter(mine, &is_tuple(List.last(&1)))
 
     for address <- Enum.sort(mine),
         not Enum.any?(added, &Authors.under?(address, &1)),
         {:ok, value} <- [Ops.fetch_part(diff, address)],
-        part = Map.get(saved, address, %{base: nil, was: nil}),
+        part = Map.get(saved, address, %{base: nil, was: nil, names: nil}),
         own <- own({uid, address}, value, part.was, marks, account) do
-      %{"at" => dump_address(address), "value" => dump(address, own), "base" => part.base}
+      %{"at" => dump_address(address), "value" => dump(address, own, part.was, added), "base" => part.base}
       |> put_known("was", part.was)
+      |> put_known("names", part.names && dump_address(part.names))
       |> put_known("kind", kind(diff, address))
     end
   end
@@ -260,19 +296,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     left = [{{:set_field, uid, above |> Enum.map(&step_to/1) |> Kernel.++([last]), value, nil}, %{uid => marks}}]
 
     for {{:set_field, _uid, _path, own, _rev}, _mine} <- OwnWork.of(left, [], author_id),
-        own = if(is_tuple(List.last(address)), do: added(own), else: own),
-        own != nil,
+        own <- if(is_tuple(List.last(address)), do: added(own), else: [own]),
         do: own
   end
 
   defp step_to({key, identity}), do: {:at, key, identity, []}
   defp step_to(key), do: key
 
-  defp added({:list, _was, rows}), do: List.first(rows)
+  defp added({:list, _was, rows}), do: Enum.take(rows, 1)
 
-  defp dump(address, {:list, _was, rows}), do: Enum.map(rows, &Ops.identity_only(&1, List.last(address)))
-  defp dump(["identifier_metas" | _], value), do: dump_metas(value)
-  defp dump(_address, value), do: Params.snapshot(value)
+  # A list is the names of its rows: what is saved, and what was added with a
+  # part of its own, is told elsewhere. In a block that was moved a saved row
+  # has no name the list has, and comes whole.
+  defp dump(address, {:list, _was, rows}, was, added) do
+    {key, above} = List.pop_at(address, -1)
+    added = for address <- added, {^above, [{^key, name}]} <- [Enum.split(address, length(above))], do: name
+    known = added ++ Enum.map(was || [], &Ops.row_key(&1, key))
+    for row <- rows, do: if(Ops.row_key(row, key) in known, do: Ops.identity_only(row, key), else: Params.snapshot(row))
+  end
+
+  defp dump(["identifier_metas" | _], value, _was, _added), do: dump_metas(value)
+  defp dump(_address, value, _was, _added), do: Params.snapshot(value)
 
   # What an editor took out of a selection's metas is no value of theirs
   defp dump_metas({kind, fields}) when kind in [:merge, :replace], do: %{to_string(kind) => dump_metas(fields)}
@@ -327,15 +371,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp named([key, index | rest], [names | rows], params, address) do
     if match?({_, ""}, Integer.parse(index)) do
-      row =
-        for {name, value} <- names,
-            row <- List.wrap(params[key]),
-            Ops.same_item?(row, {name, value}),
-            do: {{name, value}, row}
+      list = List.wrap(params[key])
 
-      case row do
-        [{identity, row} | _] -> named(rest, rows, row, [{key, identity} | address])
-        [] -> :error
+      case Enum.find(names_of(names), &once?(list, &1)) do
+        nil -> :error
+        name -> named(rest, rows, Enum.find(list, &Ops.same_item?(&1, name)), [{key, name} | address])
       end
     else
       named([index | rest], [names | rows], step(params, key), [key | address])
@@ -344,6 +384,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp named([key | rest], rows, params, address), do: named(rest, rows, step(params, key), [key | address])
   defp named([], _rows, _params, _address), do: :error
+
+  # What a page has for a row, the names that are never another's first
+  defp names_of(names), do: for(name <- ~w(id uid sync_uid key image_id video_id), value = names[name], do: {name, value})
 
   defp step(%{} = params, key) when not is_struct(params), do: params[key]
   defp step(_params, _key), do: nil
@@ -416,8 +459,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp page_address([key, index | rest], [%{} = names | rows]) do
     with {_, ""} <- Integer.parse(index),
-         name when name != nil <- Enum.find(~w(uid key sync_uid id image_id video_id), &is_map_key(names, &1)) do
-      [{key, {name, names[name]}} | page_address(rest, rows)]
+         [name | _] <- names_of(names) do
+      [{key, name} | page_address(rest, rows)]
     else
       _ -> [key | page_address([index | rest], [names | rows])]
     end
@@ -449,9 +492,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   defp in_block(%{"fields" => [_ | _] = fields} = value, %{} = saved, filter) do
-    {_all, diff} = Enum.map_reduce(fields, %{}, &{&1, put_part(&2, load_address(&1["at"]), load(&1))})
-    {filtered, missing} = filter.(saved, diff)
     stored = Ops.block_params(saved)
+    diff = Enum.reduce(fields, %{}, &put_part(&2, address(&1, stored), load(&1)))
+    {filtered, missing} = filter.(saved, diff)
     fields = if missing == [], do: fields, else: Enum.flat_map(fields, &left(&1, diff, filtered, stored))
     {%{value | "fields" => fields}, missing}
   end
@@ -459,7 +502,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp in_block(value, _saved, _filter), do: {value, []}
 
   defp left(field, before, now, stored) do
-    address = load_address(field["at"])
+    address = address(field, stored)
 
     case {Ops.fetch_part(before, address), Ops.fetch_part(now, address)} do
       {same, same} ->
@@ -491,76 +534,91 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           {[{Ops.uid(), Ops.op()}], [Ops.uid()]}
   def restore(values, rows, %Ops{} = now, opts \\ []) do
     ctx = %{
-      saved: Map.new(saved_blocks(rows, Map.keys(values))),
+      saved:
+        Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
       account: opts[:account],
       unasked?: opts[:unasked] == true
     }
 
-    values
-    |> Enum.sort_by(fn {uid, value} -> {rank(value), depth(values, value), value["at"], uid} end)
-    |> Enum.reduce({[], [], now}, &restore_block(&1, &2, ctx))
-    |> then(fn {ops, refused, _now} -> {ops, Enum.reverse(refused)} end)
+    # What is taken out can hold something this work puts elsewhere
+    {removed, there} = values |> Enum.sort() |> Enum.split_with(&removal?/1)
+
+    steps =
+      for({uid, value} <- in_order(values), do: {uid, &place_ops(value, uid, &1, ctx)}) ++
+        for({uid, value} <- there, do: {uid, &field_ops(value["fields"] || [], uid, &1, ctx)}) ++
+        for {uid, value} <- removed, do: {uid, &removal_ops(value, uid, &1, ctx)}
+
+    {ops, {refused, _now}} = Enum.flat_map_reduce(steps, {[], now}, &make/2)
+    {ops, refused |> Enum.reverse() |> Enum.uniq()}
   end
 
-  defp restore_block({uid, value}, {ops, refused, now}, ctx) do
-    case ops(value, uid, now, ctx) do
-      {:ok, more, complete?} ->
-        {now, applied} = apply_ops(now, more)
-        refused = if complete? and length(applied) == length(more), do: refused, else: [uid | refused]
-        {ops ++ Enum.map(applied, &{uid, &1}), refused, now}
+  defp removal?({_uid, value}), do: value["removed"] == true and not is_map_key(value, "inserted")
 
-      :refused ->
-        {ops, [uid | refused], now}
+  # Each after the block it is in and the one it comes after
+  defp in_order(values) do
+    places = for {uid, %{} = value} <- values, place = place_of(value), into: %{}, do: {uid, place}
+
+    places
+    |> Map.keys()
+    |> Enum.sort_by(&{places[&1]["at"], &1})
+    |> Enum.reduce({[], MapSet.new()}, &visit(&1, &2, places))
+    |> then(fn {uids, _seen} -> for uid <- Enum.reverse(uids), do: {uid, values[uid]} end)
+  end
+
+  defp place_of(%{"inserted" => _} = value), do: Map.take(value, ["parent", "after", "at"])
+  defp place_of(value), do: value["place"]
+
+  defp visit(uid, {uids, seen}, places) do
+    if is_map_key(places, uid) and not MapSet.member?(seen, uid) do
+      before = [places[uid]["parent"] | places[uid]["after"]]
+      {uids, seen} = Enum.reduce(before, {uids, MapSet.put(seen, uid)}, &visit(&1, &2, places))
+      {[uid | uids], seen}
+    else
+      {uids, seen}
     end
   end
 
-  defp apply_ops(now, ops) do
-    {applied, now} =
-      Enum.flat_map_reduce(ops, now, fn op, now ->
-        case Ops.apply_op(now, op) do
-          {:ok, next} -> {[op], next}
-          {:error, _} -> {[], now}
-        end
-      end)
-
-    {now, applied}
+  # Ops that all apply, or a refusal of what there is no place for
+  defp make({uid, ops}, {refused, now}) do
+    {ops, complete?} = ops.(now)
+    {applied, next} = Enum.flat_map_reduce(ops, now, &apply_op/2)
+    refused = if complete? and length(applied) == length(ops), do: refused, else: [uid | refused]
+    {Enum.map(applied, &{uid, &1}), {refused, next}}
   end
 
-  defp rank(%{"inserted" => _}), do: 0
-  defp rank(%{"removed" => _}), do: 2
-  defp rank(_value), do: 1
-
-  defp depth(values, value) do
-    case values[value["parent"]] do
-      %{"inserted" => _} = parent -> 1 + depth(values, parent)
-      _ -> 0
+  defp apply_op(op, now) do
+    case Ops.apply_op(now, op) do
+      {:ok, next} -> {[op], next}
+      {:error, _} -> {[], now}
     end
   end
 
-  # A block that moved to another parent is taken out and added there
-  defp ops(%{"inserted" => %{} = params} = value, uid, now, _ctx) do
+  defp place_ops(%{"inserted" => %{} = params} = value, uid, now, _ctx) do
     parent = value["parent"]
+    insertion = fn -> insertion(uid, parent, position(now, value), params) end
 
     cond do
-      not (is_nil(parent) or Ops.known?(now, parent)) -> :refused
-      not Ops.known?(now, uid) -> {:ok, [insertion(uid, parent, position(now, value), params)], true}
-      now.parents[uid] == parent -> {:ok, [], true}
-      value["removed"] -> {:ok, [{:delete, uid}, insertion(uid, parent, position(now, value), params)], true}
-      true -> :refused
+      not (is_nil(parent) or Ops.known?(now, parent)) -> {[], false}
+      not Ops.known?(now, uid) -> {[insertion.()], true}
+      now.parents[uid] == parent -> {[], true}
+      # taken out, and brought back somewhere else as a new one
+      value["removed"] -> {[{:delete, uid}, insertion.()], true}
+      true -> {[], false}
     end
   end
 
-  # Gone already is as good
-  defp ops(%{"removed" => true}, uid, now, _ctx),
-    do: {:ok, if(Ops.known?(now, uid), do: [{:delete, uid}], else: []), true}
+  defp place_ops(value, uid, now, ctx),
+    do: if(Ops.known?(now, uid), do: placement(value["place"], uid, now, ctx), else: {[], false})
 
-  defp ops(value, uid, now, ctx) do
-    if Ops.known?(now, uid) do
-      {placed, placed?} = placement(value["place"], uid, now, ctx)
-      {fields, fields?} = field_ops(value["fields"] || [], uid, now, ctx)
-      {:ok, placed ++ fields, placed? and fields?}
-    else
-      :refused
+  # Gone already is as good. What is elsewhere in this work goes there first
+  defp removal_ops(value, uid, now, ctx) do
+    below = Ops.descendants(now, uid)
+    moves = for {left, place} <- value["left"] || %{}, left in below, do: placement(place, left, now, ctx)
+
+    cond do
+      not Ops.known?(now, uid) -> {[], true}
+      Enum.all?(moves, &elem(&1, 1)) -> {Enum.flat_map(moves, &elem(&1, 0)) ++ [{:delete, uid}], true}
+      true -> {[], false}
     end
   end
 
@@ -568,17 +626,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp insertion(uid, parent, at, params), do: {:insert_child, parent, uid, at, params}
 
   # After the one it was put after. When that is gone, where it was
-  defp position(now, %{"parent" => parent} = place) do
+  defp position(now, %{"parent" => parent, "after" => before, "at" => at}) do
     siblings = if parent, do: Map.get(now.child_order, parent, []), else: now.order
 
-    cond do
-      is_nil(place["after"]) -> 0
-      index = Enum.find_index(siblings, &(&1 == place["after"])) -> index + 1
-      true -> min(place["at"] || length(siblings), length(siblings))
-    end
+    Enum.find_value(before, min(at, length(siblings)), fn
+      nil -> 0
+      uid -> with index when index != nil <- Enum.find_index(siblings, &(&1 == uid)), do: index + 1
+    end)
   end
-
-  defp placement(nil, _uid, _now, _ctx), do: {[], true}
 
   defp placement(%{"parent" => parent} = place, uid, current, ctx) do
     now = without(current, uid)
@@ -606,19 +661,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp field_ops([], _uid, _now, _ctx), do: {[], true}
 
-  defp field_ops(fields, uid, now, ctx) do
+  defp field_ops(fields, uid, now, ctx),
+    do: if(Ops.known?(now, uid), do: field_ops_of(fields, uid, now, ctx), else: {[], false})
+
+  defp field_ops_of(fields, uid, now, ctx) do
     root? = uid in now.order
+    saved = if block = ctx.saved[uid], do: Ops.block_params(block), else: %{}
     # A colleague's block that isn't saved is told by what the session has
-    stored = if block = ctx.saved[uid], do: Ops.block_params(block), else: diff(now, uid)
-    fields = Enum.map(fields, &Map.update!(&1, "at", fn address -> load_address(address) end))
+    stored = if saved == %{}, do: diff(now, uid), else: saved
+    fields = Enum.map(fields, &%{&1 | "at" => address(&1, stored)})
     marks = now |> Ops.marks(uid) |> Authors.from_block()
-    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], stored) and not overtaken?(&1, stored, marks, ctx)))
+    shown = with_changes(stored, diff(now, uid))
+    fields = Enum.flat_map(fields, &in_row(&1, saved, shown))
+    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown) and not overtaken?(&1, stored, marks, ctx)))
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     was = for %{"was" => was, "at" => at} <- kept, into: %{}, do: {at, was}
     parts = Map.new(kept, &{&1["at"], []})
 
     ops =
-      for {path, value, _authors} <- Settlement.changes(parts, diff, &Map.get(was, &1, []), stored) do
+      for {path, value, _authors} <- Settlement.changes(parts, diff, &Map.get(was, &1, []), shown) do
         {:set_field, uid, if(root?, do: ["block" | path], else: path), value, nil}
       end
 
@@ -628,13 +689,69 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp put_kind(diff, %{"kind" => kind, "at" => address}), do: put_part(diff, kind_address(address), kind)
   defp put_kind(diff, _field), do: diff
 
+  # The block with what is changed in it, whose rows can be somebody else's
+  defp with_changes(%{} = stored, %{} = diff) when not is_struct(stored) and not is_struct(diff),
+    do: Map.merge(stored, diff, fn _key, was, now -> with_changes(was, now) end)
+
+  defp with_changes([%{} | _] = was, [%{} | _] = rows) do
+    for row <- rows, saved = Enum.find(was, %{}, &Ops.same_row?(row, &1)), do: with_changes(saved, row)
+  end
+
+  defp with_changes(_was, now), do: now
+
+  # A row somebody else has changed something in comes with that before it is
+  # put back whole. What it holds is put in it then.
+  defp in_row(%{"at" => address, "value" => value} = field, saved, shown) do
+    with true <- is_tuple(List.last(address)) and Ops.fetch_part(saved, address) == :error,
+         {:ok, %{} = row} <- Ops.fetch_part(shown, address) do
+      for {at, value} <- leaves(value, row), do: %{field | "at" => address ++ at, "value" => value}
+    else
+      _ -> [field]
+    end
+  end
+
+  defp leaves(%{} = value, %{} = row) do
+    for {key, value} <- Map.drop(value, ["id", "uid", "sync_uid", "key"]), {at, value} <- leaves(value, row[key]) do
+      {[key | at], value}
+    end
+  end
+
+  defp leaves(value, _row), do: [{[], value}]
+
+  # Where it is in the block now, whose rows can have been saved as new ones
+  defp address(%{"at" => at, "names" => names}, stored) do
+    at = load_address(at)
+    if named_once?(rows_of(at), stored), do: at, else: names |> load_address() |> with_ids(stored)
+  end
+
+  defp address(%{"at" => at}, _stored), do: load_address(at)
+
+  defp with_ids([{key, name} | below], stored) do
+    rows = List.wrap(step(stored, key))
+    row = if once?(rows, name), do: Enum.find(rows, &Ops.same_item?(&1, name))
+    [{key, if(row, do: Ops.row_key(row, key), else: name)} | with_ids(below, row)]
+  end
+
+  defp with_ids([key | below], stored), do: [key | with_ids(below, step(stored, key))]
+  defp with_ids([], _stored), do: []
+
   # The rows it is in are there, and one that was added isn't yet: a row with
   # its name has been saved since, or is somebody else's
   defp there?(address, stored) do
     {last, above} = List.pop_at(address, -1)
-    within = above |> Enum.reverse() |> Enum.drop_while(&is_binary/1) |> Enum.reverse()
-    Ops.fetch_part(stored, within) != :error and (is_binary(last) or Ops.fetch_part(stored, address) == :error)
+    named_once?(rows_of(above), stored) and (is_binary(last) or Ops.fetch_part(stored, address) == :error)
   end
+
+  defp rows_of(address), do: address |> Enum.reverse() |> Enum.drop_while(&is_binary/1) |> Enum.reverse()
+
+  defp named_once?([], _params), do: true
+
+  defp named_once?([{key, name} | below], params) do
+    rows = List.wrap(step(params, key))
+    once?(rows, name) and named_once?(below, Enum.find(rows, &Ops.same_item?(&1, name)))
+  end
+
+  defp named_once?([key | below], params), do: named_once?(below, step(params, key))
 
   defp overtaken?(_field, _stored, _marks, %{unasked?: false}), do: false
 

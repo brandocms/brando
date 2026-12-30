@@ -8,7 +8,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #   * it holds every value the account was the last to change, every row and
   #     block it added, removed or moved, and nothing somebody else did, except
   #     what says which row or block something is in and what kind that is;
-  #   * the two copies together have everything.
+  #   * the two copies together have everything, and so have the drafts the
+  #     session stores of them, whoever puts theirs back first.
   #
   # Who changed what last is kept here apart from `Ops`: by comparing the
   # whole field before and after each change. Every text an account writes has
@@ -31,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.OwnWork
+  alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Ecto.Changeset
 
@@ -398,6 +400,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       differ("the session's work made again", leaves(c, again), state.was),
       for({who, copy} <- copies, do: copy_problems(c, state, who, copy)),
       together_problems(c, state, again, Enum.map(copies, &elem(&1, 1))),
+      draft_problems(c, state),
       if(rem(run, 4) == 0, do: save_problems(c, state), else: [])
     ]
 
@@ -447,6 +450,54 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {{uid, _address} = part, value} <- whole,
         there?(state.was, uid) and not listed?(part) and both[part] != value,
         do: "together: #{inspect(part)} is #{inspect(both[part])}, not #{inspect(value)}"
+  end
+
+  # What each account has stored, put back on the saved rows by one after the
+  # other. What waits for a colleague's block is put back when that is there.
+  # One editor's blocks stand where they stood. Two who moved blocks about can
+  # have them in another order.
+  defp draft_problems(c, state) do
+    work = Recovery.work(:blocks, state.ops, state.base, Recovery.saved_parts(c.rows, state.ops.authors))
+    drafts = for who <- state.accounts, do: {who, stored(work, who)}
+
+    for drafts <- Enum.uniq([drafts, Enum.reverse(drafts)]) do
+      what = "the drafts of #{Enum.map_join(drafts, ", then ", &elem(&1, 0))}"
+
+      case put_back(drafts, c.rows, state.base) do
+        {back, []} ->
+          moved =
+            if length(drafts) == 1 and places(back) != places(state.ops),
+              do: ["#{what}: #{inspect(places(back))}"],
+              else: []
+
+          differ(what, leaves(c, back), state.was) ++ moved
+
+        {_back, refused} ->
+          "#{what} have no place for #{inspect(refused)}"
+      end
+    end
+  end
+
+  defp places(ops), do: {ops.order, Map.reject(ops.child_order, fn {_uid, children} -> children == [] end)}
+
+  defp stored(work, who) do
+    for {["blocks", "blocks", uid], %{read: read}} <- Map.get(work, {who, "default"}, %{}), into: %{} do
+      {value, nil, nil} = read.()
+      {uid, value |> Jason.encode!() |> Jason.decode!()}
+    end
+  end
+
+  defp put_back(drafts, rows, ops) do
+    {left, ops} =
+      Enum.map_reduce(drafts, ops, fn {who, values}, ops ->
+        {made, refused} = Recovery.restore(values, rows, ops, account: {who, "default"})
+        by = Authors.operation(who, :default, "#{who}:again")
+        ops = Enum.reduce(made, ops, fn {_uid, op}, ops -> elem(Ops.apply_op(ops, op, by), 1) end)
+        {{who, Map.take(values, refused)}, ops}
+      end)
+
+    refused = for {who, values} <- left, uid <- Map.keys(values), do: {who, uid}
+    if refused == [] or left == drafts, do: {ops, refused}, else: put_back(left, rows, ops)
   end
 
   # What a state has otherwise than the saved rows, by address

@@ -55,7 +55,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
   # What is stored of the work of `account`, by uid
   defp stored(rows, state, account) do
-    work = Recovery.work(:blocks, state, Recovery.saved_parts(rows, state.authors))
+    work = Recovery.work(:blocks, state, Ops.from_entry_blocks(rows), Recovery.saved_parts(rows, state.authors))
 
     for {["blocks", "blocks", uid], %{read: read}} <- Map.get(work, account, %{}), into: %{} do
       {value, nil, nil} = read.()
@@ -104,6 +104,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert named(state, "a", 2) == nil
     end
 
+    test "one that was emptied or turned off is" do
+      rows = [entry_block("a", 1, active: true, description: "Old")]
+      off = {:set_field, "a", ["block", "active"], false, nil}
+      emptied = {:set_field, "a", ["block", "description"], nil, nil}
+      {state, []} = rows |> stored(state(rows, [{off, by(@ann)}, {emptied, by(@ann, 2)}]), @ann) |> again(rows)
+      assert %{"block" => %{"active" => false, "description" => nil}} = state.diffs["a"]
+    end
+
     test "text the session merged is in both, an overwritten value in the last one's alone" do
       rows = [entry_block("a", 1, vars: vars([{"title", "Old"}]))]
       merged = state(rows, [{set_var("a", "title", "A"), by(@ann)}, {set_var("a", "title", "AB"), {:merged, by(@bob)}}])
@@ -141,6 +149,40 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       assert {state, ["a"]} = again(values, [entry_block("a", 1)])
       assert state.diffs == %{}
+    end
+
+    # An ID is another one when the block has been moved, and saved as new rows
+    test "a variable whose block has been saved as new rows since has it, unless another has its key too" do
+      rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old"}]))]
+      values = rows |> state([{set_var("a", "lead", "Ann"), by(@ann)}]) |> then(&stored(rows, &1, @ann))
+
+      moved = fn vars -> [entry_block("a", 1, vars: Enum.map(vars, &%{&1 | id: &1.id + 10}))] end
+      {state, []} = again(values, moved.(vars([{"title", "Old"}, {"lead", "Old"}])))
+      assert {named(state, "a", 11), named(state, "a", 12)} == {nil, "Ann"}
+
+      assert {state, ["a"]} = again(values, moved.(vars([{"lead", "One"}, {"lead", "Two"}])))
+      assert state.diffs == %{}
+    end
+
+    test "two variables with one key are told apart by their ids" do
+      rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
+      set = {:set_field, "a", ["block", {:at, "vars", {"id", "2"}, []}, "value"], "Ann", nil}
+      {state, []} = rows |> stored(state(rows, [{set, by(@ann)}]), @ann) |> again(rows)
+      assert {named(state, "a", 1), named(state, "a", 2)} == {nil, "Ann"}
+    end
+
+    test "typing in one of two variables with one key is never put in the other" do
+      params = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]}
+      path = ~w(block vars 1 value)
+      assert {:ok, [{"vars", {"id", "2"}}, "value"], _path} = Recovery.input_path(path, [%{"id" => "2"}], params)
+
+      # Neither has an ID in a block that isn't saved
+      unsaved = %{"vars" => [%{"key" => "photo"}, %{"key" => "photo"}]}
+      assert Recovery.input_path(path, [%{"key" => "photo"}], unsaved) == :error
+      input = %{path: path, rows: [%{"key" => "photo"}], value: "Ann", stamp: %{stream: "s", sequence: 1}}
+      assert {["blocks", "blocks", "a"], value, _streams} = Recovery.apart("blocks", "a", input)
+      rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
+      assert {_state, ["a"]} = again(%{"a" => value}, rows)
     end
 
     test "a selection's metas, a removal among them" do
@@ -225,16 +267,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert state.order == ["z", "x", "a", "n"]
     end
 
-    test "its place is never told by a colleague's unsaved block" do
-      rows = [entry_block("a", 1)]
+    test "it goes after a colleague's unsaved block when that is there, and else after the one before that" do
+      rows = [entry_block("a", 1), entry_block("z", 2)]
+      bobs = {{:insert, "bobs", 1, %{"block" => %{"uid" => "bobs"}}}, by(@bob)}
 
-      state =
-        state(rows, [
-          {{:insert, "bobs", 1, %{"block" => %{"uid" => "bobs"}}}, by(@bob)},
-          {{:insert, "n", 2, %{"block" => %{"uid" => "n"}}}, by(@ann)}
-        ])
+      values =
+        rows
+        |> state([bobs, {{:insert, "n", 2, %{"block" => %{"uid" => "n"}}}, by(@ann)}])
+        |> then(&stored(rows, &1, @ann))
 
-      assert %{"n" => %{"after" => "a"}} = stored(rows, state, @ann)
+      assert {%{order: ["a", "n", "z"]}, []} = again(values, rows)
+      assert {%{order: ["a", "bobs", "n", "z"]}, []} = again(values, rows, [bobs])
+    end
+
+    test "several stand in the order they were left in, moved ones among them" do
+      rows = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+      new = &{:insert, &1, &2, %{"block" => %{"uid" => &1}}}
+      state = state(rows, for(op <- [new.("m", 0), {:move, "b", 1}, new.("n", 1)], do: {op, by(@ann)}))
+      assert state.order == ~w(m n b a c)
+      assert {%{order: ~w(m n b a c)}, []} = rows |> stored(state, @ann) |> again(rows)
     end
 
     test "a new block in a colleague's unsaved one is for its author to look at" do
@@ -281,6 +332,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert state.order == ["c", "a"]
     end
 
+    test "a removal leaves what somebody moved out of the block before, whoever's work is made again first" do
+      rows = [
+        entry_block("p", 1, type: :container, children: [block("k", 30, []), block("l", 31, [])]),
+        entry_block("q", 2, type: :container)
+      ]
+
+      move = {:move_to_parent, "k", "q", 0, Ops.saved_names(block("k", 30, []))}
+      state = state(rows, [{move, by(@bob)}, {{:delete, "p"}, by(@ann)}])
+      [anns, bobs] = for account <- [@ann, @bob], do: stored(rows, state, account)
+
+      {alone, []} = again(anns, rows)
+      assert {alone.order, alone.child_order["q"], Ops.known?(alone, "l")} == {["q"], ["k"], false}
+
+      for {first, second} <- [{anns, bobs}, {bobs, anns}] do
+        now = state(rows, [])
+        {made, []} = Recovery.restore(first, rows, now)
+        now = Enum.reduce(made, now, fn {_uid, op}, now -> elem(Ops.apply_op(now, op, by(@ann)), 1) end)
+        {made, []} = Recovery.restore(second, rows, now)
+        now = Enum.reduce(made, now, fn {_uid, op}, now -> elem(Ops.apply_op(now, op, by(@bob)), 1) end)
+        assert {now.order, now.child_order["q"]} == {["q"], ["k"]}
+      end
+    end
+
     test "a child that was moved to another parent is moved again" do
       child = block("k", 30, [])
       rows = [entry_block("p", 1, type: :container, children: [child]), entry_block("q", 2, type: :container)]
@@ -310,7 +384,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old"}]))]
 
     mark = fn rows, state ->
-      Recovery.work(:blocks, state, Recovery.saved_parts(rows, state.authors))[@ann][["blocks", "blocks", "a"]].mark
+      Recovery.work(:blocks, state, Ops.from_entry_blocks(rows), Recovery.saved_parts(rows, state.authors))[@ann][
+        ["blocks", "blocks", "a"]
+      ].mark
     end
 
     ops = [{set_var("a", "title", "A"), by(@ann)}]

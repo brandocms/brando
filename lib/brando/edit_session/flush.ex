@@ -519,10 +519,10 @@ defmodule Brando.EditSession.Flush do
   defp work(session) do
     entry = Recovery.entry_work(session.text, session.recovery.forms)
 
-    for {field, %{state: state}} <- session.data.fields, reduce: entry do
+    for {field, %{state: state, base: base}} <- session.data.fields, reduce: entry do
       work ->
         streams = fn uid -> Map.get(session.recovery.streams, {field, uid}, %{}) end
-        blocks = BlockField.Recovery.work(field, state, Map.get(session.recovery.saved, field, %{}), streams)
+        blocks = BlockField.Recovery.work(field, state, base, Map.get(session.recovery.saved, field, %{}), streams)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end
   end

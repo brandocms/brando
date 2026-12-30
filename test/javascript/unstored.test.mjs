@@ -128,6 +128,16 @@ test("a block's variable is told by the names its form has for it", () => {
   assert.equal(buffer.again().inputs[0].field, 'blocks')
 })
 
+test('typing in two variables with one key is held for each', () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  for (const index of [0, 1]) {
+    input(block, `entry_block[block][vars][${index}][key]`, 'photo', { type: 'hidden' })
+    buffer.typed(input(block, `entry_block[block][vars][${index}][value]`, `Typed ${index}`), `s:${index}`)
+  }
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['Typed 0', 'Typed 1'])
+})
+
 test('typing outlives the element, and is sent again with its own stamp', () => {
   const main = form()
   let block = form({ block: 'gone' })
