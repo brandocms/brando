@@ -2541,6 +2541,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
   that only moved is not changed. One someone else removed stays removed.
 
+  Under `"refs"` a ref the editor adds takes the place of one of its name that
+  someone else added.
+
   ## Examples
 
       iex> alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -2554,6 +2557,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
     {before, after_list} = name_as_held(before, after_list, current, key)
+    current = if key == "refs", do: one_ref_per_name(before, after_list, current), else: current
 
     if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
       do: merge_list_alike(before, after_list, current, key),
@@ -2613,6 +2617,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp row_ids(rows), do: rows |> Enum.map(&row_id/1) |> MapSet.new()
   defp row_id(%{"id" => id}) when id not in [nil, ""], do: to_string(id)
   defp row_id(_row), do: nil
+
+  # Editors who take a ref from the module at once each make a row of it. The
+  # block has it once: the last to arrive stays.
+  defp one_ref_per_name(before, after_list, current) do
+    added = &Enum.reject(&1, fn ref -> Enum.any?(before, fn had -> row_key(had, "refs") == row_key(ref, "refs") end) end)
+    names = after_list |> added.() |> Enum.map(& &1["name"])
+    current -- Enum.filter(added.(current), &(&1["name"] in names))
+  end
 
   # Identities once per item: a list of 200 rows is 40,000 comparisons
   # otherwise, in the session and again in every editor.

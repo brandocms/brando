@@ -4,7 +4,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   # page (`unmount_block/2`).
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1, rows: 1]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, rows: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
@@ -1008,6 +1008,35 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       shown = c |> open() |> render() |> form_params("##{hd(form)}_form-#{all}") |> get_in(form)
       assert for(index <- ~w(0 1), do: get_in(shown, [index | ~w(data data text)])) == ~w(Default More)
       assert Repo.preload(module, :refs, force: true).refs == module.refs
+    end
+  end
+
+  for level <- [:root, :child], event <- ["reset_refs", "fetch_missing_refs"] do
+    @tag level: level, event: event
+    test "a #{level} has each ref once when two editors ask for #{event} at once", c do
+      refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "More"}})]
+      module = Fixtures.module!(c.current_user, "Two texts", "{% ref refs.body %}{% ref refs.more %}", refs: refs)
+      params = %{"module_id" => module.id, "refs" => [text_params("<p>Body</p>")]}
+
+      uid =
+        if c.level == :root,
+          do: insert_root!(c.current_user, c.page, 2, Map.put(params, "uid", uid())).uid,
+          else: c |> in_container!(params) |> elem(1)
+
+      views = for c <- [c, colleague(c)], do: open(c)
+      ask = fn view -> view |> with_target(block_cid(view, uid)) |> render_click(c.event, %{}) end
+      in_order(c.page, for(view <- views, do: fn -> ask.(view) end))
+      # Each has heard of the other's by then
+      for view <- views, do: in_session(view, c) && settle(view)
+
+      form = if c.level == :root, do: ~w(entry_block block refs), else: ~w(child_block refs)
+
+      shown = fn view -> view |> render() |> form_params("##{hd(form)}_form-#{uid}") |> get_in(form) |> map_size() end
+      for view <- views, do: await(fn -> shown.(view) == 2 end)
+      save(hd(views))
+
+      names = for ref <- Repo.preload(Repo.get_by!(Block, uid: uid), :refs).refs, do: ref.name
+      assert Enum.sort(names) == ~w(body more)
     end
   end
 
