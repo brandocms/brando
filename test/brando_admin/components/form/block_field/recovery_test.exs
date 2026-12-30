@@ -478,6 +478,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
           do: assert({[], []} = Recovery.restore(values, c.saved, state(c.saved, []), unasked: unasked))
     end
 
+    test "has nothing more to give for a slot somebody else picked an empty kind of media for", c do
+      slot = %{"uid" => "r", "name" => "it", "data" => %{"type" => "media", "data" => %{}}}
+      inserted = {:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "refs" => [slot]}}}
+      at = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "data", %{"type" => "file"}}]
+      picked = {:set_fields, "n", [{at ++ ["data"], nil}, {at ++ ["type"], "file"}], nil}
+      values = stored(c.rows, state(c.rows, [{inserted, by(@ann)}, {picked, by(@bob)}]), @ann)
+
+      ref = %Ref{id: 7, uid: "r", name: "it", data: %Blocks.FileBlock{type: "file", data: nil}}
+      saved = c.rows ++ [entry_block("n", 2, refs: [ref])]
+      assert {[], []} = Recovery.restore(values, saved, state(saved, []), account: @ann)
+    end
+
     test "has what was typed in it after that, which nobody is given unasked", c do
       ref = {:at, "refs", {"uid", "r"}, []}
 
@@ -526,6 +538,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       {state, []} = again(values, saved)
       {:ok, %{"block" => %{"table_rows" => rows}}} = Ops.materialize_root(state, "n")
       assert Enum.map(rows, & &1["id"]) == [2, 1]
+    end
+
+    # Names that say nothing of a row are inputs of a ref's data
+    test "has the id that was given a header after that, and the source a map", c do
+      for {module, type, field} <- [{Blocks.HeaderBlock, "header", "id"}, {Blocks.MapBlock, "map", "source"}] do
+        slot = %{"uid" => "r", "name" => "it", "data" => %{"type" => type, "data" => %{field => "gmaps"}}}
+        inserted = {:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "refs" => [slot]}}}
+        at = ["block", {:at, "refs", {"uid", "r"}, []}, "data", "data", field]
+        typed = {:set_field, "n", at, "Later", nil}
+        values = stored(c.rows, state(c.rows, [{inserted, by(@ann)}, {typed, by(@ann, 2)}]), @ann)
+
+        data =
+          struct(module,
+            type: type,
+            data: struct(Module.concat(module, Data), %{String.to_existing_atom(field) => "gmaps"})
+          )
+
+        saved = c.rows ++ [entry_block("n", 2, refs: [%Ref{id: 7, uid: "r", name: "it", data: data}])]
+        {state, []} = again(values, saved)
+
+        assert {:ok, %{"block" => %{"refs" => [%{"data" => %{"data" => %{^field => "Later"}}}]}}} =
+                 Ops.materialize_root(state, "n")
+      end
     end
 
     test "goes where it was moved after that", c do

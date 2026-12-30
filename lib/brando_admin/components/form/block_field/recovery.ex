@@ -902,7 +902,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # name are told by their place, and what is another value in one finds none: it
   # can't be told for certain
   defp others(%{} = params, there, above) do
-    for {key, value} <- Map.drop(params, Ops.not_input()),
+    for {key, value} <- inputs(params, above),
         other <- other(value, step(there, key), [key | above]),
         do: other
   end
@@ -962,6 +962,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp differing(value, there, address) do
     cond do
       Recovery.checksum(value) == Recovery.checksum(there) -> []
+      # A ref without data is stored so, or with none
+      value in [nil, %{}] and there in [nil, %{}] -> []
       List.last(address) == "identifier_metas" -> [{address, dump_metas(value)}]
       true -> [{address, value}]
     end
@@ -1107,15 +1109,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     known |> Map.get(above ++ [key], []) |> Enum.any?(&Ops.same_item?(&1, name))
   end
 
-  defp leaves(same, same), do: []
+  defp leaves(value, row, above \\ [])
+  defp leaves(same, same, _above), do: []
 
-  defp leaves(%{} = value, %{} = row) do
-    for {key, value} <- Map.drop(value, ["key" | Ops.not_input()]), {at, value} <- leaves(value, row[key]) do
+  defp leaves(%{} = value, %{} = row, above) do
+    for {key, value} <- value |> Map.delete("key") |> inputs(above), {at, value} <- leaves(value, row[key], [key]) do
       {[key | at], value}
     end
   end
 
-  defp leaves(value, _row), do: [{[], value}]
+  defp leaves(value, _row, _above), do: [{[], value}]
+
+  # A header has an id of its own, and a map its source
+  defp inputs(params, ["data" | _above]), do: params
+  defp inputs(params, _above), do: Map.drop(params, Ops.not_input())
 
   # Where it is in the block now, whose rows can have been saved as new ones
   defp address(%{"at" => at, "names" => names}, stored) do
