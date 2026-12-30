@@ -130,6 +130,40 @@ defmodule Brando.Villain.RenderSourceQueryTest do
     refute_received :query
   end
 
+  describe "a module is not cached from a list older than the last eviction" do
+    setup do
+      preserve_query_cache(Brando.Content.Module)
+      QueryCache.evict_schema(Brando.Content.Module)
+      %{module: Factory.insert(:module, code: "before"), opts: %{cache: {:ttl, :infinite}}}
+    end
+
+    defp update!(module), do: module |> Ecto.Changeset.change(code: "after") |> Repo.update!()
+
+    # A clear marks what it clears, then lists the keys, then deletes them one by one
+    test "when a clear has yet to delete the list", %{module: module, opts: opts} do
+      assert {:ok, [%{code: "before"}]} = RenderSourceQuery.list_modules(opts)
+      list = QueryCache.hash_query({:list, Brando.Content.Module.__schema__(:source), opts})
+      {:ok, stored} = Cachex.get(:query, list)
+
+      update!(module)
+      QueryCache.clear()
+      Cachex.put(:query, list, stored)
+      assert RenderSourceQuery.get_module(module.id, opts).code == "after"
+      Cachex.del(:query, list)
+      assert RenderSourceQuery.get_module(module.id, opts).code == "after"
+    end
+
+    test "when a render has kept the list", %{module: module, opts: opts} do
+      RenderScope.run(fn ->
+        assert {:ok, [%{code: "before"}]} = RenderSourceQuery.list_modules(opts)
+        module |> update!() |> QueryCache.evict()
+        assert RenderSourceQuery.get_module(module.id, opts).code == "before"
+      end)
+
+      assert RenderSourceQuery.get_module(module.id, opts).code == "after"
+    end
+  end
+
   test "Brando.Villain.render_modules/1 caches its list when the test turns the query cache on" do
     preserve_query_cache(Brando.Content.Module)
     Brando.Cache.Query.evict_schema(Brando.Content.Module)

@@ -583,9 +583,10 @@ Every input type reads these:
   key gives a save nothing to tell its rows apart by: a locked input in
   it is shown locked but saved as sent, and the form warns when it
   compiles (`mix brando.doctor` warns too, also when the Blueprint did
-  not compile again after the embedded schema changed). Only the form's
-  save keeps a row's locked inputs: restoring a revision, importing a
-  transfer bundle and applying a proposal keep top-level ones only.
+  not compile again after the embedded schema changed). Restoring a
+  revision keeps a row's locked inputs as the form's save does. A content
+  proposal by anyone but a superuser is refused when it sets one. Importing
+  a transfer bundle keeps top-level ones only.
 * `monospace`: a monospace font, for keys and codes.
 * `class`: extra classes on the input's wrapper.
 * `debounce`: milliseconds after the last keystroke before validation.
@@ -696,9 +697,11 @@ while it is empty:
 * `:select` and `:multi_select`: see below.
 * `:color`: a color picker. `picker: false` hides the free picker,
   `palette_id:` offers the colors of a palette, and `opacity: true` allows
-  transparency. `default:` sets the color of a new entry.
+  transparency. `default:` sets the color of a new entry or row.
 * `:date` and `:datetime`: date and date-time pickers. `default:` takes a
-  value or a zero-arity function for an empty field.
+  value or a zero-arity function, for a new entry or row. One saved with the
+  field empty stays empty, but for a row of an embedded schema without a
+  primary key that holds nothing at all: it is taken for a new one.
 
 ### Options
 

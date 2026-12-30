@@ -555,7 +555,8 @@ is applied.
 - Change fields of existing entries, including their status where the editor
   may set it. Publication times and block fields are not set this way, nor,
   for anyone but a superuser, is a field the forms lock (`readonly` or
-  `disabled`) and none offers unlocked.
+  `disabled`) and none offers unlocked, or such an input in a subform's row.
+  The proposal names what it cannot change (`quotes.credit`).
 - Insert blocks from the modules a block field allows: as a root block, or
   into a multi module, a container or a slot; at the end, or before or after
   another block.
@@ -651,9 +652,10 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
 
 Only the person who applied a proposal can undo it, with the permissions to
 change and restore its entries. If it set or translated a field the forms lock,
-undoing it takes the role that may change that field. What is kept for undo is
-never shown. It is deleted when the proposal is undone, when an entry it
-changed is deleted for good, and with its site or environment.
+or set a locked input in a subform's row, undoing it takes the role that may
+change that field, as setting it did. What is kept for undo is never shown. It
+is deleted when the proposal is undone, when an entry it changed is deleted for
+good, and with its site or environment.
 
 ## Limits
 

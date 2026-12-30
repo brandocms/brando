@@ -4,11 +4,13 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Blueprint.ErrorTranslator
+  alias BrandoAdmin.Authorization
   alias BrandoAdmin.Components.Activity, as: Events
   alias BrandoAdmin.Components.Activity.Comparison
   alias BrandoAdmin.Components.Button
   alias BrandoAdmin.Components.CircleDropdown
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.SharedText
   alias Phoenix.LiveView.AsyncResult
@@ -496,7 +498,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         # A colour stored before values were checked would refuse the save:
         # it comes back empty, as when the revision is activated.
         {decoded_entry, cleared} = Brando.Color.clear_invalid(decoded_entry)
-        socket = warn_cleared_colors(socket, cleared)
+        socket = socket |> warn_cleared_colors(cleared) |> warn_not_restored(not_restored(socket, decoded_entry))
 
         # The revision becomes unsaved changes to the entry as it is now,
         # this editor's alone: its blocks leave the entry's edit session
@@ -519,8 +521,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   end
 
   def handle_event("activate_revision", %{"value" => revision_number}, socket) do
-    # `set_entry_to_revision/5` restores these colours empty
-    cleared = cleared_colors(socket, revision_number)
+    # `set_entry_to_revision/5` restores these colours empty, and what is
+    # locked for the user not at all
+    {cleared, locked} = left_out(socket, revision_number)
 
     case restore(socket, revision_number) do
       {:ok, new_entry} ->
@@ -535,6 +538,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         {:noreply,
          socket
          |> warn_cleared_colors(cleared)
+         |> warn_not_restored(locked)
          |> assign(:preview_revision, nil)
          |> load_revisions()
          |> load_activity()}
@@ -573,7 +577,17 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
 
       described ->
         reasons = Enum.map_join(described, "; ", fn {label, message} -> "#{label}: #{message}" end)
-        gettext("The revision could not be activated. %{reasons}. Load it, correct this and save it.", reasons: reasons)
+
+        if locked_error?(socket, changeset),
+          do:
+            gettext(
+              "The revision could not be activated. %{reasons}. This is locked for you: a superuser can activate the revision.",
+              reasons: reasons
+            ),
+          else:
+            gettext("The revision could not be activated. %{reasons}. Load it, correct this and save it.",
+              reasons: reasons
+            )
     end
   end
 
@@ -596,6 +610,10 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     do: Brando.Revisions.unreadable_message(reason)
 
   defp activation_error(_socket, _reason), do: gettext("The revision could not be activated.")
+
+  # A row that is a new one again has nothing in an input only a superuser fills in
+  defp locked_error?(%{assigns: %{current_user: user, form_blueprint: form}} = socket, changeset),
+    do: not Authorization.superuser?(user) and LockedFields.refuses_held?(changeset, entry_schema(socket), form)
 
   defp load_revisions(socket, loaded_revisions \\ []) do
     entry_id = socket.assigns.entry_id
@@ -797,12 +815,19 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   defp schedule_error({:revision, reason}), do: Brando.Revisions.unreadable_message(reason)
   defp schedule_error(_reason), do: gettext("Scheduled publishing could not be updated.")
 
-  defp cleared_colors(socket, revision_number) do
+  defp left_out(socket, revision_number) do
     case Brando.Revisions.get_document(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
-      {:ok, {_revision, document}} -> document |> Brando.Color.clear_invalid() |> elem(1)
-      _ -> []
+      {:ok, {_revision, document}} ->
+        {document, cleared} = Brando.Color.clear_invalid(document)
+        {cleared, not_restored(socket, document)}
+
+      _ ->
+        {[], []}
     end
   end
+
+  defp not_restored(%{assigns: %{current_user: user, form_blueprint: form}}, document),
+    do: Brando.Revisions.not_restored(document, user, form)
 
   defp warn_cleared_colors(socket, []), do: socket
 
@@ -814,6 +839,19 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           "This revision has a colour that is not a valid colour. It was left empty: pick the colour again.",
           "This revision has %{count} colours that are not valid colours. They were left empty: pick the colours again.",
           length(cleared)
+        ),
+      type: "warning"
+    })
+  end
+
+  defp warn_not_restored(socket, []), do: socket
+
+  defp warn_not_restored(socket, fields) do
+    push_event(socket, "b:alert", %{
+      title: gettext("Not everything was restored"),
+      message:
+        gettext("Only a superuser can restore what is locked for you: %{fields}.",
+          fields: Events.names_phrase(entry_schema(socket), fields)
         ),
       type: "warning"
     })

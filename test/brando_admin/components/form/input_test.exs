@@ -3,7 +3,7 @@ defmodule BrandoAdmin.Components.Form.InputTest do
   use ExUnit.Case, async: false
 
   import Brando.Test.Support, only: [put_test_env: 2]
-  import Ecto.Changeset, only: [cast: 3]
+  import Ecto.Changeset, only: [cast: 3, cast_embed: 2]
   import Phoenix.Component, only: [to_form: 2]
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
@@ -16,6 +16,35 @@ defmodule BrandoAdmin.Components.Form.InputTest do
       field :title, :string
       field :body, :string
       field :meta_description, :string
+    end
+  end
+
+  defmodule TestRow do
+    use Ecto.Schema
+
+    @primary_key false
+    embedded_schema do
+      field :title, :string
+      field :note, :string
+    end
+
+    def changeset(row, params), do: cast(row, params, [:title, :note])
+  end
+
+  defmodule TestHolder do
+    use Ecto.Schema
+
+    embedded_schema do
+      embeds_one :one, TestRow
+      embeds_many :many, TestRow
+    end
+  end
+
+  defmodule TestStored do
+    use Ecto.Schema
+
+    schema "stored" do
+      field :title, :string
     end
   end
 
@@ -122,6 +151,63 @@ defmodule BrandoAdmin.Components.Form.InputTest do
       doc = Floki.parse_document!(html)
       assert Floki.attribute(doc, "input[type=hidden]", "value") in [[], [""]]
       assert Floki.attribute(doc, "[phx-hook='Brando.ColorPicker']", "data-color") == []
+    end
+  end
+
+  # What the input posts, which is what its picker shows. A date is text here.
+  defp shown(c, form, opts \\ [])
+  defp shown(c, %Ecto.Changeset{} = changeset, opts), do: shown(c, to_form(changeset, as: :entry), opts)
+
+  defp shown(%{kind: kind, default: default}, form, opts) do
+    opts = Keyword.merge([default: default], opts)
+    html = render_component(Function.capture(Input, kind, 1), field: form[:title], label: "Field", opts: opts)
+    doc = Floki.parse_document!(html)
+    hook = Floki.attribute(doc, "[phx-hook]", if(kind == :color, do: "data-color", else: "data-value"))
+    [value] = [Floki.attribute(doc, "input[type=hidden]", "value"), hook] |> Enum.map(&Enum.join/1) |> Enum.uniq()
+    value
+  end
+
+  for {kind, default} <- [color: "#ff0000", date: "2026-12-01", datetime: "2026-12-01T12:00:00Z"] do
+    describe "the default of a #{kind}" do
+      @describetag kind: kind, default: default
+
+      test "is for a new entry or row, until the field is cleared", c do
+        for data <- [%TestEntry{}, %TestStored{}] do
+          new = cast(data, %{}, [:title])
+          assert shown(c, new) == c.default
+          assert shown(c, new, default: fn -> c.default end) == c.default
+          assert shown(c, cast(data, %{"title" => ""}, [:title])) == ""
+        end
+      end
+
+      test "is not for one that is stored without a value", c do
+        for data <- [%TestEntry{id: "row"}, Ecto.put_meta(%TestStored{id: 1}, state: :loaded)] do
+          assert shown(c, cast(data, %{}, [:title])) == ""
+          assert shown(c, cast(%{data | title: c.default}, %{"title" => ""}, [:title])) == ""
+        end
+      end
+
+      # With the rows' forms as `inputs_for` makes them
+      test "is for a new row without an id, and not for a stored one", c do
+        rows = fn holder, params ->
+          form = holder |> cast(params, []) |> cast_embed(:one) |> cast_embed(:many) |> to_form(as: :entry)
+          for name <- [:one, :many], row <- Phoenix.HTML.FormData.to_form(form.source, form, name, []), do: shown(c, row)
+        end
+
+        stored = %TestHolder{one: %TestRow{note: "One"}, many: [%TestRow{note: "Two"}, %TestRow{title: c.default}]}
+        posted = &%{"one" => &1, "many" => %{"0" => &1}}
+
+        # A field for one row shows its inputs before it has one
+        assert rows.(%TestHolder{}, %{}) == [c.default]
+        assert rows.(%TestHolder{}, posted.(%{"note" => "New"})) == [c.default, c.default]
+        assert rows.(%TestHolder{}, posted.(%{"title" => ""})) == ["", ""]
+        assert rows.(stored, %{}) == ["", "", c.default]
+      end
+
+      # Nobody clears a locked input, and a save gives it its default (`LockedFields`)
+      test "is for a stored one where the input is locked", c do
+        assert shown(c, cast(%TestEntry{id: "row"}, %{}, [:title]), readonly: true) == c.default
+      end
     end
   end
 

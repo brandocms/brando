@@ -113,6 +113,7 @@ defmodule BrandoAdmin.SharedTextTest do
   test "a demotion applies to the next update of an already bound field", c do
     %{a: a, me: me, page: page} = c
     bound = text(a, %{bind: true})
+    ignore_authority_news(a)
     me |> Ecto.Changeset.change(role: :user) |> Repo.update!()
     assert %{error: true} = text(a, insert(bound, "forbidden"))
     assert EditSession.text(EditSession.whereis(EditSession.ref_for(page)), :values) == %{}

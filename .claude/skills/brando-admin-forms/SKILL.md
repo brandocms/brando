@@ -59,7 +59,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
   not refused by its writers: the save casts the browser's rows with the
   server's values (`LockedFields.lock_row_params/5`), so the rows'
   validations see them, and puts them back on the changeset it writes
-  (`LockedFields.lock_rows/4`, `locked_rows_test.exs`).
+  (`LockedFields.lock_rows/4`, `locked_rows_test.exs`). A restored revision's
+  rows are cast the same way (`LockedFields.hold_rows/4`,
+  `revision_locked_rows_test.exs`).
 - An entry form joins the local `Brando.EditSession` even without blocks
   or shared text. `Form.SharedText.Inputs` resolves writable fields for each
   named form, including each offered language. `validate` sends the raw

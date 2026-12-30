@@ -215,11 +215,14 @@ defmodule Brando.Activity do
   @doc """
   Record that `entry` was set back to `revision`. `replaced` is the revision
   that was active before. A scheduled revision (`publish?: true`) records
-  `:published`.
+  `:published`. `not_restored:` names what was locked for `user`
+  (`Brando.Revisions.not_restored/3`).
   """
   def revision_restored(entry, user, revision, replaced, opts \\ []) do
     guard(entry, fn ->
       details = if replaced, do: %{"replaced" => replaced}, else: %{}
+      locked = Keyword.get(opts, :not_restored, [])
+      details = if locked == [], do: details, else: Map.put(details, "not_restored", locked)
 
       if Keyword.get(opts, :publish?, false),
         do: record(:published, entry, user, revision: revision, details: Map.put(details, "scheduled", true)),
