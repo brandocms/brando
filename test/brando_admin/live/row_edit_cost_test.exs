@@ -51,24 +51,27 @@ defmodule BrandoAdmin.RowEditCostTest do
     view |> element(~s([data-row-key="id-#{first["id"]}"] .subform-insert)) |> render_click()
   end
 
-  # The bytes both browsers are sent for `edit`, after an earlier one
+  # The bytes of the page both browsers are sent for `edit`, after an earlier one
   defp cost(edit, rows) do
     [a, b] = editors(rows)
     change(a, 1, "Before")
     await(fn -> Enum.at(labels(b), 1) == "Before" end)
     settle(a)
     before = labels(a)
-    for view <- [a, b], do: :erlang.trace(view.pid, true, [:send])
+    for view <- [a, b], do: :erlang.trace(browser(view), true, [:receive])
     edit(edit, a, rows)
     await(fn -> labels(a) != before and labels(b) == labels(a) end)
     for view <- [a, b], do: settle(view)
-    for view <- [a, b], do: :erlang.trace(view.pid, false, [:send])
-    for view <- [a, b], do: sent(view.pid, 0)
+    for view <- [a, b], do: :erlang.trace(browser(view), false, [:receive])
+    for view <- [a, b], do: view |> browser() |> received(0)
   end
 
-  defp sent(pid, bytes) do
+  # The process that is a view's browser here
+  defp browser(%{proxy: {_, _, pid}}), do: pid
+
+  defp received(pid, bytes) do
     receive do
-      {:trace, ^pid, :send, message, _} -> sent(pid, bytes + size(message))
+      {:trace, ^pid, :receive, message} -> received(pid, bytes + size(message))
     after
       0 -> bytes
     end
@@ -79,7 +82,7 @@ defmodule BrandoAdmin.RowEditCostTest do
   defp size(_), do: 0
 
   for {edit, a_row} <- [type: 0, insert: 30, move: 30, remove: 30] do
-    test "to #{edit} costs the same in a long list", _ do
+    test "an edit costs the same in a long list: #{edit}" do
       [short, long] = for rows <- [3, 12], do: cost(unquote(edit), rows)
 
       for {short, long} <- Enum.zip(short, long) do
