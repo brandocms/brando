@@ -8117,7 +8117,7 @@ msgstr ""
 #: lib/brando_admin/components/form/input/render_var.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/module_props.ex
-#: lib/brando_admin/components/form/subform.ex
+#: lib/brando_admin/components/form/subform/row.ex
 #: lib/brando_admin/components/form/video_drawer.ex
 #: lib/brando_admin/components/layouts/root.html.heex
 #: lib/brando_admin/live/mcp/watch_live.ex
@@ -8554,7 +8554,7 @@ msgstr ""
 
 #: lib/brando_admin/components/content/list/row.ex
 #: lib/brando_admin/components/form/input/form_fields.ex
-#: lib/brando_admin/components/form/subform.ex
+#: lib/brando_admin/components/form/subform/row.ex
 #: lib/brando_admin/live/content/shared_library_live.ex
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #: lib/brando_admin/live/sites/notifications_live.ex

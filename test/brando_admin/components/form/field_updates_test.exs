@@ -4,12 +4,14 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
 
   alias Brando.Blueprint.Forms.Fieldset
   alias Brando.Blueprint.Forms.Input
+  alias Brando.Blueprint.Forms.Subform, as: SubformSpec
   alias Brando.Blueprint.Forms.Tab
   alias Brando.Pages.Page
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Fields
   alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Input.Select
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
   alias Phoenix.LiveView.Diff
@@ -31,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     use Ecto.Schema
 
     embedded_schema do
+      field :title, :string
       embeds_many :rows, Row
     end
   end
@@ -108,9 +111,11 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
       input(:meta_canonical_url, :text, hidden: fn form -> form[:title].value == "Old" end)
     ]
 
-    patch = patch(&entry/1, inputs, page(title: "Old", template: "x"), page(title: "Shown", template: "x"))
+    {diff, _, _} = update_fields(&entry/1, inputs, page(title: "Old", template: "x"), page(title: "Shown", template: "x"))
+    patch = Jason.encode!(diff)
     assert patch =~ "page_title"
-    assert patch =~ "page_template"
+    # The option the select shows
+    assert Jason.encode!(diff.c) =~ "Shown"
     assert patch =~ "Site title Shown"
     assert patch =~ "page_meta_description"
     assert patch =~ "page_meta_canonical_url"
@@ -294,5 +299,184 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     {:ok, socket} = Fields.update(%{seed: %{ref: make_ref(), form: page(title: "Old")}}, socket)
     {:ok, socket} = Fields.update(edit, socket)
     assert socket.assigns.form[:title].value == "Old"
+  end
+
+  # What `fun` sends to components: `{component, id, what it says}`
+  defp updates(fun) do
+    fun.()
+    collect_updates()
+  end
+
+  defp collect_updates do
+    receive do
+      {:phoenix, :send_update, {{module, id}, assigns}} -> [{module, id, assigns} | collect_updates()]
+    after
+      0 -> []
+    end
+  end
+
+  # The whole of a form's fields, and what an edit's updates patch in them
+  defp fields(assigns) do
+    ~H"""
+    <.live_component
+      module={Fields}
+      id="page_form"
+      seed={@seed}
+      body_tabs={[%Tab{name: "Main", fields: [%Fieldset{fields: @inputs}]}]}
+      active_tab="Main"
+      schema={Page}
+      form_cid={nil}
+      current_user={nil}
+      has_meta?={false}
+      has_revisioning?={false}
+      has_scheduled_publishing?={false}
+      has_alternates?={false}
+      read_only_text={%{}}
+      read_generation={0}
+      source_locked={false}
+    />
+    """
+  end
+
+  defp seed(form), do: %{ref: make_ref(), form: form}
+
+  defp at_revision(form, rev),
+    do: put_in(form.source.params, %{"_rows_rev" => rev}) |> Map.put(:params, %{"_rows_rev" => rev})
+
+  defp draw(assigns, prints \\ Diff.new_fingerprints(), components \\ Diff.new_components()) do
+    socket = assign(%Socket{}, assigns)
+    Diff.render(socket, fields(socket.assigns), prints, components)
+  end
+
+  defp edit(inputs, seed, before, form) do
+    tabs = [%Tab{name: "Main", fields: [%Fieldset{fields: inputs}]}]
+    updates(fn -> Fields.send_edit("page_form", seed.ref, before, form, tabs) end)
+  end
+
+  defp apply_updates(updates, components) do
+    Enum.map_reduce(updates, components, fn {module, id, assigns}, components ->
+      {diff, components} = Diff.update_component(%Socket{}, components, {{module, id}, assigns})
+      {Jason.encode!(diff), components}
+    end)
+  end
+
+  test "an edit that draws the fields again patches the page's revision after them" do
+    inputs = [input(:title, &site_input/1)]
+    before = at_revision(page(title: "Old"), 101)
+    seed = seed(before)
+    {_, _, components} = draw(%{inputs: inputs, seed: seed})
+
+    updates = edit(inputs, seed, before, at_revision(page(title: "Typed"), 102))
+    assert {[fields, revision], _} = apply_updates(updates, components)
+    assert fields =~ "Site title Typed"
+    refute fields =~ "102"
+    assert revision =~ "102"
+  end
+
+  defp document(titles, attrs \\ []) do
+    rows = for title <- titles, do: %Row{title: title}
+    %Document{} |> Changeset.change([rows: rows] ++ attrs) |> to_form(as: :document)
+  end
+
+  # The entry's title is one of its rows, by their titles
+  defp row_select do
+    options = fn form, _ ->
+      for {row, index} <- Enum.with_index(form[:rows].value),
+          do: %{value: "#{index}", label: Changeset.get_field(row, :title)}
+    end
+
+    input(:title, :select, options: options, options_depends_on: [:rows])
+  end
+
+  test "a select shows the label its option has after an edit in the rows it is made of" do
+    before = document(["Old"], title: "0")
+    seed = seed(before)
+    {_, _, components} = draw(%{inputs: [row_select()], seed: seed})
+    updates = edit([row_select()], seed, before, document(["Renamed"], title: "0"))
+
+    # The fields aren't drawn for it
+    assert {[patch], _} = updates |> Enum.filter(&match?({Select, _, _}, &1)) |> apply_updates(components)
+    assert patch =~ "Renamed"
+  end
+
+  test "an edit queued before a save puts back neither the older revision nor the older options" do
+    before = at_revision(document(["Old"], title: "0"), 101)
+    seed = seed(before)
+    {_, prints, components} = draw(%{inputs: [row_select()], seed: seed})
+    late = edit([row_select()], seed, before, at_revision(document(["Typed"], title: "0"), 102))
+    saved = seed(at_revision(document(["Saved"], title: "0"), 103))
+    {_, _, components} = draw(%{inputs: [row_select()], seed: saved}, prints, components)
+
+    {patches, _} = apply_updates(late, components)
+    refute Enum.join(patches) =~ ~r/102|Typed/
+  end
+
+  describe "an edit in a subform's row" do
+    defp list, do: %SubformSpec{name: :rows, cardinality: :many, sub_fields: [input(:title)]}
+
+    defp titles(form), do: for(row <- SubformHelpers.row_forms(form[:rows]), do: row[:title].value)
+    defp drawn(form, number), do: %{form | options: [drawn: number]}
+
+    test "draws the fields around the list only when something in them shows it" do
+      for {title, edited, drawn?} <- [
+            {input(:title), document(["New"]), false},
+            {input(:title), document(["New"], title: "Changed too"), true},
+            {input(:title, &site_input/1), document(["New"]), true}
+          ] do
+        ref = make_ref()
+        tabs = [%Tab{name: "Main", fields: [%Fieldset{fields: [title, list()]}]}]
+        parent = %{seed: %{ref: ref, form: document(["Old"])}, body_tabs: tabs}
+        {:ok, socket} = Fields.update(parent, %Socket{})
+        {:ok, socket} = Fields.update(%{ref: ref, form: edited}, Phoenix.LiveView.Utils.clear_changed(socket))
+        assert changed?(socket, :form) == drawn?
+
+        # The next draw has the edit whichever it was
+        {:ok, socket} = Fields.update(parent, socket)
+        assert titles(socket.assigns.form) == ["New"]
+      end
+    end
+
+    test "is sent to that row alone, and to the list when the rows are others" do
+      before = document(["One", "Two", "Three"])
+      send_edit = fn titles -> updates(fn -> Subform.send_edit("rows", before[:rows], document(titles)[:rows]) end) end
+
+      assert [{Subform, "rows", %{same_rows?: true}}, {Subform.Row, "rows-row-1", %{row: row}}] =
+               send_edit.(["One", "Changed", "Three"])
+
+      assert row[:title].value == "Changed"
+      assert [{Subform, "rows", %{same_rows?: false}}] = send_edit.(["One", "Two", "Three", "Four"])
+    end
+
+    test "is in the row also when the list is drawn again for something around it" do
+      field = fn title, errors -> %{document([title]) | errors: errors, options: [drawn: 1]}[:rows] end
+      edit = fn socket, field -> Subform.update(%{edited: field, same_rows?: true}, socket) end
+      {:ok, socket} = %Socket{} |> assign(field: field.("Old", []), rows: []) |> edit.(field.("Old", []))
+      {:ok, socket} = socket |> Phoenix.LiveView.Utils.clear_changed() |> edit.(field.("Typed", []))
+      refute changed?(socket, :rows)
+      refute changed?(socket, :heading)
+
+      {:ok, socket} = edit.(socket, field.("Typed", rows: {"needs another row", []}))
+      assert [row] = socket.assigns.rows
+      assert row[:title].value == "Typed"
+    end
+
+    test "doesn't undo a save or a replacement it was queued before" do
+      row = fn title, number ->
+        [title] |> document() |> drawn(number) |> then(&hd(SubformHelpers.row_forms(&1[:rows])))
+      end
+
+      {:ok, socket} = Subform.Row.update(%{subform: list(), open_entries: %{}, row: row.("Replaced", 2)}, %Socket{})
+      {:ok, socket} = Subform.Row.update(%{row: row.("Old", 1)}, socket)
+      assert socket.assigns.row[:title].value == "Replaced"
+      {:ok, socket} = Subform.Row.update(%{row: row.("Typed", 2)}, socket)
+      assert socket.assigns.row[:title].value == "Typed"
+
+      field = fn titles, number -> drawn(document(titles), number)[:rows] end
+      socket = assign(%Socket{}, field: field.(["Replaced"], 2))
+      {:ok, socket} = Subform.update(%{edited: field.(["Old", "Old"], 1), same_rows?: false}, socket)
+      assert titles(socket.assigns.field.form) == ["Replaced"]
+      {:ok, socket} = Subform.update(%{edited: field.(["Replaced", "Added"], 2), same_rows?: false}, socket)
+      assert length(socket.assigns.rows) == 2
+    end
   end
 end

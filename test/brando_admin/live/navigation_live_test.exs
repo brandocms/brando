@@ -12,6 +12,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
   alias Brando.Content.Var
   alias Brando.Navigation.Item
   alias Brando.Navigation.Menu
+  alias Brando.Test.FormRows
   alias Brando.Test.Users
 
   setup %{current_user: user} do
@@ -138,7 +139,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
     # "Remove entry" dispatches a change carrying its own name and value.
     assert has_element?(view, "button[name='menu[drop_items_ids][]'][value='0']")
     view |> element("#menu_form_form") |> render_change(%{"menu" => %{"drop_items_ids" => ["0"]}})
-    refute has_element?(view, "input[name='menu[items][2][key]']")
+    refute has_element?(view, "input[name='menu[items][0][key]']")
     save(view)
 
     refute Map.has_key?(site_menu(), "brando")
@@ -168,23 +169,22 @@ defmodule BrandoAdmin.NavigationLiveTest do
     view = open(conn, menu)
 
     view |> element("#menu_form_form") |> render_change(%{"menu" => %{"drop_items_ids" => ["0"]}})
-    refute has_element?(view, "input[name='menu[items][2][key]']")
+    assert keys(view) == ["documentation", "guides"]
 
     view |> element("#menu_form_form button", "Add entry") |> render_click()
     settle(view)
-    assert has_element?(view, "input[name='menu[items][1][key]'][value='guides']")
-    assert has_element?(view, "input[name='menu[items][2][key]']")
-    refute has_element?(view, "input[name='menu[items][3][key]']")
+    assert keys(view) == ["documentation", "guides", "text"]
 
     # + above "guides", the second row
-    view
-    |> element(~s(#menu_form_form button[phx-click*="insert_subentry"][phx-click*='"index":1']))
-    |> render_click()
-
+    view |> element("[data-row-key]:has(input[value='guides']) button.subform-insert") |> render_click()
     settle(view)
-    assert has_element?(view, "input[name='menu[items][0][key]'][value='documentation']")
-    assert has_element?(view, "input[name='menu[items][2][key]'][value='guides']")
-    assert has_element?(view, "input[name='menu[items][3][key]']")
+    assert keys(view) == ["documentation", "text", "guides", "text"]
+  end
+
+  # The items' keys in the order the page shows them
+  defp keys(view) do
+    menu = view |> render() |> form_params("#menu_form_form") |> Map.fetch!("menu")
+    for item <- FormRows.rows(menu, "items"), do: item["key"]
   end
 
   # An add changes the form without a round trip through the browser, so the

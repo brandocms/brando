@@ -15,6 +15,7 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.SyncTest.ArticleItem
+  alias Brando.Test.FormRows
 
   @form "#article_form_form"
   @linked "Linked page marker"
@@ -74,8 +75,8 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
   defp params(view), do: view |> render() |> form_params(@form)
 
   # The identifier ids of a row's entries, as the form would save them
-  defp row_links(view, index \\ "0") do
-    (get_in(params(view), ["article", "items", index, "related_entries"]) || %{})
+  defp row_links(view, place \\ "0") do
+    (FormRows.value(params(view), ["article", "items", place, "related_entries"]) || %{})
     |> Enum.sort_by(fn {index, _} -> String.to_integer(index) end)
     |> Enum.map(fn {_, row} -> row["identifier_id"] end)
     |> Enum.reject(&(&1 in [nil, ""]))
@@ -242,7 +243,8 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
       view = open(conn, c.article, "item_entries")
       open_picker(view, 1)
       edit_rows(view, op: {:delete, "id-#{c.item.id}"})
-      assert get_in(params(view), ["article", "items", "0", "id"]) == to_string(other.id)
+      assert [%{"id" => id}] = FormRows.rows(params(view)["article"], "items")
+      assert id == to_string(other.id)
 
       pick(view, 1, c.picked)
       assert row_links(view) == [to_string(c.picked.id)]
@@ -257,7 +259,8 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
 
       open_picker(view, 1)
       edit_rows(view, op: {:reorder, [new_key, "id-#{c.item.id}"], false})
-      assert get_in(params(view), ["article", "items", "1", "id"]) == to_string(c.item.id)
+      assert [%{"_key" => ^new_key}, %{"id" => id}] = FormRows.rows(params(view)["article"], "items")
+      assert id == to_string(c.item.id)
 
       pick(view, 1, c.picked)
       assert row_links(view) == [to_string(c.picked.id)]

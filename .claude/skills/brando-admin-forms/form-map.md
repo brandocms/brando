@@ -30,6 +30,8 @@ inputs: the `-- Locked media inputs --` comment, `locked_field?`,
 `assign_header_status`), `assign_form`, `assign_refreshed_form`,
 `maybe_assign_block_map` (on load) and `assign_block_map` (after a save and on
 `event: "set_block_map"`).
+Drawing it: `assign_fields_seed` (all of the fields, with a new `ref`) and
+`update_fields` (an edit, through `Fields.send_edit`).
 
 ## Entry field sync between editors
 
@@ -57,7 +59,8 @@ a picker or a gallery did), `take_rows` in `put_local_form` (a changeset the ser
 made), `put_rows` in
 `cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
 `follow_changed_rows` (blocks and preview), `follow_focused_row` and
-`follow_rows` (the focus, drawers and uploads), `cast_save` and
+`follow_rows` (the focus, drawers and uploads), `input_path` and `in_its_row`
+(where the row an input names is), `field_name` (an input's name in the page), `cast_save` and
 `read_rows_again` (before a write), `record_written_rows` (after it),
 `"dismiss_loose_row"`, `tell_transformers` (before a save or a restore). The
 rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
@@ -103,7 +106,8 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 ## Unsaved work that comes back
 
 `handle_event("recover_form"`, `"unstored"`, `take_waiting` (both have to be
-there, and the blocks), `take_typing`, `take_input`, `change_rows`, `typing_taken`,
+there, and the blocks), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
+in one list is cast once), `take_input`, `change_rows`, `apart`, `typing_taken`,
 `keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
 `available_fields`, `open_restored_copy`, `leave_copy`; another tab:
 `hand_over_tab`, `take_handed_copy`. The rest is in `Form.Drafts`,

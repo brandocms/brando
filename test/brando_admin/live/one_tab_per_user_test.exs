@@ -279,6 +279,22 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert stored_edits(c.current_user) == %{}
   end
 
+  # The page tries again by itself
+  test "typing that couldn't be kept for the editor is when it can be", c do
+    b = open(c.conn, c.path, "tab-b")
+    take_over(b, c.a)
+    Brando.Repo.delete!(c.page)
+    typed = typed_input("page[title]", "Typed offline")
+    answer(c.a, [typed])
+    assert_push_event(c.a, "b:alert", %{id: "unstored"})
+
+    Brando.Repo.insert!(c.page)
+    c.a |> form() |> render_hook("unstored", %{"inputs" => [typed], "push" => 1_000, "part" => true})
+    key = typed["key"]
+    assert_push_event(c.a, "b:recovery", %{forget: [^key], hold: []})
+    assert stored_edits(c.current_user) == %{["title"] => %{"title" => "Typed offline"}}
+  end
+
   test "a value no draft may hold is stored nowhere, and stays with its page", c do
     entry = Brando.Repo.insert!(%Brando.SelectCreateTest.Category{title: "Original", note: "Stored"})
     path = "/admin/categories/update/#{entry.id}"

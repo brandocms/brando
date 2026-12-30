@@ -503,8 +503,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     remove(c.b, uid)
     flush_all()
     type(c.a, "one", "<p>Ann in one</p>")
+    settle(c.a)
     flush_all()
     describe(c.a, "two", "Ann in two")
+    settle(c.a)
     flush_all()
     ended(c, [c.a, c.b])
 
@@ -522,7 +524,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     test "a page that is back doesn't bring back a new block a colleague removed (session ended: #{ended?})", c do
       uid = insert_own(c)
       if unquote(ended?), do: describe(c.a, "one", "Ann in one")
-      page = render(c.a)
+      page = settle(c.a)
       flush_all()
       remove(c.b, uid)
       if unquote(ended?), do: kill_live(c.b), else: save(c.b)
@@ -549,6 +551,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   for answer <- ~w(draft_dismiss draft_restore) do
     test "an editor is asked about what they went on writing after #{answer}", c do
       type(c.a, "two", "<p>Written by Ann</p>")
+      settle(c.a)
       flush_all()
       kill_live(c.a)
       remove(c.b, "two")
@@ -560,6 +563,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       a |> element("[data-testid=draft-panel] button[phx-click=#{unquote(answer)}]") |> render_click()
       settle(a)
       type(a, "one", "<p>Since then</p>")
+      settle(a)
       flush_all()
       ended(c, [a, c.b])
 
@@ -586,8 +590,11 @@ defmodule BrandoAdmin.BlockSettlementTest do
       :ok
     end
 
-    defp name_row(view, index, name),
-      do: set(view, "table", ["entry_block", "block", "table_rows", "#{index}", "vars", "0", "value"], name)
+    defp name_row(view, index, name) do
+      set(view, "table", ["entry_block", "block", "table_rows", "#{index}", "vars", "0", "value"], name)
+      # Until the block has told the form's block field, which tells the session
+      settle(view)
+    end
 
     defp row_names(view) do
       rows = view |> render() |> form_params("#entry_block_form-table") |> get_in(["entry_block", "block", "table_rows"])
@@ -636,6 +643,30 @@ defmodule BrandoAdmin.BlockSettlementTest do
       a = open(c.conn, c.article)
       assert offered(a) =~ "Carol by Ann"
       assert row_names(a) == ["Alice by Ann"]
+    end
+
+    for how <- [:save, :outside] do
+      test "is still theirs when the block goes later (#{how})", c do
+        name_row(c.a, 1, "Carol by Ann")
+        flush_all()
+        kill_live(c.a)
+        remove_row(c.b, "table", 1)
+        save(c.b)
+        flush_all()
+
+        if unquote(how) == :save do
+          remove(c.b, "table")
+          save(c.b)
+        else
+          Repo.delete!(Repo.get_by!(Block, uid: "table"))
+          EditSession.sync_saved(c.article)
+          await(fn -> not has_element?(c.b, "#entry_block_form-table") end)
+        end
+
+        assert %{"table" => %{"fields" => [%{"value" => "Carol by Ann"}]}} = stored_blocks(c.ann)
+        ended(c, [c.b])
+        assert c.conn |> open(c.article) |> offered() =~ "Carol by Ann"
+      end
     end
 
     test "is gone for good once its author has discarded it, also when they go on in the block", c do

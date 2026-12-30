@@ -16,7 +16,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       the `"value"`, the checksum of the saved value they changed (`"base"`),
       for a list the names of the rows it had (`"was"`), and in a ref's data its
       type (`"kind"`): as any other the value would be lost. `"taken"` when it was
-      in a row somebody else took out (`Ops.rows_out/1`). Rows are named by
+      in a row somebody else took out (`Ops.rows_out/1`). For a ref that was
+      added, what was changed in it since (`"typed"`). Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -140,16 +141,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
     gone =
       for {state, authors, remover} <- Ops.taken_out(state),
-          do: {state, authors, &(&1 != remover), &Map.put(&1, :gone?, true)}
+          do: {state, authors, &(elem(&1, 0) != remover), &Map.put(&1, :gone?, true)}
 
     rows =
-      for {state, authors, remover, written?} <- Ops.rows_out(state),
-          do: {state, authors, &(&1 != remover), &row_out(&1, written?)}
+      for {state, authors, remover, %{account: account, written?: written?}} <- Ops.rows_out(state),
+          elem(account, 0) != remover,
+          do: {state, authors, &(&1 == account), &row_out(&1, written?)}
 
-    for {state, authors, whose?, as_gone} <- [{state, authors, fn _author -> true end, & &1} | gone ++ rows],
+    for {state, authors, whose?, as_gone} <- [{state, authors, fn _account -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
         {author, _form} = account <- accounts(marks),
-        whose?.(author),
+        whose?.(account),
         reduce: %{} do
       work ->
         edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
@@ -324,8 +326,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       |> put_known("was", part.was)
       |> put_known("names", part.names && dump_address(part.names))
       |> put_known("kind", kind(diff, address))
+      |> put_known("typed", typed(address, mine))
     end
   end
+
+  # Which parts of a ref that was added have been changed since. The rest is as its
+  # module has it, and nothing to put in another ref of its name (`in_refs/2`).
+  defp typed([{"refs", _id}] = address, mine),
+    do: for(part <- mine, Authors.under?(part, address), do: part |> tl() |> dump_address())
+
+  defp typed(_address, _mine), do: nil
 
   # The rows a list in something new has that nobody has added to it by themselves:
   # they are there when that is, whoever's it is. Pictures without ids are told by
@@ -813,7 +823,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     there = List.wrap(there)
 
     if :none not in names and names == Enum.uniq(names),
-      do: Enum.flat_map(rows, &other_row(&1, there, key, above)) ++ other_list(names, there, address),
+      do:
+        Enum.flat_map(rows, &other_row(&1, there, key, above)) ++
+          other_list(names, without_twins(there, rows, key), address),
       else: by_place(Enum.zip(names, rows), there, key, above)
   end
 
@@ -832,6 +844,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       true -> for({name, others} <- others, {at, value} <- others, do: {at ++ [{key, name} | above], value}) ++ fewer
     end
   end
+
+  # The ref there is of a name is the one a draft has of it (`in_refs/2`)
+  defp without_twins(there, rows, "refs"),
+    do: Enum.reject(there, fn ref -> Enum.any?(rows, &(&1["name"] == ref["name"])) end)
+
+  defp without_twins(there, _rows, _key), do: there
 
   # Refs are drawn in the order of their module
   defp other_list(names, there, [key | above] = address) do
@@ -883,6 +901,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     root? = uid in now.order
     {saved, stored, shown} = there(uid, now, ctx)
     marks = now |> Ops.marks(uid) |> Authors.from_block()
+    {fields, placed?} = in_refs(fields, shown)
     was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
     {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, was) and not overtaken?(&1, stored, marks, ctx)))
@@ -895,8 +914,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       end
 
     # A table takes no row back that somebody has removed from it
-    {ops, left == [] and not Enum.any?(ops, &Ops.removed_rows?(now, &1))}
+    {ops, placed? and left == [] and not Enum.any?(ops, &Ops.removed_rows?(now, &1))}
   end
+
+  # A block has a ref of a name once. What was typed in one that was added goes in
+  # the one the block has by then, as it does while both are open (`Ops`), unless
+  # the draft takes that out. What the draft has of that itself is newer. But for a
+  # gallery: that is another one.
+  defp in_refs(fields, shown) do
+    out = for %{"at" => ["refs"], "was" => was, "value" => value} <- fields, ref <- was -- List.wrap(value), do: ref
+    there = for ref <- List.wrap(shown["refs"]), not Enum.any?(out, &Ops.same_row?(&1, ref)), do: ref
+
+    added =
+      for %{"at" => [{"refs", id} = step], "value" => %{"name" => name} = value} when is_binary(name) <- fields,
+          Ops.fetch_part(shown, [step]) == :error,
+          ref = Enum.find(there, &(&1["name"] == name)),
+          do: {id, ref, gallery?(ref) or gallery?(value)}
+
+    twins = Map.new(added, fn {id, ref, _gallery?} -> {id, ref} end)
+    left = for {id, _ref, true} <- added, do: [{"refs", id}]
+    {refs, rest} = Enum.split_with(fields, &match?(%{"at" => [{"refs", id}]} when is_map_key(twins, id), &1))
+    {for(field <- refs ++ rest, field["at"] not in left, field <- in_ref(field, twins), do: field), left == []}
+  end
+
+  defp gallery?(ref), do: ref["gallery"] != nil or ref["gallery_id"] != nil
+
+  defp in_ref(%{"at" => [{"refs", id}], "value" => value} = field, twins) when is_map_key(twins, id) do
+    at = {"refs", Ops.row_key(twins[id], "refs")}
+
+    changed =
+      if typed = field["typed"],
+        do:
+          for(part <- typed, part = load_address(part), {:ok, value} <- [Ops.fetch_part(value, part)], do: {part, value}),
+        else: leaves(value, twins[id])
+
+    for {below, value} <- changed, do: %{"at" => [at | below], "value" => value, "base" => nil}
+  end
+
+  defp in_ref(%{"at" => ["refs"], "value" => [_ | _] = refs} = field, twins) do
+    named = fn ref -> if twin = twins[Ops.row_key(ref, "refs")], do: Ops.identity_only(twin, "refs"), else: ref end
+    [%{field | "value" => refs |> Enum.map(named) |> Enum.uniq()}]
+  end
+
+  defp in_ref(field, _twins), do: [field]
 
   defp put_kind(diff, %{"kind" => kind, "at" => address}), do: put_part(diff, kind_address(address), kind)
   defp put_kind(diff, _field), do: diff

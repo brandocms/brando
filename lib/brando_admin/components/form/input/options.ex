@@ -116,6 +116,9 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
   def finish_open(%{assigns: %{opening: true}} = socket, open), do: open.(assign(socket, opening: false, open: true))
   def finish_open(socket, _open), do: socket
 
+  @doc "Whether the form has been drawn again, by a save or a replacement, since `field` was sent (`Form.Fields.send_edit/5`)."
+  def overtaken?(%{assigns: %{field: shown}}, field), do: shown.form.options[:drawn] != field.form.options[:drawn]
+
   @doc "Closes the picker and cancels a pending request to open it."
   def close(socket), do: assign(socket, opening: false, open: false)
 

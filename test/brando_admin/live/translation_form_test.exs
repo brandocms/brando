@@ -12,6 +12,7 @@ defmodule BrandoAdmin.TranslationFormTest do
   alias Brando.Repo
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.Test.FormRows
   alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
@@ -1603,17 +1604,18 @@ defmodule BrandoAdmin.TranslationFormTest do
       view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("save_form", %{form: form, token: token})
     end
 
-    defp shown_quotes(view) do
-      rows = view |> render() |> form_params("#article_form_form") |> get_in(["article", "quotes"])
-      for {_, row} <- Enum.sort_by(rows || %{}, &String.to_integer(elem(&1, 0))), do: row["text"]
-    end
+    defp quote_params(view), do: view |> render() |> form_params("#article_form_form")
+    defp shown_quotes(view), do: for(row <- FormRows.rows(quote_params(view)["article"], "quotes"), do: row["text"])
 
-    defp type_quote(view, index, text) do
-      path = ["article", "quotes", to_string(index), "text"]
+    # A quote is told by its place
+    defp type_quote(view, place, text) do
       form = with_target(view, cid_of(view, "#article_form-el"))
+
+      %{"_target" => [_, _, index, _]} =
+        event = FormRows.change(quote_params(view), ["article", "quotes", "#{place}", "text"], text)
+
       form |> render_hook("focus", %{"field" => "article[quotes][#{index}][text]"})
-      params = view |> render() |> form_params("#article_form_form") |> put_in(path, text)
-      view |> element("#article_form_form") |> render_change(Map.put(params, "_target", path))
+      view |> element("#article_form_form") |> render_change(event)
     end
 
     # The form is behind with typing in a quote when the other editor saves
@@ -1685,11 +1687,15 @@ defmodule BrandoAdmin.TranslationFormTest do
       {view, other, third}
     end
 
-    defp control_quotes(view, name, value) do
-      path = ["article", name]
-      params = view |> render() |> form_params("#article_form_form") |> put_in(path, value) |> Map.put("_target", path)
+    defp remove_quote(view, place),
+      do: control_quotes(view, FormRows.remove(quote_params(view), ["article", "quotes"], place))
+
+    defp move_quotes(view, order),
+      do: control_quotes(view, FormRows.reorder(quote_params(view), ["article", "quotes"], order))
+
+    defp control_quotes(view, event) do
       form = with_target(view, cid_of(view, "#article_form-el"))
-      render_hook(form, "validate", with_operation(params, view))
+      render_hook(form, "validate", with_operation(event, view))
     end
 
     # Which quotes there are and their order go back as what was typed does
@@ -1698,13 +1704,13 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       # The colleague moves the last quote to the top, before and after which
       # the other editor changes the list
-      control_quotes(other, "drop_quotes_ids", ["1", ""])
+      remove_quote(other, 1)
       await(fn -> shown_quotes(view) == ["One by other", "Tre"] end)
-      control_quotes(view, "sort_quotes_ids", ["1", "0"])
+      move_quotes(view, [1, 0])
       await(fn -> shown_quotes(other) == ["Tre", "One by other"] end)
       other |> element("#article_quotes-table .add-entry-button") |> render_click()
       type_quote(other, 2, "Four by other")
-      control_quotes(other, "sort_quotes_ids", ["2", "0", "1"])
+      move_quotes(other, [2, 0, 1])
       await(fn -> shown_quotes(view) == ["Four by other", "Tre", "One by other"] end)
 
       load_session_version(other)
@@ -1715,9 +1721,9 @@ defmodule BrandoAdmin.TranslationFormTest do
     test "loading the session's version takes back the editor's move though a colleague has moved another quote since",
          c do
       {view, other, third} = open_behind_in_quotes(c)
-      control_quotes(other, "sort_quotes_ids", ["1", "0", "2"])
+      move_quotes(other, [1, 0, 2])
       await(fn -> shown_quotes(view) == ["To", "One by other", "Tre"] end)
-      control_quotes(view, "sort_quotes_ids", ["2", "0", "1"])
+      move_quotes(view, [2, 0, 1])
       await(fn -> shown_quotes(other) == ["Tre", "To", "One by other"] end)
 
       load_session_version(other)

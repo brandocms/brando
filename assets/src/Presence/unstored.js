@@ -40,6 +40,16 @@ export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
   return keys.length === (input.name.match(/\[\d+\]/g)?.length || 0) ? keys : null
 }
 
+// An option of a form builder's field is told by the value it has (`data-option`),
+// as the innermost row. `data-option-name` stays as it is while that is edited.
+function entryRows(input, key, optionKey) {
+  const option = input.closest('[data-option]')
+  if (!option) return rowKeys(input, key)
+  const name = input.name.replace(/\[\d+\](?=[^\d]*$)/, '[]')
+  const keys = rowKeys({ name, closest: selector => input.closest(selector) }, key)
+  return keys && [...keys, option.dataset[optionKey]]
+}
+
 const control = (form, name) => {
   const found = form.elements.namedItem(name)
   return found && found.name === undefined && found.length ? found[0] : found
@@ -88,13 +98,21 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
     drawn[Number(index)] = its.dataset[named.key]
     order.add(its.dataset[named.key])
   }
-  return list && { list, change, drawn, order: [...order], row: row.dataset[named.key] }
+  // The order the page had drawn the list in when it was dragged in
+  // (`rememberOrder` in hooks/shared/sorted.js)
+  const before = row.parentElement.querySelector?.(':scope > [data-drawn-order]')
+  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value), row: row.dataset[named.key] }
 }
 
-// The change as it is sent. `earlier` is one of the same list that isn't stored
-function told({ change, order, row }, earlier, takesOut) {
+const after = (order, row) => order[order.indexOf(row) - 1]
+
+// The change as it is sent. `earlier` is one of the same list that isn't stored.
+// What it moved is moved again, but for a row that the page has been drawn with in
+// its new place since: the server has that, and a colleague can have moved others.
+function told({ change, order, before, row }, earlier, takesOut) {
   if (change === 'drop') return { taken: takesOut ? row : null }
-  return { order, moved: [...new Set([...(earlier?.moved || []), row])] }
+  const moved = (earlier?.moved || []).filter(row => !before || after(before, row) !== after(earlier.order, row))
+  return { order, moved: [...new Set([...moved, row])] }
 }
 
 // A transformer's card is in the entry's form, and every one of them gives its
@@ -134,9 +152,9 @@ function place(input, main) {
       const taken = change?.change === 'drop' && change.row
       return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), taken] }
     }
-    const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
+    const names = entryRows(input, row => row.dataset.rowName ?? row.dataset.rowKey, 'optionName')
     // In a row without a name it is held by its index, and never put back by it
-    return { form: 'main', rows: rowKeys(input), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
+    return { form: 'main', rows: entryRows(input, undefined, 'option'), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
   }
 
   const uid = blockOf(form)
@@ -195,7 +213,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      Object.assign(entry, { sent: push, refused: false })
+      entry.sent = push
       const { input, sent, refused, ...typed } = entry
       return { key, ...typed }
     })
@@ -204,6 +222,9 @@ export default function unstored(main, number = counter()) {
 
   return {
     get waiting() { return entries.size > 0 },
+
+    // The server could not keep some of it
+    get refused() { return [...entries.values()].some(({ refused }) => refused) },
 
     // `stamp`: which input of this page it is (`stream:sequence`), so that one
     // that did arrive is not taken twice
@@ -257,12 +278,18 @@ export default function unstored(main, number = counter()) {
     },
 
     // What no push will carry any more: its input was taken out of the page, or
-    // is another row's, before its own went. Null when there is none.
-    left() {
+    // is another row's, before its own went, or was another tab's. Or `everything` that no push has
+    // carried, from a page whose changes aren't taken. Null when there is none.
+    left(everything = false) {
       const gone = ([key, { input, sent, refused }]) =>
-        sent === null && !refused && (input.isConnected === false || placeOf(input)?.key !== key)
+        sent === null && !refused && (everything || !input || input.isConnected === false || placeOf(input)?.key !== key)
       const held = [...entries].filter(gone)
-      return held.length ? carry(held) : null
+      return held.length ? { ...carry(held), part: true } : null
+    },
+
+    // What the server could not keep, once more
+    refusedAgain() {
+      return { ...carry([...entries].filter(([, { refused }]) => refused)), part: true }
     },
 
     // Without a connection nothing is on its way
@@ -271,7 +298,8 @@ export default function unstored(main, number = counter()) {
     },
 
     // These could go nowhere, this page's or what another tab handed over. The
-    // server stores none of it: it is sent again when the page is back.
+    // server stores none of it: it is sent again after a while, and when the page
+    // is back.
     hold(inputs) {
       for (const sent of inputs) {
         const held = entries.get(sent.key)
@@ -279,9 +307,21 @@ export default function unstored(main, number = counter()) {
       }
     },
 
-    // The server has these in another place, where the editor is offered them
-    release(keys) {
-      drop((_entry, key) => keys.includes(key))
+    // The server has these in another place, where the editor is offered them.
+    // `stamps` says what each was then: what is typed in it since stays.
+    release(keys, stamps = []) {
+      const kept = new Map(keys.map((key, i) => [key, stamps[i]]))
+      drop(({ stamp }, key) => kept.has(key) && (kept.get(key) ?? stamp) === stamp)
+    },
+
+    // The form shows another entry from here on. What is held is of `entry`, and
+    // goes to the server with it, whichever push it was in.
+    leave(entry) {
+      for (const [key, held] of [...entries]) {
+        if (held.entry) continue
+        entries.delete(key)
+        entries.set(`${entry} ${key}`, { ...held, entry, sent: null })
+      }
     },
 
     clear() { entries.clear() },

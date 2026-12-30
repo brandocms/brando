@@ -22,7 +22,7 @@ function form({ block, entry = 'page' } = {}) {
   return el
 }
 
-function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true, card = null } = {}) {
+function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true, card = null, option } = {}) {
   let row = null
   for (const [rowKey, rowName] of rows) {
     const parent = row
@@ -31,7 +31,7 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
   const el = {
     name, value, type, checked, form: owner,
     hasAttribute: attribute => attribute === 'phx-change' && own,
-    closest: selector => selector === '[data-list][data-card]' ? card : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
+    closest: selector => selector === '[data-list][data-card]' ? card : selector === '[data-option]' ? option : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
   }
   owner.elements.push(el)
   return el
@@ -186,6 +186,36 @@ test('typing in rows without a name is held for each of them, and says that it h
   ])
 })
 
+test("an option of a form builder's field is told by the value it had", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const [web, app] = ['web', 'app'].map(option => ({ dataset: { option, optionName: option } }))
+  const rows = [['id-1']]
+  buffer.typed(input(main, 'page[fields][0][option_rows][0][label]', 'Site', { rows, option: web }), 's:1')
+  buffer.typed(input(main, 'page[fields][0][option_rows][1][label]', 'Phone', { rows, option: app }), 's:2')
+  buffer.typed(input(main, 'page[fields][3][option_rows][1][label]', 'No row', { option: app }), 's:3')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [
+    [['id-1', 'web'], 'Site'], [['id-1', 'app'], 'Phone'], [null, 'No row'],
+  ])
+})
+
+// The answer to one keystroke comes while the next one waits for its push
+test('an input is in the same option when its value is another', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const option = { dataset: { option: 'web', optionName: 'web' } }
+  const value = input(main, 'page[fields][0][option_rows][0][value]', 's', { rows: [['id-1']], option })
+  buffer.typed(value, 's:1')
+  buffer.sent(buffer.number(), { input: value })
+  value.value = 'si'
+  buffer.typed(value, 's:2')
+  option.dataset.option = 's'
+  assert.equal(buffer.left(), null)
+  value.value = 'sit'
+  buffer.typed(value, 's:3')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['id-1', 's'], 'sit']])
+})
+
 test("a block's variable is told by the names its form has for it", () => {
   const main = form()
   const block = form({ block: 'b1' })
@@ -299,6 +329,20 @@ test('what the server keeps for the editor to look at is let go of here', () => 
   assert.deepEqual(again(buffer).map(({ name }) => name), ['page[uri]'])
 })
 
+test('what is typed since an input was sent stays, when the server keeps what was sent', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'A')
+  buffer.typed(title, 's:1')
+  const { inputs: [{ key, stamp }] } = buffer.again()
+  title.value = 'AB'
+  buffer.typed(title, 's:2')
+  buffer.release([key], [stamp])
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['AB'])
+  buffer.release([key], ['s:2'])
+  assert.equal(buffer.waiting, false)
+})
+
 test('what the server could put nowhere stays, whatever else is stored, and is not sent again by itself', () => {
   const main = form()
   const buffer = unstored(() => main)
@@ -323,6 +367,20 @@ test('what the server could put nowhere stays, whatever else is stored, and is n
   assert.deepEqual(JSON.parse(JSON.stringify(sent.inputs[2])), other)
   buffer.stored(sent.number)
   assert.equal(buffer.waiting, false)
+})
+
+test('typing another tab handed over, which has no input here, stops nothing', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const theirs = { key: 'theirs', form: 'b1', name: 'entry_block[block][description]', value: 'From another tab', stamp: 't:1' }
+  buffer.hold([theirs])
+  buffer.again()
+  buffer.lost()
+  const title = input(main, 'page[title]', 'Mine')
+  buffer.typed(title, 's:1')
+  title.isConnected = false
+  assert.deepEqual(buffer.left().inputs.map(({ value }) => value), ['Mine'])
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['From another tab', 'Mine'])
 })
 
 test('passwords, files, internal inputs and those with an event of their own are never held', () => {
@@ -394,8 +452,8 @@ test('what the server stores nowhere stays here until it is saved or corrected',
 })
 
 // Three rows of one list, that share a parent, and an input in a row of it
-function rowsOf(owner, name, selector) {
-  const list = { closest: () => null }
+function rowsOf(owner, name, selector, order = {}) {
+  const list = { closest: () => null, querySelector: () => order.drawn && { value: JSON.stringify(order.drawn) } }
   const keys = ['id-1', 'id-2', 'new-3']
   const drawn = keys.map(key => ({ dataset: { [name]: key }, parentElement: list }))
   return (index, ...args) => {
@@ -426,6 +484,34 @@ test("a drag says which rows are moved, and the order all of them have in the pa
   buffer.clear()
   buffer.typed(sorts[1], 's:3')
   assert.deepEqual(changes().map(({ moved }) => moved), [['id-1']])
+})
+
+// `rememberOrder` in hooks/shared/sorted.js says how the page had drawn the list
+// when it was dragged in
+test('a drag the page has been drawn with since is not made again with the next one', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const order = { drawn: ['id-1', 'id-2', 'new-3'] }
+  const of = rowsOf(main, 'rowKey', '[data-row-key]', order)
+  const drag = (...places) => {
+    main.elements.length = 0
+    const [sort] = places.map(index => {
+      of(index, `page[links][${index}][label]`, 'x')
+      return of(index, 'page[sort_links_ids][]', String(index), { type: 'hidden' })
+    })
+    return row => buffer.typed(places[0] === row ? sort : of(row, 'page[sort_links_ids][]', String(row), { type: 'hidden' }), 's:1')
+  }
+  const moved = () => buffer.again().inputs.map(({ moved }) => moved)
+  drag(2, 0, 1)(2)
+  // The answer hasn't come: both are to be made
+  drag(1, 2, 0)(1)
+  assert.deepEqual(moved(), [['new-3', 'id-2']])
+
+  buffer.clear()
+  drag(2, 0, 1)(2)
+  order.drawn = ['new-3', 'id-1', 'id-2']
+  drag(1, 2, 0)(1)
+  assert.deepEqual(moved(), [['id-2']])
 })
 
 test('a row that is taken out is named', () => {

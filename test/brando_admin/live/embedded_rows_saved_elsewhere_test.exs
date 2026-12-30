@@ -10,6 +10,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
 
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.Test.FormRows
 
   setup %{conn: conn, current_user: me} do
     {:ok, article} =
@@ -48,9 +49,10 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
 
   # The same, from the form as the browser showed it in `html`
   defp type_in(view, html, index, value) do
-    path = ["article", "quotes", to_string(index), "text"]
-    params = html |> form_params("#article_form_form") |> put_in(path, value) |> Map.put("_target", path)
-    view |> element("#article_form_form") |> render_change(params)
+    event =
+      html |> form_params("#article_form_form") |> FormRows.change(["article", "quotes", to_string(index), "text"], value)
+
+    view |> element("#article_form_form") |> render_change(event)
   end
 
   defp subform(view), do: with_target(view, cid_of(view, ~s(input[name="article[quotes][0][text]"])))
@@ -71,12 +73,7 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
     view |> element("#article_form_form") |> render_submit(%{})
   end
 
-  defp quotes(view) do
-    case get_in(params(view), ["article", "quotes"]) do
-      %{} = rows -> for {_, row} <- Enum.sort_by(rows, &String.to_integer(elem(&1, 0))), do: row["text"]
-      _ -> []
-    end
-  end
+  defp quotes(view), do: for(row <- FormRows.rows(params(view)["article"], "quotes"), do: row["text"])
 
   defp stored(article), do: Enum.map(Repo.get!(Article, article.id).quotes, & &1.text)
 

@@ -59,8 +59,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     (`bin_snapshot/2`) is its editor's, which can predate a save or another
     editor's change; it is only used where the state has none.
   * `row_bins` has the same for a row somebody took out of a block's list with
-    something of others in it: that, and whose it is, by the row's address in
-    the block (`rows_out/1`). It isn't in the block any more, and no save has
+    something of others in it: for each of them the row and whose what is in it
+    was, by the row's address in the block (`rows_out/1`). It isn't in the block any more, and no save has
     it, so a rebase leaves it here. One that is back as it was is theirs again.
   * `authors` says who last changed each part of a block, and with which
     operation (`BlockField.Authors`). `apply_op/3` takes the operation; an op
@@ -115,7 +115,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           keys: %{optional(uid()) => FractionalKey.t()},
           deleted: [uid()],
           bins: %{optional(uid()) => map()},
-          row_bins: %{optional(uid()) => %{optional([Authors.step()]) => map()}},
+          row_bins: %{optional(uid()) => %{optional({[Authors.step()], account(), id :: term()}) => map()}},
           authors: %{optional(uid()) => Authors.marks()}
         }
 
@@ -143,6 +143,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @typedoc "The blocks before and after a place in the root order, `nil` at either end."
   @type neighbours :: {uid() | nil, uid() | nil}
+
+  @typedoc "An account and the name of its form, as `Brando.EditSession.Recovery` has them."
+  @type account :: {author_id :: term(), form_name :: String.t()}
 
   @typedoc """
   Whose work an inserted block and the ones under it hold, for a block that
@@ -2493,36 +2496,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   The rows somebody took out of a block's list, for the work others had in them:
-  the block with what they had in the row and nothing else, whose that was, who
-  has taken out the block since, and whether the entry has been written without
-  the row (`rows_written/2`).
+  for each of them (`account`, and its form) the block with the row and nothing
+  else, whose what is in it was, who has taken out the block since, and whether
+  the entry has been written without the row (`rows_written/2`).
   """
-  @spec rows_out(t()) :: [{t(), authors(), author_id :: term(), written? :: boolean()}]
+  @spec rows_out(t()) :: [{t(), authors(), author_id :: term(), %{account: account(), written?: boolean()}}]
   def rows_out(%__MODULE__{} = state) do
-    for {uid, rows} <- state.row_bins, by <- block_there(state, uid), {_address, bin} <- rows do
+    for {uid, rows} <- state.row_bins, by <- block_there(state, uid), {{_address, account, _operation}, bin} <- rows do
       block = %__MODULE__{order: [uid], statuses: %{uid => :persisted}, diffs: %{uid => %{"block" => bin.diff}}}
-      {block, %{uid => bin.marks}, by, bin.written?}
+      {block, %{uid => bin.marks}, by, %{account: account, written?: bin.written?}}
     end
   end
 
   @doc "`state`, on rows that were just written, with what was in the rows taken out of `before`."
   @spec rows_written(t(), t()) :: t()
   def rows_written(%__MODULE__{} = state, %__MODULE__{row_bins: bins}) do
-    written = Map.new(bins, fn {uid, rows} -> {uid, Map.new(rows, fn {at, bin} -> {at, %{bin | written?: true}} end)} end)
+    written =
+      Map.new(bins, fn {uid, rows} -> {uid, Map.new(rows, fn {key, bin} -> {key, %{bin | written?: true}} end)} end)
+
     %{state | row_bins: Map.merge(written, state.row_bins, fn _uid, one, other -> Map.merge(one, other) end)}
   end
 
   @doc "`state` without what `account` had in rows the entry has been written without: they have discarded it."
-  @spec forget_rows_out(t(), {author_id :: term(), form :: String.t()}) :: t()
-  def forget_rows_out(%__MODULE__{} = state, {author_id, form}) do
-    theirs? = &(&1.author_id == author_id and to_string(&1.form || :default) == form)
-
-    bins =
-      for {uid, rows} <- state.row_bins, into: %{} do
-        {uid, Map.new(rows, fn {at, bin} -> {at, if(bin.written?, do: without(bin, theirs?), else: bin)} end)}
-      end
-
-    %{state | row_bins: bins}
+  @spec forget_rows_out(t(), account()) :: t()
+  def forget_rows_out(%__MODULE__{} = state, account) do
+    theirs? = fn {{_address, whose, _operation}, bin} -> whose == account and bin.written? end
+    %{state | row_bins: Map.new(state.row_bins, fn {uid, rows} -> {uid, Map.reject(rows, theirs?)} end)}
   end
 
   defp block_there(state, uid) do
@@ -2539,30 +2538,52 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp bin_rows(state, uid, was, had, by) do
     root? = uid in state.order
     [was, now] = for diff <- [was, state.diffs[uid] || %{}], do: if(root?, do: as_map(diff["block"]), else: diff)
-    {back, bins} = state.row_bins |> Map.get(uid, %{}) |> Map.split_with(fn {_address, bin} -> as_it_was?(bin, now) end)
-    theirs = for {_address, %{marks: marks}} <- back, mark <- marks, into: %{}, do: mark
+    {back, bins} = state.row_bins |> Map.get(uid, %{}) |> Map.split_with(&as_it_was?(&1, now))
+
+    theirs =
+      for {{_address, account, _operation}, bin} <- back, mark <- own_marks(bin.marks, account), into: %{}, do: mark
+
     theirs = if root?, do: Authors.from_entry_block(theirs), else: theirs
     state = put_marks(state, uid, state |> marks(uid) |> Map.merge(theirs))
     had = Authors.from_block(had)
-    by? = &(&1.author_id in [nil, by.author_id])
-
-    bins =
-      for {address, new?} <- taken_rows(was, now), reduce: bins do
-        bins ->
-          # What an outer row's remover had in this one goes with that
-          bins =
-            Map.new(bins, fn {at, bin} -> {at, if(Authors.under?(at, address), do: without(bin, by?), else: bin)} end)
-
-          bin = %{diff: only(was, address), marks: had_in(had, address, new?), written?: false}
-          Map.put(bins, address, without(bin, by?))
-      end
-
-    bins = Map.reject(bins, fn {_address, %{marks: marks}} -> marks == %{} end)
+    bins = was |> taken_rows(now) |> Enum.reduce(bins, &bin_row(&2, &1, was, had, by))
     %{state | row_bins: if(bins == %{}, do: Map.delete(state.row_bins, uid), else: Map.put(state.row_bins, uid, bins))}
   end
 
-  defp as_it_was?(%{diff: diff, marks: marks}, now),
-    do: Enum.all?(marks, fn {part, _} -> fetch_part(now, part) == fetch_part(diff, part) end)
+  defp bin_row(bins, {address, new?}, was, had, by) do
+    marks = had_in(had, address, new?)
+    bins = for bin <- bins, kept <- still_kept(bin, address, marks, by), into: %{}, do: kept
+    bin = %{diff: only(was, address), marks: marks, written?: false}
+
+    for {_part, operations} <- marks,
+        %{author_id: author_id} = operation <- operations,
+        author_id not in [nil, by.author_id],
+        into: bins,
+        do: {{address, account(operation), by[:id]}, bin}
+  end
+
+  # A row of one name can be put in again and taken out again. Of what an account
+  # had in the one before, what it has put in this one since is let go. So is all
+  # that whoever takes it out had in it, and in what is in it.
+  defp still_kept({{at, {author_id, _form} = account, _operation} = key, bin}, address, marks, by) do
+    since = own_marks(marks, account)
+    own = own_marks(bin.marks, account)
+    again = for {part, _by} <- own, at == address and Authors.operations(since, part) != [], do: part
+
+    cond do
+      author_id == by.author_id and (at == address or Authors.under?(at, address)) -> []
+      map_size(own) == length(again) -> []
+      true -> [{key, %{bin | marks: Map.drop(bin.marks, again)}}]
+    end
+  end
+
+  defp own_marks(marks, account),
+    do: Map.filter(marks, fn {_part, by} -> Enum.any?(by, &(account(&1) == account)) end)
+
+  defp account(operation), do: {operation.author_id, to_string(operation.form || :default)}
+
+  defp as_it_was?({{_address, account, _operation}, %{diff: diff, marks: marks}}, now),
+    do: Enum.all?(own_marks(marks, account), fn {part, _by} -> fetch_part(now, part) == fetch_part(diff, part) end)
 
   @doc "Where `was` has rows that `now` hasn't, in the lists that has, and whether each is a new one."
   @spec taken_rows(params(), params()) :: [{[Authors.step()], new? :: boolean()}]
@@ -2593,11 +2614,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp had_in(marks, address, new?) do
     own = Map.filter(marks, fn {part, _} -> part == address or Authors.under?(part, address) end)
     if new?, do: Map.put_new(own, address, Authors.operations(marks, Enum.drop(address, -1))), else: own
-  end
-
-  defp without(%{marks: marks} = bin, whose?) do
-    left = for {part, by} <- marks, by = Enum.reject(by, whose?), by != [], do: {part, by}
-    %{bin | marks: Map.new(left)}
   end
 
   # What is at an address by itself, with the names and kinds of what it is in

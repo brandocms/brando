@@ -159,6 +159,22 @@ function patchGlobalSet(from, to) {
   keepBase()
 }
 
+// A settings screen goes on to another entry in the same form, with the content
+// language. LiveView leaves the focused input alone and the page keeps text that
+// is on its way, but this is the first entry's (`hooks/Form/draftRecovery.js`
+// holds it): every input takes what the second one has.
+let switched = null
+function ofAnotherEntry(from, to) {
+  const { entryId } = from.dataset || {}
+  if (entryId && to.dataset.entryId && entryId !== to.dataset.entryId) {
+    switched = from
+    queueMicrotask(() => { switched = null })
+  }
+  if (!switched?.contains(from) || !['INPUT', 'TEXTAREA'].includes(from.tagName)) return false
+  if (from === document.activeElement && !['checkbox', 'radio', 'file'].includes(from.type)) from.value = to.value
+  return true
+}
+
 export default (hooks) => {
   let csrfToken = document
     .querySelector("meta[name='csrf-token']")
@@ -182,6 +198,7 @@ export default (hooks) => {
         }
         // Collapsed, but opened in this editor's own view (`uiCommands.js`)
         if (to.hasAttribute('data-visit-open')) to.classList.remove('collapsed')
+        if (ofAnotherEntry(from, to)) return
         if (from.brandoText && from.brandoText.reconcile(to) && from.name === to.name) {
           to.value = from.value
           if (from.tagName === 'TEXTAREA') to.textContent = from.value

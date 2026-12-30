@@ -302,6 +302,31 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
                Repo.get_by!(Page, uri: "autumn-campaign")
     end
 
+    # A component of a site's own can draw a list that is one value of the entry.
+    # Its items have only their places.
+    test "is offered what it typed in an item of a list, and nothing of the list is lost", ctx do
+      %{conn: conn, current_user: user} = ctx
+      crumbs = for title <- ~w(One Two), do: %{"title" => title, "url" => "/" <> title}
+      page = page(user, breadcrumbs: crumbs)
+      view = mount(conn, path(page))
+      html = render(view)
+      kill_live(view)
+
+      view = mount(conn, path(page))
+
+      typed =
+        for {name, value} <- [{"[1][title]", "Two, offline"}, {"[0][title]", "One, offline"}],
+            do: Map.put(typed_input("page[breadcrumbs]#{name}", value), "rows", nil)
+
+      page_returns(view, html, "page_form", typed)
+      keys = Enum.map(typed, & &1["key"])
+      assert_push_event(view, "b:recovery", %{forget: ^keys, hold: []})
+      offline = for title <- ~w(One Two), do: %{"title" => title <> ", offline", "url" => "/" <> title}
+      assert stored_edits(user) == %{["breadcrumbs"] => %{"breadcrumbs" => offline}}
+      open_notice(view)
+      for title <- ["One, offline", "Two, offline"], do: assert(panel(view) =~ title)
+    end
+
     test "finds the entry its first save made, though it never heard so", %{conn: conn, current_user: user} do
       view = mount(conn)
       html = type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})

@@ -251,8 +251,9 @@ defmodule Brando.EditSession.Flush do
 
   @doc """
   `field` has other rows than it had in the session `before`, and nothing of
-  what was unsaved in the blocks `lost`. What was in them, and in the ones
-  somebody took out before, is no part of a save: it is kept for its authors.
+  what was unsaved in the blocks `lost`. What was in them, and in the ones and
+  the rows somebody took out before, is no part of a save: it is kept for its
+  authors.
   """
   def rows_written(session, before, field, lost) do
     if enabled?(session),
@@ -263,7 +264,7 @@ defmodule Brando.EditSession.Flush do
   defp keep_lost(session, before, field, lost) do
     old = Data.state(before.data, field)
 
-    if old == nil or (lost == [] and Ops.taken_out(old) == []) do
+    if old == nil or (lost == [] and Ops.taken_out(old) == [] and Ops.rows_out(old) == []) do
       session
     else
       {was, is} = {work(before), work(session)}

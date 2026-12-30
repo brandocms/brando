@@ -35,18 +35,33 @@ defmodule BrandoAdmin.Components.Form.Subform do
     {:ok, socket}
   end
 
+  def update(%{relayed: {event, params}}, socket) do
+    {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
+  # An edit (`send_edit/3`). The answer to a later event can have drawn the
+  # form again by the time it comes.
+  def update(%{edited: field, same_rows?: same?}, %{assigns: %{field: %{form: drawn}}} = socket) do
+    if drawn.options[:drawn] == field.form.options[:drawn] do
+      socket = socket |> assign(:field, field) |> assign_heading()
+      # Drawn again with a new heading, the list gives each row its form anew
+      {:ok, if(same? and not changed?(socket, :heading), do: socket, else: assign_rows(socket))}
+    else
+      {:ok, socket}
+    end
+  end
+
   def update(assigns, socket) do
     socket =
       socket
       |> assign(assigns)
+      |> assign_heading()
       |> prepare_subform_component()
       |> assign_new(:open_entries, fn -> %{} end)
       |> assign_new(:read_generation, fn -> nil end)
       |> assign_relation()
-      |> assign(
-        :empty_subform_fields,
-        SubformHelpers.current_entries(assigns.field.form.source, assigns.subform.name) == []
-      )
+      |> assign_rows()
       |> assign(:path, List.wrap(assigns.subform.name))
       |> assign_table()
       |> assign_new(:parent_form_id, fn ->
@@ -57,14 +72,33 @@ defmodule BrandoAdmin.Components.Form.Subform do
     {:ok, socket}
   end
 
+  @doc """
+  Sends an edit to the list `id`, which showed `before` and now `field`. Each
+  row it changed gets it itself, and is patched alone. The list is drawn again
+  only when it has other rows, or another order.
+  """
+  def send_edit(id, before, field) do
+    drawn = SubformHelpers.row_forms(before)
+    rows = SubformHelpers.row_forms(field)
+    same? = Enum.map(drawn, &SubformHelpers.row_number/1) == Enum.map(rows, &SubformHelpers.row_number/1)
+    send_update(__MODULE__, id: id, edited: field, same_rows?: same?)
+
+    if same? do
+      for {old, row} <- Enum.zip(drawn, rows), old != row, do: send_update(Subform.Row, id: row_id(id, row), row: row)
+    end
+
+    :ok
+  end
+
+  defp row_id(id, row), do: "#{id}-row-#{SubformHelpers.row_number(row)}"
+
   # Transformer rendering has been moved to BrandoAdmin.Components.Form.Transformer
 
   # inline
-  def render(%{subform: _} = assigns) do
+  def render(%{subform: %{cardinality: :one}} = assigns) do
     ~H"""
     <fieldset>
       <Primitives.field_base
-        :if={@subform.cardinality == :one}
         field={@field}
         label={@label}
         instructions={@instructions}
@@ -91,9 +125,17 @@ defmodule BrandoAdmin.Components.Form.Subform do
           </div>
         </.inputs_for>
       </Primitives.field_base>
+    </fieldset>
+    """
+  end
+
+  # Nothing here reads the field, which each edit changes, or the browser
+  # would have to go through the list for an edit in one row.
+  def render(assigns) do
+    ~H"""
+    <fieldset>
       <Primitives.field_base
-        :if={@subform.cardinality == :many}
-        field={@field}
+        field={@heading}
         label={@label}
         instructions={@instructions}
         class={["subform", @table? && "subform--table", @listing? && "subform--listing"]}
@@ -106,7 +148,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
         <%!-- A listing is one bordered list too: a row per entry, its fields
               opening under it, and the same footer. --%>
         <div
-          id={"#{@field.id}-table"}
+          id={"#{@heading.id}-table"}
           class={[@table? && "subform-table-frame", @listing? && "subform-list-frame"]}
           phx-hook="Brando.TableRows"
         >
@@ -122,110 +164,35 @@ defmodule BrandoAdmin.Components.Form.Subform do
                 </div>
               </div>
               <div
-                id={"#{@field.id}-sortable"}
+                id={"#{@heading.id}-sortable"}
                 class={@table? && "subform-table-body"}
                 data-embeds={@embeds?}
                 phx-hook={@sortable? && "Brando.SortableEmbeds"}
                 data-sortable-handle=".subform-handle"
-                data-sortable-id={"#{@field.name}-sortable"}
+                data-sortable-id={"#{@heading.name}-sortable"}
                 data-sortable-selector=".subform-entry"
               >
-                <.empty_subform :if={@empty_subform_fields} field={@field} />
-                <%!-- The row's hidden inputs (its id, LiveView's _persistent_id)
-                      go inside the row, not beside it: beside it they would be
-                      matched by position, and after a removal one would be left
-                      over and sent as an extra, empty row (#3157). --%>
-                <.inputs_for :let={sub_form} field={@field} skip_hidden>
-                  <div
-                    id={"#{sub_form.id}-entry"}
-                    {SubformHelpers.row_attrs(sub_form, @field)}
-                    class={[
-                      "subform-entry",
-                      @subform.style == :inline && "inline",
-                      @subform.style == :listing && "summary-entry"
-                    ]}
-                  >
-                    <.row_inputs row={sub_form} />
-                    <input
-                      type="hidden"
-                      name={"#{@field.form.name}[#{@sort_param}][]"}
-                      value={sub_form.index}
-                      data-sort-input
-                    />
-                    <div class="subform-tools">
-                      <.subentry_insert
-                        :if={@table? && @subform.add_entry}
-                        on_click={
-                          JS.push("insert_subentry",
-                            value: %{index: sub_form.index, key: SubformHelpers.row_key(sub_form)},
-                            target: @myself
-                          )
-                        }
-                      />
-                      <.subentry_sequence :if={@sequenced? and @sortable?} />
-                      <.subentry_remove
-                        :if={@removable? and !@table? and !@listing?}
-                        name={"#{@field.form.name}[#{@drop_param}][]"}
-                        index={sub_form.index}
-                      />
-                    </div>
-
-                    <div :if={@subform.style == :listing} class="subform-summary">
-                      <div class="subform-summary-content">
-                        {Phoenix.LiveView.TagEngine.component(
-                          @subform.listing,
-                          [entry: Changeset.apply_changes(sub_form.source)],
-                          {__ENV__.module, __ENV__.function, __ENV__.file, __ENV__.line}
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        class="subform-summary-edit"
-                        aria-expanded={to_string(entry_open?(sub_form, @open_entries))}
-                        aria-controls={"#{sub_form.id}-fields"}
-                        phx-click={
-                          JS.push("edit_subentry",
-                            value: %{index: sub_form[:_persistent_id].value, open: !entry_open?(sub_form, @open_entries)},
-                            target: @myself
-                          )
-                        }
-                      >
-                        <.icon name={if entry_open?(sub_form, @open_entries), do: "chevron-up", else: "square-pen"} />
-                        {if entry_open?(sub_form, @open_entries), do: gettext("Done"), else: gettext("Edit")}
-                      </button>
-                      <.subentry_remove
-                        :if={@removable?}
-                        name={"#{@field.form.name}[#{@drop_param}][]"}
-                        index={sub_form.index}
-                      />
-                    </div>
-                    <div
-                      id={"#{sub_form.id}-fields"}
-                      class="subform-fields"
-                      hidden={@subform.style == :listing && !entry_open?(sub_form, @open_entries)}
-                    >
-                      <Subform.Field.list
-                        inputs={@subform.sub_fields}
-                        cardinality={:many}
-                        table={@table?}
-                        sub_form={sub_form}
-                        path={@path ++ [sub_form.index]}
-                        parent_form_id={@parent_form_id}
-                        subform_id={@id}
-                        current_user={@current_user}
-                        read_generation={@read_generation}
-                      />
-                    </div>
-                    <div :if={@table?} class="subform-row-end">
-                      <.subentry_remove
-                        :if={@removable?}
-                        name={"#{@field.form.name}[#{@drop_param}][]"}
-                        index={sub_form.index}
-                      />
-                    </div>
-                  </div>
-                </.inputs_for>
-                <input type="hidden" name={"#{@field.form.name}[#{@drop_param}][]"} />
+                <.empty_subform :if={@empty_subform_fields} field={@heading} />
+                <.live_component
+                  :for={row <- @rows}
+                  :key={SubformHelpers.row_number(row)}
+                  module={Subform.Row}
+                  id={row_id(@id, row)}
+                  row={row}
+                  place_key={Enum.at(@place_keys, row.index)}
+                  subform={@subform}
+                  subform_id={@id}
+                  target={@myself}
+                  open_entries={Map.take(@open_entries, [to_string(SubformHelpers.row_number(row))])}
+                  sort_name={"#{@heading.form.name}[#{@sort_param}][]"}
+                  drop_name={@removable? && "#{@heading.form.name}[#{@drop_param}][]"}
+                  sortable?={@sequenced? and @sortable?}
+                  path={@path}
+                  parent_form_id={@parent_form_id}
+                  current_user={@current_user}
+                  read_generation={@read_generation}
+                />
+                <input type="hidden" name={"#{@heading.form.name}[#{@drop_param}][]"} />
               </div>
             </div>
           </div>
@@ -235,7 +202,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
               {ngettext(
                 "1 entry",
                 "%{count} entries",
-                length(SubformHelpers.current_entries(@field.form.source, @subform.name))
+                length(@rows)
               )}
             </span>
           </div>
@@ -262,11 +229,17 @@ defmodule BrandoAdmin.Components.Form.Subform do
   """
   def row_inputs(assigns) do
     ~H"""
-    <input :for={{name, value} <- identity(@row)} type="hidden" name={Phoenix.HTML.Form.input_name(@row, name)} value={value} />
+    <.identity_inputs row={@row.name} inputs={identity(@row)} />
     """
   end
 
-  defp identity(row) do
+  def identity_inputs(assigns) do
+    ~H"""
+    <input :for={{name, value} <- @inputs} type="hidden" name={"#{@row}[#{name}]"} value={value} />
+    """
+  end
+
+  def identity(row) do
     case SubformHelpers.new_row_key(row) do
       nil -> row.hidden
       key -> row.hidden ++ [_key: key]
@@ -362,7 +335,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
   end
 
   def handle_event("edit_subentry", %{"index" => index, "open" => open}, socket) when is_boolean(open) do
-    {:noreply, update(socket, :open_entries, &Map.put(&1, to_string(index), open))}
+    {:noreply, socket |> update(:open_entries, &Map.put(&1, to_string(index), open)) |> assign_rows()}
   end
 
   # Adds, removals and reorders go to the form as operations on its latest
@@ -373,8 +346,10 @@ defmodule BrandoAdmin.Components.Form.Subform do
     SubformHelpers.append_subentries(socket, new_entry(socket))
   end
 
-  def handle_event("insert_subentry", %{"index" => index} = params, socket) do
-    SubformHelpers.insert_subentry(socket, params["key"], index, new_entry(socket))
+  def handle_event("insert_subentry", %{"index" => number} = params, socket) do
+    rows = socket.assigns.rows
+    place = Enum.find_index(rows, &(SubformHelpers.row_number(&1) == number)) || length(rows)
+    SubformHelpers.insert_subentry(socket, params["key"], place, new_entry(socket))
   end
 
   def handle_event("remove_subentry", %{"key" => key}, socket) do
@@ -387,6 +362,23 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   def handle_event("sequenced_subform", %{"ids" => keys} = event_params, socket) do
     SubformHelpers.sequenced_subform(socket, keys, sequence: !event_params["embeds"])
+  end
+
+  defp assign_rows(%{assigns: %{subform: %{cardinality: :one}}} = socket), do: socket
+
+  defp assign_rows(%{assigns: %{field: field}} = socket) do
+    rows = SubformHelpers.row_forms(field)
+    assign(socket, rows: rows, place_keys: SubformHelpers.place_keys(field), empty_subform_fields: rows == [])
+  end
+
+  # The list's field for what is drawn around the rows, kept while that is the
+  # same.
+  defp assign_heading(%{assigns: %{field: field}} = socket) do
+    shown = {field.id, field.name, field.errors, used_input?(field)}
+
+    if socket.assigns[:shown_heading] == shown,
+      do: socket,
+      else: assign(socket, heading: field, shown_heading: shown)
   end
 
   # How the relation is sequenced, whether it embeds, and the names of its

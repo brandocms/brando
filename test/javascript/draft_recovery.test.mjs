@@ -18,11 +18,11 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   const classes = new Set()
   const source = Object.assign(new EventTarget(), {})
   const previous = { window: globalThis.window, document: globalThis.document }
-  t.after(() => Object.assign(globalThis, previous))
   globalThis.window = {
     location: { pathname, href: `https://example.com${pathname}` },
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
+    dispatchEvent: event => sent.push({ window: event.type, ...event.detail }),
     confirm: () => false,
   }
   globalThis.document = { dispatchEvent: event => sent.push({ flushed: event.type }), activeElement: null }
@@ -47,6 +47,12 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
     }),
   }
   const recovery = draftRecovery(hook)
+  const { window } = globalThis
+  t.after(() => {
+    Object.assign(globalThis, { window })
+    recovery.destroy()
+    Object.assign(globalThis, previous)
+  })
 
   const type = (input, value) => {
     input.value = value
@@ -78,7 +84,8 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
       Object.assign(window.location, { pathname: href })
       listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
     },
-    leave: kind => listeners.get('phx:page-loading-start')({ detail: { kind } }),
+    patched: () => listeners.get('phx:update')?.(),
+    leave: (kind, to) => listeners.get('phx:page-loading-start')({ detail: { kind, to } }),
     again: () => sent.filter(({ event }) => event === 'unstored').map(({ inputs }) => inputs.map(({ name, value }) => [name, value])),
   }
 }
@@ -210,6 +217,100 @@ test('typing in a block that is taken out of the page before its push went is se
   assert.equal(e.unloads(), false)
 })
 
+// LiveView drops what an input held back, when its element goes in a patch
+test('typing whose block goes in a patch before its push went is sent, though the server says nothing', async t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Not sent')
+  e.patched()
+  await null
+  assert.deepEqual(e.again(), [], 'its push is still to come')
+  text.isConnected = false
+  e.patched()
+  await null
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'Not sent']]])
+  e.tell({ stored: e.sent.at(-1).push })
+  assert.equal(e.unloads(), false)
+})
+
+test("a page that is back sends typing in a block it hasn't drawn yet with the rest", async t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.recovery.disconnected()
+  const text = input(form('block', 'b1'), 'entry_block[block][description]', 'b1')
+  e.type(text, 'In a block')
+  e.type(input(main, 'page[title]'), 'In a field')
+  text.isConnected = false
+  e.patched()
+  e.recovery.updated()
+  e.recovery.reconnected()
+  await null
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'In a block'], ['page[title]', 'In a field']]])
+})
+
+test('what the server could not keep is sent again after a while, less and less often, until it could', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  e.type(input(main, 'page[uri]'), 'on its way')
+  const pushes = () => e.sent.filter(({ event }) => event === 'unstored')
+  const refuse = () => e.tell({ hold: pushes().at(-1).inputs })
+  const over = () => e.sent.filter(sent => sent.window === 'brando:alert-over')
+  refuse()
+
+  let sent = 1
+  for (const seconds of [30, 60, 120]) {
+    t.mock.timers.tick(seconds * 1000 - 1)
+    assert.equal(pushes().length, sent)
+    t.mock.timers.tick(1)
+    assert.equal(pushes().length, ++sent)
+    const { part, inputs } = pushes().at(-1)
+    assert.deepEqual([part, inputs.map(({ name }) => name)], [true, ['page[title]']])
+    assert.equal(e.recovery.mayClose(), false, 'not before the server has said so')
+    if (seconds < 120) refuse()
+  }
+
+  assert.deepEqual(over(), [])
+  e.tell({ stored: pushes().at(-1).push })
+  assert.deepEqual(over().map(({ id }) => id), ['unstored'])
+  t.mock.timers.tick(3600 * 1000)
+  assert.equal(pushes().length, sent)
+})
+
+test('without a connection it is left for when the page is back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  e.tell({ hold: e.sent.at(-1).inputs })
+  e.recovery.disconnected()
+  t.mock.timers.tick(3600 * 1000)
+  assert.equal(e.again().length, 1)
+  e.recovery.reconnected()
+  assert.equal(e.again().length, 2)
+})
+
+test('a save that closes the editor asks first when the server could not keep what was typed', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const asked = []
+  window.confirm = message => { asked.push(message); return false }
+  e.el.dataset.draftLeaveMessage = 'Leave?'
+  e.type(input(main, 'page[title]'), 'A')
+  assert.equal(e.recovery.mayClose(), true, 'the save takes it')
+  e.recovery.reconnected()
+  e.tell({ hold: e.sent.at(-1).inputs })
+  assert.equal(e.recovery.mayClose(), false)
+  window.confirm = () => true
+  assert.equal(e.recovery.mayClose(), true)
+  assert.deepEqual(asked, ['Leave?'])
+  assert.equal(e.unloads(), true, 'the save can be refused')
+})
+
 test('what the server keeps elsewhere is let go of', t => {
   const main = form('main')
   const e = editor(t, { main })
@@ -243,6 +344,20 @@ test('a tab that another one takes over from sends what it has, first what its w
   assert.deepEqual(e.again(), [[['page[title]', 'A']]])
 })
 
+test('a tab that another one takes over from sends what was typed after it was asked too', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  e.tell({ release: true })
+  const { inputs: [{ key, stamp }] } = e.sent.at(-1)
+  e.type(title, 'AB')
+  e.tell({ forget: [key], stamps: [stamp] })
+  assert.deepEqual(e.again(), [[['page[title]', 'A']], [['page[title]', 'AB']]])
+  e.tell({ forget: [key], stamps: [e.sent.at(-1).inputs[0].stamp] })
+  assert.equal(e.unloads(), false)
+})
+
 test('a form that LiveView draws from the start sends what the one before it held', t => {
   const page = 'replaced_form'
   const first = form('main')
@@ -259,20 +374,38 @@ test('a form that LiveView draws from the start sends what the one before it hel
   assert.deepEqual(editor(t, { page }).again(), [], 'another visit to the page starts afresh')
 })
 
-test('a settings screen that goes on to another entry leaves the typing of the first', t => {
+// The content language is the account's: another tab can have switched it while
+// this page was away, and each language has an entry of its own
+test('typing on a settings screen that comes back with another entry is sent with the entry it was in', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.recovery.disconnected()
+  e.type(title, 'A, offline')
+  e.el.dataset.entryId = '2'
+  e.recovery.updated()
+  assert.equal(e.unloads(), true)
+  e.recovery.reconnected()
+  const of = () => e.sent.at(-1).inputs.map(({ entry, name, value }) => [entry, name, value])
+  assert.deepEqual(of(), [['1', 'page[title]', 'A, offline']])
+
+  // The same field of the entry that is shown now is another input
+  e.type(title, 'B')
+  const first = e.sent.at(-1)
+  e.tell({ forget: first.inputs.map(({ key }) => key), stamps: first.inputs.map(({ stamp }) => stamp) })
+  assert.equal(e.unloads(), true)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), [[undefined, 'page[title]', 'B']])
+})
+
+test('typing that waits when a settings screen goes on to another entry is sent at once', t => {
   const main = form('main')
   const e = editor(t, { main })
   e.type(input(main, 'page[title]'), 'A')
   e.el.dataset.entryId = '2'
   e.recovery.updated()
-  assert.equal(e.unloads(), false)
-
-  e.type(input(main, 'page[title]'), 'B, offline')
-  e.recovery.disconnected()
-  e.recovery.updated()
-  assert.equal(e.unloads(), true)
-  e.recovery.reconnected()
-  assert.deepEqual(e.again(), [[['page[title]', 'B, offline']]])
+  assert.deepEqual(e.sent.map(({ event, part, inputs }) => [event, part, inputs[0].entry]), [['unstored', true, '1']])
 })
 
 test('a new entry goes on holding what is typed once it is saved, at its new address too', t => {
@@ -293,6 +426,49 @@ test('a new entry goes on holding what is typed once it is saved, at its new add
   const after = editor(t, { page, id: '7' })
   assert.deepEqual(after.again(), typed)
   after.leave('redirect')
+  assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+// "Save and continue" on a new entry, whose answer never came. The page draws a
+// blank form when it is back, so a block of the entry is gone from it.
+test('a page that is led to the entry its lost first save made sends all it holds at once', t => {
+  const main = form('main')
+  const block = form('block', 'b1')
+  const e = editor(t, { main, id: null })
+  e.recovery.disconnected()
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(input(main, 'page[title]'), 'Offline')
+  e.type(input(main, 'page[uri]'), 'offline')
+  e.type(text, 'In the block')
+
+  // LiveView patches the page, tells it what came meanwhile, and that it is back
+  text.isConnected = false
+  e.recovery.updated()
+  e.patched()
+  e.tell({ release: true })
+  e.recovery.reconnected()
+  const all = [['page[title]', 'Offline'], ['page[uri]', 'offline'], ['entry_block[block][description]', 'In the block']]
+  assert.deepEqual(e.again(), [all])
+  assert.equal(e.sent.at(-1).part, undefined)
+})
+
+test('a page that goes on to the entry it made takes along what was typed until it left', t => {
+  const page = 'led_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  const [title, uri] = ['title', 'uri'].map(name => input(main, `page[${name}]`))
+  e.recovery.disconnected()
+  e.type(title, 'Offline')
+  e.type(uri, 'offline')
+  e.recovery.reconnected()
+  const { inputs } = e.sent.at(-1)
+  e.type(title, 'Offline, and on')
+  e.tell({ forget: inputs.map(({ key }) => key), stamps: inputs.map(({ stamp }) => stamp), created: '/admin/pages/update/7' })
+  assert.equal(e.unloads(), true)
+  e.leave('redirect', 'https://example.com/admin/pages/update/7')
+  e.recovery.destroy()
+
+  assert.deepEqual(editor(t, { page, id: '7' }).again(), [[['page[title]', 'Offline, and on']]])
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
 })
 

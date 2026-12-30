@@ -7,6 +7,7 @@ defmodule BrandoAdmin.SubformRelationTest do
   alias Brando.SyncTest
   alias Brando.SyncTest.ArticleAuthor
   alias Brando.SyncTest.ArticleItem
+  alias Brando.Test.FormRows
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Input.Image
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
@@ -81,7 +82,7 @@ defmodule BrandoAdmin.SubformRelationTest do
              Enum.find(form_assigns(view).form.source.changes.items, &(&1.data.id == b.id))
 
     view
-    |> with_target(cid_of(view, ~s(input[name="article[items][1][cover_id]"])))
+    |> with_target(cid_of(view, ~s(input[name="article[items][2][cover_id]"])))
     |> render_click("select_image", %{"id" => to_string(ctx.image.id)})
 
     # The form, and the entry the preview renders (the changeset with the
@@ -89,7 +90,7 @@ defmodule BrandoAdmin.SubformRelationTest do
     html = render(view)
     assert row_labels(html) == ["A", "C"]
 
-    assert html |> Floki.parse_document!() |> Floki.attribute(~s(input[name="article[items][1][cover_id]"]), "value") == [
+    assert html |> Floki.parse_document!() |> Floki.attribute(~s(input[name="article[items][2][cover_id]"]), "value") == [
              to_string(ctx.image.id)
            ]
 
@@ -99,7 +100,7 @@ defmodule BrandoAdmin.SubformRelationTest do
     assert Enum.find(previewed.items, &(&1.id == c.id)).cover.id == ctx.image.id
 
     # The browser's `validate` after the pick (`b:validate`)
-    params = view |> render() |> form_params(@form) |> Map.put("_target", ["article", "items", "1", "cover_id"])
+    params = view |> render() |> form_params(@form) |> Map.put("_target", ["article", "items", "2", "cover_id"])
     view |> element(@form) |> render_change(params)
 
     rows = form_assigns(view).form.source.changes.items
@@ -266,10 +267,13 @@ defmodule BrandoAdmin.SubformRelationTest do
     settle(view)
     assert view |> element("#article_items_1_cover-media") |> render() =~ "second.jpg"
 
-    pick(view, third)
-    edit_row_label(view)
+    # Its inputs keep their names too
+    cover = ~s(input[name="article[items][1][cover_id]"])
+    view |> with_target(cid_of(view, cover)) |> render_click("select_image", %{"id" => to_string(third.id)})
+    event = view |> render() |> form_params(@form) |> FormRows.change(["article", "items", "0", "label"], "Edited")
+    view |> element(@form) |> render_change(event)
 
-    assert row_cover_id(render(view)) == to_string(third.id)
+    assert has_element?(view, "#{cover}[value='#{third.id}']")
     assert view |> element("#article_items_1_cover-media") |> render() =~ "third.jpg"
 
     save(view)
@@ -295,7 +299,6 @@ defmodule BrandoAdmin.SubformRelationTest do
       |> Map.put("_target", ["article", "items", "0", "marked_as_deleted"])
 
     view |> element(@form) |> render_change(params)
-    refute has_element?(view, second_cover)
     assert row_labels(render(view)) == ["Second"]
 
     processed = %{ctx.image | path: "image/processed.jpg"}
@@ -348,7 +351,7 @@ defmodule BrandoAdmin.SubformRelationTest do
       mark_row(view, 0, "true")
 
       view
-      |> with_target(cid_of(view, ~s(input[name="article[items][1][cover_id]"])))
+      |> with_target(cid_of(view, ~s(input[name="article[items][2][cover_id]"])))
       |> render_click("select_image", %{"id" => to_string(ctx.image.id)})
 
       assert_delivered(view, ctx, ["", to_string(ctx.image.id)])
@@ -415,11 +418,12 @@ defmodule BrandoAdmin.SubformRelationTest do
     # that follows it (`b:validate`)
     defp assert_delivered(view, ctx, covers) do
       image_id = ctx.image.id
-      assert_push_event(view, "b:validate", %{target: "article[items][1][cover_id]", value: ^image_id})
+      # The third row's input, which keeps its name
+      assert_push_event(view, "b:validate", %{target: "article[items][2][cover_id]", value: ^image_id})
       html = render(view)
       assert cover_ids(html) == covers
 
-      params = html |> form_params(@form) |> Map.put("_target", ["article", "items", "1", "cover_id"])
+      params = html |> form_params(@form) |> Map.put("_target", ["article", "items", "2", "cover_id"])
       view |> element(@form) |> render_change(params)
       assert cover_ids(render(view)) == covers
     end
@@ -495,7 +499,7 @@ defmodule BrandoAdmin.SubformRelationTest do
       deliver_upload(view, [:items, 0], ctx.image, "id-#{ctx.a.id}")
 
       image_id = ctx.image.id
-      assert_push_event(view, "b:validate", %{target: "article[items][2][cover_id]", value: ^image_id})
+      assert_push_event(view, "b:validate", %{target: "article[items][0][cover_id]", value: ^image_id})
       assert cover_ids(render(view)) == ["", "", to_string(image_id)]
       save(view)
       assert saved_covers(ctx) == [{ctx.a.id, image_id}, {ctx.b.id, nil}, {ctx.c.id, nil}]

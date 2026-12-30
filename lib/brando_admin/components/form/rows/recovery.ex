@@ -155,7 +155,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
       with {:ok, list} <- address(ctx, list),
            known = Registers.canonical_row(list, name, ctx.names),
            true <- known != Registers.canonical_row(list, row, ctx.names) and there?(ctx, list, known) do
-        put_in(ctx.names.aliases[{list, row}], known)
+        Rows.put_alias(ctx, list, row, known)
       else
         _ -> ctx
       end

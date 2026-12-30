@@ -591,6 +591,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Enum.map(objects, & &1["config"]["alt"]) == [nil, nil, "Bob's"]
     end
 
+    test "one that somebody takes out, picks again and takes out is still its author's", %{rows: rows, gallery: gallery} do
+      saved = gallery.gallery_objects
+      [anns, bobs] = for text <- ["Ann's", nil], do: %{gallery | gallery_objects: saved ++ [object(nil, 40, text)]}
+
+      ops =
+        [{pictures(rows, gallery, anns), by(@ann)}, {pictures(rows, anns, gallery), by(@bob)}] ++
+          [{pictures(rows, gallery, bobs), by(@bob, 2)}, {pictures(rows, bobs, gallery), by(@bob, 3)}]
+
+      for n <- 2..4, state = state(rows, Enum.take(ops, n)) do
+        {back, []} = rows |> stored(state, @ann) |> again(rows)
+        assert {nil, "40", "Ann's"} in shown(back)
+        refute inspect(stored(rows, state, @bob)) =~ "Ann's"
+      end
+    end
+
     test "in a gallery that is made new are the ones it has", %{rows: rows, gallery: gallery} do
       new = %Gallery{config_target: "default", gallery_objects: [object(nil, 20, "Ann's")]}
       ops = [{pictures(rows, gallery, nil), by(@ann)}, {pictures(rows, nil, new), by(@ann, 2)}]
@@ -668,6 +683,126 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         {state, []} = Ops.carry(before, Ops.from_entry_blocks(rows), Ops.from_entry_blocks(rows))
         assert state.row_bins == %{}
       end
+    end
+
+    test "leave their author what they typed when one of the name is added and taken out again", %{rows: rows} do
+      {typed, taken, "vars"} = hd(typed_and_taken(rows))
+      {:set_field, "a", path, {:list, before, left}, nil} = taken
+      # Fetched from the module by its key. It has its id again, and not what was typed
+      fetched = {:set_field, "a", path, {:list, left, left ++ [%{"key" => "lead", "value" => "Default"}]}, nil}
+      ids = %{{"vars", "title"} => 1, {"vars", "lead"} => 2}
+      base = put_in(Ops.from_entry_blocks(rows).rel_ids["a"], ids)
+      state = apply_all(base, [{typed, by(@ann)}, {taken, by(@bob)}, {fetched, by(@bob, 2)}])
+      assert [%{"value" => "Ann"}] = stored(rows, state, @ann)["a"]["fields"]
+      state = apply_all(state, [{put_elem(taken, 3, {:list, before, left}), by(@bob, 3)}])
+      assert [%{"value" => "Ann"}] = stored(rows, state, @ann)["a"]["fields"]
+    end
+
+    test "leave a row's author nothing of what others typed in it", %{rows: rows} do
+      saved = Ops.block_params(hd(rows).block)["vars"]
+      list = &{:set_field, "a", ["block", "vars"], {:list, &1, &2}, nil}
+      new = saved ++ [%{"key" => "new", "type" => "string", "value" => "Ann's"}]
+      bobs = {set_var("a", "new", "Bob's"), by(@bob)}
+      state = state(rows, [{list.(saved, new), by(@ann)}, bobs])
+      refute inspect(stored(rows, state, @ann)) =~ "Bob's"
+
+      for remover <- [@bob, {3, "default"}] do
+        state = apply_all(state, [{list.(new, saved), by(remover, 2)}])
+        assert %{"a" => %{"fields" => [%{"value" => %{"key" => "new"}}]}} = stored(rows, state, @ann)
+        refute inspect(stored(rows, state, @ann)) =~ "Bob's"
+      end
+    end
+
+    test "leave their author what they had in one, and what they typed in the next one of the name", %{rows: rows} do
+      saved = Ops.block_params(hd(rows).block)["vars"]
+      list = &{:set_field, "a", ["block", "vars"], {:list, &1, &2}, nil}
+      [anns, bobs] = for text <- ["Ann's", "Bob's"], do: saved ++ [%{"key" => "new", "type" => "string", "value" => text}]
+      ops = [{list.(saved, anns), by(@ann)}, {list.(anns, saved), by(@bob)}, {list.(saved, bobs), by(@bob, 2)}]
+      typed = {:set_field, "a", ["block", {:at, "vars", {"key", "new"}, []}, "label"], "Later", nil}
+      state = state(rows, ops ++ [{typed, by(@ann, 2)}, {list.(bobs, saved), by(@bob, 3)}])
+      assert %{"a" => %{"fields" => fields}} = stored(rows, state, @ann)
+      assert ["Later", %{"value" => "Ann's"}] = fields |> Enum.map(& &1["value"]) |> Enum.sort_by(&is_map/1)
+
+      # She lets go of all of it when she takes one of the name out herself
+      state = apply_all(state, [{list.(saved, bobs), by(@bob, 4)}, {list.(bobs, saved), by(@ann, 3)}])
+      refute inspect(stored(rows, state, @ann)) =~ ~r/Later|Ann's/
+    end
+
+    test "leave a ref's author their text, which goes in the one the block has by its name", c do
+      ref = &%{"uid" => &1, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => &2}}}
+      new = %{"uid" => "n", "type" => "module", "module_id" => 5, "refs" => [ref.("r1", "Default")]}
+      text = ["block", {:at, "refs", {"uid", "r1"}, []}, "data", "data", "text"]
+      reset = {:list, [ref.("r1", "Ann's")], [ref.("r2", "Default")]}
+
+      state =
+        state(c.rows, [
+          {{:insert, "n", 1, %{"block" => new}}, by(@ann)},
+          {{:set_field, "n", text, "Ann's", nil}, by(@ann, 2)},
+          {{:set_field, "n", ["block", "refs"], reset, nil}, by(@bob)}
+        ])
+
+      data = %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "Default"}}
+      saved = c.rows ++ [entry_block("n", 2, refs: [%Ref{id: 7, uid: "r2", name: "body", data: data}])]
+      values = stored(c.rows, state, @ann)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: true)
+
+      # Where the block is as Bob saved it, and where it is made again
+      for rows <- [saved, c.rows], {back, []} = again(values, rows) do
+        {:ok, %{"block" => %{"refs" => refs}}} = Ops.materialize_root(back, "n")
+        assert [%{"data" => %{"data" => %{"text" => "Ann's"}}}] = refs
+      end
+    end
+
+    test "never make a second ref of one name", c do
+      ref = &%{"uid" => &1, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => &2}}}
+
+      stored_ref =
+        &%Ref{
+          id: &1,
+          uid: &2,
+          name: "body",
+          data: %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: &3}}
+        }
+
+      set = &{:set_field, &1, ["block", "refs"], {:list, &2, &3}, nil}
+
+      names = fn state, uid ->
+        state
+        |> Ops.materialize_root(uid)
+        |> elem(1)
+        |> get_in(["block", "refs"])
+        |> Enum.map(&{&1["uid"], &1["data"]["data"]["text"]})
+      end
+
+      # Both reset the refs of a saved block, and Bob's are saved
+      rows = c.rows ++ [entry_block("b", 3, refs: [stored_ref.(8, "old", "Old")])]
+      saved = c.rows ++ [entry_block("b", 3, refs: [stored_ref.(9, "bobs", "Bob's")])]
+      old = Ops.block_params(List.last(rows).block)["refs"]
+      reset = {set.("b", old, [ref.("anns", "Default")]), by(@ann)}
+      text = ["block", {:at, "refs", {"uid", "anns"}, []}, "data", "data", "text"]
+      values = stored(rows, state(rows, [reset, {{:set_field, "b", text, "Ann's", nil}, by(@ann, 2)}]), @ann)
+      {back, []} = again(values, saved)
+      assert [{_, "Ann's"}] = names.(back, "b")
+      # Hers take the place of the one she reset
+      {back, []} = again(values, rows)
+      assert names.(back, "b") == [{"anns", "Ann's"}]
+      # Without a word of hers in it there is nothing to put in his
+      {back, []} = rows |> stored(state(rows, [reset]), @ann) |> again(saved)
+      assert [{_, nil}] = names.(back, "b")
+
+      # A new block that was saved before she reset it
+      new = %{"uid" => "n", "type" => "module", "module_id" => 5, "refs" => [ref.("r1", "Default")]}
+      inserted = {{:insert, "n", 2, %{"block" => new}}, by(@ann)}
+      reset = {set.("n", new["refs"], [ref.("r2", "Ann's")]), by(@ann, 2)}
+      saved = rows ++ [entry_block("n", 4, refs: [stored_ref.(10, "r1", "Default")])]
+      {back, []} = rows |> stored(state(rows, [inserted, reset]), @ann) |> again(saved)
+      assert [{_, "Ann's"}] = names.(back, "n")
+
+      # A gallery of its own is no part of another: the ref is for her to look at
+      picture = Map.put(ref.("r2", "Ann's"), "gallery", %{"gallery_objects" => [%{"image_id" => 1}]})
+      reset = {set.("n", new["refs"], [picture]), by(@ann, 2)}
+      assert {back, ["n"]} = rows |> stored(state(rows, [inserted, reset]), @ann) |> again(saved)
+      assert [_] = List.wrap(back.diffs["n"]["block"]["refs"] || [:saved])
     end
 
     test "come back without media that is gone since, in a new block too" do

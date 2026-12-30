@@ -1263,6 +1263,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # The new entry this page still shows has been saved: by the process its page
+  # had before a lost connection, which the server hadn't noticed was gone. There
+  # is no entry here to read the rows of. The page goes on in the one there is.
+  defp apply_rebase(%{assigns: %{entry: %{id: nil}}} = socket, _replica, %{base: %Ops{order: [_ | _]}}) do
+    send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "created")
+    socket
+  end
+
   # Someone saved, or the entry was written outside the editor: the session
   # moved onto new rows. Read them unless they are the ones already here,
   # then show the session's state on top of them.
@@ -3993,7 +4001,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:noreply, socket}
   end
 
-  # A page opened before 0.55 still sends its blocks when it is back. The
+  # An old page (`Form.OldPages`) still sends its blocks when it is back. The
   # session has them. TODO: remove in 0.56
   def handle_event("recover_blocks", _params, socket), do: {:reply, %{recovered: []}, socket}
 

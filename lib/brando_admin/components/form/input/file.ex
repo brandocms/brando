@@ -175,7 +175,8 @@ defmodule BrandoAdmin.Components.Form.Input.File do
       id: socket.assigns.form_id,
       event: "clear_entry_field_asset",
       field: socket.assigns.field.field,
-      path: socket.assigns.path
+      path: socket.assigns.path,
+      row_key: SubformHelpers.path_row_key(socket.assigns.field.form, socket.assigns.path)
     )
 
     {:noreply, socket}
@@ -239,6 +240,7 @@ defmodule BrandoAdmin.Components.Form.Input.File do
       asset_type: :file,
       field: socket.assigns.field.field,
       path: socket.assigns.path,
+      row_key: SubformHelpers.path_row_key(socket.assigns.field.form, socket.assigns.path),
       asset: file
     )
 

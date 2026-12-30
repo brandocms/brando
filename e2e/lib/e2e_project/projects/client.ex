@@ -190,6 +190,28 @@ defmodule E2eProject.Projects.Client do
       end
     end
 
+    # A new client with cards
+    form :transformer_create do
+      default_params %{"status" => "draft"}
+
+      tab gettext("Content") do
+        fieldset do
+          input :status, :status
+          input :name, :text, label: t("Name")
+          input :slug, :text, label: "Address"
+
+          inputs_for :inline_rows do
+            cardinality :many
+            style {:transformer, :cover}
+            default %{status: :draft}
+
+            input :title, :text, label: t("Title")
+            input :slug, :text, label: "Card address"
+          end
+        end
+      end
+    end
+
     form :transformer_grid do
       tab gettext("Content") do
         fieldset do

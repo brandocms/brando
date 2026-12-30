@@ -233,7 +233,9 @@ you leave with changes that aren't stored. A value the database can't hold is
 left out of the copy, and the form goes on saying so until you change it. What
 you type while disconnected stays in the page, and is sent when the connection is
 back. If some of it can go neither in the form nor in a copy, the form says so and
-the page goes on holding it: keep it open.
+the page goes on holding it: keep it open. It is sent again from time to time,
+and the message closes when all of it is stored. A save that closes the form asks
+first.
 
 A copy names its entry by a number, so an entry with `primary_key :uuid` has none.
 A page that is open gets back what was typed while it was disconnected, and
@@ -248,9 +250,12 @@ marked as sensitive, files, uploads that haven't finished and unsaved edits in
 the asset drawers are left out.
 
 **After a lost connection** or a server restart, a page that is still open gets
-its changes back by itself, also in blocks and rows it doesn't show. A change
+its changes back by itself, also in blocks and rows it doesn't show, and in a
+revision that is open as a working copy. A change
 that no longer fits stays on offer: a colleague has changed the same field, say,
-or removed the block.
+or removed the block. If you have switched the content language in another tab
+meanwhile, a settings screen comes back in the new language, and offers what you
+typed when you switch back.
 
 **When you open the entry again** and there is a copy, the form shows **Pick up
 where you left off**. **Review recovery copy** lists the copies, compares each

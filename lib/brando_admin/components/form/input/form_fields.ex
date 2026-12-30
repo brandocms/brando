@@ -93,7 +93,7 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
       form.source
       |> then(&form.impl.to_form(&1, form, :fields, []))
       |> Enum.reject(&(&1.source.action in [:replace, :delete]))
-      |> Enum.map(&entry/1)
+      |> Enum.map(&entry(&1, socket.assigns[:entries] || []))
 
     socket
     |> assign(:entries, entries)
@@ -102,14 +102,16 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
     |> assign(:preview, preview(form.source))
   end
 
-  defp entry(field_form) do
+  defp entry(field_form, before) do
     changeset = field_form.source
     type = Changeset.get_field(changeset, :type)
+    uid = Changeset.get_field(changeset, :uid)
+    options = changeset |> Changeset.apply_changes() |> Field.options()
 
     %{
       form: field_form,
       index: field_form.index,
-      uid: Changeset.get_field(changeset, :uid),
+      uid: uid,
       key: Changeset.get_field(changeset, :key),
       type: type,
       label: Changeset.get_field(changeset, :label),
@@ -119,8 +121,26 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
       new_row: type == :section or Changeset.get_field(changeset, :new_row) == true,
       saved_width: Changeset.get_field(changeset, :width) || :full,
       saved_new_row: Changeset.get_field(changeset, :new_row) == true,
-      options: changeset |> Changeset.apply_changes() |> Field.options()
+      options: options,
+      option_names: option_names(options, Enum.find(before, &(&1.uid == uid)))
     }
+  end
+
+  # What each option is called for as long as its form is open, whatever value it
+  # gets. The page tells by it that an input is still in the option it was in.
+  defp option_names(options, before) do
+    values = Enum.map(options, &elem(&1, 0))
+    before = if before, do: Enum.zip(Enum.map(before.options, &elem(&1, 0)), before.option_names), else: []
+
+    values
+    |> Enum.with_index()
+    |> Enum.map_reduce([], fn {value, index}, taken ->
+      renamed = with {was, name} <- Enum.at(before, index), true <- was not in values, do: name, else: (_ -> nil)
+      name = List.keyfind(before, value, 0, {value, renamed || value}) |> elem(1)
+      name = if name in taken, do: Brando.Utils.generate_uid(), else: name
+      {name, [name | taken]}
+    end)
+    |> elem(0)
   end
 
   # The form as visitors will see it, pending edits included.
@@ -609,7 +629,13 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
           </tr>
         </thead>
         <tbody>
-          <tr :for={{{value, label}, index} <- Enum.with_index(@entry.options)}>
+          <%!-- `data-option`: which option an input is of, for typing that comes back
+               (assets/src/Presence/unstored.js) --%>
+          <tr
+            :for={{{{value, label}, name}, index} <- @entry.options |> Enum.zip(@entry.option_names) |> Enum.with_index()}
+            data-option={value}
+            data-option-name={name}
+          >
             <td>
               <input
                 type="text"

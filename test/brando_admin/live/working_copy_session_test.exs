@@ -6,7 +6,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
 
@@ -254,6 +254,45 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert unsaved(c.article, "one") == [c.bob.id]
     assert unsaved_title(c.article) == "By Bob, after"
     for view <- [a, c.b], do: await(fn -> description(view, "one") == "By Bob, after" end)
+  end
+
+  # The copy's session can be there still when the page is back, or be gone
+  for back <- [:reconnect, :restart] do
+    test "what is typed offline in a copy is in the copy after a #{back}, and in nobody's entry", c do
+      number = opened(c)
+      type(c.a, "two", "<p>In the copy</p>")
+      drafts(c.ann)
+      html = render(c.a)
+      copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
+      if unquote(back) == :reconnect, do: :sys.replace_state(copy, &%{&1 | grace_ms: 30_000})
+      kill_live(c.a)
+
+      if unquote(back) == :restart do
+        monitor = Process.monitor(copy)
+        assert_receive {:DOWN, ^monitor, _, _, _}
+      end
+
+      a = open(c.conn, c.article)
+
+      typed = [
+        typed_input("article[title]", "Copy, offline"),
+        typed_in_block(html, "two", "blocks", text_path(), "<p>Two, offline</p>"),
+        typed_in_block(html, "three", "blocks", text_path(), "<p>Three, offline</p>")
+      ]
+
+      page_returns(a, html, "article_form", typed)
+      await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
+      assert {title(a), shown_text(a, "two")} == {"Copy, offline", "<p>Two, offline</p>"}
+      assert form_assigns(a).working_copy == number
+      assert shown_text(a, "one") == "<p>one</p>"
+      refute inspect(state(c.article)) =~ "offline"
+      refute unsaved_title(c.article) =~ "offline"
+      for uid <- ~w(two three), do: refute(shown_text(c.b, uid) =~ "offline")
+
+      save(a)
+      assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>Two, offline</p>", "<p>Three, offline</p>"]
+      assert Repo.reload!(c.article).title == "Copy, offline"
+    end
   end
 
   describe "a slot that a revision has another kind of media in" do
@@ -550,7 +589,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     form = "#entry_block_form-three"
-    path = Brando.EditSessionEditors.text_path()
+    path = text_path()
     params = c.a |> render() |> form_params(form) |> put_in(path, "<p>Behind the save</p>") |> Map.put("_target", path)
     value = Plug.Conn.Query.encode(params)
     payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(c.a, form)}

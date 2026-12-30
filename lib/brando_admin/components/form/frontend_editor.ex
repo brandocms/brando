@@ -236,7 +236,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             <div style="display:none">
               <.live_file_input upload={@uploads[:image_editor_upload]} />
             </div>
-            <Rows.page_inputs id={@id} form={@form} />
+            <.live_component module={Rows.Page} id={"#{@id}-rows"} form={@form} />
             <%!-- Field mode: the one input, as the admin form renders it. --%>
             <Fieldset.render
               :if={@frontend_edit[:input]}

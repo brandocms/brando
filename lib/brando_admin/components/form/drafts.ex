@@ -37,6 +37,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   require Logger
@@ -243,6 +244,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
+  @doc """
+  The entry a page's input was typed in, as the page has it, when the form shows
+  another: a settings screen goes on to the entry of another content language.
+  """
+  def another_entry(%{assigns: %{schema: schema, entry: entry}}, id) do
+    case is_binary(id) && Ecto.Type.cast(schema.__schema__(:type, :id), id) do
+      {:ok, id} when id != entry.id -> {:entry, id}
+      _ -> nil
+    end
+  end
+
+  @doc "What of the page's typing the draft it names has (`Brando.Drafts.Store.streams/2`)."
+  def streams(socket, token) do
+    case named(socket, token) do
+      {id, _content} -> Drafts.streams(identity(socket), id)
+      nil -> %{}
+    end
+  end
+
   defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),
     do: {Drafts.scope(), schema, blueprint.name, user.id}
 
@@ -275,7 +295,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   `draft` without what its editor has to be asked about: what somebody has
   saved or changed since, or a save may have taken already, and a new block or
   row that somebody took out.
+
+  A working copy goes on as it was, whatever others have done in the entry: its
+  save replaces that anyway, as it would have if the page had never been away.
   """
+  def unasked(_socket, %RecoveryDraft{payload: %{"working_copy" => %{}}} = draft),
+    do: %{draft | edits: Enum.reject(draft.edits, & &1.possibly_saved)}
+
   def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
     overtaken = UnsavedRows.overtaken(socket, edits, draft.payload)
     gone = for [field, uid] <- List.wrap((draft.payload || %{})["gone"]), do: ["blocks", field, uid]
@@ -571,8 +597,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   on, or in a tab that edits no more. `typed` has each input (`Form.TypedInput`)
   with its edits, `[{address, value, streams}]`. Its `:of` says what it is of when
   that isn't what the form shows: `{:entry, id}`, one that was saved since the page
-  was opened for a new one, or `{:replaced, content_id}` (`content_of/2`), which can
-  be looked at and no more.
+  was opened for a new one or that the form showed before (`another_entry/2`), or
+  `{:replaced, content_id}` (`content_of/2`), which can be looked at and no more.
 
 
   Returns the inputs that are stored, and those that aren't: the write failed, or
@@ -581,30 +607,57 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   """
   @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()]}
   def keep_apart(socket, typed) do
-    {allowed, refused} = Enum.split_with(typed, permitted_edits(socket, typed))
+    typed = on_earlier(typed)
+    {permitted?, actions} = permitted_edits(socket, typed)
+    {allowed, refused} = Enum.split_with(typed, permitted?)
 
     {kept, left} =
       allowed
       |> Enum.group_by(fn {input, _edits} -> input.of end)
-      |> Enum.split_with(fn {of, typed} -> store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of) == :ok end)
+      |> Enum.split_with(fn {of, typed} ->
+        store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of, actions) == :ok
+      end)
 
     inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
     {inputs.(kept), Enum.map(refused, &elem(&1, 0)) ++ inputs.(left)}
   end
 
-  # Whether an input may be stored: every edit it has
+  # A draft has one value for each address, and each day's hours can be an input
+  # of its own: every value has what the inputs before it changed too
+  defp on_earlier(typed) do
+    typed
+    |> Enum.map_reduce(%{}, fn
+      {%{changed: _} = input, [{_address, _value, streams} | _]}, values ->
+        %{changed: changed} = input = TypedInput.on(input, Map.get(values, input.of, %{}))
+        edits = for {address, value} <- TypedInput.edits(input), do: {address, value, streams}
+        {{input, edits}, Map.update(values, input.of, Map.new(changed), &Map.merge(&1, Map.new(changed)))}
+
+      typed, values ->
+        {typed, values}
+    end)
+    |> elem(0)
+  end
+
+  # Whether an input may be stored: every edit it has. With the fields the form draws
+  # in a component of its own, as the crawlers' access: it knows no input of
+  # them, so a draft names them (`RecoveryAccess.allowed?/4`).
   defp permitted_edits(socket, typed) do
     edits = for {_input, edits} <- typed, {address, value, _streams} <- edits, do: %{address: address, value: value}
+    names = for %{address: [name]} <- edits, uniq: true, do: name
+    typed? = &RecoveryAccess.typed?/4
+    permitted = &DraftOffer.permitted_edits(socket, edits, %{"actions" => &1}, typed?)
 
-    case DraftOffer.permitted_edits(socket, edits, nil, &RecoveryAccess.typed?/4) do
-      {:ok, allowed} -> &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
-      :error -> fn _typed -> false end
+    with {:ok, allowed} <- permitted.(names), {:ok, inputs} <- permitted.([]) do
+      permitted? = &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
+      {permitted?, for(%{address: [name]} <- allowed -- inputs, uniq: true, do: name)}
+    else
+      :error -> {fn _typed -> false end, []}
     end
   end
 
-  defp store_apart(_socket, [], _of), do: :ok
+  defp store_apart(_socket, [], _of, _actions), do: :ok
 
-  defp store_apart(socket, edits, of) do
+  defp store_apart(socket, edits, of, actions) do
     if header = SharedText.header(socket) do
       header =
         case of do
@@ -621,8 +674,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         for {{address, value, streams}, operation} <- edits |> by_address() |> Enum.with_index(1),
             do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
 
+      payload = %{"actions" => actions}
+
       header =
-        Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: %{}})
+        Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: payload})
 
       flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _}, of)}
 
@@ -782,10 +837,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp fresh_entry(%{assigns: %{entry: %{id: nil} = entry}}), do: {:ok, entry}
+  defp fresh_entry(%{assigns: %{entry: entry}} = socket), do: read_entry(socket, entry.id)
 
-  defp fresh_entry(socket) do
-    %{schema: schema, entry: entry, form_blueprint: blueprint} = socket.assigns
-    query = Brando.Blueprint.Forms.resolve_query(blueprint.query, entry.id)
+  @doc "The entry `id` of the form's schema, as it is saved now."
+  def read_entry(%{assigns: %{schema: schema, form_blueprint: blueprint}}, id) do
+    query = Brando.Blueprint.Forms.resolve_query(blueprint.query, id)
 
     query =
       if is_nil(blueprint.query), do: Map.put(query, :preload, Brando.Blueprint.Preloads.for_schema(schema)), else: query
