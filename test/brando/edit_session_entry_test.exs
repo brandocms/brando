@@ -49,10 +49,13 @@ defmodule Brando.EditSession.EntryTest do
     mode = {:save, Text.versions(text), %{}}
     verification = Text.verification(nil, 1, stored, mode, text)
     proof = Text.confirmed({:verified, verification}, stored, mode, [])
-    {receipts, notice} = Entry.confirmation(held, proof, stored)
+    notice = Entry.confirmation(held, proof, stored)
     saved = Entry.confirmed_fields(notice, stored, [])
     assert Text.written(%{title: :removed, featured: :unloaded}, Text.versions(text), %{}) == %{}
-    assert receipts == %{title: held.title.operation, featured: held.featured.operation}
+
+    assert Map.new(notice, fn {key, marker} -> {key, marker.operation} end) ==
+             %{title: held.title.operation, featured: held.featured.operation}
+
     assert %{title: %{pending?: false, value: nil}, featured: %{pending?: false, value: false}} = saved
 
     # A first bind can precede the acknowledgement of an ordinary clear.
@@ -82,7 +85,7 @@ defmodule Brando.EditSession.EntryTest do
             {Text.versions(text), %{title: "Edited"}},
             {%{title: {:private, held.title.operation}}, private}
           ] do
-        {_, notice} = Entry.confirmation(held, {:verified, versions, []}, row)
+        notice = Entry.confirmation(held, {:verified, versions, []}, row)
         refute inspect(notice) =~ "Private"
         fields = Entry.confirmed_fields(notice, private, [:title])
         assert %{title: %{retired?: true}} = fields
@@ -103,11 +106,11 @@ defmodule Brando.EditSession.EntryTest do
   test "an older input committed last moves the baseline even when the newer edit was verified" do
     {first, [], before} = Entry.edit(nil, [change(:title, "First", 1)], @author, 1)
     {last, [], after_edit} = Entry.edit(before, [change(:title, " Second ", 1)], @peer, 1)
-    {_, recent} = Entry.confirmation(last, {:verified, Text.versions(after_edit), []}, %{title: "Second"})
+    recent = Entry.confirmation(last, {:verified, Text.versions(after_edit), []}, %{title: "Second"})
     newer = Entry.confirmed_fields(recent, %{title: "Second"}, [])
 
     for value <- ["First", "Second"],
-        {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []}, %{title: value}),
+        prior = Entry.confirmation(first, {:verified, Text.versions(before), []}, %{title: value}),
         older = Entry.confirmed_fields(prior, %{title: value}, []),
         observations <- [[last, older, newer], [older, newer, last], [newer, older, last]] do
       text = Enum.reduce(observations, nil, fn replica, text -> elem(Entry.restore(text, replica), 2) end)
@@ -120,8 +123,8 @@ defmodule Brando.EditSession.EntryTest do
   test "a late read acknowledges normalization without assigning the outside value to the edit" do
     {first, [], before} = Entry.edit(nil, [change(:title, "First", 1)], @author, 1)
     {last, [], edited} = Entry.edit(before, [change(:title, " Second ", 1)], @peer, 1)
-    {_, recent} = Entry.confirmation(last, {:verified, Text.versions(edited), []}, %{title: "Second"})
-    {_, prior} = Entry.confirmation(first, {:verified, Text.versions(before), []}, %{title: "First"})
+    recent = Entry.confirmation(last, {:verified, Text.versions(edited), []}, %{title: "Second"})
+    prior = Entry.confirmation(first, {:verified, Text.versions(before), []}, %{title: "First"})
     refute inspect(recent) =~ "Second"
 
     # Both notices are delivered after the second commit. Without evidence

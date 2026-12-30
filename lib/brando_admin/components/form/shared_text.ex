@@ -582,16 +582,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     written = Text.written(entry, versions)
     confirmed = Text.confirmed({:verified, %{written: written}}, stored, mode, [])
     observed = Map.merge(displaced(socket), snapshot[:operations] || %{})
-    {receipts, notice} = Entry.confirmation(observed, confirmed, stored, snapshot[:written_at])
+    notice = Entry.confirmation(observed, confirmed, stored, snapshot[:written_at])
     notice = Entry.name_notice(notice, member.operations)
     fields = Entry.confirmed_fields(notice, stored, rich(member))
     pid = EditSession.whereis(member.ref)
     if pid && fields != %{}, do: EditSession.text(pid, {:confirmed, fields})
     held = merge_operations(member.operations, snapshot[:operations] || %{})
-    {receipts, merge_operations(held, fields), notice}
+    {merge_operations(held, fields), notice}
   end
 
-  def interrupted(_, _, _, _, _), do: {%{}, nil, %{}}
+  def interrupted(_, _, _, _, _), do: {nil, %{}}
 
   # Re-read values in the recipient's scope. A later private baseline
   # retires the confirmed input without retaining its replacement.
@@ -621,13 +621,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Refresh the replica before the draft is settled. The write can
   # have dropped a field or a later edit can already have replaced it.
-  def committed(socket, entry, {receipts, operations}) do
+  def committed(socket, entry, operations) do
     if member = membership(socket) do
       current = %{member | operations: visible(member, operations || member.operations)}
       remember(Map.put(current, :saved_ref, EditSession.ref_for(entry)))
     end
 
-    assign(socket, :saved_operations, receipts)
+    :ok
   end
 
   defp private_edits(member) do

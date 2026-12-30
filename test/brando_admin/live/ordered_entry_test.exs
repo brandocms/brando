@@ -12,13 +12,11 @@ defmodule BrandoAdmin.OrderedEntryTest do
   alias Brando.Authorization.Migration
   alias Brando.Drafts
   alias Brando.EditSession
-  alias Brando.EditSession.Rows
   alias Brando.SelectCreateTest.Category
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form
-  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias Ecto.Changeset
   alias Yex.Text
 
@@ -77,6 +75,9 @@ defmodule BrandoAdmin.OrderedEntryTest do
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
   defp operations(entry), do: EditSession.text(session(entry), :operations)
 
+  # The edits the entry's session knows to be saved, by field
+  defp saved(entry), do: for({key, %{pending?: false, operation: op}} <- operations(entry), into: %{}, do: {key, op})
+
   test "a save on another node refreshes the row without ordering this node's edits", c do
     entry = article(c.current_user)
     a = open(c.current_user, entry, "no-blocks")
@@ -85,7 +86,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     {epoch, _} = local.order
     foreign = %{local | operation: %{local.operation | id: Ecto.UUID.generate()}, order: {epoch + 1, 1}}
     proof = {:verified, %{title: foreign.version}, []}
-    {_, notice} = EditSession.Entry.confirmation(%{title: foreign}, proof, entry)
+    notice = EditSession.Entry.confirmation(%{title: foreign}, proof, entry)
 
     entry |> Changeset.change(subtitle: "Saved elsewhere") |> Repo.update!()
     send(a.view.pid, {:entry_saved, %{node: :other, tab: "other", confirmed: notice}})
@@ -193,7 +194,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     commit(a, posted, token)
     send(a.view.pid, notice)
     assert Repo.reload!(entry).cover_id == second.id
-    assert assigns(a).saved_operations.cover_id == operation
+    assert saved(entry).cover_id == operation
     refute operations(entry).cover_id.pending?
   end
 
@@ -212,7 +213,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(a, "cover_id", to_string(first.id), posted)
     save(a)
     assert Repo.reload!(entry).cover_id == second.id
-    assert assigns(a).saved_operations.cover_id == operation
+    assert saved(entry).cover_id == operation
   end
 
   test "a context replacing the picked cover does not retire the pick", c do
@@ -231,7 +232,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
     save(a)
     assert Repo.reload!(entry).cover_id == other.id
-    refute Map.has_key?(assigns(a).saved_operations, :cover_id)
+    refute Map.has_key?(saved(entry), :cover_id)
     assert operations(entry).cover_id.pending?
     save(b)
     assert Repo.reload!(entry).cover_id == picked.id
@@ -252,7 +253,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     writer |> Changeset.change(role: :editor) |> Repo.update!()
     commit(a, posted, token)
     assert %{title: "Reviewed", cover_id: nil} = Repo.reload!(entry)
-    assert Map.keys(assigns(a).saved_operations) == [:title]
+    assert Map.keys(saved(entry)) == [:title]
     assert operations(entry).cover_id.pending?
     save(b)
     assert Repo.reload!(entry).cover_id == cover.id
@@ -358,16 +359,17 @@ defmodule BrandoAdmin.OrderedEntryTest do
       drop_subtitle(a, :prepare_update)
       save(a)
       assert %{title: "EDITED", subtitle: "Stored"} = Repo.reload!(entry)
-      assert assigns(a).saved_operations == %{title: title}
+      assert saved(entry) == %{title: title}
       assert operations(entry).subtitle.pending?
       assert unsaved(a) == Map.new([field("subtitle", "Pending approval")])
       kill_session(entry)
       await_joined(a.view, entry)
       assert operations(entry).subtitle.operation == subtitle
       shows(a, "subtitle", "Pending approval")
+      before = saved(entry)
       save(a)
       assert Repo.reload!(entry).subtitle == "Pending approval"
-      assert assigns(a).saved_operations == %{subtitle: subtitle}
+      assert saved(entry) == Map.put(before, :subtitle, subtitle)
       assert unsaved(a) == %{}
     end
   end
@@ -397,7 +399,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
         settle(a.view)
         assert operations(entry).subtitle.pending?
         assert shown(a, "subtitle") == "My pending note"
-        assert assigns(a).saved_operations == %{title: title}
+        assert saved(entry) == %{title: title}
         refute operations(entry).title.pending?
         kill_live(a.view)
       else
@@ -768,7 +770,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     entry = assigns(a).entry
     assert entry.id
     assert %{title: "NEW ARTICLE", subtitle: nil} = Repo.reload!(entry)
-    refute Map.has_key?(assigns(a).saved_operations, :subtitle)
+    refute Map.has_key?(saved(entry), :subtitle)
     assert %{subtitle: %{operation: ^subtitle, pending?: true}} = operations(entry)
     assert shown(a, "subtitle") == "Pending approval"
     assert [draft] = drafts(c.current_user)
@@ -776,25 +778,23 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert edits(draft) == Map.new([field("subtitle", "Pending approval")])
     save(a)
     assert Repo.reload!(entry).subtitle == "Pending approval"
-    assert assigns(a).saved_operations == %{subtitle: subtitle}
+    assert saved(entry) == %{subtitle: subtitle}
+    assert unsaved(a) == %{}
   end
 
   # Nobody can wait for a turn to write an entry that isn't stored yet
-  test "the first save of a new entry says what it stored, its rows too", c do
+  test "the first save of a new entry leaves nothing unsaved, of its rows either", c do
     a = open_form(c.current_user, "/admin/articles/create", "article")
     type(a, "title", "New article", put_in(params(a), ~w(article slug), "new-article"))
     update = &Phoenix.LiveView.send_update(a.view.pid, Form, Keyword.put(&1, :id, "article_form"))
     update.(action: :update_changeset, changeset: Changeset.put_change(assigns(a).form.source, :status, :draft))
     update.(event: "append_embed", field: :quotes, attrs: %{text: "First"})
     settle(a.view)
-    [row] = SubformHelpers.row_keys(assigns(a).form.source, :quotes)
+    assert {["title"], %{"title" => "New article"}} in unsaved(a)
+    assert %{"text" => "First"} in Map.values(unsaved(a))
     save(a)
     assert [%{text: "First"}] = Repo.reload!(assigns(a).entry).quotes
-
-    saved = assigns(a).saved_operations
-    assert Map.has_key?(saved, :title)
-    assert Map.has_key?(saved, Rows.member([:quotes], row))
-    assert Map.has_key?(saved, Rows.leaf([:quotes], row, :text))
+    assert unsaved(a) == %{}
   end
 
   defp category(user, entry), do: open_form(user, "/admin/categories/update/#{entry.id}", "category")
@@ -815,13 +815,14 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(a, "title", "Updated", stale)
     save_category(a, put_in(stale, ~w(category title), "Updated"))
     assert %{title: "Updated", tags: ^selected} = Repo.reload!(entry)
-    assert assigns(a).saved_operations.tags.path == ["tags"]
+    assert saved(entry).tags.path == ["tags"]
 
     posted = params(a)
     type(b, "tags", [""])
+    cleared = operations(entry).tags.operation
     save_category(a, posted)
     assert Repo.reload!(entry).tags == []
-    assert Map.keys(assigns(a).saved_operations) == [:tags]
+    assert saved(entry).tags == cleared
   end
 
   test "an array input's name, typed offline, ends with brackets", c do
@@ -891,7 +892,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(a, put_in(params(a), ~w(article subtitle), literal))
       assert Repo.reload!(entry).subtitle == literal
       refute Map.has_key?(operations(entry), :subtitle)
-      refute Map.has_key?(assigns(a).saved_operations, :subtitle)
+      refute Map.has_key?(saved(entry), :subtitle)
       assert unsaved(a) == %{}
       assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
       save(a, put_in(params(a), ~w(article subtitle), literal))
@@ -1298,9 +1299,10 @@ defmodule BrandoAdmin.OrderedEntryTest do
         shows(e, "subtitle", "After preview")
       end
 
+      before = saved(entry)
       save(b)
       assert Repo.reload!(entry).subtitle == "After preview"
-      assert assigns(b).saved_operations == %{subtitle: later}
+      assert saved(entry) == Map.put(before, :subtitle, later)
     end
   end
 
@@ -1446,16 +1448,17 @@ defmodule BrandoAdmin.OrderedEntryTest do
       type(b, "title", "Reviewed", stale)
       save(b, put_in(stale, ~w(article title), "Reviewed"))
       assert %{title: "Reviewed", subtitle: "Stored"} = Repo.reload!(entry)
-      assert Map.keys(assigns(b).saved_operations) == [:title]
+      assert Map.keys(saved(entry)) == [:title]
       assert operations(entry).subtitle.pending?
       shows(a, "subtitle", "Pending")
       third = open(editor(), entry, "no-blocks")
       assert shown(third, "title") == "Reviewed"
       assert shown(third, "subtitle") == "Pending"
       if c.shared, do: assert(text(third, "subtitle", %{bind: true}).value == "Pending")
+      before = saved(entry)
       save(a)
       assert %{title: "Reviewed", subtitle: "Pending"} = Repo.reload!(entry)
-      assert assigns(a).saved_operations == %{subtitle: pending}
+      assert saved(entry) == Map.put(before, :subtitle, pending)
       refute operations(entry).subtitle.pending?
     end
   end
@@ -1500,17 +1503,18 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
       if c.form_name == "entries" do
         assert Repo.reload!(entry).subtitle == "Stored"
-        assert assigns(b).saved_operations == %{}
+        assert saved(entry) == %{}
       else
         assert Repo.reload!(entry).subtitle == "From A"
-        assert assigns(b).saved_operations == %{subtitle: pending}
+        assert saved(entry) == %{subtitle: pending}
       end
 
       third = open(editor(), entry, "no-blocks")
       assert shown(third, "subtitle") == "From A"
+      assert Map.has_key?(saved(entry), :subtitle) == (c.form_name != "entries")
       save(third)
       assert Repo.reload!(entry).subtitle == "From A"
-      assert Map.has_key?(assigns(third).saved_operations, :subtitle) == (c.form_name == "entries")
+      assert saved(entry).subtitle == pending
     end
   end
 
@@ -1640,7 +1644,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       for e <- Enum.reject([a, b, third], &is_nil/1), do: shows(e, "title", "Latest")
       save(b)
       assert Repo.reload!(entry).title == "Latest"
-      assert assigns(b).saved_operations == %{title: latest}
+      assert saved(entry) == %{title: latest}
     end
   end
 
@@ -1734,8 +1738,9 @@ defmodule BrandoAdmin.OrderedEntryTest do
       token = collect(a, posted)
       save_with_paused_observer(b, a, entry, c.phase)
       refute operations(entry)[:subtitle] && operations(entry).subtitle.pending?
+      before = operations(entry)
       commit(a, posted, token)
-      assert assigns(a).saved_operations == %{}
+      assert operations(entry) == before
       assert Repo.reload!(entry).subtitle == "From a control"
     end
   end
@@ -1751,7 +1756,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     shows(b, "subtitle", "Set by a control")
     save(a, stale)
     assert Repo.reload!(entry).subtitle == "Set by a control"
-    assert %{subtitle: %{source: :action}} = assigns(a).saved_operations
+    assert %{subtitle: %{source: :action}} = saved(entry)
 
     type(b, "subtitle", "New peer edit")
     type(a, "title", "Reviewed")
@@ -1809,7 +1814,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(b, "title", "Reviewed")
     save(b, put_in(params(b), ~w(article featured), "false"))
     assert %{featured: false, title: "Reviewed", subtitle: "Stored"} = Repo.reload!(entry)
-    assert Map.keys(assigns(b).saved_operations) == [:title]
+    assert Map.keys(saved(entry)) == [:title]
     assert operations(entry).subtitle.pending?
     shows(a, "subtitle", "Still pending")
   end
@@ -1834,7 +1839,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       shows(b, "subtitle", "From the control")
       save(a)
       assert %{title: "Newest", subtitle: "From the control"} = Repo.reload!(entry)
-      assert assigns(a).saved_operations.title == title
+      assert saved(entry).title == title
     end
   end
 
@@ -1892,7 +1897,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert shown(a, "title") == "Peer"
     save(a)
     assert %{title: "Peer", subtitle: "From the control"} = Repo.reload!(entry)
-    assert assigns(a).saved_operations.title == title.operation
+    assert saved(entry).title == title.operation
   end
 
   test "a picker holding a previous peer edit does not submit it again", c do
@@ -1963,7 +1968,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert operations(entry).subtitle == pending
       save(author)
       assert %{title: "My title", subtitle: "Even later"} = Repo.reload!(entry)
-      assert assigns(author).saved_operations.subtitle == pending.operation
+      assert saved(entry).subtitle == pending.operation
     end
   end
 
@@ -2019,8 +2024,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     render_hook(again.target, "recover_form", recovered)
     assert assigns(again).creation_id == first
     save(again, put_in(params(again), ~w(page status), "draft"))
-    assert %{title: %{creation_id: ^first}, uri: %{creation_id: ^first}} = assigns(again).saved_operations
     assert assigns(again).entry.id
+    assert [%{creation_id: ^second}] = drafts(c.current_user)
     assert shown(b, "title") == "Changed"
   end
 
@@ -2058,7 +2063,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       type(a, "subtitle", "Delayed", before)
       save(b, stale)
       assert %{title: "Original", status: :published, subtitle: "Stored"} = Repo.reload!(entry)
-      assert assigns(b).saved_operations == %{title: undo}
+      assert saved(entry) == %{title: undo}
       assert operations(entry).subtitle.pending?
       replace(a, "title", "Final", c.shared)
       save(a)
@@ -2106,7 +2111,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(a)), "stay" => true})
       settle(a.view)
       assert Repo.reload!(image).credits == %{"en" => "Updated live", "no" => "Typed offline", "other" => "Untouched"}
-      assert assigns(a).saved_operations[{:credits, "en"}] == english
+      assert saved(image)[{:credits, "en"}] == english
     end
   end
 
@@ -2129,7 +2134,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     render_hook(b.target, "save_form", %{"form" => Plug.Conn.Query.encode(submitted), "stay" => true})
     settle(b.view)
     assert Repo.reload!(image).credits == %{"en" => "A garden", "no" => "En hage", "other" => "Untouched"}
-    assert assigns(b).saved_operations == %{{:credits, "en"} => en.operation, {:credits, "no"} => no.operation}
+    assert saved(image) == %{{:credits, "en"} => en.operation, {:credits, "no"} => no.operation}
   end
 
   test "normalizing a peer's URL acknowledges that operation and updates the value on both forms", c do
@@ -2144,7 +2149,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     save(b, stale)
     saved = Repo.reload!(entry)
     refute saved.uri in [taken, entry.uri]
-    assert assigns(b).saved_operations == %{uri: operation}
+    assert saved(entry) == %{uri: operation}
     refute operations(entry).uri.pending?
     render_hook(b.target, "skip_permalink_redirect", %{})
     for e <- [a, b], do: shows(e, "uri", saved.uri)
@@ -2170,7 +2175,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
       save(b)
       assert %{title: "EDIT", subtitle: "Stored"} = Repo.reload!(entry)
-      assert assigns(b).saved_operations == %{title: title}
+      assert saved(entry) == %{title: title}
       assert operations(entry).subtitle.pending?
 
       for e <- [a, b] do
@@ -2180,7 +2185,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
       save(a)
       assert Repo.reload!(entry).subtitle == "Awaiting approval"
-      assert assigns(a).saved_operations == %{subtitle: subtitle}
+      assert saved(entry) == %{title: title, subtitle: subtitle}
     end
   end
 
@@ -2203,7 +2208,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(b, "title", "Reviewed")
     save(b)
     assert %{status: :draft, title: "Reviewed"} = Repo.reload!(entry)
-    assert Map.keys(assigns(b).saved_operations) == [:title]
+    assert Map.keys(saved(entry)) == [:title]
     assert operations(entry).status.pending?
     save(a)
     assert Repo.reload!(entry).status == :published
@@ -2241,7 +2246,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       writer |> Changeset.change(role: :editor) |> Repo.update!()
       commit(b, posted, token)
       assert %{title: "Edited", subtitle: "Stored"} = Repo.reload!(entry)
-      assert Map.keys(assigns(b).saved_operations) == [:title]
+      assert Map.keys(saved(entry)) == [:title]
       assert operations(entry).subtitle.pending?
       save(a)
       assert %{title: "Edited", subtitle: "Pending"} = Repo.reload!(entry)
