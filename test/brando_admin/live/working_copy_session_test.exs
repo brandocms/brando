@@ -15,6 +15,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   alias Brando.Revisions
   alias Brando.StoredVersions
   alias Brando.SyncTest.Article
+  alias Brando.Test.Users
   alias Brando.Villain.Blocks
 
   setup :two_editors
@@ -259,12 +260,18 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     # The block `slot`, whose module takes a picture or a video in it
     setup c do
       data = %{available_blocks: ["picture", "video"], template_picture: %{}, template_video: %{}}
-      slot = ProposalFixtures.ref("it", %{type: "media", data: data})
-      module = ProposalFixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
       empty = %{"available_blocks" => ["picture", "video"], "template_picture" => %{}, "template_video" => %{}}
-      ref = %{"uid" => "slot-ref", "name" => "it", "data" => %{"type" => "media", "data" => empty}}
-      add_root!(c, %{"uid" => "slot", "type" => "module", "module_id" => module.id, "refs" => [ref]})
+      add_slot!(c, %{type: "media", data: data}, %{"type" => "media", "data" => empty})
       %{empty: stored_slot(c.article)}
+    end
+
+    # The block `slot` with `data` in the one ref of its module
+    defp add_slot!(c, definition, data) do
+      module =
+        ProposalFixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [ProposalFixtures.ref("it", definition)])
+
+      ref = %{"uid" => "slot-ref", "name" => "it", "data" => data}
+      add_root!(c, %{"uid" => "slot", "type" => "module", "module_id" => module.id, "refs" => [ref]})
     end
 
     defp stored_slot(article) do
@@ -326,6 +333,80 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       for view <- [c.a, c.b], do: await(fn -> in_slot(view, @kind) == "media" end)
       save(c.a)
       assert stored_slot(c.article).type == "media"
+    end
+  end
+
+  describe "markup that only a superuser may change" do
+    @markup ~w(entry_block block refs 0 data data text)
+    @class ~w(entry_block block refs 0 data data class)
+    @rights ~w(brando.admin.access brando.synctest_articles.read brando.synctest_articles.update
+               brando.synctest_articles.publish)
+
+    # Ann is a superuser, as Bob is. This editor is not.
+    defp open_as_editor(c) do
+      kill_live(c.a)
+      editor = Users.insert_user([role: :editor] ++ if(c[:mode] == :groups, do: [permissions: @rights], else: []))
+      Phoenix.ConnTest.build_conn() |> log_in_user(editor) |> open(c.article)
+    end
+
+    defp html(text), do: %Blocks.HtmlBlock{type: "html", data: %Blocks.HtmlBlock.Data{text: text}}
+
+    # Revision 0 has other markup than the entry, where Bob has typed some
+    defp over_bobs_markup(c) do
+      add_slot!(c, %{type: "html", data: %{text: ""}}, %{"type" => "html", "data" => %{"text" => "<b>Stored</b>"}})
+      revision_with!(c.article, html("<b>Then</b>"))
+      Brando.EditSessionEditors.set(c.b, "slot", @markup, "<b>By Bob</b>")
+      await(fn -> unsaved(c.article, "slot") == [c.bob.id] end)
+    end
+
+    for mode <- [:legacy, :groups], way <- [:saved, :activated] do
+      @tag mode: mode
+      test "stays unsaved when an editor's copy is #{way}, #{mode}", c do
+        over_bobs_markup(c)
+        a = open_as_editor(c)
+        load_revision(a, 0)
+        assert in_slot(a, @markup) =~ "Stored"
+        if unquote(way) == :saved, do: save(a), else: drawer(a, "activate_revision", %{"value" => 0})
+        await(fn -> Repo.reload!(c.article).title == "Then" end)
+        assert stored_slot(c.article).data.text == "<b>Stored</b>"
+
+        await(fn -> title(c.b) == "Then" end)
+        assert unsaved(c.article, "slot") == [c.bob.id]
+        assert in_slot(c.b, @markup) =~ "By Bob"
+        save(c.b)
+        assert stored_slot(c.article).data.text == "<b>By Bob</b>"
+      end
+    end
+
+    test "is replaced by a superuser's copy, which writes it", c do
+      over_bobs_markup(c)
+      load_revision(c.a, 0)
+      assert in_slot(c.a, @markup) =~ "Then"
+      save(c.a)
+      assert stored_slot(c.article).data.text == "<b>Then</b>"
+      assert unsaved(c.article, "slot") == []
+      for view <- [c.a, c.b], do: await(fn -> in_slot(view, @markup) =~ "Then" end)
+    end
+
+    # An SVG's class is markup, and a gallery's is not
+    for {now, kind} <- [{"gallery", "svg"}, {"svg", "gallery"}] do
+      test "is not what a slot had in it, #{now}, when the revision has #{kind} there", c do
+        kinds = %{available_blocks: ["gallery", "svg"], template_gallery: %{}, template_svg: %{code: "<svg></svg>"}}
+        svg = %Blocks.SvgBlock{type: "svg", data: %Blocks.SvgBlock.Data{code: "<svg></svg>", class: "then"}}
+        gallery = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{class: "then"}}
+        stored = if unquote(now) == "svg", do: %{"code" => "<svg></svg>", "class" => "now"}, else: %{"class" => "now"}
+        add_slot!(c, %{type: "media", data: kinds}, %{"type" => unquote(now), "data" => stored})
+        revision_with!(c.article, if(unquote(kind) == "svg", do: svg, else: gallery))
+        Brando.EditSessionEditors.set(c.b, "slot", @class, "by-bob")
+        await(fn -> unsaved(c.article, "slot") == [c.bob.id] end)
+
+        a = open_as_editor(c)
+        load_revision(a, 0)
+        assert in_slot(a, @kind) == unquote(kind)
+        save(a)
+        for view <- [a, c.b], do: await(fn -> in_slot(view, @kind) == unquote(kind) end)
+        assert unsaved(c.article, "slot") == []
+      end
     end
   end
 

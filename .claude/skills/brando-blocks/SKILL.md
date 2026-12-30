@@ -777,7 +777,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   same boundary. A server restart does not for the blocks: a colleague's page sends its
   changes again as new operations, which count as made since. Operations on what
   the revision says nothing of aren't replaced: a block field, a column of a block or of its rows,
-  a key in a ref's data (`EntryDocument.says?/2`). In a block, ref or variable it lacks they are, as
+  a key in a ref's data (`EntryDocument.says?/2`). Nor are those on markup when the copy is of
+  somebody whose save puts it back (`RefGuard.without_markup/1`). In a block, ref or variable it lacks they are, as
   the copy takes that out. When the copy is saved, or its revision activated,
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both

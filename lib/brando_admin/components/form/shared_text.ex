@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.BlockIdentity
+  alias Brando.Content.RefGuard
   alias Brando.EditSession
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Recovery
@@ -78,8 +79,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   has unsaved work there: a field, a list or a field in a row that is not in
   `params`, which restore the revision (`Brando.Revisions.restore_params/4`), and a
   block field or a field in a block that `revision` says nothing of
-  (`EntryDocument.says?/2`). An operation on several fields of a block stays when
-  the revision lacks one of them. A recovery copy of a working copy names the operations, so the
+  (`EntryDocument.says?/2`) or that a save by this editor puts back
+  (`Brando.Content.RefGuard`). An operation on several fields of a block stays when
+  the copy leaves one of them. A recovery copy of a working copy names the operations, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
   A server restart moves it for the blocks: another editor's page sends its
   changes again as new operations, which the copy did not replace.
@@ -94,7 +96,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     socket
     |> detach()
-    |> assign(replaced: replaced(seen, revision, params), private_session: "copy-" <> Ecto.UUID.generate())
+    |> assign(replaced: replaced(seen, revision, params, socket.assigns.current_user))
+    |> assign(private_session: "copy-" <> Ecto.UUID.generate())
   end
 
   @doc """
@@ -103,7 +106,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   revision and the params that restore it. `nil` when the form shows none.
   """
   def replaced_by(form_id) do
-    with %{seen: seen} <- Process.get({__MODULE__, form_id})[:replaced], do: &replaced(seen, &1, &2)
+    case Process.get({__MODULE__, form_id}) do
+      %{replaced: %{seen: seen}, user: user} -> &replaced(seen, &1, &2, user)
+      _ -> nil
+    end
   end
 
   @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
@@ -125,9 +131,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     blocks =
       for %{name: field} <- assigns.form_blueprint.blocks,
-          {id, uid, address} <- block_operations(session, field),
+          {id, uid, address, markup?} <- block_operations(session, field),
           seen?.(id),
-          do: {id, :"entry_#{field}", uid, address}
+          do: {id, :"entry_#{field}", uid, address, markup?}
 
     fields =
       for {key, %{operation: operation} = held} <- fields,
@@ -145,21 +151,24 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp address(key, _held, names) when is_row_key(key), do: Registers.address(key, names)
   defp address(key, _held, _names), do: [Entry.parent(key)]
 
-  defp replaced(seen, revision, params) do
-    fields = for {_id, field, _uid, _address} <- seen.blocks, uniq: true, do: field
+  defp replaced(seen, revision, params, user) do
+    fields = for {_id, field, _uid, _address, _markup?} <- seen.blocks, uniq: true, do: field
     blocks = Map.new(fields, &{&1, BlockIdentity.index(revision && Map.get(revision, &1))})
+    put_back? = not RefGuard.may_change_markup?(user)
 
-    unsaid =
-      for {id, field, uid, address} <- seen.blocks,
-          not (EntryDocument.says?(revision, [field]) and EntryDocument.says?(blocks[field][uid], address)),
-          into: MapSet.new(),
-          do: id
+    says? = fn {_id, field, uid, address, markup?} ->
+      block = blocks[field][uid]
+      block = if markup? and put_back?, do: RefGuard.without_markup(block), else: block
+      EntryDocument.says?(revision, [field]) and EntryDocument.says?(block, address)
+    end
+
+    unsaid = for operation <- seen.blocks, not says?.(operation), into: MapSet.new(), do: elem(operation, 0)
 
     %{
       seen: seen,
       fields:
         Map.new(for({key, address, operation} <- seen.fields, EntryDocument.says?(params, address), do: {key, operation})),
-      blocks: for({id, _, _, _} <- seen.blocks, id not in unsaid, into: MapSet.new(), do: id)
+      blocks: for({id, _, _, _, _} <- seen.blocks, id not in unsaid, into: MapSet.new(), do: id)
     }
   end
 
@@ -170,14 +179,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  # Each with the block it is in, and what of that it changed
+  # Each with the block it is in, what of that it changed, and whether that is markup
   defp block_operations(session, field) do
     case session && EditSession.fetch(session, field) do
-      {:ok, %{state: %{authors: authors}}} ->
+      {:ok, %{state: %{authors: authors, diffs: diffs, order: order}}} ->
         for {uid, marks} <- authors,
             {part, operations} <- Authors.from_block(marks),
             %{id: id} <- operations,
-            do: {id, uid, part |> steps() |> List.flatten()}
+            do: {id, uid, part |> steps() |> List.flatten(), markup?(part, diffs[uid], uid in order)}
 
       _ ->
         []
@@ -188,6 +197,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # row in it. What isn't in a field (that it is new, or where it is) has none.
   defp steps(address) when is_list(address), do: Enum.map(address, &with({list, row} <- &1, do: [list, row]))
   defp steps(_part), do: []
+
+  # By the type the ref has now: a gallery has a class too, which is not markup
+  defp markup?(part, diff, true), do: markup?(part, diff["block"], false)
+
+  defp markup?(part, diff, false) when is_list(part) do
+    with {ref, ["data", "data", field | _]} <- Enum.split_while(part, &(&1 != "data")),
+         {:ok, type} <- Ops.fetch_part(diff, ref ++ ["data", "type"]) do
+      field in Enum.map(RefGuard.markup_fields(type), &to_string/1)
+    else
+      _ -> false
+    end
+  end
+
+  defp markup?(_part, _diff, _root?), do: false
 
   defp creation_scope(%{assigns: assigns}),
     do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
