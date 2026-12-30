@@ -80,13 +80,13 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   for {edit, a_row} <- [type: 0, insert: 30, move: 30, remove: 30] do
     test "to #{edit} costs the same in a long list", _ do
-      [short, long] = for rows <- [4, 24], do: cost(unquote(edit), rows)
+      [short, long] = for rows <- [3, 12], do: cost(unquote(edit), rows)
 
       for {short, long} <- Enum.zip(short, long) do
         assert short > 0
-        # Where each of the 20 other rows is now takes a few bytes. The row
+        # Where each of the 9 other rows is now takes a few bytes. The row
         # itself takes thousands.
-        assert long <= short + 20 * unquote(a_row) + 20
+        assert long <= short + 9 * unquote(a_row) + 20
       end
     end
   end

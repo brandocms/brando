@@ -15,9 +15,9 @@ defmodule BrandoAdmin.Components.Form.FieldState do
 
   @simple ~w(checkbox code color date datetime disclosed_text email hidden hidden_i18n
     i18n_text i18n_textarea number override_text override_toggle_group phone
-    slug status status_compact text textarea toggle)a
+    rich_text slug status status_compact text textarea toggle)a
 
-  @known ~w(entries file gallery image multi_select password rich_text select string_list video)a
+  @known ~w(entries file gallery image multi_select password select string_list video)a
 
   @doc """
   Whether the input can read anything in the form, other lists' rows too: one
@@ -88,11 +88,6 @@ defmodule BrandoAdmin.Components.Form.FieldState do
 
   # Casting drops the blank lines string_list_rows/1 keeps while editing.
   defp dependencies(%{name: name, type: :string_list}, form), do: form.params[to_string(name)]
-
-  # On rejoin TipTap holds its document through both the saved and the
-  # recovered form. It needs the validation patch even when recovery kept
-  # exactly the saved text (including a row another editor just saved).
-  defp dependencies(%{type: :rich_text}, form), do: form.action
 
   # The input shows the association, but submits the foreign key and
   # displays its errors. Either one can change independently of the other.
