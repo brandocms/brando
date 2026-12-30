@@ -1062,13 +1062,9 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{tag: {:save, _}}, socket), do: {:ok, socket}
 
   def update(%{event: "provide_root_blocks", root_changesets: :unavailable, tag: {:rows, ref}}, socket) do
-    case socket.assigns.collections[ref] do
-      %{key: key} when key in [:review, :store_revision] ->
-        {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)}
-
-      _ ->
-        {:ok, socket}
-    end
+    if is_map_key(socket.assigns.collections, ref),
+      do: {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)},
+      else: {:ok, socket}
   end
 
   # The other fields answer too, to a save that is over
@@ -4402,13 +4398,18 @@ defmodule BrandoAdmin.Components.Form do
   # `continue.(socket, rows)`, by field, once each has answered. An entry can be
   # previewed while a save waits for its blocks, and read by a Write with AI
   # request meanwhile, so each has replies of its own. A later one with the same
-  # `key` takes the place of the first. One that waits only so long (`within`,
-  # in ms) goes on with `:unanswered`.
-  defp collect(socket, key, fields, continue, within \\ nil) do
+  # `key` takes the place of the first. One that waits only so long (`within:`,
+  # in ms) goes on with `:unanswered`. What is stored, or compared with what is,
+  # has to be the edit session's rows (`from_session?:`). Others can have what a
+  # field without one shows.
+  defp collect(socket, key, fields, continue, opts \\ []) do
     ref = make_ref()
     waiting = %{key: key, parts: Map.new(fields, &{&1, nil}), continue: continue}
-    collect_entry(socket, fields, {:rows, ref})
-    if within, do: send_update_after(__MODULE__, [id: socket.assigns.id, event: "rows_unanswered", ref: ref], within)
+    ask_for_rows(socket, fields, {:rows, ref}, opts[:from_session?] == true)
+
+    if within = opts[:within],
+      do: send_update_after(__MODULE__, [id: socket.assigns.id, event: "rows_unanswered", ref: ref], within)
+
     socket |> drop_collections(&(&1 == key)) |> update(:collections, &Map.put(&1, ref, waiting))
   end
 
@@ -7776,8 +7777,9 @@ defmodule BrandoAdmin.Components.Form do
   # BlockField directly would get there before the op. Forward the request
   # through the LiveView so it follows both messages. With no block fields,
   # the reply to Form also follows a gallery edit or shared text notification.
-  defp collect_entry(socket, fields, tag) do
-    send(self(), {:collect_entry, socket.assigns.id, fields, tag})
+  # `from_session?`: a field without an edit session answers `:unavailable`.
+  defp ask_for_rows(socket, fields, tag, from_session?) do
+    send(self(), {:collect_entry, socket.assigns.id, fields, tag, from_session?})
   end
 
   # Repeated saves are one request while collecting rows and while
@@ -7843,7 +7845,7 @@ defmodule BrandoAdmin.Components.Form do
       socket.assigns.form_blueprint.transformers != [] and
           (not socket.assigns.has_blocks? or socket.assigns.block_map == []) ->
         # The answer follows the edits already on their way to this form
-        collect_entry(socket, [], save_tag(socket))
+        ask_for_rows(socket, [], save_tag(socket), true)
         {:noreply, socket}
 
       socket.assigns.block_map == [] ->
@@ -7852,7 +7854,7 @@ defmodule BrandoAdmin.Components.Form do
         {:noreply, event_tag_received(socket, save_tag(socket))}
 
       true ->
-        collect_entry(socket, Map.keys(socket.assigns.block_changesets), save_tag(socket))
+        ask_for_rows(socket, Map.keys(socket.assigns.block_changesets), save_tag(socket), true)
         {:noreply, socket}
     end
   end
@@ -7865,7 +7867,13 @@ defmodule BrandoAdmin.Components.Form do
 
   defp recollect_blocks(%{assigns: %{processing: true, block_changesets: collected}} = socket, field)
        when is_map_key(collected, field) and not is_nil(:erlang.map_get(field, collected)) do
-    send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "fetch_root_blocks", tag: save_tag(socket))
+    send_update(BlockField,
+      id: "#{socket.assigns.id}-blocks-#{field}",
+      event: "fetch_root_blocks",
+      tag: save_tag(socket),
+      from_session?: true
+    )
+
     assign(socket, :block_changesets, Map.put(collected, field, nil))
   end
 
@@ -9015,13 +9023,15 @@ defmodule BrandoAdmin.Components.Form do
     key = if action == {:store, nil}, do: :store_revision, else: :review
     generation = Tabs.edit_generation()
 
-    collect(socket, key, Map.keys(socket.assigns.block_changesets), fn socket, rows ->
+    continue = fn socket, rows ->
       # The parent changes editing access before the Form gets tab_access.
       # A reply already in the mailbox can arrive between those two events.
       if generation && generation == Tabs.edit_generation(),
         do: complete_impact(socket, action, rows),
         else: cancel_review(socket)
-    end)
+    end
+
+    collect(socket, key, Map.keys(socket.assigns.block_changesets), continue, from_session?: true)
   end
 
   defp complete_impact(%{assigns: assigns} = socket, action, blocks) do
@@ -9958,7 +9968,7 @@ defmodule BrandoAdmin.Components.Form do
 
     case ai_block_fields(socket, context_fields) do
       [] -> continue.(socket, nil)
-      fields -> collect(socket, {:ai, request}, fields, continue, ai_blocks_collect_ms())
+      fields -> collect(socket, {:ai, request}, fields, continue, within: ai_blocks_collect_ms())
     end
   end
 

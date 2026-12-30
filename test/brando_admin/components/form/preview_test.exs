@@ -30,11 +30,11 @@ defmodule BrandoAdmin.Components.Form.PreviewTest do
 
   test "a repeated share collects immediately and ignores earlier replies without touching a save" do
     {:noreply, socket} = Form.handle_event("share_link", %{}, socket())
-    assert_received {:collect_entry, "preview-test", fields, first}
+    assert_received {:collect_entry, "preview-test", fields, first, _}
     assert Enum.sort(fields) == [:blocks, :sidebar]
 
     {:noreply, socket} = Form.handle_event("share_link", %{}, socket)
-    assert_received {:collect_entry, "preview-test", ^fields, second}
+    assert_received {:collect_entry, "preview-test", ^fields, second, _}
     assert second != first
 
     reply = %{event: "provide_root_blocks", block_field: :blocks, root_changesets: [], tag: second}

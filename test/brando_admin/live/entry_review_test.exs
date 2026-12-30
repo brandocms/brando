@@ -146,9 +146,9 @@ defmodule BrandoAdmin.EntryReviewTest do
     {:noreply, socket} = Form.handle_event("close_entry_review", %{}, socket)
 
     {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
-    assert_received {:collect_entry, "page_form", [:blocks], revision}
+    assert_received {:collect_entry, "page_form", [:blocks], revision, _}
     {:noreply, socket} = Form.handle_event("review_entry", %{}, socket)
-    assert_received {:collect_entry, "page_form", [:blocks], review}
+    assert_received {:collect_entry, "page_form", [:blocks], review, _}
 
     reply = %{event: "provide_root_blocks", block_field: :blocks, root_changesets: [], tag: revision}
     {:ok, socket} = Form.update(reply, socket)

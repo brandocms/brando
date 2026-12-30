@@ -367,7 +367,7 @@ form's edit goes block → field, like the click, and is. A ref's or a variable'
 Shared text being typed and a colleague's change are in the session first, and come to the
 field by a broadcast and a message. So what copies or removes a block goes with
 `Block.send_action/2`: once the session has answered, one turn through the LiveView, as a
-save does (`Form.collect_entry/3`). With more turns than that, a save clicked right after a
+save does (`Form.ask_for_rows/4`). With more turns than that, a save clicked right after a
 delete would not have it. `test/brando_admin/live/block_actions_store_test.exs` runs each
 with the components taken out (`unmount_block/2`, `unmount_children/2` in `Brando.LiveCase`);
 add yours there.
