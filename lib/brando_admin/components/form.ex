@@ -156,7 +156,8 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:hidden_block_fields, [])
      |> assign(:server_owned_assets, %{})
      |> assign(:draft, nil)
-     |> assign(:draft_enabled?, false)
+     # Whether its page holds what is typed until it hears of it
+     |> assign(:holds_typing?, false)
      |> assign(:draft_token, nil)
      |> assign(:draft_seed, nil)
      # One tab per user edits the entry (`LiveView.Form.Tabs`)
@@ -311,10 +312,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # A block or the form itself (`tell_received/2`) has taken a push of the page.
   # The ops it gave have gone ahead of this, through the block field.
-  def update(%{event: "push_received", number: number}, socket) do
-    SharedText.received(socket, number)
-    {:ok, socket}
-  end
+  def update(%{event: "push_received", number: number}, socket), do: {:ok, Drafts.received(socket, number)}
 
   # A block field has made a draft's edits again (`restore_draft_edits/4`)
   def update(%{event: "edits_restored"} = message, socket) do
@@ -1223,8 +1221,8 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{action: :edit_rows, field: field, ops: ops} = params, socket) do
     typed = params[:typed] || %{}
     socket = edit_rows(socket, field, ops, SharedText.identity(%{"__entry_operation" => typed["operation"]}))
-    if number = SharedText.push_number(typed), do: SharedText.received(socket, number)
-    {:ok, socket}
+    number = SharedText.push_number(typed)
+    {:ok, if(number, do: Drafts.received(socket, number), else: socket)}
   end
 
   def update(
@@ -3408,6 +3406,7 @@ defmodule BrandoAdmin.Components.Form do
     |> FrontendEditor.unless_frontend(&Drafts.init/1)
     |> Drafts.joined()
     |> assign(:draft_token, Drafts.token(socket))
+    |> assign(:holds_typing?, socket.assigns.holds_typing? or SharedText.joined?(socket))
     |> take_waiting()
   end
 
@@ -4766,7 +4765,7 @@ defmodule BrandoAdmin.Components.Form do
         data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
-        data-draft-enabled={@draft_enabled? && "true"}
+        data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
         data-draft-leave-message={leave_message()}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}

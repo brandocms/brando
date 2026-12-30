@@ -286,8 +286,8 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   end
 
   # Its script knows nothing of the server's numbers. LiveView sends the page's
-  # forms as they were, a block's by the event the new markup has for it, and then
-  # puts what is saved in them. The script collects them after that.
+  # forms as they were, and then puts what is saved in them. The script collects
+  # them after that.
   test "a page opened before the upgrade is offered what was typed in a field and a block during the deploy", c do
     page = page_of(c.current_user, c.body, 2)
     view = open(c.conn, page)
@@ -301,7 +301,11 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
     block = html |> form_params(form) |> put_in(text_path(), "<p>In the deploy</p>")
 
+    # LiveView sends the forms whose id and `phx-change` are what the page has:
+    # as 0.54 drew them. The event's name is the new markup's.
     view = open(c.conn, page)
+    assert has_element?(view, ~s(form#page_form_form[phx-change="validate"][phx-auto-recover="recover_form"]))
+    assert has_element?(view, ~s(form#{form}[phx-change="validate_block"][phx-auto-recover="ignore"]))
     target = with_target(view, cid_of(view, "#page_form-el"))
     render_hook(target, "recover_form", Map.put(title, "_target", ["page", "title"]))
     view |> with_target(cid_of(view, form)) |> render_hook("ignore", Map.put(block, "_target", text_path()))

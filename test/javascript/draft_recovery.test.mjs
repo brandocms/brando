@@ -274,7 +274,7 @@ test('a new entry goes on holding what is typed once it is saved, at its new add
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
 })
 
-test('a form whose work is stored nowhere holds nothing', t => {
+test('a form without a session, which would never hear of it, holds nothing', t => {
   const main = form('main')
   const e = editor(t, { main, enabled: false })
   e.type(input(main, 'page[title]'), 'A')

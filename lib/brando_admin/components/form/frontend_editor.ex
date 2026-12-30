@@ -176,7 +176,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
         data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
-        data-draft-enabled={@draft_token && "true"}
+        data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
         data-draft-leave-message={BrandoAdmin.Components.Form.leave_message()}
       >

@@ -84,11 +84,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   render (`:draft_seed`) and from here after that.
   """
   def put_draft(socket, draft) do
-    socket =
-      socket
-      |> assign(:draft, draft)
-      |> assign(:draft_enabled?, not is_nil(draft))
-
+    socket = assign(socket, :draft, draft)
     shown = shown(socket, draft)
 
     socket =
@@ -136,13 +132,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def joined(socket), do: socket
 
+  @doc """
+  The session has what push `number` of the page changed. It says itself when that
+  is stored (`stored/2`). Where nothing can be, for an entry whose key isn't a
+  number or a site without an environment, the page holds it no longer.
+  """
+  def received(socket, number) do
+    SharedText.received(socket, number)
+
+    if SharedText.joined?(socket) and not SharedText.stores?(socket),
+      do: let_go(socket, number),
+      else: socket
+  end
+
+  defp let_go(socket, number),
+    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, stored: number, keep: SharedText.kept_inputs(socket)})
+
   @doc "What the session says of its writes (`Brando.EditSession.Flush`), for the form and its page."
   def stored(socket, %{number: number} = event) when is_integer(number) do
-    kept = SharedText.kept_inputs(socket)
-
-    socket
-    |> push_event("b:recovery", %{id: socket.assigns.id, stored: number, keep: kept})
-    |> stored(%{event | number: nil})
+    socket |> let_go(number) |> stored(%{event | number: nil})
   end
 
   def stored(%{assigns: %{draft: %{} = draft}} = socket, event) do
