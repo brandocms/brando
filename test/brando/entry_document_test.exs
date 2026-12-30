@@ -7,12 +7,17 @@ defmodule Brando.EntryDocumentTest do
   alias Brando.Content.Transfer.Catalog
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.Images.Image
   alias Brando.Pages.Page
   alias Brando.Repo
   alias Brando.Revisions
   alias Brando.StoredVersions, as: Stored
   alias Brando.SyncTest.Article
+  alias Brando.SyncTest.ArticleAuthorLink
+  alias Brando.SyncTest.ArticleItem
+  alias Brando.SyncTest.ArticleItemModule
 
   # A type of a site's own, whose values are any Erlang term
   defmodule Term do
@@ -69,6 +74,45 @@ defmodule Brando.EntryDocumentTest do
       assert [harbour, beach] == [Stored.image_id(0), Stored.image_id(1)]
       assert [%{gallery: %{gallery_objects: [_]}, entry_blocks: []}] = document.author.links
       assert EntryDocument.differing(document, c.load.()) == []
+    end
+
+    test "is loaded in as many queries for many rows as for few", c do
+      load = fn -> Article |> Repo.get!(Stored.article_id()) |> EntryDocument.complete() end
+      few = queries(load)
+      %{items: [item | _], author: %{id: author_id}} = c.load.()
+
+      for n <- 1..20 do
+        picks = [%ArticleItemModule{module_id: hd(item.item_modules).module_id, sequence: 0}]
+        Repo.insert!(%ArticleItem{article_id: item.article_id, label: "#{n}", sequence: n + 1, item_modules: picks})
+
+        gallery = %Gallery{
+          config_target: "default",
+          gallery_objects: [%GalleryObject{image_id: item.cover_id, sequence: 0}]
+        }
+
+        Repo.insert!(%ArticleAuthorLink{author_id: author_id, label: "#{n}", gallery: gallery})
+      end
+
+      assert queries(load) == few
+      assert %{items: items, author: %{links: links}} = load.()
+      assert Enum.all?(items, &match?([%{module_id: _}], &1.item_modules))
+      assert Enum.map(links, & &1.label) == Enum.map(1..20, &to_string/1) ++ ["Example Hotel"]
+      assert Enum.all?(links, &match?(%{gallery: %{gallery_objects: [_]}}, &1))
+    end
+
+    # As a form stores an entry it has not saved: a new row has no id to load by
+    test "gives a row nothing that another one has", c do
+      %{items: [item, _], author: author} = article = c.load.()
+      picks = item.item_modules
+      items = [%ArticleItem{label: "A", item_modules: picks}, %ArticleItem{label: "B"}, %{item | item_modules: []}, item]
+      gallery = fn objects -> %{hd(author.links).gallery | gallery_objects: objects} end
+      not_loaded = %ArticleAuthorLink{}.gallery
+      [link] = author.links
+      links = [%{link | id: 1, gallery: gallery.([])}, %{link | id: 2, gallery: not_loaded}]
+
+      entry = EntryCodec.preload(%{article | items: items, author: %{author | links: links}})
+      assert Enum.map(entry.items, & &1.item_modules) == [picks, [], [], picks]
+      assert [%{gallery: %{gallery_objects: []}}, %{gallery: %{gallery_objects: [_]}}] = entry.author.links
     end
 
     test "is refused by a release from before documents, and one of a later format by this", c do

@@ -218,13 +218,15 @@ defmodule Brando.Revisions do
     now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
     version = Brando.Blueprint.Snapshot.get_current_version(entry_type)
 
+    entries = Repo.preload(entries, Brando.Blueprint.preloads_for(entry_type))
+
     rows =
-      for entry <- Repo.preload(entries, Brando.Blueprint.preloads_for(entry_type)) do
+      for {entry, encoded} <- Enum.zip(entries, EntryDocument.store(entries)) do
         %{
           active: set_active,
           creator_id: user_id(user),
           description: description,
-          encoded_entry: EntryDocument.store(entry),
+          encoded_entry: encoded,
           entry_id: entry.id,
           entry_type: entry_type_binary,
           metadata: %{},

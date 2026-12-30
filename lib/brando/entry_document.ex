@@ -72,13 +72,28 @@ defmodule Brando.EntryDocument do
   @type problem :: :invalid_snapshot | :foreign | {:newer_format, pos_integer()}
 
   @doc """
-  The bytes to store of `entry`: a document (`encode/2`, with `opts`) when the
-  site writes them, else `entry` as it is given, as a plain term.
+  The bytes to store of `entry`, or of each of a list of entries of one schema: a
+  document (`encode/2`, with `opts`) when the site writes them, else a plain term
+  of the entry as it is given, or as `own/2` has it with `withhold: true`.
   """
   @spec store(struct(), keyword()) :: binary()
-  def store(%_{} = entry, opts \\ []) do
-    if Brando.config(:store_entry_documents) == true, do: encode(entry, opts), else: Utils.term_to_binary(entry)
+  @spec store([struct()], keyword()) :: [binary()]
+  def store(entry, opts \\ [])
+
+  def store(entries, opts) when is_list(entries) do
+    entries = if documents?(), do: EntryCodec.preload(entries), else: entries
+    Enum.map(entries, &store(&1, opts))
   end
+
+  def store(%_{} = entry, opts) do
+    cond do
+      documents?() -> encode(entry, opts)
+      opts[:withhold] -> entry |> own(opts) |> Utils.term_to_binary()
+      true -> Utils.term_to_binary(entry)
+    end
+  end
+
+  defp documents?, do: Brando.config(:store_entry_documents) == true
 
   @doc """
   Encodes `entry` as a document. What it owns and does not have loaded is
@@ -98,12 +113,11 @@ defmodule Brando.EntryDocument do
       raise ArgumentError, "#{Enum.join(path, ".")} of #{inspect(entry.__struct__)} holds a value that cannot be stored"
     end
 
-    binary = pack(document, @format)
-    {:ok, @format, ^document} = read(binary)
-    binary
+    pack(document, @format)
   end
 
-  # A pid is the same when it is decoded here and now, and means nothing later
+  # Every other term is read back as it was written. A pid is the same when it is
+  # decoded here and now, and means nothing later.
   defp path_to_live_value(value) when is_function(value) or is_pid(value) or is_reference(value) or is_port(value),
     do: []
 
@@ -229,51 +243,76 @@ defmodule Brando.EntryDocument do
   where the record names none is `nil`. `withhold: true` as `encode/2`.
   """
   @spec own(struct(), keyword()) :: struct()
-  def own(%schema{} = record, opts \\ []) do
+  def own(%schema{} = record, opts \\ []), do: own(record, opts, shapes(schema, opts, %{}))
+
+  defp own(%schema{} = record, opts, shapes) do
+    case Map.get_lazy(shapes, schema, fn -> shape(schema, opts) end) do
+      nil ->
+        record
+
+      shape ->
+        own = if shape.blueprint?, do: shape.relations, else: own_relations(record)
+
+        record
+        |> Map.drop(shape.withheld ++ (shape.associations -- own))
+        |> Map.merge(for {name, key} <- shape.parents, names_none?(record, name, key), into: %{}, do: {name, nil})
+        |> map_values(&own_value(&1, opts, shapes))
+        |> name_collections(shape.collections)
+        |> rename_html()
+    end
+  end
+
+  # What `own/3` asks of each schema a record of `schema` can own, once for all of
+  # their records
+  defp shapes(schema, _opts, shapes) when is_map_key(shapes, schema), do: shapes
+
+  defp shapes(schema, opts, shapes) do
+    shape = shape(schema, opts)
+
+    related =
+      if shape, do: Enum.map(shape.relations ++ schema.__schema__(:embeds), &relation(schema, &1).related), else: []
+
+    Enum.reduce(related, Map.put(shapes, schema, shape), &shapes(&1, opts, &2))
+  end
+
+  defp shape(schema, opts) do
     if schema?(schema) do
-      withheld =
-        if opts[:withhold], do: Enum.filter(Map.keys(record), &Sensitive.field?(schema, &1)), else: []
+      relations = relations(schema)
+      keys = if opts[:withhold], do: schema |> struct() |> Map.keys(), else: []
 
-      own = own_relations(record)
-
-      record
-      |> Map.drop(withheld ++ (schema.__schema__(:associations) -- own))
-      |> Map.merge(
-        for name <- own, names_none?(record, schema.__schema__(:association, name)), into: %{}, do: {name, nil}
-      )
-      |> map_values(&own_value(&1, opts))
-      |> name_collections(schema)
-      |> rename_html()
-    else
-      record
+      %{
+        blueprint?: Brando.Blueprint.blueprint?(schema),
+        associations: schema.__schema__(:associations),
+        relations: relations,
+        parents: for(name <- relations, %BelongsTo{owner_key: key} <- [relation(schema, name)], do: {name, key}),
+        collections: collections(schema),
+        withheld: Enum.filter(keys, &Sensitive.field?(schema, &1))
+      }
     end
   end
 
   # A module's refs are put in a new block without their galleries loaded
   # (`Blocks.new_module_refs/1`), and a save that inserts one doesn't load them
-  defp names_none?(record, %BelongsTo{field: name, owner_key: key}),
-    do: match?(%{^name => %NotLoaded{}, ^key => nil}, record)
+  defp names_none?(record, name, key), do: match?(%{^name => %NotLoaded{}, ^key => nil}, record)
 
-  defp names_none?(_record, _assoc), do: false
-
-  defp own_value([%_{} | _] = rows, opts), do: Enum.map(rows, &own(&1, opts))
-  defp own_value(%_{} = value, opts), do: own(value, opts)
-  defp own_value(value, _opts), do: value
+  defp own_value([%_{} | _] = rows, opts, shapes), do: Enum.map(rows, &own(&1, opts, shapes))
+  defp own_value(%_{} = value, opts, shapes), do: own(value, opts, shapes)
+  defp own_value(value, _opts, _shapes), do: value
 
   defp rename_html(%Var{type: :html} = var), do: %{var | type: :rich_text}
   defp rename_html(record), do: record
 
-  # The records of a many-to-many are no content of the entry: their ids are
-  defp name_collections(record, schema) do
-    collections =
-      for name <- schema.__schema__(:associations),
-          is_struct(schema.__schema__(:association, name), ManyToMany),
-          name in relations(schema),
-          records when is_list(records) <- [Map.get(record, name)],
-          into: %{},
-          do: {name, records |> Enum.map(&%{id: &1.id}) |> Enum.sort()}
+  defp collections(schema),
+    do: Enum.filter(relations(schema), &is_struct(schema.__schema__(:association, &1), ManyToMany))
 
-    Map.merge(record, collections)
+  # The records of a many-to-many are no content of the entry: their ids are
+  defp name_collections(record, names) do
+    ids = &(&1 |> Enum.map(fn %{id: id} -> %{id: id} end) |> Enum.sort())
+
+    named =
+      for name <- names, records when is_list(records) <- [Map.get(record, name)], into: %{}, do: {name, ids.(records)}
+
+    Map.merge(record, named)
   end
 
   @doc """
@@ -461,7 +500,7 @@ defmodule Brando.EntryDocument do
   @spec in_order(struct()) :: struct()
   def in_order(%schema{} = record) do
     if schema?(schema),
-      do: Enum.reduce(content(schema), name_collections(record, schema), &order_rows(&2, &1)),
+      do: Enum.reduce(content(schema), name_collections(record, collections(schema)), &order_rows(&2, &1)),
       else: record
   end
 
