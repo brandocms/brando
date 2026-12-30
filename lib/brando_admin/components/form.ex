@@ -307,7 +307,7 @@ defmodule BrandoAdmin.Components.Form do
     if SharedText.joined?(socket, pid), do: {:ok, Drafts.stored(socket, event)}, else: {:ok, socket}
   end
 
-  # The form of a block in a page opened before 0.55. TODO: remove in 0.56
+  # The form of a block in an old page (`OldPages`). TODO: remove in 0.56
   def update(%{event: "old_page_block", uid: uid, params: params}, socket),
     do: {:ok, OldPages.recovered_block(socket, uid, params)}
 
@@ -4765,6 +4765,7 @@ defmodule BrandoAdmin.Components.Form do
         data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
         data-draft-leave-message={leave_message()}
+        data-save-closes={@layout == :entry}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}
       >
         <%!-- Typing that isn't stored is sent again from this empty element, see `draftRecovery.js` --%>
@@ -5634,7 +5635,7 @@ defmodule BrandoAdmin.Components.Form do
       else: {:noreply, socket |> add_typed(:typed_waiting, typed) |> take_waiting()}
   end
 
-  # A page opened before 0.55 collects its forms, and holds its text nowhere
+  # An old page (`OldPages`) collects its forms, and holds its text nowhere
   # else. TODO: remove in 0.56
   def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
 

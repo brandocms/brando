@@ -53,7 +53,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   # LiveView gives a block's form back to nobody after a reconnect: the block
-  # field has the blocks from its session. A page opened before 0.55 sends each
+  # field has the blocks from its session. An old page (`Form.OldPages`) sends each
   # as this event, which the form keeps (`Form.OldPages`). TODO: remove in 0.56
   def handle_block_event("ignore", params, socket) do
     message = [id: socket.assigns.form_id, event: "old_page_block", uid: socket.assigns.uid, params: params]

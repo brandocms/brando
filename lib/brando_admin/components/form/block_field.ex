@@ -3982,7 +3982,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:noreply, socket}
   end
 
-  # A page opened before 0.55 still sends its blocks when it is back. The
+  # An old page (`Form.OldPages`) still sends its blocks when it is back. The
   # session has them. TODO: remove in 0.56
   def handle_event("recover_blocks", _params, socket), do: {:reply, %{recovered: []}, socket}
 
