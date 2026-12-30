@@ -251,7 +251,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   (`token/1`): nil when it names none of this editor's.
 
     * `:draft` — the draft, when no session works on it any more: its editor
-      gets it back (`unasked/2`);
+      gets it back (`unasked/2`). What this form's own session goes on holding
+      for its editor stays on offer;
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
@@ -262,8 +263,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
          true <- content == content(socket) do
       draft = Drafts.follow(identity(socket), id)
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
-      open? = draft && draft.status == :open && is_nil(created) && not SharedText.writes?(socket, draft)
-      %{draft: if(open?, do: draft), created: created, streams: Drafts.streams(identity(socket), id)}
+      open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
+      left? = open? && not SharedText.writes?(socket, draft)
+      %{draft: if(left?, do: draft), created: created, streams: Drafts.streams(identity(socket), id)}
     else
       _ -> nil
     end
@@ -271,16 +273,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc """
   `draft` without what its editor has to be asked about: what somebody has
-  saved or changed since, or a save may have taken already.
+  saved or changed since, or a save may have taken already, and a new block that
+  somebody took out.
   """
   def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
     overtaken = UnsavedRows.overtaken(socket, edits, draft.payload)
+    gone = for [field, uid] <- List.wrap((draft.payload || %{})["gone"]), do: ["blocks", field, uid]
 
     %{
       draft
       | edits:
           Enum.reject(edits, fn edit ->
             edit.possibly_saved or edit.address in overtaken or DraftOffer.saved_since?(entry, edit) or
+              (edit.address in gone and is_map_key(edit.value, "inserted")) or
               SharedText.changed_by_another?(socket, edit.address)
           end)
     }

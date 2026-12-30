@@ -688,7 +688,8 @@ defmodule Brando.EditSession.Flush do
 
   # What a draft says beside its edits: the other names of its rows, the
   # fields its editor set through a control beside them, the modules its
-  # blocks follow and the working copy it is of
+  # blocks follow, the blocks somebody else has taken out and the working copy
+  # it is of
   defp payloads(session) do
     names = Recovery.names(session.text)
     actions = Recovery.actions(session.text)
@@ -698,6 +699,7 @@ defmodule Brando.EditSession.Flush do
         "names" => if(Enum.any?(edits, &match?({["rows" | _], _}, &1)), do: names, else: []),
         "actions" => Map.get(actions, account, []),
         "modules" => modules(edits),
+        "gone" => Enum.sort(for {["blocks", field, uid], %{gone?: true}} <- edits, do: [field, uid]),
         "working_copy" => session.recovery.copy
       }
       |> Map.reject(fn {_key, value} -> value in [nil, []] end)
@@ -705,6 +707,6 @@ defmodule Brando.EditSession.Flush do
   end
 
   defp modules(edits) do
-    for({_address, %{} = module} <- edits, key = Modules.key(module), uniq: true, do: key) |> Enum.sort()
+    for({_address, %{module: %{} = module}} <- edits, key = Modules.key(module), uniq: true, do: key) |> Enum.sort()
   end
 end

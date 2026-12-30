@@ -60,8 +60,11 @@ defmodule Brando.EditSession.Recovery do
           optional(:module) => map()
         }
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
-  @typedoc "What a draft says beside its edits, given where those are and the module of each block."
-  @type payload :: (account(), %{optional(address()) => map() | nil} -> map())
+  @typedoc """
+  What a draft says beside its edits, given where those are, the module of each
+  block and whether it is `gone?`: somebody else has taken it out.
+  """
+  @type payload :: (account(), %{optional(address()) => %{module: map() | nil, gone?: boolean()}} -> map())
   @type t :: %__MODULE__{writer: Ecto.UUID.t(), next: pos_integer(), drafts: %{optional(account()) => map()}}
 
   @doc "Nothing is stored yet by the session with the token `writer`."
@@ -160,7 +163,8 @@ defmodule Brando.EditSession.Recovery do
   @doc """
   What is to be written for `work`: a flush per draft with changes, for
   `Brando.Drafts.store/1`. `header` holds what the drafts of the session have
-  in common, `payload` gives what an account's draft says beside its edits.
+  in common, `payload` gives what an account's draft says beside its edits:
+  under `"gone"`, which of its blocks somebody else has taken out.
 
   An edit whose value can't be made is left out, and the rest is written
   (`unread/1`). `saved?` tells whether an account's work at an address it has
@@ -183,11 +187,13 @@ defmodule Brando.EditSession.Recovery do
       now = Map.get(work, account, %{})
       {edits, draft} = edits(draft, now)
       moves = moves(draft, &saved?.(account, &1))
+      payload = payload.(account, there(draft, now))
 
-      if edits == [] and moves == %{} do
+      if edits == [] and moves == %{} and not other_gone?(draft, payload) do
         {[], put_in(recovery.drafts[account], draft)}
       else
-        payload = payload.(account, there(draft, now))
+        # A payload by itself is later than the one before it all the same
+        recovery = if edits == [], do: %{recovery | next: recovery.next + 1}, else: recovery
         held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
         flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
         flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
@@ -198,8 +204,15 @@ defmodule Brando.EditSession.Recovery do
 
   # Where a draft has edits, those that are kept too
   defp there(draft, now) do
-    for {address, held} <- draft.held, held.kept != nil or is_map_key(now, address), into: %{}, do: {address, held.module}
+    for {address, held} <- draft.held, edit = now[address] || held.kept, into: %{} do
+      {address, %{module: held.module, gone?: held.kept != nil or Map.get(edit, :gone?, false)}}
+    end
   end
+
+  # That a block was taken out is no edit of its author's, and is stored at once.
+  # The rest of a payload goes with the next edit.
+  defp other_gone?(draft, payload),
+    do: payload["gone"] != draft.payload["gone"] and Enum.any?(draft.held, fn {_address, held} -> written?(held) end)
 
   defp header(header, recovery, {owner_id, form_name}, draft, payload) do
     changed? = payload != draft.payload

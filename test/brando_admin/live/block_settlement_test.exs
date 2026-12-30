@@ -518,6 +518,34 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert [_draft] = drafts(c.ann)
   end
 
+  for ended? <- [false, true] do
+    test "a page that is back doesn't bring back a new block a colleague removed (session ended: #{ended?})", c do
+      uid = insert_own(c)
+      if unquote(ended?), do: describe(c.a, "one", "Ann in one")
+      page = render(c.a)
+      flush_all()
+      remove(c.b, uid)
+      if unquote(ended?), do: kill_live(c.b), else: save(c.b)
+      flush_all()
+      kill_live(c.a)
+      if unquote(ended?), do: await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      if unquote(ended?), do: await(fn -> description(a, "one") == "Ann in one" end)
+      flush_all()
+      settle(a)
+      assert state(c.article).order == ~w(one two three)
+      refute has_element?(a, "#entry_block_form-#{uid}")
+
+      # It is there when she asks for it
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
+      assert shown_text(a, uid) == "<p>Written by Ann</p>"
+    end
+  end
+
   test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})
