@@ -1033,26 +1033,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {ops, others ++ if(Enum.any?(ops, &Ops.removed_rows?(now, &1)), do: fields, else: left)}
   end
 
-  # The lists that are somebody else's, with the rows that are added to them each
-  # after the one it was put after
+  # The lists with rows that are added to them, each after the one it was put after,
+  # whoever has changed the list
   defp places(fields, shown) do
-    lists = MapSet.new(fields, & &1["at"])
+    lists = Map.new(fields, &{&1["at"], &1})
 
     added =
       for %{"at" => at, "after" => before} <- fields,
           {{key, name}, above} = List.pop_at(at, -1),
-          (above ++ [key]) not in lists,
           do: {above ++ [key], {name, before}}
 
-    for {list, added} <- Enum.group_by(added, &elem(&1, 0), &elem(&1, 1)),
-        was = row_names(saved_part(shown, list), list) || [],
-        do: %{"at" => list, "was" => was, "value" => Enum.reduce(added, was, &put_after(&1, &2, List.last(list)))}
+    for {list, added} <- Enum.group_by(added, &elem(&1, 0), &elem(&1, 1)) do
+      key = List.last(list)
+      there = row_names(saved_part(shown, list), list) || []
+      rows = without_added(lists[list], there, Enum.map(added, &elem(&1, 0)), key)
+      %{"at" => list, "was" => there, "value" => Enum.reduce(added, rows, &put_after(&1, &2, key))}
+    end
   end
+
+  defp without_added(nil, there, _added, _key), do: there
+
+  defp without_added(%{"value" => rows} = field, there, added, key),
+    do: Ops.merge_list(field["was"] || [], Enum.reject(rows, &(Ops.row_key(&1, key) in added)), there, key)
 
   defp put_after({{field, value}, before}, rows, key) do
     one? = fn row, other -> Ops.same_row?(row, other) or Ops.row_key(row, key) == Ops.row_key(other, key) end
     at = Enum.find_value(before, fn row -> Enum.find_index(rows, &one?.(&1, row)) end)
-    List.insert_at(rows, if(at, do: at + 1, else: if(before == [], do: 0, else: -1)), %{field => value})
+    # With none of them there, all that is there came after it
+    List.insert_at(rows, if(at, do: at + 1, else: 0), %{field => value})
   end
 
   defp known_rows(fields), do: for(%{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was})

@@ -239,22 +239,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       rows = [entry_block("a", 1, table_rows: Enum.map([@one, @two, three], &row/1))]
       [anns, bobs, first] = for name <- ~w(anns bobs first), do: {nil, name, name}
 
-      ops = [
-        {list([@one, @two, three], [@one, bobs, @two, three]), by(@bob)},
-        {list([@one, bobs, @two, three], [first, @one, bobs, @two, three]), by(@bob, 2)},
-        {list([first, @one, bobs, @two, three], [first, @one, bobs, @two, anns, three]), by(@ann)}
-      ]
+      for {bobs, now, order} <- [
+            {[[@one, bobs, @two, three], [first, @one, bobs, @two, three]], [first, @one, bobs, @two, anns, three],
+             ["first", 1, "bobs", 2, "anns", 3]},
+            # The one before Bob's is hers, and is not there when his comes back first
+            {[[bobs, @one, @two, three]], [anns, bobs, @one, @two, three], ["anns", "bobs", 1, 2, 3]}
+          ] do
+        lists = [[@one, @two, three] | bobs]
 
-      drafts = for who <- [@ann, @bob], do: {who, stored(rows, state(rows, ops), who)}
+        bobs =
+          for {[was, now], n} <- lists |> Enum.chunk_every(2, 1, :discard) |> Enum.with_index(),
+              do: {list(was, now), by(@bob, n)}
 
-      for drafts <- [drafts, Enum.reverse(drafts)], unasked <- [false, true] do
-        back =
-          Enum.reduce(drafts, state(rows, []), fn {who, values}, now ->
-            {made, _refused} = Recovery.restore(values, rows, now, account: who, unasked: unasked)
-            apply_all(now, for({_uid, op} <- made, do: {op, by(who, 9)}))
-          end)
+        state = state(rows, bobs ++ [{list(List.last(lists), now), by(@ann)}])
+        drafts = for who <- [@ann, @bob], do: {who, stored(rows, state, who)}
 
-        assert Enum.map(cells(back), &elem(&1, 0)) == ["first", 1, "bobs", 2, "anns", 3]
+        for drafts <- [drafts, Enum.reverse(drafts)], unasked <- [false, true] do
+          back =
+            Enum.reduce(drafts, state(rows, []), fn {who, values}, now ->
+              {made, _refused} = Recovery.restore(values, rows, now, account: who, unasked: unasked)
+              apply_all(now, for({_uid, op} <- made, do: {op, by(who, 9)}))
+            end)
+
+          assert Enum.map(cells(back), &elem(&1, 0)) == order
+        end
       end
     end
 
