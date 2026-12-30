@@ -502,6 +502,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
+  # A form sends the entries of a selection whole, and a block that moves is
+  # written with new rows
+  test "an entry picked in a block that moved is picked again when the context leaves it out" do
+    picked = fn id, identifiers ->
+      %{block("x", id, []) | block_identifiers: for(n <- identifiers, do: %BlockIdentifier{id: id + n, identifier_id: n})}
+    end
+
+    before = [entry_block("a", 1, children: [picked.(50, [1])]), entry_block("b", 2)]
+    rows = &[entry_block("a", 1), entry_block("b", 2, children: [picked.(70, &1)])]
+    pick = {:set_field, "x", ["block_identifiers"], for(n <- [2, 1], do: %{"identifier_id" => n}), nil}
+
+    {left, state} =
+      after_save([{drag(before, "x", "b"), by(:bob)}, {pick, by(:ann)}], before, rows.([2, 1]), rows.([1]), rows.([1]))
+
+    assert [_] = left
+    assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["identifier_id"]) == [2, 1]
+    assert who(state, "x") == [:ann]
+  end
+
   test "a gallery with a picture added twice has what was changed in the others" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
     rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]

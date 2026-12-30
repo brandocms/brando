@@ -2398,6 +2398,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc "What names a row of the list `key` through a save: a name it has before it has an id."
   @spec lasting_name(term(), String.t()) :: {String.t(), String.t()} | :none
+  # An entry of a selection has no name of its own but its id, which a block
+  # that moves gives it anew
+  def lasting_name(%{"identifier_id" => id}, "block_identifiers") when id not in [nil, ""],
+    do: {"identifier_id", to_string(id)}
+
   def lasting_name(%{} = row, key) do
     fields =
       case List.keyfind(@rel_identities, key, 0) do
