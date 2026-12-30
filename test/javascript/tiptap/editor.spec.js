@@ -158,6 +158,18 @@ for (const [name, options, target] of [
   })
 }
 
+test('the link dialog gets the anchors of the blocks and texts around the editor', async ({ page }) => {
+  await setup(page, { content: '<p><span data-type="jump-anchor" id="getting-here">Arrival</span></p>' })
+  await page.evaluate(() => {
+    const form = document.querySelector('.tiptap-text').form
+    form.insertAdjacentHTML('beforeend', '<div data-block-type="module" data-block-anchor="rooms"></div><div data-block-type="module"></div>')
+  })
+  await command(page, 'selectAll')
+  await page.getByRole('button', { name: 'Link', exact: true }).click()
+  const { anchors } = await page.evaluate(() => harness.current.sent.find(e => e.name === 'tiptap_link_dialog').payload)
+  expect(anchors).toEqual(['getting-here', 'rooms'])
+})
+
 test('nested editor routes footnotes, commits and AI to its current form owner', async ({ page }) => {
   await setup(page, { nestedComponent: '99', formTarget: '42', content: '<p>Oslo</p>' })
   await page.locator('.ProseMirror').click()
