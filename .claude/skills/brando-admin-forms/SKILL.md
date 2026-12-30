@@ -80,6 +80,17 @@ area in [the section map](form-map.md) and grep for the names it lists.
   names of the rows it added go along to the entry's session, as a new entry's
   do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
+- The form and all its block fields go into a working copy together
+  (`enter_copy/3`: each field answers `"copy_entered"`, and if one can't, the form
+  leaves) and out of it together (`leave_copy/1`, which reads the entry again).
+  Never send one of them alone, or typing in the other goes to the live entry. A
+  copy's session hears of no save: its form passes them on
+  (`SharedText.follow_saves/1`). One that is saved is over for every process that
+  shows it (`EditSession.copy_saved/1`).
+- A block field without a session (`edit_session: :failed`) takes nothing, is
+  inert, and stops a save. It tries again when something is to go in it or it is to
+  be saved (`BlockField.open_again/1`). The form acknowledges no push of its blocks
+  meanwhile (`:closed_fields`), and keeps what the page sends in a draft.
 - `EditSession.Entry` orders whole-field edits and accepted Yjs updates
   on the same field. A validation overlays the session's values except
   for its own new inputs. A save takes only currently permitted versions.
@@ -297,7 +308,7 @@ its changes reach the session as registers or block ops.
    opened on. When an environment copy has replaced that, what the page typed is
    kept for review and applied nowhere (`Drafts.content_of/2`). It says which
    working copy the page showed, too. The form goes on in that one, also while the
-   page's old process still shows it (`SharedText.open_elsewhere/2`). Typing from a
+   page's old process still shows it (`SharedText.take_copy/2`). Typing from a
    copy goes in nothing else, and an entry's in no copy: ask `Drafts.shows?/2`
    before you put any in, as `take_typing/3` does. An input that was
    typed in another entry than the form shows, as a settings screen's in another

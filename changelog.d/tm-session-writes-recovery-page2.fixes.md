@@ -9,3 +9,9 @@
 - A revision open as a working copy comes back as it was after a lost connection, also in blocks you had other unsaved changes in.
 
 - "Save and close" asks first when something you typed could not be stored.
+
+- Saving a revision that is open as a working copy no longer fails when a colleague has removed one of its blocks meanwhile, and keeps what they saved in the parts the revision has as the entry had them.
+
+- A working copy you have open in two tabs closes in both when you save it in one, so that the other can't put it back over later changes.
+
+- When the server has lost the unsaved blocks of an entry and can't start on them again, the form says so and doesn't save until it can.

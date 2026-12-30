@@ -35,9 +35,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   # After the op the event gave, which goes to the block field the same way
-  defp tell_received(params, socket) do
+  defp tell_received(params, %{assigns: %{form_id: form, block_field: field}}) do
     if number = SharedText.push_number(params),
-      do: send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "push_received", number: number)
+      do: send_update(BrandoAdmin.Components.Form, id: form, event: "push_received", number: number, field: field)
   end
 
   ##

@@ -365,7 +365,10 @@ defmodule Brando.EditSession do
     :exit, _ -> nil
   end
 
-  @doc "What the working copy somebody has open in this session is of, as its drafts say it (`\"working_copy\"`), nil when nobody has one."
+  @doc """
+  What the working copy somebody has open in this session is of, as its drafts say
+  it (`"working_copy"`). Nil when nobody has it open, and once it is saved.
+  """
   @spec working_copy(pid()) :: map() | nil
   def working_copy(session) do
     GenServer.call(session, :working_copy)
@@ -599,6 +602,26 @@ defmodule Brando.EditSession do
   def rescued(session, field, group), do: GenServer.cast(session, {:rescued, self(), field, group})
 
   @doc """
+  Somebody has saved `entry` while a working copy of it is edited in `session`. The
+  entry's own session hears of it from the one who saved. A copy's goes on over the
+  rows there are now when one of its forms says so, or its save would write to rows
+  that are gone.
+  """
+  @spec saved_elsewhere(pid(), struct()) :: :ok
+  def saved_elsewhere(session, %schema{id: id}) do
+    rebase_fields(session, schema, id, :carry, %{})
+    :ok
+  end
+
+  @doc """
+  The caller has saved the working copy that is edited in `session`: it is the
+  entry now. The other forms that show it hear so, `{:edit_session_copy_saved, id}`,
+  and nobody goes on in it (`working_copy/1`).
+  """
+  @spec copy_saved(pid()) :: :ok
+  def copy_saved(session), do: GenServer.cast(session, {:copy_saved, self()})
+
+  @doc """
   This process's save, from the state it fetched with `purpose: :save`,
   failed: the session stops keeping the ops that arrived since for its rebase.
   """
@@ -734,6 +757,8 @@ defmodule Brando.EditSession do
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
+       # what the working copy that is edited here is of, `:saved` once it is
+       copy: nil,
        recovery: recovery
      }}
   end
@@ -746,6 +771,7 @@ defmodule Brando.EditSession do
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
     session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
     session = update_in(session.clients[pid], &Map.merge(&1, editor))
+    session = if session.copy == :saved, do: session, else: %{session | copy: opts[:copy] || session.copy}
     Process.put(:"$callers", opts[:callers] || [])
     session = Flush.open(session, Map.put(session.clients[pid], :recovery, opts[:recovery]))
     session = restore_entries(session, opts[:held] || %{}, pid)
@@ -831,7 +857,7 @@ defmodule Brando.EditSession do
   end
 
   def handle_call(:working_copy, _from, session),
-    do: {:reply, if(session.clients != %{}, do: session.recovery.copy), session}
+    do: {:reply, if(session.clients != %{} and session.copy != :saved, do: session.copy), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
@@ -932,6 +958,13 @@ defmodule Brando.EditSession do
     for {_, turn} <- given_up, do: Process.demonitor(turn.monitor, [:flush])
     session = %{session | turns: turns}
     {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
+  end
+
+  def handle_cast({:copy_saved, pid}, session) do
+    {_prefix, _schema, id, _language} = session.key
+    id = with {id, _content} <- id, do: id
+    PubSub.broadcast_from(Brando.pubsub(), pid, session.topic, {:edit_session_copy_saved, id})
+    {:noreply, %{session | copy: :saved}}
   end
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}

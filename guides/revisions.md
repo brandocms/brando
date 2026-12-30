@@ -26,6 +26,8 @@ Revision operations run in the entry's environment and obey the entry's
    Other editors keep working in the entry and do not see what you change in the
    working copy until you save it. Saving or activating it discards the unsaved
    changes there were when you opened it, and keeps what others have changed since.
+   What they save meanwhile shows in your working copy too, wherever the revision
+   has the same as the entry had: the blocks they add, move or remove, and their text.
    If the server restarts while the working copy is open, the unsaved block changes
    that other editors' open pages send again are kept as well.
 4. Inspect that working copy with live preview. Choose **Activate revision** when

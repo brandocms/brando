@@ -22480,6 +22480,16 @@ msgstr "Blokkmalen feilet. Sjekk applikasjonsloggen for denne oppføringen og re
 msgid "The blocks are back, as loose as they were."
 msgstr "Blokkene er tilbake, like løse som de var."
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+msgstr "Blokkene kan ikke redigeres akkurat nå. Det du har skrevet i dem, er tatt vare på som en gjenopprettingskopi. Last inn siden på nytt for å fortsette."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks can't be saved right now, and nothing was saved. Try again in a moment, or reload the page."
+msgstr "Blokkene kan ikke lagres akkurat nå, og ingenting ble lagret. Prøv igjen om litt, eller last inn siden på nytt."
+
 #: lib/brando/content/stale_blocks.ex
 #, elixir-autogen, elixir-format
 msgid "The blocks changed after you reviewed them. Review them again."
@@ -22838,6 +22848,11 @@ msgstr "Skjemaet er slettet."
 #, elixir-autogen, elixir-format
 msgid "The form has no recipients."
 msgstr "Skjemaet har ingen mottakere."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The form shows the entry as it is saved. Try again, or reload the page."
+msgstr "Skjemaet viser oppføringen slik den er lagret. Prøv igjen, eller last inn siden på nytt."
 
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
@@ -23356,6 +23371,11 @@ msgstr "Versjonen kunne ikke aktiveres. %{reasons}. Dette er låst for deg: en s
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated: a block it holds is gone, or belongs to another entry by now. Nothing was changed."
 msgstr "Revisjonen kunne ikke aktiveres: en blokk den inneholder, er borte eller tilhører en annen oppføring nå. Ingenting ble endret."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The revision could not be opened"
+msgstr "Versjonen kunne ikke åpnes"
 
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format

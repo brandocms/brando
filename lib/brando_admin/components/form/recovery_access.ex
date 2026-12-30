@@ -30,7 +30,7 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   def new(%{assigns: %{schema: schema, entry: entry, current_user: user}} = socket, params \\ %{}) do
     form = to_form(schema.changeset(entry, Map.drop(params, relations(schema)), user), [])
 
-    case SharedText.current_member(socket, form) do
+    case SharedText.rights(socket, form) do
       %{access: %{write?: true}} = member -> {:ok, member}
       _ -> :error
     end

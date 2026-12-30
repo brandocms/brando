@@ -228,13 +228,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     draft = SharedText.draft(socket)
-    copy = copy(socket)
+    copy = SharedText.copy_id(socket)
 
     if draft || copy,
       do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
   end
-
-  defp copy(%{assigns: assigns} = socket), do: if(SharedText.copy?(socket), do: assigns.private_session)
 
   defp content(socket), do: SharedText.header(socket)[:content_id]
 
@@ -268,7 +266,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   the same working copy, which can go on in another session by now.
   """
   def shows?(socket, token) do
-    copy = copy(socket)
+    copy = SharedText.copy_id(socket)
 
     case named(socket, token) do
       nil -> is_nil(copy)
@@ -324,7 +322,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       gets it back (`unasked/2`). What this form's own session goes on holding
       for its editor stays on offer;
     * `:copy` — the working copy the page showed, when its old process does so
-      still (`SharedText.open_elsewhere/2`): the form goes on in it;
+      still: the form goes on in it (`SharedText.take_copy/2`);
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
@@ -337,7 +335,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
       left? = open? && not SharedText.writes?(socket, draft)
-      copy = if copy != copy(socket), do: SharedText.open_elsewhere(socket, copy)
+      copy = if copy != SharedText.copy_id(socket), do: copy
       %{draft: if(left?, do: draft), copy: copy, created: created, streams: Drafts.streams(identity(socket), id)}
     else
       _ -> nil
@@ -831,6 +829,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def saved(socket, entry),
     do: socket |> push_event("b:recovery", %{id: socket.assigns.id, saved: true}) |> close_restored(entry)
+
+  @doc "What was restored of an old copy didn't get into the form: the copy stays, whatever is saved."
+  def not_restored(%{assigns: %{draft: %{restored: %{}} = draft}} = socket),
+    do: put_draft(socket, %{draft | restored: nil, issues: [], unavailable: [], selected: nil})
+
+  def not_restored(socket), do: socket
 
   defp close_restored(%{assigns: %{draft: %{restored: %{} = restored} = draft}} = socket, entry) do
     if draft.issues == [],

@@ -958,6 +958,17 @@ section.alert.danger {
   }
 }
 
+.blocks-closed-note {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--brando-attention-line);
+  border-radius: 6px;
+  background: var(--brando-attention);
+  color: var(--brando-attention-ink);
+  font-size: var(--brando-text-md);
+  line-height: 1.5;
+}
+
 .blocks-wrapper.is-source-locked {
   .module-datasource-selected .identifier.draggable { cursor: default; }
 
