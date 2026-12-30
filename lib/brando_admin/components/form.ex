@@ -8436,6 +8436,15 @@ defmodule BrandoAdmin.Components.Form do
     do: socket |> keep_typing_apart(apart(socket, inputs)) |> elem(1)
 
   defp take_typing(socket, inputs, number) do
+    # Nothing goes from the form of an editor who may not write it any more
+    member = SharedText.member(socket)
+
+    if member && not SharedText.may_edit?(member),
+      do: socket |> keep_typing_apart(apart(socket, inputs)) |> elem(1),
+      else: take_into_form(socket, inputs, number)
+  end
+
+  defp take_into_form(socket, inputs, number) do
     streams = socket.assigns[:stored_streams] || %{}
     # An environment copy has replaced the content the page was opened on, or a
     # settings screen shows another entry. What is there by the same names now is
