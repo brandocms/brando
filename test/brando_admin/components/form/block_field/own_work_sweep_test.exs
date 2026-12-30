@@ -107,6 +107,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       moves: [],
       binned: %{},
       rows_lost: [],
+      twice: MapSet.new(),
       half: base,
       log: [],
       accounts: accounts
@@ -251,7 +252,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     {owners, binned} = binned(op, state, owners)
     touched = for part <- parts, into: state.touched, do: {part, MapSet.put(state.touched[part] || MapSet.new(), who)}
-    %{state | ops: ops, was: now, owners: owners, touched: touched, last: last, binned: binned}
+    twice = for {{_uid, address} = part, _} <- now, pictures?(address), into: state.twice, do: part
+    %{state | ops: ops, was: now, owners: owners, touched: touched, last: last, binned: binned, twice: twice}
   end
 
   # A block that comes back has the authors it had
@@ -654,9 +656,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # A gallery with an image twice is one value here, and more than one account has
   # changed it. Saved, its pictures have ids, and each copy has the texts its own
-  # account gave them (BlockField.OwnWorkTest).
-  defp shared_pictures?(state, {_uid, address} = part) do
-    is_list(address) and List.last(address) == "gallery_objects" and touched_by(state, part) > 1
+  # account gave them (BlockField.OwnWorkTest). When one of the two is gone again,
+  # nothing here says which.
+  defp shared_pictures?(state, {uid, address} = part) do
+    cond do
+      pictures?(address) ->
+        touched_by(state, part) > 1
+
+      listed?(part) ->
+        {uid, Enum.drop(address, -1)} in state.twice and shared_pictures?(state, {uid, Enum.drop(address, -1)})
+
+      true ->
+        false
+    end
   end
 
   defp touched_by(state, {uid, address}) do
@@ -1048,11 +1060,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   # What is in a block that is gone went with it, and what is in a row that is
-  # gone is told by the list. Where a new block is comes with the block.
-  defp expected?({uid, :parent}, state, own?), do: there?(state.saved, uid) or own?.({uid, ["type"]})
+  # gone is told by the list. Where a new block is comes with the block. One that
+  # was put in a block that used to be in it has no place without the work of the
+  # colleague who took that out of it.
+  defp expected?({uid, :parent}, state, own?) do
+    out = uids_to(state.saved, state.was[{uid, :parent}], uid)
+    (there?(state.saved, uid) or own?.({uid, ["type"]})) and (out == [] or Enum.any?(out, &own?.({&1, :parent})))
+  end
 
   defp expected?({uid, address}, state, _own?) do
     there?(state.was, uid) and Enum.all?(rows_of(address), &is_map_key(state.was, {uid, &1}))
+  end
+
+  # The blocks from `from` up to the one it is in, `uid`, or none
+  defp uids_to(leaves, from, uid) do
+    up = from |> Stream.iterate(&leaves[{&1, :parent}]) |> Enum.take_while(&(&1 not in [nil, :root, uid]))
+    if up != [] and leaves[{List.last(up), :parent}] == uid, do: up, else: []
   end
 
   # A list has the rows somebody else added left out
