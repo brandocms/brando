@@ -3417,6 +3417,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
+    current = name_as_changed(current, before, key)
     {before, after_list} = name_as_held(before, after_list, current, key)
     alike? = Enum.any?([before, after_list, current], &repeated_keys?(&1, key))
     merge_named(before, after_list, current, key, alike?)
@@ -3460,6 +3461,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
+
+  # A new block can have captions without names, as a copy of one that was stored
+  # before they had any. The first change to one names them (`key_changes/6`).
+  defp name_as_changed(current, before, "gallery_object_overrides" = key) do
+    {unnamed, named} = Enum.split_with(current, &(identity(&1, key) == :none))
+    if unnamed == [], do: current, else: GalleryObjectOverride.named_as(unnamed, before) ++ named
+  end
+
+  defp name_as_changed(current, _before, _key), do: current
 
   # The objects this editor had, in the places they have between them
   defp in_current_order(after_list, before, current, "gallery_objects" = key) do
