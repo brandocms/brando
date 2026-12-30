@@ -186,12 +186,14 @@ defmodule BrandoAdmin.Components.Activity.ComparisonTest do
     defp placed(block, n),
       do: %Article.Blocks{sequence: n} |> Changeset.change() |> Changeset.put_assoc(:block, block)
 
-    # The revision holds the last block's text ref as the save left it
+    # The revision holds the last block's text ref as the save left it. A document
+    # says that it has no gallery.
     defp unloaded!(id, number) do
       revision = Repo.get_by!(Revisions.Revision, entry_id: id, revision: number)
-      {:ok, _, stored} = EntryDocument.read(revision.encoded_entry)
+      {:ok, format, stored} = EntryDocument.read(revision.encoded_entry)
       %{block: %{refs: refs}} = List.last(stored.entry_blocks)
-      assert %{gallery: %NotLoaded{}, gallery_id: nil} = Enum.find(refs, &(&1.name == "body"))
+      assert %{gallery: gallery, gallery_id: nil} = Enum.find(refs, &(&1.name == "body"))
+      assert if(format == 0, do: is_struct(gallery, NotLoaded), else: is_nil(gallery))
     end
 
     defp gallery_objects(%{block: %{refs: refs}}, name), do: Enum.find(refs, &(&1.name == name)).gallery.gallery_objects

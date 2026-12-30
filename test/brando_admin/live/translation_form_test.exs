@@ -49,6 +49,21 @@ defmodule BrandoAdmin.TranslationFormTest do
     %{module: module, source: source, target: target}
   end
 
+  # With `mode: :groups`, whoever may edit articles and no more
+  setup :editor
+
+  defp editor(%{mode: :groups, current_user: superuser}) do
+    alias Brando.Authorization.{Catalog, Scope}
+
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    rights = for {action, on} <- [access: :backend, read: Article, update: Article], do: Catalog.get(action, on).key
+    {editor, _group} = group_member!(Scope.standalone(superuser), rights)
+    %{conn: log_in_user(build_conn(), editor)}
+  end
+
+  defp editor(_c), do: :ok
+
   def load(id) do
     {:ok, entry} = SyncTest.get_article(%{matches: %{id: id}, preload: Brando.Blueprint.preloads_for(Article)})
     entry
@@ -206,21 +221,24 @@ defmodule BrandoAdmin.TranslationFormTest do
   end
 
   # Set past the form while the resync it queues has not run
-  test "a block's anchor and a text's style set since the version was computed stay", %{conn: conn} = c do
-    version = change_source(c)
-    [%{block: %{refs: [ref]} = block}] = load(c.target.id).entry_blocks
-    Repo.update!(Ecto.Changeset.change(block, anchor: "intro", description: "Our intro"))
-    Repo.update!(Ecto.Changeset.change(ref, data: %{ref.data | data: %{ref.data.data | type: :lede}}))
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "a block's anchor and a text's style set since the version was computed stay, #{mode}", %{conn: conn} = c do
+      version = change_source(c)
+      [%{block: %{refs: [ref]} = block}] = load(c.target.id).entry_blocks
+      Repo.update!(Ecto.Changeset.change(block, anchor: "intro", description: "Our intro"))
+      Repo.update!(Ecto.Changeset.change(ref, data: %{ref.data | data: %{ref.data.data | type: :lede}}))
 
-    view = open(conn, c.target.id)
-    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-    save(view)
+      view = open(conn, c.target.id)
+      await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+      save(view)
 
-    saved = load(c.target.id)
-    assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
+      saved = load(c.target.id)
+      assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
 
-    assert [%{block: %{anchor: "intro", description: "Our intro", refs: [%{data: %{data: %{type: :lede}}}]}}, _] =
-             saved.entry_blocks
+      assert [%{block: %{anchor: "intro", description: "Our intro", refs: [%{data: %{data: %{type: :lede}}}]}}, _] =
+               saved.entry_blocks
+    end
   end
 
   # A card links to an article translated after the translation was made:
@@ -308,20 +326,23 @@ defmodule BrandoAdmin.TranslationFormTest do
     assert has_element?(view, "input[name='article[year]'][value='2024']")
   end
 
-  test "a source change during editing is reported and loaded after the save", %{conn: conn} = c do
-    change_source(c)
-    view = open(conn, c.target.id)
-    await_selector(view, "input[name='translation_review[version_id]']")
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "a source change during editing is reported and loaded after the save, #{mode}", %{conn: conn} = c do
+      change_source(c)
+      view = open(conn, c.target.id)
+      await_selector(view, "input[name='translation_review[version_id]']")
 
-    # Meanwhile the source changes the year again.
-    {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
+      # Meanwhile the source changes the year again.
+      {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
 
-    save_and_stay(view)
+      save_and_stay(view)
 
-    await_selector(view, ".translation-notice")
-    assert load(c.target.id).year == 2024
-    # The newer version is back in the form, unsaved.
-    await_selector(view, "input[name='article[year]'][value='2030']")
+      await_selector(view, ".translation-notice")
+      assert load(c.target.id).year == 2024
+      # The newer version is back in the form, unsaved.
+      await_selector(view, "input[name='article[year]'][value='2030']")
+    end
   end
 
   test "a structural change without text work is shown too", %{conn: conn} = c do
@@ -1363,9 +1384,19 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     def first_block_uid(c), do: hd(load(c.target.id).entry_blocks).block.uid
 
+    # It stops by itself once its last editor has left, so it may be gone by now
     def stop_session(c) do
-      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")),
-        do: GenServer.stop(pid, :normal)
+      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")) do
+        ref = Process.monitor(pid)
+
+        try do
+          GenServer.stop(pid, :normal)
+        catch
+          :exit, {:noproc, _} -> :ok
+        end
+
+        assert_receive {:DOWN, ^ref, _, _, _}
+      end
     end
 
     # The source adds another block and changes the year again.
@@ -1640,6 +1671,46 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       other |> with_target(cid_of(other, "#article_form-el")) |> render_hook("blur", %{})
       assert shown_quotes(other) == ["One by other", "Two by view"]
+    end
+
+    # A version's rows are named by their place in it, so the first new row of
+    # two lists has one name (`EntryRows.saved_keys/2`)
+    test "the new rows of two lists keep their own notes and uploads once they are saved", %{conn: conn} = c do
+      %{current_user: user} = c
+      rows = %{items: [%{label: "Ny rad"}], quotes: [%{text: "Nytt sitat"}]}
+      c.source.id |> load() |> Article.changeset(rows, user) |> Repo.update!()
+      view = open_version(conn, c.target.id, change_source(c))
+      article = quote_params(view)["article"]
+      assert [%{"_key" => key}] = FormRows.rows(article, "items")
+      assert [%{"_key" => ^key}] = FormRows.rows(article, "quotes")
+
+      [on_item, on_quote] =
+        for path <- ["items.#{key}.label", "quotes.#{key}.text"] do
+          {:ok, note, _} = Brando.Notes.create_thread(Article, c.target.id, user, %{body: "Shorter?", field_path: path})
+          note
+        end
+
+      save_and_stay(view)
+      %{items: [item], quotes: [quote]} = load(c.target.id)
+      assert Repo.reload!(on_item).field_path == "items.id-#{item.id}.label"
+      assert Repo.reload!(on_quote).field_path == "quotes.id-#{quote.id}.text"
+
+      # It was under way during the save
+      image = Factory.insert(:image, creator: user, status: :processed, path: "images/ferry.jpg")
+
+      upload = %{
+        "kind" => "entry_field",
+        "singular" => "article",
+        "field" => "cover",
+        "path" => ["items", 0],
+        "row_key" => key,
+        "expected_asset_id" => "none"
+      }
+
+      send(view.pid, {:asset_ready, upload, image})
+      save_and_stay(view)
+      assert [%{cover_id: cover_id}] = load(c.target.id).items
+      assert cover_id == image.id
     end
 
     # `other` has typed in the first of three quotes when `view` saves, and is
@@ -2593,7 +2664,8 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     await_selector(view, "input[name='article[year]'][value='2030']")
     saved = load(c.target.id)
     assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
-    stop_session(c)
+    # A form that is still open when its session ends begins another
+    kill_live(view)
   end
 
   # Translate with AI reads the work of the version the form holds, and

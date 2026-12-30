@@ -11,6 +11,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   alias Brando.Authorization.Engine
   alias Brando.Content.Proposals.Pending
   alias Brando.Tenant.Topic
+  alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Phoenix.PubSub
 
@@ -599,9 +600,13 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_asset_delivery_info(_, socket), do: {:cont, socket}
 
   # An upload started in a new row names the key the row had then; a save
-  # since has given the row an id, which the form names it by now.
-  defp saved_row(%{"row_key" => "new-" <> _ = key} = target, socket),
-    do: %{target | "row_key" => Map.get(socket.assigns[:saved_row_keys] || %{}, key, key)}
+  # since has given the row an id, which the form names it by now. The form
+  # does this itself for its own fields. A transformer's uploads go to it.
+  defp saved_row(%{"kind" => "transformer_" <> _, "component_id" => id, "row_key" => "new-" <> _ = key} = target, socket)
+       when is_binary(id) do
+    field = id |> String.split("-transformer-") |> List.last()
+    %{target | "row_key" => EntryRows.saved_key(socket.assigns[:saved_row_keys], [field], key)}
+  end
 
   defp saved_row(target, _socket), do: target
 
@@ -772,7 +777,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       event: "upload_complete",
       asset: image,
       ref: Map.get(target, "ref"),
-      row_key: Map.get(target, "row_key")
+      row_key: Map.get(target, "row_key"),
+      expected_asset_id: Map.get(target, "expected_asset_id")
     )
 
     # Subscribing is only half of it — the processed struct still needs somewhere

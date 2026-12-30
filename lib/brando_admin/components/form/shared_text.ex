@@ -13,12 +13,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.BlockIdentity
+  alias Brando.Content.RefGuard
   alias Brando.EditSession
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Recovery
   alias Brando.EditSession.Rows, as: Registers
   alias Brando.EditSession.Text
+  alias Brando.EntryDocument
   alias Brando.Type.I18nString
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.SharedText.Inputs
@@ -59,7 +63,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def recover_creation(_, _), do: :unchanged
 
-  @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/2`)."
+  @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/3`)."
   def copy?(socket), do: copy_id(socket) != nil
 
   @doc "What the session of the working copy the form shows is called, which `take_copy/2` takes. Nil when it shows none."
@@ -74,26 +78,44 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   The copy keeps which operations of the entry's session it replaced
   (`:replaced`): the ones this editor had seen in the entry's fields, and the
   ones the blocks held. Its save settles those there too, and leaves what others
-  have done since. A recovery copy of a working copy names them, so the
+  have done since. What the copy leaves as the entry has it isn't replaced, whoever
+  has unsaved work there: a field, a list or a field in a row that is not in
+  `params`, which restore the revision (`Brando.Revisions.restore_params/4`), and a
+  block field or a field in a block that `revision` says nothing of
+  (`EntryDocument.says?/2`) or that a save by this editor puts back
+  (`Brando.Content.RefGuard`). An operation on several fields of a block stays when
+  the copy leaves one of them. A recovery copy of a working copy names the operations, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
   A server restart moves it for the blocks: another editor's page sends its
   changes again as new operations, which the copy did not replace.
   """
-  def open_copy(socket, copy \\ nil) do
-    replaced =
+  def open_copy(socket, revision, params, copy \\ nil) do
+    seen =
       cond do
-        copy -> replaced(socket, replaced_in(copy))
-        copy?(socket) -> socket.assigns.replaced
-        true -> replaced(socket, fn _operation -> true end)
+        copy -> seen(socket, replaced_in(copy))
+        copy?(socket) -> socket.assigns.replaced.seen
+        true -> seen(socket, fn _operation -> true end)
       end
 
-    socket |> detach() |> assign(replaced: replaced, private_session: "copy-" <> Ecto.UUID.generate())
+    socket
+    |> detach()
+    |> assign(replaced: replaced(seen, revision, params, socket.assigns.current_user))
+    |> assign(private_session: "copy-" <> Ecto.UUID.generate())
   end
 
   defp replaced_in(copy), do: &(Brando.Drafts.checksum(&1) in (copy["replaced"] || []))
 
-  @doc "What the working copy the form `form_id` shows replaced in the entry's session, or `nil`."
-  def replaced_by(form_id), do: Process.get({__MODULE__, form_id})[:replaced]
+  @doc """
+  What a revision replaces in the entry's session when it is activated while the
+  form `form_id` shows a working copy, of it or of another one: a function of the
+  revision and the params that restore it. `nil` when the form shows none.
+  """
+  def replaced_by(form_id) do
+    case Process.get({__MODULE__, form_id}) do
+      %{replaced: %{seen: seen}, user: user} -> &replaced(seen, &1, &2, user)
+      _ -> nil
+    end
+  end
 
   @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
   def show_entry(socket),
@@ -106,13 +128,53 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     socket
   end
 
-  defp replaced(%{assigns: assigns} = socket, seen?) do
+  # What there was in the entry's session when the first of the copies was
+  # opened, with what each operation changed
+  defp seen(%{assigns: assigns} = socket, seen?) do
     session = EditSession.whereis(EditSession.ref_for(assigns.entry))
     fields = if copy?(socket), do: session_operations(session), else: operations(socket)
+    names = fields |> Registers.registers() |> Registers.names()
+
+    blocks =
+      for %{name: field} <- assigns.form_blueprint.blocks,
+          {id, uid, address, markup?} <- block_operations(session, field),
+          seen?.(id),
+          do: {id, :"entry_#{field}", uid, address, markup?}
+
+    fields =
+      for {key, %{operation: operation} = held} <- fields,
+          seen?.(operation),
+          do: {key, address(key, held, names), operation}
+
+    %{fields: fields, blocks: blocks}
+  end
+
+  # An input that this editor may not have goes by a name that no row has: the
+  # copy replaces what is in it with the row alone
+  defp address(key, %{withheld?: true}, names),
+    do: key |> Registers.address(names) |> List.replace_at(-1, :withheld)
+
+  defp address(key, _held, names) when is_row_key(key), do: Registers.address(key, names)
+  defp address(key, _held, _names), do: [Entry.parent(key)]
+
+  defp replaced(seen, revision, params, user) do
+    fields = for {_id, field, _uid, _address, _markup?} <- seen.blocks, uniq: true, do: field
+    blocks = Map.new(fields, &{&1, BlockIdentity.index(revision && Map.get(revision, &1))})
+    put_back? = not RefGuard.may_change_markup?(user)
+
+    says? = fn {_id, field, uid, address, markup?} ->
+      block = blocks[field][uid]
+      block = if markup? and put_back?, do: RefGuard.without_markup(block), else: block
+      EntryDocument.says?(revision, [field]) and EntryDocument.says?(block, address)
+    end
+
+    unsaid = for operation <- seen.blocks, not says?.(operation), into: MapSet.new(), do: elem(operation, 0)
 
     %{
-      fields: for({key, %{operation: operation}} <- fields, seen?.(operation), into: %{}, do: {key, operation}),
-      blocks: for(id <- block_operations(session, assigns.form_blueprint.blocks), seen?.(id), into: MapSet.new(), do: id)
+      seen: seen,
+      fields:
+        Map.new(for({key, address, operation} <- seen.fields, EntryDocument.says?(params, address), do: {key, operation})),
+      blocks: for({id, _, _, _, _} <- seen.blocks, id not in unsaid, into: MapSet.new(), do: id)
     }
   end
 
@@ -123,14 +185,38 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  defp block_operations(nil, _blocks), do: []
+  # Each with the block it is in, what of that it changed, and whether that is markup
+  defp block_operations(session, field) do
+    case session && EditSession.fetch(session, field) do
+      {:ok, %{state: %{authors: authors, diffs: diffs, order: order}}} ->
+        for {uid, marks} <- authors,
+            {part, operations} <- Authors.from_block(marks),
+            %{id: id} <- operations,
+            do: {id, uid, part |> steps() |> List.flatten(), markup?(part, diffs[uid], uid in order)}
 
-  defp block_operations(session, blocks) do
-    for %{name: field} <- blocks,
-        {:ok, %{state: state}} <- [EditSession.fetch(session, field)],
-        id <- Ops.operation_ids(state),
-        do: id
+      _ ->
+        []
+    end
   end
+
+  # As `EntryDocument.says?/2` takes it. A block's address names a list with the
+  # row in it. What isn't in a field (that it is new, or where it is) has none.
+  defp steps(address) when is_list(address), do: Enum.map(address, &with({list, row} <- &1, do: [list, row]))
+  defp steps(_part), do: []
+
+  # By the type the ref has now: a gallery has a class too, which is not markup
+  defp markup?(part, diff, true), do: markup?(part, diff["block"], false)
+
+  defp markup?(part, diff, false) when is_list(part) do
+    with {ref, ["data", "data", field | _]} <- Enum.split_while(part, &(&1 != "data")),
+         {:ok, type} <- Ops.fetch_part(diff, ref ++ ["data", "type"]) do
+      field in Enum.map(RefGuard.markup_fields(type), &to_string/1)
+    else
+      _ -> false
+    end
+  end
+
+  defp markup?(_part, _diff, _root?), do: false
 
   defp creation_scope(%{assigns: assigns}),
     do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
@@ -283,7 +369,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def take_copy(%{assigns: %{entry: %schema{}}} = socket, id) do
     with session when is_pid(session) <- EditSession.whereis(EditSession.ref(schema, id)),
          %{"revision" => revision} = copy <- EditSession.working_copy(session) do
-      replaced = replaced(socket, replaced_in(copy))
+      # The note says what is left out by the revision already
+      replaced = socket |> seen(replaced_in(copy)) |> replaced(nil, nil, socket.assigns.current_user)
       {:ok, socket |> detach() |> assign(private_session: id, working_copy: revision, replaced: replaced)}
     else
       _ -> :gone

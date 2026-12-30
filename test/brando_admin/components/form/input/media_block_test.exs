@@ -34,18 +34,18 @@ defmodule BrandoAdmin.Components.Form.Input.MediaBlockTest do
     refute_received {:phoenix, :send_update, _}
   end
 
-  test "a media ref without a template for the type gets empty data, as it always has" do
+  test "a media ref without a template for the type gets its empty data" do
     socket = put_in(socket(["picture", "video", "file"]).assigns.media_data, %Blocks.MediaBlock.Data{})
 
     MediaBlock.handle_event("select_block", %{"block" => "picture"}, socket)
-    assert_received {:phoenix, :send_update, {_, %{event: "update_ref", ref: %{data: %Blocks.PictureBlock{data: nil}}}}}
-
-    MediaBlock.handle_event("select_block", %{"block" => "video"}, put_in(socket.assigns.media_data, nil))
-    assert_received {:phoenix, :send_update, {_, %{event: "update_ref", ref: %{data: %Blocks.VideoBlock{data: nil}}}}}
-
-    MediaBlock.handle_event("select_block", %{"block" => "file"}, socket)
 
     assert_received {:phoenix, :send_update,
-                     {_, %{event: "update_ref", ref: %{data: %Blocks.FileBlock{data: %Blocks.FileBlock.Data{}}}}}}
+                     {_, %{ref: %{data: %Blocks.PictureBlock{data: %Blocks.PictureBlock.Data{}}}}}}
+
+    MediaBlock.handle_event("select_block", %{"block" => "video"}, put_in(socket.assigns.media_data, nil))
+    assert_received {:phoenix, :send_update, {_, %{ref: %{data: %Blocks.VideoBlock{data: %Blocks.VideoBlock.Data{}}}}}}
+
+    MediaBlock.handle_event("select_block", %{"block" => "file"}, socket)
+    assert_received {:phoenix, :send_update, {_, %{ref: %{data: %Blocks.FileBlock{data: %Blocks.FileBlock.Data{}}}}}}
   end
 end

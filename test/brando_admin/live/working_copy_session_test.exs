@@ -13,7 +13,12 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
+  alias Brando.ProposalFixtures
+  alias Brando.Revisions
+  alias Brando.StoredVersions
   alias Brando.SyncTest.Article
+  alias Brando.Test.Users
+  alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.SharedText
 
   setup :two_editors
@@ -61,6 +66,32 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     save(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the copy</p>", "<p>In the copy too</p>"]
     assert Repo.reload!(c.article).title == "In the copy"
+  end
+
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "stored as a revision, the copy leaves everybody's work as it was, #{mode}", c do
+      opened(c)
+      type(c.a, "two", "<p>In the copy</p>")
+      describe(c.b, "two", "By Bob, meanwhile")
+      await(fn -> unsaved(c.article, "two") == [c.bob.id] end)
+      before = state(c.article)
+
+      c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("store_revision", %{})
+      await(fn -> match?({:ok, _}, Revisions.get_document(Article, c.article.id, 2)) end)
+      {:ok, {%{active: false}, copy}} = Revisions.get_document(Article, c.article.id, 2)
+
+      assert [_, %{block: %{refs: [%{data: %{data: %{text: "<p>In the copy</p>"}}}], description: nil}}, _] =
+               copy.entry_blocks
+
+      # Neither has saved anything, and Bob has heard of nothing
+      assert state(c.article) == before
+      assert {shown_text(c.b, "two"), description(c.b, "two")} == {"<p>two</p>", "By Bob, meanwhile"}
+      assert hd(stored(c.article)) == {"one", nil, "<p>Moved on</p>"}
+      for view <- [c.a, c.b], do: await(fn -> render(view) =~ ~s(draft-save-state" data-state="dirty") end)
+      assert form_assigns(c.a).working_copy != nil
+      assert unsaved(c.article, "two") == [c.bob.id]
+    end
   end
 
   @tag :capture_log
@@ -665,6 +696,251 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
         assert {"two", nil, "<p>Before</p>"} in stored(c.article)
       end
     end
+  end
+
+  describe "a slot that a revision has another kind of media in" do
+    # The block `slot`, whose module takes a picture or a video in it
+    setup c do
+      data = %{available_blocks: ["picture", "video"], template_picture: %{}, template_video: %{}}
+      empty = %{"available_blocks" => ["picture", "video"], "template_picture" => %{}, "template_video" => %{}}
+      add_slot!(c, %{type: "media", data: data}, %{"type" => "media", "data" => empty})
+      %{empty: stored_slot(c.article)}
+    end
+
+    # The block `slot` with `data` in the one ref of its module
+    defp add_slot!(c, definition, data) do
+      module =
+        ProposalFixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [ProposalFixtures.ref("it", definition)])
+
+      ref = %{"uid" => "slot-ref", "name" => "it", "data" => data}
+      add_root!(c, %{"uid" => "slot", "type" => "module", "module_id" => module.id, "refs" => [ref]})
+    end
+
+    defp stored_slot(article) do
+      rows = EditSession.saved_rows(Article, article.id).blocks
+      Enum.find_value(rows, &(&1.block.uid == "slot" && hd(&1.block.refs).data))
+    end
+
+    # Revision 0 has `data` in the slot
+    defp revision_with!(article, data) do
+      entry = Article |> Repo.get!(article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+
+      StoredVersions.revision!(%{entry | title: "Then"}, 0, fn entry ->
+        at = Enum.find_index(entry.entry_blocks, &(&1.block.uid == "slot"))
+        change = fn row -> update_in(row.block.refs, fn [ref] -> [%{ref | data: data}] end) end
+        %{entry | entry_blocks: List.update_at(entry.entry_blocks, at, change)}
+      end)
+    end
+
+    @kind ~w(entry_block block refs 0 data type)
+    @alt ~w(entry_block block refs 0 data data alt)
+
+    defp in_slot(view, path), do: view |> render() |> form_params("#entry_block_form-slot") |> get_in(path)
+
+    defp pick_picture(view) do
+      slot = "#block-slot-ref-media-wrapper"
+      await(fn -> has_element?(view, slot) end)
+      view |> with_target(cid_of(view, slot)) |> render_click("select_block", %{"block" => "picture"})
+      await(fn -> in_slot(view, @kind) == "picture" end)
+    end
+
+    for kind <- ["video", "media"] do
+      test "keeps the revision's (#{kind}), whatever a colleague had typed in the picture it had", c do
+        video = %Blocks.VideoBlock{type: "video", data: %Blocks.VideoBlock.Data{title: "Then"}}
+        revision_with!(c.article, if(unquote(kind) == "video", do: video, else: c.empty))
+        pick_picture(c.a)
+        save(c.a)
+        assert %Blocks.PictureBlock{} = stored_slot(c.article)
+        await(fn -> in_slot(c.b, @kind) == "picture" end)
+        Brando.EditSessionEditors.set(c.b, "slot", @alt, "By Bob")
+        await(fn -> in_slot(c.a, @alt) == "By Bob" end)
+
+        load_revision(c.a, 0)
+        assert in_slot(c.a, @kind) == unquote(kind)
+        save(c.a)
+        for view <- [c.a, c.b], do: await(fn -> in_slot(view, @kind) == unquote(kind) end)
+        assert unsaved(c.article, "slot") == []
+        save(c.b)
+        assert stored_slot(c.article).type == unquote(kind)
+      end
+    end
+
+    test "is empty again when the picture its editor picked is replaced by the revision", c do
+      revision_with!(c.article, c.empty)
+      pick_picture(c.a)
+      load_revision(c.a, 0)
+      assert in_slot(c.a, @kind) == "media"
+      save(c.a)
+      settle(c.a)
+      for view <- [c.a, c.b], do: await(fn -> in_slot(view, @kind) == "media" end)
+      save(c.a)
+      assert stored_slot(c.article).type == "media"
+    end
+  end
+
+  describe "markup that only a superuser may change" do
+    @markup ~w(entry_block block refs 0 data data text)
+    @class ~w(entry_block block refs 0 data data class)
+    @rights ~w(brando.admin.access brando.synctest_articles.read brando.synctest_articles.update
+               brando.synctest_articles.publish)
+
+    # Ann is a superuser, as Bob is. This editor is not.
+    defp open_as_editor(c) do
+      kill_live(c.a)
+      editor = Users.insert_user([role: :editor] ++ if(c[:mode] == :groups, do: [permissions: @rights], else: []))
+      Phoenix.ConnTest.build_conn() |> log_in_user(editor) |> open(c.article)
+    end
+
+    defp html(text), do: %Blocks.HtmlBlock{type: "html", data: %Blocks.HtmlBlock.Data{text: text}}
+
+    # Revision 0 has other markup than the entry, where Bob has typed some
+    defp over_bobs_markup(c) do
+      add_slot!(c, %{type: "html", data: %{text: ""}}, %{"type" => "html", "data" => %{"text" => "<b>Stored</b>"}})
+      revision_with!(c.article, html("<b>Then</b>"))
+      Brando.EditSessionEditors.set(c.b, "slot", @markup, "<b>By Bob</b>")
+      await(fn -> unsaved(c.article, "slot") == [c.bob.id] end)
+    end
+
+    for mode <- [:legacy, :groups], way <- [:saved, :activated] do
+      @tag mode: mode
+      test "stays unsaved when an editor's copy is #{way}, #{mode}", c do
+        over_bobs_markup(c)
+        a = open_as_editor(c)
+        load_revision(a, 0)
+        assert in_slot(a, @markup) =~ "Stored"
+        if unquote(way) == :saved, do: save(a), else: drawer(a, "activate_revision", %{"value" => 0})
+        await(fn -> Repo.reload!(c.article).title == "Then" end)
+        assert stored_slot(c.article).data.text == "<b>Stored</b>"
+
+        await(fn -> title(c.b) == "Then" end)
+        assert unsaved(c.article, "slot") == [c.bob.id]
+        assert in_slot(c.b, @markup) =~ "By Bob"
+        save(c.b)
+        assert stored_slot(c.article).data.text == "<b>By Bob</b>"
+      end
+    end
+
+    test "is replaced by a superuser's copy, which writes it", c do
+      over_bobs_markup(c)
+      load_revision(c.a, 0)
+      assert in_slot(c.a, @markup) =~ "Then"
+      save(c.a)
+      assert stored_slot(c.article).data.text == "<b>Then</b>"
+      assert unsaved(c.article, "slot") == []
+      for view <- [c.a, c.b], do: await(fn -> in_slot(view, @markup) =~ "Then" end)
+    end
+
+    # An SVG's class is markup, and a gallery's is not
+    for {now, kind} <- [{"gallery", "svg"}, {"svg", "gallery"}] do
+      test "is not what a slot had in it, #{now}, when the revision has #{kind} there", c do
+        kinds = %{available_blocks: ["gallery", "svg"], template_gallery: %{}, template_svg: %{code: "<svg></svg>"}}
+        svg = %Blocks.SvgBlock{type: "svg", data: %Blocks.SvgBlock.Data{code: "<svg></svg>", class: "then"}}
+        gallery = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{class: "then"}}
+        stored = if unquote(now) == "svg", do: %{"code" => "<svg></svg>", "class" => "now"}, else: %{"class" => "now"}
+        add_slot!(c, %{type: "media", data: kinds}, %{"type" => unquote(now), "data" => stored})
+        revision_with!(c.article, if(unquote(kind) == "svg", do: svg, else: gallery))
+        Brando.EditSessionEditors.set(c.b, "slot", @class, "by-bob")
+        await(fn -> unsaved(c.article, "slot") == [c.bob.id] end)
+
+        a = open_as_editor(c)
+        load_revision(a, 0)
+        assert in_slot(a, @kind) == unquote(kind)
+        save(a)
+        for view <- [a, c.b], do: await(fn -> in_slot(view, @kind) == unquote(kind) end)
+        assert unsaved(c.article, "slot") == []
+      end
+    end
+  end
+
+  # A revision with the blocks the entry has now
+  defp moved_on(c) do
+    number = revision!(c.article, c.ann)
+    type_title(c.a, "Moved on")
+    save(c.a)
+    number
+  end
+
+  # Ann's changes to the order of the entry's blocks, one of them undone, and a
+  # new block she took out again
+  defp rearrange(view) do
+    before = roots(view)
+    in_field(view, "reposition", %{"uid" => "one", "old" => 0, "new" => 2})
+    assert roots(view) == ~w(two three one)
+    in_field(view, "undo_structure")
+    assert roots(view) == before
+
+    blocks(view, event: "duplicate_block", uid: "two")
+    await(fn -> length(roots(view)) == 4 end)
+    [new] = roots(view) -- before
+    blocks(view, event: "delete_block", uid: new)
+    await(fn -> has_element?(view, "[data-testid=block-bin]") end)
+
+    # Last, so that it can be made again
+    in_field(view, "reposition", %{"uid" => "one", "old" => 0, "new" => 2})
+    in_field(view, "undo_structure")
+    assert roots(view) == before
+  end
+
+  # None of it can be put in the copy
+  defp nothing_to_redo(view) do
+    refute has_element?(view, "[data-testid=block-bin]")
+
+    for event <- ~w(redo_structure undo_structure) do
+      in_field(view, event)
+      assert roots(view) == ~w(one two three)
+    end
+  end
+
+  defp in_field(view, event, params \\ %{}) do
+    view |> with_target(cid_of(view, "[data-undo]")) |> render_hook(event, params)
+    settle(view)
+  end
+
+  defp roots(view),
+    do: ~r/id="base-(?!block-)([^"]+)"/ |> Regex.scan(render(view), capture: :all_but_first) |> List.flatten()
+
+  test "what was undone and taken out in the entry can't be put in a copy that is restored", c do
+    number = moved_on(c)
+    load_revision(c.a, number)
+    type_title(c.a, "In the copy")
+    copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
+    assert Map.keys(edits(copy)) == [["title"]]
+    kill_live(c.a)
+
+    a = open(c.conn, c.article)
+    rearrange(a)
+    a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
+    await(fn -> title(a) == "In the copy" and shown_text(a, "one") == "<p>one</p>" end)
+    settle(a)
+    nothing_to_redo(a)
+  end
+
+  test "nor in one that another tab hands over", c do
+    number = moved_on(c)
+    kill_live(c.a)
+    a = open_tab(c, "tab-a")
+    rearrange(a)
+
+    b = open_tab(c, "tab-b")
+    take_over(b, a)
+    load_revision(b, number)
+    take_over(a, b)
+    await(fn -> title(a) == "Blocks" end)
+    nothing_to_redo(a)
+  end
+
+  defp open_tab(c, tab) do
+    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+    c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
+  end
+
+  # `to` presses Edit here, and `from`'s browser answers with what it has typed
+  defp take_over(to, from) do
+    to |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    assert_push_event(from, "b:recovery", %{release: true}, 5_000)
+    hand_typing(from, "article_form", [])
+    await(fn -> not has_element?(to, ~s([data-testid="tab-notice"])) end)
+    settle(to)
   end
 
   test "activating a revision that is open as a working copy drops what the copy replaced", c do

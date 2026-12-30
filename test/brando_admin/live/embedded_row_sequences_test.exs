@@ -377,6 +377,38 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     shown.(["Three", "", "Two"])
   end
 
+  # The page draws the rows an edit changed, and then the list's revision
+  # (`Form.Rows.Page`). It can be read between the two.
+  describe "a save by a page that has drawn a colleague's change, and not its revision," do
+    for {change, [first, then]} <- [
+          typing: [["One", "Two by B", "Three"], ["One", "Two by B, on", "Three"]],
+          new_row: [["One", "Two", "Three", "Four"], ["One", "Two", "Three", "Four, on"]],
+          move: [["Three", "One", "Two"], ["Two", "Three", "One"]]
+        ] do
+      @tag change: change, first: first, then: then
+      test "leaves what the colleague does next: #{change}", c do
+        {a, b} = editors(c)
+        drawn = params(a)["_rows_rev"]
+        if c.change == :new_row, do: add(b)
+        next(b, c.change, c.first)
+        await(fn -> headings(a) == c.first end)
+        between = Map.put(params(a), "_rows_rev", drawn)
+
+        next(b, c.change, c.then)
+        await(fn -> headings(a) == c.then end)
+        a |> target() |> render_hook("save_redirect_target", %{})
+        a |> element(@form) |> render_submit(with_operation(between, a))
+        render(a)
+        assert stored_headings(c.entry) == c.then
+        for view <- [a, b], do: await(fn -> headings(view) == c.then end)
+      end
+    end
+
+    defp next(view, :typing, [_, text, _]), do: change(view, heading(1), text)
+    defp next(view, :new_row, [_, _, _, text]), do: change(view, heading(3), text)
+    defp next(view, :move, _), do: move(view, [2, 0, 1])
+  end
+
   # The name a row has until it is stored is known only while somebody has it open
   test "a note on a field in a new row goes by the stored row once either editor saves", c do
     {a, b} = editors(c)
@@ -398,6 +430,57 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert [%{id: id, heading: "Zero"} | _] = stored(c.entry)
     assert Repo.reload!(on_row).field_path == "sections.id-#{id}.heading"
     assert Repo.reload!(by_place).field_path == "sections.0.heading"
+  end
+
+  # The composer keeps the name the row had when it opened
+  for saver <- [:a, :b] do
+    @tag saver: saver
+    test "a note begun on a new row that #{saver} has saved since goes by the stored row", c do
+      {a, b} = editors(c)
+      insert(a, 0)
+      change(a, heading(0), "Zero")
+      await(fn -> headings(b) == ["Zero", "One", "Two", "Three"] end)
+      drawer = with_target(b, cid_of(b, "#brochure_form-notes"))
+      path = "sections.#{b |> posted() |> hd() |> key()}.heading"
+      render_hook(drawer, "compose", %{"field_path" => path})
+
+      save(%{a: a, b: b}[c.saver])
+      assert [%{id: id, heading: "Zero"} | _] = stored(c.entry)
+      render_hook(drawer, "create", %{"note" => %{"body" => "Shorter?"}})
+      path = "sections.id-#{id}.heading"
+      await(fn -> Enum.map(Brando.Notes.list_threads(Brochure, c.entry.id), & &1.field_path) == [path] end)
+      assert_push_event(b, "b:notes", %{fields: %{^path => %{count: 1}}})
+    end
+  end
+
+  # A save reserves the row's id before it writes, and can then be refused
+  test "a note begun on a new row whose save was refused goes by the row's name until it is stored", c do
+    {a, b} = editors(c)
+    insert(a, 0)
+    change(a, heading(0), "Zero")
+    await(fn -> headings(b) == ["Zero", "One", "Two", "Three"] end)
+    held = fn -> EditSession.text(session(c.entry), :operations)[{:member, [:sections], hd(posted(a))["_key"], nil}] end
+
+    :sys.replace_state(a.pid, fn state ->
+      Process.put({:rows_test, :prepare_update}, &Ecto.Changeset.add_error(&1, :title, "refused at the write"))
+      state
+    end)
+
+    save(a)
+    assert %{row_id: id} = held.()
+    assert is_binary(id)
+
+    drawer = with_target(b, cid_of(b, "#brochure_form-notes"))
+    path = "sections.#{b |> posted() |> hd() |> key()}.heading"
+    render_hook(drawer, "compose", %{"field_path" => path})
+    render_hook(drawer, "create", %{"note" => %{"body" => "Shorter?"}})
+    settle(b)
+    paths = fn -> Enum.map(Brando.Notes.list_threads(Brochure, c.entry.id), & &1.field_path) end
+    assert paths.() == [path]
+
+    save(b)
+    assert [%{id: ^id, heading: "Zero"} | _] = stored(c.entry)
+    assert paths.() == ["sections.id-#{id}.heading"]
   end
 
   describe "an image for a row" do
@@ -1666,6 +1749,37 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       save(a)
       assert stored_labels(c.entry) == [["2b by B", "2a"], ["1b"]]
       assert stored_headings(c.entry) == ["Two", "One"]
+    end
+
+    # Revision 1 is from before links had a label, and its second section from
+    # before sections had links. It has neither the last link nor the last section.
+    @tag sections: [
+           %{heading: "One", links: [%{label: "1a"}, %{label: "1b"}]},
+           %{heading: "Two", links: [%{label: "2a"}, %{label: "2b"}]},
+           %{heading: "Three", links: [%{label: "3a"}]}
+         ]
+    test "leaves a colleague's unsaved work in what the rows of a revision lack", c do
+      {a, b} = editors(c, "custom")
+      label = fn row, link -> ["sections", "#{row}", "links", "#{link}", "label"] end
+      for {row, link} <- [{0, 0}, {0, 1}, {1, 0}, {2, 0}], do: change(b, label.(row, link), "By B")
+      change(b, heading(0), "One by B")
+      change(b, ["sections", "1", "drop_links_ids"], ["1"])
+      await(fn -> labels(a) == [["By B", "By B"], ["By B"], ["By B"]] end)
+
+      [one, two, _] = c.entry.sections
+      revision = %{c.entry | sections: [%{one | links: [Map.delete(hd(one.links), :label)]}, Map.delete(two, :links)]}
+      load = [id: "brochure_form", action: :load_working_copy, revision: 1, revision_entry: revision]
+      Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form, load)
+      await(fn -> labels(a) == [["1a"], ["2a", "2b"]] end)
+      change(a, heading(1), "Two in the copy")
+      save(a)
+
+      assert stored_labels(c.entry) == [["1a"], ["2a", "2b"]]
+      assert stored_headings(c.entry) == ["One", "Two in the copy"]
+      for view <- [a, b], do: await(fn -> labels(view) == [["By B"], ["By B"]] end)
+      for view <- [a, b], do: assert(headings(view) == ["One", "Two in the copy"])
+      save(b)
+      assert stored_labels(c.entry) == [["By B"], ["By B"]]
     end
 
     # As a browser sends a row the component's own script has added

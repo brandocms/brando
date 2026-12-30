@@ -165,6 +165,7 @@ dimensions and duration.
 - `Brando.Images.find_duplicate/1` flags an upload matching an existing image. The
   drawer offers **Use existing** (delivers the existing image with
   `expected_asset_id` set to the new one, deletes the new one) or **Upload anyway**.
+  A transformer puts it in the card that still shows the new one.
 - Processing can finish before delivery is handled. Delivery adapters refetch the
   image (`refresh_processed_image`, `maybe_forward_already_processed`) so the
   processed struct is not lost.
@@ -286,9 +287,10 @@ subscribe to their own `deliver_topic` the same way.
   `b:toast`), when the row is gone. A key that names no row is gone: every row
   gets a key when it is added or copied (`SubformHelpers.new_row/1`), so a
   keyless row at the index is another row. A save while the file uploads gives
-  a new row an id: the form sends `{:saved_row_keys, %{new_key => "id-…"}}`,
-  and the LiveView's delivery hook renames the target's `row_key` before
-  delivering. A block's table row keeps its key (its sync uid) through the
+  a new row an id: the form looks the target's `row_key` up among the keys it
+  had, by its list, and sends them to the LiveView's delivery hook
+  (`{:saved_row_keys, %{{list, new_key} => "id-…"}}`), which does the same for a
+  transformer's targets. A block's table row keeps its key (its sync uid) through the
   save, in every editor's form. A provider video from
   a row's drawer completes through `deliver_uploaded_video/3`, which finds the
   row by the drawer's `row_key` too. Input names stay positional (#3160).

@@ -287,6 +287,26 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     assert offered.() == 2
   end
 
+  # The link dialog offers them (`tiptap_link_dialog` in assets/src/hooks/TipTap)
+  test "the page has the anchor of every block that has one", %{current_user: user} = c do
+    fragment = Factory.insert(:fragment, creator: user, language: :en)
+    uid = uid()
+
+    insert_root!(user, c.page, 2, %{"uid" => uid, "type" => "fragment", "fragment_id" => fragment.id, "anchor" => "hours"})
+
+    view = open(c)
+    anchors = fn -> attributes(view, "[data-block-anchor]", "data-block-anchor") end
+    await(fn -> anchors.() == ["hours"] end)
+
+    set(view, c.uids.box, ~w(entry_block block anchor), "rooms")
+    set(view, c.uids.text, ~w(child_block anchor), "prices")
+    settle(view)
+    assert anchors.() == ["rooms", "prices", "hours"]
+    set(view, c.uids.text, ~w(child_block anchor), "")
+    settle(view)
+    assert anchors.() == ["rooms", "hours"]
+  end
+
   describe "collapsing from the field's menu" do
     test "reaches every root block, mounted or not", c do
       view = open(c)
@@ -1122,7 +1142,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     test "is not written for an account that may only read", c do
       Brando.endpoint().subscribe("user:#{c.current_user.id}")
       {box, album, _images} = album!(c, "var")
-      view = open(c)
+      view = c |> open() |> deaf_to_permissions()
       click(view, album, "copy_block")
       ignore_authority_news(view)
       c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()

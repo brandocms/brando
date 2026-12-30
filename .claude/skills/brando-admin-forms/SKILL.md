@@ -75,7 +75,12 @@ area in [the section map](form-map.md) and grep for the names it lists.
   (`:private_session`): ask `SharedText.session_ref/1` for the form's session
   and `SharedText.copy?/1` for whether the others see what it shows, never
   `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
-  the entry's session it replaced (`:replaced`). Its save settles those there
+  the entry's session it replaced (`:replaced`), without those in what it leaves
+  as the entry has it. `EntryDocument.says?/2` tells for the address of each: in
+  the fields and rows from the params that restore the revision
+  (`Revisions.restore_params/4`, which leaves out what is locked, the expiry and so
+  on, so drop a key there and nothing else has to know), in a block from the
+  revision. Its save settles those there
   (`settle_replaced/2` in Form) after its own session, from the one write. The
   names of the rows it added go along to the entry's session, as a new entry's
   do, so what is open on them stays open. See
@@ -123,7 +128,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
      (`Changes.unbased/3`). A component or hook that writes an input follows
      the form's value and dispatches `input` on each input it writes. Without
      the event the value waits for the save, which takes it as this editor's
-     change, however old it is.
+     change, however old it is. A published input (`Brando.PublishInput`, a
+     select's) sends nothing when it shows what its form has
+     (`data-published`): a colleague's page draws the pick too.
   2. `Form.Rows.Grants.access/2` decides whether an edit goes to the session,
      stays private in this form, or is refused.
   3. `Form.Rows.project/3` puts the stored rows and the registers together.
@@ -135,7 +142,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
      (`Subform.Row`) that draws again when `drawn/1` differs, so what a row
      shows of the form is compared there. The revision goes last (`Rows.Page`):
      the browser can post between two of these patches, and rows that are older
-     than their revision would be its editor's own edits. A seed (`fields_seed`)
+     than their revision would be its editor's own edits. Rows ahead of it are
+     told by what the form has shown since (`Rows.shown_since/2`). A seed (`fields_seed`)
      draws all of it, and an edit from before the seed is dropped by its `:drawn`.
   4. A save collects what `EntryRows.collectable/2` allows and casts it
      (`cast_save/3` in Form). If that writes a list, the save takes the
@@ -160,7 +168,12 @@ area in [the section map](form-map.md) and grep for the names it lists.
   `EntryRows.input_path/2`, and one for the other editors by
   `EntryRows.shared_name/2`. What is stored has the row's key, as a note does
   (`assets/src/Notes/fieldPath.js`). A processing job has the number, so what it
-  processed is found by its id (`EntryRows.refresh_media/3`). Coverage: `embedded_row_sequences_test.exs`,
+  processed is found by its id (`EntryRows.refresh_media/3`). A row's name is
+  its own only in its list (`EntryRows.saved_keys/2`).
+  An association whose rows have no `:id` can be none of these lists, so a form
+  that draws one doesn't open (`Forms.Verifier.require_row_ids!/2`). Don't make a
+  way for one beside the registers.
+  Coverage: `embedded_row_sequences_test.exs`,
   `association_row_sequences_test.exs`, `embed_row_sync_test.exs` and
   `embedded_rows_saved_elsewhere_test.exs` under `test/brando_admin/live`,
   `test/brando/edit_session_rows_test.exs`.

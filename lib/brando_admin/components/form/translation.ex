@@ -31,14 +31,12 @@ defmodule BrandoAdmin.Components.Form.Translation do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
-  alias Brando.Drafts.Params
   alias Brando.EditSession
   alias Brando.Translations
   alias Brando.Translations.Labels
   alias Brando.Translations.PendingVersion
   alias Brando.Translations.Sync
   alias BrandoAdmin.Components.AIAction
-  alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.TranslationFill
   alias Phoenix.LiveView.JS
 
@@ -439,47 +437,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
   """
   def changes?(%{translation: %{changes?: changes?}}), do: changes?
   def changes?(_assigns), do: false
-
-  @doc """
-  Builds the changeset that puts the pending version into the form, on top of
-  the saved entry. Returns `{:ok, changeset, socket}` with the version marked
-  as applied, or `:error` when the version cannot be applied.
-  """
-  def restore_changeset(socket) do
-    %{schema: schema, entry: entry, form_blueprint: blueprint, current_user: user, translation: state} =
-      socket.assigns
-
-    payload = state.payload
-
-    blocks =
-      Map.new(blueprint.blocks, fn field ->
-        {to_string(field.name), Params.snapshot(Map.get(payload, :"entry_#{field.name}") || [])}
-      end)
-
-    draft = %{
-      format_version: 1,
-      schema_version: Brando.Blueprint.Snapshot.get_current_version(schema),
-      base_fingerprint: Brando.Drafts.fingerprint(entry),
-      payload: Drafts.payload(blueprint, Drafts.main_params(schema, blueprint, Ecto.Changeset.change(payload)), blocks)
-    }
-
-    # A block whose module no longer fits it (a leftover var or ref, a
-    # retyped ref) cannot be restored from the version: it stays in the form
-    # as the translation has it saved (`keep_saved`), so only the blocks the
-    # version itself leaves out leave the form.
-    case Brando.Drafts.Restore.prepare(draft, entry, schema, user,
-           accept_conflict: true,
-           compatible_only: true,
-           keep_saved: true
-         ) do
-      {:ok, changeset, _issues} ->
-        state = %{state | applied_version_id: state.pending.id}
-        {:ok, changeset, assign(socket, :translation, state)}
-
-      _ ->
-        :error
-    end
-  end
 
   @doc "The pending version the form holds, for the save."
   def version_id(%{translation: %{applied_version_id: id}}) when is_integer(id), do: id

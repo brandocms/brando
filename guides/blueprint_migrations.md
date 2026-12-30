@@ -318,7 +318,8 @@ delete rules because it cannot inspect deployed constraints, dependent data,
 or application ownership semantics.
 
 `primary_key: true` is supported on a generated belongs-to field. For an
-associative schema, disable the root key and mark the participating relations:
+associative schema whose rows no form draws (a form needs their
+[`id`](blueprint_forms.md#rules)), disable the root key and mark the participating relations:
 
 ```elixir
 primary_key false

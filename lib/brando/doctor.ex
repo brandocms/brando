@@ -46,6 +46,7 @@ defmodule Brando.Doctor do
     Checks.ImageSrcsets,
     Checks.SubformControls,
     Checks.SubformRichText,
+    Checks.FormRowIds,
     Checks.LockedEmbedInputs,
     Checks.Modules,
     Checks.ModuleMediaDrop,

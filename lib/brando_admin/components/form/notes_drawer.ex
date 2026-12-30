@@ -181,6 +181,7 @@ defmodule BrandoAdmin.Components.Form.NotesDrawer do
     case Notes.create_thread(schema, entry_id, user, attrs) do
       {:ok, note, mentioned} ->
         notify_mentioned(socket, mentioned)
+        name_rows(socket, note)
 
         socket =
           if composer["tiptap_id"] do
@@ -216,6 +217,14 @@ defmodule BrandoAdmin.Components.Form.NotesDrawer do
 
   def handle_event("resolve", %{"id" => id}, socket), do: resolution(socket, id, &Notes.resolve/2)
   def handle_event("reopen", %{"id" => id}, socket), do: resolution(socket, id, &Notes.reopen/2)
+
+  # The form knows what a new row in the path is called by now. Asked once the
+  # note is there, so a save meanwhile names it, or has told the form its rows.
+  defp name_rows(%{assigns: %{form_id: form_id}}, %Note{block_uid: nil, field_path: path}) when is_binary(path) do
+    if path =~ ".new-", do: send_update(BrandoAdmin.Components.Form, id: form_id, action: :name_note_rows)
+  end
+
+  defp name_rows(_, _), do: :ok
 
   defp resolution(socket, id, fun) do
     with %Note{} = thread <- fetch_thread(socket, id),

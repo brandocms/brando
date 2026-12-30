@@ -195,6 +195,13 @@ msgid_plural "%{count} files"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} form field draws rows without an id, so its form does not open"
+msgid_plural "%{count} form fields draw rows without an id, so their forms do not open"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/brando/doctor/checks/fragment_pages.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} fragment on a page that is in the trash or gone"
@@ -1171,6 +1178,11 @@ msgstr ""
 msgid "Rich text in subforms"
 msgstr ""
 
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "Rows without an id in forms"
+msgstr ""
+
 #: lib/brando_admin/components/system_check.ex
 #, elixir-autogen, elixir-format
 msgid "Run again"
@@ -1324,6 +1336,11 @@ msgstr ""
 #: lib/brando/doctor/checks/rendered_block_filters.ex
 #, elixir-autogen, elixir-format
 msgid "a filter before raw makes the HTML print as text. Print the rendered field with raw alone and change the markup in the module's template"
+msgstr ""
+
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "a form tells rows apart by their id. Give each table listed one: take primary_key false out of its Blueprint, and add the column in a migration, as the guide on migrating from 0.53 or 0.54 shows under Rows without an id"
 msgstr ""
 
 #: lib/brando/doctor/checks/preview_hosts.ex
@@ -1655,6 +1672,11 @@ msgstr ""
 #: lib/brando/doctor/checks/block_uids.ex
 #, elixir-autogen, elixir-format
 msgid "every block has a uid of the expected shape"
+msgstr ""
+
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "every form can tell its rows apart"
 msgstr ""
 
 #: lib/brando/doctor/checks/fragment_pages.ex

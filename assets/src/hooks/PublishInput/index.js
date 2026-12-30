@@ -21,6 +21,10 @@ export default app => ({
       // form during dispatch of the hidden input's change.
       const form = this.el.form
       const block = form?.getAttribute('phx-change') === 'validate_block'
+      // An entry's form is told of what was picked in the component, and never
+      // of what it has itself: a colleague's page would send their pick back as
+      // its own editor's, and two pages could keep answering each other.
+      if (!block && this.el.dataset.published !== undefined) return
       if (block) form.setAttribute('phx-value-_publish_input', 'true')
       try {
         this.el.dispatchEvent(new Event('input', { bubbles: true }))

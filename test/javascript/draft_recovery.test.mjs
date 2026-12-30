@@ -554,7 +554,7 @@ test('shared text is held by the update that carries it', async t => {
 test('a held patch and the reply unlocking it publish only the final form', async () => {
   const sent = []
   let checked = false
-  const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
+  const el = { value: '', dataset: {}, isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
   const hook = { ...publishInput(), el }
   const patch = value => {
     hook.beforeUpdate()
@@ -574,4 +574,26 @@ test('a held patch and the reply unlocking it publish only the final form', asyn
   patch('1')
   await Promise.resolve()
   assert.deepEqual(sent, [['1', true]])
+})
+
+test('a value the form has itself is not published, unless its block waits for the event', async () => {
+  const sent = []
+  const patch = async (el, value, published) => {
+    const hook = { ...publishInput(), el }
+    hook.beforeUpdate()
+    el.value = value
+    el.dataset = published ? { published: '' } : {}
+    hook.updated()
+    await Promise.resolve()
+  }
+  const inputOf = change => {
+    const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([change, el.value]) }
+    el.form = { getAttribute: () => change, setAttribute() {}, removeAttribute() {} }
+    return el
+  }
+  const [field, block] = ['validate', 'validate_block'].map(inputOf)
+  await patch(field, 'picked by a colleague', true)
+  await patch(field, 'picked here', false)
+  await patch(block, 'picked', true)
+  assert.deepEqual(sent, [['validate', 'picked here'], ['validate_block', 'picked']])
 })

@@ -428,8 +428,15 @@ defmodule Brando.Translations.PendingPayloadTest do
       %{target: target, version: version, own: own}
     end
 
-    for {name, save} <- [{"saving answered work", :save_article_work}, {"a translate proposal", :translate_article}] do
-      test "are kept (#{name})", c do
+    for {name, save} <- [{"saving answered work", :save_article_work}, {"a translate proposal", :translate_article}],
+        mode <- [:legacy, :groups] do
+      @tag mode: mode
+      test "are kept (#{name}, #{mode})", c do
+        if c.mode == :groups do
+          put_test_env(:authorization_mode, :groups)
+          {:ok, _} = Brando.Authorization.Migration.run()
+        end
+
         {:ok, %{digest: digest}} = Translations.pending_takes(Article, c.target.id)
         unquote(save)(c)
 

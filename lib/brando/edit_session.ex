@@ -511,7 +511,7 @@ defmodule Brando.EditSession do
 
   A revision can be written while its working copy is open: `replaced` is what
   that copy replaced in the session, `%{fields: …, blocks: …}`
-  (`BrandoAdmin.Components.Form.SharedText.open_copy/2`), which is then dropped
+  (`BrandoAdmin.Components.Form.SharedText.open_copy/3`), which is then dropped
   instead of carried.
   """
   @spec sync_saved(struct(), map() | nil) :: :ok

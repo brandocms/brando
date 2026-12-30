@@ -554,14 +554,16 @@ defmodule Brando.Notes do
 
   @doc """
   Rows of the entry's lists were new, and have been stored: `keys` is what they
-  are called from now on, by the names they had. A note on a field in one goes
-  by the row's name (`assets/src/Notes/fieldPath.js`), and the first is known
-  only while the row's editors have the entry open. Never fails the save that
-  called it.
+  are called from now on, by their list and the names they had there
+  (`{[:quotes], "new-…"}`). A note on a field in one goes by the row's name
+  (`assets/src/Notes/fieldPath.js`), and the first is known only while the
+  row's editors have the entry open. Never fails the save that called it.
   """
   def rows_stored(_schema, _entry_id, keys) when keys == %{}, do: :ok
 
   def rows_stored(schema, entry_id, keys) do
+    names = for {{[field], row}, key} <- keys, into: %{}, do: {[to_string(field), row], key}
+
     notes =
       schema
       |> entry_query(entry_id)
@@ -570,9 +572,9 @@ defmodule Brando.Notes do
 
     renamed =
       for note <- notes,
-          path = note.field_path |> String.split(".") |> Enum.map_join(".", &Map.get(keys, &1, &1)),
-          path != note.field_path,
-          do: note |> Ecto.Changeset.change(field_path: path) |> Repo.update()
+          {[field | _] = row, path} <- [note.field_path |> String.split(".") |> Enum.split(2)],
+          key = names[row],
+          do: note |> Ecto.Changeset.change(field_path: Enum.join([field, key | path], ".")) |> Repo.update()
 
     if renamed != [], do: broadcast(schema, to_integer(entry_id), :anchors, nil)
     :ok

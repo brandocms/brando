@@ -2,6 +2,7 @@ defmodule Brando.Revisions.RevisionsTest do
   use ExUnit.Case, async: true
   use Brando.ConnCase
 
+  alias Brando.EntryDocument
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -44,8 +45,8 @@ defmodule Brando.Revisions.RevisionsTest do
     assert r2.revision == 1
     refute r1.encoded_entry == r2.encoded_entry
 
-    assert :erlang.binary_to_term(r1.encoded_entry) == p1
-    assert :erlang.binary_to_term(r2.encoded_entry) == p2
+    assert EntryDocument.decode(r1.encoded_entry) == {:ok, EntryDocument.own(p1)}
+    assert EntryDocument.decode(r2.encoded_entry) == {:ok, EntryDocument.own(p2)}
   end
 
   test "captures the supplied unsaved state without reloading scalar fields", %{user: user} do

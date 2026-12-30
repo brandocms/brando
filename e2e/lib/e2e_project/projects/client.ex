@@ -171,6 +171,7 @@ defmodule E2eProject.Projects.Client do
           inputs_for :inline_rows do
             cardinality :many
             style {:transformer, :cover}
+            default %{status: :published}
 
             input :title, :text, label: t("Title")
             input :slug, :text, label: "Card address"

@@ -993,6 +993,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       |> assign(:id, assigns.id || assigns.field.id)
       |> assign(:name, assigns.name || assigns.field.name)
       |> assign(:hook, (assigns.publish && "Brando.PublishInput") || nil)
+      |> assign(:published, assigns.publish and form_has?(assigns.value, assigns.field))
       |> process_input_id()
       |> assign_a11y()
 
@@ -1004,6 +1005,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       value={@value}
       data-entry-observed={observation(@field)}
       phx-hook={@hook}
+      data-published={@published}
       aria-invalid={@aria_invalid}
       aria-describedby={@aria_describedby}
       aria-required={@aria_required}
@@ -1011,6 +1013,15 @@ defmodule BrandoAdmin.Components.Form.Input do
     />
     """
   end
+
+  # Whether a published input shows what its form has. Another value is one its
+  # component was given, which the form is to be told of
+  # (assets/src/hooks/PublishInput).
+  defp form_has?(value, %FormField{value: held}), do: value == held or input_text(value) == input_text(held)
+  defp form_has?(_, _), do: false
+
+  defp input_text(value) when is_binary(value) or is_atom(value) or is_number(value), do: to_string(value)
+  defp input_text(value), do: value
 
   # LiveView can retain the control's displayed value while patching
   # the rest of the form, including the corresponding hidden input.
