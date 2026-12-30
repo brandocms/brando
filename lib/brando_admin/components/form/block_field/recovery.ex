@@ -18,7 +18,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       type (`"kind"`): as any other the value would be lost. `"taken"` when it was
       in a row somebody else took out (`Ops.rows_out/1`). For a ref that was
       added, what was changed in it since (`"typed"`). One that somebody else had
-      added and has taken out has that alone (`"part"`). Rows are named by
+      added and has taken out has that alone (`"part"`). Another row that was
+      added has the ones before it (`"after"`). Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -172,7 +173,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp row_out(edit, written?, block) do
     read = fn ->
       {%{"fields" => fields} = value, nil, nil} = edit.read.()
-      fields = for field <- in_ref_out(fields, block), do: Map.put(field, "taken", true)
+      fields = for field <- in_ref_out(fields, block), do: field |> Map.delete("after") |> Map.put("taken", true)
       {%{value | "fields" => fields}, nil, nil}
     end
 
@@ -382,6 +383,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       |> put_known("names", part.names && dump_address(part.names))
       |> put_known("kind", kind(diff, address))
       |> put_known("typed", typed(address, mine))
+      |> put_known("after", rows_before(address, diff))
+    end
+  end
+
+  # The rows before one that was added, the nearest first. Its list can be the
+  # work of somebody else, who has changed it last. Refs are drawn where their
+  # module has them.
+  defp rows_before(address, diff) do
+    with {{key, name}, above} when key != "refs" <- List.pop_at(address, -1),
+         {:ok, rows} <- Ops.fetch_part(diff, above ++ [key]),
+         [_ | _] <- row_names(rows, above ++ [key]) do
+      rows |> Enum.take(Ops.item_index(rows, name) || 0) |> Enum.reverse() |> Enum.map(&Ops.identity_only(&1, key))
+    else
+      _ -> nil
     end
   end
 
@@ -944,7 +959,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp other_list(names, there, [key | above] = address) do
     named = Enum.map(there, &{Ops.lasting_name(&1, key), Ops.identity_only(&1, key)})
     was = for {name, row} <- named, name in names, do: row
-    now = for name <- names, {^name, row} <- named, do: row
+    now = for name <- names, do: with({^name, row} <- List.keyfind(named, name, 0, {name, Map.new([name])}), do: row)
     only = for {name, _row} <- named, name not in names, do: {[{key, name} | above], :only_there}
     if was == now or key == "refs", do: only, else: [{address, {:order, was, now}} | only]
   end
@@ -1003,6 +1018,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     was = known_rows(fields)
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
     {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, was) and not overtaken?(&1, stored, marks, ctx)))
+    kept = kept ++ places(kept, shown)
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     parts = Map.new(kept, &{&1["at"], []})
     # A row that is added without its list says nothing of the others there
@@ -1015,6 +1031,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     # A table takes no row back that somebody has removed from it
     {ops, others ++ if(Enum.any?(ops, &Ops.removed_rows?(now, &1)), do: fields, else: left)}
+  end
+
+  # The lists that are somebody else's, with the rows that are added to them each
+  # after the one it was put after
+  defp places(fields, shown) do
+    lists = MapSet.new(fields, & &1["at"])
+
+    added =
+      for %{"at" => at, "after" => before} <- fields,
+          {{key, name}, above} = List.pop_at(at, -1),
+          (above ++ [key]) not in lists,
+          do: {above ++ [key], {name, before}}
+
+    for {list, added} <- Enum.group_by(added, &elem(&1, 0), &elem(&1, 1)),
+        was = row_names(saved_part(shown, list), list) || [],
+        do: %{"at" => list, "was" => was, "value" => Enum.reduce(added, was, &put_after(&1, &2, List.last(list)))}
+  end
+
+  defp put_after({{field, value}, before}, rows, key) do
+    one? = fn row, other -> Ops.same_row?(row, other) or Ops.row_key(row, key) == Ops.row_key(other, key) end
+    at = Enum.find_value(before, fn row -> Enum.find_index(rows, &one?.(&1, row)) end)
+    List.insert_at(rows, if(at, do: at + 1, else: if(before == [], do: 0, else: -1)), %{field => value})
   end
 
   defp known_rows(fields), do: for(%{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was})

@@ -773,7 +773,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       page_returns(a, page, "article_form")
       flush_all()
       settle(a)
-      assert row_names(a) == ["Alice", "Carol", "Eve by Bob", "Dave by Ann"]
+      assert row_names(a) == ["Alice", "Carol", "Dave by Ann", "Eve by Bob"]
     end
   end
 

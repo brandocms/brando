@@ -231,7 +231,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       values = stored(rows, state(rows, [{list([@one, @two], [@one, @new, @two]), by(@ann)}]), @ann)
       now = [entry_block("a", 1, table_rows: [row(@one), row(@two), row({3, "r3", "Three"})])]
       {state, ["a"]} = again(values, now, [], account: @ann, unasked: true)
-      assert cells(state) == [{1, nil}, {2, nil}, {3, nil}, {"new", "New"}]
+      assert cells(state) == [{1, nil}, {"new", "New"}, {2, nil}, {3, nil}]
+    end
+
+    test "one that was added goes where it was put when a colleague has changed the list since" do
+      three = {3, "r3", "Three"}
+      rows = [entry_block("a", 1, table_rows: Enum.map([@one, @two, three], &row/1))]
+      [anns, bobs, first] = for name <- ~w(anns bobs first), do: {nil, name, name}
+
+      ops = [
+        {list([@one, @two, three], [@one, bobs, @two, three]), by(@bob)},
+        {list([@one, bobs, @two, three], [first, @one, bobs, @two, three]), by(@bob, 2)},
+        {list([first, @one, bobs, @two, three], [first, @one, bobs, @two, anns, three]), by(@ann)}
+      ]
+
+      drafts = for who <- [@ann, @bob], do: {who, stored(rows, state(rows, ops), who)}
+
+      for drafts <- [drafts, Enum.reverse(drafts)], unasked <- [false, true] do
+        back =
+          Enum.reduce(drafts, state(rows, []), fn {who, values}, now ->
+            {made, _refused} = Recovery.restore(values, rows, now, account: who, unasked: unasked)
+            apply_all(now, for({_uid, op} <- made, do: {op, by(who, 9)}))
+          end)
+
+        assert Enum.map(cells(back), &elem(&1, 0)) == ["first", 1, "bobs", 2, "anns", 3]
+      end
     end
 
     test "one that was added and that a colleague has removed since is refused where that is known" do
@@ -265,15 +289,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       insert = {{:insert, "n", 1, %{"block" => new}}, by(@bob)}
       list = {:list, new["table_rows"], table.(~w(r1 mine r2))}
       state = state(rows, [insert, {{:set_field, "n", ["block", "table_rows"], list, nil}, by(@ann)}])
-
-      # Where it was put is hers to ask for: Bob can have moved them since
-      now = state(rows, [insert])
-      values = stored(rows, state, @ann)
-      {made, left} = Recovery.restore_parts(values, rows, now, account: @ann, unasked: true)
-      back = apply_all(now, for({_uid, op} <- made, do: {op, by(@ann, 2)}))
-      assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 r2 mine)
-      {made, []} = Recovery.restore(left, rows, back, account: @ann)
-      back = apply_all(back, for({_uid, op} <- made, do: {op, by(@ann, 3)}))
+      {back, _left} = rows |> stored(state, @ann) |> again(rows, [insert], account: @ann, unasked: true)
       assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
     end
 
@@ -538,6 +554,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       {state, []} = again(values, saved)
       {:ok, %{"block" => %{"table_rows" => rows}}} = Ops.materialize_root(state, "n")
       assert Enum.map(rows, & &1["id"]) == [2, 1]
+    end
+
+    test "has a row where it was put between the others after that", c do
+      {values, saved} = with_table(c, fn set, [one, two] = rows -> [{set.(rows, [one, @new, two]), by(@ann, 3)}] end)
+      {state, []} = again(values, saved)
+      {:ok, %{"block" => %{"table_rows" => rows}}} = Ops.materialize_root(state, "n")
+      assert Enum.map(rows, &(&1["id"] || &1["sync_uid"])) == [1, "new", 2]
     end
 
     # Names that say nothing of a row are inputs of a ref's data
