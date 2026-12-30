@@ -281,6 +281,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
+  @doc """
+  What an input is of (`TypedInput`), when it was typed in `another` entry, or when
+  the content its page was opened on is `replaced` (`content_of/2`): of that entry in
+  that content then, `{:replaced, content_id, entry_id}`.
+  """
+  def typed_in(_socket, nil, another), do: another
+  def typed_in(_socket, {:replaced, content}, {:entry, id}), do: {:replaced, content, id}
+  def typed_in(_socket, _replaced, {:replaced, _content, _id} = of), do: of
+  def typed_in(%{assigns: %{entry: %{id: id}}}, {:replaced, content}, nil), do: {:replaced, content, id}
+
   @doc "What of the page's typing the draft it names has (`Brando.Drafts.Store.streams/2`)."
   def streams(socket, token) do
     case named(socket, token) do
@@ -627,7 +637,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   with its edits, `[{address, value, streams}]`. Its `:of` says what it is of when
   that isn't what the form shows: `{:entry, id}`, one that was saved since the page
   was opened for a new one or that the form showed before (`another_entry/2`), or
-  `{:replaced, content_id}` (`content_of/2`), which can be looked at and no more.
+  `{:replaced, content_id, entry_id}` (`typed_in/3`), which can be looked at and no more.
 
   Returns the inputs that are stored, those that their editor may not have stored, by
   the rules any edit is accepted by, and those whose write failed, or whose editor's
@@ -700,7 +710,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       header =
         case of do
           {:entry, id} -> %{header | entry_id: id, creation_id: nil}
-          {:replaced, content} -> %{header | content_id: content}
+          {:replaced, content, id} -> %{header | content_id: content, entry_id: id}
           nil -> header
         end
 
@@ -717,7 +727,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       header =
         Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: payload})
 
-      flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _}, of)}
+      flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _, _}, of)}
 
       case Drafts.store([flush]) do
         %{^id => {:ok, _}} -> :ok

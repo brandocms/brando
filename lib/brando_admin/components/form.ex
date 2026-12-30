@@ -5653,12 +5653,12 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
     # The draft its form named when that was typed, or when the page was back
     token = params["draft"] || socket.assigns.page_token
-    content = Drafts.content_of(socket, token)
+    replaced = Drafts.content_of(socket, token)
 
     inputs =
       for input <- inputs,
           typed <- TypedInput.read(input, socket.assigns.singular, token),
-          do: %{typed | of: content || Drafts.another_entry(socket, input["entry"])}
+          do: %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
 
     # The session of the entry it was typed in can have it since
     socket =
@@ -8374,7 +8374,7 @@ defmodule BrandoAdmin.Components.Form do
 
     case Drafts.content_of(socket, (handover || %{})[:draft]) do
       nil -> socket |> take_copy.(handover) |> take_typing(inputs)
-      replaced -> take_typing(socket, Enum.map(inputs, &%{&1 | of: replaced}))
+      replaced -> take_typing(socket, Enum.map(inputs, &%{&1 | of: Drafts.typed_in(socket, replaced, &1.of)}))
     end
   end
 
@@ -8608,7 +8608,7 @@ defmodule BrandoAdmin.Components.Form do
   defp placed(socket, input), do: TypedInput.place(input, EntryRows.context(socket), socket.assigns.form.source)
 
   # The same in the entry an input is of, as it is saved, when that isn't the form's
-  defp placed(socket, %{of: {:entry, _id} = of} = input, entries) do
+  defp placed(socket, %{of: of} = input, entries) when of != nil do
     case entries[of] do
       nil -> placed(socket, input)
       entry -> TypedInput.place(input, EntryRows.saved_context(socket, entry), Changeset.change(entry))
@@ -8646,7 +8646,9 @@ defmodule BrandoAdmin.Components.Form do
     inputs = TypedInput.in_order(inputs, EntryRows.lists(socket))
 
     entries =
-      for %{form: :main, of: {:entry, id} = of} <- Enum.uniq_by(inputs, &{&1.form, &1.of}),
+      for %{form: :main, of: of} when of != nil <- Enum.uniq_by(inputs, &{&1.form, &1.of}),
+          id = elem(of, tuple_size(of) - 1),
+          id != nil,
           {:ok, entry} <- [Drafts.read_entry(socket, id)],
           into: %{},
           do: {of, entry}
