@@ -9,9 +9,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     * `"inserted"` — the block, when it is theirs and not saved: whole, without
       the fields somebody else changed last. With `"parent"`, `"after"` and
       `"at"`, its place, and in `"theirs"` the rows others have in it;
-    * `"removed"` — they took a saved block out. What was in it and is somewhere
-      else now, by whoever moved it, is not gone: `"left"` has its place, by uid;
-    * `"place"` — they moved it: `"parent"`, `"after"` and `"at"`;
+    * `"removed"` — they took a saved block out, or the one it was `"in"`. What was
+      in it and is somewhere else now, by whoever moved it, is not gone: `"left"`
+      has its place, by uid;
+    * `"place"` — they moved it: `"parent"`, `"after"` and `"at"`, and the parent it
+      had as it is saved (`"from"`);
     * `"fields"` — what they changed in it: each with its address (`"at"`),
       the `"value"`, the checksum of the saved value they changed (`"base"`),
       for a list the names of the rows it had (`"was"`), and in a ref's data its
@@ -296,11 +298,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     mine = Map.filter(marks, fn {_part, operations} -> by?(operations, account) end)
     whole? = is_map_key(mine, :inserted)
     placed = if whole? or is_map_key(mine, :place), do: place(state, uid, account)
+    placed = if whole? or placed == nil, do: placed, else: Map.put(placed, "from", base.parents[uid])
     named = if whole?, do: marks, else: mine
     parts = for {part, operations} <- named, do: {part, Enum.map(operations, & &1.id)}
 
-    removed =
-      if is_map_key(mine, :removed), do: %{"removed" => true, "left" => left_in({state, base}, uid, account)}, else: %{}
+    removed = if is_map_key(mine, :removed), do: removed({state, base}, uid, account), else: %{}
 
     module = saved.module || module(state, uid)
 
@@ -343,12 +345,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  # The places of the saved blocks that were in `uid` and are elsewhere now
-  defp left_in({state, base}, uid, account) do
-    for below <- Ops.descendants(base, uid),
-        Ops.known?(state, below) and not Ops.known?(state, base.parents[below]),
-        into: %{},
-        do: {below, place(state, below, account)}
+  # With the places of the saved blocks that were in it and are elsewhere now
+  defp removed({state, base}, uid, account) do
+    left =
+      for below <- Ops.descendants(base, uid),
+          Ops.known?(state, below) and not Ops.known?(state, base.parents[below]),
+          into: %{},
+          do: {below, place(state, below, account)}
+
+    parent = base.parents[uid]
+    put_known(%{"removed" => true, "left" => left}, "in", if(parent && not Ops.known?(state, parent), do: parent))
   end
 
   defp value(state, uid, marks, mine, placed, account, saved) do
@@ -628,7 +634,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       saved:
         Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
       account: opts[:account],
-      unasked?: opts[:unasked] == true
+      unasked?: opts[:unasked] == true,
+      removed: for({uid, _value} = edit <- values, removal?(edit), do: uid)
     }
 
     # What is taken out can hold something this work puts elsewhere
@@ -704,15 +711,37 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  defp place_ops(value, uid, now, ctx),
-    do: if(Ops.known?(now, uid), do: placement(value["place"], uid, now, ctx), else: [])
+  defp place_ops(%{"place" => place}, uid, now, ctx) do
+    moved? = is_map_key(place, "from") and now.parents[uid] not in [place["from"], place["parent"]]
+    others? = ctx.unasked? and (moved? or others_in?(Map.take(Ops.marks(now, uid), [:place]), ctx))
+    # Somebody had taken it out of the one it was put in before that went
+    gone? = not Ops.known?(now, uid) or place["parent"] in ctx.removed
+    if others? or gone?, do: [], else: placement(place, uid, now, ctx)
+  end
+
+  defp place_ops(_value, _uid, _now, _ctx), do: []
 
   # Gone already is as good. What is elsewhere in this work goes there first
   defp removal_ops(value, uid, now, ctx) do
     below = Ops.descendants(now, uid)
     moves = for {left, place} <- value["left"] || %{}, left in below, do: placement(place, left, now, ctx)
-    if Ops.known?(now, uid) and [] not in moves, do: Enum.concat(moves) ++ [{:delete, uid}], else: []
+    others? = ctx.unasked? and others_under?(uid, now, ctx)
+    if removed?(value, uid, now) or [] in moves or others?, do: [], else: Enum.concat(moves) ++ [{:delete, uid}]
   end
+
+  # Whether somebody has done something in what goes: all of what was taken out as one
+  defp others_under?(uid, now, ctx) do
+    out = uid |> Stream.iterate(&now.parents[&1]) |> Enum.take_while(&(&1 in ctx.removed))
+    top = List.last(out) || uid
+    Enum.any?([top | Ops.descendants(now, top)], &others_in?(Ops.marks(now, &1), ctx))
+  end
+
+  # One that went with the block it was in has not gone with that when it is elsewhere
+  defp removed?(value, uid, now),
+    do: not Ops.known?(now, uid) or (value["in"] != nil and now.parents[uid] != value["in"])
+
+  defp others_in?(_marks, %{account: nil}), do: false
+  defp others_in?(marks, ctx), do: Enum.any?(marks, fn {_part, operations} -> not by?(operations, ctx.account) end)
 
   defp insertion(uid, nil, at, params), do: {:insert, uid, at, %{"block" => params}}
   defp insertion(uid, parent, at, params), do: {:insert_child, parent, uid, at, params}
@@ -985,13 +1014,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp overtaken?(_part, _stored, _marks, %{unasked?: false}), do: false
 
-  defp overtaken?(%{"at" => at} = part, stored, marks, %{account: account}) do
+  defp overtaken?(%{"at" => at} = part, stored, marks, ctx) do
     found = find(at, stored, part["beside"] || [])
     saved = if match?({:there, _at}, found), do: saved_part(stored, elem(found, 1))
-    changed? = not is_tuple(List.last(at)) and part["base"] != checksum(at, saved)
-    operations = marks[at]
-    changed? or (operations != nil and not by?(operations, account))
+    # A row that is there isn't moved, and one that isn't has nothing saved
+    changed? = if is_tuple(List.last(at)), do: part["new"] != true, else: part["base"] != checksum(at, saved)
+    changed? or others_in?(Map.filter(marks, fn {address, _} -> address == at or in_taken_out?(address, part) end), ctx)
   end
+
+  # What somebody has in a row the list is without
+  defp in_taken_out?([_ | _] = address, %{"at" => list, "was" => was, "value" => rows}) do
+    {key, above} = List.pop_at(list, -1)
+
+    with {^above, [{^key, name} | _]} <- Enum.split(address, length(above)),
+         do: Ops.find_item(List.wrap(was), name) != nil and Ops.find_item(List.wrap(rows), name) == nil,
+         else: (_ -> false)
+  end
+
+  defp in_taken_out?(_address, _part), do: false
 
   defp load(%{"at" => ["identifier_metas" | _], "value" => value}), do: load_metas(value)
   defp load(%{"value" => value}), do: value
@@ -1020,7 +1060,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       Enum.all?(differences(params, shown, []), fn {at, other} -> other == :only_there and known?.(at) end)
   end
 
-  defp block_there?(%{"removed" => true}, uid, now, _shown, _set), do: not Ops.known?(now, uid)
+  defp block_there?(%{"removed" => true} = value, uid, now, _shown, _set), do: removed?(value, uid, now)
   defp block_there?(%{"place" => place}, uid, now, _shown, _set), do: in_place?(place, uid, now)
 
   # Its place is told as long as something it was put after is there

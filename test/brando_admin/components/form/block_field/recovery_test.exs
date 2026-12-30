@@ -323,6 +323,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
     end
 
+    test "unasked, one that a colleague has typed in since is not taken out" do
+      rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
+      cell = ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      values = stored(rows, state(rows, [{list([@one, @two], [@two]), by(@ann)}]), @ann)
+      bobs = [{{:set_field, "a", cell, "Bob's", nil}, by(@bob)}]
+
+      {back, ["a"]} = again(values, rows, bobs, account: @ann, unasked: true)
+      assert [{1, "Bob's"}, {2, _}] = cells(back)
+      {back, []} = again(values, rows, bobs)
+      assert [{2, _}] = cells(back)
+    end
+
     test "one that a colleague took out is back with what was typed in it, beside one that was added since" do
       rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
       cell = ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
@@ -550,6 +562,35 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         now = Enum.reduce(made, now, fn {_uid, op}, now -> elem(Ops.apply_op(now, op, by(@bob)), 1) end)
         assert {now.order, now.child_order["q"]} == {["q"], ["k"]}
       end
+    end
+
+    test "a removal leaves what somebody has moved out of the block since" do
+      child = block("k", 30, [])
+      rows = [entry_block("p", 1, type: :container, children: [child]), entry_block("q", 2, type: :container)]
+      values = stored(rows, state(rows, [{{:delete, "p"}, by(@ann)}]), @ann)
+      move = {:move_to_parent, "k", "q", 0, Ops.saved_names(child)}
+
+      saved = [
+        entry_block("p", 1, type: :container),
+        entry_block("q", 2, type: :container, children: [block("k", 31, [])])
+      ]
+
+      for {rows, ops} <- [{rows, [{move, by(@bob)}]}, {saved, []}], unasked <- [false, true] do
+        {back, []} = again(values, rows, ops, account: @ann, unasked: unasked)
+        assert {back.order, back.child_order["q"]} == {["q"], ["k"]}
+      end
+    end
+
+    test "unasked, a block stays where a colleague has put it since, and one they have worked in is there" do
+      rows = for {uid, id} <- [{"a", 1}, {"b", 2}, {"c", 3}], do: entry_block(uid, id)
+      values = stored(rows, state(rows, [{{:move, "a", 2}, by(@ann)}, {{:delete, "b"}, by(@ann, 2)}]), @ann)
+      bobs = [{{:move, "a", 1}, by(@bob)}, {{:set_field, "b", ["block", "description"], "Bob's", nil}, by(@bob, 2)}]
+
+      {back, left} = again(values, rows, bobs, account: @ann, unasked: true)
+      assert back.order == ["b", "a", "c"]
+      assert Enum.sort(left) == ["a", "b"]
+      {back, []} = again(values, rows, bobs)
+      assert back.order == ["c", "a"]
     end
 
     test "a child that was moved to another parent is moved again" do
