@@ -977,24 +977,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     field = socket.assigns.block_field
     ref = session_ref(socket)
     subscribe_session(ref)
-    base = Ops.from_entry_blocks(opts[:loaded] || socket.assigns.entry_blocks || [])
+    # A field that comes back knows the rows its work was built on (`held_work/2`)
+    rows = opts[:loaded] || socket.assigns.entry_blocks || []
+    base = Ops.from_entry_blocks(rows)
     held = Keyword.get(opts, :held, base)
-
-    join_opts =
-      join_options(socket) ++
-        [
-          changed: Keyword.get(opts, :changed, []),
-          wrote: Keyword.get(opts, :wrote, [])
-        ]
-
-    # the rows `held` was built on, for the copies of removed blocks, and those the
+    # The rows `held` was built on, for the copies of removed blocks, and those the
     # forms show
-    loaded = opts[:loaded] || opts[:shown] || socket.assigns.entry_blocks
-
-    {asked, result} =
-      if unconfirmed = opts[:unconfirmed],
-        do: ask_to_rejoin(socket, ref, {base, held, loaded || []}, unconfirmed, join_opts),
-        else: ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
+    loaded = opts[:shown] || rows
+    {asked, result} = ask(socket, ref, {base, held, loaded}, opts)
 
     case {result, opts[:running?]} do
       # A session that began just now has no working copy in it
@@ -1006,7 +996,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         # The rows an editor's unsaved work was made on, for a session that
         # begins with it
         if held != base,
-          do: EditSession.saved_parts(info.session, field, Recovery.saved_parts(loaded || [], info.state.authors))
+          do: EditSession.saved_parts(info.session, field, Recovery.saved_parts(loaded, info.state.authors))
 
         in_session(asked, ref, info, loaded, opts)
 
@@ -1014,6 +1004,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       {{:error, reason}, _running?} ->
         without_session(socket, reason)
     end
+  end
+
+  defp ask(socket, ref, {base, held, loaded}, opts) do
+    join_opts =
+      join_options(socket) ++
+        [changed: Keyword.get(opts, :changed, []), wrote: Keyword.get(opts, :wrote, [])]
+
+    if unconfirmed = opts[:unconfirmed],
+      do: ask_to_rejoin(socket, ref, {base, held, loaded}, unconfirmed, join_opts),
+      else: ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
   end
 
   defp ask_to_join(%{assigns: %{block_field: field}} = socket, ref, {base, held}, join_opts) do
