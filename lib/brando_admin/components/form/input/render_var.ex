@@ -955,7 +955,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                         >
                           <%!-- Sortable moves only what is directly in its element --%>
                           <div
-                            phx-hook="Brando.SortableEmbeds"
+                            phx-hook="Brando.SortableInputsFor"
                             id={"#{@var.id}-variable-options"}
                             data-sortable-id={"sortable-#{@var.id}-variable-options"}
                             data-sortable-handle=".sort-handle"

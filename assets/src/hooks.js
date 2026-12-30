@@ -54,7 +54,6 @@ import SelectFilterHook from './hooks/SelectFilter'
 import SchedulerHook from './hooks/Scheduler'
 import SlugHook from './hooks/Slug'
 import SortableHook from './hooks/Sortable'
-import SortableInputsForHook from './hooks/SortableInputsFor'
 import SortableAssocsHook from './hooks/SortableAssocs'
 import SortableBlocksHook from './hooks/SortableBlocks'
 import SortableEmbedsHook from './hooks/SortableEmbeds'
@@ -141,7 +140,10 @@ export default (app) => {
     'Brando.Scheduler': SchedulerHook(app),
     'Brando.Slug': SlugHook(app),
     'Brando.Sortable': SortableHook(app),
-    'Brando.SortableInputsFor': SortableInputsForHook(app),
+    // A list's rows, by either name. In a page opened before the upgrade,
+    // SortableEmbeds also sends its component a `reposition`, which only a
+    // subform takes.
+    'Brando.SortableInputsFor': SortableEmbedsHook(app),
     'Brando.SortableAssocs': SortableAssocsHook(app),
     'Brando.SortableBlocks': SortableBlocksHook(app),
     'Brando.SortableEmbeds': SortableEmbedsHook(app),
