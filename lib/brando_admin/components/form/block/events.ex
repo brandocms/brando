@@ -939,19 +939,23 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # A ref or a variable that was added after the browser drew the form isn't
   # in what it posts. No input of the form takes one out, so it stays.
   defp keep_unseen(params, %{assigns: assigns}) do
-    block = assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> Changeset.apply_changes()
+    changeset = Block.get_block_changeset(assigns.form.source, assigns.belongs_to)
+    block = Changeset.apply_changes(changeset)
 
     params
-    |> keep_unseen("refs", List.wrap(block.refs), :uid)
-    |> keep_unseen("vars", List.wrap(block.vars), :key)
+    |> keep_unseen("refs", block.refs, changeset.data.refs, :uid)
+    |> keep_unseen("vars", block.vars, changeset.data.vars, :key)
   end
 
-  defp keep_unseen(params, key, rows, name) do
+  # A row that is saved is posted by its id alone, and one that isn't by its
+  # `name`. The form can have either, whichever the browser has.
+  defp keep_unseen(params, key, rows, saved, name) do
     case params do
       %{^key => %{} = posted} ->
-        names = for {_index, %{} = row} <- posted, into: MapSet.new(), do: row[to_string(name)]
-        ids = for {_index, %{} = row} <- posted, into: MapSet.new(), do: row["id"]
-        unseen = Enum.reject(rows, &(Map.get(&1, name) in names or (&1.id && to_string(&1.id) in ids)))
+        ids = for {_index, %{"id" => id}} <- posted, id != "", do: id
+        named = for {_index, %{} = row} <- posted, do: row[to_string(name)]
+        by_id = for row <- loaded(saved) ++ loaded(rows), to_string(row.id) in ids, do: Map.get(row, name)
+        unseen = Enum.reject(loaded(rows), &(Map.get(&1, name) in named or Map.get(&1, name) in by_id))
 
         added =
           for {row, index} <- Enum.with_index(unseen, map_size(posted)),
@@ -964,6 +968,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         params
     end
   end
+
+  defp loaded(rows), do: if(is_list(rows), do: rows, else: [])
 
   defp current_rows(%{assigns: assigns}),
     do: assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> TableRows.entries()

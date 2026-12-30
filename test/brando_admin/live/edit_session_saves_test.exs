@@ -8,6 +8,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   import Brando.EditSessionEditors
   import Brando.EditSessionRejoin
+  import Brando.Test.EditSessionFlushes, only: [stored: 2]
   import Ecto.Query, only: [from: 2, where: 3]
 
   alias Brando.Content.Proposals
@@ -980,8 +981,11 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     await(fn -> shown_text(a, kept) == "<p>B's work, B gone</p>" end)
     assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
 
-    # A's page put it back, and it is still B's work alone
+    # A's page put it back, and it is still B's work alone, offered to B
     assert authors(c.identity, kept) == [c.other.id]
+    ref = EditSession.ref_for(c.identity)
+    assert %{["blocks", "blocks", ^kept] => %{"inserted" => _}} = stored(ref, c.other)
+    assert stored(ref, c.me) == %{}
   end
 
   # Two editors in one block that another write removes: one of them brings

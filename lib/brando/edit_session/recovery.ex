@@ -60,10 +60,6 @@ defmodule Brando.EditSession.Recovery do
   @spec new(Ecto.UUID.t()) :: t()
   def new(writer \\ Ecto.UUID.generate()), do: %__MODULE__{writer: writer}
 
-  @doc "The draft each account's work goes to."
-  @spec draft_ids(t()) :: %{optional(account()) => Ecto.UUID.t()}
-  def draft_ids(%__MODULE__{drafts: drafts}), do: Map.new(drafts, fn {account, draft} -> {account, draft.id} end)
-
   @doc "The draft of `account`, which has one from now on."
   @spec draft_id(t(), account()) :: {Ecto.UUID.t(), t()}
   def draft_id(%__MODULE__{} = recovery, account) do

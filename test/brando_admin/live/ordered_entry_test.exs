@@ -1459,6 +1459,31 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
+  for mode <- [:legacy, :groups], shared <- [false, true] do
+    @tag shared: shared, mode: mode
+    test "#{mode} / Yjs #{shared}: a title saved for its author, and changed since, stays when the rest is restored", c do
+      owner = editor()
+      entry = article(owner)
+      a = open(owner, entry, "no-blocks")
+      replace(a, "title", "By A", c.shared)
+      replace(a, "subtitle", "Mine", c.shared)
+      b = open(restricted(c.mode), entry, "entries")
+      save(b)
+      assert %{title: "By A", subtitle: "Stored"} = Repo.reload!(entry)
+      for e <- [a, b], do: kill_live(e.view)
+      entry |> Repo.reload!() |> Changeset.change(title: "Newer") |> Repo.update!()
+
+      a = open(owner, entry, "no-blocks")
+      assert unsaved(a) == Map.new([field("subtitle", "Mine")])
+      [draft] = drafts(owner)
+      render_hook(a.target, "draft_restore", %{"id" => draft.id})
+      shows(a, "subtitle", "Mine")
+      assert shown(a, "title") == "Newer"
+      save(a)
+      assert %{title: "Newer", subtitle: "Mine"} = Repo.reload!(entry)
+    end
+  end
+
   for shared <- [false, true], form <- ["no-blocks", "entries"] do
     @tag shared: shared, form_name: form
     test "the author leaves during a #{form} save and the exact receipt follows the field, Yjs #{shared}", c do

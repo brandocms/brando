@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, entrySaved, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { syncLV, entrySaved, routeLiveSocket, dropConnection, restoreConnection, workStored } from '../../utils'
 
 // Blocks that aren't saved, through a lost connection: the server has them, and
 // the page holds what it typed until it hears that it is stored
@@ -11,8 +11,7 @@ test.describe('Block recovery', () => {
 
   const headers = page => page.locator('.header-block textarea')
   const title = page => page.getByLabel('Title', { exact: true })
-  const stored = page => expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 15000 })
-
+  
   const createUnsavedBlock = async (page, { name, uri, text }) => {
     await page.goto('/admin/pages/create')
     await syncLV(page)
@@ -62,7 +61,7 @@ test.describe('Block recovery', () => {
   test('typing the server has stored without the page hearing of it is there once', async ({ page }) => {
     const socket = await routeLiveSocket(page)
     await createUnsavedBlock(page, { name: 'Lost answer', uri: 'lost-answer', text: 'First' })
-    await stored(page)
+    await workStored(page)
 
     // Nothing the server says reaches the page from here on
     socket.deafen()
@@ -82,7 +81,7 @@ test.describe('Block recovery', () => {
 
   test('a reload opens a new form and offers the block', async ({ page }) => {
     await createUnsavedBlock(page, { name: 'Reloaded', uri: 'reloaded', text: 'Before the reload' })
-    await stored(page)
+    await workStored(page)
     await page.reload()
     await syncLV(page)
     await expect(page.locator('.entry-block')).toHaveCount(0)

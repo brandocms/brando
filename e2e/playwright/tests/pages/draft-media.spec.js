@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { syncLV, workStored } from '../../utils'
 
 const mediaState = async (page, schema, id = 'new') => {
   const response = await page.request.post('/e2e/drafts/media-state', { data: { schema, entry_id: String(id) } })
@@ -12,7 +12,7 @@ const edited = (draft, ...address) => draft.edits.find(edit => edit.address.join
 
 const waitForCopy = async (page, schema, id, predicate) => {
   await expect.poll(async () => (await mediaState(page, schema, id)).drafts.some(predicate), { timeout: 30000 }).toBe(true)
-  await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at')
+  await workStored(page)
 }
 
 const restore = async page => {

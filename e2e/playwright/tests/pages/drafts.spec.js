@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { syncLV, workStored } from '../../utils'
 
 test.describe('Entry recovery copies', () => {
   test.setTimeout(90000)
@@ -17,7 +17,7 @@ test.describe('Entry recovery copies', () => {
     await syncLV(page)
     const input = page.locator('.header-block textarea')
     await input.fill(heading)
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+    await workStored(page)
     await expect(input).toBeFocused()
   }
 
@@ -58,7 +58,7 @@ test.describe('Entry recovery copies', () => {
 
     // A real edit behind the panel must patch @draft without closing inspection.
     await page.getByLabel('Title', { exact: true }).fill('Editing behind the recovery panel')
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 20000 })
+    await workStored(page)
     await expect(inspector).toHaveAttribute('open', '')
     expect(await payload.textContent()).toBe(first)
     await expect(panel).toBeVisible()
@@ -122,7 +122,7 @@ test.describe('Entry recovery copies', () => {
     await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
     await expect(page.locator('.header-block textarea')).toHaveValue('A new season of ideas')
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+    await workStored(page)
     await page.screenshot({ path: testInfo.outputPath('recovery-restored.png'), fullPage: true })
 
     await page.getByTestId('split-dropdown-button').click()
@@ -137,7 +137,7 @@ test.describe('Entry recovery copies', () => {
 
     await page.getByLabel('Title', { exact: true }).fill('Autumn campaign revised')
     await page.locator('.header-block textarea').fill('An updated season of ideas')
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+    await workStored(page)
     await page.reload()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
     await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
@@ -177,7 +177,7 @@ test.describe('Entry recovery copies', () => {
     const member = parent.locator('.block-children [data-uid]').first()
     await member.locator('.block-vars').getByLabel('Name').fill('Alex')
     await member.locator('.block-vars').getByLabel('Role').fill('Editor')
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+    await workStored(page)
     await review(page)
     await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
     await expect(member.locator('.block-vars').getByLabel('Name')).toHaveValue('Alex')
@@ -204,7 +204,7 @@ test.describe('Entry recovery copies', () => {
     await expect(page).toHaveURL(/\/pages\/create$/)
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Still on this computer')
     await page.evaluate(() => window.liveSocket.connect())
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+    await workStored(page)
   })
 
   // A hook push locks its element until the reply. One that locked the form
@@ -229,7 +229,7 @@ test.describe('Entry recovery copies', () => {
     await page.evaluate(() => window.liveSocket.disconnect())
     await page.getByLabel('Title', { exact: true }).fill('Sent without locking the form')
     await page.evaluate(() => window.liveSocket.connect())
-    await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+    await workStored(page)
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Sent without locking the form')
     const locks = await page.evaluate(() => window.draftLocks)
     expect(locks.form).toBe(0)

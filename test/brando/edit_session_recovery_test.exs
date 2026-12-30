@@ -305,7 +305,7 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[%{draft: %{owner_id: 21, id: id}, edits: []}], recovery} =
                Recovery.collected(Recovery.new(), %{}, @header, @b, fn _ -> true end)
 
-      assert Recovery.draft_ids(recovery) == %{@b => id}
+      assert {^id, ^recovery} = Recovery.draft_id(recovery, @b)
       assert {[], _} = Recovery.plan(recovery, %{}, @header)
     end
   end

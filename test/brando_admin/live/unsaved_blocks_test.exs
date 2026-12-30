@@ -127,9 +127,11 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     [%{block: block}] = rows(page)
     view = open(c.conn, page)
     form = "#entry_block_form-#{block.uid}"
-    posted = view |> render() |> form_params(form) |> put_in(text_path(), "<p>Typed</p>") |> Map.put("_target", text_path())
 
-    data = %TextBlock{type: "text", data: %{text: "<p>Added</p>"}}
+    posted =
+      view |> render() |> form_params(form) |> put_in(text_path(), "<p>Typed</p>") |> Map.put("_target", text_path())
+
+    data = %TextBlock{type: "text", data: %TextBlock.Data{text: "<p>Added</p>"}}
     Repo.insert!(%Ref{block_id: block.id, name: "aside", uid: "aside", sequence: 1, data: data})
     Repo.insert!(%Var{block_id: block.id, type: :string, key: "kicker", label: "Kicker", value: "Added", sequence: 0})
     EditSession.sync_saved(page)
@@ -143,6 +145,38 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     [%{block: saved}] = rows(page)
     assert Map.new(saved.refs, &{&1.name, &1.data.data.text}) == %{"body" => "<p>Typed</p>", "aside" => "<p>Added</p>"}
     assert [%{key: "kicker", value: "Added"}] = saved.vars
+  end
+
+  # What a new block's form posts names its variables by key, and once they are
+  # saved by id alone
+  test "typing in a new block through its first save keeps each variable and ref once", c do
+    vars = for key <- ~w(headline kicker), do: %{type: "string", key: key, label: key, value: ""}
+    refs = [Fixtures.ref("body", %{type: "text", data: %{text: "<p>Body</p>"}})]
+    module = Fixtures.module!(c.current_user, "Parity", "{{ headline }}{% ref refs.body %}", refs: refs, vars: vars)
+    page = page_of(c.current_user, c.body, 1)
+    view = open(c.conn, page)
+    uid = insert(view, module, 1)
+    form = "#entry_block_form-#{uid}"
+    path = ~w(entry_block block vars 0 value)
+    before = view |> render() |> form_params(form)
+    save(view)
+    saved = view |> render() |> form_params(form)
+
+    # The first of them was on its way as the save was written
+    for {posted, text} <- [{before, "One"}, {saved, "One, two"}, {before, "One, two, three"}, {saved, "All"}] do
+      posted = posted |> put_in(path, text) |> Map.put("_target", path)
+      cid = cid_of(view, form)
+      queue_events(view, & &1.(cid, "form", "validate_block", Plug.Conn.Query.encode(posted)))
+      settle(view)
+      shown = view |> render() |> form_params(form) |> get_in(["entry_block", "block"])
+      assert {map_size(shown["vars"]), map_size(shown["refs"])} == {2, 1}
+      assert get_in(shown, ["vars", "0", "value"]) == text
+    end
+
+    save(view)
+    %{block: block} = Enum.find(rows(page), &(&1.block.uid == uid))
+    assert Map.new(block.vars, &{&1.key, &1.value || ""}) == %{"headline" => "All", "kicker" => ""}
+    assert length(block.refs) == 1
   end
 
   test "typing that is back before a long entry's blocks have loaded waits for them", c do

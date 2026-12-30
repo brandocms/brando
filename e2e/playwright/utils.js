@@ -88,6 +88,14 @@ const entrySaved = page => page.evaluate(() => new Promise(resolve => {
   window.addEventListener('phx:b:recovery', listen)
 }))
 
+// The server has stored everything typed on the page: the page holds nothing it
+// hasn't heard of, and the form says so. The page alone tells of the last
+// keystroke, which the server may not have got yet.
+const workStored = async (page, timeout = 25000) => {
+  await expect(page.locator('.draft-pending')).toHaveCount(0, { timeout })
+  await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout })
+}
+
 const INPUT_DEBOUNCE_MS = 120 // BrandoAdmin.Utils.input_debounce/1
 const BLOCK_SHIP_SETTLE_MS = 400 // SETTLE_MS in the Block hook — focusout settles
 
@@ -398,6 +406,7 @@ module.exports = {
   awaitBlockDebounce: awaitFieldDebounce,
   awaitBlockShip,
   entrySaved,
+  workStored,
   routeLiveSocket,
   dropConnection,
   restoreConnection,
