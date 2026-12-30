@@ -43,6 +43,9 @@ export default function draftRecovery(hook) {
     if (!isOurs(target)) return
     push = { number: buffer.number(), form: target }
     formData.set('__entry_push', String(push.number))
+    // Which draft the page has is for the form it is back with, which LiveView
+    // makes from a copy
+    formData.delete('__entry_draft')
     if (target !== hook.$form && hook.stamp) formData.set('__entry_operation', hook.stamp())
   }
   // `phx:push` follows in the same task, for the input that changed and then

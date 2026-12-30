@@ -54,7 +54,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   }
   // What LiveView does to push an input's change
   const push = input => {
-    const data = new Map()
+    const data = new Map([['__entry_draft', 'a token']])
     data.set = (key, value) => Map.prototype.set.call(data, key, value)
     listeners.get('formdata')({ target: input.form, formData: data })
     listeners.get('phx:push')({ target: input, detail: { eventType: 'change' } })
@@ -213,6 +213,16 @@ test('a form whose work is stored nowhere holds nothing', t => {
   const e = editor(t, { main, enabled: false })
   e.type(input(main, 'page[title]'), 'A')
   assert.equal(e.unloads(), false)
+})
+
+test("a push doesn't name the draft the page has: only the form it is back with does", t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  const data = e.push(title)
+  assert.equal(data.has('__entry_draft'), false)
+  assert.equal(data.get('__entry_push'), '1')
 })
 
 test('shared text is held by the update that carries it', async t => {
