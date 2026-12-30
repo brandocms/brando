@@ -318,10 +318,10 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
     defp picked_offline(c, modules \\ nil) do
       hold_picks(c.b, modules || [c.text])
       html = render(c.b)
-      kill_live(c.b)
+      # First: a form that is still open gives B's pick to the next session
+      for view <- [c.b, c.a], do: kill_live(view)
       stop_session(ModuleSet, c.set.id)
 
-      kill_live(c.a)
       {a, _} = live_form(c.a_conn, c.path, "module_set_form")
       pick(a, c.hero)
       save_and_stay(a, "module_set", false)
@@ -332,12 +332,20 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       b
     end
 
-    # The session of the entry is gone, and with it what only it held
+    # The session of the entry is gone, and with it what only it held. It stops
+    # by itself once its last editor has left, so it may be gone by now.
     defp stop_session(schema, id) do
-      pid = Brando.EditSession.whereis(Brando.EditSession.ref(schema, id))
-      ref = Process.monitor(pid)
-      GenServer.stop(pid)
-      assert_receive {:DOWN, ^ref, _, _, _}
+      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(schema, id)) do
+        ref = Process.monitor(pid)
+
+        try do
+          GenServer.stop(pid)
+        catch
+          :exit, {:noproc, _} -> :ok
+        end
+
+        assert_receive {:DOWN, ^ref, _, _, _}
+      end
     end
 
     test "B's pick goes beside the ones A saved while B was away", c do
