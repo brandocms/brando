@@ -3403,7 +3403,7 @@ defmodule BrandoAdmin.Components.Form do
     |> FrontendEditor.unless_frontend(&Drafts.init/1)
     |> Drafts.joined()
     |> assign(:draft_token, Drafts.token(socket))
-    |> assign(:holds_typing?, socket.assigns.holds_typing? or SharedText.joined?(socket))
+    |> assign(:holds_typing?, socket.assigns[:holds_typing?] || SharedText.joined?(socket))
     |> take_waiting()
   end
 
