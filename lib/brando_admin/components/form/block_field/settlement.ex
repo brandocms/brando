@@ -27,6 +27,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   alias Brando.Content.Block
   alias Brando.Content.BlockIdentity
+  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -508,7 +509,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for list <- Enum.sort_by(lists, &length/1),
           {:ok, path} <- [path(list, stored)],
           do:
-            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored),
+            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, is_map_key(left, list)),
              for(part <- left, in_list?.(elem(part, 0), list), into: %{}, do: stored_name(part, left, stored))}
 
     from_fields =
@@ -557,17 +558,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       (is_map_key(left, row) or Ops.fetch_part(stored, row) == :error)
   end
 
-  defp list_change(list, diff, was, stored) do
+  # When only a row was added (`whole?`), the others there are not theirs to say
+  # anything of
+  defp list_change(list, diff, was, stored, whole?) do
     key = List.last(list)
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
-    names = Enum.map(rows, &Ops.row_key(&1, key))
-
-    # Rows that can't be told apart, a picture added twice or a text stored
-    # before it had a name, were set whole and are again
-    if alike?(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
-      do: rows,
+    # Rows that can't be told apart, as a picture added twice, were set whole and are again
+    if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
+      do: if(whole?, do: rows, else: now ++ rows),
       else: changed_rows(rows, was, now, key)
   end
 
@@ -746,8 +746,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         block <- [root | below(root)],
         block.uid in uids,
         into: %{},
-        do: {block.uid, block |> Ops.block_params() |> with_gallery_id()}
+        do: {block.uid, block |> block_params() |> with_gallery_id()}
   end
+
+  @doc """
+  The params of a stored block, with the names the form gives the captions in it that
+  were stored without one, as every change to them has them.
+  """
+  @spec block_params(struct()) :: Ops.params()
+  def block_params(block) do
+    block
+    |> Ops.block_params()
+    |> Map.replace_lazy("refs", &Enum.map(List.wrap(&1), fn ref -> with_captions_named(ref) end))
+  end
+
+  defp with_captions_named(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
+    objects = with(%{"gallery_objects" => objects} <- ref["gallery"], do: objects, else: (_ -> []))
+    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, List.wrap(objects)))
+  end
+
+  defp with_captions_named(ref), do: ref
 
   # A row with its gallery loaded has the gallery's id there alone
   defp with_gallery_id(%{} = params) when not is_struct(params) do

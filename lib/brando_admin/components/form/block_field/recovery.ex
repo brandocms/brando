@@ -61,7 +61,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   def saved_parts(rows, authors) do
     for {uid, block} <- saved_blocks(rows, Map.keys(authors)), into: %{} do
-      params = Ops.block_params(block)
+      params = Settlement.block_params(block)
 
       parts =
         for {[_ | _] = address, _operations} <- Authors.from_block(authors[uid]),
@@ -686,7 +686,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp in_block(value, saved, filter), do: in_fields(value, saved, filter)
 
   defp in_fields(%{"fields" => [_ | _] = fields} = value, saved, filter) do
-    stored = if saved, do: Ops.block_params(saved), else: %{}
+    stored = if saved, do: Settlement.block_params(saved), else: %{}
     diff = Enum.reduce(fields, %{}, &put_part(&2, address(&1, stored), load(&1)))
     {filtered, missing} = filter.(saved, diff)
     fields = if missing == [], do: fields, else: Enum.flat_map(fields, &left(&1, diff, filtered, stored))
@@ -894,7 +894,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # The block as it is saved, as it is told by what there is of it, and as it is
   # shown
   defp there(uid, now, ctx) do
-    saved = if block = ctx.saved[uid], do: Ops.block_params(block), else: %{}
+    saved = if block = ctx.saved[uid], do: Settlement.block_params(block), else: %{}
     # A colleague's block that isn't saved is told by what the session has
     stored = if saved == %{}, do: diff(now, uid), else: saved
     {saved, stored, with_changes(stored, diff(now, uid))}

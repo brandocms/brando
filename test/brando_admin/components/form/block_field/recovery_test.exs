@@ -778,6 +778,46 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert saved in [nil, "Saved"]
     end
 
+    # What came before captions had names. The form gives them their pictures'
+    test "an added caption leaves the saved ones that have no names" do
+      caption = &%Blocks.GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: &3}
+
+      gallery = %Gallery{
+        id: 9,
+        gallery_objects: for({id, image} <- [{3, 20}, {4, 30}, {5, 40}], do: object(id, image, nil))
+      }
+
+      block = fn captions ->
+        data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{gallery_object_overrides: captions}}
+        block("a", 10, refs: [%Ref{id: 1, uid: "ref", name: "it", gallery_id: 9, gallery: gallery, data: data}])
+      end
+
+      change = fn was, now ->
+        [was, now] =
+          for captions <- [was, now], do: Ecto.Changeset.change(%Page.Blocks{block_id: 10, block: block.(captions)})
+
+        {:ok, op} = Ops.field_op(was, now, "a")
+        op
+      end
+
+      saved = [caption.(nil, "20", "One"), caption.(nil, "30", "Two")]
+      named = [caption.("g3", "20", "One"), caption.("g4", "30", "Two")]
+      [anns, bobs] = [caption.("g5", "40", "Ann's"), caption.("image-50", "50", "Bob's")]
+      rows = [%{id: 1, block: block.(saved)}]
+      ops = [{change.(saved, named ++ [anns]), by(@ann)}, {change.(named ++ [anns], named ++ [anns, bobs]), by(@bob)}]
+      state = state(rows, ops)
+
+      titles = fn state ->
+        [%{"data" => %{"data" => %{"gallery_object_overrides" => captions}}}] = state.diffs["a"]["block"]["refs"]
+        Enum.sort(for(caption <- captions, do: caption["title"]))
+      end
+
+      {back, []} = rows |> stored(state, @ann) |> again(rows, [], account: @ann, unasked: true)
+      assert titles.(back) == ["Ann's", "One", "Two"]
+      {made, []} = Recovery.restore(stored(rows, state, @bob), rows, back, account: @bob)
+      assert titles.(apply_all(back, for({_uid, op} <- made, do: {op, by(@bob, 9)}))) == ["Ann's", "Bob's", "One", "Two"]
+    end
+
     test "keep what a colleague typed in one when the gallery comes back after it", %{rows: rows} do
       slot = %{"uid" => "r", "name" => "it", "gallery" => nil}
       insert = {{:insert, "n", 1, %{"block" => %{"uid" => "n", "refs" => [slot]}}}, by(@bob)}
