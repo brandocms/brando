@@ -154,8 +154,11 @@ defmodule Brando.EditSession.FlushTest do
       end)
     end
 
-    push.(1, "A")
+    # Held up by this write, the session has all of a push when it comes to it
+    run(ann, fn -> type(session, :uri, "a") end)
     writer = QueryPause.await(pause)
+    push.(1, "A")
+    writer = QueryPause.next(pause, writer)
     push.(2, "AB")
     push.(3, "ABC")
     QueryPause.resume(pause, writer)
@@ -163,7 +166,7 @@ defmodule Brando.EditSession.FlushTest do
     assert_receive {:told, ^ann, %{number: 1}}
     assert_receive {:told, ^ann, %{number: 3}}
     refute_received {:told, ^ann, %{number: 2}}
-    assert stored(ref, alice) == %{["title"] => %{"title" => "ABC"}}
+    assert stored(ref, alice) == %{["title"] => %{"title" => "ABC"}, ["uri"] => %{"uri" => "a"}}
   end
 
   test "nobody hears that all is stored while more of theirs has come, which the database may not hold", ctx do
