@@ -166,6 +166,24 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
              }
     end
 
+    test "is in the option it was in as its value is typed letter by letter", c do
+      {view, _html} = open(c.conn, c.form.id)
+
+      names = fn ->
+        view |> render() |> Floki.parse_document!() |> Floki.attribute("[data-option]", "data-option-name")
+      end
+
+      assert names.() == ["web", "app"]
+
+      for value <- ["s", "si", "app-2"] do
+        path = ["form", "fields", "0", "option_rows", "0", "value"]
+        params = view |> render() |> form_params("#form_form_form") |> put_in(path, value) |> Map.put("_target", path)
+        view |> element("#form_form_form") |> render_change(params)
+        assert view |> render() |> form_params("#form_form_form") |> get_in(path) == value
+        assert names.() == ["web", "app"]
+      end
+    end
+
     test "is offered when its option is gone", c do
       {:ok, _} = with_options(c.form, [%{"value" => "app", "label" => "App"}], c.current_user)
       {view, _html} = open(c.conn, c.form.id)
