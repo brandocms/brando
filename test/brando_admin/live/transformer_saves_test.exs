@@ -183,6 +183,45 @@ defmodule BrandoAdmin.TransformerSavesTest do
       save(form)
       assert rows(reel) == [{new, "New", nil}]
     end
+
+    # The connection was lost before the page heard of its first save
+    test "is offered what was typed in its card since, in the entry", %{conn: conn} do
+      open = fn path ->
+        tab = %{"brando_tab" => "reel", "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+        {view, _} = conn |> put_connect_params(tab) |> live_form(path, "reel_form")
+        await(fn -> form_assigns(view, "reel_form").tab_editing? end)
+        %{view: view, id: "reel_form", singular: "reel"}
+      end
+
+      form = open.("/admin/reels/create")
+      dom_id = add_row(form, "New")
+      form |> transformer_target() |> render_hook("toggle_entry", %{"dom_id" => dom_id})
+      page = render(form.view)
+      [key] = page |> Floki.parse_document!() |> Floki.attribute("[data-list=items][data-card]", "data-card")
+      save(form, [{["reel", "title"], "Reel"}])
+      "/admin/reels/update/" <> id = path = assert_patch(form.view)
+      kill_live(form.view)
+
+      typed = [
+        typed_input("reel[title]", "Reel, offline"),
+        typed_input("reel[items][0][label]", "New, offline", rows: [key]),
+        typed_input("reel[items][0][link]", "<p>Offline, linked</p>", rows: [key])
+      ]
+
+      form = open.("/admin/reels/create")
+      form |> form_target() |> render_hook("recover_form", recovery_params(page, "#reel_form_form"))
+      assert_push_event(form.view, "b:recovery", %{release: true})
+      hand_typing(form.view, "reel_form", typed)
+      assert_redirect(form.view, path)
+
+      %{view: view} = form = open.(path)
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      offered = view |> element("[data-testid=draft-panel]") |> render()
+      for text <- ["Reel, offline", "New, offline", "Offline, linked"], do: assert(offered =~ text)
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      save(form)
+      assert saved_title(%{id: String.to_integer(id)}) == "Reel, offline"
+    end
   end
 
   describe "a row's listing card" do

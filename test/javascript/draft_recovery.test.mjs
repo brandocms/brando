@@ -78,7 +78,8 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
       Object.assign(window.location, { pathname: href })
       listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
     },
-    leave: kind => listeners.get('phx:page-loading-start')({ detail: { kind } }),
+    patched: () => listeners.get('phx:update')?.(),
+    leave: (kind, to) => listeners.get('phx:page-loading-start')({ detail: { kind, to } }),
     again: () => sent.filter(({ event }) => event === 'unstored').map(({ inputs }) => inputs.map(({ name, value }) => [name, value])),
   }
 }
@@ -243,6 +244,20 @@ test('a tab that another one takes over from sends what it has, first what its w
   assert.deepEqual(e.again(), [[['page[title]', 'A']]])
 })
 
+test('a tab that another one takes over from sends what was typed after it was asked too', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  e.tell({ release: true })
+  const { inputs: [{ key, stamp }] } = e.sent.at(-1)
+  e.type(title, 'AB')
+  e.tell({ forget: [key], stamps: [stamp] })
+  assert.deepEqual(e.again(), [[['page[title]', 'A']], [['page[title]', 'AB']]])
+  e.tell({ forget: [key], stamps: [e.sent.at(-1).inputs[0].stamp] })
+  assert.equal(e.unloads(), false)
+})
+
 test('a form that LiveView draws from the start sends what the one before it held', t => {
   const page = 'replaced_form'
   const first = form('main')
@@ -293,6 +308,49 @@ test('a new entry goes on holding what is typed once it is saved, at its new add
   const after = editor(t, { page, id: '7' })
   assert.deepEqual(after.again(), typed)
   after.leave('redirect')
+  assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+// "Save and continue" on a new entry, whose answer never came. The page draws a
+// blank form when it is back, so a block of the entry is gone from it.
+test('a page that is led to the entry its lost first save made sends all it holds at once', t => {
+  const main = form('main')
+  const block = form('block', 'b1')
+  const e = editor(t, { main, id: null })
+  e.recovery.disconnected()
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(input(main, 'page[title]'), 'Offline')
+  e.type(input(main, 'page[uri]'), 'offline')
+  e.type(text, 'In the block')
+
+  // LiveView patches the page, tells it what came meanwhile, and that it is back
+  text.isConnected = false
+  e.recovery.updated()
+  e.patched()
+  e.tell({ release: true })
+  e.recovery.reconnected()
+  const all = [['page[title]', 'Offline'], ['page[uri]', 'offline'], ['entry_block[block][description]', 'In the block']]
+  assert.deepEqual(e.again(), [all])
+  assert.equal(e.sent.at(-1).part, undefined)
+})
+
+test('a page that goes on to the entry it made takes along what was typed until it left', t => {
+  const page = 'led_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  const [title, uri] = ['title', 'uri'].map(name => input(main, `page[${name}]`))
+  e.recovery.disconnected()
+  e.type(title, 'Offline')
+  e.type(uri, 'offline')
+  e.recovery.reconnected()
+  const { inputs } = e.sent.at(-1)
+  e.type(title, 'Offline, and on')
+  e.tell({ forget: inputs.map(({ key }) => key), stamps: inputs.map(({ stamp }) => stamp), created: '/admin/pages/update/7' })
+  assert.equal(e.unloads(), true)
+  e.leave('redirect', 'https://example.com/admin/pages/update/7')
+  e.recovery.destroy()
+
+  assert.deepEqual(editor(t, { page, id: '7' }).again(), [[['page[title]', 'Offline, and on']]])
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
 })
 

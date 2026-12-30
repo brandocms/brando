@@ -340,6 +340,54 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert for(["blocks", "blocks", uid] <- draft |> edits() |> Map.keys(), do: uid) == [c.two]
   end
 
+  # The page heard nothing of its first save, and typed on. It has no element for
+  # the block any more when it is back.
+  test "a page is led to the entry it made once all it typed has come, whatever it sent first", c do
+    page = render(c.a)
+    %{id: id} = save(c.a)
+    kill_live(c.a)
+
+    b = create(c.conn)
+    form = with_target(b, cid_of(b, "#page_form-el"))
+    render_hook(form, "recover_form", recovery_params(page, "#page_form_form"))
+    assert_push_event(b, "b:recovery", %{release: true})
+
+    [block | fields] = [
+      typed_in_block(page, c.two, "blocks", text_path(), "Two, offline"),
+      typed_input("page[title]", "Offline"),
+      typed_input("page[uri]", "offline")
+    ]
+
+    push = &%{"inputs" => &1, "push" => System.unique_integer([:positive, :monotonic])}
+    render_hook(form, "unstored", [block] |> push.() |> Map.put("part", true))
+    key = block["key"]
+    assert_push_event(b, "b:recovery", %{forget: [^key]})
+    assert_push_event(b, "b:recovery", %{release: true})
+
+    path = "/admin/pages/update/#{id}"
+    render_hook(form, "unstored", push.(fields))
+    assert_push_event(b, "b:recovery", %{created: ^path})
+    assert_redirect(b, path)
+
+    {view, _html} = live_form(c.conn, path)
+
+    for draft <- drafts(c.current_user) do
+      view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
+      settle(view)
+    end
+
+    saved = save_again(view, id)
+    assert {saved.title, saved.uri, saved(saved)} == {"Offline", "offline", [{c.one, "One"}, {c.two, "Two, offline"}]}
+  end
+
+  defp save_again(view, id) do
+    push_save(view, "page_form", %{"stay" => true})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    push_save(view, "page_form", %{"token" => token})
+    settle(view)
+    Repo.get!(Page, id)
+  end
+
   test "what is typed during the first save goes to the entry's session as its author's", c do
     push_save(c.a, "page_form", %{"stay" => true}, &put_in(&1, ["page", "status"], "draft"))
     assert_push_event(c.a, "b:submit", %{token: token}, 5_000)

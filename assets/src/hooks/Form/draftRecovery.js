@@ -20,7 +20,7 @@ export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPaylo
 // after a lost connection, or another of the editor's tabs takes over, what is
 // still held is sent once more.
 export default function draftRecovery(hook) {
-  const address = () => `${window.location.pathname}#${hook.el.id}`
+  const address = (path = window.location.pathname) => `${path}#${hook.el.id}`
   let page = address()
   const buffer = unstoredOn(page, () => hook.$form)
   // A new entry that is saved is the same one, with an ID. A settings screen
@@ -33,6 +33,13 @@ export default function draftRecovery(hook) {
   follow()
   // The push that is being put together, and the form it is of
   let push = null
+  // From a lost connection until everything held is sent again
+  let away = false
+  // Where the entry is that this new one was saved as, when the server leads the
+  // page there
+  let created = null
+  // The server has asked for all that is held, and has not answered yet
+  let asked = false
   const enabled = () => hook.el.dataset.draftEnabled === 'true'
   const ours = ({ id }) => id === hook.el.dataset.draftFormId
   // Only typing that isn't stored warrants a warning. Sticky state survives
@@ -64,7 +71,8 @@ export default function draftRecovery(hook) {
     push = null
   }
 
-  const send = ({ number, inputs } = buffer.again()) => {
+  // `part`: the page holds more than this
+  const send = ({ number, inputs, part } = buffer.again()) => {
     const sequence = hook.$form.brandoInputRevision
     // Pushed from an empty element: a push locks its element until the reply,
     // and a lock around the block fields drops blocks LiveView adds meanwhile
@@ -72,7 +80,12 @@ export default function draftRecovery(hook) {
     source?.addEventListener('phx:push', ({ detail }) => {
       detail.loadingComplete?.then(() => pendingInputs.recovered(hook.$form, sequence))
     }, { once: true })
-    if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, draft: buffer.draft } })
+    if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, draft: buffer.draft, part } })
+  }
+
+  const sendLeft = everything => {
+    const left = buffer.left(everything)
+    if (left) send(left)
   }
 
   const beforeUnload = event => {
@@ -100,8 +113,13 @@ export default function draftRecovery(hook) {
     moved(page, address())
     page = address()
   }
-  // Another page has nothing to do with what this one holds
-  const onLoading = ({ detail }) => { if (detail?.kind === 'redirect') forget(page) }
+  // Another page has nothing to do with what this one holds, but for the page of
+  // the entry it was saved as: that is where it goes on
+  const onLoading = ({ detail }) => {
+    if (detail?.kind !== 'redirect') return
+    if (created && new URL(detail.to).pathname === created) moved(page, address(created))
+    else forget(page)
+  }
 
   const copyContent = async event => {
     const button = event.target.closest('[data-draft-copy]')
@@ -138,17 +156,20 @@ export default function draftRecovery(hook) {
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
-    if (event.forget) buffer.release(event.forget)
+    if (event.forget) buffer.release(event.forget, event.stamps)
     if (event.hold) buffer.hold(event.hold)
-    const left = buffer.left()
-    if (left) send(left)
-    showPending()
-    // Another of the editor's tabs takes over editing, and gets what this one
-    // has typed: first what a widget still holds back
-    if (event.release) {
-      flushChanges(hook.el)
-      send()
+    if (event.created) created = event.created
+    // Another of the editor's tabs takes over editing, or the page is led to the
+    // entry it made: the server asks for all that is typed, also what a widget
+    // still holds back, and takes no change after that. A page that is just back
+    // sends everything by itself.
+    if (event.release) flushChanges(hook.el)
+    if (!away) {
+      if (event.release) send()
+      else sendLeft(asked && event.forget && !created)
     }
+    if (event.release || event.forget) asked = !!event.release
+    showPending()
   })
   // The form before this one went as LiveView drew the page again, with typing
   // in it that isn't stored
@@ -176,11 +197,13 @@ export default function draftRecovery(hook) {
     },
     disconnected() {
       hook.js().addClass(hook.el, 'draft-offline')
+      away = true
       buffer.lost()
       showPending()
     },
     reconnected() {
       hook.js().removeClass(hook.el, 'draft-offline')
+      away = false
       send()
     },
     destroy() {

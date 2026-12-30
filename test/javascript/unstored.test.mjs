@@ -299,6 +299,20 @@ test('what the server keeps for the editor to look at is let go of here', () => 
   assert.deepEqual(again(buffer).map(({ name }) => name), ['page[uri]'])
 })
 
+test('what is typed since an input was sent stays, when the server keeps what was sent', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'A')
+  buffer.typed(title, 's:1')
+  const { inputs: [{ key, stamp }] } = buffer.again()
+  title.value = 'AB'
+  buffer.typed(title, 's:2')
+  buffer.release([key], [stamp])
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['AB'])
+  buffer.release([key], ['s:2'])
+  assert.equal(buffer.waiting, false)
+})
+
 test('what the server could put nowhere stays, whatever else is stored, and is not sent again by itself', () => {
   const main = form()
   const buffer = unstored(() => main)

@@ -377,7 +377,7 @@ defmodule BrandoAdmin.Components.Form do
     {:ok,
      socket
      |> assign(:tab_release, %{to: to, token: token})
-     |> push_event("b:recovery", %{id: socket.assigns.id, release: true})}
+     |> ask_for_typing()}
   end
 
   # A page that is offline answers nothing. It has its typing until it is back.
@@ -5609,15 +5609,18 @@ defmodule BrandoAdmin.Components.Form do
     do: {:noreply, socket}
 
   # What the page has typed that it hasn't heard is stored: it is back after a
-  # lost connection, or another of the editor's tabs takes over.
+  # lost connection, or another of the editor's tabs takes over. `part`, when it
+  # holds more than this.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
     # The draft its form named when that was typed, or when the page was back
     content = if token = params["draft"], do: Drafts.content_of(socket, token), else: socket.assigns.page_content
     inputs = for input <- inputs, typed <- TypedInput.read(input, socket.assigns.singular), do: %{typed | of: content}
 
-    if socket.assigns.tab_release,
+    typed = %{inputs: inputs, number: number, part?: params["part"] == true}
+
+    if socket.assigns.tab_release && not typed.part?,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
-      else: {:noreply, socket |> add_typed(:typed_waiting, %{inputs: inputs, number: number}) |> take_waiting()}
+      else: {:noreply, socket |> add_typed(:typed_waiting, typed) |> take_waiting()}
   end
 
   # A page opened before 0.55 collects its forms, and holds its text nowhere
@@ -8368,17 +8371,24 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # The new entry it was for is saved, and the reply was lost. What the page
-  # holds goes with it: it is asked for that first.
-  defp take_waiting(socket, %{created: id}, nil) when not is_nil(id),
-    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
+  # holds goes with it: it is asked for that first, and leaves when all of it has
+  # come. What is typed from then on it takes along to the entry.
+  defp take_waiting(socket, %{created: id}, nil) when not is_nil(id), do: ask_for_typing(socket)
 
   defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id}, typed) when not is_nil(id) do
     inputs = Enum.map(typed.inputs, &%{&1 | of: &1.of || {:entry, id}})
 
     case keep_typing_apart(socket, Enum.map(inputs, &apart(socket, &1))) do
-      {:ok, socket} -> push_navigate(socket, to: schema.__admin_route__(:update, [id]))
+      {:ok, socket} when typed.part? ->
+        socket |> assign(:typed_waiting, nil) |> ask_for_typing()
+
+      {:ok, socket} ->
+        path = schema.__admin_route__(:update, [id])
+        socket |> push_event("b:recovery", %{id: socket.assigns.id, created: path}) |> push_navigate(to: path)
+
       # What this page still holds would be gone with it
-      {:error, socket} -> assign(socket, :typed_waiting, nil)
+      {:error, socket} ->
+        assign(socket, :typed_waiting, nil)
     end
   end
 
@@ -8397,6 +8407,9 @@ defmodule BrandoAdmin.Components.Form do
 
     if typed, do: take_typing(socket, typed.inputs, typed.number), else: socket
   end
+
+  # The page sends all that it holds, and what its widgets hold back
+  defp ask_for_typing(socket), do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
 
   # The inputs one by one, as the events that would have brought them. `number`
   # is the page's for the push they came in, nil when another tab sent them.
@@ -8439,6 +8452,7 @@ defmodule BrandoAdmin.Components.Form do
       Map.merge(earlier, typed, fn
         :number, earlier, number -> [earlier, number] |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
         :fields, earlier, fields -> earlier + fields
+        :part?, earlier, part? -> earlier and part?
         _inputs_or_apart, earlier, more -> earlier ++ more
       end)
     )
@@ -8548,9 +8562,11 @@ defmodule BrandoAdmin.Components.Form do
          })}
   end
 
-  # The page lets go of what is kept elsewhere, and holds `left`
-  defp forget_typing(socket, inputs, left \\ []),
-    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, forget: Enum.map(inputs, & &1.key), hold: left})
+  # The page lets go of what is kept elsewhere, as it sent it, and holds `left`
+  defp forget_typing(socket, inputs, left \\ []) do
+    forget = %{forget: Enum.map(inputs, & &1.key), stamps: Enum.map(inputs, & &1.sent["stamp"])}
+    push_event(socket, "b:recovery", Map.merge(forget, %{id: socket.assigns.id, hold: left}))
+  end
 
   defp keep_omitted(socket, changeset, source, working_copy) when working_copy in [nil, false] do
     case SharedText.keep_missing(socket, changeset, source) do

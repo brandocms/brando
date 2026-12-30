@@ -257,12 +257,13 @@ export default function unstored(main, number = counter()) {
     },
 
     // What no push will carry any more: its input was taken out of the page, or
-    // is another row's, before its own went. Null when there is none.
-    left() {
+    // is another row's, before its own went. Or `everything` that no push has
+    // carried, from a page whose changes aren't taken. Null when there is none.
+    left(everything = false) {
       const gone = ([key, { input, sent, refused }]) =>
-        sent === null && !refused && (input.isConnected === false || placeOf(input)?.key !== key)
+        sent === null && !refused && (everything || input.isConnected === false || placeOf(input)?.key !== key)
       const held = [...entries].filter(gone)
-      return held.length ? carry(held) : null
+      return held.length ? { ...carry(held), part: true } : null
     },
 
     // Without a connection nothing is on its way
@@ -279,9 +280,11 @@ export default function unstored(main, number = counter()) {
       }
     },
 
-    // The server has these in another place, where the editor is offered them
-    release(keys) {
-      drop((_entry, key) => keys.includes(key))
+    // The server has these in another place, where the editor is offered them.
+    // `stamps` says what each was then: what is typed in it since stays.
+    release(keys, stamps = []) {
+      const kept = new Map(keys.map((key, i) => [key, stamps[i]]))
+      drop(({ stamp }, key) => kept.has(key) && (kept.get(key) ?? stamp) === stamp)
     },
 
     clear() { entries.clear() },
