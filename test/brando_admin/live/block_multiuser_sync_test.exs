@@ -232,7 +232,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert {"row-#{saved.sync_uid}", hd(saved.vars).value} == {key, "Beta"}
   end
 
-  test "a child block's form that comes back after a restart keeps its removed and moved rows", c do
+  test "a child block of a page that comes back after a restart keeps its removed and moved rows", c do
     section = Fixtures.module!(c.user, "Team Section", "<section>{{ content }}</section>", multi: true)
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Restart")
     row = insert_row!(c, page, section, nil)
@@ -252,14 +252,12 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     set_child(a, child.uid, ~w(child_block drop_table_row_ids), ["0"])
     set_child(a, child.uid, ~w(child_block sort_table_row_ids), ["1", "0"])
     set_child(a, child.uid, ~w(child_block table_rows 1 vars 0 value), "Bella")
-    params = a |> render() |> recovery_params("#child_block_form-#{child.uid}")
+    html = render(a)
 
     kill_live(a)
     a = open(c.conn, page)
     assert child_names(a, child.uid) == ~w(Alba Beta Cora)
-    # as the browser has it: `render_change/2` would add the form's own inputs
-    form = cid_of(a, "#child_block_form-#{child.uid}")
-    queue_events(a, & &1.(form, "form", "validate_block", Plug.Conn.Query.encode(params)))
+    page_returns(a, html, "page_form")
     await(fn -> child_names(a, child.uid) == ~w(Cora Bella) end)
 
     save(a)

@@ -59,8 +59,8 @@ BRANDO_BENCH_TEXT=on pnpm playwright test --workers=1 --config bench/playwright.
 Each `ES_BENCH` row has three opens in milliseconds and UTF-8 WebSocket
 payload bytes for a warmed-up keystroke on each side. The observer has
 the entry open and leaves the field unfocused. Blur has its own window.
-A large `draft_capture` frame there is a recovery copy. Session memory is
-the post-GC BEAM process size, with the encoded snapshot sizes reported
+Nothing else is sent for recovery: the session stores what it has. Session
+memory is the post-GC BEAM process size, with the encoded snapshot sizes reported
 separately. Neither number measures the native Yrs allocation.
 
 ## 3. Server-side memory

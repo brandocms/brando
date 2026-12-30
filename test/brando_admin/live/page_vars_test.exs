@@ -48,36 +48,32 @@ defmodule BrandoAdmin.PageVarsTest do
       })
 
       {view, html} = live_form(conn, path)
-      captured = recovery_params(html, "#page_form_form")
       kill_live(view)
 
       var |> Ecto.Changeset.change(value: "<p>Saved</p>") |> Repo.update!()
       {view, _html} = live_form(conn, path)
-      %{view: view, captured: captured}
+      %{view: view, html: html, key: "id-#{var.id}"}
     end
 
-    defp recover(view, params) do
-      view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("recover_form", params)
+    defp recover(view, html, typed \\ []) do
+      page_returns(view, html, "page_form", typed)
       view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars", "0", "value"])
     end
 
     defp reconnect(view, context) do
-      params = view |> render() |> recovery_params("#page_form_form")
+      Brando.Test.EditSessionFlushes.flush_all()
+      html = render(view)
       kill_live(view)
       {view, _html} = live_form(context.conn, context.path)
-      {view, recover(view, params)}
+      {view, recover(view, html)}
     end
 
-    test "an untouched page shows what was saved meanwhile", %{view: view, captured: captured} do
-      label = get_in(captured, ["page", "vars", "1", "options", "0", "label"])
-      assert %{"en" => "Grid", "no" => ""} = label
-      captured = put_in(captured, ["page", "vars", "1", "options", "0", "label", "_unused_no"], "")
-      assert recover(view, captured) == "<p>Saved</p>"
+    test "an untouched page shows what was saved meanwhile", %{view: view, html: html} do
+      assert recover(view, html) == "<p>Saved</p>"
     end
 
-    test "a field edited offline keeps its text, whatever it is", %{view: view, captured: captured} = c do
-      edited = Map.put(captured, "__offline_edits", "page[vars][0][value]")
-      assert recover(view, edited) == "<p>Before</p>"
+    test "a field edited offline keeps its text, whatever it is", %{view: view, html: html} = c do
+      assert recover(view, html, [typed_input("page[vars][0][value]", "<p>Before</p>", rows: [c.key])]) == "<p>Before</p>"
 
       # It is this editor's own from here, also after the next disconnect
       {view, text} = reconnect(view, c)
@@ -86,15 +82,12 @@ defmodule BrandoAdmin.PageVarsTest do
       assert [%Var{value: "<p>Before</p>"}, _] = saved_vars(c.page)
     end
 
-    test "an option translated offline stays beside what was saved", %{view: view, captured: captured} = c do
+    test "an option translated offline stays beside what was saved", %{view: view, html: html} = c do
       path = ["page", "vars", "1", "options", "0", "label", "no"]
+      # The option has no key of its own in the page
+      typed = %{typed_input("page[vars][1][options][0][label][no]", "Rutenett") | "rows" => nil}
 
-      edited =
-        captured
-        |> put_in(path, "Rutenett")
-        |> Map.put("__offline_edits", "page[vars][1][options][0][label][no]")
-
-      assert recover(view, edited) == "<p>Saved</p>"
+      assert recover(view, html, [typed]) == "<p>Saved</p>"
       assert view |> render() |> form_params("#page_form_form") |> get_in(path) == "Rutenett"
       save(view)
       assert [%Var{value: "<p>Saved</p>"}, %Var{options: [%{label: label}]}] = saved_vars(c.page)

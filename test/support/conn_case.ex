@@ -52,6 +52,8 @@ defmodule Brando.ConnCase do
     own_cache(tags)
     sandbox = start_sandbox(tags)
     on_exit(fn -> stop_sandbox(sandbox, tags) end)
+    test = self()
+    on_exit(fn -> Brando.Test.EditSessionFlushes.stop(test) end)
 
     # A synchronous test shares its sandbox with the presence tracker. When the
     # test joined presence, its leave is recorded (`last_seen`) after the test

@@ -2,7 +2,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
   @moduledoc """
   The form's recovery-copy status and panel, in a component of its own.
 
-  The state changes on every autosave. Rendered in the form's own template,
+  The state changes as the editor types. Rendered in the form's own template,
   each change put the form in the diff, and LiveView then patched the whole
   form: tens of thousands of elements on a case with blocks, 70-100 ms per
   edit. Here only this component is patched. The form hands the state over
@@ -38,19 +38,19 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
     {:ok, socket}
   end
 
-  # The capture generation advances on every keystroke. Only patch the
-  # part whose visible state changed, e.g. the first "Saving…" in a run.
+  # Only patch the part whose visible state changed, e.g. the first "Saving…"
+  # in a run.
   defp put_state(socket, state), do: assign(socket, :state, visible(state, socket.assigns.part))
 
   defp visible(nil, _part), do: nil
 
   defp visible(state, :panels),
-    do: Map.take(state, ~w(open? candidates selected error compatible? preview issues unavailable)a)
+    do: Map.take(state, ~w(open? offers selected error compatible? preview issues unavailable)a)
 
-  defp visible(%{status: :error}, :details), do: %{status: :error}
+  defp visible(%{status: status}, :details) when status in [:error, :refused], do: %{status: status}
   defp visible(_state, :details), do: %{}
   defp visible(state, :all), do: state
-  defp visible(state, _status), do: Map.take(state, ~w(status checksum baseline saved_at candidates open?)a)
+  defp visible(state, _status), do: Map.take(state, ~w(status unsaved? saved_at offers open?)a)
 
   def render(assigns) do
     ~H"""

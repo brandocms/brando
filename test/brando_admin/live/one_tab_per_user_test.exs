@@ -4,6 +4,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, await: 2]
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
 
   alias Brando.Pages.Page
 
@@ -54,22 +55,17 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
   defp field(view, field), do: Ecto.Changeset.get_field(form_assigns(view).form.source, field)
 
-  defp capture(view) do
-    main = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
-
-    view
-    |> form()
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => "r1"})
-  end
+  # Its browser sends what it holds: what it hasn't heard is stored
+  defp answer(view, typed \\ []), do: hand_typing(view, "page_form", typed)
 
   defp claim(view),
     do: view |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
 
-  # `to` presses Edit here; `from`'s browser answers the last capture.
-  defp take_over(to, from) do
+  # `to` presses Edit here, and `from`'s browser is asked for what it has typed.
+  defp take_over(to, from, typed \\ []) do
     claim(to)
     assert_released(from)
-    capture(from)
+    answer(from, typed)
     await_mode(to, :editing)
     settle(to)
   end
@@ -83,9 +79,8 @@ defmodule BrandoAdmin.OneTabPerUserTest do
   # a second, behind hundreds of those.
   @presence_wait 5_000
 
-  # The tab that edited was told another claimed, and asks its browser for
-  # the last capture
-  defp assert_released(view), do: assert_push_event(view, "b:draft-release", %{}, @presence_wait)
+  # The tab that edited was told another claimed
+  defp assert_released(view), do: assert_push_event(view, "b:recovery", %{release: true}, @presence_wait)
 
   defp await_mode(view, mode), do: await(fn -> mode(view) == mode end, div(@presence_wait, 20))
 
@@ -119,19 +114,17 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert field(c.a, :title) == "Om oss"
   end
 
-  test "Edit here hands editing over, with the unsaved fields and the recovery copy", c do
+  test "Edit here hands editing over, with the unsaved fields and what was on its way", c do
     b = open(c.conn, c.path, "tab-b")
     edit(c.a, "title", "Om oss, A")
     await(fn -> field(b, :title) == "Om oss, A" end)
-    capture(c.a)
-    a_copy = form_assigns(c.a).draft.id
-    assert Enum.any?(Brando.Drafts.list(form_assigns(c.a).draft.identity), &(&1.id == a_copy))
+    flush_all()
+    assert stored_edits(c.current_user) == %{["title"] => %{"title" => "Om oss, A"}}
 
     claim(b)
-
-    # A's last capture comes from its browser, which the test plays
     assert_released(c.a)
-    capture(c.a)
+    # typed as B took over: A applies nothing any more, B does
+    answer(c.a, [typed_input("page[css_classes]", "wide")])
 
     await_mode(b, :editing)
     await_mode(c.a, :released)
@@ -142,12 +135,15 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     refute has_element?(b, ~s([data-testid="tab-notice"]))
     refute has_element?(b, "#page_form_form[inert]")
 
-    # B goes on with A's work and A's copy, which it doesn't offer
-    assert field(b, :title) == "Om oss, A"
-    assert form_assigns(b).draft.id == a_copy
-    refute Enum.any?(form_assigns(b).draft.candidates, &(&1.id == a_copy))
+    # B goes on with A's work, which is in one draft and not on offer
+    assert {field(b, :title), field(b, :css_classes)} == {"Om oss, A", "wide"}
     refute has_element?(b, ~s([data-testid="draft-notice"]))
-    refute form_assigns(c.a).draft.id == a_copy
+    flush_all()
+
+    assert stored_edits(c.current_user) == %{
+             ["title"] => %{"title" => "Om oss, A"},
+             ["css_classes"] => %{"css_classes" => "wide"}
+           }
 
     # B edits and saves; A follows, and doesn't save
     edit(b, "uri", "om-oss-b")
@@ -157,22 +153,22 @@ defmodule BrandoAdmin.OneTabPerUserTest do
   end
 
   # A cleared required title doesn't cast, and the field sync leaves it out:
-  # it goes over with the copy.
-  test "a value typed that didn't cast goes over with the copy", c do
+  # it goes over as it was typed.
+  test "a value typed that didn't cast goes over", c do
     b = open(c.conn, c.path, "tab-b")
     view = c.a
     view |> form() |> render_hook("focus", %{"field" => "page[title]"})
     type(view, "title", "")
     assert field(b, :title) == "Om oss"
 
-    take_over(b, c.a)
+    take_over(b, c.a, [typed_input("page[title]", "")])
 
     await(fn -> b |> render() |> form_params("#page_form_form") |> get_in(["page", "title"]) == "" end)
     assert Keyword.has_key?(form_assigns(b).form.source.errors, :title)
   end
 
-  # A revision loaded as a working copy is in a session of its own: the tab
-  # that takes over restores it whole, into another.
+  # A revision loaded as a working copy is in a session of its own, which the
+  # tab that takes over goes on in.
   test "a revision's working copy goes over as a working copy", c do
     entry = Page |> Brando.Repo.get!(c.page.id) |> Brando.Repo.preload(Brando.Blueprint.preloads_for(Page))
     {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
@@ -186,20 +182,20 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
     await(fn -> form_assigns(b).working_copy == revision.revision end)
     assert "copy-" <> _ = form_assigns(b).private_session
-    assert form_assigns(b).private_session != form_assigns(c.a).private_session
+    assert form_assigns(b).private_session == form_assigns(c.a).private_session
   end
 
   test "Take editing back goes the other way", c do
     b = open(c.conn, c.path, "tab-b")
     claim(b)
     assert_released(c.a)
-    capture(c.a)
+    answer(c.a)
     await_mode(b, :editing)
     await_mode(c.a, :released)
 
     claim(c.a)
     assert_released(b)
-    capture(b)
+    answer(b)
     await_mode(c.a, :editing)
     await_mode(b, :released)
     settle(c.a)
@@ -245,48 +241,31 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert mode(c.a) == :editing
   end
 
-  test "a reconnect with offline edits, after another tab took over, makes a recovery copy, not a save", c do
+  test "a reconnect with offline edits, after another tab took over, is kept for the editor to take", c do
     b = open(c.conn, c.path, "tab-b")
-    claim(b)
-    assert_released(c.a)
-    capture(c.a)
-    await_mode(b, :editing)
+    take_over(b, c.a)
 
     # A goes offline, and comes back as a new process with the same tab id,
-    # its form as the browser had it, with the title typed while offline.
+    # with the title typed while offline.
     html = render(c.a)
     kill_live(c.a)
     a = open(c.conn, c.path, "tab-a")
     # its old process is gone: it opens as a tab beside the one that edits
     assert mode(a) == :waiting
-    stream = Ecto.UUID.generate()
 
-    params =
-      html
-      |> recovery_params("#page_form_form")
-      |> put_in(["page", "title"], "Typed offline")
-      |> Map.put("__offline_edits", "page[title]")
-      |> Map.put("__entry_operation", stream <> ":3")
-
-    a |> form() |> render_hook("recover_form", params)
-    assert_push_event(a, "b:entry_recovered", %{stream: ^stream, sequence: 3})
+    page_returns(a, html, "page_form", [typed_input("page[title]", "Typed offline")])
+    assert_push_event(a, "b:recovery", %{forget: [_]})
     assert field(a, :title) == "Om oss"
 
-    main = Plug.Conn.Query.encode(Map.delete(params, "_target"))
-
-    a
-    |> form()
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 2, "request_id" => "r2"})
-
     # B offers it; nothing was applied or saved
-    await(fn -> Enum.any?(form_assigns(b).draft.candidates, &(&1.payload["main"]["title"] == "Typed offline")) end)
+    await(fn -> has_element?(b, ~s([data-testid="draft-notice"])) end)
+    b |> element(~s([data-testid="draft-notice"] button[phx-click="draft_open"])) |> render_click()
+    assert b |> element(~s([data-testid="draft-panel"])) |> render() =~ "Typed offline"
     assert field(b, :title) == "Om oss"
     assert Brando.Repo.get!(Page, c.page.id).title == "Om oss"
   end
 
-  # Picks made with the options still open have not synced: the tab that
-  # takes over gets them from the copy the other tab handed over.
-  test "the tab that takes over gets the relations that don't sync from the handed-over copy", c do
+  test "the tab that takes over has the picks made with the options still open", c do
     alias Brando.Content.ModuleSet
 
     hero = Factory.insert(:module, name: "Hero", namespace: "general")
@@ -307,12 +286,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
     b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
     assert_released(a)
-    main = a |> render() |> form_params("#module_set_form_form") |> Plug.Conn.Query.encode()
-
-    a
-    |> with_target(cid_of(a, "#module_set_form-el"))
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => "r1"})
-
+    hand_typing(a, "module_set_form", [])
     await_mode(b, :editing)
     settle(b)
 
@@ -356,7 +330,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     b = open(c.conn, c.path, "tab-b")
     claim(b)
     assert_released(c.a)
-    capture(c.a)
+    answer(c.a)
     await_mode(c.a, :released)
 
     image = Factory.insert(:image)

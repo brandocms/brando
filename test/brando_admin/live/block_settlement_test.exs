@@ -8,6 +8,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
@@ -16,9 +17,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
   alias BrandoAdmin.Components.Form.BlockField.Ops
-  alias BrandoAdmin.Components.Form.Drafts
   alias Ecto.Changeset
-  alias Phoenix.LiveView.Socket
 
   setup c do
     put_test_env(:collaborative_text, c[:shared] || false)
@@ -217,8 +216,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(article, "icon") == []
   end
 
-  # A redirect takes the page away before it can capture again
-  test "a save that closes the form keeps what the site's code dropped in its author's recovery copy", c do
+  test "a save that closes the form keeps what the site's code dropped in its author's draft", c do
     describe(c.a, "one", "Described by Ann")
     describe(c.b, "two", "Described by Bob")
     await(fn -> description(c.a, "two") == "Described by Bob" end)
@@ -231,15 +229,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "two") == [c.bob.id]
     await(fn -> description(c.b, "one") == "Described by Ann" end)
 
-    assert [copy] = copies(c.article, c.ann)
-
-    assert for(%{"block" => block} <- copy.payload["blocks"]["blocks"], do: block["description"]) == [
-             "Described by Ann",
-             nil,
-             nil
-           ]
-
-    assert copy.payload["main"]["title"] == "Blocks"
+    assert [draft] = drafts(c.ann)
+    assert %{["blocks", "blocks", "one"] => %{"fields" => [field]}} = edits(draft)
+    assert %{"value" => "Described by Ann"} = field
+    assert map_size(edits(draft)) == 1
   end
 
   # What is typed while the save runs is on top of what it left
@@ -350,10 +343,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
-  # The saver's own copy, written as the form closes
-  defp copied_blocks(c, user) do
-    assert [copy] = copies(c.article, user)
-    copy.payload["blocks"]["blocks"]
+  # What is stored of the user's blocks, by uid
+  defp stored_blocks(user) do
+    assert [draft] = drafts(user)
+    for {["blocks", "blocks", uid], value} <- edits(draft), into: %{}, do: {uid, value}
   end
 
   defp insert_text(view, c) do
@@ -365,7 +358,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     uid
   end
 
-  test "the saver's recovery copy has nothing others wrote in a block that is left out", c do
+  test "the saver's draft has nothing others wrote in a block that is left out", c do
     [anns, bobs] = for view <- [c.a, c.b], do: insert_text(view, c)
     describe(c.a, anns, "Ann in hers")
     type(c.b, anns, "<p>Bob in Ann's</p>")
@@ -379,14 +372,14 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert_redirect(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
 
-    copied = copied_blocks(c, c.ann)
-    refute inspect(copied, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
-    by_uid = Map.new(copied, &{&1["block"]["uid"], &1["block"]})
-    assert %{"description" => "Ann in hers", "module_id" => module_id, "refs" => [%{"name" => "body"}]} = by_uid[anns]
-    assert module_id == c.text_module.id
+    kept = stored_blocks(c.ann)
+    refute inspect(kept, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
+    module_id = c.text_module.id
 
-    assert %{"module_id" => ^module_id, "refs" => [%{"data" => %{"data" => %{"text" => "<p>Ann in Bob's</p>"}}}]} =
-             by_uid[bobs]
+    assert %{"inserted" => %{"description" => "Ann in hers", "module_id" => ^module_id, "refs" => [%{"name" => "body"}]}} =
+             kept[anns]
+
+    assert %{"fields" => [%{"value" => "<p>Ann in Bob's</p>"}], "module" => %{"module_id" => ^module_id}} = kept[bobs]
 
     # everybody's is still in the session
     assert unsaved(c.article, anns) == Enum.sort([c.ann.id, c.bob.id])
@@ -394,7 +387,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   end
 
   # What a slot takes in is of the kind that was picked for it, by whoever
-  test "the saver's recovery copy has what was put in a slot for media, with their other fields", c do
+  test "the saver's draft has what was put in a slot for media, with their other fields", c do
     data = %{available_blocks: ["picture", "gallery"], template_picture: %{}, template_gallery: %{}}
     slot = Fixtures.ref("it", %{type: "media", data: data})
     module = Fixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
@@ -416,16 +409,14 @@ defmodule BrandoAdmin.BlockSettlementTest do
     in_update(c.a, &%{&1 | changes: %{}})
     save(c.a, false)
     assert_redirect(c.a)
-    assert [copy] = copies(c.article, c.ann)
-    assert copy.payload["main"]["title"] == "By Ann"
+    assert [draft] = drafts(c.ann)
+    assert %{["title"] => %{"title" => "By Ann"}} = edits(draft)
+    # What only a slot has is emptied with the pick
+    [[hers], [his]] =
+      for uid <- ~w(hers his), do: Enum.reject(stored_blocks(c.ann)[uid]["fields"], &is_nil(&1["value"]))
 
-    data =
-      for %{"block" => %{"uid" => uid, "refs" => [ref]}} <- copy.payload["blocks"]["blocks"],
-          into: %{},
-          do: {uid, ref["data"]}
-
-    assert %{"type" => "gallery", "data" => %{"allowed_types" => ["image", "video"]}} = data["hers"]
-    assert %{"type" => "picture", "data" => %{"alt" => "Ann in his"}} = data["his"]
+    assert %{"at" => [_ref, "data", "data", "allowed_types"], "kind" => "gallery", "value" => ["image", "video"]} = hers
+    assert %{"at" => [_ref, "data", "data", "alt"], "kind" => "picture", "value" => "Ann in his"} = his
   end
 
   defp pick(view, uid, kind) do
@@ -435,7 +426,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> not has_element?(view, slot) end)
   end
 
-  test "the saver's recovery copy of a removed row has what a colleague moved out of it", c do
+  test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})
     await(fn -> Enum.map(shown_row(c.a, "right"), &elem(&1, 0)) == ~w(z x) end)
@@ -446,68 +437,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     save(c.a, false)
     assert_redirect(c.a)
 
-    copied =
-      for %{"block" => block} <- copied_blocks(c, c.ann), do: {block["uid"], Enum.map(block["children"], & &1["uid"])}
-
-    assert [{"one", []}, {"two", []}, {"three", []}, {"right", ~w(z x)}] = copied
-  end
-
-  # No content is known that can be saved and not copied. This is what one would cost.
-  defmodule Unwritable do
-    @moduledoc false
-    def changeset(%{block: %{uid: "one"}}, %{"block" => %{"description" => _}}, _user, _recursive?), do: raise("no copy")
-    def changeset(row, params, user, recursive?), do: Article.Blocks.changeset(row, params, user, recursive?)
-  end
-
-  describe "when a block can't be put in the saver's recovery copy," do
-    setup c do
-      describe(c.a, "one", "Can't be copied")
-      :ok
-    end
-
-    @tag :capture_log
-    test "the earlier copy stays, and the rest is in another one", c do
-      describe(c.a, "two", "Can be copied")
-      capture(c.a)
-      assert [earlier] = copies(c.article, c.ann)
-
-      # The form's save takes the names alone of its block fields. The copy it
-      # makes afterwards is written with their modules.
-      in_form(c.a, fn assigns ->
-        update_in(assigns.block_map, &Enum.map(&1, fn {name, _module, rows, opts} -> {name, Unwritable, rows, opts} end))
-      end)
-
-      in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
-      save(c.a)
-      # the page is told to stay, and has the work in it
-      assert_push_event(c.a, "b:draft-reset", %{clean: false})
-      assert has_element?(c.a, ~s(.draft-save-state[data-state="error"]))
-      assert description(c.a, "one") == "Can't be copied"
-
-      assert {[%{payload: payload}], [rest]} = c.article |> copies(c.ann) |> Enum.split_with(&(&1.id == earlier.id))
-      assert payload == earlier.payload
-      descriptions = &for(%{"block" => block} <- &1["blocks"]["blocks"], do: block["description"])
-      assert descriptions.(payload) == ["Can't be copied", "Can be copied", nil]
-      assert descriptions.(rest.payload) == [nil, "Can be copied", nil]
-    end
-
-    @tag :capture_log
-    test "the earlier copy stays when nothing else is left, and the browser goes on", c do
-      capture(c.a)
-      assert [earlier] = copies(c.article, c.ann)
-      assigns = Brando.TransformerForms.form_assigns(c.a, "article_form")
-      authors = %{"one" => Ops.marks(state(c.article), "one")}
-      rows = EditSession.saved_rows(Article, c.article.id).blocks
-      left = %{rows: rows, left: [{{:set_field, "one", :no_path, "Can't be copied", nil}, authors}]}
-      socket = Drafts.saved(%Socket{assigns: assigns}, Repo.reload!(c.article), %{blocks_left: %{blocks: left}})
-
-      assert %{status: :error, id: id} = socket.assigns.draft
-      assert [["b:draft-reset", %{clean: false}]] = Phoenix.LiveView.Utils.get_push_events(socket)
-      assert [%{payload: payload}] = copies(c.article, c.ann)
-      assert payload == earlier.payload
-      # which the next one doesn't go over
-      assert id != earlier.id
-    end
+    assert %{"left" => %{"removed" => true}, "y" => %{"removed" => true}} = anns = stored_blocks(c.ann)
+    assert map_size(anns) == 2
+    assert %{"x" => %{"place" => %{"parent" => "right", "after" => ["z"]}}} = bobs = stored_blocks(c.bob)
+    assert map_size(bobs) == 1
   end
 
   describe "a context that gives the entry back without its blocks" do
@@ -560,7 +493,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       save(c.a)
       assert Repo.get_by!(Block, uid: "slot").slot_name == "new"
       assert state(c.article).authors == %{}
-      assert copies(c.article, c.ann) == []
+      assert drafts(c.ann) == []
     end
 
     # The module's refs in a list of their own order, which is not the stored one

@@ -1,296 +1,111 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { syncLV, entrySaved, routeLiveSocket, dropConnection, restoreConnection, workStored } from '../../utils'
 
-test.describe('Block Recovery', () => {
+// Blocks that aren't saved, through a lost connection: the server has them, and
+// the page holds what it typed until it hears that it is stored
+// (`assets/src/Presence/unstored.js`). Many blocks, the ones a page doesn't
+// show and what a colleague did meanwhile are in offline-typing.spec.js and
+// unsaved_blocks_test.exs.
+test.describe('Block recovery', () => {
   test.setTimeout(90000)
 
-  // Create page → add one Styled Header → give it a known value.
-  // Nothing here is ever saved, which is the point: a never-persisted root block
-  // is the one thing LiveView's own form recovery structurally cannot restore,
-  // and therefore the only thing `BlockField`'s sessionStorage mechanism is for.
-  const createUnsavedBlock = async (page, { title, uri, text }) => {
+  const headers = page => page.locator('.header-block textarea')
+  const title = page => page.getByLabel('Title', { exact: true })
+  
+  const createUnsavedBlock = async (page, { name, uri, text }) => {
     await page.goto('/admin/pages/create')
     await syncLV(page)
-
-    await page.getByLabel('Title', { exact: true }).fill(title)
+    await title(page).fill(name)
     await page.getByLabel('URI').fill(uri)
-
     await page.getByRole('button', { name: 'Add block' }).click()
     await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
     await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
     await page.getByRole('button', { name: 'Styled Header' }).click()
+    await expect(headers(page)).toHaveCount(1)
     await syncLV(page)
-
-    const headerTextarea = page.locator('.header-block textarea')
-    await headerTextarea.fill(text)
-    await syncLV(page)
-
-    await expect(page.locator('.entry-block')).toHaveCount(1)
+    await headers(page).fill(text)
   }
 
-  const blockFieldHook = page => page.locator('[phx-hook="Brando.BlockField"]').first()
-
-  const snapshotKeys = page =>
-    page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('brando:block-recovery:')))
-
-  // Save-and-continue on a CREATE: `push_patch(to: update_url)` keeps the same
-  // LiveView, so the hook element survives while the entry goes from unsaved to
-  // persisted. Returns the id the recovery key is now scoped by.
-  //
-  // The wait is on the attribute becoming numeric, not on a duration — that
-  // transition is the observable this whole area is about, and sleeping before
-  // reading it is what `aeb0bce45` removed from these specs.
+  // The first save of a new entry patches the form to it, with the same hooks
   const saveAndContinue = async page => {
-    await page.getByTestId('split-dropdown-button').click()
-    await page.getByRole('button', { name: /Save and continue editing/ }).click()
+    const saved = entrySaved(page)
+    await page.keyboard.press('ControlOrMeta+s')
     await expect(page).toHaveURL(/\/update\//, { timeout: 30000 })
-    await syncLV(page)
-
-    const hookEl = blockFieldHook(page)
-    await expect(hookEl).toHaveAttribute('data-entry-id', /^\d+$/, { timeout: 15000 })
-
-    return hookEl.getAttribute('data-entry-id')
-  }
-
-  const disconnect = async page => {
-    await page.evaluate(() => window.liveSocket.disconnect())
-    await expect(page.locator('.phx-connected').first()).toBeHidden({ timeout: 15000 })
-  }
-
-  const reconnect = async page => {
-    await page.evaluate(() => window.liveSocket.connect())
+    await saved
     await syncLV(page)
   }
 
-  test('blocks recover after disconnect/reconnect without errors', async ({ page }) => {
-    await createUnsavedBlock(page, {
-      title: 'Block Recovery Test Page',
-      uri: 'block-recovery-test',
-      text: 'Recovery Test Header',
-    })
-
-    // A cooperative disconnect: the client is told to stop. Waiting for
-    // `.phx-connected` to go rather than sleeping 500ms means this cannot pass
-    // early on a fast machine or fail late on a slow one.
-    await page.evaluate(() => window.liveSocket.disconnect())
-    await expect(page.locator('.phx-connected').first()).toBeHidden({ timeout: 15000 })
-
-    await page.evaluate(() => window.liveSocket.connect())
-    await syncLV(page)
-
-    await expect(page.locator('.entry-block')).toHaveCount(1)
-    await expect(page.locator('.header-block textarea')).toHaveValue('Recovery Test Header')
-  })
-
-  // The same journey with the connection lost rather than handed back, the
-  // way sleep or a network change loses it: the socket dies with an abnormal
-  // close and LiveSocket's retries are refused for a while. LiveView then
-  // rejoins with a new server process, `reconnected()` fires and the unsaved
-  // root block comes back from its snapshot.
-  test('blocks recover after a lost connection', async ({ page }) => {
+  test('a new block comes back with what was typed in it while the connection was gone', async ({ page }) => {
     await routeLiveSocket(page)
-    await createUnsavedBlock(page, {
-      title: 'Block Partition Test Page',
-      uri: 'block-partition-test',
-      text: 'Partition Test Header',
-    })
+    await createUnsavedBlock(page, { name: 'Lost connection', uri: 'lost-connection', text: 'Typed online' })
+    await syncLV(page)
 
     await dropConnection(page)
-
-    // The snapshot holds the unsaved root while the connection is down.
-    const snapshot = await page.evaluate(() => {
-      const key = Object.keys(sessionStorage).find(k => k.startsWith('brando:block-recovery:'))
-      return key ? { key, ...JSON.parse(sessionStorage.getItem(key)) } : null
-    })
-
-    expect(snapshot).not.toBeNull()
-    expect(snapshot.rootUids).toHaveLength(1)
-    expect(Object.keys(snapshot.forms)).toEqual([`entry_block_form-${snapshot.rootUids[0]}`])
-
-    // What is typed meanwhile comes along, in a block left before the reconnect
-    await page.locator('.header-block textarea').fill('Typed offline')
-    await page.getByLabel('Title', { exact: true }).focus()
-
+    await headers(page).fill('Typed offline')
+    await title(page).focus()
+    await title(page).fill('Lost connection, on')
     await restoreConnection(page)
 
     await expect(page.locator('.entry-block')).toHaveCount(1)
-    await expect(page.locator('.header-block textarea')).toHaveValue('Typed offline')
-    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Block Partition Test Page')
+    await expect(headers(page)).toHaveValue('Typed offline')
+    await expect(title(page)).toHaveValue('Lost connection, on')
+    await expect(page.locator('.draft-pending')).toHaveCount(0)
+    await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+
+    await saveAndContinue(page)
+    await page.reload()
+    await expect(headers(page)).toHaveValue('Typed offline')
+    await expect(title(page)).toHaveValue('Lost connection, on')
   })
 
-  // There is no positive sessionStorage-recovery assertion via a hard
-  // `page.reload()`, **and that is deliberate**: the hook
-  // captures in `disconnected()` and recovers in `reconnected()`, while
-  // `mounted()` is an explicit no-op ("No recovery on fresh mount"). A reload
-  // tears the page down without a disconnect and brings it back as a fresh
-  // mount, so neither half runs.
-  //
-  // What is worth pinning is the hazard that follows from it. sessionStorage
-  // survives a reload within the tab, so the snapshot is still sitting there on
-  // the new page. If recovery ever moved to `mounted()`, blocks the user
-  // abandoned would resurrect themselves on an unrelated page. The contract is
-  // that a reload starts clean.
-  test('a hard reload starts clean and does not replay a stale snapshot', async ({ page }) => {
-    await createUnsavedBlock(page, {
-      title: 'Block Reload Test Page',
-      uri: 'block-reload-test',
-      text: 'Reload Test Header',
-    })
+  test('typing the server has stored without the page hearing of it is there once', async ({ page }) => {
+    const socket = await routeLiveSocket(page)
+    await createUnsavedBlock(page, { name: 'Lost answer', uri: 'lost-answer', text: 'First' })
+    await workStored(page)
 
-    // Force a snapshot to exist, then reload without ever reconnecting — the
-    // snapshot outlives the page it was taken on.
-    await page.evaluate(() => window.liveSocket.disconnect())
-    await expect(page.locator('.phx-connected').first()).toBeHidden({ timeout: 15000 })
+    // Nothing the server says reaches the page from here on
+    socket.deafen()
+    await headers(page).fill('First and last')
+    await expect.poll(async () => {
+      const response = await page.request.post('/e2e/drafts/media-state', { data: { schema: 'page', entry_id: 'new' } })
+      return JSON.stringify((await response.json()).drafts)
+    }, { timeout: 15000 }).toContain('First and last')
+    await expect(page.locator('.draft-pending')).toHaveCount(1)
+    await dropConnection(page)
+    await restoreConnection(page)
 
-    const snapshotKeys = await page.evaluate(() =>
-      Object.keys(sessionStorage).filter(k => k.startsWith('brando:block-recovery:'))
-    )
-    expect(snapshotKeys.length).toBeGreaterThan(0)
+    await expect(page.locator('.entry-block')).toHaveCount(1)
+    await expect(headers(page)).toHaveValue('First and last')
+    await expect(page.locator('.draft-pending')).toHaveCount(0)
+  })
 
+  test('a reload opens a new form and offers the block', async ({ page }) => {
+    await createUnsavedBlock(page, { name: 'Reloaded', uri: 'reloaded', text: 'Before the reload' })
+    await workStored(page)
     await page.reload()
     await syncLV(page)
-
-    // The snapshot survived the reload...
-    const keysAfterReload = await page.evaluate(() =>
-      Object.keys(sessionStorage).filter(k => k.startsWith('brando:block-recovery:'))
-    )
-    expect(keysAfterReload).toEqual(snapshotKeys)
-
-    // ...and was not replayed. A create form reloads to an empty create form:
-    // the unsaved block is gone, which is the honest outcome, and no block from
-    // the previous page is injected into this one.
     await expect(page.locator('.entry-block')).toHaveCount(0)
+    await expect(page.getByTestId('draft-notice')).toBeVisible()
   })
 
-  test('stale sessionStorage does not trigger recovery on fresh navigation', async ({ page }) => {
-    await createUnsavedBlock(page, {
-      title: 'Stale Recovery Test Page',
-      uri: 'stale-recovery-test',
-      text: 'Stale Test Header',
-    })
+  test('what was typed in one entry never reaches another', async ({ page }) => {
+    await createUnsavedBlock(page, { name: 'Entry A', uri: 'entry-a', text: 'In A' })
+    await saveAndContinue(page)
 
-    // Simulate stale sessionStorage by disconnecting (which captures form data)
-    // then navigating away without reconnecting
+    // Left while offline, with typing the page still holds
     await page.evaluate(() => window.liveSocket.disconnect())
     await expect(page.locator('.phx-connected').first()).toBeHidden({ timeout: 15000 })
+    await headers(page).fill('Typed in A offline')
+    page.once('dialog', dialog => dialog.accept())
+    await createUnsavedBlock(page, { name: 'Entry B', uri: 'entry-b', text: 'In B' })
+    await saveAndContinue(page)
 
-    // Navigate away and back — this is a fresh mount, not a reconnect
+    await page.evaluate(() => window.liveSocket.disconnect())
+    await expect(page.locator('.phx-connected').first()).toBeHidden({ timeout: 15000 })
     await page.evaluate(() => window.liveSocket.connect())
-    await page.goto('/admin')
     await syncLV(page)
-
-    await page.getByRole('link', { name: 'Pages & Sections' }).click()
-    await syncLV(page)
-
-    await page.getByRole('link', { name: 'Create page' }).click()
-    await syncLV(page)
-
-    await page.getByLabel('Title', { exact: true }).fill('Fresh Page After Stale')
-    await page.getByLabel('URI').fill('fresh-after-stale')
-
-    // Add a block — this should work without any "already associated" errors
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Styled Header' }).click()
-    await syncLV(page)
-
-    // Verify the block rendered correctly (no crash)
     await expect(page.locator('.entry-block')).toHaveCount(1)
-    await expect(page.locator('.header-block textarea')).toBeVisible()
-  })
-
-  // A snapshot key scoped only by schema would let a stale snapshot from entry
-  // A be offered to entry B. That needs the same hook element to survive an
-  // entry change, i.e. a push_patch within one LiveView rather than the
-  // push_navigate used between entries — and such a path exists.
-  //
-  // Save-and-continue on a CREATE is exactly it: form.ex's
-  // `push_patch(to: update_url)` keeps the same LiveView, so the BlockField
-  // hook element survives while the entry goes from unsaved to persisted. The
-  // `mounted()`-is-a-no-op barrier does not apply on this path.
-  //
-  // The leak does not happen because of the OTHER barrier: the entry id in the
-  // key. `data-entry-id` (block_field.ex) re-renders with the
-  // patch, so `storageKey()` moves forward with the entry instead of serving
-  // the `new` bucket to a persisted entry. That is what this pins.
-  test('the recovery key follows the entry across save-and-continue', async ({ page }) => {
-    await createUnsavedBlock(page, {
-      title: 'Key Follows Entry Test',
-      uri: 'key-follows-entry-test',
-      text: 'Key Follows Header',
-    })
-
-    // Unsaved: `@entry.id` is nil, so HEEx omits the attribute entirely and
-    // storageKey()'s `this.el.dataset.entryId || 'new'` buckets under `new`.
-    const idBeforeSave = await blockFieldHook(page).getAttribute('data-entry-id')
-    expect(idBeforeSave ?? '').toBe('')
-
-    // The key moved forward with the entry. If this attribute did NOT re-render
-    // on the patch, the persisted entry would go on reading and writing the
-    // `new` bucket — the cross-entry leak, on the one path that can reach it.
-    const entryId = await saveAndContinue(page)
-
-    // And recovery still works after the patch, keyed by the new id: capture on
-    // disconnect, read back on reconnect, block intact.
-    await disconnect(page)
-
-    const keys = await snapshotKeys(page)
-    expect(keys.some(k => k.startsWith(`brando:block-recovery:${entryId}:`))).toBe(true)
-
-    await reconnect(page)
-
-    await expect(page.locator('.entry-block')).toHaveCount(1)
-    await expect(page.locator('.header-block textarea')).toHaveValue('Key Follows Header')
-  })
-
-  // The leak is *cross-entry*, so it should be observable as entry A's value
-  // turning up in entry B. The test above infers safety from a key prefix,
-  // which is one indirection away from the leak itself.
-  //
-  // Two distinct entries, both persisted through save-and-continue, with A's
-  // snapshot deliberately left behind in sessionStorage — the shape of a real
-  // abandoned edit: the editor disconnects mid-work on A and goes to B in the
-  // same tab, so A's snapshot is still sitting there while B mounts and
-  // recovers.
-  test("one entry never recovers another entry's blocks", async ({ page }) => {
-    await createUnsavedBlock(page, {
-      title: 'Cross Entry A',
-      uri: 'cross-entry-a',
-      text: 'Entry A Header',
-    })
-
-    const entryA = await saveAndContinue(page)
-
-    // Abandon A while disconnected. Not reconnecting is the point: a successful
-    // recovery removes the snapshot, so reconnecting here would clear the very
-    // thing that has to still be present when B mounts.
-    await disconnect(page)
-    const keysAfterA = await snapshotKeys(page)
-    expect(keysAfterA.some(k => k.startsWith(`brando:block-recovery:${entryA}:`))).toBe(true)
-
-    // B is reached by a full navigation, so this is a fresh mount with A's
-    // snapshot still in the tab's sessionStorage.
-    await createUnsavedBlock(page, {
-      title: 'Cross Entry B',
-      uri: 'cross-entry-b',
-      text: 'Entry B Header',
-    })
-
-    const entryB = await saveAndContinue(page)
-    expect(entryB).not.toBe(entryA)
-
-    await disconnect(page)
-    await reconnect(page)
-
-    // The leak, stated directly: B recovers B.
-    await expect(page.locator('.entry-block')).toHaveCount(1)
-    await expect(page.locator('.header-block textarea')).toHaveValue('Entry B Header')
-
-    // A's snapshot is untouched — B recovered from its own bucket rather than
-    // consuming A's. Without this, a leak that *also* cleaned up after itself
-    // would be indistinguishable from correct behaviour.
-    const keysAfterB = await snapshotKeys(page)
-    expect(keysAfterB.some(k => k.startsWith(`brando:block-recovery:${entryA}:`))).toBe(true)
+    await expect(headers(page)).toHaveValue('In B')
+    await expect(title(page)).toHaveValue('Entry B')
   })
 })

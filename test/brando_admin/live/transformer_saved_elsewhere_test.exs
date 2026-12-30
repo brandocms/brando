@@ -12,6 +12,8 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
 
   @moduletag :capture_log
 
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
+
   import Brando.TransformerForms,
     only: [
       open_tab: 4,
@@ -156,50 +158,29 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     settle(form.view)
   end
 
-  defp flush_draft_dirty(%{view: view} = form) do
-    %{proxy: {ref, _topic, _}} = view
-    settle(view)
-
-    receive do
-      {^ref, {:push_event, "b:draft-dirty", _}} -> flush_draft_dirty(form)
-    after
-      0 -> :ok
-    end
-  end
-
   # B saves a field outside the transformer
   defp save_title(form, article, title) do
     save(form, [{[form.singular, "title"], title}])
     await(fn -> saved_title(article) == title end)
   end
 
-  # B's recovery copy, as the browser captures it while B types
-  defp capture(form) do
-    params = %{"main" => browser_form(form, []), "blocks" => %{}, "generation" => 1, "request_id" => 1}
-    form |> form_target() |> render_hook("draft_capture", params)
-  end
-
-  defp latest_copy(article) do
-    Repo.one(
-      from d in Brando.Drafts.EntryDraft,
-        where: d.entry_id == ^article.id and is_nil(d.resolved_at),
-        order_by: [desc: d.id],
-        limit: 1
-    )
-  end
-
-  # B's connection drops; the reopened form restores B's recovery copy
+  # B's connection drops; the reopened form has B's work, or offers it when
+  # nobody else kept the session
   defp reconnect_and_restore(form, conn, article, kind, tab) do
-    await(fn -> latest_copy(article) != nil end)
+    drafts = drafts(form_assigns(form.view, form.id).current_user)
+    assert [draft] = drafts
     kill_live(form.view)
     form = open(conn, article, kind, tab)
-    form |> form_target() |> render_hook("draft_restore", %{"id" => latest_copy(article).id})
+
+    if has_element?(form.view, "[data-testid=draft-notice]"),
+      do: form |> form_target() |> render_hook("draft_restore", %{"id" => draft.id})
+
     settle(form.view)
     form
   end
 
   # B's other tab presses Edit here; the editing tab's browser answers with
-  # its recovery copy, which goes over
+  # what it has typed and not heard is stored
   defp take_over(form, conn, article, kind, tab) do
     {path, id, singular} = Map.fetch!(@forms, kind)
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
@@ -208,8 +189,8 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
       conn |> put_connect_params(params) |> live_form(String.replace(path, ":id", to_string(article.id)), id)
 
     view |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
-    assert_push_event(form.view, "b:draft-release", %{})
-    capture(form)
+    assert_push_event(form.view, "b:recovery", %{release: true})
+    hand_typing(form.view, form.id, [])
     await(fn -> form_assigns(view, id).tab_editing? end)
     settle(view)
     %{view: view, id: id, singular: singular}
@@ -341,14 +322,13 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
   end
 
   for kind <- ["with blocks", "without blocks"] do
-    describe "#{kind}, B's edit restored from a recovery copy" do
-      # The restored copy is B's unsaved edit as any other: A's save of
+    describe "#{kind}, B's edit restored from a draft" do
+      # What is restored is B's unsaved edit as any other: A's save of
       # another field leaves it in B's row, and B's save writes it.
       test "stays B's after A saves another field", %{a_conn: a_conn, b_conn: b_conn, article: article} do
         a = open(a_conn, article, unquote(kind), "a")
         b = open(b_conn, article, unquote(kind), "b")
         set_field(b, dom_id_of(b, "A"), "label", "A, by B")
-        capture(b)
         b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
         [{"A", a_id}, {"B", b_id}, {"C", c_id}] = rows(article)
         await_taken(b, [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}])
@@ -367,7 +347,6 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
         image = Factory.insert(:image, status: :processed)
         add_row(b, "New")
         pick_image(b, "New", image)
-        capture(b)
 
         b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
         assert Enum.map(shown(b), &elem(&1, 0)) == ["A", "B", "C", "New"]
@@ -379,14 +358,13 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
         assert saved_cover(article, "New") == image.id
       end
 
-      # The copy holds the removed row as B's removal: it is not a row after
+      # The draft holds the removed row as B's removal: it is not a row after
       # the restore, and B's save deletes it.
-      test "leaves out a row B removed, in the copy's order", %{b_conn: b_conn, article: article} do
+      test "leaves out a row B removed, in their order", %{b_conn: b_conn, article: article} do
         b = open(b_conn, article, unquote(kind), "b")
         [{"A", a_id}, {"B", b_id}, {"C", _}] = rows(article)
         reorder(b, ["B", "C", "A"])
         remove_row(b, "C")
-        capture(b)
 
         b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
         assert shown(b) == [{"B", b_id}, {"A", a_id}]
@@ -395,14 +373,13 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
         assert rows(article) == [{"B", b_id}, {"A", a_id}]
       end
 
-      # The copy names a row another save has deleted since (#3807): the
+      # The draft names a row another save has deleted since (#3807): the
       # restore leaves it out, as that save did, and B's save neither fails
       # nor writes it again.
-      test "leaves out a row deleted since the copy", %{b_conn: b_conn, article: article} do
+      test "leaves out a row deleted since", %{b_conn: b_conn, article: article} do
         b = open(b_conn, article, unquote(kind), "b")
         [{"A", a_id}, {"B", b_id}, {"C", c_id}] = rows(article)
         set_field(b, dom_id_of(b, "C"), "label", "C, by B")
-        capture(b)
         Repo.delete!(Repo.get!(ArticleItem, c_id))
 
         b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
@@ -412,8 +389,6 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
         assert rows(article) == [{"A", a_id}, {"B", b_id}]
       end
 
-      # Another tab of B's takes editing over with the copy's rows, cast
-      # the same way.
       test "a tab taking over leaves out a row B removed", %{b_conn: b_conn, article: article} do
         b = open(b_conn, article, unquote(kind), "b")
         [{"A", a_id}, {"B", b_id}, {"C", _}] = rows(article)
@@ -516,11 +491,11 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
 
         token = collect(b)
         save(a)
-        flush_draft_dirty(b)
         write(b, token)
 
         assert Enum.sort(shown(b)) == Enum.sort(rows(article))
-        refute_push_event(b.view, "b:draft-dirty", %{}, 200)
+        assert drafts(form_assigns(b.view, b.id).current_user) == []
+        await(fn -> b.view |> render() |> String.contains?(~s(draft-save-state" data-state="clean")) end)
       end
 
       # The write takes the rows there are when it runs

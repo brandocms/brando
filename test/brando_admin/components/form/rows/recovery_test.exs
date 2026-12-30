@@ -1,5 +1,5 @@
 defmodule BrandoAdmin.Components.Form.Rows.RecoveryTest do
-  # What a recovery copy calls a row: its first text that is the author's to keep.
+  # What a draft calls a row: its first text that is the author's to keep.
   use ExUnit.Case, async: true
 
   alias Brando.EditSession.Rows, as: Registers
@@ -36,13 +36,13 @@ defmodule BrandoAdmin.Components.Form.Rows.RecoveryTest do
   end
 
   test "a row is called by its stored text, never by a secret one" do
-    assert [%{"name" => "note", "label" => "Prices"}] = typed(ctx(), :note, "Mine")
+    assert place(ctx()) == %{at: 1, label: "Prices"}
   end
 
   test "a colleague's unsaved text is not used" do
     ctx = EntryRows.apply_edits(%{}, [leaf(ctx(), :label, "Theirs")], %{user_id: 21, form: nil}, 1) |> ctx()
 
-    assert [%{"name" => "note", "label" => "/prices"}] = typed(ctx, :note, "Mine")
+    assert place(ctx).label == "/prices"
   end
 
   # The author typed it before the input was locked
@@ -54,7 +54,7 @@ defmodule BrandoAdmin.Components.Form.Rows.RecoveryTest do
       |> EntryRows.apply_edits([leaf(ctx(), :label, "Before")], %{user_id: @author, form: nil}, 1)
       |> Map.update!(key, &(&1 |> Map.drop([:value, :initial, :displaced]) |> Map.put(:withheld?, true)))
 
-    assert [%{"name" => "note", "label" => "Prices"}] = typed(ctx(held), :note, "Mine")
+    assert place(ctx(held)).label == "Prices"
   end
 
   defp ctx(registers \\ %{}) do
@@ -64,8 +64,5 @@ defmodule BrandoAdmin.Components.Form.Rows.RecoveryTest do
 
   defp leaf(ctx, name, value), do: Changes.leaf_edit(ctx, @links, "id-1", name, value, source: :input)
 
-  defp typed(ctx, name, value) do
-    registers = EntryRows.apply_edits(ctx.registers, [leaf(ctx, name, value)], %{user_id: @author, form: nil}, 2)
-    ctx.registers |> Map.merge(registers) |> ctx() |> Recovery.own(@author) |> Map.fetch!("own")
-  end
+  defp place(ctx), do: Recovery.place(ctx, @links, "id-1", @author)
 end

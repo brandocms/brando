@@ -72,7 +72,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   # rows it posts are no change to it
   describe "typing in a variable of a block" do
     for level <- [:root, :child], rows <- [[], ~w(Alice Bob)] do
-      test "leaves its table as it is, also when the form comes back (#{level} block, rows #{inspect(rows)})", c do
+      test "leaves its table as it is, also when the page comes back (#{level} block, rows #{inspect(rows)})", c do
         {page, form} = saved_block!(c, unquote(level), unquote(rows))
         c = %{c | page: page}
         view = open(c)
@@ -84,12 +84,12 @@ defmodule BrandoAdmin.BlockTableRowsTest do
         end
 
         # typed while the connection was gone
-        params = view |> render() |> recovery_params(form)
-        params = params |> put_in(title_path(params), "All our people") |> Plug.Conn.Query.encode()
+        html = render(view)
+        path = html |> form_params(form) |> title_path()
+        typed = typed_in_block(html, form |> String.split("_form-") |> List.last(), "blocks", path, "All our people")
         kill_live(view)
         view = open(c)
-        cid = cid_of(view, form)
-        queue_events(view, & &1.(cid, "form", "validate_block", params))
+        page_returns(view, html, "page_form", [typed])
         assert title(view, form) == "All our people"
         assert table(view, form) == shown_table(unquote(rows))
 

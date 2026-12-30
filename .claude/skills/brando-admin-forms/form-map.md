@@ -45,8 +45,7 @@ The `## Other editors` comment in form.ex: `announce_join` and `follow_saves`
 (the entry's `field_sync` topic, which carries no value), `join_text`. The
 form's own writes: `put_local_form`, `put_written_form`. A value the server
 gave a field outside the session, and the browser's older one: `replaced_values`,
-`take_local_edit`, `drop_echoes`, `keep_field`. Recovery: `offline_fields`.
-Dirty markers: `broadcast_dirty_fields`, `clear_dirty_fields`. Focus locks:
+`take_local_edit`, `drop_echoes`, `keep_field`. Dirty markers: `broadcast_dirty_fields`, `clear_dirty_fields`. Focus locks:
 `handle_event("focus"`, `"blur"`, `event: "reship_active_field"`.
 Another tab's save: `announce_save`, `event: "take_saved_entry"`,
 `take_saved_entry`, `unsaved_edits`, `carry_edit`, `rebase_on_blocks`; a save
@@ -56,7 +55,7 @@ during this form's save: `take_after_save`.
 
 `take_row_event` (a browser event), `action: :edit_rows` (what a transformer,
 a picker or a gallery did), `take_rows` in `put_local_form` (a changeset the server
-made), `recover_rows` (after a reconnect), `put_rows` in
+made), `put_rows` in
 `cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
 `follow_changed_rows` (blocks and preview), `follow_focused_row` and
 `follow_rows` (the focus, drawers and uploads), `cast_save` and
@@ -82,7 +81,9 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 - Drawers: `action: :update_edit_image` / `:update_edit_file` / `:update_edit_video`,
   `:open_image_editor_from_picker`, `:open_video_drawer`, video upload actions
   (`:get_video_upload_url`, `:video_upload_progress`, `:video_upload_complete`).
-- Drafts: `event: "draft_dirty"`, `"draft_part"`, `"draft_timeout"`, `handle_event("draft_`.
+- Unsaved work: `event: "draft_dirty"`, `"edits_restored"`, `"block_inputs_taken"`,
+  `handle_event("draft_`; what the session says of its writes is
+  `event: "edit_text"` with `{:recovery, _}`.
 - What the editor may read changed (`BrandoAdmin.Authorization`, or the entry read again):
   `event: "recheck_reads"`, `assign_read_entry`; `read_generation` draws the fields again,
   passed through `Fieldset` and `Subform` to a subform's rows, and to the frontend editor's field.
@@ -100,8 +101,18 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 `event: "register_block_wanting_entry"`, `assign_entry_for_blocks`,
 `send_updated_entry_field_to_blocks`.
 
+## Unsaved work that comes back
+
+`handle_event("recover_form"`, `"unstored"`, `take_waiting` (both have to be
+there, and the blocks), `take_typing`, `take_input`, `typing_taken`,
+`keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
+`available_fields`, `open_restored_copy`, `leave_copy`; another tab:
+`hand_over_tab`, `take_handed_copy`. The rest is in `Form.Drafts`,
+`Form.DraftOffer`, `Form.TypedInput` and `Form.RecoveryAccess`.
+
 ## Save
 
+`write_entry`, `open_saved_entry` (a first save that had gone through),
 `handle_event("save_form"`, the `handle_event("save"` clauses, `save_entry`,
 `mutation_opts`, `saved_entry_with_blocks`, `refresh_saved_entry_with_blocks`,
 `redirect_after_save`, `assoc_all_block_fields`, `push_errors`,

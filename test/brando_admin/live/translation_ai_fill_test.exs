@@ -201,7 +201,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       translate_all(view)
       assert_receive {:ai_waiting, model}
       other |> element("[data-testid='tab-notice'] button[phx-click='brando_tab_claim']") |> render_click()
-      assert_push_event(view, "b:draft-release", %{}, 5_000)
+      assert_push_event(view, "b:recovery", %{release: true}, 5_000)
       send(model, :answer)
       render_async(view, 5_000)
       assert title(view) == "Tittel"

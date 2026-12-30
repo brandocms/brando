@@ -1,400 +1,445 @@
 defmodule BrandoAdmin.DraftRecoveryLiveTest do
-  # The recovery copy panel on the page form: the notice, the copy table,
-  # discarding, restoring, a failed restore, starting fresh, module changes,
-  # and what a save does to the copies. These were browser tests in
-  # e2e/playwright/tests/pages/drafts.spec.js and draft-media.spec.js. The
-  # panel is server-rendered; copies are made here the way the form's hook
-  # makes them, by sending `draft_capture`. Capturing as you type, clipboard,
-  # downloads and reload recovery stay in those specs.
+  # An editor's unsaved work on the page form: the notice, the table of what
+  # there is, the review, restoring, discarding, starting fresh, and what a
+  # save does to it. The work is typed into the form and stored by its edit
+  # session. Whole copies that an earlier release wrote are put in the database
+  # as it left them. What only a browser can show (offline typing, clipboard,
+  # downloads) is in e2e/playwright/tests/pages/drafts.spec.js.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Drafts
+  alias Brando.Drafts.EntryDraft
   alias Brando.Drafts.Modules
   alias Brando.Pages.Page
-  alias BrandoAdmin.Components.Form.Drafts, as: FormDrafts
+  alias Brando.Test.Users
 
   @create "/admin/pages/create"
 
-  defp identity(user, entry_id \\ nil), do: Drafts.identity(Page, entry_id, user.id)
-
-  # The form component; the hook pushes its events there.
-  defp form_cid(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.find("[data-phx-component]")
-    |> Enum.filter(&(Floki.find(&1, "#page_form-el") != []))
-    |> Enum.min_by(&(&1 |> Floki.raw_html() |> byte_size()))
-    |> Floki.attribute("data-phx-component")
-    |> hd()
-    |> String.to_integer()
-  end
-
-  defp form_event(view, event, params), do: view |> with_target(form_cid(view)) |> render_click(event, params)
-
-  # Types into the main fields, then captures as the hook does.
-  defp capture(view, fields) do
-    view |> form("#page_form_form", %{"page" => fields}) |> render_change()
-    capture_form(view, view |> render() |> form_params("#page_form_form"))
-  end
-
-  # Captures `params` as the hook would send the form
-  defp capture_form(view, params) do
-    main = Plug.Conn.Query.encode(params)
-
-    view
-    |> with_target(form_cid(view))
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
-
-    assert_push_event(view, "b:draft-saved", %{id: "page_form", generation: 1, request_id: 1}, 10_000)
-    assert_status(view, "Recovery copy saved at")
-  end
-
-  # The first submit asks the browser for the blocks (`b:submit`), the second saves
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit(%{})
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit(%{})
-  end
-
-  # A reload: the open form is another tab of the editor's until it is gone
-  defp reload(conn, view, path) do
-    kill_live(view)
-    mount(conn, path)
-  end
-
-  defp restore(view) do
-    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-    refute has_element?(view, "[data-testid=draft-panel]")
-  end
-
-  # Every copy of the user's, settled or not
-  defp copy_rows(user), do: Repo.all(from d in Drafts.EntryDraft, where: d.owner_id == ^user.id)
-
-  defp assert_status(view, text) do
-    assert view |> element("[data-testid=draft-status]") |> render() =~ text
-  end
+  defp identity(user, entry_id), do: Drafts.identity(Page, entry_id, user.id)
 
   defp mount(conn, path \\ @create) do
     {view, _html} = live_form(conn, path)
     view
   end
 
-  defp open_panel(view) do
-    view |> element(".draft-save-history") |> render_click()
-    assert has_element?(view, "[data-testid=draft-panel]")
+  # Types into the main fields, and waits until that is stored
+  defp type(view, fields) do
+    for {field, value} <- fields do
+      params = %{"page" => %{field => value}, "_target" => ["page", field]}
+      view |> element("#page_form_form") |> render_change(params)
+    end
+
+    flush_all()
+    render(view)
+  end
+
+  # The editor's page is gone, and they come back to it later
+  defp come_back(conn, view, path \\ @create) do
+    kill_live(view)
+    mount(conn, path)
+  end
+
+  defp page(user, attrs \\ []), do: Factory.insert(:page, [creator: user, title: "Saved", uri: "saved"] ++ attrs)
+  defp loaded(page), do: Page |> Brando.Blueprint.EntryQuery.get(page.id) |> elem(1)
+  defp path(page), do: "/admin/pages/update/#{page.id}"
+
+  # A whole copy as an earlier release wrote it
+  defp old_copy(user, main, opts \\ []) do
+    entry = opts[:entry] || %Page{}
+    blocks = opts[:blocks] || %{"blocks" => []}
+    payload = %{"main" => main, "blocks" => blocks, "transformers" => %{}, "modules" => Modules.manifest(blocks)}
+    version = Brando.Blueprint.Snapshot.get_current_version(Page)
+
+    {:ok, copy} =
+      Drafts.write(identity(user, entry.id), Ecto.UUID.generate(), 1, payload, Drafts.fingerprint(entry), version)
+
+    copy
+  end
+
+  defp save(view) do
+    view |> element("#page_form_form") |> render_submit(%{})
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit(%{})
+  end
+
+  defp notice?(view), do: has_element?(view, "[data-testid=draft-notice]")
+  defp panel(view), do: view |> element("[data-testid=draft-panel]") |> render()
+
+  defp open_notice(view), do: view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+  defp open_panel(view), do: view |> element(".draft-save-history") |> render_click()
+  defp press(view, event), do: view |> element("[data-testid=draft-panel] button[phx-click=#{event}]") |> render_click()
+
+  defp restore(view) do
+    open_notice(view)
+    press(view, "draft_restore")
+    flush_all()
+    render(view)
   end
 
   defp rows(view), do: view |> render() |> Floki.parse_document!() |> Floki.find(".draft-copy-table tbody tr")
 
-  defp times(view),
-    do: view |> render() |> Floki.parse_document!() |> Floki.find(".draft-copy-table time") |> Floki.attribute("datetime")
+  defp select(view, title),
+    do: view |> element("[data-testid=draft-panel] .draft-copy-table button", title) |> render_click()
 
-  defp select_copy(view, title) do
-    view |> element("[data-testid=draft-panel] .draft-copy-table button", title) |> render_click()
-  end
+  defp field(view, name), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", name])
+  defp status(view), do: view |> element("[data-testid=draft-status]") |> render()
 
-  defp title_value(view) do
-    view |> render() |> Floki.parse_document!() |> Floki.find("#page_title") |> Floki.attribute("value")
-  end
+  describe "work the session has stored" do
+    test "of a new page is offered to its author alone, restored once and gone when saved", %{
+      conn: conn,
+      current_user: user
+    } do
+      view = mount(conn)
+      type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+      assert status(view) =~ "Recovery copy saved at"
 
-  # A copy captured from the form, and ten older ones from other sessions,
-  # "Autumn campaign 1" to "10", a minute apart
-  defp eleven_copies(conn, user) do
-    view = mount(conn)
-    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
-    [copy] = Drafts.list(identity(user))
+      other = log_in_user(Phoenix.ConnTest.build_conn(), Users.insert_user(role: :superuser))
+      refute other |> mount() |> notice?()
 
-    for index <- 1..10 do
-      payload = put_in(copy.payload, ["main", "title"], "Autumn campaign #{index}")
+      view = come_back(conn, view)
+      assert field(view, "title") in [nil, ""]
+      restore(view)
+      assert {field(view, "title"), field(view, "uri")} == {"Autumn campaign", "autumn-campaign"}
+      refute has_element?(view, "[data-testid=draft-panel]")
+      refute notice?(view)
 
-      {:ok, older} =
-        Drafts.write(identity(user), Ecto.UUID.generate(), 1, payload, copy.base_fingerprint, copy.schema_version)
+      save(view)
+      assert_redirect(view, 5_000)
+      flush_all()
+      assert Repo.get_by!(Page, uri: "autumn-campaign").title == "Autumn campaign"
+      assert stored_edits(user) == %{}
+      refute conn |> mount() |> notice?()
+    end
 
-      older |> Ecto.Changeset.change(updated_at: DateTime.add(copy.updated_at, -index * 60, :second)) |> Repo.update!()
+    test "of a saved page shows only what was changed, beside what is saved now", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      type(view, %{"title" => "Mine"})
+      assert stored_edits(user) == %{["title"] => %{"title" => "Mine"}}
+
+      kill_live(view)
+      Repo.update!(Ecto.Changeset.change(page, title: "Saved since", uri: "moved"))
+      view = mount(conn, path(page))
+      open_notice(view)
+      review = panel(view)
+      assert review =~ "Mine" and review =~ "Saved since"
+      assert view |> element("[data-testid=draft-saved-since]") |> render() =~ "Title"
+
+      press(view, "draft_restore")
+      assert {field(view, "title"), field(view, "uri")} == {"Mine", "moved"}
+    end
+
+    test "is discarded for good, and dismissed without being lost", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      type(view, %{"title" => "Mine"})
+
+      view = come_back(conn, view, path(page))
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_dismiss]") |> render_click()
+      refute notice?(view)
+
+      view = come_back(conn, view, path(page))
+      refute notice?(view)
+      open_panel(view)
+      assert length(rows(view)) == 1
+
+      press(view, "draft_discard")
+      refute has_element?(view, "[data-testid=draft-panel]")
+      view = come_back(conn, view, path(page))
+      refute has_element?(view, ".draft-save-history")
+      assert stored_edits(user) == %{}
+    end
+
+    test "two new pages with the same content are two choices, and discarding one leaves the other", %{conn: conn} do
+      view = mount(conn)
+      type(view, %{"title" => "Same"})
+      view = come_back(conn, view)
+      type(view, %{"title" => "Same"})
+      view = come_back(conn, view)
+
+      open_notice(view)
+      assert length(rows(view)) == 2
+      press(view, "draft_discard")
+      open_notice(view)
+      assert length(rows(view)) == 1
+      press(view, "draft_restore")
+      assert field(view, "title") == "Same"
+    end
+
+    test "of the first of several restores wins", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      type(view, %{"title" => "Mine"})
+      kill_live(view)
+
+      first = mount(conn, path(page))
+      open_notice(first)
+      offered = Drafts.offers(identity(user, page.id)).drafts
+      press(first, "draft_restore")
+      flush_all()
+
+      assert [draft] = offered
+      assert {:error, _} = Drafts.take(draft, Ecto.UUID.generate())
+      assert {:error, _} = Drafts.discard(draft)
+      assert stored_edits(user) == %{["title"] => %{"title" => "Mine"}}
+    end
+
+    @tag :capture_log
+    test "is kept through a refused save, and offered again", %{conn: conn, current_user: user} do
+      view = mount(conn)
+      type(view, %{"title" => "Work surviving a rejected save", "status" => "published", "uri" => ""})
+      save(view)
+      assert has_element?(view, ".field-errors .field-error")
+      flush_all()
+      assert %{["title"] => _} = stored_edits(user)
+
+      view = come_back(conn, view)
+      restore(view)
+      assert field(view, "title") == "Work surviving a rejected save"
+    end
+
+    test "that can't be shown to an editor any more is not", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      type(view, %{"title" => "Mine"})
+      kill_live(view)
+
+      user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
+      view = mount(conn, path(page))
+      refute notice?(view)
+      refute has_element?(view, ".draft-save-history")
+      assert %{["title"] => _} = stored_edits(user)
+    end
+
+    test "is taken from an open review when the editor's rights go", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      type(view, %{"title" => "Mine"})
+      view = conn |> come_back(view, path(page)) |> deaf_to_permissions()
+      open_notice(view)
+      assert panel(view) =~ "Mine"
+
+      user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
+      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "page_form", event: "recheck_reads")
+      settle(view)
+      refute has_element?(view, "[data-testid=draft-panel]")
+    end
+
+    test "starting fresh opens a blank form and keeps it", %{conn: conn} do
+      view = mount(conn)
+      type(view, %{"title" => "Autumn campaign"})
+      view = come_back(conn, view)
+      open_notice(view)
+      press(view, "draft_clean")
+      assert_redirect(view, @create)
+
+      view = mount(conn)
+      assert field(view, "title") in [nil, ""]
+      refute notice?(view)
+      open_panel(view)
+      assert length(rows(view)) == 1
     end
   end
 
-  test "identical copies are one choice, and discarding it leaves nothing to recover", %{conn: conn, current_user: user} do
-    view = mount(conn)
-    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+  describe "a page that is back after its connection was lost" do
+    test "keeps what it typed since its draft was discarded, and only that", %{conn: conn, current_user: user} do
+      page = page(user)
+      view = mount(conn, path(page))
+      html = type(view, %{"title" => "Discarded"})
+      view = come_back(conn, view, path(page))
+      open_notice(view)
+      press(view, "draft_discard")
 
-    # Three more copies with the same content, from other sessions
-    [copy] = Drafts.list(identity(user))
-
-    for _ <- 1..3 do
-      {:ok, _} =
-        Drafts.write(identity(user), Ecto.UUID.generate(), 1, copy.payload, copy.base_fingerprint, copy.schema_version)
+      view = come_back(conn, view, path(page))
+      page_returns(view, html, "page_form", [typed_input("page[uri]", "typed-since")])
+      assert {field(view, "title"), field(view, "uri")} == {"Saved", "typed-since"}
+      flush_all()
+      assert stored_edits(user) == %{["uri"] => %{"uri" => "typed-since"}}
+      refute notice?(view)
     end
 
-    view = mount(conn)
-    assert has_element?(view, "[data-testid=draft-notice]")
-    assert title_value(view) in [[], [""]]
-    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
-    assert length(rows(view)) == 1
+    # The answer to its last keystroke never came
+    test "and sends it again leaves the value a colleague has given the field since", %{conn: conn, current_user: user} do
+      page = page(user)
+      stamp = "#{Ecto.UUID.generate()}:1"
+      bob = Phoenix.ConnTest.build_conn() |> log_in_user(Users.insert_user(role: :superuser)) |> mount(path(page))
 
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
-    refute has_element?(view, "[data-testid=draft-panel]")
+      view = mount(conn, path(page))
+      params = %{"page" => %{"title" => "Mine"}, "_target" => ["page", "title"], "__entry_operation" => stamp}
+      view |> element("#page_form_form") |> render_change(params)
+      flush_all()
+      html = render(view)
+      kill_live(view)
+      type(bob, %{"title" => "Theirs"})
 
-    view = mount(conn)
-    refute has_element?(view, "[data-testid=draft-notice]")
-    refute has_element?(view, ".draft-save-history")
+      view = mount(conn, path(page))
+      page_returns(view, html, "page_form", [typed_input("page[title]", "Mine", stamp: stamp)])
+      assert {field(view, "title"), field(bob, "title")} == {"Theirs", "Theirs"}
+      flush_all()
+      assert stored_edits(user) == %{}
+    end
+
+    test "has what a new page starts with, and can be saved", %{conn: conn} do
+      view = mount(conn)
+      html = type(view, %{"uri" => "autumn-campaign"})
+      kill_live(view)
+
+      view = mount(conn)
+
+      typed =
+        for {name, value} <- [title: "Autumn campaign", meta_title: "Autumn"], do: typed_input("page[#{name}]", value)
+
+      page_returns(view, html, "page_form", typed)
+      assert has_element?(view, "input[name='page[status]'][value=draft][checked]")
+      assert field(view, "template") == "default.html"
+      save(view)
+      assert_redirect(view, 5_000)
+
+      assert %{title: "Autumn campaign", meta_title: "Autumn", status: :draft, template: "default.html"} =
+               Repo.get_by!(Page, uri: "autumn-campaign")
+    end
+
+    test "finds the entry its first save made, though it never heard so", %{conn: conn, current_user: user} do
+      view = mount(conn)
+      html = type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+      save(view)
+      assert_redirect(view, 5_000)
+      saved = Repo.get_by!(Page, uri: "autumn-campaign")
+
+      view = mount(conn)
+      form = with_target(view, cid_of(view, "#page_form-el"))
+      render_hook(form, "recover_form", recovery_params(html, "#page_form_form"))
+      hand_typing(view, "page_form", [typed_input("page[title]", "Autumn campaign, on")])
+      assert_redirect(view, path(saved))
+      assert [%{title: "Autumn campaign"}] = Repo.all(from(p in Page, where: p.uri == "autumn-campaign"))
+
+      # What was typed since is in the entry, on offer
+      flush_all()
+      assert %{["title"] => %{"title" => "Autumn campaign, on"}} = stored_edits(user)
+      view = mount(conn, path(saved))
+      restore(view)
+      assert field(view, "title") == "Autumn campaign, on"
+    end
   end
 
-  test "closing and reopening the copies keeps their capture times and order", %{conn: conn, current_user: user} do
-    eleven_copies(conn, user)
+  describe "whole copies from an earlier release" do
+    test "are offered beside the new drafts, one of each alike, newest first", %{conn: conn, current_user: user} do
+      page = page(user)
+      entry = loaded(page)
 
-    view = mount(conn)
-    open_panel(view)
-    before = times(view)
-    assert length(Enum.uniq(before)) == 11
-
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_dismiss]") |> render_click()
-    open_panel(view)
-    assert times(view) == before
-
-    view = mount(conn)
-    open_panel(view)
-    assert times(view) == before
-  end
-
-  test "a failed restore is remembered, and starting fresh leaves both copies to choose from",
-       %{conn: conn, current_user: user} do
-    view = mount(conn)
-    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
-    [copy] = Drafts.list(identity(user))
-    copy |> Ecto.Changeset.change(format_version: 999) |> Repo.update!()
-
-    view = mount(conn)
-    open_panel(view)
-    select_copy(view, "Autumn campaign")
-    form_event(view, "draft_restore", %{"id" => copy.id})
-    assert view |> element("[data-testid=draft-panel] [role=alert]") |> render() =~ "unsupported format"
-    refute has_element?(view, "button[phx-click=draft_restore_compatible]")
-
-    # Even for an unsupported format, the download carries the original JSON
-    # and the browser fills the inspector from that one copy.
-    panel = view |> element("[data-testid=draft-panel]") |> render() |> Floki.parse_fragment!()
-    assert ["data:application/json;base64," <> encoded] = Floki.attribute(panel, "a[download]", "href")
-    assert Base.decode64!(encoded) == Jason.encode!(copy.payload, pretty: true)
-    assert [{"pre", _, []}] = Floki.find(panel, ".draft-raw-content pre")
-
-    # Tried once, it does not ask again
-    view = mount(conn)
-    refute has_element?(view, "[data-testid=draft-panel]")
-    refute has_element?(view, "[data-testid=draft-notice]")
-
-    open_panel(view)
-    # Starting fresh opens a blank form
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_clean]", "Start fresh") |> render_click()
-    assert_redirect(view, @create)
-    view = mount(conn)
-    assert title_value(view) in [[], [""]]
-    refute has_element?(view, ".entry-block")
-    refute has_element?(view, "[data-testid=draft-notice]")
-
-    capture(view, %{"title" => "A fresh start"})
-    view = mount(conn)
-    open_panel(view)
-    assert has_element?(view, "[data-testid=draft-panel] button", "Autumn campaign")
-    assert has_element?(view, "[data-testid=draft-panel] button", "A fresh start")
-  end
-
-  # Settling the copies passed over (9dcc29c13): restoring one decides about
-  # every copy on offer, as "Continue without restoring" does
-  test "restoring a copy settles the ones passed over instead of renewing the notice",
-       %{conn: conn, current_user: user} do
-    eleven_copies(conn, user)
-
-    view = mount(conn)
-    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
-    assert length(rows(view)) == 11
-    select_copy(view, "Autumn campaign 3")
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-    assert title_value(view) == ["Autumn campaign 3"]
-    refute has_element?(view, "[data-testid=draft-panel]")
-    refute has_element?(view, "[data-testid=draft-notice]")
-
-    # They stay listed behind the history button
-    open_panel(view)
-    assert length(rows(view)) == 11
-
-    view = mount(conn)
-    refute has_element?(view, "[data-testid=draft-notice]")
-  end
-
-  test "changed modules require review, and a save of the rest keeps the block content",
-       %{conn: conn, current_user: user} do
-    {:ok, module} =
-      Brando.Content.create_module(
-        Factory.params_for(:module, vars: [%{key: "heading", label: "Heading", type: :string, value: "Default"}]),
+      for index <- 1..3 do
         user
-      )
+        |> old_copy(%{"title" => "Old #{index}", "uri" => "old"}, entry: entry)
+        |> Ecto.Changeset.change(updated_at: DateTime.add(DateTime.utc_now(), -index * 60, :second))
+        |> Repo.update!()
+      end
 
-    view = mount(conn)
-    capture(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
-    [copy] = Drafts.list(identity(user))
+      old_copy(user, %{"title" => "Old 1", "uri" => "old"}, entry: entry)
+      view = mount(conn, path(page))
+      type(view, %{"title" => "New"})
+      view = come_back(conn, view, path(page))
+      open_notice(view)
 
-    blocks = %{
-      "blocks" => [
-        %{
-          "block" => %{
-            "type" => "module",
-            "uid" => Brando.Utils.generate_uid(),
-            "module_id" => module.id,
-            "module_origin" => "local",
-            "vars" => [%{"key" => "heading", "type" => "string", "value" => "A new season of ideas"}],
-            "refs" => [],
-            "children" => []
-          }
-        }
-      ]
-    }
+      titles = for row <- rows(view), do: row |> Floki.find(".draft-copy-title") |> Floki.text() |> String.trim()
+      assert titles == ["New", "Old 1", "Old 2", "Old 3"]
 
-    payload =
-      copy.payload
-      |> put_in(["main", "status"], "draft")
-      |> Map.merge(%{"blocks" => blocks, "modules" => Modules.manifest(blocks)})
-
-    {:ok, _} = Drafts.write(identity(user), copy.id, 2, payload, copy.base_fingerprint, copy.schema_version)
-    {:ok, _} = Brando.Content.update_module(module, %{vars: []}, user)
-
-    view = mount(conn)
-    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-    assert has_element?(view, "[data-testid=draft-panel] [role=alert]")
-    assert view |> element(".draft-block-issue pre") |> render() =~ "A new season of ideas"
-
-    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore_compatible]") |> render_click()
-    assert title_value(view) == ["Autumn campaign"]
-    refute has_element?(view, ".entry-block")
-    assert view |> element(".draft-block-issue pre") |> render() =~ "A new season of ideas"
-
-    # The copy left out of the save stays to recover
-    save(view)
-    {path, _flash} = assert_redirect(view, 5_000)
-    assert path =~ "/admin/pages"
-    page = Repo.get_by!(Page, uri: "autumn-campaign")
-    view = mount(conn, "/admin/pages/update/#{page.id}")
-    open_panel(view)
-    assert view |> element(".draft-content-preview") |> render() =~ "A new season of ideas"
-  end
-
-  @tag :capture_log
-  test "a rejected save keeps the whole copy, and offers it again", %{conn: conn, current_user: user} do
-    view = mount(conn)
-    capture(view, %{"title" => "Work surviving a rejected save", "uri" => "", "status" => "published"})
-
-    save(view)
-    assert has_element?(view, ".field-errors .field-error")
-    refute Repo.get_by(Page, title: "Work surviving a rejected save")
-
-    assert [copy] = copy_rows(user)
-    assert copy.payload["main"]["title"] == "Work surviving a rejected save"
-    refute copy.resolved_at
-
-    view = mount(conn)
-    assert has_element?(view, "[data-testid=draft-notice]")
-  end
-
-  # The save settles copies of the content saved before it (c137773a2), also
-  # ones the form never saw: these are written after it opened, as an older
-  # tab of the editor's would have
-  test "a save retires the copies that match the content saved before it", %{conn: conn, current_user: user} do
-    page = Factory.insert(:page, creator: user, title: "Previous saved content", uri: "previous-saved-content")
-    path = "/admin/pages/update/#{page.id}"
-    view = mount(conn, path)
-
-    {:ok, entry} = Brando.Blueprint.EntryQuery.get(Page, page.id)
-    socket = %Phoenix.LiveView.Socket{assigns: %{schema: Page, form_blueprint: Page.__form__(:default)}}
-    blocks = %{"blocks" => Brando.Drafts.Params.snapshot(entry.entry_blocks)}
-
-    payload = %{
-      "main" => FormDrafts.main_params(socket, Page.changeset(entry, %{}, user)),
-      "blocks" => blocks,
-      "transformers" => %{},
-      "modules" => Modules.manifest(blocks)
-    }
-
-    version = Brando.Blueprint.Snapshot.get_current_version(Page)
-
-    for _ <- 1..3 do
-      {:ok, _} =
-        Drafts.write(identity(user, page.id), Ecto.UUID.generate(), 1, payload, Drafts.fingerprint(entry), version)
+      select(view, "Old 2")
+      press(view, "draft_restore")
+      assert field(view, "title") == "Old 2"
+      refute notice?(view)
+      open_panel(view)
+      assert length(rows(view)) == 4
     end
 
-    assert length(Drafts.list(identity(user, page.id))) == 3
+    test "of an unsupported format can still be read and downloaded", %{conn: conn, current_user: user} do
+      copy = old_copy(user, %{"title" => "Autumn campaign"})
+      copy |> Ecto.Changeset.change(format_version: 999) |> Repo.update!()
 
-    view |> form("#page_form_form", %{"page" => %{"title" => "New saved content"}}) |> render_change()
-    save(view)
-    assert_redirect(view, 5_000)
+      view = mount(conn)
+      open_notice(view)
+      press(view, "draft_restore")
+      assert view |> element("[data-testid=draft-panel] [role=alert]") |> render() =~ "unsupported format"
+      refute has_element?(view, "button[phx-click=draft_restore_compatible]")
 
-    assert Repo.get!(Page, page.id).title == "New saved content"
-    assert Drafts.list(identity(user, page.id)) == []
-    assert Enum.all?(copy_rows(user), & &1.resolved_at)
-
-    view = mount(conn, path)
-    refute has_element?(view, "[data-testid=draft-notice]")
-    refute has_element?(view, ".draft-save-history")
-  end
-
-  test "entry-level image, file and video variables recover and are saved", %{conn: conn, current_user: user} do
-    page = Factory.insert(:page, creator: user, title: "Media variables", uri: "media-variables")
-
-    for {type, sequence} <- Enum.with_index([:image, :file, :video]) do
-      Repo.insert!(%Brando.Content.Var{
-        page_id: page.id,
-        type: type,
-        key: "recovery_#{type}",
-        label: %{"en" => "Recovery #{type}"},
-        sequence: sequence
-      })
+      panel = Floki.parse_fragment!(panel(view))
+      assert ["data:application/json;base64," <> encoded] = Floki.attribute(panel, "a[download]", "href")
+      assert Base.decode64!(encoded) |> Jason.decode!() == copy.payload
+      assert [{"pre", _, []}] = Floki.find(panel, ".draft-raw-content pre")
+      # Tried once, it does not ask again
+      refute conn |> come_back(view) |> notice?()
     end
 
-    image = Factory.insert(:image, creator: user, status: :processed)
-    file = Repo.insert!(%Brando.Files.File{filename: "guide.pdf", filesize: 1, config_target: "default"})
-    video = Factory.insert(:video)
-    picked = %{"0" => {"image_id", image.id}, "1" => {"file_id", file.id}, "2" => {"video_id", video.id}}
+    test "with a changed module ask for a review, and keep what was left out of the save", %{
+      conn: conn,
+      current_user: user
+    } do
+      {:ok, module} =
+        Brando.Content.create_module(
+          Factory.params_for(:module, vars: [%{key: "heading", label: "Heading", type: :string, value: "Default"}]),
+          user
+        )
 
-    counts =
-      for schema <- [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video], do: Repo.aggregate(schema, :count)
+      block = %{
+        "type" => "module",
+        "uid" => Brando.Utils.generate_uid(),
+        "module_id" => module.id,
+        "module_origin" => "local",
+        "vars" => [%{"key" => "heading", "type" => "string", "value" => "A new season of ideas"}],
+        "refs" => [],
+        "children" => []
+      }
 
-    path = "/admin/pages/update/#{page.id}"
-    view = mount(conn, path)
+      main = %{"title" => "Autumn campaign", "uri" => "autumn-campaign", "status" => "draft"}
+      old_copy(user, main, blocks: %{"blocks" => [%{"block" => block}]})
+      {:ok, _} = Brando.Content.update_module(module, %{vars: []}, user)
 
-    # As the browser serializes the form once each variable holds its asset
-    params =
-      Enum.reduce(picked, form_params(render(view), "#page_form_form"), fn {index, {field, id}}, params ->
-        put_in(params, ["page", "vars", index, field], to_string(id))
-      end)
+      view = mount(conn)
+      open_notice(view)
+      press(view, "draft_restore")
+      assert has_element?(view, "[data-testid=draft-panel] [role=alert]")
+      assert view |> element(".draft-block-issue pre") |> render() =~ "A new season of ideas"
 
-    capture_form(view, params)
-    view = reload(conn, view, path)
-    restore(view)
+      press(view, "draft_restore_compatible")
+      assert field(view, "title") == "Autumn campaign"
+      refute has_element?(view, ".entry-block")
 
-    vars = view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars"])
-    for {index, {field, id}} <- picked, do: assert(vars[index][field] == to_string(id))
+      save(view)
+      assert_redirect(view, 5_000)
+      page = Repo.get_by!(Page, uri: "autumn-campaign")
+      view = mount(conn, path(page))
+      open_panel(view)
+      assert view |> element(".draft-content-preview") |> render() =~ "A new season of ideas"
+    end
 
-    save(view)
-    assert_redirect(view, 5_000)
+    test "are closed by the save of what was restored, and one like the saved entry is not offered", ctx do
+      %{conn: conn, current_user: user} = ctx
+      page = page(user)
+      entry = loaded(page)
+      saved = BrandoAdmin.Components.Form.Drafts.saved_payload(Page, Page.__form__(:default), entry, user)
+      same = old_copy(user, saved["main"], entry: entry)
+      copy = old_copy(user, %{saved["main"] | "title" => "Restored"}, entry: entry)
 
-    saved =
-      Repo.all(from v in Brando.Content.Var, where: v.page_id == ^page.id)
-      |> Map.new(&{&1.key, {&1.image_id, &1.file_id, &1.video_id}})
+      view = mount(conn, path(page))
+      open_notice(view)
+      assert length(rows(view)) == 1
+      press(view, "draft_restore")
+      save(view)
+      assert_redirect(view, 5_000)
 
-    assert saved == %{
-             "recovery_image" => {image.id, nil, nil},
-             "recovery_file" => {nil, file.id, nil},
-             "recovery_video" => {nil, nil, video.id}
-           }
+      assert Repo.get!(Page, page.id).title == "Restored"
+      assert Enum.all?([same, copy], &Repo.get(EntryDraft, &1.id).resolved_at)
+    end
+  end
 
-    assert counts ==
-             for(
-               schema <- [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video],
-               do: Repo.aggregate(schema, :count)
-             )
+  test "two sites or accounts never meet each other's work", %{conn: conn, current_user: user} do
+    page = page(user)
+    old_copy(user, %{"title" => "Mine"}, entry: Repo.get!(Page, page.id))
+    other = log_in_user(Phoenix.ConnTest.build_conn(), Users.insert_user(role: :superuser))
+    refute other |> mount(path(page)) |> notice?()
+    assert conn |> mount(path(page)) |> notice?()
+    assert Repo.aggregate(from(d in EntryDraft, where: d.owner_id == ^user.id), :count) == 1
   end
 end

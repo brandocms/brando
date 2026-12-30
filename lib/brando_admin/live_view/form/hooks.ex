@@ -1484,13 +1484,19 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_hooks_block_sync_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     case Process.delete({:brando_edit_session_monitor, ref}) do
       nil ->
-        case Process.delete({BrandoAdmin.Components.Form.SharedText, :monitor, ref}) do
-          nil ->
-            {:cont, socket}
+        shared_text = BrandoAdmin.Components.Form.SharedText
 
-          id ->
+        cond do
+          id = Process.delete({shared_text, :monitor, ref}) ->
             send_update(BrandoAdmin.Components.Form, id: id, event: "text_session_down")
             {:halt, socket}
+
+          id = Process.delete({shared_text, :copy_left, ref}) ->
+            send_update(BrandoAdmin.Components.Form, id: id, event: "refresh_draft_candidates")
+            {:halt, socket}
+
+          true ->
+            {:cont, socket}
         end
 
       component_id ->

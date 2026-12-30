@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { syncLV, workStored } from '../../utils'
 
 test.setTimeout(120000)
 
@@ -115,7 +115,9 @@ test('a renamed region keeps its content through remap, collaboration, recovery 
   await expect(secondUserPage.locator('.unused-collections')).toHaveCount(0)
   await expect(secondUserPage.locator(`[data-block-slot="${uid}"] input[name$="[slot_name]"]`)).toHaveValue('related')
 
-  await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+  await workStored(page)
+  // While a colleague has the entry open, everyone's unsaved work is in it
+  await secondUserPage.goto('/admin')
   await page.reload()
   await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
   await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()

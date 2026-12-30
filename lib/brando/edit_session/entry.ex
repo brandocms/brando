@@ -35,8 +35,9 @@ defmodule Brando.EditSession.Entry do
   def parent(field), do: field
 
   # What a row register knows beside its value: the id reserved for an added
-  # row, the keys of a list without ids, and who moved which row.
-  @rows [:row_id, :named, :moved]
+  # row, the keys of a list without ids, who moved which row, and where in the
+  # list an input was, for its author when the row is gone.
+  @rows [:row_id, :named, :moved, :where]
 
   def project(text, keys \\ :all)
   def project(nil, _), do: %{}
@@ -127,13 +128,17 @@ defmodule Brando.EditSession.Entry do
       with true <- current?(previous, edit, client),
            true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
-        field = next.fields[id] |> moved(edit, previous, op) |> accept(op, epoch, retired) |> mark_discarded(edit, client)
+        field = next.fields[id] |> moved(edit, previous, op) |> located(edit) |> accept(op, epoch, retired)
+        field = mark_discarded(field, edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
         _ -> acc
       end
     end)
   end
+
+  defp located(field, %{where: where}), do: Map.put(field, :where, where)
+  defp located(field, _edit), do: field
 
   # An editor can still know a row by another name than the session does.
   defp named(%{key: key} = edit, %{aliases: aliases} = names) when is_row_key(key) and aliases != %{} do

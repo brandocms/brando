@@ -366,28 +366,6 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
       else: [{column, value}]
   end
 
-  @doc "Every input value of the posted lists, by register key."
-  def posted(ctx, params) when is_map(params) do
-    for {field, spec} <- ctx.grants.lists, leaf <- posted(ctx, [field], spec, params), do: leaf
-  end
-
-  def posted(_, _), do: []
-
-  defp posted(ctx, list, spec, params) do
-    for {_, key, row} when is_binary(key) <- keyed(ctx, list, spec, params, []),
-        leaf <- posted_values(ctx, list, spec, key, row),
-        do: leaf
-  end
-
-  defp posted_values(ctx, list, spec, key, row) do
-    own = for {name, value} <- posted_leaves(ctx, list, key, row), do: {Registers.leaf(list, key, name), value}
-
-    Enum.reduce(Grants.nested(spec), own, fn field, own ->
-      address = list ++ [key, field]
-      own ++ posted(ctx, address, Rows.spec(ctx, address), row)
-    end)
-  end
-
   @doc "Whether an input that shows `shown` sends `posted` back."
   def same?(spec, name, posted, shown) do
     text(posted) == text(shown) or cast_same?(Registers.type(spec.schema, Registers.column(name)), posted, shown)

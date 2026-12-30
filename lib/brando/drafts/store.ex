@@ -468,6 +468,70 @@ defmodule Brando.Drafts.Store do
     do: is_integer(collected) and collected >= operation
 
   @doc """
+  The account's draft `id` for this form and entry, or the one that goes on
+  from it: a page still names the draft it had when its edits were saved, or
+  another session stored them. With its `edits`. `nil` for one that isn't the
+  account's, and nothing goes on from a discarded one.
+
+  A new entry's identity finds the draft of one that has been saved since, with
+  its `entry_id`.
+  """
+  @spec follow(map(), Ecto.UUID.t()) :: RecoveryDraft.t() | nil
+  def follow(identity, id), do: follow(identity, id, 20)
+
+  defp follow(_identity, _id, 0), do: nil
+
+  defp follow(identity, id, left) do
+    owned = Map.drop(identity, if(identity.entry_id, do: [], else: [:entry_id]))
+    draft = if Access.authorized?(identity), do: Repo.get_by(RecoveryDraft, Map.put(owned, :id, id), @no_log)
+
+    case draft do
+      %{status: status, next_id: next} when status in [:settled, :moved] and next != nil ->
+        follow(identity, next, left - 1) || with_edits_of(draft)
+
+      %{} ->
+        with_edits_of(draft)
+
+      nil ->
+        nil
+    end
+  end
+
+  defp with_edits_of(draft), do: [draft] |> with_edits() |> hd()
+
+  @doc """
+  The highest input number taken from each page at each address, in the
+  account's draft `id` and those that went on from it, closed ones too: what a
+  page sends again up to there has been taken. `%{address => %{page => number}}`
+  """
+  @spec streams(map(), Ecto.UUID.t()) :: %{optional([String.t()]) => map()}
+  def streams(identity, id) do
+    if Access.authorized?(identity) do
+      from(e in RecoveryEdit,
+        join: d in assoc(e, :draft),
+        where: d.id in ^chain(id, [], 20) and d.owner_id == ^identity.owner_id,
+        select: {e.address, e.streams}
+      )
+      |> Repo.all(@no_log)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {address, streams} -> {address, Enum.reduce(streams, &latest/2)} end)
+    else
+      %{}
+    end
+  end
+
+  defp latest(streams, taken), do: Map.merge(taken, streams, fn _page, a, b -> max(a, b) end)
+
+  defp chain(_id, ids, 0), do: ids
+
+  defp chain(id, ids, left) do
+    case Repo.one(from(d in RecoveryDraft, where: d.id == ^id, select: d.next_id), @no_log) do
+      nil -> [id | ids]
+      next -> chain(next, [id | ids], left - 1)
+    end
+  end
+
+  @doc """
   Takes an offered draft for the session with the token `writer`, which then
   moves its edits as it stores them. Of several that take, restore or discard
   the same offer, the first wins; the others are `:taken` or `:closed`.
@@ -485,6 +549,36 @@ defmodule Brando.Drafts.Store do
       [draft] = with_edits([Repo.get!(RecoveryDraft, offered.id, @no_log)])
       draft
     end)
+  end
+
+  @doc """
+  Gives the open drafts of the session with the token `from` to the one with
+  the token `to`, which goes on from it: the first died, or was a new entry's
+  until its first save. Its writes are refused from then on, and the second
+  moves the edits it has as it stores them.
+
+  Only the server knows a token, so no account is asked. Returns each draft's
+  `:id`, `:owner_id` and `:form_name`, the `:addresses` it has edits at, and
+  which of them a save has `:taken`: all of it was in a save that went through.
+  """
+  @spec take_over(Ecto.UUID.t(), Ecto.UUID.t()) :: {:ok, [map()]} | {:error, :failed}
+  def take_over(from, to) do
+    transaction("Taking over a session's recovery drafts", fn ->
+      ids = Repo.all(from(d in RecoveryDraft, where: d.writer == ^from and d.status == :open, select: d.id), @no_log)
+      headers = for {_id, %{status: :open, writer: ^from} = header} <- lock_headers(ids), do: header
+      ids = Enum.map(headers, & &1.id)
+      Repo.update_all(from(d in RecoveryDraft, where: d.id in ^ids), [set: [writer: to]], @no_log)
+      held = from(e in RecoveryEdit, where: e.draft_id in ^ids and not is_nil(e.value))
+      edits = held |> Repo.all(@no_log) |> Enum.group_by(& &1.draft_id)
+
+      for %{id: id} = header <- headers, do: taken_over(header, Map.get(edits, id, []))
+    end)
+  end
+
+  defp taken_over(header, edits) do
+    taken = Enum.filter(edits, &(&1.collected != nil and &1.collected >= &1.operation))
+    addresses = %{addresses: Enum.map(edits, & &1.address), taken: Enum.map(taken, & &1.address)}
+    header |> Map.take([:id, :owner_id, :form_name]) |> Map.merge(addresses)
   end
 
   @doc """

@@ -17,8 +17,8 @@
 //   the server starts collecting blocks;
 // * every input is marked submitted, so the form's errors show for fields
 //   the editor never touched (LiveView's `used_input?`);
-// * `brando:save` is dispatched on the form, for the recovery copy's save
-//   generation (`draftRecovery.js`).
+// * `brando:save` is dispatched on the form, for a widget that has to know of
+//   a save (`StringList`).
 //
 // The push goes from an empty element beside the form (`data-save-source`),
 // not from the element of the hook that calls it: a hook push locks its
@@ -68,7 +68,7 @@ export const formPayload = form =>
 
 const formRoot = form => form.closest('[phx-hook="Brando.Form"], .brando-form')
 
-const flushChanges = root => {
+export const flushChanges = root => {
   document.dispatchEvent(new CustomEvent('brando:flush', { detail: { root } }))
   flushFocused(root)
 }

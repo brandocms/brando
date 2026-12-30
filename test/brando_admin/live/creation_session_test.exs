@@ -5,6 +5,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
 
   alias Brando.EditSession
   alias Brando.Pages.Page
@@ -73,33 +74,6 @@ defmodule BrandoAdmin.CreationSessionTest do
     state
   end
 
-  # What the page holds when its connection drops: the entry's form, and the
-  # blocks' as the BlockField hook captures them
-  defp page_state(view) do
-    html = render(view)
-
-    %{
-      main: form_params(html, "#page_form_form"),
-      uids: uids(view),
-      blocks: Map.new(uids(view), &{"entry_block_form-#{&1}", form_params(html, "#entry_block_form-#{&1}")})
-    }
-  end
-
-  defp recover_form(view, page),
-    do: view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("recover_form", page.main)
-
-  # The hook asks for the blocks the form came back without
-  defp recover_blocks(view, page) do
-    view
-    |> with_target(cid_of(view, "##{@blocks}-wrapper"))
-    |> render_hook("recover_blocks", %{
-      "rootUids" => page.uids,
-      "missingUids" => page.uids -- uids(view),
-      "forms" => page.blocks,
-      "childOrder" => %{}
-    })
-  end
-
   defp save(view) do
     push_save(view, "page_form", %{"stay" => true}, &put_in(&1, ["page", "status"], "draft"))
     assert_push_event(view, "b:submit", %{token: token}, 5_000)
@@ -119,7 +93,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   end
 
   test "a page that reconnects gets its blocks back, with what it had not sent", c do
-    page = page_state(c.a)
+    page = render(c.a)
     ref = session(c.a)
     # Somebody in it, for the grace the session has no time to give in tests
     {:ok, _, _, _} = EditSession.join_text(ref, read_only: true)
@@ -127,36 +101,69 @@ defmodule BrandoAdmin.CreationSessionTest do
 
     b = create(c.conn)
     assert uids(b) == []
-    recover_form(b, page)
+    # typed as the connection dropped
+    page_returns(b, page, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "Two, unsent")])
     assert uids(b) == [c.one, c.two]
     assert session(b).key == ref.key
-    recover_blocks(b, page)
-
-    # typed as the connection dropped: the hook sends the form as it was
-    params = put_in(page.blocks["entry_block_form-#{c.two}"], text_path(), "Two, unsent")
-    params = Map.put(params, "_target", ["entry_block", "block", "uid"])
-    b |> with_target(cid_of(b, "#entry_block_form-#{c.two}")) |> render_hook("validate_block", params)
     assert {shown_text(b, c.one), shown_text(b, c.two)} == {"One", "Two, unsent"}
 
     assert saved(save(b)) == [{c.one, "One"}, {c.two, "Two, unsent"}]
   end
 
-  test "a page that reconnects after the session is gone brings its blocks to a new one", c do
-    page = page_state(c.a)
+  test "a page that reconnects after the session is gone has its blocks in a new one", c do
+    page = render(c.a)
     ref = session(c.a)
     pid = EditSession.whereis(ref)
+    flush_all()
     kill_live(c.a)
     monitor = Process.monitor(pid)
     Process.exit(pid, :kill)
     assert_receive {:DOWN, ^monitor, _, _, _}
 
     b = create(c.conn)
-    recover_form(b, page)
-    assert uids(b) == []
-    recover_blocks(b, page)
-    assert uids(b) == [c.one, c.two]
+    page_returns(b, page, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "Two, unsent")])
+    await(fn -> uids(b) == [c.one, c.two] end)
+    settle(b)
     assert state(ref).order == [c.one, c.two]
-    assert saved(save(b)) == [{c.one, "One"}, {c.two, "Two"}]
+    assert shown_text(b, c.two) == "Two, unsent"
+    refute has_element?(b, "[data-testid=draft-notice]")
+    assert saved(save(b)) == [{c.one, "One"}, {c.two, "Two, unsent"}]
+    await(fn -> flush_all() == :ok and stored_edits(c.current_user) == %{} end)
+  end
+
+  test "saving and closing leaves nothing unsaved", c do
+    flush_all()
+    assert stored_edits(c.current_user) != %{}
+    push_save(c.a, "page_form", %{}, &put_in(&1, ["page", "status"], "draft"))
+    assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+    push_save(c.a, "page_form", %{"token" => token}, &put_in(&1, ["page", "status"], "draft"))
+    assert_redirect(c.a, 5_000)
+    flush_all()
+    assert stored_edits(c.current_user) == %{}
+  end
+
+  for restored? <- [false, true] do
+    test "a page that is saved and kept open says that nothing is unsaved (restored #{restored?})", c do
+      flush_all()
+
+      view =
+        if unquote(restored?) do
+          kill_live(c.a)
+          view = create(c.conn)
+          view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+          await(fn -> uids(view) == [c.one, c.two] end)
+          flush_all()
+          settle(view)
+          view
+        else
+          c.a
+        end
+
+      save(view)
+      settle(view)
+      await(fn -> flush_all() == :ok and has_element?(view, "[data-testid=draft-status]", "No unsaved changes") end)
+    end
   end
 
   test "a creation's session that dies takes no block with it", c do

@@ -1,13 +1,13 @@
 defmodule BrandoAdmin.TransformerLateUploadTest do
   # An image upload that lands after its card stopped waiting for it: the
-  # card was removed, a second file was dropped on it, or a recovery copy
-  # was restored over it. The file adds no row; before, the transformer
-  # appended it as one.
+  # card was removed, or a second file was dropped on it. The file adds no
+  # row. One whose card is there still lands on it, also when a draft has been
+  # restored meanwhile.
   use Brando.LiveCase, async: true
 
   @moduletag :capture_log
 
-  import Ecto.Query, only: [from: 2]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
 
   alias Brando.SyncTest
   alias BrandoAdmin.Components.Form
@@ -83,19 +83,6 @@ defmodule BrandoAdmin.TransformerLateUploadTest do
 
   defp image_ids(form), do: Enum.map(transformer(form).items, &shown(&1, :cover_id))
 
-  defp latest_copy(article) do
-    Repo.one(
-      from d in Brando.Drafts.EntryDraft,
-        where: d.entry_id == ^article.id and is_nil(d.resolved_at),
-        order_by: [desc: d.id],
-        limit: 1
-    )
-  end
-
-  defp browser_form(%{view: view, id: id}) do
-    view |> render() |> form_params("##{id}_form") |> Plug.Conn.Query.encode()
-  end
-
   test "a card removed while its replacement uploads adds no row when the file lands", %{form: form} do
     replace(form, "B", "tf-removed")
     form |> transformer_target() |> render_hook("remove_entry", %{"dom_id" => dom_id_of(form, "B")})
@@ -119,27 +106,27 @@ defmodule BrandoAdmin.TransformerLateUploadTest do
     assert image_ids(form) == [nil, second.id]
   end
 
-  test "an upload running when a recovery copy is restored adds no row when it lands",
-       %{form: form, article: article} do
+  test "an upload running when a draft is restored lands on its card", %{form: form, conn: conn, article: article} do
     form
     |> transformer_target()
     |> render_hook("update_field", %{"dom_id" => dom_id_of(form, "A"), "field" => "label", "value" => "A, edited"})
 
-    params = %{"main" => browser_form(form), "blocks" => %{}, "generation" => 1, "request_id" => 1}
-    form |> form_target() |> render_hook("draft_capture", params)
-    await(fn -> latest_copy(article) != nil end)
-
+    [draft] = drafts(form_assigns(form).current_user)
+    kill_live(form.view)
+    {view, _} = live_form(conn, "/admin/albums/update/#{article.id}", "album_form")
+    form = %{form | view: view}
     replace(form, "B", "tf-restored")
     form |> transformer_target() |> render_hook("register_batch", %{"files" => [file("tf-batch")]})
+    assert labels(form) == ["A", "B", nil]
+
+    form |> form_target() |> render_hook("draft_restore", %{"id" => draft.id})
+    settle(form.view)
     assert labels(form) == ["A, edited", "B", nil]
 
-    form |> form_target() |> render_hook("draft_restore", %{"id" => latest_copy(article).id})
-    settle(form.view)
-    await(fn -> labels(form) == ["A, edited", "B"] end)
-
-    deliver_upload(form, "tf-restored", Factory.insert(:image))
-    deliver_upload(form, "tf-batch", Factory.insert(:image))
-    assert labels(form) == ["A, edited", "B"]
+    [replaced, added] = for _ <- 1..2, do: Factory.insert(:image)
+    deliver_upload(form, "tf-restored", replaced)
+    deliver_upload(form, "tf-batch", added)
+    assert image_ids(form) == [nil, replaced.id, added.id]
   end
 
   test "an upload to a new card still adds its row", %{form: form} do

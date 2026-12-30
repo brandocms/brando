@@ -1132,6 +1132,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     :gallery_objects
   ]
 
+  @doc "A row of a block (a ref, a variable, a table row) as params, as `block_params/1` has it."
+  @spec row_params(struct()) :: params()
+  def row_params(row), do: struct_to_params(row)
+
   defp struct_to_params(%mod{} = struct) do
     field_params =
       Map.new(mod.__schema__(:fields), fn field ->

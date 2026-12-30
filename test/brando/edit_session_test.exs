@@ -1642,14 +1642,31 @@ defmodule Brando.EditSessionTest do
       :ok
     end
 
+    # A site as it is without environments: nobody replaces its content
+    defp open_site(prefix) do
+      Tenant.put_prefix(prefix)
+      EditSession.put_content({:ok, nil})
+    end
+
+    test "content that replaced another under the same prefix has sessions of its own" do
+      id = System.unique_integer([:positive])
+      open_site("tenant_acme_production")
+      before = EditSession.ref(Brando.Pages.Page, id)
+      EditSession.put_content({:ok, Ecto.UUID.generate()})
+      {:ok, %{session: session}} = EditSession.join(before, @field, {rows(), rows()})
+
+      assert EditSession.whereis(before) == session
+      assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id)) == nil
+    end
+
     test "the starting process's site is part of the key and set in the session" do
       id = System.unique_integer([:positive])
 
-      Tenant.put_prefix("tenant_acme_production")
+      open_site("tenant_acme_production")
       acme = EditSession.ref(Brando.Pages.Page, id)
       {:ok, %{session: acme_session}} = EditSession.join(acme, @field, {rows(), rows()})
 
-      Tenant.put_prefix("tenant_beta_production")
+      open_site("tenant_beta_production")
       beta = EditSession.ref(Brando.Pages.Page, id)
       {:ok, %{session: beta_session}} = EditSession.join(beta, @field, {rows(), rows()})
 
@@ -1669,7 +1686,7 @@ defmodule Brando.EditSessionTest do
 
       editors =
         for prefix <- prefixes do
-          Tenant.put_prefix(prefix)
+          open_site(prefix)
           ref = EditSession.ref_for(%Brando.Pages.Page{id: id, language: :en})
           assert {:ok, pid, _, %{}} = EditSession.join_text(ref, user_id: 41, language: :en)
           assert node(pid) == node()

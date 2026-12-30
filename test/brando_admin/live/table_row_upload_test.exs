@@ -11,6 +11,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, rows: 1, set: 4]
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, hold_session: 1, kill_session: 1, release: 1]
 
   alias Brando.Content.Block
@@ -515,16 +516,18 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
   # LiveView sends a reconnected form as the browser still has it, to a form
   # that shows what the entry's session has, or the saved entry when that is gone
-  describe "a form recovered" do
-    defp leave(view, c) do
-      params = view |> render() |> recovery_params(block_form(c))
+  describe "a page that is back" do
+    # The page as it was when its connection was lost, its work stored
+    defp leave(view) do
+      html = render(view)
+      flush_all()
       kill_live(view)
-      params
+      html
     end
 
-    defp come_back(c, params) do
+    defp come_back(c, html, typed \\ []) do
       view = open(c)
-      send_posted(view, c, params)
+      page_returns(view, html, "page_form", typed)
       view
     end
 
@@ -547,26 +550,58 @@ defmodule BrandoAdmin.TableRowUploadTest do
       move_rows(view, c, ~w(1 0))
       shows(view, c, ~w(Carol Bob))
 
-      params = leave(view, c)
+      html = leave(view)
       restart(c, [])
-      view = come_back(c, params)
+      view = come_back(c, html)
       shows(view, c, ~w(Carol Bob))
       save_and_stay(view)
       assert saved_portraits(c) == [{"Carol", nil}, {"Bob", nil}]
+    end
+
+    for restart? <- [false, true] do
+      test "takes out and moves the rows its editor did while offline (restart #{restart?})", c do
+        {a, b} = two_editors(c)
+        add_row(a, c, 2, "Carol")
+        add_row(a, c, 3, "Dan")
+        shows(b, c, ~w(Alice Bob Carol Dan))
+        html = leave(a)
+        drawn = html |> Floki.parse_document!() |> Floki.attribute("[data-table-row-key]", "data-table-row-key")
+
+        list = fn change, positions ->
+          name = "entry_block[block][#{change}_table_row_ids][]"
+          typed_input(name, positions, in: {c.uid, "blocks"}, list: {"table_rows", drawn})
+        end
+
+        # what the page did, one after the other
+        typed = [list.("drop", ["1"]), list.("sort", ~w(3 0 1 2)), list.("drop", ["2"])]
+        set(b, c.uid, name_path(0), "Alicia")
+        add_row(b, c, 4, "Eve")
+        if unquote(restart?), do: restart(c, [b])
+
+        # Eve stays after Dan, where she was put
+        left = if unquote(restart?), do: ~w(Dan Alice), else: ~w(Dan Eve Alicia)
+        a = come_back(c, html, typed)
+        shows(a, c, left)
+        # and once more, when the page did not hear that it was taken
+        hand_typing(a, "page_form", typed)
+        settle(a)
+        save_and_stay(a)
+        assert Enum.map(saved_portraits(c), &elem(&1, 0)) == left
+      end
     end
 
     test "after a restart keeps what a colleague saved meanwhile", c do
       {a, b} = two_editors(c)
       set(a, c.uid, name_path(0), "Alicia")
       shows(b, c, ~w(Alicia Bob))
-      params = leave(a, c)
+      html = leave(a)
 
       add_row(b, c, 2, "Carol")
       move_rows(b, c, ~w(1 0 2))
       save_and_stay(b)
       restart(c, [b])
 
-      a = come_back(c, params)
+      a = come_back(c, html)
       shows(a, c, ~w(Bob Alicia Carol))
       save_and_stay(a)
       assert saved_portraits(c) == [{"Bob", nil}, {"Alicia", nil}, {"Carol", nil}]
@@ -578,14 +613,14 @@ defmodule BrandoAdmin.TableRowUploadTest do
         remove_row(a, c, 1)
         remove_row(a, c, 0)
         shows(b, c, [])
-        params = leave(a, c)
+        html = leave(a)
 
         add_row(b, c, 0, "Carol")
         save_and_stay(b)
 
         if unquote(restart?), do: restart(c, [b])
 
-        a = come_back(c, params)
+        a = come_back(c, html)
         shows(a, c, ~w(Carol))
         save_and_stay(a)
         assert saved_portraits(c) == [{"Carol", nil}]
@@ -593,7 +628,8 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
       test "with a row a colleague deleted and saved leaves it out (restart #{restart?})", c do
         {a, b} = two_editors(c)
-        params = a |> leave(c) |> put_in(name_path(0), "Alicia")
+        html = leave(a)
+        typed = [typed_in_block(html, c.uid, "blocks", name_path(0), "Alicia")]
         remove_row(b, c, 1)
         remove_row(b, c, 0)
         save_and_stay(b)
@@ -601,11 +637,31 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
         if unquote(restart?), do: restart(c, [b])
 
-        a = come_back(c, params)
+        a = come_back(c, html, typed)
         shows(a, c, [])
         save_and_stay(a)
         assert saved_portraits(c) == []
       end
+    end
+
+    # Its form still has the row, which only it had unsaved
+    test "after a restart leaves out its new row that a colleague saved and then deleted", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+      html = leave(a)
+      typed = [typed_in_block(html, c.uid, "blocks", name_path(2), "Caroline")]
+
+      save_and_stay(b)
+      remove_row(b, c, 2)
+      save_and_stay(b)
+      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
+      restart(c, [b])
+
+      a = come_back(c, html, typed)
+      shows(a, c, ~w(Alice Bob))
+      save_and_stay(a)
+      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
     end
 
     test "leaves a row a colleague brought back where it is", c do
@@ -613,13 +669,13 @@ defmodule BrandoAdmin.TableRowUploadTest do
       {:ok, _} = Brando.Revisions.create_revision(entry(c), c.current_user)
       remove_row(a, c, 1)
       shows(b, c, ~w(Alice))
-      params = leave(a, c)
+      html = leave(a)
 
       save_and_stay(b)
       {:ok, _} = Brando.Revisions.set_entry_to_revision(Page, c.page.id, 0, c.current_user)
       shows(b, c, ~w(Alice Bob))
 
-      a = come_back(c, params)
+      a = come_back(c, html)
       for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
       save_and_stay(a)
       assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]

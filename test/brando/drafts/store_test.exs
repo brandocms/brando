@@ -677,18 +677,22 @@ defmodule Brando.Drafts.StoreTest do
       new = Page |> draft(c.owner) |> tap(&store(&1, [edit("title", "New", 1)]))
       trashed = Factory.insert(:page, deleted_at: DateTime.utc_now(:second))
       gone = Factory.insert(:page)
-      write = &Drafts.write(Drafts.identity(Page, &1, c.owner.id), Ecto.UUID.generate(), 1, %{"main" => %{}}, "base", 0)
+
+      write = fn entry_id, title ->
+        payload = %{"main" => %{"title" => title}}
+        Drafts.write(Drafts.identity(Page, entry_id, c.owner.id), Ecto.UUID.generate(), 1, payload, "base", 0)
+      end
 
       kept =
         for page <- [c.page, trashed] do
-          {:ok, copy} = write.(page.id)
+          {:ok, copy} = write.(page.id, nil)
           {page |> draft(c.owner) |> tap(&store(&1, [edit("title", "A", 1)])), copy}
         end
 
-      {:ok, new_copy} = write.(nil)
-      {:ok, unsaved} = write.(gone.id)
-      {:ok, saved} = write.(gone.id)
-      {:ok, _} = Drafts.resolve(Drafts.identity(Page, gone.id, c.owner.id), saved.id, 1)
+      {:ok, new_copy} = write.(nil, nil)
+      {:ok, unsaved} = write.(gone.id, "Unsaved")
+      {:ok, saved} = write.(gone.id, "Saved")
+      {:ok, _} = Drafts.resolve_equivalent(Drafts.identity(Page, gone.id, c.owner.id), saved)
       left = gone |> draft(c.owner) |> tap(&store(&1, [edit("title", "A", 1)]))
 
       # Of a Blueprint the application no longer has: nobody can say

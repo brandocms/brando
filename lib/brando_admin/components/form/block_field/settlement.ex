@@ -492,9 +492,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp leaves(key, value), do: if(blank?(value), do: [], else: [[key]])
 
-  # The ops' changes for the parts that are left, on the block as it is stored.
-  # A list is put together first, with the rows somebody added.
-  defp changes(left, diff, known_rows, stored) do
+  @doc """
+  The parts `left` of a block's `diff` as changes to the block `stored`, its
+  params: `{path, value, authors}` for `:set_field`. A list is put together
+  first, with the rows somebody added. `known_rows` gives the rows a list had
+  when it was changed.
+  """
+  @spec changes(Authors.marks(), Ops.params(), ([Authors.step()] -> [map()]), Ops.params()) ::
+          [{Ops.field_path(), term(), Authors.marks()}]
+  def changes(left, diff, known_rows, stored) do
     lists = left |> Map.keys() |> Enum.map(&list_of(&1, diff)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
     in_list? = &(&1 == &2 or added_to?(&1, &2, left, stored))
 
@@ -587,9 +593,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
-  # The path of an op to a part of the block as it is stored: its rows by the
-  # names they have there, and an embed whole for a diff without it.
-  defp path(address, stored), do: path(address, stored, [], :block)
+  @doc """
+  The path of an op to a part of the block as it is stored: its rows by the
+  names they have there, and an embed whole for a diff without it.
+  """
+  @spec path([Authors.step()], Ops.params()) :: {:ok, Ops.field_path()} | :error
+  def path(address, stored), do: path(address, stored, [], :block)
 
   defp path([], _stored, path, _level), do: {:ok, Enum.reverse(path)}
 

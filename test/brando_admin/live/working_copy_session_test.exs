@@ -7,6 +7,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
 
   alias Brando.EditSession
@@ -100,7 +101,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert state(c.article).authors == %{}
   end
 
-  test "what the site's code drops from a working copy is offered as a copy of its own", c do
+  test "what the site's code drops from a working copy is offered as a draft of its own", c do
     number = opened(c)
     type(c.a, "two", "<p>Kept</p>")
     describe(c.a, "three", "Dropped")
@@ -124,11 +125,10 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     await(fn -> description(c.a, "one") == "By Bob meanwhile" end)
     assert {title(c.a), description(c.a, "two"), description(c.a, "three")} == {"Kept", "By Bob, after", ""}
 
-    assert [copy] = copies(c.article, c.ann)
-    assert copy.payload["working_copy"]["revision"] == number
-    assert copy.payload["main"] == %{}
-    assert %{"block" => %{"description" => "Dropped"}} = List.last(copy.payload["blocks"]["blocks"])
-    refute inspect(copy.payload) =~ "By Bob"
+    assert [draft] = drafts(c.ann)
+    assert draft.payload["working_copy"]["revision"] == number
+    assert [{["blocks", "blocks", "three"], value}] = Map.to_list(edits(draft))
+    assert [%{"value" => "Dropped"}] = value["fields"]
   end
 
   test "a colleague's save while the copy is open leaves the copy's save its own", c do
@@ -174,19 +174,18 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert state(c.article).authors == %{}
   end
 
-  # The boundary goes with the copy: opened again from its recovery copy, it
-  # still replaces what it did, and nothing done since.
+  # The boundary goes with the copy: opened again from its draft, it still
+  # replaces what it did, and nothing done since.
   test "a working copy restored after a reload keeps what others have done since it was first opened", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
-    capture(c.a)
-    assert [copy] = copies(c.article, c.ann)
     describe(c.b, "one", "By Bob, after")
     type_title(c.b, "By Bob, after")
 
     kill_live(c.a)
     a = open(c.conn, c.article)
     assert title(a) == "By Bob, after"
+    copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
     a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
     await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
     settle(a)
@@ -239,8 +238,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     settle(c.a)
 
     assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
-    assert [copy] = copies(c.article, c.ann)
-    assert inspect(copy.payload["blocks"]) =~ "Typed while saving"
+    assert [draft] = drafts(c.ann)
+    assert inspect(edits(draft)) =~ "Typed while saving"
   end
 
   # Handled once the save has written, before the blocks are read again

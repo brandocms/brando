@@ -154,45 +154,58 @@ relying on them for a release.
 
 Invalid editor changes do not create a revision: field errors remain in the
 form. If loading history fails, the drawer offers **Try again**. Reloading the
-editor discards unsaved editor state; the latest acknowledged edits can usually
-be brought back through [draft recovery](#draft-recovery), but that is a
-convenience copy, not a stored revision. Store a revision when you need a
+editor discards unsaved editor state. Your edits can be brought back through
+[draft recovery](#draft-recovery), but a recovery copy is not a stored revision. Store a revision when you need a
 reliable, named snapshot.
 
 ## Draft recovery
 
-Blueprint forms also autosave **recovery copies** (`Brando.Drafts`) of unsaved
-editor state, for new and existing entries. A recovery copy is not a revision:
-it lives in its own `entry_drafts` table, never changes the entry, never
-publishes, and does not appear in the revision history. Only a normal Save
-persists recovered content (and, on a revisioned schema, captures a revision
-as usual).
+Forms store what an editor has typed and not saved, in new and existing
+entries, as a **recovery copy** (`Brando.Drafts`). A recovery copy is not a
+revision: it never changes the entry, never publishes, and does not appear in
+the revision history. Only a normal Save writes recovered content to the entry
+(and, on a revisioned schema, captures a revision as usual).
 
-Capture runs about three seconds after the last change, or after fifteen
-seconds of continuous editing; idle editors send nothing. A copy holds the
-entry form's fields (including values that failed validation), the block trees
-of each block field, transformer rows, and the module definitions the blocks
-used. Password fields, file bytes, pending uploads and rendered HTML are
-excluded, as are unsaved edits in separate asset drawers. Copies are stored
-server-side per user, schema, entry, form and tenant environment; edits made
-while disconnected are only durable once acknowledged after reconnect. The form
-shows the storage status and warns before leaving with unacknowledged edits.
+The server stores an edit within about a second. The form says when the last
+copy was stored, says so when storing fails and tries again, and warns before
+you leave with changes that aren't stored. What you type while disconnected
+stays in the page, and is sent when the connection is back.
 
-When the editor opens and a copy differs from the saved entry, it shows **Pick
-up where you left off**. **Review recovery copy** opens a panel listing copies
-with capture times and a diff against the saved entry, with text copy and JSON
-download. Restoring loads the copy into the editor as unsaved changes; blocks
-whose module definitions have changed incompatibly are held back for review,
-and **Restore compatible content** loads the rest. **Continue without
-restoring** dismisses the prompt; the copies stay reachable through **Recovery
-copies**. A successful Save resolves the matching copies.
+A copy holds your own changes: the fields, rows and blocks you edited, added,
+moved or removed, values that failed validation included. What a colleague
+changed is in theirs. If you both typed in one text with collaborative text
+enabled, both copies have the merged text. Passwords, fields marked as
+sensitive, files, uploads that haven't finished and unsaved edits in the asset
+drawers are left out.
+
+**After a lost connection** or a server restart, a page that is still open gets
+its changes back by itself, also in blocks and rows it doesn't show. A change
+that no longer fits stays on offer: a colleague has changed the same field, say,
+or removed the block.
+
+**When you open the entry again** and there is a copy, the form shows **Pick up
+where you left off**. **Review recovery copy** lists the copies, compares each
+with the saved entry and names the fields that have been saved since you changed
+them. You can copy its text or download it as JSON. **Restore recovery copy**
+makes your changes in the editor again and leaves everything else as it is now.
+**Continue without restoring** closes the prompt; the copies stay under
+**Recovery copies** until you save, restore or discard them.
+
+A copy is yours alone. It opens only while you may edit the entry, and leaves
+out a field, language or row your form no longer lets you edit.
+
+A save clears what it wrote from the copy of each editor whose changes it
+included. If the server stops before it has confirmed a save, the copy says that
+some of the changes may be saved already. Saving a new entry again after a lost
+reply opens the entry the first save made.
 
 A copy with unsaved work does not expire. It stays until an editor saves or
 discards it, also after the prompt was dismissed and while the entry is in the
 trash, and an image, video or file it holds counts as in use. It is deleted with
 its entry once that is deleted permanently, with its editor's account when that
 is purged, and with its environment or site. When an environment is copied over
-another, work on entries the copy doesn't have is kept for 30 more days.
+another, work on entries the copy doesn't have is kept for 30 more days, and
+other work on the old content can be read but not restored.
 
 If an image, file, video or gallery selected in the copy is in the trash or
 has been deleted, the recovery panel lists where it was used. Each affected
@@ -209,12 +222,13 @@ An editor edits an entry in one of their browser tabs at a time. A second tab
 on the same entry opens read-only with **You have this entry open in another
 tab**, saying when that tab was opened, and **Edit here** and **Close**. Edit
 here moves editing to it: the first tab stops editing and shows a banner with
-**Take editing back**. The tab that takes over continues the other tab's
-unsaved fields and blocks and writes on in its recovery copy, so that copy is
-not offered. When the editing tab closes, the other tab says so and waits: it
-does not start editing by itself. If the closed tab had unsaved changes, its
-recovery copy is offered once you press Edit here. Close closes the tab where the browser lets
-a script do so, and goes to the listing where it doesn't.
+**Take editing back**. The tab that takes over goes on with the other tab's
+unsaved changes, the last keystroke included, and with a revision it had open as
+a working copy. When the editing tab closes, the other tab says so and waits: it
+does not start editing by itself. The closed tab's unsaved changes are still in
+the form, and a working copy it had open is on offer as a recovery copy. Close
+closes the tab where the browser lets a script do so, and goes to the listing
+where it doesn't.
 
 A tab that doesn't edit still follows the entry, and its live preview and
 notes stay available. It saves nothing, and an upload that finishes in it
@@ -223,9 +237,9 @@ with edits made offline after another tab took over does not apply them:
 they become a recovery copy, which the editing tab offers. Other editors'
 tabs are unaffected; several editors work on one entry together as before.
 
-The `DraftPurger` Oban job runs daily at 04:15 UTC and deletes copies that were
-saved or discarded a week ago or more, and unsaved ones whose entry no longer
-exists: one deleted before its copies went with it, or by the site's own code.
+The `DraftPurger` Oban job runs daily at 04:15 UTC. It deletes recovery copies
+90 days after they were saved or discarded, and unsaved ones whose entry no
+longer exists.
 
 ## Retention
 

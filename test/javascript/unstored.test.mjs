@@ -1,0 +1,357 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import unstored, { rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
+
+// What the page holds until the server says it is stored
+// (`assets/src/Presence/unstored.js`). The forms are stand-ins with the parts
+// of the DOM the module reads.
+
+function form({ block, entry = 'page' } = {}) {
+  const el = {
+    elements: [],
+    dataset: { entry },
+    getAttribute: name => ({
+      id: block ? `entry_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
+    })[name],
+  }
+  el.elements.namedItem = name => {
+    const found = el.elements.filter(input => input.name === name)
+    return found.length > 1 ? found : found[0] ?? null
+  }
+  el.block = block
+  return el
+}
+
+function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true, card = null } = {}) {
+  let row = null
+  for (const [rowKey, rowName] of rows) {
+    const parent = row
+    row = { dataset: { rowKey, ...(rowName && { rowName }) }, parentElement: { closest: () => parent } }
+  }
+  const el = {
+    name, value, type, checked, form: owner,
+    hasAttribute: attribute => attribute === 'phx-change' && own,
+    closest: selector => selector === '[data-list][data-card]' ? card : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
+  }
+  owner.elements.push(el)
+  return el
+}
+
+const again = buffer => buffer.again().inputs.map(({ form, rows, name, value }) => ({ form, rows, name, value }))
+
+test('typing in what is no input, a rich text is one, holds nothing', () => {
+  const buffer = unstored(() => form())
+  buffer.typed({ dataset: {} }, 's:1')
+  assert.equal(buffer.waiting, false)
+})
+
+test('an input is held from its first keystroke until the push that carried it is stored', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'A')
+
+  buffer.typed(title, 's:1')
+  assert.equal(buffer.waiting, true)
+
+  const first = buffer.number()
+  buffer.sent(first, { input: title })
+  title.value = 'AB'
+  buffer.typed(title, 's:2')
+  buffer.stored(first)
+  assert.equal(buffer.waiting, true, 'the letter typed after the push is not stored')
+
+  const second = buffer.number()
+  buffer.sent(second, { input: title })
+  buffer.stored(first)
+  assert.equal(buffer.waiting, true)
+  buffer.stored(second)
+  assert.equal(buffer.waiting, false)
+})
+
+test('a push of one input does not carry another that still waits', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'A')
+  const uri = input(main, 'page[uri]', 'a')
+  buffer.typed(title, 's:1')
+  buffer.typed(uri, 's:2')
+
+  const number = buffer.number()
+  buffer.sent(number, { input: uri })
+  buffer.stored(number)
+  assert.deepEqual(again(buffer), [{ form: 'main', rows: [], name: 'page[title]', value: 'A' }])
+})
+
+test('a push of the whole form carries all of it, and nothing of a block', () => {
+  const main = form()
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => main)
+  buffer.typed(input(main, 'page[title]', 'A'), 's:1')
+  buffer.typed(input(block, 'entry_block[block][description]', 'Intro'), 's:2')
+
+  const number = buffer.number()
+  buffer.sent(number, { form: main })
+  buffer.stored(number)
+  assert.deepEqual(again(buffer), [{ form: 'b1', rows: [], name: 'entry_block[block][description]', value: 'Intro' }])
+})
+
+test('a row is told by its key, wherever it has moved, and by its first name once it is saved', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  buffer.typed(input(main, 'page[quotes][1][text]', 'A', { rows: [['new-1', 'new-1']] }), 's:1')
+  buffer.typed(input(main, 'page[quotes][0][text]', 'AB', { rows: [['id-4', 'new-1']] }), 's:2')
+  buffer.typed(input(main, 'page[quotes][1][text]', 'Other', { rows: [['id-5']] }), 's:3')
+
+  assert.deepEqual(again(buffer), [
+    { form: 'main', rows: ['id-4'], name: 'page[quotes][0][text]', value: 'AB' },
+    { form: 'main', rows: ['id-5'], name: 'page[quotes][1][text]', value: 'Other' },
+  ])
+})
+
+test('a row inside a row, and one without a key', () => {
+  const main = form()
+  assert.deepEqual(rowKeys(input(main, 'page[a][0][b][1][url]', '', { rows: [['id-1'], ['id-2']] })), ['id-1', 'id-2'])
+  assert.deepEqual(rowKeys(input(main, 'page[title]', '')), [])
+  assert.equal(rowKeys(input(main, 'page[a][0][url]', '')), null)
+})
+
+test("a block's variable is told by the names its form has for it", () => {
+  const main = form()
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => main)
+  input(block, 'entry_block[block][vars][2][id]', '7', { type: 'hidden' })
+  input(block, 'entry_block[block][vars][2][key]', 'heading', { type: 'hidden' })
+  buffer.typed(input(block, 'entry_block[block][vars][2][value]', 'Typed'), 's:1')
+
+  assert.deepEqual(again(buffer), [
+    { form: 'b1', rows: [{ id: '7', key: 'heading' }], name: 'entry_block[block][vars][2][value]', value: 'Typed' },
+  ])
+  assert.equal(buffer.again().inputs[0].field, 'blocks')
+})
+
+const card = (list, key) => ({ dataset: { list, card: key } })
+
+test("each card's inputs are held in its row, apart from the entry's own", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const [first, second] = [card('slides', 'row-1'), card('slides', 'row-2')]
+  buffer.typed(input(main, 'page[title]', 'The page'), 's:1')
+  buffer.typed(input(main, 'transformer_item[title]', 'First', { card: first }), 's:2')
+  buffer.typed(input(main, 'transformer_item[title]', 'Second', { card: second }), 's:3')
+  buffer.typed(input(main, 'transformer_item[tags][]', 'red', { card: first }), 's:4')
+  input(main, 'transformer_item[tags][]', 'blue', { card: second })
+
+  assert.deepEqual(again(buffer), [
+    { form: 'main', rows: [], name: 'page[title]', value: 'The page' },
+    { form: 'main', rows: ['row-1'], name: 'page[slides][0][title]', value: 'First' },
+    { form: 'main', rows: ['row-2'], name: 'page[slides][0][title]', value: 'Second' },
+    { form: 'main', rows: ['row-1'], name: 'page[slides][0][tags][]', value: ['red'] },
+  ])
+})
+
+test('an editor that goes on to another card holds the typing in each', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const shown = card('slides', 'row-1')
+  const title = input(main, 'transformer_item[title]', 'First', { card: shown })
+  buffer.typed(title, 's:1')
+  shown.dataset.card = 'row-2'
+  title.value = 'Second'
+  buffer.typed(title, 's:2')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['row-1'], 'First'], [['row-2'], 'Second']])
+})
+
+test("an input that isn't the entry's or a block's own is not held", () => {
+  const main = form()
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => main)
+  for (const name of ['q', 'transformer_item[title]', 'pages[title]']) buffer.typed(input(main, name, 'Typed'), 's:1')
+  for (const name of ['q', 'page[title]']) buffer.typed(input(block, name, 'Typed'), 's:2')
+  assert.equal(buffer.waiting, false)
+})
+
+test('typing in two variables with one key is held for each', () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  for (const index of [0, 1]) {
+    input(block, `entry_block[block][vars][${index}][key]`, 'photo', { type: 'hidden' })
+    buffer.typed(input(block, `entry_block[block][vars][${index}][value]`, `Typed ${index}`), `s:${index}`)
+  }
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['Typed 0', 'Typed 1'])
+})
+
+test('typing outlives the element, and is sent again with its own stamp', () => {
+  const main = form()
+  let block = form({ block: 'gone' })
+  const buffer = unstored(() => main)
+  buffer.typed(input(block, 'child_block[description]', 'Offline'), 'stream:4')
+  const early = buffer.number()
+  buffer.sent(early, { form: block })
+  block = null
+  buffer.lost()
+  buffer.stored(early)
+
+  const { number, inputs } = buffer.again()
+  assert.ok(number > early)
+  assert.equal(inputs.length, 1)
+  assert.deepEqual([inputs[0].form, inputs[0].value, inputs[0].stamp], ['gone', 'Offline', 'stream:4'])
+  buffer.stored(number)
+  assert.equal(buffer.waiting, false)
+})
+
+test('what the server keeps for the editor to look at is let go of here', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  buffer.typed(input(main, 'page[title]', 'A'), 's:1')
+  buffer.typed(input(main, 'page[uri]', 'a'), 's:2')
+  const { inputs } = buffer.again()
+  buffer.release([inputs[0].key])
+  assert.deepEqual(again(buffer).map(({ name }) => name), ['page[uri]'])
+})
+
+test('passwords, files, internal inputs and those with an event of their own are never held', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  buffer.typed(input(main, 'user[secret]', 'x', { type: 'password' }), 's:1')
+  buffer.typed(input(main, 'user[password]', 'x'), 's:2')
+  buffer.typed(input(main, 'user[new_password_confirmation]', 'x'), 's:3')
+  buffer.typed(input(main, 'user[avatar]', 'C:\\x', { type: 'file' }), 's:4')
+  buffer.typed(input(main, 'user[__force_change]', 'x', { type: 'hidden' }), 's:5')
+  buffer.typed(input(main, '_form_rev', '2', { type: 'hidden' }), 's:6')
+  buffer.typed(input(main, 'q', 'x', { own: true }), 's:7')
+  buffer.typed({ ...input(main, 'loose', 'x'), form: null }, 's:8')
+  assert.equal(buffer.waiting, false)
+})
+
+test('checkboxes and selections are held as the form sends them', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  input(main, 'page[featured]', 'false', { type: 'hidden' })
+  const box = input(main, 'page[featured]', 'true', { type: 'checkbox' })
+  buffer.typed(box, 's:1')
+  assert.equal(again(buffer)[0].value, 'true')
+  box.checked = false
+  buffer.typed(box, 's:2')
+  assert.equal(again(buffer)[0].value, 'false')
+
+  buffer.clear()
+  input(main, 'page[tags][]', 'a', { type: 'checkbox' })
+  input(main, 'page[tags][]', 'b', { type: 'checkbox', checked: false })
+  buffer.typed(input(main, 'page[tags][]', 'c', { type: 'checkbox' }), 's:3')
+  assert.deepEqual(again(buffer)[0].value, ['a', 'c'])
+
+  buffer.clear()
+  const select = input(main, 'page[many][]', '', { type: 'select-multiple' })
+  select.selectedOptions = [{ value: '1' }, { value: '2' }]
+  buffer.typed(select, 's:4')
+  assert.deepEqual(again(buffer)[0].value, ['1', '2'])
+})
+
+test('a list of hidden inputs is held as all of them, also when it is emptied', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const empty = input(main, 'page[tags][]', '', { type: 'hidden' })
+  input(main, 'page[tags][]', '2', { type: 'hidden' })
+  buffer.typed(empty, 's:1')
+  assert.deepEqual(again(buffer)[0].value, ['', '2'])
+})
+
+test('what the server stores nowhere stays here until it is saved or corrected', () => {
+  const main = form({ entry: 'article' })
+  const buffer = unstored(() => main)
+  const text = input(main, 'article[quotes][1][text]', '<a onclick>', { rows: [['id-5']] })
+  const title = input(main, 'article[title]', 'A')
+  buffer.typed(text, 's:1')
+  buffer.typed(title, 's:2')
+  const number = buffer.number()
+  buffer.sent(number, { form: main })
+  buffer.stored(number, [{ name: 'article[quotes][][text]', rows: ['id-6'] }, { name: 'article[title]', rows: [] }])
+  assert.deepEqual(again(buffer).map(({ name }) => name), ['article[title]'])
+
+  buffer.typed(text, 's:3')
+  const next = buffer.number()
+  buffer.sent(next, { form: main })
+  buffer.stored(next, [{ name: 'article[quotes][][text]', rows: ['id-5'] }])
+  assert.equal(buffer.waiting, true)
+  buffer.stored(undefined, [])
+  assert.equal(buffer.waiting, false)
+})
+
+// Three rows of one list, that share a parent, and an input in a row of it
+function rowsOf(owner, name, selector) {
+  const list = { closest: () => null }
+  const keys = ['id-1', 'id-2', 'new-3']
+  const drawn = keys.map(key => ({ dataset: { [name]: key }, parentElement: list }))
+  return (index, ...args) => {
+    const el = input(owner, ...args)
+    const { closest } = el
+    el.closest = asked => (asked === selector ? drawn[index] : asked === '[data-row-key]' ? null : closest(asked))
+    return el
+  }
+}
+
+test("a list's order and the rows taken out say which rows their positions are of", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  // Dragged: the last row is the first in the page, with the position it was drawn at
+  const sorts = [2, 0, 1].map(index => {
+    of(index, `page[links][${index}][label]`, 'x')
+    return of(index, 'page[sort_links_ids][]', String(index), { type: 'hidden' })
+  })
+  // A list has a button in each row, or a checkbox
+  const drops = [0, 1, 2].map(index => of(index, 'page[drop_links_ids][]', String(index), { type: 'button' }))
+  buffer.typed(sorts[0], 's:1')
+  buffer.typed(drops[1], 's:2')
+  buffer.typed(drops[0], 's:3')
+  buffer.typed(of(2, 'page[drop_links_ids][]', '2', { type: 'checkbox', checked: false }), 's:4')
+  const sent = buffer.again().inputs.map(({ list, drawn, rows, value }) => ({ list, drawn, rows, value }))
+  const rows = { list: 'links', drawn: ['id-1', 'id-2', 'new-3'], rows: [] }
+  assert.deepEqual(sent, [['2', '0', '1'], ['1'], ['0'], []].map(value => ({ ...rows, value })))
+})
+
+test("the rows of a block's table are moved and taken out the same way", () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const of = rowsOf(block, 'tableRowKey', '[data-table-row-key]')
+  const name = 'entry_block[block]'
+  const [sort] = [1, 0, 2].map(index => {
+    of(index, `${name}[table_rows][${index}][id]`, 'x', { type: 'hidden' })
+    return of(index, `${name}[sort_table_row_ids][]`, String(index), { type: 'hidden' })
+  })
+  buffer.typed(sort, 's:1')
+  buffer.typed(of(2, `${name}[drop_table_row_ids][]`, '2', { type: 'button' }), 's:2')
+  const sent = buffer.again().inputs.map(({ form, field, list, drawn, value }) => ({ form, field, list, drawn, value }))
+  const rows = { form: 'b1', field: 'blocks', list: 'table_rows', drawn: ['id-1', 'id-2', 'new-3'] }
+  assert.deepEqual(sent, [{ ...rows, value: ['1', '0', '2'] }, { ...rows, value: ['2'] }])
+})
+
+test('a slug that follows its source goes with it, until the source is stored', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Ab')
+  buffer.follows(title, 'page[uri]', 'none')
+  assert.equal(buffer.waiting, false)
+  buffer.typed(title, 's:1')
+  buffer.follows(title, 'page[uri]', 'ab')
+  assert.deepEqual(buffer.again().inputs[0].follows, { 'page[uri]': 'ab' })
+  buffer.typed(title, 's:2')
+  assert.equal(buffer.again().inputs[0].follows, undefined)
+})
+
+test('a form drawn from the start goes on with what the one before it held, until the editor leaves', () => {
+  const first = form()
+  unstoredOn('page/1', () => first).typed(input(first, 'page[title]', 'A'), 's:1')
+
+  const second = form()
+  const buffer = unstoredOn('page/1', () => second)
+  assert.equal(buffer.waiting, true)
+  buffer.typed(input(second, 'page[uri]', 'a'), 't:1')
+  assert.equal(again(buffer).length, 2)
+  assert.equal(unstoredOn('page/2', () => second).waiting, false)
+
+  forget('page/1')
+  assert.equal(unstoredOn('page/1', () => second).waiting, false)
+  forget('page/1')
+  forget('page/2')
+})

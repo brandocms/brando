@@ -45,7 +45,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       </div>
 
       <div
-        :if={@state && !@state.open? && Enum.any?(@state.candidates, &is_nil(&1.dismissed_at))}
+        :if={@state && !@state.open? && Enum.any?(@state.offers, &is_nil(&1.dismissed_at))}
         class="draft-recovery-notice"
         data-testid="draft-notice"
       >
@@ -103,7 +103,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                 </thead>
                 <tbody>
                   <tr
-                    :for={copy <- @state.candidates}
+                    :for={copy <- @state.offers}
                     id={"#{@id}-copy-#{copy.id}"}
                     class={selected?(@state, copy) && "draft-copy-selected"}
                   >
@@ -117,14 +117,14 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                         phx-target={@target}
                       >
                         <span class="draft-copy-indicator"><Brando.HTML.Icon.icon name="check" class="draft-icon" /></span>
-                        <span class="draft-copy-title">{copy_title(copy)}</span>
+                        <span class="draft-copy-title">{copy.title || gettext("Untitled entry")}</span>
                       </button>
                       <span :if={copy.attempted_at} class="draft-copy-reviewed">{gettext("Previously reviewed")}</span>
                     </th>
                     <td>
                       <BrandoAdmin.Dates.time at={copy.updated_at} format={:long} />
                     </td>
-                    <td class="draft-copy-contents">{content_summary(copy.payload)}</td>
+                    <td class="draft-copy-contents">{content_summary(copy.blocks)}</td>
                   </tr>
                 </tbody>
               </table>
@@ -175,6 +175,37 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                 >
                   <Brando.HTML.Icon.icon name="download" class="draft-icon" />{gettext("Download JSON")}
                 </a>
+              </div>
+            </div>
+            <div :if={@state.selected.review_only?} class="draft-error" role="status" data-testid="draft-review-only">
+              <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
+              <div>
+                <h3>{gettext("This environment's content has been replaced")}</h3>
+                <p>
+                  {gettext(
+                    "The changes were made to the content that was here before. Copy or download what you need: they can't be restored."
+                  )}
+                </p>
+              </div>
+            </div>
+            <div
+              :if={@state.selected.saved_since != [] or @state.selected.possibly_saved?}
+              class="draft-error"
+              role="status"
+              data-testid="draft-saved-since"
+            >
+              <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
+              <div>
+                <h3>{gettext("The saved entry has changed")}</h3>
+                <p :if={@state.selected.saved_since != []}>
+                  {gettext("These fields have been saved since you changed them. Restoring replaces them in the editor.")}
+                </p>
+                <ul :if={@state.selected.saved_since != []}>
+                  <li :for={label <- @state.selected.saved_since}><strong>{label}</strong></li>
+                </ul>
+                <p :if={@state.selected.possibly_saved?}>
+                  {gettext("A save may have stored some of these changes before it was interrupted.")}
+                </p>
               </div>
             </div>
             <.content_preview id={"#{@id}-preview"} sections={@state.preview} />
@@ -246,7 +277,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               {gettext("Restore compatible content")}
             </button>
             <button
-              :if={@state.selected}
+              :if={@state.selected && !@state.selected.review_only?}
               type="button"
               class="btn btn--primary"
               phx-click="draft_restore"
@@ -369,23 +400,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   defp selected?(state, copy), do: !is_nil(state.selected) && state.selected.id == copy.id
 
-  defp content_summary(payload) do
-    count =
-      case payload["blocks"] do
-        blocks when is_map(blocks) ->
-          blocks |> Map.values() |> Enum.filter(&is_list/1) |> Enum.map(&length/1) |> Enum.sum()
+  defp content_summary(0), do: gettext("Entry fields")
+  defp content_summary(count), do: ngettext("%{count} block", "%{count} blocks", count)
 
-        _ ->
-          0
-      end
+  defp actionable(offers), do: Enum.filter(offers, &is_nil(&1.dismissed_at))
 
-    if count == 0, do: gettext("Entry fields"), else: ngettext("%{count} block", "%{count} blocks", count)
-  end
-
-  defp actionable(candidates), do: Enum.filter(candidates, &is_nil(&1.dismissed_at))
-
-  defp history_label(candidates) do
-    case length(actionable(candidates)) do
+  defp history_label(offers) do
+    case length(actionable(offers)) do
       0 -> gettext("Recovery copies")
       count -> gettext("Recovery copies (%{count})", count: count)
     end
@@ -418,19 +439,19 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           doesn't call for attention, but the button stays so it can still
           be reopened (e.g. content left out of a partial restore). --%>
     <button
-      :if={@state && (@state.candidates != [] or @state.open?)}
+      :if={@state && (@state.offers != [] or @state.open?)}
       type="button"
       class="draft-save-history"
       phx-click="draft_open"
       phx-target={@target}
       aria-expanded={to_string(@state.open?)}
-      aria-label={history_label(@state.candidates)}
-      data-tooltip={history_label(@state.candidates)}
+      aria-label={history_label(@state.offers)}
+      data-tooltip={history_label(@state.offers)}
       data-compact={@compact && "true"}
     >
       <Brando.HTML.Icon.icon name="rotate-ccw-clock" class="draft-icon" />
-      <span :if={@compact && actionable(@state.candidates) != []} class="draft-history-indicator" aria-hidden="true"></span>
-      <span :if={!@compact}>{history_label(@state.candidates)}</span>
+      <span :if={@compact && actionable(@state.offers) != []} class="draft-history-indicator" aria-hidden="true"></span>
+      <span :if={!@compact}>{history_label(@state.offers)}</span>
     </button>
     """
   end
@@ -453,17 +474,17 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   end
 
   @doc """
-  The draft badge's save state: `"error"`, `"dirty"` while unsaved or saving,
-  `"clean"` when the editor's checksum matches the saved baseline.
+  The draft badge's save state: `"error"`, `"dirty"` while the editor has
+  unsaved work, stored or on its way, and `"clean"` when there is none.
   """
-  def save_state(%{status: :error}), do: "error"
+  def save_state(%{status: status}) when status in [:error, :refused], do: "error"
   def save_state(%{status: :saving}), do: "dirty"
-  def save_state(%{checksum: checksum, baseline: checksum}), do: "clean"
-  def save_state(%{}), do: "dirty"
+  def save_state(%{unsaved?: true}), do: "dirty"
+  def save_state(%{}), do: "clean"
   def save_state(nil), do: "clean"
 
   @doc "The draft badge's label: the error, \"Unsaved changes\", or when the entry was saved."
-  def save_label(%{status: :error} = state, _saved_at), do: status(state)
+  def save_label(%{status: status} = state, _saved_at) when status in [:error, :refused], do: status(state)
 
   def save_label(state, saved_at) do
     if save_state(state) == "clean",
@@ -476,10 +497,15 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   defp status(nil), do: gettext("Recovery storage is unavailable")
   defp status(%{status: :error}), do: gettext("Recovery copy could not be saved — keep this editor open")
-  defp status(%{status: :saving}), do: gettext("Saving recovery copy…")
 
-  defp status(%{checksum: checksum, baseline: checksum}),
-    do: gettext("No unsaved changes in this editor")
+  defp status(%{status: :refused}),
+    do:
+      gettext(
+        "This entry was deleted or replaced. Your changes can't be stored or saved here: copy them before you leave"
+      )
+
+  defp status(%{status: :saving}), do: gettext("Saving recovery copy…")
+  defp status(%{unsaved?: false}), do: gettext("No unsaved changes in this editor")
 
   defp status(%{saved_at: %DateTime{} = at}),
     do:
@@ -489,7 +515,4 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       )
 
   defp status(_), do: gettext("Recovery copies are saved automatically")
-
-  defp copy_title(%{payload: %{"main" => %{"title" => title}}}) when is_binary(title), do: title
-  defp copy_title(_), do: gettext("Untitled entry")
 end

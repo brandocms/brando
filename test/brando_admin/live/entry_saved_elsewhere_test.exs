@@ -8,6 +8,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.EditSessionEditors, only: [await: 1]
 
   alias Brando.Content.ModuleSet
@@ -157,14 +158,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       |> Enum.sort()
     end
 
-    defp capture(view) do
-      main = view |> render() |> form_params("#module_set_form_form") |> Plug.Conn.Query.encode()
-
-      view
-      |> with_target(cid_of(view, "#module_set_form-el"))
-      |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
-    end
-
     test "a queued pick keeps a title just typed", c do
       toggle_options(c.b)
       type_before_pick(c.b, ["module_set", "title"], "New title", "module_set_module_set_modules", c.hero)
@@ -278,7 +271,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
     # B holds A's picks as A's, not as B's own edit.
     @tag held: [:text]
-    test "a row A took out stays out of B's form, B's save and B's recovery copy", c do
+    test "a row A took out stays out of B's form, B's save and B's draft", c do
       pick(c.a, c.text)
       pick(c.a, c.hero)
       await(fn -> chosen(c.b) == [c.hero.id] end)
@@ -288,11 +281,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       settle(c.b)
       assert chosen(c.b) == [c.hero.id]
 
-      capture(c.b)
-
-      for copy <- Brando.Drafts.list(Brando.Drafts.identity(ModuleSet, c.set.id, form_assigns(c.b).current_user.id)) do
-        refute c.text.id in Enum.map(copy.payload["main"]["module_set_modules"] || [], & &1["module_id"])
-      end
+      assert drafts(form_assigns(c.b).current_user) == []
 
       save_and_stay(c.b, "module_set", false)
       settle(c.b)
@@ -348,21 +337,18 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       await(fn -> saved_modules(c.set) == Enum.sort([c.hero.id, c.text.id]) end)
     end
 
-    # B's recovery copy holds the pick the form still shows: it is not one
-    # to offer B after A's save.
-    test "B isn't offered its own recovery copy after A's save", c do
+    test "B's own draft is not on offer after A's save", c do
       b = c.b
       hold_picks(b, [c.text])
-      capture(b)
-      own = form_assigns(b).draft.id
-      assert Enum.any?(Brando.Drafts.list(form_assigns(b).draft.identity), &(&1.id == own))
+      assert [draft] = drafts(form_assigns(b).current_user)
 
       type(c.a, "module_set", "title", "Set, typed by A")
       save_and_stay(c.a, "module_set", false)
       await(fn -> Repo.get!(ModuleSet, c.set.id).title == "Set, typed by A" end)
       await(fn -> params(b, "module_set")["title"] == "Set, typed by A" end)
 
-      refute Enum.any?(form_assigns(b).draft.candidates, &(&1.id == own))
+      # B's pick is still unsaved, or was saved with A's
+      assert drafts(form_assigns(b).current_user) in [[], [draft]]
       refute has_element?(b, ~s([data-testid="draft-notice"]))
     end
 
@@ -475,61 +461,23 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       end)
     end
 
-    # The other tab's recovery copy is of the entry as saved with B's own work:
-    # it has A's rows, and B's title as B's change.
-    test "a recovery copy B captures after A's save has the saved rows", c do
-      b = c.b
-      focus(b, "module_set", "title")
-      type(b, "module_set", "title", "Before the save")
-
-      pick(c.a, c.hero)
-      pick(c.a, c.text)
-      save_and_stay(c.a, "module_set", false)
-      await(fn -> Enum.sort(chosen(b)) == Enum.sort([c.hero.id, c.text.id]) end)
-
-      await(fn -> form_assigns(b).entry.title == "Before the save" end)
-      type(b, "module_set", "title", "Set, typed in B")
-      capture(b)
-
-      [copy] = Brando.Drafts.list(form_assigns(b).draft.identity)
-      assert copy.payload["main"]["title"] == "Set, typed in B"
-
-      assert copy.payload["main"]["module_set_modules"] |> Enum.map(& &1["module_id"]) |> Enum.sort() ==
-               Enum.sort([c.hero.id, c.text.id])
-    end
-
-    # B's browser captures the form it showed before A's save reached it:
-    # the rows in it are the ones A's save replaced.
-    test "a recovery copy of the form B showed before A's save keeps A's rows", c do
+    test "B's draft after A's save has B's title, and none of A's rows", c do
       focus(c.b, "module_set", "title")
       before = render(c.b)
-
       pick(c.a, c.hero)
       pick(c.a, c.text)
       save_and_stay(c.a, "module_set", false)
       await(fn -> Enum.sort(chosen(c.b)) == Enum.sort([c.hero.id, c.text.id]) end)
 
+      # Sent with the form B's browser showed before A's save reached it
       type_in(c.b, "module_set", before, "title", "Set, typed by B")
-
-      main =
-        before
-        |> form_params("#module_set_form_form")
-        |> put_in(["module_set", "title"], "Set, typed by B")
-        |> Plug.Conn.Query.encode()
-
-      c.b
-      |> with_target(cid_of(c.b, "#module_set_form-el"))
-      |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
-
-      [copy] = Brando.Drafts.list(form_assigns(c.b).draft.identity)
-      assert copy.payload["main"]["title"] == "Set, typed by B"
-
-      assert copy.payload["main"]["module_set_modules"] |> Enum.map(& &1["module_id"]) |> Enum.sort() ==
-               Enum.sort([c.hero.id, c.text.id])
+      assert [draft] = drafts(form_assigns(c.b).current_user)
+      assert edits(draft) == %{["title"] => %{"title" => "Set, typed by B"}}
+      assert Enum.sort(chosen(c.b)) == Enum.sort([c.hero.id, c.text.id])
     end
 
-    # B reconnects (`recover_form`): its browser sends the form it had, which
-    # says what in it is B's own (`Rows.Recovery.marker/2`).
+    # B reconnects (`recover_form`): its browser sends the form it had, which is
+    # no edit. What is B's own is in the session.
     defp reconnect(c, html) do
       recovered = html |> form_params("#module_set_form_form") |> Map.put("_target", ["image_editor_upload"])
       {b, _} = live_form(c.other_conn, c.path, "module_set_form")
@@ -767,31 +715,13 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       %{page: c.identity, uids: uids, a: a, b: b}
     end
 
-    # What recovery compares a copy with: the entry as saved, its blocks too.
-    defp saved_baseline(view, page) do
-      %{form_blueprint: blueprint, current_user: user} = form_assigns(view)
-
-      entry =
-        Page
-        |> Repo.get!(page.id)
-        |> Repo.preload(Brando.Blueprint.preloads_for(Page), force: true)
-
-      payload = BrandoAdmin.Components.Form.Drafts.saved_payload(Page, blueprint, entry, user)
-      payload |> Map.put("modules", Brando.Drafts.Modules.manifest(payload["blocks"])) |> Brando.Drafts.Content.checksum()
-    end
-
-    # B reads A's save back without its blocks; they reach B through the
-    # edit session, and so does the baseline.
-    test "B's recovery baseline has the blocks A saved", c do
+    test "nothing is stored of the blocks A saved, for either of them", c do
       [first | _] = c.uids
-      assert form_assigns(c.b).draft.baseline == saved_baseline(c.b, c.page)
-
       Brando.EditSessionEditors.type(c.a, first, "<p>Saved by A</p>")
       save_and_stay(c.a, "page", true)
       await(fn -> Brando.EditSessionEditors.shown_text(c.b, first) == "<p>Saved by A</p>" end)
-      settle(c.b)
-
-      assert form_assigns(c.b).draft.baseline == saved_baseline(c.b, c.page)
+      for view <- [c.a, c.b], do: settle(view)
+      for view <- [c.a, c.b], do: assert(drafts(form_assigns(view).current_user) == [])
     end
   end
 

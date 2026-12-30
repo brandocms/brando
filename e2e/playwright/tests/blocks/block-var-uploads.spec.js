@@ -1,7 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
 import { seededMedia } from '../../test-support/seededMedia'
-import { syncLV } from '../../utils'
+import { entrySaved, syncLV } from '../../utils'
 
 async function createVarPage(page, title) {
   await page.goto('/admin/pages/create')
@@ -126,7 +126,7 @@ test('saving between a replacement and its removal keeps the image removed', asy
   socket.releaseThrough(selected)
   await published
   await expect(image).toHaveAttribute('data-asset-id', String(replacement))
-  const saved = socket.received(message => message.includes('b:draft-reset'))
+  const saved = entrySaved(page)
   await page.keyboard.press('ControlOrMeta+s')
   socket.release()
   await saved

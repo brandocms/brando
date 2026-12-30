@@ -134,11 +134,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Outline
   alias BrandoAdmin.Components.Form.BlockField.Placeholder
+  alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.BlockField.TextFill
   alias BrandoAdmin.Components.Form.BlockField.Window
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias Ecto.Changeset
   alias Phoenix.PubSub
 
@@ -485,8 +487,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:ok, socket}
   end
 
-  def update(%{event: "block_op", op: op}, socket) do
-    {:ok, apply_block_op(socket, op)}
+  # `stamp` names the input of the page it came from
+  def update(%{event: "block_op", op: op} = message, socket) do
+    socket = socket |> assign(:input_stamp, message[:stamp]) |> apply_block_op(op)
+    {:ok, assign(socket, :input_stamp, nil)}
   end
 
   # === Translate with AI (`Form.TranslationFill`) ===
@@ -627,62 +631,91 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> then(&{:ok, &1})
   end
 
-  def update(%{event: "capture_draft", capture_id: id, reply_to: target, forms: forms}, socket) do
-    alias Brando.Drafts.Params
+  # The editor's own work from a draft (`Form.Drafts`), made again as ordinary
+  # ops on what the field holds, the others' unsaved work included. `unasked`
+  # leaves what somebody has changed or saved since as it is. A block whose
+  # module no longer fits it, or has no place any more, stays in the draft.
+  #
+  # A working copy's goes to a session of the copy's own first, with the
+  # revision's blocks for their module versions (`load_working_copy`).
+  def update(%{event: "restore_edits", source: source, edits: edits} = message, socket) do
+    socket =
+      if revision_blocks = message[:working_copy],
+        do: socket |> join_copy() |> assign(:restored_blocks, BlockIdentity.index(revision_blocks)),
+        else: socket
 
-    # A recovery copy holds what the session holds: this editor's work and
-    # whatever the others' replicas have not shown here yet.
-    ops = session_ops(socket)
-    cache = socket.assigns[:draft_snapshots] || %{}
-    # A moved child is an insert under the new parent. Keep its saved sync
-    # uid through both casts, just as on save.
-    identities = BlockIdentity.index(socket.assigns.entry_blocks)
-    # a revision's working copy: the copy holds the revision's sync uids for
-    # what it brings back, as the field does (`load_working_copy`)
-    restored = socket.assigns[:restored_blocks] || %{}
+    field = to_string(socket.assigns.block_field)
+    {values, issues} = fitting(edits, message.modules)
+    account = {socket.assigns.current_user.id, to_string(socket.assigns[:named_form] || :default)}
+    rows = socket.assigns.entry_blocks || []
+    {values, missing} = Recovery.without_missing_media(values, rows, &Brando.Drafts.Media.filter_block/2)
+    opts = [account: account, unasked: message[:unasked] == true]
+    {ops, refused} = Recovery.restore(values, rows, socket.assigns.block_ops, opts)
+    socket = if read_only?(socket), do: socket, else: make_again(socket, Enum.map(ops, &elem(&1, 1)))
 
-    # A root's snapshot is a pure function of its saved row, its store state
-    # and the browser values overlaid on its subtree, so an unchanged key
-    # reuses the last capture's result. Rebuilding all of them cost ~80 ms of
-    # the LiveView process per capture at 115 roots; usually one has changed.
-    {roots, cache} =
-      Enum.map_reduce(ops.order, %{}, fn uid, acc ->
-        params = root_params(socket, ops, uid)
-        base = materialize_base_struct(socket, uid)
-        key = {base, params, Map.take(forms, [uid | Ops.descendants(ops, uid)]), restored == %{}}
+    session = session(socket)
 
-        snapshot =
-          case cache do
-            %{^uid => {^key, snapshot}} ->
-              snapshot
+    if session,
+      do: EditSession.restored(session, source, for(uid <- Map.keys(values) -- refused, do: ["blocks", field, uid]))
 
-            _ ->
-              module = socket.assigns.block_module
-              user_id = socket.assigns.current_user.id
+    send_update(BrandoAdmin.Components.Form,
+      id: socket.assigns.form_id,
+      event: "edits_restored",
+      source: source,
+      session?: session != nil,
+      issues: issues,
+      left: refused != [] or issues != [],
+      unavailable: Enum.map(missing, &missing_location(socket, &1))
+    )
 
-              full =
-                base
-                |> module.changeset(params, user_id, true)
-                |> BlockIdentity.keep_entry_block(identities, restored)
-                |> Params.snapshot()
+    {:ok, socket}
+  end
 
-              full = Map.update!(full, "block", &Params.overlay_block(&1, forms))
+  # The form lets go of the working copy it shows: the field is the entry's
+  # again, as its session has it
+  def update(%{event: "leave_copy"}, socket) do
+    socket = socket |> leave_session() |> assign(private_session: nil, restored_blocks: %{})
+    {:ok, socket |> join_session(mounted?: true) |> clear_undo()}
+  end
 
-              base
-              |> module.changeset(full, user_id, true)
-              |> BlockIdentity.keep_entry_block(identities, restored)
-              |> Params.snapshot()
-          end
+  # Another tab of this editor's hands over the working copy it shows: the
+  # field goes on in the copy's session, which has its blocks
+  def update(%{event: "take_copy", private_session: session, working_copy: revision_blocks}, socket) do
+    socket = socket |> leave_session() |> assign(:private_session, session)
+    base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
+    ref = session_ref(socket)
+    subscribe_session(ref)
 
-        {snapshot, Map.put(acc, uid, {key, snapshot})}
+    case EditSession.join(ref, socket.assigns.block_field, {base, base}, join_options(socket)) do
+      {:ok, info} ->
+        socket = assign(socket, session_base: base, restored_blocks: BlockIdentity.index(revision_blocks))
+        {:ok, adopt_session(socket, ref, info, [])}
+
+      {:error, _reason} ->
+        {:ok, assign(socket, :edit_session, :failed)}
+    end
+  end
+
+  # Typing a page that is back sends again, for blocks it may not show any
+  # more: each input goes straight into the store, by the names its rows have.
+  # The session refuses one it has taken already.
+  def update(%{event: "take_inputs", inputs: inputs}, socket) do
+    {socket, apart} =
+      Enum.reduce(inputs, {socket, []}, fn input, {socket, apart} ->
+        case take_input(socket, input) do
+          {:ok, socket} -> {socket, apart}
+          {:apart, edit} -> {socket, [edit | apart]}
+          :gone -> {socket, [Recovery.apart(socket.assigns.block_field, input.uid, input) | apart]}
+        end
       end)
 
-    send_update(target, event: "draft_part", capture_id: id, kind: :block, field: socket.assigns.block_field, data: roots)
-    {:ok, assign(socket, :draft_snapshots, cache)}
-  rescue
-    _ ->
-      send_update(target, event: "draft_timeout", capture_id: id)
-      {:ok, socket}
+    send_update(BrandoAdmin.Components.Form,
+      id: socket.assigns.form_id,
+      event: "block_inputs_taken",
+      apart: Enum.reverse(apart)
+    )
+
+    {:ok, socket}
   end
 
   # Save, live preview and share all read the op store — the store is
@@ -1152,18 +1185,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         held_rows = assign(socket, :entry_blocks, loaded)
         payloads = rescue_payloads(held_rows, rescues, info.state, MapSet.new(Ops.edited(socket.assigns.block_ops)))
 
-        # roots whose rows the join read again: their forms show the old ones
-        old_rows = rows_by_uid(loaded)
-
-        reread =
-          for {uid, row} <- rows_by_uid(socket.assigns.entry_blocks),
-              Map.has_key?(old_rows, uid),
-              old_rows[uid] != row,
-              do: uid
+        # The rows an editor's unsaved work was made on, for a session that
+        # begins with it
+        if held != base,
+          do: EditSession.saved_parts(info.session, field, Recovery.saved_parts(loaded || [], info.state.authors))
 
         socket
         |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
-        |> adopt_session(ref, info, Keyword.put(opts, :also, reread))
+        |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
         |> rescue_own(rescues, payloads)
         |> announce_join()
 
@@ -1171,6 +1200,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         Logger.warning("BlockField (#{field}) could not join its edit session: #{inspect(reason)}")
         assign(socket, :edit_session, :failed)
     end
+  end
+
+  # The roots whose rows the join read again: their forms show the old ones
+  defp reread_roots(socket, loaded) do
+    old_rows = rows_by_uid(loaded)
+
+    for {uid, row} <- rows_by_uid(socket.assigns.entry_blocks),
+        Map.has_key?(old_rows, uid),
+        old_rows[uid] != row,
+        do: uid
   end
 
   defp join_options(%{assigns: %{current_user: user} = assigns} = socket),
@@ -1220,7 +1259,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
     Process.put({:brando_edit_session_monitor, monitor}, socket.assigns.id)
-    Block.TableRows.put_session(socket.assigns.form_id, info.id)
 
     # What this editor held, its unconfirmed ops included, went to the
     # session with the join: nothing is cast again.
@@ -1289,7 +1327,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {replica, seq} = Replica.local(replica, op)
 
     unless replica.read_only and view_only?(op),
-      do: EditSession.submit(session, socket.assigns.block_field, op, seq)
+      do: EditSession.submit(session, socket.assigns.block_field, op, seq, socket.assigns[:input_stamp])
 
     assign(socket, :edit_session, replica)
   end
@@ -1312,6 +1350,31 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp view_only?(op) when elem(op, 0) in [:carry, :replace_state], do: true
   defp view_only?(_op), do: false
 
+  defp session(%{assigns: %{edit_session: %Replica{session: session}}}), do: session
+  defp session(_socket), do: nil
+
+  # The session has no rows. What was saved where `now` has a change that
+  # `before` hadn't is told from the ones here, before the op that makes it.
+  defp tell_saved_parts(socket, %Ops{} = before, %Ops{} = now) do
+    changed =
+      for {uid, marks} <- now.authors,
+          known = Map.get(before.authors, uid, %{}),
+          marks != known,
+          new = Map.reject(marks, fn {part, _} -> is_map_key(known, part) end),
+          new != %{},
+          into: %{},
+          do: {uid, new}
+
+    session = session(socket)
+
+    if session && changed != %{} do
+      parts = Recovery.saved_parts(socket.assigns.entry_blocks || [], changed)
+      EditSession.saved_parts(session, socket.assigns.block_field, parts)
+    end
+
+    socket
+  end
+
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :op} = message) do
     case Replica.receive_op(replica, message) do
       {:own, replica} ->
@@ -1319,6 +1382,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
       {:remote, replica, displayed} ->
         socket
+        |> tell_saved_parts_of_text(message, displayed)
         |> assign(:edit_session, replica)
         |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
         |> forget_undo(message.op, :remote)
@@ -1328,6 +1392,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
       :resync ->
         resync_session(socket)
+    end
+  end
+
+  # Typing that came a second time: the session had it
+  defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{reason: :taken} = message) do
+    case Replica.receive_rejected(replica, message) do
+      {replica, displayed, _op} -> socket |> assign(:edit_session, replica) |> show_state(displayed, :all)
+      :stale -> socket
     end
   end
 
@@ -1373,6 +1445,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp handle_session_message(socket, _message), do: socket
+
+  # Text goes to the session from the input's own binding, and comes here as
+  # any op does. Its author has the rows it was typed over.
+  defp tell_saved_parts_of_text(%{assigns: %{current_user: %{id: id}}} = socket, message, displayed) do
+    case message do
+      %{origin: :text, by: {:merged, %{author_id: ^id}}} -> tell_saved_parts(socket, socket.assigns.block_ops, displayed)
+      _ -> socket
+    end
+  end
 
   # Someone saved, or the entry was written outside the editor: the session
   # moved onto new rows. Read them unless they are the ones already here,
@@ -1509,7 +1590,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          do: {:root, Map.put(entry_block, "block", block), rescued_authors(socket, old, group, block), at, kept}
   end
 
-  defp rescued_authors(socket, old, group, block), do: Ops.copied_authors(old, group, block, &saved_block(socket, &1))
+  defp rescued_authors(socket, old, group, block),
+    do: Ops.copied_authors(old, group, block, &saved_block(socket, &1))
 
   defp rescued_block(socket, old, uid) do
     case rescued_params(socket, old, uid) do
@@ -1894,7 +1976,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp rebase_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, base, left) do
     mode = if socket.assigns[:save_rev], do: :own_save, else: :carry
 
-    case EditSession.rebase(session, socket.assigns.block_field, base, mode, replica: true, left: left) do
+    opts = [replica: true, left: left, rows: socket.assigns.entry_blocks || []]
+
+    case EditSession.rebase(session, socket.assigns.block_field, base, mode, opts) do
       {:ok, info} ->
         {replica, displayed} = Replica.reset(replica, info)
         {:ok, socket |> assign(:edit_session, replica) |> assign(:save_rev, nil), displayed}
@@ -2396,6 +2480,147 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp params_by_uid(blocks, %{"uid" => uid} = block),
     do: Enum.reduce(block["children"] || [], Map.put(blocks, uid, block), &params_by_uid(&2, &1))
 
+  # Recovered blocks whose modules still fit them. The rest is told as
+  # `Brando.Drafts.Modules` tells it for a whole copy.
+  defp fitting(edits, modules) do
+    Enum.reduce(edits, {%{}, []}, fn {uid, %{value: value}}, {values, issues} ->
+      with %{"inserted" => %{} = block} <- value,
+           {_, [_ | _] = found} <- Brando.Drafts.Modules.check(%{"blocks" => [block]}, modules) do
+        {values, issues ++ found}
+      else
+        _ -> {Map.put(values, uid, value), issues}
+      end
+    end)
+  end
+
+  # Where media that is gone was (`Brando.Drafts.Media`), from the entry down,
+  # with the positions and names of what the field shows now
+  defp missing_location(%{assigns: %{block_ops: ops} = assigns}, {uid, {[_block | path], field}}) do
+    saved = assigns.entry_blocks |> saved_blocks() |> find_block_by_uid(uid)
+    rows = Enum.map(path, &shown_row(&1, ops.diffs[uid], saved && Ops.block_params(saved)))
+    {block_location(ops, assigns.entry_blocks, assigns.block_field, uid) ++ rows, field}
+  end
+
+  defp block_location(ops, rows, field, uid) do
+    params = Map.put(Recovery.module(ops, uid), "type", nil)
+
+    params =
+      case rows |> saved_blocks() |> find_block_by_uid(uid) do
+        %{module_id: id, module_origin: origin} ->
+          Map.merge(params, %{"module_id" => id, "module_origin" => to_string(origin)})
+
+        nil ->
+          params
+      end
+
+    case ops.parents[uid] do
+      nil ->
+        at = Enum.find_index(ops.order, &(&1 == uid))
+        [{:"entry_#{field}", at && at + 1, %{"block" => params}}, {:block, nil, params}]
+
+      parent ->
+        at = Enum.find_index(ops.child_order[parent] || [], &(&1 == uid))
+        block_location(ops, rows, field, parent) ++ [{:children, at && at + 1, params}]
+    end
+  end
+
+  defp shown_row({key, index, row}, diff, saved) do
+    name = to_string(key)
+    diff = diff && (diff["block"] || diff)
+    lists = [List.wrap(diff[name]), List.wrap(saved && saved[name])]
+    at = Enum.find_value(lists, fn rows -> Enum.find_index(rows, &(is_map(&1) and Ops.same_row?(&1, row))) end)
+    known = Enum.find(List.last(lists), %{}, &Ops.same_row?(&1, row))
+    {key, if(at, do: at + 1, else: index), Map.merge(known, row)}
+  end
+
+  defp make_again(socket, []), do: socket
+
+  defp make_again(socket, ops) do
+    shown = socket.assigns.block_ops
+
+    {ops, restored} =
+      Enum.map_reduce(ops, shown, fn op, state ->
+        op = Ops.keyed(state, op)
+        {:ok, state} = Ops.apply_op(state, op, own_operation(socket))
+        {op, state}
+      end)
+
+    release_leaving(
+      shown,
+      for({uid, _} <- shown.parents, Ops.known?(restored, uid), into: %{}, do: {uid, restored.parents[uid]})
+    )
+
+    socket
+    |> tell_saved_parts(shown, restored)
+    |> show_state(restored, :all)
+    |> then(&Enum.reduce(ops, &1, fn op, socket -> submit_to_session(socket, op) end))
+    |> clear_undo()
+    |> blocks_changed(true)
+    |> tap(fn socket -> send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty") end)
+  end
+
+  # The rows a page took out of a block's table, or moved
+  defp take_input(socket, %{uid: uid, list: {list, _drawn}} = input) do
+    with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
+         {:ok, params} <- block_params(socket, uid) do
+      change = input |> TypedInput.rows_left() |> Recovery.rows_left(params)
+      {:ok, put_input(socket, uid, [list], Recovery.rows_change(change, params), input)}
+    else
+      true -> {:ok, socket}
+      _ -> :gone
+    end
+  end
+
+  # An input of a page that is back: the field it names, and its value there
+  defp take_input(socket, %{uid: uid} = input) do
+    with {:ok, params} <- block_params(socket, uid),
+         {:ok, address, path} <- Recovery.input_path(input.path, input.rows, params) do
+      cond do
+        Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
+          {:ok, socket}
+
+        Ops.fetch_part(params, address) == {:ok, input.value} ->
+          {:ok, socket}
+
+        shared_text?(socket, uid, path) ->
+          {:apart, Recovery.apart(socket.assigns.block_field, uid, address, input, params)}
+
+        true ->
+          {:ok, put_input(socket, uid, path, input.value, input)}
+      end
+    else
+      _ -> :gone
+    end
+  end
+
+  # The draft the page had says what of its typing was stored
+  defp taken?(stream, %{stamp: %{sequence: sequence}, taken: taken}), do: Map.get(taken, stream, 0) >= sequence
+
+  # Others may be typing in it, in a document this page's text is no part of
+  defp shared_text?(socket, uid, path) do
+    root? = uid in socket.assigns.block_ops.order
+    SharedText.shared_block_text?(socket, uid, if(root?, do: ["block" | path], else: path))
+  end
+
+  defp block_params(%{assigns: %{block_ops: ops}} = socket, uid) do
+    with true <- Ops.known?(ops, uid),
+         {:ok, _materialized, root_block} <- read_root(socket, ops, Ops.root_of(ops, uid)),
+         %{} = block <- TextFill.find_block(root_block, uid),
+         do: {:ok, Ops.block_params(block)},
+         else: (_ -> :error)
+  end
+
+  defp put_input(socket, uid, path, value, input) do
+    path = if uid in socket.assigns.block_ops.order, do: ["block" | path], else: path
+    root = Ops.root_of(socket.assigns.block_ops, uid)
+
+    socket
+    |> assign(:input_stamp, input.stamp)
+    |> apply_block_op({:set_field, uid, path, value, nil}, :replay)
+    |> assign(:input_stamp, nil)
+    |> refresh_roots([root], :force)
+  end
+
   defp restore_into_session(socket, ops, base) do
     op = {:carry, ops, base}
     shown = socket.assigns.block_ops
@@ -2723,10 +2948,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The persisted row a moved child should cast over, so `cast_assoc` matches
   # existing ids instead of inserting duplicates. Children live anywhere in the
   # tree, hence the walk; an unsaved child has no row and gets a fresh base.
-  defp child_base_struct(socket, uid) do
-    saved_block(socket, uid) ||
-      %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
-  end
+  defp child_base_struct(socket, uid),
+    do:
+      saved_block(socket, uid) ||
+        %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
 
   defp saved_block(socket, uid), do: socket.assigns.entry_blocks |> saved_blocks() |> find_block_by_uid(uid)
 
@@ -3124,6 +3349,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     case Ops.apply_op(shown, op, next_operation(socket)) do
       {:ok, ops_state} ->
+        tell_saved_parts(socket, shown, ops_state)
         send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty")
         # The frontend editor's own edits, not ones synced from other editors.
         if mode in [:local, :recorded, :undo] and socket.assigns.focus, do: send(self(), {:frontend_edit, :dirty})
@@ -3746,19 +3972,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # What a root mounts its own blocks from
   defp seeded_children(entry_block_form), do: Block.Render.nested_block_form(entry_block_form)[:children].value
 
-  # Recovered blocks were never persisted (the fresh LV process re-initialized
-  # from the DB, so anything missing from the render was unsaved) — they enter
-  # the op state as inserts, then one reorder restores the pre-disconnect
-  # order (sanitized: server-side blocks the client never saw keep their
-  # relative order at the end).
-  defp apply_recovered_block_ops(socket, recovered_forms, merged_uids) do
-    recovered_forms
-    |> Enum.reduce(socket, fn {uid, form}, acc ->
-      apply_block_op(acc, {:insert, uid, :end, Ops.block_diff_params(form.source)}, :replay)
-    end)
-    |> apply_block_op({:reorder, merged_uids}, :replay)
-  end
-
   # The blocks the editor is getting near, or going to, the nearest first. The
   # page asks for one set at a time as it is scrolled, and hears when this one
   # is on it: after the updates that draw blocks in other blocks, which are
@@ -4000,257 +4213,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:noreply, socket}
   end
 
-  @doc """
-  Recover blocks after a WebSocket reconnect where the LV process died.
-
-  The JS BlockField hook captures all block form data to sessionStorage on
-  disconnect. On reconnect, it compares stored UIDs against what's currently
-  rendered and sends any missing blocks here for reconstruction.
-
-  The recovered form params are run through the normal changeset pipeline
-  (`block_module.changeset/4` with `recursive?: true`), so all form field values
-  — vars, refs, table_rows — and the block's whole child subtree are properly
-  cast and restored, not just the root block's own fields.
-  """
-  # Blocks only this tab had when it went offline are not taken into the
-  # entry by a tab that does not edit (`LiveView.Form.Tabs`).
-  def handle_event("recover_blocks", _params, %{assigns: %{tab_editing?: false}} = socket),
-    do: {:reply, %{recovered: []}, socket}
-
-  def handle_event("recover_blocks", params, socket) do
-    %{"rootUids" => root_uids, "missingUids" => missing_uids, "forms" => forms} = params
-    child_order = Map.get(params, "childOrder", %{})
-    missing_uids = recoverable_uids(missing_uids, socket)
-
-    if missing_uids == [] do
-      {:reply, %{recovered: []}, socket}
-    else
-      block_module = socket.assigns.block_module
-      user_id = socket.assigns.current_user.id
-      entry_id = socket.assigns.entry.id
-
-      # Build forms for missing blocks by casting recovered params through
-      # the normal changeset pipeline — this preserves all form field values
-      recovered_forms =
-        recover_forms(missing_uids, forms, child_order, block_module, user_id, entry_id, socket.assigns.block_field)
-
-      if recovered_forms == %{} do
-        {:reply, %{recovered: []}, socket}
-      else
-        # Merge recovered seeds in, then let ONE reorder to the client's
-        # pre-disconnect root order set structure — sequence derives from
-        # list order at materialization, so no per-form sequence restamp.
-        seed_forms = Map.merge(socket.assigns.seed_forms, recovered_forms)
-        merged_uids = Enum.filter(root_uids, &(Map.has_key?(seed_forms, &1) or Ops.known?(socket.assigns.block_ops, &1)))
-
-        # The reply is what lets the client drop its sessionStorage snapshot.
-        # Until it lands, the client keeps the only copy of these never-persisted
-        # blocks — see `maybeRecoverBlocks` in the BlockField hook.
-        socket
-        |> assign(:seed_forms, seed_forms)
-        |> apply_recovered_block_ops(recovered_forms, merged_uids)
-        |> refresh_live_preview()
-        |> then(&{:reply, %{recovered: Map.keys(recovered_forms)}, &1})
-      end
-    end
-  end
-
-  @decorate span("brando.block_field.recover_blocks")
-  defp recover_forms(missing_uids, forms, child_order, block_module, user_id, entry_id, block_field) do
-    Tracing.set_attributes(%{"brando.block_field": block_field, "brando.block_count": length(missing_uids)})
-
-    for uid <- missing_uids, reduce: %{} do
-      acc -> put_recovered_form(acc, uid, forms, child_order, block_module, user_id, entry_id)
-    end
-  end
-
-  defp put_recovered_form(acc, uid, forms, child_order, block_module, user_id, entry_id) do
-    form_id = "entry_block_form-#{uid}"
-    form_data = forms[form_id]
-
-    if form_data do
-      entry_block_params =
-        form_data
-        |> Map.get("entry_block", %{})
-        |> sanitize_recovered_params(uid, block_module, user_id)
-
-      # Create base struct with an empty block so cast_assoc has
-      # a loaded association to work with (not NotLoaded). Nested
-      # children are built by Ecto from the params below, exactly as
-      # on the save path (`materialize_base_struct/2`).
-      base_block = %Brando.Content.Block{
-        vars: [],
-        refs: [],
-        table_rows: [],
-        children: [],
-        block_identifiers: []
-      }
-
-      base_struct = block_module |> struct(%{}) |> Map.put(:block, base_block)
-
-      # Include entry_id in params (no hidden field for it in the form)
-      params_with_entry =
-        entry_block_params
-        |> Map.put("entry_id", to_string(entry_id))
-        |> put_recovered_children(uid, forms, child_order, %{
-          block_module: block_module,
-          user_id: user_id
-        })
-
-      # `recursive?: true` is load-bearing — the non-recursive block
-      # cast has no `cast_assoc(:children)` and drops the subtree
-      # assembled just above without a word.
-      entry_block_cs =
-        base_struct
-        |> block_module.changeset(params_with_entry, user_id, true)
-        |> Map.put(:action, :insert)
-
-      # Keyed by the uid the server vetted, never by one read back out of
-      # the client's params — otherwise a payload whose `missingUids`
-      # and whose form body disagree could land under a uid that was
-      # never checked, clobbering a live block's seed form.
-      entry_block_form =
-        to_form(entry_block_cs,
-          as: "entry_block",
-          id: "entry_block_form-#{uid}"
-        )
-
-      Map.put(acc, uid, entry_block_form)
-    else
-      acc
-    end
-  end
-
-  # ── Recovery is a client-authored write path ────────────────────────────────
-  #
-  # `recover_blocks` is the one place where a raw params tree from the browser is
-  # cast straight into new DB rows. Everything else the editor sends is a
-  # `validate` against a changeset the server already built. So the params are
-  # narrowed here before they reach `changeset/4`:
-  #
-  #   * the entry_block level is whitelisted, which drops `block_id` — casting it
-  #     would attach this entry to an existing block row belonging to another
-  #     entry (`blueprint.ex:318` casts it, `entry_id` alone does not protect it)
-  #   * the block level is whitelisted from `@block_attrs` minus the fields that
-  #     are server authority: `creator_id`, `parent_id`, `source`
-  #   * `creator_id` and `source` are then *forced*, and `uid` is forced to the
-  #     uid the server vetted
-  #   * the same scrub runs over every nested relation — a var or ref carries
-  #     `creator_id`, `block_id` and `page_id` of its own
-  #
-  # Fields left castable (`module_id`, `container_id`, `palette_id`,
-  # `fragment_id`) are not a boundary: every admin can already pick any of them
-  # from the pickers. The boundary is ownership and identity.
-
-  @recoverable_entry_block_params ~w(sequence)
-  # `children` is deliberately absent: the subtree only ever arrives through the
-  # vetted `childOrder` graft below, where each child is sanitized in its own
-  # right. Accepting it here would be a way to smuggle in blocks that never got
-  # a uid or a creator forced onto them.
-  @recoverable_block_params ~w(
-    uid type active collapsed anchor description multi sequence
-    module_id container_id fragment_id palette_id identifier_metas
-    vars refs table_rows block_identifiers
-  )
-  # Stripped wherever they appear in the tree, at any depth.
-  @forged_params ~w(id block_id parent_id creator_id source entry_id page_id)
-
-  defp sanitize_recovered_params(entry_block_params, uid, block_module, user_id) do
-    block_params =
-      entry_block_params
-      |> Map.get("block", %{})
-      |> sanitize_recovered_block(uid, block_module, user_id)
-
-    entry_block_params
-    |> Map.take(@recoverable_entry_block_params)
-    |> Map.put("block", block_params)
-  end
-
-  defp sanitize_recovered_block(block_params, uid, block_module, user_id) when is_map(block_params) do
-    block_params
-    |> Map.take(@recoverable_block_params)
-    |> Map.new(fn {key, value} -> {key, scrub_forged(value)} end)
-    |> Map.put("uid", uid)
-    |> Map.put("creator_id", to_string(user_id))
-    |> Map.put("source", to_string(block_module))
-  end
-
-  defp sanitize_recovered_block(_block_params, uid, block_module, user_id),
-    do: sanitize_recovered_block(%{}, uid, block_module, user_id)
-
-  # Recursive scrub for the nested relations, whose field sets are large and
-  # mostly legitimate — only the ownership/identity keys are removed.
-  defp scrub_forged(%{} = params) do
-    params
-    |> Map.drop(@forged_params)
-    |> Map.new(fn {key, value} -> {key, scrub_forged(value)} end)
-  end
-
-  defp scrub_forged(params) when is_list(params), do: Enum.map(params, &scrub_forged/1)
-  defp scrub_forged(params), do: params
-
-  # A uid is recoverable only if this process does not already have it. The
-  # client decides what *looks* missing by diffing the DOM; the server is the
-  # only side that knows what it actually holds, and it must not let a replayed
-  # or forged payload overwrite a block that is alive right now. The uid has
-  # to be one the server could have made, too.
-  defp recoverable_uids(missing_uids, socket) when is_list(missing_uids) do
-    known = MapSet.new(socket.assigns.block_ops.order)
-    seeded = socket.assigns.seed_forms
-
-    Enum.filter(missing_uids, fn uid ->
-      Brando.Content.Block.valid_uid?(uid) and not MapSet.member?(known, uid) and not Map.has_key?(seeded, uid)
-    end)
-  end
-
-  defp recoverable_uids(_missing_uids, _socket), do: []
-
-  # Graft the captured child subtree onto a recovered root's block params.
-  #
-  # The client captures every block form on disconnect, but children live in
-  # their own `child_block_form-<uid>` forms with no structural link to the
-  # parent in the params themselves — the nesting is only in the DOM. So the
-  # hook also sends `childOrder`, a parent-uid → ordered-child-uids map read off
-  # the `data-parent_uid` wrappers, and the tree is rebuilt here.
-  #
-  # Order is preserved because sequence is derived from list position at
-  # materialization; a set would silently reshuffle the block's children.
-  defp put_recovered_children(entry_block_params, uid, forms, child_order, ctx) do
-    case recovered_children(uid, forms, child_order, ctx) do
-      [] ->
-        entry_block_params
-
-      children ->
-        block_params = Map.get(entry_block_params, "block", %{})
-        Map.put(entry_block_params, "block", Map.put(block_params, "children", children))
-    end
-  end
-
-  defp recovered_children(uid, forms, child_order, ctx) do
-    child_order
-    |> Map.get(uid, [])
-    |> Enum.map(&recovered_child_params(&1, forms, child_order, ctx))
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp recovered_child_params(child_uid, forms, child_order, ctx) do
-    %{block_module: block_module, user_id: user_id} = ctx
-
-    case forms["child_block_form-#{child_uid}"] do
-      %{"child_block" => child_params} when is_map(child_params) ->
-        # Children go through the same narrowing as the root — a nested block is
-        # no less client-authored than the one wrapping it.
-        sanitized = sanitize_recovered_block(child_params, child_uid, block_module, user_id)
-
-        case recovered_children(child_uid, forms, child_order, ctx) do
-          [] -> sanitized
-          grandchildren -> Map.put(sanitized, "children", grandchildren)
-        end
-
-      _ ->
-        nil
-    end
-  end
+  # A page opened before 0.55 still sends its blocks when it is back. The
+  # session has them. TODO: remove in 0.56
+  def handle_event("recover_blocks", _params, socket), do: {:reply, %{recovered: []}, socket}
 
   # Structural changes update the preview directly — sequence is derived
   # from list order at materialization, so there is no per-block restamp
@@ -4275,7 +4240,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       class={["blocks-wrapper is-frontend-focus", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}
-      data-entry-id={@entry.id}
       data-paste-allow={Block.Render.paste_allow(@clipboard_meta)}
       data-undo-at={undo_at(@undo_stack)}
       data-undo={JS.push("undo_structure", target: @myself)}
@@ -4363,7 +4327,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       class={["blocks-wrapper", @note_collection? && "footnote-storage", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}
-      data-entry-id={@entry.id}
       data-paste-allow={Block.Render.paste_allow(@clipboard_meta)}
       data-undo-at={undo_at(@undo_stack)}
       data-undo={JS.push("undo_structure", target: @myself)}

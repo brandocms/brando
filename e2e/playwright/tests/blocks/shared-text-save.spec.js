@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
-import { getPreviewFrame, setEntryStatus, syncLV, waitForPreviewDocument } from '../../utils'
+import { entrySaved, getPreviewFrame, setEntryStatus, syncLV, waitForPreviewDocument } from '../../utils'
 
 const sharing = async (page, action) => {
   const response = await page.request.post('/e2e/collaborative-text/' + action)
@@ -177,7 +177,7 @@ test('a preview opened between the two save requests sees later edits without ch
   await openPreview(page)
   await opening
   const first = waitForPreviewDocument(page)
-  const saved = socket.received(frame => frame.includes('b:draft-reset'))
+  const saved = entrySaved(page)
   socket.release()
   expect(await first).toContain('<h2 class="heex-headline">Changed for preview</h2>')
   // The preview can load before the write. Read the cached public page only
@@ -299,7 +299,7 @@ for (const [pending, first, repeat] of [
 
     // No text update has gone out yet. The first write must finish while
     // the editor still holds the character or waits for its bind reply.
-    const saved = socket.received(frame => frame.includes('b:draft-reset') || frame.includes('live_redirect'))
+    const saved = socket.received(frame => (frame.includes('b:recovery') && frame.includes('"saved":true')) || frame.includes('live_redirect'))
     socket.release()
     await saved
     await syncLV(page)

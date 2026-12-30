@@ -32,6 +32,9 @@ defmodule Brando.Drafts do
   defdelegate store(flushes), to: Store
   defdelegate settle(draft, edits), to: Store
   defdelegate take(offered, writer), to: Store
+  defdelegate take_over(from, to), to: Store
+  defdelegate follow(identity, id), to: Store
+  defdelegate streams(identity, id), to: Store
   defdelegate discard(offered), to: Store
   defdelegate dismiss(offered), to: Store
   defdelegate collect(changeset, flushes), to: Store
@@ -43,10 +46,11 @@ defmodule Brando.Drafts do
   @doc """
   What the account can come back to for this form and entry: `drafts`, the
   open drafts but the session's own, whose ID is `:held`
-  (`Brando.Drafts.Store.offers/2`), and `copies` (`candidates/2`).
+  (`Brando.Drafts.Store.offers/2`), and `copies`, the whole copies an earlier
+  release wrote. `choices/4` has the ones worth showing.
   """
   def offers(identity, opts \\ []),
-    do: %{drafts: Store.offers(identity, opts), copies: candidates(identity, opts)}
+    do: %{drafts: Store.offers(identity, opts), copies: list(identity)}
 
   def scope, do: Tenant.current_prefix() || "public"
 
@@ -74,38 +78,15 @@ defmodule Brando.Drafts do
     )
   end
 
-  @doc "Distinct recovery choices, excluding supported copies equal to the editor's saved baseline."
-  def candidates(identity, opts \\ []) do
-    baseline = opts[:baseline]
-    schema_version = opts[:schema_version]
-
-    identity
-    |> list()
-    |> Enum.reject(fn copy ->
-      matches_baseline?(copy, baseline, schema_version)
-    end)
-    |> Enum.uniq_by(&equivalence_key/1)
-  end
-
-  @doc "Resolve copies represented by a saved baseline; compact their payloads only after a successful save."
-  def resolve_unchanged(identity, baseline, schema_version, opts \\ []) when is_binary(baseline) do
-    now = DateTime.utc_now()
-
-    Repo.transaction(fn ->
-      unless Access.authorized?(identity), do: Repo.rollback(:forbidden)
-      lock("draft-group:" <> checksum(identity))
-      attrs = resolved_attrs(now, opts)
-
-      identity
-      |> list()
-      |> Enum.filter(&matches_baseline?(&1, baseline, schema_version))
-      |> Enum.reduce(0, fn copy, count ->
-        # A concurrent capture can change a matching copy after it was read.
-        # The snapshot predicate must still match before marking it resolved.
-        {resolved, _} = mark_snapshot(identity, copy, attrs)
-        count + resolved
-      end)
-    end)
+  @doc """
+  One of each of the account's `copies` that hold the same, for it to choose
+  from. Those like `baseline`, the checksum of the saved entry, are settled:
+  the next save would make them look unsaved.
+  """
+  def choices(identity, copies, baseline, schema_version) do
+    {saved, unsaved} = Enum.split_with(copies, &matches_baseline?(&1, baseline, schema_version))
+    Enum.each(saved, &resolve_equivalent(identity, &1))
+    Enum.uniq_by(unsaved, &equivalence_key/1)
   end
 
   def get(identity, id) do
@@ -223,44 +204,6 @@ defmodule Brando.Drafts do
       attrs = resolved_attrs(now, opts)
       Enum.each([original | matches], &mark_snapshot(identity, &1, attrs))
     end)
-  end
-
-  def resolve(identity, id, generation, opts \\ []) do
-    now = DateTime.utc_now()
-
-    Repo.transaction(fn ->
-      unless Access.authorized?(identity), do: Repo.rollback(:forbidden)
-      lock(id)
-
-      case Repo.one(from d in EntryDraft, where: d.id == ^id, lock: "FOR UPDATE") do
-        nil ->
-          attrs =
-            Map.merge(identity, %{
-              id: id,
-              generation: generation,
-              base_fingerprint: "",
-              payload: %{},
-              checksum: checksum(%{}),
-              schema_version: 0,
-              resolved_at: now,
-              expires_at: closed_until(now)
-            })
-
-          %EntryDraft{} |> Changeset.change(attrs) |> Repo.insert!()
-
-        %{generation: current} = draft when current <= generation ->
-          ensure_owned!(draft, identity)
-          update_metadata(draft, resolved_attrs(now, opts))
-
-        draft ->
-          ensure_owned!(draft, identity)
-          draft
-      end
-    end)
-  end
-
-  defp ensure_owned!(draft, identity) do
-    unless owned?(draft, identity), do: Repo.rollback(:not_found)
   end
 
   @doc """
@@ -434,6 +377,7 @@ defmodule Brando.Drafts do
     :ok
   end
 
+  @doc "A whole copy of a new entry, of which not everything could be restored, goes on with the entry it was saved as."
   def rebind_entry(identity, id, entry_id) do
     query = from d in Access.owned(EntryDraft, identity), where: d.id == ^id
     Repo.update_all(query, set: [entry_id: entry_id])

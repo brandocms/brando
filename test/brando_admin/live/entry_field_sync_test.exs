@@ -443,20 +443,18 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     await_shown(c.b, "title", "Om oss, A after reconnect")
   end
 
-  # The browser lists the fields typed into while offline (`__offline_edits`,
-  # see the Form hook); those are fresh edits and win over the older value
-  # the others send the reconnected tab.
+  # The page sends what it has typed and not heard is stored; those are fresh
+  # edits and win over the older value the others send the reconnected tab.
   test "typing done offline survives the reconnect", c do
     edit(c.b, "title", "Om oss, B")
     await_shown(c.a, "title", "Om oss, B")
-    offline = c.b |> render() |> form_params("#page_form_form") |> put_in(["page", "title"], "Om oss, typed offline")
+    page = render(c.b)
     kill_live(c.b)
 
     b = open(c.other_conn, c.page)
     await_shown(b, "title", "Om oss, B")
 
-    recovered = offline |> Map.put("__offline_edits", "page[title]") |> Map.put("_target", ["image_editor_upload"])
-    b |> form() |> render_hook("recover_form", recovered)
+    page_returns(b, page, "page_form", [typed_input("page[title]", "Om oss, typed offline")])
 
     assert_both(%{a: c.a, b: b}, %{"title" => "Om oss, typed offline"})
   end
@@ -465,13 +463,12 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
   test "typing done offline survives a join reply after the recovery", c do
     edit(c.b, "title", "Om oss, B")
     await_shown(c.a, "title", "Om oss, B")
-    offline = c.b |> render() |> form_params("#page_form_form") |> put_in(["page", "title"], "Om oss, typed offline")
+    page = render(c.b)
     kill_live(c.b)
 
     :sys.suspend(c.a.pid)
     b = open(c.other_conn, c.page)
-    recovered = offline |> Map.put("__offline_edits", "page[title]") |> Map.put("_target", ["image_editor_upload"])
-    b |> form() |> render_hook("recover_form", recovered)
+    page_returns(b, page, "page_form", [typed_input("page[title]", "Om oss, typed offline")])
     :sys.resume(c.a.pid)
 
     assert_both(%{a: c.a, b: b}, %{"title" => "Om oss, typed offline"})
