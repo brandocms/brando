@@ -882,6 +882,43 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [_] = List.wrap(back.diffs["n"]["block"]["refs"] || [:saved])
     end
 
+    test "leave their author what they typed last in the refs of one name", c do
+      ref = &%{"uid" => &1, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => &2}}}
+
+      insert =
+        {{:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "refs" => [ref.("r1", "")]}}}, by(@ann)}
+
+      typed =
+        &{{:set_field, "n", ["block", {:at, "refs", {"uid", &1}, []}, "data", "data", "text"], &2, nil}, by(@ann, &3)}
+
+      reset = &{{:set_field, "n", ["block", "refs"], {:list, [ref.(&1, "")], [ref.(&2, "Default")]}, nil}, by(@bob, &3)}
+      ops = [insert, typed.("r1", "First", 2), reset.("r1", "r2", 1), typed.("r2", "Second", 3), reset.("r2", "r3", 2)]
+
+      for {n, text} <- [{2, "First"}, {3, "First"}, {4, "Second"}, {5, "Second"}] do
+        values = stored(c.rows, state(c.rows, Enum.take(ops, n)), @ann)
+        assert {back, []} = again(values, c.rows)
+        assert [%{"name" => "body", "data" => %{"data" => %{"text" => ^text}}}] = back.diffs["n"]["block"]["refs"]
+      end
+
+      # In a saved block, both refs she typed in were Bob's
+      data = %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "Old"}}
+      rows = c.rows ++ [entry_block("n", 2, refs: [%Ref{id: 7, uid: "r0", name: "body", data: data}])]
+      old = Ops.block_params(List.last(rows).block)["refs"]
+      first = {{:set_field, "n", ["block", "refs"], {:list, old, [ref.("r1", "")]}, nil}, by(@bob)}
+      again = reset.("r1", "r2", 2)
+      ops = [first, typed.("r1", "First", 2), again, typed.("r2", "Second", 3), reset.("r2", "r3", 3)]
+
+      for {n, text} <- [{3, "First"}, {5, "Second"}] do
+        values = stored(rows, state(rows, Enum.take(ops, n)), @ann)
+        refute inspect(values) =~ if(n == 5, do: "First", else: "Second")
+        assert {back, []} = again(values, rows)
+        assert {:ok, ^text} = Ops.fetch_part(back.diffs["n"]["block"], [{"refs", {"id", "7"}}, "data", "data", "text"])
+        # And where there is no such ref by now, it is for her to look at
+        gone = c.rows ++ [entry_block("n", 2)]
+        assert {_, ["n"]} = again(values, gone)
+      end
+    end
+
     test "leave their author what they typed in a ref whose type is another by now", c do
       ref = &%{"uid" => &1, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => &2}}}
       saved = &%Ref{id: &1, uid: &2, name: "body", data: &3}

@@ -2567,7 +2567,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp bin_row(bins, {address, new?}, was, had, by) do
     marks = had_in(had, address, new?)
-    bins = for bin <- bins, kept <- still_kept(bin, address, marks, by), into: %{}, do: kept
+    bins = for bin <- bins, kept <- still_kept(bin, address, was, marks, by), into: %{}, do: kept
     bin = %{diff: only(was, address), marks: marks, written?: false}
 
     for {_part, operations} <- marks,
@@ -2580,17 +2580,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A row of one name can be put in again and taken out again. Of what an account
   # had in the one before, what it has put in this one since is let go. So is all
   # that whoever takes it out had in it, and in what is in it.
-  defp still_kept({{at, {author_id, _form} = account, _operation} = key, bin}, address, marks, by) do
+  defp still_kept({{at, {author_id, _form} = account, _operation} = key, bin}, address, was, marks, by) do
     since = own_marks(marks, account)
     own = own_marks(bin.marks, account)
-    again = for {part, _by} <- own, at == address and Authors.operations(since, part) != [], do: part
+    one? = at == address or (ref_name(bin.diff, at) != nil and ref_name(bin.diff, at) == ref_name(was, address))
+    now = &(address ++ Enum.drop(&1, length(at)))
+
+    again =
+      for {part, _by} <- own,
+          one? and (part != at or at == address),
+          Authors.operations(since, now.(part)) != [],
+          do: part
 
     cond do
-      author_id == by.author_id and (at == address or Authors.under?(at, address)) -> []
+      author_id == by.author_id and (one? or Authors.under?(at, address)) -> []
       map_size(own) == length(again) -> []
       true -> [{key, %{bin | marks: Map.drop(bin.marks, again)}}]
     end
   end
+
+  # A ref that is reset has another uid. Its name says which one of the block it is
+  defp ref_name(params, [{"refs", _identity}] = address) do
+    with {:ok, %{"name" => name}} when is_binary(name) <- fetch_part(params, address), do: name, else: (_ -> nil)
+  end
+
+  defp ref_name(_params, _address), do: nil
 
   defp own_marks(marks, account),
     do: Map.filter(marks, fn {_part, by} -> Enum.any?(by, &(account(&1) == account)) end)

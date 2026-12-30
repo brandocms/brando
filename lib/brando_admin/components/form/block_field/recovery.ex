@@ -17,7 +17,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       for a list the names of the rows it had (`"was"`), and in a ref's data its
       type (`"kind"`): as any other the value would be lost. `"taken"` when it was
       in a row somebody else took out (`Ops.rows_out/1`). For a ref that was
-      added, what was changed in it since (`"typed"`). Rows are named by
+      added, what was changed in it since (`"typed"`). One that somebody else had
+      added and has taken out has that alone (`"part"`). Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -150,7 +151,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     rows =
       for {state, authors, remover, %{account: account, written?: written?}} <- Ops.rows_out(state),
           elem(account, 0) != remover,
-          do: {state, authors, &(&1 == account), &row_out(&1, written?)}
+          do: {state, authors, &(&1 == account), &row_out(&1, written?, diff(state, hd(state.order)))}
 
     for {state, authors, whose?, as_gone} <- [{state, authors, fn _account -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
@@ -166,11 +167,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  # What was in a row that somebody took out
-  defp row_out(edit, written?) do
+  # What was in a row that somebody took out. `block` has the row, and not the ones
+  # it was among
+  defp row_out(edit, written?, block) do
     read = fn ->
       {%{"fields" => fields} = value, nil, nil} = edit.read.()
-      {%{value | "fields" => Enum.map(fields, &Map.put(&1, "taken", true))}, nil, nil}
+      fields = for field <- in_ref_out(fields, block), do: Map.put(field, "taken", true)
+      {%{value | "fields" => fields}, nil, nil}
     end
 
     Map.merge(edit, %{mark: {edit.mark, written?}, read: read, gone?: true, left?: written?})
@@ -183,11 +186,63 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       {{value, nil, nil}, {%{"fields" => taken}, nil, nil}} = {first.read.(), row.read.()}
       fields = List.wrap(value["fields"])
       typed = Enum.map(fields, & &1["at"])
-      {Map.put(value, "fields", fields ++ Enum.reject(taken, &(&1["at"] in typed))), nil, nil}
+      taken = for field <- taken, field["at"] not in typed, do: without_newer(field, value)
+      {Map.put(value, "fields", Enum.reduce(taken, fields, &add_taken/2)), nil, nil}
     end
 
     [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and row[flag]
     Map.merge(first, %{mark: {first.mark, row.mark}, read: read, gone?: gone?, left?: left?})
+  end
+
+  # What was typed in a ref that was taken out goes in the one the block has of its
+  # name, unless its author has typed there since. The name and the type of a ref
+  # are in a draft whoever gave it them.
+  defp without_newer(%{"typed" => typed, "value" => %{"name" => name}} = field, %{
+         "inserted" => %{"refs" => [_ | _] = refs}
+       }) do
+    now = Enum.find(refs, %{}, &(&1["name"] == name))
+    since? = &(&1 not in [["data", "type"], ["data", "data"]] and Ops.fetch_part(now, load_address(&1)) != :error)
+    %{field | "typed" => Enum.reject(typed, since?)}
+  end
+
+  defp without_newer(field, _value), do: field
+
+  # What was typed in a ref that somebody else had put there finds the one the
+  # block has by its name too. Without what is in lists of the ref's.
+  defp in_ref_out(fields, block) do
+    typed? = fn %{"at" => at} -> match?([["refs", "uid", _], _ | _], at) and Enum.all?(tl(at), &is_binary/1) end
+    {typed, rest} = Enum.split_with(fields, typed?)
+
+    with [%{"at" => [step | _]} | _] <- typed,
+         {:ok, %{"name" => name} = ref} when is_binary(name) <- Ops.fetch_part(block, load_address([step])) do
+      ref = ref |> Map.take(["uid", "name"]) |> Map.put("data", %{"type" => type(ref), "data" => %{}})
+      value = Enum.reduce(typed, ref, &put_part(&2, tl(&1["at"]), &1["value"]))
+      typed = Enum.map(typed, &tl(&1["at"]))
+      [%{"at" => [step], "value" => value, "base" => nil, "typed" => typed, "part" => true} | rest]
+    else
+      _ -> fields
+    end
+  end
+
+  # Of the refs of one name that were taken out, all that is the account's. What
+  # was typed twice is in the last alone (`Ops.rows_out/1`).
+  defp add_taken(%{"value" => %{"name" => name}, "typed" => _} = field, fields) do
+    case Enum.split_with(fields, &(&1["taken"] == true and match?(%{"value" => %{"name" => ^name}, "typed" => _}, &1))) do
+      {[other], rest} -> rest ++ one_ref(other, field)
+      _ -> fields ++ [field]
+    end
+  end
+
+  defp add_taken(field, fields), do: fields ++ [field]
+
+  defp one_ref(%{"part" => true} = part, field), do: [put_typed(field, part)]
+  defp one_ref(field, %{"part" => true} = part), do: [put_typed(field, part)]
+  defp one_ref(field, other), do: [field, other]
+
+  defp put_typed(field, %{"value" => value, "typed" => typed}) do
+    for part <- typed, {:ok, typed} <- [Ops.fetch_part(value, part)], reduce: field do
+      field -> %{field | "value" => put_part(field["value"], part, typed), "typed" => Enum.uniq([part | field["typed"]])}
+    end
   end
 
   @doc "The fields `op` sets: `{uid, address}`, named from the block."
@@ -973,18 +1028,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     added =
       for %{"at" => [{"refs", id} = step], "value" => %{"name" => name} = value} = field when is_binary(name) <- fields,
           Ops.fetch_part(shown, [step]) == :error,
-          ref = Enum.find(there, &(&1["name"] == name)),
-          do: {id, ref, gallery?(ref) or gallery?(value) or (field["typed"] != [] and type(ref) != type(value))}
+          ref <- [Enum.find(there, &(&1["name"] == name))],
+          ref != nil or field["part"] == true,
+          do: {id, ref, is_nil(ref) or gallery?(ref) or gallery?(value) or another_type?(field, ref)}
 
     twins = Map.new(added, fn {id, ref, _another?} -> {id, ref} end)
     left = for {id, _ref, true} <- added, do: [{"refs", id}]
     {refs, rest} = Enum.split_with(fields, &match?(%{"at" => [{"refs", id}]} when is_map_key(twins, id), &1))
+    # What was typed in one that somebody took out is older
+    refs = Enum.sort_by(refs, &(&1["taken"] != true))
     {left, fields} = Enum.split_with(refs ++ rest, &(&1["at"] in left))
     {Enum.flat_map(fields, &in_ref(&1, twins)), left}
   end
 
   defp gallery?(ref), do: ref["gallery"] != nil or ref["gallery_id"] != nil
   defp type(ref), do: with(%{"type" => type} <- ref["data"], do: type)
+
+  # A setting beside the data is one of every type
+  defp another_type?(%{"typed" => typed, "value" => value}, ref),
+    do: Enum.any?(typed, &(hd(&1) == "data")) and type(ref) != type(value)
+
+  defp another_type?(%{"value" => value}, ref), do: type(ref) != type(value)
 
   defp in_ref(%{"at" => [{"refs", id}], "value" => value} = field, twins) when is_map_key(twins, id) do
     at = {"refs", Ops.row_key(twins[id], "refs")}
