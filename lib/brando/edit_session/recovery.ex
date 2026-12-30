@@ -273,7 +273,8 @@ defmodule Brando.EditSession.Recovery do
   with it, and what never was goes to another draft.
 
   Returns whether the account's work is stored, is to be written again, or can
-  never be (`:refused`), when its entry, account or content is gone.
+  never be (`:refused`), when its entry, account or content is gone, or another
+  session went on with it.
   """
   @spec done(t(), map(), {:ok, :open | :settled} | {:error, term()}) :: {:stored | :retry | :refused, t()}
   def done(%__MODULE__{} = recovery, %{account: account, draft: %{id: id}} = flush, result) do

@@ -360,7 +360,9 @@ defmodule Brando.EditSession.FlushTest do
 
     :sys.resume(session)
     assert EditSession.flush(session) == :error
+    monitor = Process.monitor(writer)
     QueryPause.resume(pause, writer)
+    assert_receive {:DOWN, ^monitor, _, _, _}
     assert %{recovery: %{timer: nil, delays: delays}} = :sys.get_state(session)
     assert delays == %{}
   end
@@ -405,6 +407,27 @@ defmodule Brando.EditSession.FlushTest do
     assert %{status: :moved, next_id: next} = Repo.get(RecoveryDraft, first)
     assert %{id: ^next} = EditSession.draft(pid)
     assert Enum.count(drafts(bob), &(&1.status == :open)) == 1
+  end
+
+  # The entry's session goes on from a new entry's while that one still has
+  # something to write, which the form took along
+  test "a session whose work another went on with starts no draft of its own for it", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    run(ann, fn -> type(session, :title, "Alice") end)
+    stored(ref, alice)
+    %{writer: writer} = run(ann, fn -> EditSession.draft(session) end)
+    held = EditSession.text(session, :operations)
+
+    opts = [user_id: alice.id, form: :default, held: held, recovery: %{header: header(page), before: writer}]
+    {:ok, next, _, _} = EditSession.join_text(EditSession.ref(Page, "next-#{page.id}"), opts)
+    :ok = EditSession.flush(next)
+    run(ann, fn -> type(session, :uri, "taken along") end)
+    EditSession.flush(session)
+
+    assert [%{id: id}] = alice |> drafts() |> Enum.filter(&(&1.status == :open))
+    assert id == EditSession.draft(next).id
+    assert stored_edits(alice) == %{["title"] => %{"title" => "Alice"}}
   end
 
   test "work the new session doesn't have stays on offer in the old draft", ctx do
