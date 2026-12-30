@@ -6,6 +6,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
 
@@ -181,6 +182,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   row={row}
                   subform={@subform}
                   subform_id={@id}
+                  keyed?={@keyed?}
                   target={@myself}
                   open_entries={Map.take(@open_entries, [to_string(SubformHelpers.row_number(row))])}
                   sort_name={"#{@heading.form.name}[#{@sort_param}][]"}
@@ -380,12 +382,13 @@ defmodule BrandoAdmin.Components.Form.Subform do
       else: assign(socket, heading: field, shown_heading: shown)
   end
 
-  # How the relation is sequenced, whether it embeds, and the names of its
-  # sort and drop params
+  # How the relation is sequenced, whether it embeds, whether the form knows its
+  # rows by key, and the names of its sort and drop params
   defp assign_relation(%{assigns: %{subform: %{name: name}, field: field}} = socket) do
     relation = fn -> Relations.__relation__(field.form.data.__struct__, name) end
 
     socket
+    |> assign_new(:keyed?, fn -> Grants.list?(field.form.data.__struct__, name) end)
     |> assign_new(:sequenced?, fn -> sequenced?(relation.()) end)
     |> assign_new(:embeds?, fn -> match?(%Relations.Relation{type: :embeds_many}, relation.()) end)
     |> assign_new(:sort_param, fn -> relation_param(relation.(), :sort_param, :"sort_#{name}_ids") end)
@@ -460,6 +463,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
   def entry_open?(form, open_entries) do
     key = to_string(form[:_persistent_id].value)
     has_errors? = form.source.action not in [nil, :ignore] && !form.source.valid?
-    has_errors? || Map.get(open_entries, key, is_nil(form.data.id))
+    has_errors? || Map.get(open_entries, key, is_nil(Map.get(form.data, :id)))
   end
 end

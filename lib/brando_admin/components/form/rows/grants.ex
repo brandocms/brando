@@ -41,6 +41,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
     end
   end
 
+  @doc "Whether `field`, which a form of `schema` draws, is one of those lists: its rows have an id, or are embedded."
+  def list?(schema, field), do: field in row_fields(schema, [field])
+
   defp row_fields(schema, drawn) do
     schema.__schema__(:embeds) ++
       Enum.filter(schema.__schema__(:associations), &rows?(schema, &1, drawn)) ++ Rows.galleries(schema)
@@ -294,7 +297,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
     drawn = schema |> forms(blueprint) |> Enum.flat_map(&inputs/1)
 
     for %{name: field} = input <- drawn,
-        field in row_fields(schema, [field]),
+        list?(schema, field),
         name <- rich_columns(schema, field, input),
         uniq: true,
         do: {:leaf, [field], name}

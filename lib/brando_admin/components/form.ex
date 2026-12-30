@@ -1172,14 +1172,17 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{action: :update_entries, field: field, op: op} = message, socket) do
     changeset = socket.assigns.form.source
 
-    with true <- EntryRows.field?(socket, field),
-         entries when entries != :stale <- SubformHelpers.apply_relation_op(changeset, field, op) do
-      updated = to_form(SubformHelpers.put_entries(changeset, field, entries), [])
-      socket = socket |> put_local_form(updated, :edit, replaced_row(op, message[:base])) |> Drafts.dirty()
-      FrontendEditor.field_changed(socket)
-      {:ok, socket}
-    else
-      _ -> {:ok, socket}
+    case SubformHelpers.apply_relation_op(changeset, field, op) do
+      :stale ->
+        {:ok, socket}
+
+      entries ->
+        updated = to_form(SubformHelpers.put_entries(changeset, field, entries), [])
+        socket = socket |> put_local_form(updated, :edit, replaced_row(op, message[:base])) |> Drafts.dirty()
+        # The form alone has the rows of a list without row ids
+        socket = if EntryRows.field?(socket, field), do: socket, else: follow_fields(socket, [field])
+        FrontendEditor.field_changed(socket)
+        {:ok, socket}
     end
   end
 
@@ -4416,7 +4419,16 @@ defmodule BrandoAdmin.Components.Form do
           MapSet.member?(own, field) or owner_key(saved, field) in values,
           do: field
 
-    values ++ belongs_to
+    values ++ belongs_to ++ unshared_lists(previous)
+  end
+
+  # The lists with changes that only this form has: their rows have no id to be
+  # told by (`Rows.Grants.list?/2`), so no session holds them.
+  defp unshared_lists(%Changeset{data: %schema{}, changes: changes}) do
+    for {field, _} <- changes,
+        match?(%{relationship: :child}, schema.__schema__(:association, field)),
+        not Rows.Grants.list?(schema, field),
+        do: field
   end
 
   defp owner_key(%Changeset{data: %schema{}}, field), do: schema.__schema__(:association, field).owner_key
@@ -11158,15 +11170,12 @@ defmodule BrandoAdmin.Components.Form do
 
   # The blocks and preview follow a list as a whole: the event has the
   # browser's rows, which are not the form's.
-  defp follow_changed_rows(socket, drawn) do
-    case EntryRows.redrawn(socket, drawn) do
-      [] ->
-        socket
+  defp follow_changed_rows(socket, drawn), do: follow_fields(socket, EntryRows.redrawn(socket, drawn))
 
-      fields ->
-        socket |> send_remote_fields_to_blocks(socket.assigns.form.source, fields) |> preview_changed_fields(fields)
-    end
-  end
+  defp follow_fields(socket, []), do: socket
+
+  defp follow_fields(socket, fields),
+    do: socket |> send_remote_fields_to_blocks(socket.assigns.form.source, fields) |> preview_changed_fields(fields)
 
   # A language change refreshes selects from the form they just took.
   # Recovery and row controls need the new DOM with the response too.

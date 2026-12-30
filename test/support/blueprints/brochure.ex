@@ -477,12 +477,20 @@ defmodule Brando.RowsTest do
   import Ecto.Query, only: [from: 1, from: 2, where: 3, limit: 2]
 
   alias Brando.RowsTest.Brochure
+  alias Brando.RowsTest.Ledger
   alias Brando.RowsTest.Tour
 
   query :single, Brochure, do: fn query -> from(q in query) end
+  query :single, Ledger, do: fn query -> from(q in query) end
   query :single, Tour, do: fn query -> from(q in query) end
 
   matches Brochure do
+    fn
+      {:id, id}, query -> from q in query, where: q.id == ^id
+    end
+  end
+
+  matches Ledger do
     fn
       {:id, id}, query -> from q in query, where: q.id == ^id
     end
@@ -496,6 +504,8 @@ defmodule Brando.RowsTest do
 
   mutation :create, Brochure
   mutation :update, Brochure
+  mutation :create, Ledger
+  mutation :update, Ledger
   mutation :create, Tour
   mutation :update, Tour
 
