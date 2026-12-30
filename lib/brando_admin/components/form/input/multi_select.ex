@@ -222,7 +222,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
                     {gettext("Currently selected")}
                     <span :if={@selected_options != []} class="badge badge--count" data-testid="multiselect-count">{@count_label}</span>
                   </h2>
-                  <.render_chosen_rows
+                  <.chosen_rows
                     id_prefix={"#{@field.id}-chosen"}
                     selected_options={@selected_options}
                     shown_options={@shown_options}
@@ -715,22 +715,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     """
   end
 
-  attr :id_prefix, :string, required: true
-  attr :selected_options, :list, required: true
-  attr :input_options, :list, required: true
-  attr :relation_type, :any, required: true
-  attr :relation_key, :atom, required: true
-  attr :relation, :atom, default: nil
-  attr :target, :any, required: true
-
-  def chosen_rows(assigns) do
-    assigns
-    |> assign(:shown_options, assigns.input_options |> Enum.reverse() |> Map.new(&{option_value(&1), &1}))
-    |> render_chosen_rows()
-  end
-
   # The selection, in its order, as the same rows with a remove button.
-  defp render_chosen_rows(assigns) do
+  defp chosen_rows(assigns) do
     assigns =
       assign(
         assigns,
