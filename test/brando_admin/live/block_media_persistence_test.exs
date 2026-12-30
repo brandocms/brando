@@ -518,6 +518,41 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     end
   end
 
+  # A module can offer a type and say nothing of how it starts out
+  describe "a slot for media whose module has no template for the type picked:" do
+    for type <- ~w(picture video gallery svg file) do
+      @tag type: type
+      test type, %{current_user: user, type: type} = c do
+        slot = Fixtures.ref("slot", %{type: "media", data: %{available_blocks: [type]}})
+        module = Fixtures.module!(user, "Slot", "{% ref refs.slot %}", refs: [slot])
+        view = open_empty(c)
+        uid = insert(view, module)
+        view |> element("#block-#{uid} [phx-click*='select_block']") |> render_click()
+        settle(view)
+        refute has_element?(view, "#block-#{uid} .media-block")
+        assert %{data: %{type: ^type}} = save_slot(view, c, uid)
+        assert open(c) |> has_element?("#block-#{uid}")
+      end
+    end
+
+    test "a gallery takes an image", %{current_user: user} = c do
+      slot = Fixtures.ref("slot", %{type: "media", data: %{available_blocks: ["gallery"]}})
+      view = open_empty(c)
+      uid = insert(view, Fixtures.module!(user, "Slot", "{% ref refs.slot %}", refs: [slot]))
+      view |> element("#block-#{uid} [phx-click*='select_block']") |> render_click()
+      image = image!(c)
+      BlockMedia.deliver(view, uid, "block_ref_gallery", image)
+      await(fn -> gallery_images(view, uid) == [image.id] end)
+      assert %{gallery_id: gallery_id} = save_slot(view, c, uid)
+      assert saved_gallery(gallery_id) == [image.id]
+    end
+
+    defp save_slot(view, c, uid) do
+      save(view)
+      hd(saved_block(c.page, uid).refs)
+    end
+  end
+
   defp reset_then(view, field, action, params \\ %{}) do
     media = cid_of(view, field)
     form = cid_of(view, "#page_form-el")

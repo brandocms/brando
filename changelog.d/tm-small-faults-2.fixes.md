@@ -1,0 +1,1 @@
+- Choosing a type in a media slot whose module has no template for that type starts an empty block of it, where the form used to crash.
