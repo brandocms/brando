@@ -5635,7 +5635,7 @@ defmodule Brando.Content.Proposals do
   @doc """
   Load the proposal's existing entries as they are now. Raises if one differs
   from the baseline `prepare/2` captured, or a module a block is built from
-  has a new version.
+  has a new version or is in the trash, which is named.
   """
   @spec current!(Proposal.t(), term()) :: %{Proposal.target() => struct()}
   def current!(proposal, actor, action \\ :update) do
@@ -5647,12 +5647,69 @@ defmodule Brando.Content.Proposals do
                dgettext("content_proposals", "Content changed after this proposal was prepared. Review it again.")
              )
 
-    unless module_versions(proposal.operations) == proposal.module_versions,
-      do:
-        Error.fail!(dgettext("content_proposals", "A module changed after this proposal was prepared. Review it again."))
+    unless module_versions(proposal.operations) == proposal.module_versions do
+      refuse_trashed_module!(proposal)
+      Error.fail!(dgettext("content_proposals", "A module changed after this proposal was prepared. Review it again."))
+    end
 
     entries
   end
+
+  # As a save that adds the block names it (`Blocks.guard_added_modules/1`). The
+  # proposal doesn't get that far: its block isn't built without the module.
+  defp refuse_trashed_module!(proposal) do
+    inserts =
+      for %InsertBlock{module: reference} = op <- proposal.operations,
+          {:local, id} <- [Content.SharedLibrary.reference(reference)],
+          do: {id, op}
+
+    ids = Enum.map(inserts, &elem(&1, 0))
+
+    trashed =
+      Repo.all(from(m in Content.Module, where: m.id in ^ids and not is_nil(m.deleted_at), select: {m.id, m.name}))
+
+    names = Map.new(trashed)
+
+    for {id, op} <- inserts, is_map_key(names, id), place = inserted_place(op, proposal) do
+      Error.fail!(Content.module_in_trash_message(%{module: names[id], block: place}))
+    end
+  end
+
+  # Where the block is once the operations on its field are made, or nil when they
+  # don't get it there (a proposal with problems)
+  defp inserted_place(%InsertBlock{target: target, field: field, uid: uid}, proposal) do
+    proposal.operations
+    |> Enum.reduce(saved_tree(target, field, proposal), &place_block(&1, &2, {target, field}, proposal))
+    |> BlockTree.place(uid)
+  end
+
+  defp place_block(%InsertBlock{target: target, field: field} = op, tree, {target, field}, _proposal),
+    do: BlockTree.put(tree, %{uid: op.uid, parent: nil}, op.parent, op.placement)
+
+  defp place_block(%DeleteBlock{target: target, field: field} = op, tree, {target, field}, _proposal),
+    do: if(BlockTree.fetch(tree, op.block_uid), do: BlockTree.delete(tree, op.block_uid), else: tree)
+
+  defp place_block(%MoveBlock{target: target, field: field} = op, tree, {target, field}, _proposal) do
+    with %{} = node <- BlockTree.fetch(tree, op.block_uid),
+         {:ok, parent} <- destination(op.placement, node, tree, :move),
+         do: BlockTree.move(tree, op.block_uid, parent, op.placement),
+         else: (_ -> tree)
+  end
+
+  defp place_block(%CopyBlock{} = op, tree, at, proposal) do
+    from = {op.target, op.field}
+    to = if op.to_target, do: {op.to_target, op.to_field}, else: from
+    source = if to == from, do: tree, else: saved_tree(op.target, op.field, proposal)
+
+    with ^at <- to,
+         %{} = node <- BlockTree.fetch(source, op.block_uid),
+         node = if(to == from, do: node, else: %{node | parent: nil}),
+         {:ok, parent} <- destination(op.placement, node, tree, :copy),
+         do: BlockTree.copy_from(source, tree, op.block_uid, op.uid, parent, op.placement),
+         else: (_ -> tree)
+  end
+
+  defp place_block(_op, tree, _at, _proposal), do: tree
 
   defp load!({schema, id}, actor, opts \\ []),
     do: Catalog.load!(schema, id, actor, Keyword.get(opts, :action, :update), Keyword.delete(opts, :action))

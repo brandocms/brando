@@ -148,6 +148,19 @@ defmodule Brando.Content.Proposals.BlockTree do
     end
   end
 
+  @doc """
+  How an editor finds the block `uid` (`Brando.Content.block_place/1`): by the place of
+  the root block it is, or is in. `nil` for one the tree lacks.
+  """
+  @spec place(t(), uid()) :: {:root, pos_integer()} | {:inside, {:root, pos_integer()}} | nil
+  def place(tree, uid) do
+    case fetch(tree, uid) do
+      nil -> nil
+      %{parent: nil} -> {:root, Enum.find_index(children(tree, nil), &(&1 == uid)) + 1}
+      %{parent: parent} -> with {:root, _} = root <- place(tree, parent), do: {:inside, root}
+    end
+  end
+
   @doc "Remove `uid` and everything below it."
   @spec delete(t(), uid()) :: t()
   def delete(tree, uid) do
