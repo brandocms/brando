@@ -573,22 +573,25 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
+  # A block with a table that has two rows
+  defp people(c) do
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: "people", name: "People"})
+    name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
+    Repo.insert!(struct!(Brando.Content.Var, name))
+    loop = "{% for row in table_rows %}{{ row.name }}{% endfor %}"
+    module = Fixtures.module!(c.user, "People", loop, table_template_id: template.id)
+    var = %{"type" => "string", "key" => "name", "label" => "Name"}
+
+    rows =
+      for {name, n} <- Enum.with_index(~w(Alice Carol)),
+          do: %{"sync_uid" => name, "sequence" => n, "vars" => [Map.put(var, "value", name)]}
+
+    add_root!(c, %{"uid" => "table", "type" => "module", "module_id" => module.id, "table_rows" => rows})
+    :ok
+  end
+
   describe "what was typed in a row of a table that a colleague removes" do
-    setup c do
-      template = Repo.insert!(%Brando.Content.TableTemplate{uid: "people", name: "People"})
-      name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
-      Repo.insert!(struct!(Brando.Content.Var, name))
-      loop = "{% for row in table_rows %}{{ row.name }}{% endfor %}"
-      module = Fixtures.module!(c.user, "People", loop, table_template_id: template.id)
-      var = %{"type" => "string", "key" => "name", "label" => "Name"}
-
-      rows =
-        for {name, n} <- Enum.with_index(~w(Alice Carol)),
-            do: %{"sync_uid" => name, "sequence" => n, "vars" => [Map.put(var, "value", name)]}
-
-      add_root!(c, %{"uid" => "table", "type" => "module", "module_id" => module.id, "table_rows" => rows})
-      :ok
-    end
+    setup :people
 
     defp name_row(view, index, name) do
       set(view, "table", ["entry_block", "block", "table_rows", "#{index}", "vars", "0", "value"], name)
@@ -743,6 +746,31 @@ defmodule BrandoAdmin.BlockSettlementTest do
       await(fn -> row_names(a) == ["Alicia by Ann", "Carol", "Dave by Ann"] end)
       assert description(a, "table") == "Described again by Ann"
       await(fn -> not has_element?(a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+    end
+  end
+
+  describe "a page that comes back with a row it added to a table" do
+    setup :people
+
+    test "takes none of the others out when a colleague has added one since", c do
+      c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(c.a)) == 3 end)
+      name_row(c.a, 2, "Dave by Ann")
+      page = settle(c.a)
+      flush_all()
+      ended(c, [c.a, c.b])
+
+      b = open(c.bob_conn, c.article)
+      b |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(b)) == 3 end)
+      name_row(b, 2, "Eve by Bob")
+      save(b)
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      flush_all()
+      settle(a)
+      assert row_names(a) == ["Alice", "Carol", "Eve by Bob", "Dave by Ann"]
     end
   end
 

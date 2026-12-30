@@ -941,11 +941,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {saved, stored, shown} = there(uid, now, ctx)
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     {fields, others} = in_refs(fields, shown)
-    was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
+    was = known_rows(fields)
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
     {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, was) and not overtaken?(&1, stored, marks, ctx)))
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     parts = Map.new(kept, &{&1["at"], []})
+    # A row that is added without its list says nothing of the others there
+    was = known_rows(kept)
 
     ops =
       for {path, value, _authors} <- Settlement.changes(parts, diff, &Map.get(was, &1, []), shown) do
@@ -955,6 +957,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     # A table takes no row back that somebody has removed from it
     {ops, others ++ if(Enum.any?(ops, &Ops.removed_rows?(now, &1)), do: fields, else: left)}
   end
+
+  defp known_rows(fields), do: for(%{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was})
 
   # A block has a ref of a name once. What was typed in one that was added goes in
   # the one the block has by then, as it does while both are open (`Ops`), unless

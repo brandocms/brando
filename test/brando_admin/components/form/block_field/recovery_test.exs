@@ -226,6 +226,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Enum.sort(cells(state)) == Enum.sort([{2, nil}, {3, nil}, {"new", "New"}])
     end
 
+    test "an added one takes none out when it comes back unasked beside one that was added since" do
+      rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
+      values = stored(rows, state(rows, [{list([@one, @two], [@one, @new, @two]), by(@ann)}]), @ann)
+      now = [entry_block("a", 1, table_rows: [row(@one), row(@two), row({3, "r3", "Three"})])]
+      {state, ["a"]} = again(values, now, [], account: @ann, unasked: true)
+      assert cells(state) == [{1, nil}, {2, nil}, {3, nil}, {"new", "New"}]
+    end
+
     test "one that was added and that a colleague has removed since is refused where that is known" do
       rows = [entry_block("a", 1, table_rows: [row(@one)])]
       added = {list([@one], [@one, @new]), by(@ann)}
@@ -248,6 +256,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       {again, []} = again(values, rows, [{{:insert, "n", 1, %{"block" => new}}, by(@bob)}])
       assert Enum.map(again.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
+    end
+
+    test "one that was added to a colleague's new block takes none of theirs out when it comes back unasked" do
+      rows = [entry_block("a", 1)]
+      table = &params(for name <- &1, do: {nil, name, name})
+      new = %{"uid" => "n", "type" => "module", "table_rows" => table.(~w(r1 r2))}
+      insert = {{:insert, "n", 1, %{"block" => new}}, by(@bob)}
+      list = {:list, new["table_rows"], table.(~w(r1 mine r2))}
+      state = state(rows, [insert, {{:set_field, "n", ["block", "table_rows"], list, nil}, by(@ann)}])
+
+      # Where it was put is hers to ask for: Bob can have moved them since
+      now = state(rows, [insert])
+      values = stored(rows, state, @ann)
+      {made, left} = Recovery.restore_parts(values, rows, now, account: @ann, unasked: true)
+      back = apply_all(now, for({_uid, op} <- made, do: {op, by(@ann, 2)}))
+      assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 r2 mine)
+      {made, []} = Recovery.restore(left, rows, back, account: @ann)
+      back = apply_all(back, for({_uid, op} <- made, do: {op, by(@ann, 3)}))
+      assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
     end
 
     test "an unsaved one of a colleague's is not in it, nor what they typed in mine" do
