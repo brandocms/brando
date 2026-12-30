@@ -966,7 +966,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       names = for {_above, {_key, name}, _before} <- added, do: name
       others = for row <- saved_part(diff, list), Ops.row_key(row, key) not in names, do: Ops.identity_only(row, key)
       there = Enum.map(there, &Ops.identity_only(&1, key))
-      rows = if was = lists[list], do: Ops.merge_list(was, others, there, key), else: there
+      rows = Ops.merge_list(lists[list] || [], others, there, key)
       %{"at" => list, "was" => there, "value" => Enum.reduce(added, rows, &put_after/2)}
     end
   end

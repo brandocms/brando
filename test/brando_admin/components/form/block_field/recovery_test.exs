@@ -315,6 +315,43 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [{1, "Ann"}, {2, _}, {"new", "New"}] = back |> cells() |> Enum.sort()
     end
 
+    test "one that a colleague took out is back beside one that was added with it, in every list" do
+      gallery = %Gallery{id: 9, gallery_objects: [object(3, 20, nil)]}
+      ref = %Ref{id: 1, uid: "it", name: "it", gallery_id: 9, gallery: gallery}
+      rows = [entry_block("a", 1, refs: [ref], vars: vars([{"title", "Saved"}]), table_rows: [row(@one)])]
+      saved = Ops.block_params(hd(rows).block)
+      in_gallery = [{:at, "refs", {"id", 1}, [%{"id" => 1}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+
+      for {path, there, name, fields} <- [
+            {in_gallery, hd(saved["refs"])["gallery"]["gallery_objects"], "image_id", %{"config" => %{"alt" => "Ann's"}}},
+            {["table_rows"], saved["table_rows"], "sync_uid", %{"vars" => [%{"key" => "name", "value" => "Ann's"}]}},
+            {["vars"], saved["vars"], "key", %{"type" => "string", "value" => "Ann's"}},
+            {["refs"], saved["refs"], "uid", %{"data" => %{"type" => "text", "data" => %{"text" => "Ann's"}}}}
+          ] do
+        [p, q] =
+          for n <- [50, 60],
+              do:
+                %{name => n, "name" => "name-#{n}"}
+                |> Map.merge(fields)
+                |> Map.reject(&(name != "uid" and elem(&1, 0) == "name"))
+
+        change = fn was, now -> {:set_field, "a", ["block" | path], {:list, was, now}, nil} end
+
+        ops = [
+          {change.(there, there ++ [p]), by(@ann)},
+          {change.(there ++ [p], there ++ [p, q]), by(@ann, 2)},
+          {change.(there ++ [p, q], there ++ [q]), by(@bob)}
+        ]
+
+        values = stored(rows, state(rows, ops), @ann)
+        {back, []} = again(values, rows)
+        {:ok, list} = Ops.fetch_part(back.diffs["a"]["block"], Authors.address(path))
+
+        assert for(row <- list, row[name] in [50, 60], do: {row[name], Map.take(row, Map.keys(fields))}) |> Enum.sort() ==
+                 [{50, fields}, {60, fields}]
+      end
+    end
+
     test "one that was added to a colleague's new block goes in the one that is there with what they typed in it" do
       rows = [entry_block("a", 1)]
       table = &params(for name <- &1, do: {nil, name, name})
