@@ -627,6 +627,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Enum.map(objects, & &1["config"]["alt"]) == [nil, nil, "Bob's"]
     end
 
+    test "one that was added to a colleague's new gallery goes where it was put", %{rows: rows} do
+      gallery = &%{"gallery_objects" => for(id <- &1, do: %{"image_id" => id, "config" => %{"alt" => "Picture #{id}"}})}
+
+      ref = %{
+        "uid" => "r",
+        "name" => "it",
+        "data" => %{"type" => "gallery", "data" => %{}},
+        "gallery" => gallery.([20, 30])
+      }
+
+      insert = {{:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "refs" => [ref]}}}, by(@bob)}
+      path = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "gallery", ref["gallery"]}, "gallery_objects"]
+
+      for now <- [[20, 40, 30], [40, 20, 30], [20, 30, 40]] do
+        list = {:list, ref["gallery"]["gallery_objects"], gallery.(now)["gallery_objects"]}
+        state = state(rows, [insert, {{:set_field, "n", path, list, nil}, by(@ann)}])
+        values = stored(rows, state, @ann)
+        refute inspect(values) =~ "Picture 20"
+        {back, []} = again(values, rows, [insert])
+        %{"gallery" => %{"gallery_objects" => objects}} = hd(back.diffs["n"]["block"]["refs"])
+        assert Enum.map(objects, & &1["image_id"]) == now
+        assert Enum.map(objects, & &1["config"]["alt"]) == Enum.map(now, &"Picture #{&1}")
+      end
+    end
+
     test "one that somebody takes out, picks again and takes out is still its author's", %{rows: rows, gallery: gallery} do
       saved = gallery.gallery_objects
       [anns, bobs] = for text <- ["Ann's", nil], do: %{gallery | gallery_objects: saved ++ [object(nil, 40, text)]}

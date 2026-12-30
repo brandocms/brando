@@ -334,15 +334,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp typed(_address, _mine), do: nil
 
   # The rows a list in something new has that nobody has added to it by themselves:
-  # they are there when that is, whoever's it is. Pictures without ids are told by
-  # what they show, which is no name to find one by.
+  # they are there when that is, whoever's it is.
   defp came_with(value, address, marks) do
     if row_names(value, address) do
       {key, above} = List.pop_at(address, -1)
 
       for row <- value,
           not is_map_key(marks, above ++ [{key, Ops.row_key(row, key)}]),
-          Ops.same_row?(row, row),
           do: Ops.identity_only(row, key)
     end
   end
