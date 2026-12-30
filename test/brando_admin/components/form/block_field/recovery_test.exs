@@ -688,6 +688,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [{3, _, ^saved_text}, {4, _, _}, {nil, "20", "Ann's"}] = shown(back)
     end
 
+    test "one of a colleague's is waited for, where a saved one has its image", %{rows: rows, gallery: gallery} do
+      again = &%{gallery | gallery_objects: gallery.gallery_objects ++ [object(nil, 20, &1)]}
+      ops = [{pictures(rows, gallery, again.(nil)), by(@ann)}, {pictures(rows, again.(nil), again.("Bob's")), by(@bob)}]
+      state = state(rows, ops)
+      values = stored(rows, state, @bob)
+
+      for unasked <- [true, false],
+          do: assert({[], ["a"]} = Recovery.restore(values, rows, state(rows, []), account: @bob, unasked: unasked))
+
+      {back, []} = rows |> stored(state, @ann) |> again(rows)
+      {made, []} = Recovery.restore(values, rows, back, account: @bob, unasked: true)
+      back = apply_all(back, for({_uid, op} <- made, do: {op, by(@bob, 9)}))
+      assert [{3, _, saved}, {4, _, _}, {nil, "20", "Bob's"}] = shown(back)
+      assert saved in [nil, "Saved"]
+    end
+
     test "keep what a colleague typed in one when the gallery comes back after it", %{rows: rows} do
       slot = %{"uid" => "r", "name" => "it", "gallery" => nil}
       insert = {{:insert, "n", 1, %{"block" => %{"uid" => "n", "refs" => [slot]}}}, by(@bob)}

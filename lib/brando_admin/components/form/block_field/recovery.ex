@@ -19,7 +19,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       in a row somebody else took out (`Ops.rows_out/1`). For a ref that was
       added, what was changed in it since (`"typed"`). One that somebody else had
       added and has taken out has that alone (`"part"`). Another row that was
-      added has the ones before it (`"after"`). Rows are named by
+      added has the ones before it (`"after"`). What is in a picture that was not
+      saved has the id of the saved one that shows the same (`"beside"`), which it
+      is not for. Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -63,8 +65,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
       parts =
         for {[_ | _] = address, _operations} <- Authors.from_block(authors[uid]), into: %{} do
-          value = saved_part(params, address)
-          {address, %{base: checksum(address, value), was: row_names(value, address), names: lasting(params, address)}}
+          beside = beside(params, address)
+          value = if beside == nil, do: saved_part(params, address)
+
+          {address,
+           %{
+             base: checksum(address, value),
+             was: row_names(value, address),
+             names: lasting(params, address),
+             beside: beside
+           }}
         end
 
       {uid, %{module: module(params), parts: parts}}
@@ -84,6 +94,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       {:ok, value} -> value
       :error -> nil
     end
+  end
+
+  # The saved picture that shows the same as the one a part is in, which is named
+  # by that as long as it isn't saved
+  defp beside(params, address) do
+    with {picture, [_ | _]} <- until_picture(address),
+         {:ok, %{"id" => id}} when id not in [nil, ""] <- Ops.fetch_part(params, picture),
+         do: to_string(id),
+         else: (_ -> nil)
+  end
+
+  defp until_picture(address) do
+    index = Enum.find_index(address, &match?({"gallery_objects", {field, _id}} when field != "id", &1))
+    if index, do: Enum.split(address, index + 1)
   end
 
   # A list is told by its rows and their order; what is in them has addresses
@@ -384,6 +408,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       |> put_known("kind", kind(diff, address))
       |> put_known("typed", typed(address, mine))
       |> put_known("after", rows_before(address, diff))
+      |> put_known("beside", part[:beside])
     end
   end
 
@@ -1017,7 +1042,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {fields, others} = in_refs(fields, shown)
     was = known_rows(fields)
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
-    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, was) and not overtaken?(&1, stored, marks, ctx)))
+    there? = &(there?(&1["at"], shown, was) and not beside?(&1, shown))
+    {kept, left} = Enum.split_with(fields, &(there?.(&1) and not overtaken?(&1, stored, marks, ctx)))
     kept = kept ++ places(kept, shown)
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     parts = Map.new(kept, &{&1["at"], []})
@@ -1238,10 +1264,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp named_once?([key | below], params), do: named_once?(below, step(params, key))
 
+  # Whether all there is under a picture's name is the saved one it is not
+  defp beside?(%{"beside" => id, "at" => address}, params), do: id == beside(params, address)
+  defp beside?(_field, _params), do: false
+
   defp overtaken?(_field, _stored, _marks, %{unasked?: false}), do: false
 
   defp overtaken?(%{"at" => address} = field, stored, marks, %{account: account}) do
-    changed? = not is_tuple(List.last(address)) and field["base"] != checksum(address, saved_part(stored, address))
+    saved = if not beside?(field, stored), do: saved_part(stored, address)
+    changed? = not is_tuple(List.last(address)) and field["base"] != checksum(address, saved)
     operations = marks[address]
     changed? or (operations != nil and not by?(operations, account))
   end
