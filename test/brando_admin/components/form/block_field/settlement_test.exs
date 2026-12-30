@@ -502,6 +502,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
+  describe "a selection in a block that moved, which is written with new rows" do
+    setup do
+      block = fn id, picks ->
+        block("x", id, block_identifiers: for(n <- picks, do: %BlockIdentifier{id: id + n, identifier_id: n}))
+      end
+
+      before = [entry_block("a", 1, children: [block.(50, [1, 3])]), entry_block("b", 2)]
+      moved = {drag(before, "x", "b"), by(:bob)}
+      saved = &[entry_block("a", 1), entry_block("b", 2, children: [block.(70, &1)])]
+
+      left = fn {value, asked} ->
+        pick = {:set_field, "x", ["block_identifiers"], value, nil}
+        after_save([moved, {pick, by(:ann)}], before, saved.(asked), saved.([1, 3]), saved.([1, 3]))
+      end
+
+      {:ok, left: left}
+    end
+
+    # A form sends the entries whole
+    test "has an entry again that the context left out", %{left: left} do
+      {left, state} = left.({for(n <- [2, 1, 3], do: %{"identifier_id" => n}), [2, 1, 3]})
+      assert [_] = left
+      assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["identifier_id"]) == [2, 1, 3]
+      assert who(state, "x") == [:ann]
+    end
+
+    test "has one taken out again that the context kept", %{left: left} do
+      [one, three] = for n <- [1, 3], do: %{"id" => 50 + n, "identifier_id" => n}
+      {left, state} = left.({{:list, [one, three], [three]}, [3]})
+      assert [_] = left
+      assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["id"]) == [73]
+      assert who(state, "x") == [:ann]
+    end
+  end
+
   test "a gallery with a picture added twice has what was changed in the others" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
     rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]

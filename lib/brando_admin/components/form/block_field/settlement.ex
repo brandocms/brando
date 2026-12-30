@@ -624,18 +624,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp changed_rows(rows, was, now, key) do
     # Each as it is named where it is stored now
-    named = fn row -> Enum.find(now, row, &Ops.same_row?(&1, row)) end
+    named = fn row -> Enum.find(now, row, &one?(&1, row, key)) end
     was = Enum.map(was, named)
     names = &Enum.map(&1, fn row -> Ops.identity_only(row, key) end)
 
     mine =
       Enum.map(rows, fn row ->
-        saved = Enum.find(now ++ was, &Ops.same_row?(&1, row))
+        saved = Enum.find(now ++ was, &one?(&1, row, key))
         if saved, do: Ops.identity_only(saved, key), else: row
       end)
 
     {:list, names.(now), Ops.merge_list(names.(was), mine, names.(now), key)}
   end
+
+  # A pick has another id in a block that moved
+  defp one?(row, other, "block_identifiers" = key),
+    do: Ops.same_row?(row, other) or Ops.lasting_name(row, key) == Ops.lasting_name(other, key)
+
+  defp one?(row, other, _key), do: Ops.same_row?(row, other)
 
   defp rows_at(block, list) do
     case Ops.fetch_part(block, list) do
@@ -662,7 +668,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp path([{key, name} | rest], stored, path, _level) do
     rows = List.wrap(stored[key])
 
-    case Enum.find(rows, &Ops.same_item?(&1, name)) do
+    case Ops.find_item(rows, name) do
       nil ->
         :error
 
@@ -683,7 +689,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       |> Enum.with_index(1)
       |> Enum.map_reduce(stored, fn
         {{key, name} = step, n}, %{} = stored ->
-          row = Enum.find(List.wrap(stored[key]), &Ops.same_item?(&1, name))
+          row = stored[key] |> List.wrap() |> Ops.find_item(name)
           # An added row is another one, though a saved one can have its name
           if row == nil or is_map_key(left, Enum.take(address, n)),
             do: {step, nil},

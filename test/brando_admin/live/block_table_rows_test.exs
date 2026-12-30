@@ -126,10 +126,25 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     view = open(c)
     "#entry_block_form-" <> uid = form
     EditSessionEditors.remove_row(view, uid, 0)
+    %{proxy: {_, _, browser}} = view
+    :erlang.trace(browser, true, [:receive])
     set_title(view, form, "Nobody")
     assert table(view, form) == shown_table([])
+    settle(view)
+    # The page has no input of the table by then. It never shows the row again
+    refute Enum.any?(patches(browser), &(inspect(&1, limit: :infinity, printable_limit: :infinity) =~ "Alice"))
     save(view)
     assert %{table_rows: [], vars: [%{value: "Nobody"}]} = saved_block(page)
+  end
+
+  defp patches(browser) do
+    receive do
+      {:trace, ^browser, :receive, %{payload: %{diff: diff}}} -> [diff | patches(browser)]
+      {:trace, ^browser, :receive, %{event: "diff", payload: diff}} -> [diff | patches(browser)]
+      {:trace, ^browser, :receive, _} -> patches(browser)
+    after
+      0 -> []
+    end
   end
 
   # A module with a variable and the table

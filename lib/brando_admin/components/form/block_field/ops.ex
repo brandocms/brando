@@ -2398,6 +2398,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc "What names a row of the list `key` through a save: a name it has before it has an id."
   @spec lasting_name(term(), String.t()) :: {String.t(), String.t()} | :none
+  # An entry of a selection has no name of its own but its id, which a block
+  # that moves gives it anew
+  def lasting_name(%{"identifier_id" => id}, "block_identifiers") when id not in [nil, ""],
+    do: {"identifier_id", to_string(id)}
+
   def lasting_name(%{} = row, key) do
     fields =
       case List.keyfind(@rel_identities, key, 0) do
@@ -2452,7 +2457,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           value = resolve_list_ids(value, path, ids)
           now = put_field(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
-          {now, if(now == before, do: marks, else: mark_field(marks, path, value, elem(before, 0), elem(now, 0), by))}
+          changed? = now != before or came_along?(was, path, value, elem(now, 0))
+          {now, if(changed?, do: mark_field(marks, path, value, elem(before, 0), elem(now, 0), by), else: marks)}
         end)
 
       state = state |> put_removed_rows(uid, removed) |> put_marks(uid, marks)
@@ -2461,6 +2467,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     else
       {:error, {:unknown_uid, uid}}
     end
+  end
+
+  # The path of a change in a ref's data has the data as it is after all of the
+  # op. The first change to it brings the others along, which are changes too.
+  defp came_along?(_was, :gone, _value, _now), do: false
+
+  defp came_along?(was, path, value, now) do
+    address = Authors.address(path)
+    fetch_part(was, address) == :error and fetch_part(now, address) == {:ok, value}
   end
 
   defp put_field(before, :gone, _value, _root?, _saved), do: before
@@ -2552,7 +2567,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp bin_row(bins, {address, new?}, was, had, by) do
     marks = had_in(had, address, new?)
-    bins = for bin <- bins, kept <- still_kept(bin, address, marks, by), into: %{}, do: kept
+    bins = for bin <- bins, kept <- still_kept(bin, address, was, marks, by), into: %{}, do: kept
     bin = %{diff: only(was, address), marks: marks, written?: false}
 
     for {_part, operations} <- marks,
@@ -2565,17 +2580,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A row of one name can be put in again and taken out again. Of what an account
   # had in the one before, what it has put in this one since is let go. So is all
   # that whoever takes it out had in it, and in what is in it.
-  defp still_kept({{at, {author_id, _form} = account, _operation} = key, bin}, address, marks, by) do
-    since = own_marks(marks, account)
+  defp still_kept({{at, {author_id, _form} = account, _operation} = key, bin}, address, was, marks, by) do
     own = own_marks(bin.marks, account)
-    again = for {part, _by} <- own, at == address and Authors.operations(since, part) != [], do: part
+    one? = at == address or (ref_name(bin.diff, at) != nil and ref_name(bin.diff, at) == ref_name(was, address))
+    again = if one?, do: put_in_again(own, at, own_marks(marks, account), address), else: []
 
     cond do
-      author_id == by.author_id and (at == address or Authors.under?(at, address)) -> []
+      author_id == by.author_id and (one? or Authors.under?(at, address)) -> []
       map_size(own) == length(again) -> []
       true -> [{key, %{bin | marks: Map.drop(bin.marks, again)}}]
     end
   end
+
+  # The parts of the row `at` that have been changed again since, in the one at
+  # `address`. That another ref was put in says nothing of what was in the first
+  defp put_in_again(own, at, since, address) do
+    for {part, _by} <- own,
+        part != at or at == address,
+        Authors.operations(since, address ++ Enum.drop(part, length(at))) != [],
+        do: part
+  end
+
+  # A ref that is reset has another uid. Its name says which one of the block it is
+  defp ref_name(params, [{"refs", _identity}] = address) do
+    case fetch_part(params, address) do
+      {:ok, %{"name" => name}} when is_binary(name) -> name
+      _ -> nil
+    end
+  end
+
+  defp ref_name(_params, _address), do: nil
 
   defp own_marks(marks, account),
     do: Map.filter(marks, fn {_part, by} -> Enum.any?(by, &(account(&1) == account)) end)
@@ -2599,10 +2633,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     names = Enum.map(rows, &row_key(&1, key))
 
     for {row, name} <- Enum.zip(rows, names), :none not in names and not repeated?(names), at = above ++ [{key, name}] do
-      case Enum.find(List.wrap(now), &same_item?(&1, name)) do
-        nil -> [{at, not saved_row?(row)}]
-        left -> taken_rows(row, left, at)
-      end
+      left = now |> List.wrap() |> find_item(name)
+
+      # Another one of the rows that showed the same is not this one
+      if left == nil or (row_key(left, key) != name and row_key(left, key) in names),
+        do: [{at, not saved_row?(row)}],
+        else: taken_rows(row, left, at)
     end
     |> Enum.concat()
   end
@@ -2624,7 +2660,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     case step do
       {key, name} ->
-        row = Enum.find(params[key], &same_item?(&1, name))
+        row = find_item(params[key], name)
         Map.put(way, key, [Map.merge(identity_only(row, key), only(row, rest))])
 
       key ->
@@ -2869,7 +2905,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def fetch_part({tag, map}, address) when tag in [:merge, :replace], do: fetch_part(map, address)
 
   def fetch_part(%{} = map, [{key, name} | rest]) when not is_struct(map) do
-    case Enum.find(List.wrap(map[key]), &same_item?(&1, name)) do
+    case map[key] |> List.wrap() |> find_item(name) do
       nil -> :error
       row -> fetch_part(row, rest)
     end
@@ -3278,7 +3314,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       end
 
     list =
-      case Enum.find_index(list, &same_item?(&1, identity)) do
+      case item_index(list, identity) do
         nil -> list ++ [put_path(identity_map(identity), rest, value)]
         index -> List.update_at(list, index, &put_path(&1, rest, value))
       end
@@ -3594,6 +3630,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec same_item?(term(), {String.t(), term()}) :: boolean()
   def same_item?(%{} = item, {key, value}), do: to_string(Map.get(item, key)) == to_string(value)
   def same_item?(_item, _identity), do: false
+
+  @doc """
+  Where in `rows` the one with the `identity/2` is, nil when it isn't there. A
+  picture is named by what it shows until it is saved. A saved one beside it can
+  show the same, and is not the one that is named.
+  """
+  @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil
+  def item_index(_rows, :none), do: nil
+
+  def item_index(rows, {field, _value} = identity) do
+    unsaved =
+      if field in ~w(image_id video_id),
+        do: Enum.find_index(rows, &(same_item?(&1, identity) and not saved_row?(&1)))
+
+    unsaved || Enum.find_index(rows, &same_item?(&1, identity))
+  end
+
+  @doc "The one `item_index/2` finds."
+  @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
+  def find_item(rows, identity), do: with(index when index != nil <- item_index(rows, identity), do: Enum.at(rows, index))
 
   ## State plumbing
 
