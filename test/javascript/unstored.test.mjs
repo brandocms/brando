@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import unstored, { rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
+import unstored, { blocksTypedIn, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
 // (`assets/src/Presence/unstored.js`). The forms are stand-ins with the parts
@@ -337,6 +337,24 @@ test('a slug that follows its source goes with it, until the source is stored', 
   assert.deepEqual(buffer.again().inputs[0].follows, { 'page[uri]': 'ab' })
   buffer.typed(title, 's:2')
   assert.equal(buffer.again().inputs[0].follows, undefined)
+})
+
+test('the blocks with typing in them are told, the latest first, for the page they are on', () => {
+  const [main, other, a, b] = [form(), form(), form({ block: 'a' }), form({ block: 'b' })]
+  const buffer = unstoredOn('/pages/1#form', () => main)
+  const typed = [input(a, 'entry_block[block][description]', 'A'), input(b, 'entry_block[block][description]', 'B'),
+    input(main, 'page[title]', 'T'), input(a, 'entry_block[block][anchor]', 'a')]
+  typed.forEach((el, i) => buffer.typed(el, `s:${i}`))
+  unstoredOn('/pages/2#form', () => other).typed(input(form({ block: 'c' }), 'entry_block[block][anchor]', 'c'), 's:9')
+
+  const view = { contains: el => el === main }
+  assert.deepEqual(blocksTypedIn(view), ['a', 'b'])
+  buffer.sent(1, { form: a })
+  buffer.stored(1)
+  assert.deepEqual(blocksTypedIn(view), ['b'])
+  forget('/pages/1#form')
+  assert.deepEqual(blocksTypedIn(view), [])
+  forget('/pages/2#form')
 })
 
 test('a form drawn from the start goes on with what the one before it held, until the editor leaves', () => {

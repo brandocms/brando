@@ -236,25 +236,27 @@ test('a placeholder with notes has the footnotes numbered again, once a patch', 
   assert.equal(testStubs.renumbered, 1)
 })
 
-test('a page that comes back wants what was typed in, then the focus, then the screen', async () => {
-  const blocksInUse = (await load('hooks/BlockWindow/inUse.js', "const BLOCK = '.blocks-content [data-uid]'\n")).default
+test('a page that comes back wants the focus, then the screen, then what was typed in', async () => {
+  const stubs = `const BLOCK = '.blocks-content [data-uid]'\nconst blocksTypedIn = view => view.typedIn\n`
+  const blocksInUse = (await load('hooks/BlockWindow/inUse.js', stubs)).default
   assert.deepEqual(blocksInUse(undefined), {}, 'the socket itself')
   assert.deepEqual(blocksInUse({ querySelector: () => null }), {}, 'a page with no blocks yet')
 
   const wrapper = (uid, top) => ({ dataset: { uid }, getClientRects: () => [{ top, bottom: top + 100 }] })
-  const inside = around => ({ closest: () => around })
-  const [typed, focused, above, seen, below] =
-    [wrapper('typed', 5000), wrapper('focused', 4000), wrapper('above', -200), wrapper('seen', 100), wrapper('below', 900)]
-  const many = Array.from({ length: 60 }, (_, i) => wrapper(`m${i}`, 700))
-  document.activeElement = inside(focused)
+  const [focused, above, seen, below] = [wrapper('focused', 4000), wrapper('above', -200), wrapper('seen', 100), wrapper('below', 900)]
+  document.activeElement = { closest: () => focused }
   const view = {
     querySelector: () => ({}),
     contains: () => true,
-    querySelectorAll: selector => selector.includes('__offline_edits') ? [inside(typed)] : [typed, focused, above, seen, below, ...many],
+    querySelectorAll: () => [focused, above, seen, below],
+    typedIn: ['seen', ...Array.from({ length: 60 }, (_, i) => `typed${i}`)],
   }
   const { brando_blocks: uids } = blocksInUse(view)
-  assert.deepEqual(uids.slice(0, 4), ['typed', 'focused', 'seen', 'm0'])
+  assert.deepEqual(uids.slice(0, 4), ['focused', 'seen', 'typed0', 'typed1'])
   assert.equal(uids.length, 40)
+
+  document.activeElement = { closest: () => null }
+  assert.deepEqual(blocksInUse({ ...view, typedIn: [] }).brando_blocks, ['seen'])
 })
 
 test('the block in the middle of the screen is held where it is, on the page and in a drawer', async () => {

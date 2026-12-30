@@ -1905,8 +1905,7 @@ defmodule BrandoAdmin.Components.Form do
   defp light_entry?(counts), do: block_total(counts) <= light_block_limit()
 
   # A page that comes back from a lost connection still shows the entry, and
-  # keeps its place and what was typed only if its blocks are in the first
-  # render.
+  # keeps its place and its focus only if its blocks are in the first render.
   defp in_one_step?(counts), do: light_entry?(counts) or Window.back() != nil
 
   defp block_total(counts), do: counts |> Map.values() |> Enum.sum()

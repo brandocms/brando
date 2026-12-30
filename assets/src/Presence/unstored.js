@@ -174,6 +174,12 @@ export default function unstored(main, number = counter()) {
   return {
     get waiting() { return entries.size > 0 },
 
+    // The blocks with typing in them, the latest first
+    get blocks() {
+      const forms = [...entries.values()].reverse().map(({ form }) => form)
+      return [...new Set(forms)].filter(form => form !== 'main')
+    },
+
     // `stamp`: which input of this page it is (`stream:sequence`), so that one
     // that did arrive is not taken twice
     typed(input, stamp) {
@@ -264,3 +270,7 @@ export function unstoredOn(page, main) {
 }
 
 export function forget(page) { pages.delete(page) }
+
+// The blocks with typing in them that isn't stored, in the forms on `view`
+export const blocksTypedIn = view =>
+  [...pages.values()].filter(({ main }) => view.contains(main())).flatMap(({ buffer }) => buffer.blocks)

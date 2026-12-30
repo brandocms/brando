@@ -17,8 +17,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Window do
   its drawer is opened through that block. The blocks in it are like any other.
 
   A page that comes back from a lost connection names the blocks it wants at
-  once (`connect/1`). They are in the first render then, where LiveView looks
-  for the forms it recovers, and the page keeps its place.
+  once (`connect/1`): the one its editor is in and those on the screen, before
+  the others with typing that isn't stored. They are in the first render then,
+  and the page keeps its place and its focus. What was typed doesn't depend on
+  it: the page sends it for blocks that aren't drawn too (`Form.TypedInput`).
   """
 
   alias BrandoAdmin.Components.Form.BlockField.Ops

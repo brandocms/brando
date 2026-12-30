@@ -232,9 +232,11 @@ of a long entry may never have been.
 - A block moved to another parent is twice in the changeset of its root: where it is, and as a
   `:replace` changeset, with its saved content, in the parent it left. `find_child_changeset/2` skips
   that one; so must any new search through changesets.
-- A page that joins again names up to 40 blocks (`brando_blocks`, `BlockWindow/inUse.js`), and those
-  are in the join's render with the rows read in the same step (`Window.connect/1`,
-  `Form.in_one_step?/1`): LiveView recovers forms from that render alone.
+- A page that joins again names up to 40 blocks (`brando_blocks`, `BlockWindow/inUse.js`): the one
+  with the focus, those on the screen, then those with typing that isn't stored. They are in the
+  join's render with the rows read in the same step (`Window.connect/1`, `Form.in_one_step?/1`), for
+  the page to keep its place and its focus. No text depends on it: typing comes back for a block that
+  isn't drawn too (§9), and so does a restored draft.
 - What scans the page for blocks (footnote numbers, link anchors, notes) reads the placeholders'
   `data-blocks`, `data-notes` and `data-anchors` too. A new scan does the same, or listens for
   `brando:block-mounted`.
