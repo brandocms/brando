@@ -52,4 +52,23 @@ defmodule BrandoAdmin.ChromePresenceOrderTest do
 
     assert online_ids == [to_string(me.id), to_string(other.id)]
   end
+
+  # Somebody in another environment, or with other rights now
+  test "news that changes nothing here sends the page nothing" do
+    me = Brando.Factory.insert(:random_user)
+    token = Brando.Users.generate_user_session_token(me)
+    {:ok, view, _} = live_isolated(build_conn(), BrandoAdmin.Chrome, session: %{"user_token" => token})
+    %{proxy: {_, _, browser}} = view
+    render(view)
+
+    :erlang.trace(browser, true, [:receive])
+    send(view.pid, {BrandoAdmin.Presence, {:presence, %{}}})
+    send(view.pid, {:authorization_changed, :all})
+    render(view)
+    refute_received {:trace, ^browser, :receive, %Phoenix.Socket.Message{event: "diff"}}
+
+    go_online(me, Scope.current(me))
+    send(view.pid, {BrandoAdmin.Presence, {:presence, %{}}})
+    assert has_element?(view, "#presences-active [data-user-id='#{me.id}']")
+  end
 end

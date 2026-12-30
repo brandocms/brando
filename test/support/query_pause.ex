@@ -67,6 +67,12 @@ defmodule Brando.Test.QueryPause do
     :ok
   end
 
+  @doc "Lets `pid` go on, and awaits the next process at the same place."
+  def next(id, pid) do
+    send(pid, {:resume, id})
+    await(id)
+  end
+
   @doc "The handler `pause/2` attaches."
   def pause_worker(_event, _measurements, %{source: source}, {id, test, source}) do
     if test in Process.get(:"$callers", []) and is_nil(Process.get(id)) do

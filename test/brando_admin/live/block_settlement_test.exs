@@ -733,9 +733,16 @@ defmodule BrandoAdmin.BlockSettlementTest do
       # The rest of what she had in the block is
       assert row_names(a) == ["Alice by Ann", "Carol"]
       assert description(a, "table") == "Described by Ann"
-      assert offered(a) =~ "Dave by Ann"
+      # and is no more on offer: she goes on with it, and saves some
+      name_row(a, 0, "Alicia by Ann")
+      save(a)
+      describe(a, "table", "Described again by Ann")
+      refute (offer = offered(a)) =~ "Alice by Ann"
+      assert offer =~ "Dave by Ann"
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-      await(fn -> row_names(a) == ["Alice by Ann", "Carol", "Dave by Ann"] end)
+      await(fn -> row_names(a) == ["Alicia by Ann", "Carol", "Dave by Ann"] end)
+      assert description(a, "table") == "Described again by Ann"
+      await(fn -> not has_element?(a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
     end
   end
 

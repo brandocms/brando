@@ -407,10 +407,11 @@ defmodule Brando.EditSession do
   @doc """
   The caller made the edits at `addresses` again from the draft `source`, which
   it took for this session (`Brando.Drafts.take/2`). They are emptied there as
-  they are stored here. Sent after the edits, and answered (`:restored` in
+  they are stored here, one that only some was made of to what is left of it.
+  Sent after the edits, and answered (`:restored` in
   `t:Brando.EditSession.Flush.event/0`), also for none.
   """
-  @spec restored(pid(), Ecto.UUID.t(), [[String.t()]]) :: :ok
+  @spec restored(pid(), Ecto.UUID.t(), [Brando.EditSession.Recovery.moved()]) :: :ok
   def restored(session, source, addresses), do: GenServer.cast(session, {:restored, self(), source, addresses})
 
   @doc "The caller's working copy has `fields` from its revision that aren't in the session (`Flush.revised/3`)."

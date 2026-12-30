@@ -51,14 +51,15 @@ defmodule Brando.Drafts.Store do
     * `edits`: `RecoveryEdit`s. One without a value settles its address: a
       save was verified to hold that operation;
     * `moved`: the addresses these edits were restored from, by the ID of the
-      draft they came from, which this session has taken (`take/2`);
+      draft they came from, which this session has taken (`take/2`). With what
+      is left there, when only some of the edit was restored;
     * `continues`: the settled draft of the same work before this one;
     * `review_only`: it is of content that has been replaced, to be looked at.
   """
   @type flush :: %{
           required(:draft) => RecoveryDraft.t(),
           optional(:edits) => [RecoveryEdit.t()],
-          optional(:moved) => %{Ecto.UUID.t() => [[String.t() | integer()]]},
+          optional(:moved) => %{Ecto.UUID.t() => [Brando.EditSession.Recovery.moved()]},
           optional(:continues) => Ecto.UUID.t() | nil,
           optional(:review_only) => boolean()
         }
@@ -351,9 +352,17 @@ defmodule Brando.Drafts.Store do
 
   defp move!(source, source_id, addresses, draft) do
     with {:error, reason} <- writable(source, draft), do: Repo.rollback({:not_moved, source_id, reason})
-    empty(from(e in RecoveryEdit, where: e.draft_id == ^source.id and e.address in ^addresses))
+    {some, whole} = Enum.split_with(addresses, &is_tuple/1)
+    for {address, left} <- some, do: leave(source.id, address, left)
+    empty(from(e in RecoveryEdit, where: e.draft_id == ^source.id and e.address in ^whole))
     update_header(source.id, next_id: draft.id)
     close_if_empty(source.id, :moved)
+  end
+
+  # One that is emptied stays so
+  defp leave(draft_id, address, left) do
+    query = from(e in RecoveryEdit, where: e.draft_id == ^draft_id and e.address == ^address and not is_nil(e.value))
+    Repo.update_all(query, [set: [value: left]], @no_log)
   end
 
   defp write_edits(_draft_id, []), do: :ok

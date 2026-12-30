@@ -657,7 +657,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     for drafts <- Enum.uniq([drafts, Enum.reverse(drafts)]) do
       what = "the drafts of #{Enum.map_join(drafts, ", then ", &elem(&1, 0))}"
-      {back, refused} = put_back(drafts, c.rows, state.base)
+      # As when their pages are back, and then what is left when they ask for it
+      {back, refused} = put_back(drafts, c.rows, state.base, unasked: true)
       moved? = length(drafts) == 1 and places(back) != places(state.ops)
 
       [
@@ -764,17 +765,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     end
   end
 
-  defp put_back(drafts, rows, ops) do
+  defp put_back(drafts, rows, ops, opts \\ []) do
     {left, ops} =
       Enum.map_reduce(drafts, ops, fn {who, values}, ops ->
-        {made, refused} = Recovery.restore(values, rows, ops, account: {who, "default"})
+        {made, left} = Recovery.restore_parts(values, rows, ops, [account: {who, "default"}] ++ opts)
         by = Authors.operation(who, :default, "#{who}:again")
         ops = Enum.reduce(made, ops, fn {_uid, op}, ops -> elem(Ops.apply_op(ops, op, by), 1) end)
-        {{who, Map.take(values, refused)}, ops}
+        {{who, left}, ops}
       end)
 
     refused = for {who, values} <- left, uid <- Map.keys(values), do: {who, uid}
-    if refused == [] or left == drafts, do: {ops, refused}, else: put_back(left, rows, ops)
+    if refused == [] or (left == drafts and opts == []), do: {ops, refused}, else: put_back(left, rows, ops)
   end
 
   # What a state has otherwise than the saved rows, by address

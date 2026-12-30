@@ -334,6 +334,20 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     defp open_options(view, field), do: view |> element("#tour_#{field}-field-base button.button-edit") |> render_click()
     defp option(field, module), do: "#tour_#{field}-options button.multiselect-option[value='#{module.id}']"
 
+    # Every saved module is told to each page that has them to pick from
+    test "are read again once for each list when a module is saved, however many rows have one", c do
+      a = open(c.conns.a, c.entry)
+      settle(a)
+      topic = Brando.Tenant.Topic.scoped("brando:mutations:Brando.Content.Module")
+      assert Enum.count(Registry.keys(Brando.pubsub(), a.pid), &(&1 == topic)) == 1
+
+      fields = ["tour_modules", "stops_0_stop_modules", "stops_2_stop_modules"]
+      for field <- fields, do: open_options(a, field)
+      fly = Factory.insert(:module, name: "Fly", namespace: "tour")
+      send(a.pid, {:mutation, Brando.Content.Module, fly, :create})
+      for field <- fields, do: await(fn -> has_element?(a, option(field, fly)) end)
+    end
+
     for field <- ["tour_modules", "stops_0_stop_modules"] do
       @tag field: field
       test "of the same module by two editors at once are one row, in #{field}", c do
