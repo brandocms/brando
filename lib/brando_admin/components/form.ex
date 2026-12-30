@@ -5765,10 +5765,9 @@ defmodule BrandoAdmin.Components.Form do
 
   # LiveView's form recovery after a reconnect (`phx-auto-recover` on the main
   # form): the browser's form as it was, which is not an edit. It rebuilds
-  # the entry like `validate`, but marks only the fields typed into while
-  # offline (`offline_fields/2`); other recovered values go out with the
-  # oldest clock, so any newer edit from the other editors wins
-  # (`share_recovered/3`). A value already received from them stays.
+  # the entry like `validate`, but takes only the fields typed into while
+  # offline as edits (`offline_fields/2`). A value received from other editors
+  # stays.
   def handle_event("recover_form", params, socket) do
     socket =
       case SharedText.recover_creation(socket, params) do
