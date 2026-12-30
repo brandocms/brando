@@ -507,68 +507,10 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, update(socket, :processing_images, &Enum.reject(&1, fn proc_id -> proc_id == id end))}
   end
 
-  # edit_file
-  def update(
-        %{action: :update_edit_file, file: file},
-        %{assigns: %{edit_file: edit_file}} = socket
-      ) do
-    {:ok, select_drawer_asset(socket, :file, edit_file, file)}
-  end
-
-  def update(%{action: :update_edit_file, edit_file: %{file: nil} = edit_file}, socket) do
-    file_changeset = change(%Brando.Files.File{})
-
-    {:ok,
-     socket
-     |> assign(:edit_file, in_its_row(socket, edit_file))
-     |> assign(:editing_file?, true)
-     |> assign(:file_changeset, file_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  def update(%{action: :update_edit_file, edit_file: %{file: file} = edit_file}, socket) do
-    file_changeset = change(file)
-
-    {:ok,
-     socket
-     |> assign(:edit_file, in_its_row(socket, edit_file))
-     |> assign(:editing_file?, true)
-     |> assign(:file_changeset, file_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  # edit_image
-  def update(
-        %{action: :update_edit_image, image: image},
-        %{assigns: %{edit_image: edit_image}} = socket
-      ) do
-    {:ok, select_drawer_asset(socket, :image, edit_image, image)}
-  end
-
-  def update(
-        %{action: :update_edit_image, edit_image: %{image: nil} = edit_image},
-        socket
-      ) do
-    image_changeset = change(%Images.Image{})
-
-    {:ok,
-     socket
-     |> assign(:edit_image, in_its_row(socket, edit_image))
-     |> assign(:editing_image?, true)
-     |> assign(:image_changeset, image_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  def update(%{action: :update_edit_image, edit_image: %{image: image} = edit_image}, socket) do
-    image_changeset = change(image)
-
-    {:ok,
-     socket
-     |> assign(:edit_image, in_its_row(socket, edit_image))
-     |> assign(:editing_image?, true)
-     |> assign(:image_changeset, image_changeset)
-     |> assign_drawer_recovery_state()}
-  end
+  # The picker's choice for the drawer that is open, or the asset a field opens its drawer with
+  def update(%{action: :update_edit_file} = message, socket), do: {:ok, update_drawer(socket, :file, message)}
+  def update(%{action: :update_edit_image} = message, socket), do: {:ok, update_drawer(socket, :image, message)}
+  def update(%{action: :update_edit_video} = message, socket), do: {:ok, update_drawer(socket, :video, message)}
 
   def update(
         %{action: :open_image_editor_from_picker, image: image},
@@ -592,39 +534,6 @@ defmodule BrandoAdmin.Components.Form do
        old_image_id: params[:old_image_id],
        gallery_object: params[:gallery_object]
      })}
-  end
-
-  # edit_video
-  def update(
-        %{action: :update_edit_video, video: video},
-        %{assigns: %{edit_video: edit_video}} = socket
-      ) do
-    {:ok, select_drawer_asset(socket, :video, edit_video, video)}
-  end
-
-  def update(
-        %{action: :update_edit_video, edit_video: %{video: nil} = edit_video},
-        socket
-      ) do
-    video_changeset = change(%Brando.Videos.Video{})
-
-    {:ok,
-     socket
-     |> assign(:edit_video, in_its_row(socket, edit_video))
-     |> assign(:editing_video?, true)
-     |> assign(:video_changeset, video_changeset)
-     |> assign_drawer_recovery_state()}
-  end
-
-  def update(%{action: :update_edit_video, edit_video: %{video: video} = edit_video}, socket) do
-    video_changeset = change(video)
-
-    {:ok,
-     socket
-     |> assign(:edit_video, in_its_row(socket, edit_video))
-     |> assign(:editing_video?, true)
-     |> assign(:video_changeset, video_changeset)
-     |> assign_drawer_recovery_state()}
   end
 
   # Open video drawer with context awareness
@@ -656,13 +565,8 @@ defmodule BrandoAdmin.Components.Form do
         change(new_video)
       end
 
-    {:ok,
-     socket
-     |> assign(:video_context, context)
-     |> assign(:edit_video, in_its_row(socket, edit_video))
-     |> assign(:editing_video?, true)
-     |> assign(:video_changeset, video_changeset)
-     |> assign_drawer_recovery_state()}
+    edit_video = in_its_row(socket, edit_video)
+    {:ok, socket |> assign(:video_context, context) |> open_drawer(:video, edit_video, video_changeset)}
   end
 
   # Video upload actions - generic, works with any upload strategy
@@ -1120,19 +1024,6 @@ defmodule BrandoAdmin.Components.Form do
      |> reset_locked_values()
      |> remount_block_fields()
      |> force_svelte_remounts(:all)}
-  end
-
-  def update(
-        %{updated_entry: updated_entry},
-        %{assigns: %{schema: schema, current_user: current_user}} = socket
-      ) do
-    raise "DEPRECATE form.ex:updated_entry —— use action: :update_entry instead"
-    new_changeset = schema.changeset(updated_entry, %{}, current_user)
-
-    {:ok,
-     socket
-     |> put_form(to_form(new_changeset, []))
-     |> force_svelte_remounts()}
   end
 
   # A block field read its rows again because someone else wrote them (the
@@ -2242,6 +2133,28 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:edit_image, %{path: [], field: nil, relation_field: nil, image: image, id: image.id})
     |> assign(:image_changeset, change(image))
     |> push_event("b:image_editor:init", image_editor_payload(image))
+  end
+
+  @drawer_schemas %{image: Images.Image, file: Brando.Files.File, video: Brando.Videos.Video}
+
+  defp update_drawer(socket, type, message) do
+    key = :"edit_#{type}"
+
+    case message do
+      %{^type => asset} ->
+        select_drawer_asset(socket, type, socket.assigns[key], asset)
+
+      %{^key => target} ->
+        open_drawer(socket, type, in_its_row(socket, target), change(target[type] || struct(@drawer_schemas[type])))
+    end
+  end
+
+  defp open_drawer(socket, type, target, changeset) do
+    socket
+    |> assign(:"edit_#{type}", target)
+    |> assign(:"editing_#{type}?", true)
+    |> assign(:"#{type}_changeset", changeset)
+    |> assign_drawer_recovery_state()
   end
 
   # A picker's selection (or a duplicate) in the image, file or video drawer.
