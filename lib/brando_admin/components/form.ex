@@ -166,7 +166,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:tab_release, nil)
      # What a page that is back brings, until the blocks are there
      |> assign(:returned, nil)
-     |> assign(:page_content, nil)
+     |> assign(:page_token, nil)
      |> assign(:typed_waiting, nil)
      |> assign(:typed_in_blocks, nil)
      |> assign(:translation, nil)
@@ -5652,12 +5652,12 @@ defmodule BrandoAdmin.Components.Form do
   # holds more than this.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
     # The draft its form named when that was typed, or when the page was back
-    token = params["draft"]
-    content = if token, do: Drafts.content_of(socket, token), else: socket.assigns.page_content
+    token = params["draft"] || socket.assigns.page_token
+    content = Drafts.content_of(socket, token)
 
     inputs =
       for input <- inputs,
-          typed <- TypedInput.read(input, socket.assigns.singular),
+          typed <- TypedInput.read(input, socket.assigns.singular, token),
           do: %{typed | of: content || Drafts.another_entry(socket, input["entry"])}
 
     # The session of the entry it was typed in can have it since
@@ -5827,7 +5827,7 @@ defmodule BrandoAdmin.Components.Form do
     # (`reconnected` in assets/src/hooks/TipTap)
     socket = push_event(socket, "b:form_recovered", %{form: "#{socket.assigns.id}_form"})
     token = params["__entry_draft"]
-    socket = socket |> assign(returned: token, page_content: Drafts.content_of(socket, token)) |> take_waiting()
+    socket = socket |> assign(returned: token, page_token: token) |> take_waiting()
 
     socket =
       socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params) |> OldPages.recovered(params)
@@ -8439,17 +8439,21 @@ defmodule BrandoAdmin.Components.Form do
     streams = if returned, do: returned.streams, else: socket.assigns[:stored_streams] || %{}
     socket = assign(socket, returned: nil, typed_waiting: nil, stored_streams: streams)
 
-    socket =
-      with %{draft: %{} = draft} <- returned,
-           true <- socket.assigns.tab_editing?,
-           {:ok, draft} <- Drafts.take(draft) do
-        restore_draft(socket, draft, unasked: true)
-      else
-        _ -> socket
-      end
-
+    socket = if socket.assigns.tab_editing?, do: go_on(socket, returned), else: socket
     if typed, do: take_typing(socket, typed.inputs, typed.number), else: socket
   end
+
+  # The working copy the page showed, or what of its draft no session works on
+  defp go_on(socket, %{copy: %{}} = returned), do: socket |> take_handed_copy(returned) |> Drafts.refresh()
+
+  defp go_on(socket, %{draft: %{} = draft}) do
+    case Drafts.take(draft) do
+      {:ok, draft} -> restore_draft(socket, draft, unasked: true)
+      _ -> socket
+    end
+  end
+
+  defp go_on(socket, _returned), do: socket
 
   # The page sends all that it holds, and what its widgets hold back
   defp ask_for_typing(socket), do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
@@ -8462,12 +8466,21 @@ defmodule BrandoAdmin.Components.Form do
     do: socket |> keep_typing_apart(apart(socket, inputs)) |> elem(1)
 
   defp take_typing(socket, inputs, number) do
+    inputs = apart_from_copies(socket, inputs)
+
     # Nothing goes from the form of an editor who may not write it any more
     member = SharedText.member(socket)
 
     if member && not SharedText.may_edit?(member),
       do: socket |> keep_typing_apart(apart(socket, inputs)) |> elem(1),
       else: take_into_form(socket, inputs, number)
+  end
+
+  # What was typed in a working copy goes in nothing but that, and what was typed in
+  # the entry in no copy. It is one of the entry's inputs then, as that is saved.
+  defp apart_from_copies(%{assigns: %{entry: %{id: id}}} = socket, inputs) do
+    shown = for page <- inputs |> Enum.map(& &1.page) |> Enum.uniq(), Drafts.shows?(socket, page), do: page
+    Enum.map(inputs, &if(&1.of || &1.page in shown, do: &1, else: %{&1 | of: {:entry, id}}))
   end
 
   defp take_into_form(socket, inputs, number) do

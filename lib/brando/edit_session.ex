@@ -365,6 +365,14 @@ defmodule Brando.EditSession do
     :exit, _ -> nil
   end
 
+  @doc "What the working copy somebody has open in this session is of, as its drafts say it (`\"working_copy\"`), nil when nobody has one."
+  @spec working_copy(pid()) :: map() | nil
+  def working_copy(session) do
+    GenServer.call(session, :working_copy)
+  catch
+    :exit, _ -> nil
+  end
+
   @doc """
   Whether a running session with somebody in it has the `draft`: it is work in
   progress then, and none to come back to. `session` is asked too, for what it
@@ -821,6 +829,9 @@ defmodule Brando.EditSession do
         {:reply, nil, session}
     end
   end
+
+  def handle_call(:working_copy, _from, session),
+    do: {:reply, if(session.clients != %{}, do: session.recovery.copy), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}

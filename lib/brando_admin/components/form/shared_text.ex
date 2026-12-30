@@ -79,13 +79,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def open_copy(socket, copy \\ nil) do
     replaced =
       cond do
-        copy -> replaced(socket, &(Brando.Drafts.checksum(&1) in (copy["replaced"] || [])))
+        copy -> replaced(socket, replaced_in(copy))
         copy?(socket) -> socket.assigns.replaced
         true -> replaced(socket, fn _operation -> true end)
       end
 
     socket |> detach() |> assign(replaced: replaced, private_session: "copy-" <> Ecto.UUID.generate())
   end
+
+  defp replaced_in(copy), do: &(Brando.Drafts.checksum(&1) in (copy["replaced"] || []))
 
   @doc "What the working copy the form `form_id` shows replaced in the entry's session, or `nil`."
   def replaced_by(form_id), do: Process.get({__MODULE__, form_id})[:replaced]
@@ -277,6 +279,16 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     do: if(copy?(socket), do: Map.take(assigns, [:private_session, :replaced, :working_copy]))
 
   def take_copy(socket, copy), do: socket |> detach() |> assign(copy)
+
+  @doc """
+  The same of the working copy in the session `id`, for a page that is back while
+  its old process shows it still. Nil when nobody does.
+  """
+  def open_elsewhere(%{assigns: %{entry: %schema{}}} = socket, id) do
+    with session when is_pid(session) <- EditSession.whereis(EditSession.ref(schema, id)),
+         %{} = copy <- EditSession.working_copy(session),
+         do: %{private_session: id, working_copy: copy["revision"], replaced: replaced(socket, replaced_in(copy))}
+  end
 
   @doc "The number of the push `params` came in."
   def push_number(%{"__entry_push" => number}) when is_binary(number) do

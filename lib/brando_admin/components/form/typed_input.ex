@@ -21,6 +21,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:of` — what it was typed in, when that isn't what the form shows
       (`Drafts.keep_apart/2`). The page sends the ID of the `entry` it was in when
       its form went on to another;
+    * `:page` — what its page called its draft then, which says whether it showed
+      the entry or a working copy (`Drafts.shows?/2`);
     * `:sent` — all of it as the page sent it, which is how it gets it back: a list,
       with the value and the label of a form builder's option when both were typed.
   """
@@ -37,7 +39,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   One input as the page sent it, in a list: empty when it is none. `singular`
   is the name of the entry's form. One with another name is not the entry's.
   """
-  def read(%{"form" => form, "name" => name, "value" => value, "key" => key} = input, singular)
+  def read(%{"form" => form, "name" => name, "value" => value, "key" => key} = input, singular, page)
       when is_binary(form) and is_binary(name) and is_binary(key) and (is_binary(value) or is_list(value)) do
     with %{stream: _, sequence: _} = stamp <- SharedText.identity(%{"__entry_operation" => input["stamp"]}),
          [root | [_ | _] = path] <- Drafts.name_path(name),
@@ -45,13 +47,13 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       form = if form == "main", do: :main, else: form
       stamp = Map.put(stamp, :again, true)
       typed = %{form: form, field: input["field"], path: path, rows: input["rows"], value: value, stamp: stamp, key: key}
-      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input), of: nil, sent: [input]})]
+      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input), of: nil, page: page, sent: [input]})]
     else
       _ -> []
     end
   end
 
-  def read(_input, _singular), do: []
+  def read(_input, _singular, _page), do: []
 
   defp list(%{"list" => field, "drawn" => keys}) when is_binary(field) and is_list(keys), do: {field, keys}
   defp list(%{"list" => field, "taken" => row}) when is_binary(field), do: {field, row}

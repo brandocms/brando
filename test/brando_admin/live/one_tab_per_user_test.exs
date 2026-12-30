@@ -187,6 +187,28 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert form_assigns(b).private_session == form_assigns(c.a).private_session
   end
 
+  test "what was typed in a working copy that comes too late goes in no entry", c do
+    entry = Page |> Brando.Repo.get!(c.page.id) |> Brando.Repo.preload(Brando.Blueprint.preloads_for(Page))
+    {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
+    b = open(c.conn, c.path, "tab-b")
+    drawer = cid_of(c.a, "#page_form-revisions-drawer-tab-activity")
+    c.a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
+    await(fn -> form_assigns(c.a).working_copy == revision.revision end)
+
+    claim(b)
+    assert_released(c.a)
+    # it has waited long enough
+    timer = :sys.get_state(b.pid).socket.assigns.tab_access.timer
+    send(b.pid, {BrandoAdmin.LiveView.Form.Tabs, :handover_timeout, timer})
+    await_mode(b, :editing)
+
+    page = c.a |> render() |> form_params("#page_form_form") |> Map.get("__entry_draft")
+    hand_typing(c.a, "page_form", [typed_input("page[title]", "In the copy")], page)
+    Brando.Test.await_selector(b, "[data-testid=draft-notice]")
+    assert form_assigns(b).working_copy == nil
+    assert field(b, :title) == "Om oss"
+  end
+
   test "Take editing back goes the other way", c do
     b = open(c.conn, c.path, "tab-b")
     claim(b)

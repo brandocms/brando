@@ -211,11 +211,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   ## A page that is back
 
-  @doc "Names this form's draft to the page, which says it when it is back: `returned/2`."
+  @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
-    if draft = SharedText.draft(socket),
-      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft.id, content(socket)})
+    draft = SharedText.draft(socket)
+    copy = copy(socket)
+
+    if draft || copy,
+      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
   end
+
+  defp copy(%{assigns: assigns} = socket), do: if(SharedText.copy?(socket), do: assigns.private_session)
 
   defp content(socket), do: SharedText.header(socket)[:content_id]
 
@@ -223,7 +228,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     account = account(assigns)
 
     case Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
-      {:ok, {^account, id, content}} -> {id, content}
+      {:ok, {^account, id, content, copy}} -> {id, content, copy}
       _ -> nil
     end
   end
@@ -239,9 +244,30 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     now = content(socket)
 
     case named(socket, token) do
-      {_id, content} when content != now -> {:replaced, content}
+      {_id, content, _copy} when content != now -> {:replaced, content}
       _ -> nil
     end
+  end
+
+  @doc """
+  Whether the form shows what a page did by the name of its draft: the entry, or
+  the same working copy, which can go on in another session by now.
+  """
+  def shows?(socket, token) do
+    copy = copy(socket)
+
+    case named(socket, token) do
+      nil -> is_nil(copy)
+      {_id, _content, ^copy} -> true
+      {id, _content, was} -> id != nil and copy != nil and was != nil and goes_on?(socket, id)
+    end
+  end
+
+  defp goes_on?(socket, id) do
+    with %{} = held <- SharedText.draft(socket),
+         %{} = draft <- Drafts.follow(identity(socket), id),
+         do: draft.id == held.id or draft.writer == held.writer,
+         else: (_ -> false)
   end
 
   @doc """
@@ -258,8 +284,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "What of the page's typing the draft it names has (`Brando.Drafts.Store.streams/2`)."
   def streams(socket, token) do
     case named(socket, token) do
-      {id, _content} -> Drafts.streams(identity(socket), id)
-      nil -> %{}
+      {id, _content, _copy} when id != nil -> Drafts.streams(identity(socket), id)
+      _ -> %{}
     end
   end
 
@@ -273,19 +299,22 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     * `:draft` — the draft, when no session works on it any more: its editor
       gets it back (`unasked/2`). What this form's own session goes on holding
       for its editor stays on offer;
+    * `:copy` — the working copy the page showed, when its old process does so
+      still (`SharedText.open_elsewhere/2`): the form goes on in it;
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
   """
   def returned(%{assigns: assigns} = socket, token) do
     with true <- SharedText.stores?(socket),
-         {id, content} <- named(socket, token),
+         {id, content, copy} when id != nil <- named(socket, token),
          true <- content == content(socket) do
       draft = Drafts.follow(identity(socket), id)
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
       left? = open? && not SharedText.writes?(socket, draft)
-      %{draft: if(left?, do: draft), created: created, streams: Drafts.streams(identity(socket), id)}
+      copy = if copy != copy(socket), do: SharedText.open_elsewhere(socket, copy)
+      %{draft: if(left?, do: draft), copy: copy, created: created, streams: Drafts.streams(identity(socket), id)}
     else
       _ -> nil
     end

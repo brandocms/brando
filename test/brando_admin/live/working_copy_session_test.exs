@@ -9,6 +9,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
   alias Brando.SyncTest.Article
@@ -261,6 +262,103 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       save(a)
       assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>Two, offline</p>", "<p>Three, offline</p>"]
       assert Repo.reload!(c.article).title == "Copy, offline"
+    end
+  end
+
+  # The server notices a lost connection only when its heartbeat runs out. Until
+  # then the page's old process is there, and shows the copy.
+  describe "a page that is back before its old process is gone" do
+    setup c do
+      Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, uid: "item", label: "Item", sequence: 0})
+      for view <- [c.a, c.b], do: kill_live(view)
+      {:ok, a: in_tab(c), b: open(c.bob_conn, c.article)}
+    end
+
+    # Of the processes with one tab's ID, the newest is the tab
+    defp in_tab(c) do
+      params = %{"brando_tab" => "ann", "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+      c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
+    end
+
+    defp typed_offline(html) do
+      [
+        typed_input("article[title]", "Copy, offline"),
+        typed_in_form(html, "article[items][0][label]", "Item, offline"),
+        typed_in_block(html, "three", "blocks", text_path(), "<p>Three, offline</p>")
+      ]
+    end
+
+    defp item(view), do: view |> render() |> form_params("#article_form_form") |> get_in(~w(article items 0 label))
+
+    for copy <- [:edited, :untouched] do
+      test "goes on in the copy that one shows, #{copy}", c do
+        number = opened(c)
+        if unquote(copy) == :edited, do: type(c.a, "two", "<p>In the copy</p>")
+        html = render(c.a)
+        two = shown_text(c.a, "two")
+
+        a = in_tab(c)
+        page_returns(a, html, "article_form", typed_offline(html))
+        await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
+        assert {title(a), item(a), shown_text(a, "two")} == {"Copy, offline", "Item, offline", two}
+        assert form_assigns(a).working_copy == number
+        assert Process.alive?(c.a.pid)
+        assert_nothing_in_the_entry(c)
+
+        save(a)
+        assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", two, "<p>Three, offline</p>"]
+
+        assert %{title: "Copy, offline", items: [%{label: "Item, offline"}]} =
+                 Repo.preload(Repo.reload!(c.article), :items)
+
+        refute discarded?(c.article)
+      end
+    end
+
+    defp assert_nothing_in_the_entry(c) do
+      refute inspect(state(c.article)) =~ "offline"
+      refute (unsaved_title(c.article) || "") =~ "offline"
+      refute shown_text(c.b, "three") =~ "offline"
+      assert {title(c.b), item(c.b)} == {"Discarded by Ann", "Item"}
+    end
+
+    # Nothing says any more what the copy was
+    test "is offered what it typed when the copy is gone and none of it was stored", c do
+      opened(c)
+      html = render(c.a)
+      copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
+      monitor = Process.monitor(copy)
+      kill_live(c.a)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+      Repo.delete_all(from(d in Brando.Drafts.RecoveryDraft, where: not is_nil(d.payload["working_copy"])))
+
+      a = in_tab(c)
+      typed = typed_offline(html)
+      page_returns(a, html, "article_form", typed)
+      assert_kept_apart(a, typed)
+      assert title(a) == "Discarded by Ann"
+      assert_nothing_in_the_entry(c)
+    end
+
+    test "is offered what it typed in the entry when the form shows a copy", c do
+      html = render(c.a)
+      number = opened(c)
+      typed = typed_offline(html)
+      hand_typing(c.a, "article_form", typed, html |> form_params("#article_form_form") |> Map.get("__entry_draft"))
+      settle(c.a)
+      assert_kept_apart(c.a, typed)
+      assert form_assigns(c.a).working_copy == number
+      assert {title(c.a), item(c.a), shown_text(c.a, "three")} == {"Blocks", "Item", "<p>three</p>"}
+      assert_nothing_in_the_entry(c)
+    end
+
+    defp assert_kept_apart(view, typed) do
+      keys = typed |> Enum.map(& &1["key"]) |> Enum.sort()
+      assert_push_event(view, "b:recovery", %{forget: [_ | _] = forgotten, hold: []})
+      assert Enum.sort(forgotten) == keys
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      panel = view |> element("[data-testid=draft-panel]") |> render()
+      for text <- ["Copy, offline", "Item, offline", "Three, offline"], do: assert(panel =~ text)
     end
   end
 
