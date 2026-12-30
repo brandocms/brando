@@ -110,6 +110,18 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{title: "🌱 Om oss"} = EditSession.text(EditSession.whereis(EditSession.ref_for(page)), :values)
   end
 
+  test "a null character that is pasted into a shared text is neither stored nor saved", c do
+    %{a: a, b: b, me: me, page: page} = c
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "Pas\0ted "))
+    await(fn -> shown(b) == "Pasted Om oss" end)
+    ref = EditSession.ref_for(page)
+    assert Brando.Test.EditSessionFlushes.stored(ref, me) == %{["title"] => %{"title" => "Pasted Om oss"}}
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "On "))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    assert Repo.reload!(page).title == "On Pasted Om oss"
+    assert Brando.Test.EditSessionFlushes.stored(ref, me) == %{}
+  end
+
   test "a demotion applies to the next update of an already bound field", c do
     %{a: a, me: me, page: page} = c
     bound = text(a, %{bind: true})
