@@ -16,6 +16,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   alias Brando.RowsTest.TourModule
   alias Brando.RowsTest.TourStop
   alias Brando.RowsTest.TourStopModule
+  alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form
   alias Yex.Text
@@ -75,10 +76,10 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp send_event(view, params, path),
     do: view |> target() |> render_hook("validate", params |> Map.put("_target", path) |> with_operation(view))
 
-  # A change to one input, sent with all the others as `html` has them
+  # A change to one input, sent as `html` has the form
   defp change(view, path, value, html \\ nil) do
     path = ["tour" | path]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, value), path)
+    send_event(view, (html || render(view)) |> params() |> put_in(path, value) |> FormRows.one_input(path), path)
   end
 
   defp label(index), do: ["stops", to_string(index), "label"]
@@ -117,12 +118,14 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
 
   defp remove(view, index, html \\ nil) do
     path = ["tour", "drop_stop_ids"]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, [to_string(index), ""]), path)
+    params = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""])
+    send_event(view, FormRows.one_input(params, ["tour", "stops", to_string(index)]), path)
   end
 
   defp move(view, order, html \\ nil) do
     path = ["tour", "sort_stop_ids"]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1)), path)
+    params = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1))
+    send_event(view, FormRows.new_order(params, "tour"), path)
   end
 
   # Opens a multi-select's options, clicks some, and closes them

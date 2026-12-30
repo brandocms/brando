@@ -15,6 +15,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   alias Brando.EditSession
   alias Brando.RowsTest
   alias Brando.RowsTest.Brochure
+  alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias Yex.Text
 
@@ -71,12 +72,15 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   defp headings(view), do: Enum.map(posted(view), & &1["heading"])
 
-  # A change to one input, sent with all the others as `html` has them
+  # A change to one input, sent as `html` has the form
   defp change(view, path, value, html \\ nil) do
     path = ["brochure" | path]
     # A row that has been cleared has no inputs until it is started again
     keys = Enum.map(path, &Access.key(&1, %{}))
-    event = (html || render(view)) |> params() |> put_in(keys, value) |> Map.put("_target", path)
+
+    event =
+      (html || render(view)) |> params() |> put_in(keys, value) |> FormRows.one_input(path) |> Map.put("_target", path)
+
     view |> target() |> render_hook("validate", with_operation(event, view))
   end
 
@@ -118,13 +122,15 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   defp remove(view, index, html \\ nil) do
     path = ["brochure", "drop_sections_ids"]
-    event = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""]) |> Map.put("_target", path)
+    params = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""])
+    event = params |> FormRows.one_input(["brochure", "sections", to_string(index)]) |> Map.put("_target", path)
     view |> target() |> render_hook("validate", with_operation(event, view))
   end
 
   defp move(view, order, html \\ nil) do
     path = ["brochure", "sort_sections_ids"]
-    event = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1)) |> Map.put("_target", path)
+    params = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1))
+    event = params |> FormRows.new_order("brochure") |> Map.put("_target", path)
     view |> target() |> render_hook("validate", with_operation(event, view))
   end
 

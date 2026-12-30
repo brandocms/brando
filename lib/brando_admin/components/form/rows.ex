@@ -41,6 +41,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   alias BrandoAdmin.Components.Form.Rows.Grants
   alias Ecto.Changeset
   alias Phoenix.HTML.Form
+  alias Phoenix.LiveView.JS
 
   defstruct layer: %{},
             local: %{},
@@ -1008,6 +1009,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp rev(%Form{source: %Changeset{params: %{@rev => rev}}}), do: rev
   defp rev(_), do: nil
+
+  @doc """
+  What the entry form does on a change (`phx-change`): sends it, without the
+  rows it isn't in (`assets/src/hooks/Form/oneInput.js`).
+  """
+  def on_change, do: "brando:one-input" |> JS.dispatch() |> JS.push("validate")
 
   attr :id, :string, required: true
   attr :form, :any, required: true

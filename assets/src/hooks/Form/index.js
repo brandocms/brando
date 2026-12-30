@@ -1,6 +1,7 @@
 import tippy from 'tippy.js'
 import draftRecovery from './draftRecovery'
 import saveForm, { guardCollection } from './saveForm'
+import readForOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
@@ -51,6 +52,7 @@ export default (app) => ({
     })
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
+    this.stopReading = readForOneInput(this.$form)
     this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
@@ -317,6 +319,7 @@ export default (app) => ({
     this.$form.removeEventListener('submit', this.beforeCollection, true)
     this.el.removeEventListener('input', this.trackInput, true)
     this.el.removeEventListener('change', this.trackInput, true)
+    this.stopReading()
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()

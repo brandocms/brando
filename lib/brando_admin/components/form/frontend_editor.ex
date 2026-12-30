@@ -223,7 +223,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             phx-target={@myself}
             phx-submit="save"
             data-save-event="save_form"
-            phx-change="validate"
+            phx-change={Rows.on_change()}
             phx-auto-recover="recover_form"
             inert={!@blocks_ready?}
           >
