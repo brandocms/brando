@@ -619,18 +619,20 @@ defmodule Brando.LiveCase do
 
     * `:in` — the block's uid and field (`{uid, "blocks"}`), for one in a block;
     * `:rows` — the rows it is in: their keys, and in a block their names;
-    * `:list` — for a list's order, or the rows taken out: `{field, keys}`,
-      the rows its positions are of;
+    * `:list` — for a list's order, or a row taken out: `{field, %{order: keys,
+      moved: keys}}` or `{field, %{taken: key}}`, and in a block `{field, %{drawn:
+      keys}}`, the rows that the value has positions of;
     * `:follows` — the slugs the page made from it, by name;
     * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
   """
   def typed_input(name, value, opts \\ []) do
     {form, field} = opts[:in] || {"main", nil}
-    {list, drawn} = opts[:list] || {nil, nil}
+    {list, change} = opts[:list] || {nil, %{}}
 
-    %{
+    change
+    |> Map.new(fn {name, keys} -> {to_string(name), keys} end)
+    |> Map.merge(%{
       "list" => list,
-      "drawn" => drawn,
       "form" => form,
       "field" => field,
       "name" => name,
@@ -639,7 +641,7 @@ defmodule Brando.LiveCase do
       "follows" => opts[:follows] || %{},
       "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
       "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
-    }
+    })
   end
 
   @doc """

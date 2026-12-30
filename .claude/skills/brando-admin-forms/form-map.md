@@ -103,7 +103,7 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 ## Unsaved work that comes back
 
 `handle_event("recover_form"`, `"unstored"`, `take_waiting` (both have to be
-there, and the blocks), `take_typing`, `take_input`, `typing_taken`,
+there, and the blocks), `take_typing`, `take_input`, `change_rows`, `typing_taken`,
 `keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
 `available_fields`, `open_restored_copy`, `leave_copy`; another tab:
 `hand_over_tab`, `take_handed_copy`. The rest is in `Form.Drafts`,

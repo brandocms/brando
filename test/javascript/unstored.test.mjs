@@ -406,24 +406,42 @@ function rowsOf(owner, name, selector) {
   }
 }
 
-test("a list's order and the rows taken out say which rows their positions are of", () => {
+test("a drag says which rows are moved, and the order all of them have in the page", () => {
   const main = form()
   const buffer = unstored(() => main)
   const of = rowsOf(main, 'rowKey', '[data-row-key]')
-  // Dragged: the last row is the first in the page, with the position it was drawn at
+  // The last row dragged to the top. A row's number is its own, not its place
   const sorts = [2, 0, 1].map(index => {
-    of(index, `page[links][${index}][label]`, 'x')
-    return of(index, 'page[sort_links_ids][]', String(index), { type: 'hidden' })
+    of(index, `page[links][${index + 7}][label]`, 'x')
+    return of(index, 'page[sort_links_ids][]', String(index + 7), { type: 'hidden' })
   })
-  // A list has a button in each row, or a checkbox
-  const drops = [0, 1, 2].map(index => of(index, 'page[drop_links_ids][]', String(index), { type: 'button' }))
   buffer.typed(sorts[0], 's:1')
-  buffer.typed(drops[1], 's:2')
-  buffer.typed(drops[0], 's:3')
-  buffer.typed(of(2, 'page[drop_links_ids][]', '2', { type: 'checkbox', checked: false }), 's:4')
-  const sent = buffer.again().inputs.map(({ list, drawn, rows, value }) => ({ list, drawn, rows, value }))
-  const rows = { list: 'links', drawn: ['id-1', 'id-2', 'new-3'], rows: [] }
-  assert.deepEqual(sent, [['2', '0', '1'], ['1'], ['0'], []].map(value => ({ ...rows, value })))
+  const changes = () => buffer.again().inputs.map(({ list, order, moved, taken, rows }) => ({ list, order, moved, taken, rows }))
+  const order = ['new-3', 'id-1', 'id-2']
+  assert.deepEqual(changes(), [{ list: 'links', order, moved: ['new-3'], taken: undefined, rows: [] }])
+
+  // Another before that is stored: both of them are
+  buffer.typed(sorts[2], 's:2')
+  assert.deepEqual(changes(), [{ list: 'links', order, moved: ['new-3', 'id-2'], taken: undefined, rows: [] }])
+  buffer.clear()
+  buffer.typed(sorts[1], 's:3')
+  assert.deepEqual(changes().map(({ moved }) => moved), [['id-1']])
+})
+
+test('a row that is taken out is named', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  // A list has a button in each row, or a checkbox
+  const drops = [0, 1, 2].map(index => {
+    of(index, `page[links][${index}][label]`, 'x')
+    return of(index, 'page[drop_links_ids][]', String(index), { type: 'button' })
+  })
+  buffer.typed(drops[1], 's:1')
+  buffer.typed(drops[0], 's:2')
+  buffer.typed(of(2, 'page[drop_links_ids][]', '2', { type: 'checkbox', checked: false }), 's:3')
+  const sent = buffer.again().inputs.map(({ list, taken, order }) => [list, taken, order])
+  assert.deepEqual(sent, [['links', 'id-2', undefined], ['links', 'id-1', undefined], ['links', null, undefined]])
 })
 
 test("the rows of a block's table are moved and taken out the same way", () => {

@@ -6,6 +6,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   recovered after a reconnect, and the notice `Form.LooseRows` draws.
   """
 
+  alias Brando.Drafts.RecoveryEdit
   alias Brando.EditSession
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows, as: Registers
@@ -105,6 +106,16 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     work = %{work | "own" => own}
     edits = Recovery.edits(ctx, work, source: :restore, author: EntryRows.user_id(socket))
     {socket |> remember_places(ctx, work) |> EntryRows.submit(edits), Enum.map(gone, &location(ctx, &1))}
+  end
+
+  @doc """
+  What a page did to a list, `{address, value}` as a draft has it, done to the
+  rows there are now. `identity` names the input it came from.
+  """
+  def change(socket, edits, identity) do
+    edits = for {address, value} <- edits, do: %RecoveryEdit{address: address, value: value}
+    %{rows: work} = EditSession.Recovery.given(edits, nil)
+    EntryRows.submit(socket, socket |> EntryRows.context() |> Recovery.edits(work, source: :input, identity: identity))
   end
 
   defp location(ctx, operation) do

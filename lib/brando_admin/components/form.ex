@@ -8456,11 +8456,22 @@ defmodule BrandoAdmin.Components.Form do
       not input.named? ->
         {socket, apart ++ [apart(socket, input)]}
 
+      input.list ->
+        {change_rows(socket, input), apart}
+
       true ->
         event = TypedInput.event(input, socket.assigns.singular)
         {:noreply, socket} = event |> with_shown(socket) |> validate(socket)
         if typed_in?(socket, input), do: {socket, apart}, else: {socket, apart ++ [apart(socket, input)]}
     end
+  end
+
+  # A list's order, or a row taken out of it
+  defp change_rows(socket, input) do
+    drawn = socket.assigns[:rows]
+    socket = UnsavedRows.change(socket, TypedInput.edits(input), Map.take(input.stamp, [:stream, :sequence]))
+    changes = SharedText.row_changes(socket, EntryRows.fields(socket))
+    socket |> follow_changed_rows(drawn) |> apply_remote(changes) |> Drafts.dirty()
   end
 
   defp placed(socket, input), do: TypedInput.place(input, EntryRows.context(socket), socket.assigns.form.source)
@@ -8481,7 +8492,6 @@ defmodule BrandoAdmin.Components.Form do
 
   # A text that others may be typing in, in a document this page's is no part
   # of, keeps what it has
-  defp typed_in?(_socket, %{list: {_field, _keys}}), do: true
   defp typed_in?(_socket, %{column?: false}), do: true
   defp typed_in?(socket, %{address: ["rows" | _] = address, value: value}), do: EntryRows.holds?(socket, address, value)
   defp typed_in?(socket, %{address: address, value: value}), do: SharedText.holds?(socket, address, value)

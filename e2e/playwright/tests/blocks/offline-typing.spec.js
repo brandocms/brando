@@ -30,6 +30,17 @@ const addBlock = async (page, namespace, module) => {
   await page.getByRole('button', { name: module }).click()
 }
 
+// By its handle, to just above another
+const dragRow = async (page, row, above) => {
+  const from = await row.locator('.subform-handle').boundingBox()
+  const to = await above.locator('.subform-handle').boundingBox()
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
+  await page.mouse.move(to.x + to.width / 2, to.y - 6, { steps: 4 })
+  await page.mouse.up()
+}
+
 test('typing in every one of 41 blocks while offline is in each of them, once', async ({ page }) => {
   test.setTimeout(180000)
   await longPage(page, 40)
@@ -102,10 +113,18 @@ test('a row taken out while offline stays out, and typing in another is in that 
   await restoreConnection(page)
 
   await expect.poll(() => values(titles), { timeout: 15000 }).toEqual(['B', 'C, offline'])
+  await workStored(page)
+
+  await dropConnection(page)
+  await dragRow(page, rows.last(), rows.first())
+  await expect.poll(() => values(titles)).toEqual(['C, offline', 'B'])
+  await restoreConnection(page)
+  await workStored(page)
+  await expect.poll(() => values(titles)).toEqual(['C, offline', 'B'])
   await save(page)
   await syncLV(page)
   await open()
-  await expect.poll(() => values(titles)).toEqual(['B', 'C, offline'])
+  await expect.poll(() => values(titles)).toEqual(['C, offline', 'B'])
 })
 
 test('typing while offline is in the row its input was in then, not the one that was there before', async ({ page }) => {

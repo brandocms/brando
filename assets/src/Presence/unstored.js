@@ -63,8 +63,11 @@ function blockItems(input) {
   return items
 }
 
-// The order of a list's rows, and each one taken out, are positions in the
-// list as it was drawn. Which rows those are goes along.
+// A drag, and a row taken out: an input of the row, whose value is the row's
+// index. In an entry's list the rows are named, so that the server needs no index:
+// the ones that were moved and the order they have in the page now, or the one
+// that is taken out. In a block's table the indexes are the places the rows were
+// drawn in, and which rows those are goes along.
 const LIST_CHANGE = /^(.+)\[(sort|drop)_[^\]]+\]\[\]$/
 
 // `named`: how a row says its key, `row` in the entry's form and `tableRow` in
@@ -74,6 +77,7 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
   const row = prefix && input.closest(named.selector)
   if (!row) return null
   const drawn = []
+  const order = new Set()
   let list = null
   for (const el of input.form.elements) {
     if (!el.name?.startsWith(`${prefix}[`)) continue
@@ -82,8 +86,15 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
     if (its?.parentElement !== row.parentElement) continue
     list = field
     drawn[Number(index)] = its.dataset[named.key]
+    order.add(its.dataset[named.key])
   }
-  return list && { list, drawn, taken: change === 'drop' ? row.dataset[named.key] : null }
+  return list && { list, change, drawn, order: [...order], row: row.dataset[named.key] }
+}
+
+// The change as it is sent. `earlier` is one of the same list that isn't stored
+function told({ change, order, row }, earlier, takesOut) {
+  if (change === 'drop') return { taken: takesOut ? row : null }
+  return { order, moved: [...new Set([...(earlier?.moved || []), row])] }
 }
 
 // A transformer's card is in the entry's form, and every one of them gives its
@@ -120,7 +131,8 @@ function place(input, main) {
       // Positions among rows without names say nothing once they are drawn again
       const change = listChange(input)
       const rows = change && rowKeys(input, undefined, 1)
-      return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), change.taken] }
+      const taken = change?.change === 'drop' && change.row
+      return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), taken] }
     }
     const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
     // In a row without a name it is held by its index, and never put back by it
@@ -131,7 +143,7 @@ function place(input, main) {
   if (!uid || !/^(entry|child)_block\[/.test(name)) return null
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
   const change = listChange(input, TABLE_ROW)
-  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.taken] }
+  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.change === 'drop' && change.row] }
   const rows = blockItems(input)
   // Two variables of a block can have one key
   const at = name.match(/\[\d+\]/g) || []
@@ -184,8 +196,8 @@ export default function unstored(main, number = counter()) {
     const push = number()
     const inputs = held.map(([key, entry]) => {
       Object.assign(entry, { sent: push, refused: false })
-      const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
-      return { key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) }
+      const { input, sent, refused, ...typed } = entry
+      return { key, ...typed }
     })
     return { number: push, inputs }
   }
@@ -198,11 +210,13 @@ export default function unstored(main, number = counter()) {
     typed(input, stamp) {
       const at = placeOf(input)
       if (!at) return
-      const { form, field, rows, key, name, list, drawn, taken } = at
+      const { form, field, rows, key, name, list, change, drawn } = at
       // A row is taken out by a button or a checkbox of its own
-      const value = !taken ? valueOf(input) : input.type === 'checkbox' && !input.checked ? [] : [input.value]
+      const takesOut = input.type !== 'checkbox' || input.checked
+      const value = change !== 'drop' ? valueOf(input) : takesOut ? [input.value] : []
+      const rowsOfList = change && (form === 'main' ? told(at, entries.get(key), takesOut) : { drawn })
       entries.delete(key)
-      entries.set(key, { input, form, field, rows, list, drawn, name, value, stamp, sent: null })
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...(list && { list, ...rowsOfList }), sent: null })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`

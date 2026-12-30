@@ -569,7 +569,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
         list = fn change, positions ->
           name = "entry_block[block][#{change}_table_row_ids][]"
-          typed_input(name, positions, in: {c.uid, "blocks"}, list: {"table_rows", drawn})
+          typed_input(name, positions, in: {c.uid, "blocks"}, list: {"table_rows", %{drawn: drawn}})
         end
 
         # what the page did, one after the other

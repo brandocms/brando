@@ -158,9 +158,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     }
   end
 
-  # The page that had `html` is back, with typing in its rows the server had
-  # not stored: `{index, column, value}` of the sections, or the
-  # positions of `:sort` or `:drop`
+  # The page that had `html` is back, with what it did to its rows that the server
+  # had not stored: `{index, column, value}` of the sections, `{:sort, positions}`,
+  # the first of which was dragged there, or `{:drop, position}`
   defp returns(view, html, typed \\ []) do
     keys =
       for {_, row} <- Enum.sort_by(params(html)["brochure"]["sections"], &String.to_integer(elem(&1, 0))), do: key(row)
@@ -171,8 +171,13 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
           {index, column, value} ->
             typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
 
-          {change, positions} when change in [:sort, :drop] ->
-            typed_input("brochure[#{change}_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", keys})
+          {:sort, [first | _] = positions} ->
+            change = %{order: Enum.map(positions, &Enum.at(keys, &1)), moved: [Enum.at(keys, first)]}
+            typed_input("brochure[sort_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", change})
+
+          {:drop, position} ->
+            change = %{taken: Enum.at(keys, position)}
+            typed_input("brochure[drop_sections_ids][]", [to_string(position)], list: {"sections", change})
         end
       end
 
@@ -1048,8 +1053,18 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       kill_live(b)
       move(a, [2, 0, 1])
       b = open(c.conns.b, c.entry)
-      returns(b, page, drop: [1])
+      returns(b, page, drop: 1)
       ends_with(c, [a, b], ["Three", "One"], b)
+    end
+
+    test "a drag made offline leaves a colleague's in the same list as it is", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      move(a, [1, 2, 0])
+      b = open(c.conns.b, c.entry)
+      returns(b, page, sort: [2, 0, 1])
+      ends_with(c, [a, b], ["Three", "Two", "One"], b)
     end
 
     test "a drag made offline moves the row among those there are now", c do

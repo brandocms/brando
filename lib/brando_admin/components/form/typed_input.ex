@@ -8,8 +8,11 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:rows` — the rows it is in, from the outside in: their keys in the
       entry's form, and in a block every name the page has for each;
     * `:value` — as the form would send it;
-    * `:list` — for a list's order or the rows taken out of it, whose value is
-      positions: `{field, keys}`, the rows as the page had drawn them;
+    * `:list` — for a list's order or the rows taken out of it. In the entry's
+      form `{field, moves}`, each row that was moved with the one it is after now
+      (`[row, after]`), or `{field, row}`, the one that is taken out. In a block
+      `{field, keys}`, the rows as the page had drawn them, and the value is
+      positions among those;
     * `:follows` — the slugs beside it that the page made from it, by their
       field: they have no typing of their own, and go with their source;
     * `:stamp` — which input of the page it is, so that one that did arrive is
@@ -48,6 +51,14 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   def read(_input, _singular), do: []
 
   defp list(%{"list" => field, "drawn" => keys}) when is_binary(field) and is_list(keys), do: {field, keys}
+  defp list(%{"list" => field, "taken" => row}) when is_binary(field), do: {field, row}
+
+  # The other rows are where they are by now: only what was dragged is moved
+  defp list(%{"list" => field, "order" => order, "moved" => moved})
+       when is_binary(field) and is_list(order) and is_list(moved) do
+    {field, for([above, row] <- Enum.chunk_every([nil | order], 2, 1, :discard), row in moved, do: [row, above])}
+  end
+
   defp list(_input), do: nil
 
   defp follows(%{} = slugs) do
@@ -73,15 +84,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
         path
         |> params(rows, value)
         |> put_slugs(Enum.drop(path, -1), input.follows)
-        |> put_list(Enum.drop(path, -1), input.list)
     }
-  end
-
-  defp put_list(params, _above, nil), do: params
-
-  defp put_list(params, above, {field, keys}) do
-    rows = for {key, index} <- Enum.with_index(keys), into: %{}, do: {to_string(index), %{Rows.key_param() => key}}
-    put_in(params, above ++ [field], rows)
   end
 
   defp put_slugs(params, above, slugs),
@@ -207,12 +210,12 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp names(steps), do: Enum.map(steps, &to_string/1)
 
   @doc "What an input that has its place (`place/3`) did, `{address, value}` each, as a draft keeps it."
-  def edits(%{list: {_field, keys}, value: positions, address: ["rows", "order" | list] = order} = input) do
-    case list_change(keys, positions, input) do
-      {:order, rows} -> [{order, %{"moves" => for({row, anchor} <- Registers.moves(keys, rows), do: [row, anchor])}}]
-      {:without, rows} -> for(row <- rows, do: {["rows", "member" | list] ++ [row], %{"op" => "remove"}})
-    end
-  end
+  def edits(%{list: {_field, moves}, address: order}) when is_list(moves), do: [{order, %{"moves" => moves}}]
+
+  def edits(%{list: {_field, row}, address: ["rows", "order" | list]}) when is_binary(row),
+    do: [{["rows", "member" | list] ++ [row], %{"op" => "remove"}}]
+
+  def edits(%{list: {_field, _nothing}}), do: []
 
   def edits(%{address: ["rows", "leaf" | path] = address, value: value}) do
     {_row, column} = Enum.split(path, if(rem(length(path), 2) == 1, do: -1, else: -2))
@@ -224,18 +227,15 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp stored_value([column], value), do: %{column => value}
   defp stored_value([column, language | _], value), do: %{column => %{language => value}}
 
-  @doc "The rows a change of a list leaves, by their keys: `{list, the rows it leaves, the rows it was drawn with}`."
+  @doc """
+  The rows a change of a list in a block leaves, by their keys: `{list, the rows it
+  leaves, the rows it was drawn with}`.
+  """
   @spec rows_left(map()) :: {String.t(), [String.t()], [String.t()]}
   def rows_left(%{list: {field, keys}, value: positions} = input) do
-    case list_change(keys, positions, input) do
-      {:order, rows} -> {field, rows, keys}
-      {:without, rows} -> {field, keys -- rows, keys}
-    end
-  end
-
-  defp list_change(keys, positions, input) do
     chosen = for position <- List.wrap(positions), key = position(keys, position), do: key
-    {if(String.starts_with?(List.last(input.path), "sort_"), do: :order, else: :without), chosen}
+    sorts? = String.starts_with?(List.last(input.path), "sort_")
+    {field, if(sorts?, do: chosen, else: keys -- chosen), keys}
   end
 
   defp position(keys, position) do
