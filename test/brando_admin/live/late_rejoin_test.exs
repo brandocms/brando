@@ -6,7 +6,6 @@ defmodule BrandoAdmin.LateRejoinTest do
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
   import Brando.EditSessionRejoin
   import Brando.TwoArticleEditors
-  import Phoenix.LiveViewTest, only: [element: 2, has_element?: 2, render_click: 1]
 
   alias Brando.EditSession
 
@@ -24,6 +23,15 @@ defmodule BrandoAdmin.LateRejoinTest do
     refusing = shut_out(EditSession.ref_for(c.article), [c.a, c.b])
     for view <- [c.a, c.b], do: await(fn -> has_element?(view, "[data-testid=blocks-closed]") end)
     let_in(refusing)
+  end
+
+  # A save that finds the field closed, and can't get it in either
+  defp try_in_vain(c) do
+    kept_out = keep_out(EditSession.ref_for(c.article))
+    push_save(c.a, "article_form", %{"stay" => true})
+    settle(c.a)
+    refute_push_event(c.a, "b:submit", %{}, 0)
+    let_in(kept_out)
   end
 
   # A block Bob adds, seen by both
@@ -84,6 +92,36 @@ defmodule BrandoAdmin.LateRejoinTest do
 
     assert %{"one" => "<p>Ann's, by Bob</p>"} = texts(c.article)
     await(fn -> shown_text(c.a, "one") == "<p>Ann's, by Bob</p>" end)
+  end
+
+  test "a try that fails after a save makes no difference once the others are done", c do
+    unsaved_by_both(c)
+    close_both(c)
+    save(c.b)
+    type(c.b, "two", "<p>Bob's second</p>")
+    save(c.b)
+    GenServer.stop(c.b.pid)
+    kill_session(c.article)
+
+    try_in_vain(c)
+    save(c.a)
+
+    assert %{"one" => "<p>Ann's</p>", "two" => "<p>Bob's second</p>"} = texts(c.article)
+    await(fn -> shown_text(c.a, "two") == "<p>Bob's second</p>" end)
+  end
+
+  test "a try that fails after a save makes no difference to the others' session", c do
+    unsaved_by_both(c)
+    close_both(c)
+    save(c.b)
+    for uid <- ["one", "two"], do: type(c.b, uid, "<p>Bob's second</p>")
+    save(c.b)
+
+    try_in_vain(c)
+    save(c.a)
+
+    assert %{"one" => "<p>Bob's second</p>", "two" => "<p>Bob's second</p>"} = texts(c.article)
+    for uid <- ["one", "two"], do: await(fn -> shown_text(c.a, uid) == "<p>Bob's second</p>" end)
   end
 
   test "an editor whose page is late to the new session leaves what a colleague has written since", c do
