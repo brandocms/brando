@@ -452,8 +452,8 @@ test('what the server stores nowhere stays here until it is saved or corrected',
 })
 
 // Three rows of one list, that share a parent, and an input in a row of it
-function rowsOf(owner, name, selector) {
-  const list = { closest: () => null }
+function rowsOf(owner, name, selector, order = {}) {
+  const list = { closest: () => null, querySelector: () => order.drawn && { value: JSON.stringify(order.drawn) } }
   const keys = ['id-1', 'id-2', 'new-3']
   const drawn = keys.map(key => ({ dataset: { [name]: key }, parentElement: list }))
   return (index, ...args) => {
@@ -484,6 +484,34 @@ test("a drag says which rows are moved, and the order all of them have in the pa
   buffer.clear()
   buffer.typed(sorts[1], 's:3')
   assert.deepEqual(changes().map(({ moved }) => moved), [['id-1']])
+})
+
+// `rememberOrder` in hooks/shared/sorted.js says how the page had drawn the list
+// when it was dragged in
+test('a drag the page has been drawn with since is not made again with the next one', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const order = { drawn: ['id-1', 'id-2', 'new-3'] }
+  const of = rowsOf(main, 'rowKey', '[data-row-key]', order)
+  const drag = (...places) => {
+    main.elements.length = 0
+    const [sort] = places.map(index => {
+      of(index, `page[links][${index}][label]`, 'x')
+      return of(index, 'page[sort_links_ids][]', String(index), { type: 'hidden' })
+    })
+    return row => buffer.typed(places[0] === row ? sort : of(row, 'page[sort_links_ids][]', String(row), { type: 'hidden' }), 's:1')
+  }
+  const moved = () => buffer.again().inputs.map(({ moved }) => moved)
+  drag(2, 0, 1)(2)
+  // The answer hasn't come: both are to be made
+  drag(1, 2, 0)(1)
+  assert.deepEqual(moved(), [['new-3', 'id-2']])
+
+  buffer.clear()
+  drag(2, 0, 1)(2)
+  order.drawn = ['new-3', 'id-1', 'id-2']
+  drag(1, 2, 0)(1)
+  assert.deepEqual(moved(), [['id-2']])
 })
 
 test('a row that is taken out is named', () => {

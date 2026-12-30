@@ -98,13 +98,21 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
     drawn[Number(index)] = its.dataset[named.key]
     order.add(its.dataset[named.key])
   }
-  return list && { list, change, drawn, order: [...order], row: row.dataset[named.key] }
+  // The order the page had drawn the list in when it was dragged in
+  // (`rememberOrder` in hooks/shared/sorted.js)
+  const before = row.parentElement.querySelector?.(':scope > [data-drawn-order]')
+  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value), row: row.dataset[named.key] }
 }
 
-// The change as it is sent. `earlier` is one of the same list that isn't stored
-function told({ change, order, row }, earlier, takesOut) {
+const after = (order, row) => order[order.indexOf(row) - 1]
+
+// The change as it is sent. `earlier` is one of the same list that isn't stored.
+// What it moved is moved again, but for a row that the page has been drawn with in
+// its new place since: the server has that, and a colleague can have moved others.
+function told({ change, order, before, row }, earlier, takesOut) {
   if (change === 'drop') return { taken: takesOut ? row : null }
-  return { order, moved: [...new Set([...(earlier?.moved || []), row])] }
+  const moved = (earlier?.moved || []).filter(row => !before || after(before, row) !== after(earlier.order, row))
+  return { order, moved: [...new Set([...moved, row])] }
 }
 
 // A transformer's card is in the entry's form, and every one of them gives its
