@@ -144,9 +144,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         left = now |> stored(other) |> draft_leaves(),
         {{uid, address} = part, value} <- has,
         Ops.known?(ops, uid),
-        row_gone?(address, block_diff(state.ops, uid), block_diff(ops, uid)),
+        part in taken_parts(before, other) or row_gone?(address, block_diff(state.ops, uid), block_diff(ops, uid)),
         Map.fetch(left, part) != {:ok, value},
         do: "#{who}'s change #{n} takes #{inspect(part)} from #{other}: #{inspect(value)}, not #{inspect(left[part])}"
+  end
+
+  # What is kept of rows that were taken out, which nothing others do changes
+  defp taken_parts(work, who) do
+    for {uid, value} <- stored(work, who),
+        field <- value["fields"] || [],
+        field["taken"],
+        {part, _value} <- draft_leaves(%{uid => %{"fields" => [field]}}),
+        do: part
   end
 
   defp row_gone?(address, was, now) do
@@ -429,8 +438,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # The lists of a block, each with something to do to its rows
   defp lists(c, block, tag) do
-    List.flatten([table_rows(block, tag), identifiers(c, block), metas(block, tag), refs(c, block, tag)])
+    List.flatten([
+      variables(block),
+      table_rows(block, tag),
+      identifiers(c, block),
+      metas(block, tag),
+      refs(c, block, tag)
+    ])
   end
+
+  # An editor can delete one from a block, and fetch it from the module again. Of
+  # two with one key the other would have its name here.
+  defp variables(%{vars: [_ | _] = vars}),
+    do: if(vars == Enum.uniq_by(vars, & &1.key), do: [{[:vars], &List.delete_at(&1, 0)}], else: [])
+
+  defp variables(_block), do: []
 
   defp table_rows(%{table_rows: [row | _]}, tag) do
     cells = for var <- row.vars, do: %{var | id: nil, value: tag, table_row_id: nil}
@@ -533,6 +555,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       draft_problems(c, state),
       taken_out_problems(c, state),
       state.rows_lost,
+      rows_again_problems(c, state),
       rows_out_problems(c, state),
       if(rem(run, 4) == 0, do: save_problems(c, state), else: []),
       if(rem(run, 4) == 2, do: replaced_problems(c, state), else: []),
@@ -658,6 +681,37 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         without_place(value) != without_place(stored(gone, who)[uid]),
         do: "what #{who} had in #{uid}, which #{by} took out, is not all in their draft"
   end
+
+  # Somebody takes out a picture or a variable, picks or fetches it again under the
+  # name it had, and takes that out too: the others' drafts have what they had
+  defp rows_again_problems(c, %{ops: ops} = state) do
+    for {uid, _marks} <- ops.authors,
+        Ops.known?(ops, uid),
+        {path, [%{} = row | left] = rows} <- lists_of(block_diff(ops, uid)),
+        rows == Enum.uniq_by(rows, &Ops.lasting_name(&1, List.last(path))),
+        who <- state.accounts do
+      again = left ++ [Map.drop(row, ["value", "value_boolean", "config" | if(row["key"], do: ["id"], else: [])])]
+      path = if uid in ops.order, do: ["block" | path], else: path
+
+      [{:list, rows, left}, {:list, left, again}, {:list, again, left}]
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(state, fn {list, n}, state ->
+        {:ok, now} = Ops.apply_op(state.ops, {:set_field, uid, path, list, nil}, by(who, "again#{n}"))
+        {rows_lost(c, state, now, who, "again #{n}"), %{state | ops: now}}
+      end)
+      |> elem(0)
+    end
+  end
+
+  defp lists_of(params) do
+    galleries =
+      for %{"gallery" => %{"gallery_objects" => objects}} = ref <- List.wrap(params["refs"]),
+          do: {[{:at, "refs", Ops.row_key(ref, "refs"), []}, "gallery", "gallery_objects"], objects}
+
+    [{["vars"], params["vars"]} | galleries]
+  end
+
+  defp by(who, n), do: Authors.operation(who, :default, "#{who}:#{n}")
 
   # Put back by itself, all of a draft is there or it is refused, the block it is
   # in with it

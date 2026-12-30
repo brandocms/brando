@@ -140,16 +140,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
     gone =
       for {state, authors, remover} <- Ops.taken_out(state),
-          do: {state, authors, &(&1 != remover), &Map.put(&1, :gone?, true)}
+          do: {state, authors, &(elem(&1, 0) != remover), &Map.put(&1, :gone?, true)}
 
     rows =
-      for {state, authors, remover, written?} <- Ops.rows_out(state),
-          do: {state, authors, &(&1 != remover), &row_out(&1, written?)}
+      for {state, authors, remover, %{account: account, written?: written?}} <- Ops.rows_out(state),
+          elem(account, 0) != remover,
+          do: {state, authors, &(&1 == account), &row_out(&1, written?)}
 
-    for {state, authors, whose?, as_gone} <- [{state, authors, fn _author -> true end, & &1} | gone ++ rows],
+    for {state, authors, whose?, as_gone} <- [{state, authors, fn _account -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
         {author, _form} = account <- accounts(marks),
-        whose?.(author),
+        whose?.(account),
         reduce: %{} do
       work ->
         edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
