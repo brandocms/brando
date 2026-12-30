@@ -131,4 +131,41 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryVarAuthorizationTest do
     {:noreply, socket} = RenderVar.handle_event("select_image", %{"id" => to_string(c.third.id)}, socket)
     assert image_ids(socket.assigns.gallery) == [c.third.id]
   end
+
+  # Another editor's page shows the gallery as it was, and writes on what it is
+  describe "two editors" do
+    setup c do
+      put_test_env(:authorization_mode, :legacy)
+      mine = socket_as(insert_user(role: :editor), c.var, c.gallery)
+      Boundary.put_scope(nil)
+      %{mine: mine, fourth: Factory.insert(:image)}
+    end
+
+    test "both keep what they put in and take out", c do
+      theirs = c.mine
+      pick = &RenderVar.handle_event("select_image", %{"id" => to_string(&2.id), "pick" => "true"}, &1)
+      {:noreply, mine} = pick.(c.mine, c.third)
+      [first | _] = c.gallery.gallery_objects
+      {:noreply, _} = RenderVar.handle_event("remove_gallery_object", %{"id" => to_string(first.id)}, theirs)
+      {:noreply, _} = pick.(theirs, c.fourth)
+      # Picked by the other as well
+      {:noreply, _} = pick.(theirs, c.third)
+      [_, second | _] = Enum.map(c.gallery.gallery_objects, & &1.image_id)
+      assert image_ids(c.gallery) == [second, c.third.id, c.fourth.id]
+
+      # And taken out by the other as well
+      drop = %{"id" => to_string(c.first.id), "pick" => "false"}
+      {:noreply, mine} = RenderVar.handle_event("select_image", drop, mine)
+      assert Enum.map(mine.assigns.gallery.gallery_objects, & &1.image_id) == [second, c.third.id, c.fourth.id]
+      assert image_ids(c.gallery) == [second, c.third.id, c.fourth.id]
+    end
+
+    test "a gallery that is gone since is made anew", c do
+      Repo.delete_all(from(v in Var, where: v.gallery_id == ^c.gallery.id))
+      Repo.delete!(Repo.get!(Gallery, c.gallery.id))
+      {:noreply, mine} = RenderVar.handle_event("select_image", %{"id" => to_string(c.third.id)}, c.mine)
+      refute mine.assigns.gallery.id == c.gallery.id
+      assert image_ids(mine.assigns.gallery) == [c.first.id, Enum.at(c.gallery.gallery_objects, 1).image_id, c.third.id]
+    end
+  end
 end

@@ -23672,6 +23672,11 @@ msgstr ""
 msgid "The text is marked when you save the entry."
 msgstr ""
 
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "The text was not saved. Its image or video was removed from the gallery while you typed."
+msgstr ""
+
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "The thumbnail was set on the video it was picked for"

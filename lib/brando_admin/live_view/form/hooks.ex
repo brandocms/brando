@@ -337,8 +337,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
         route_image_update(socket, singular, target_id, full_path, image, :cont)
 
-      ["gallery", _schema, field_name] ->
-        update_gallery_image(socket, field_name, image)
+      ["gallery" | _] ->
+        update_gallery_image(socket, image)
 
       _ ->
         pending = Map.get(socket.assigns, :pending_block_image_updates, %{})
@@ -379,8 +379,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
         route_image_update(socket, singular, target_id, full_path, image, :deliver_pending)
 
-      ["gallery", _schema, field_name] ->
-        update_gallery_image(socket, field_name, image)
+      ["gallery" | _] ->
+        update_gallery_image(socket, image)
 
       _ ->
         deliver_pending_image(socket, image)
@@ -469,16 +469,9 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
-  defp update_gallery_image(socket, field_name, image) do
+  defp update_gallery_image(socket, image) do
     singular = socket.assigns.schema.__naming__().singular
-
-    send_update(BrandoAdmin.Components.Form.Input.Gallery,
-      id: "#{singular}_#{field_name}",
-      action: :update_image,
-      updated_image: image,
-      force_validation: true
-    )
-
+    send_update(BrandoAdmin.Components.Form, id: "#{singular}_form", event: "gallery_media_processed", media: image)
     {:halt, socket}
   end
 
@@ -897,8 +890,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       field: String.to_existing_atom(field),
       path: target_path(target),
       row_key: target["row_key"],
-      component_id: target["component_id"],
-      config_target: target["config_target"],
+      ref: target["upload_ref"],
       asset: refresh_processed_image(image)
     )
   end
@@ -918,16 +910,21 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       field: String.to_existing_atom(field),
       path: target_path(target),
       row_key: target["row_key"],
-      component_id: target["component_id"],
-      config_target: target["config_target"],
+      ref: target["upload_ref"],
       asset: video
     )
   end
 
-  defp deliver_asset(%{"kind" => "resource_gallery", "component_id" => component_id}, asset, _socket)
+  defp deliver_asset(%{"kind" => "resource_gallery", "component_id" => component_id} = target, asset, _socket)
        when is_struct(asset, Brando.Images.Image) or is_struct(asset, Brando.Videos.Video) do
     module = BrandoAdmin.Components.Form.Input.GalleryObjects
-    send_update(module, id: component_id, event: "upload_complete", asset: refresh_processed_image(asset))
+
+    send_update(module,
+      id: component_id,
+      event: "upload_complete",
+      ref: target["upload_ref"],
+      asset: refresh_processed_image(asset)
+    )
 
     if is_struct(asset, Brando.Images.Image) do
       PubSub.subscribe(Brando.pubsub(), Brando.Images.image_topic(asset.id))
@@ -1511,16 +1508,14 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   end
 
   # Another tab opened the entry (another editor's, or one that reconnected).
-  # Its form (`part: :fields`) gets our unsaved ENTRY FIELD values (title,
-  # slug, ...), addressed to it, and the field we are in. Its block fields
-  # (`part: :blocks`) need no values, since the edit session gives them their
-  # state, but get our current block focus: presence is event-driven, so the
-  # joiner would otherwise not see where we are until our next focus.
+  # The edit session gives it what is unsaved. We tell its form (`part:
+  # :fields`) the field we are in, and its block fields (`part: :blocks`) the
+  # block: presence is event-driven, so the joiner would otherwise not see
+  # where we are until our next focus.
   defp handle_hooks_block_sync_info({:editor_joined, %{tab: tab, part: :fields}}, socket) do
     if tab != BrandoAdmin.Presence.tab() do
       if schema = socket.assigns[:schema] do
         singular = schema.__naming__().singular
-        send_update(BrandoAdmin.Components.Form, id: "#{singular}_form", event: "ship_field_changes", to: tab)
         send_update(BrandoAdmin.Components.Form, id: "#{singular}_form", event: "reship_active_field")
       end
     end
@@ -1544,31 +1539,6 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
              label: socket.assigns[:current_focused_block_label],
              user_id: socket.assigns.current_user.id
            }}
-        )
-      end
-    end
-
-    {:halt, socket}
-  end
-
-  # Field sync: the entry fields another tab changed, or, addressed to this
-  # tab (`to`) when it joined, the unsaved values they hold. Two tabs of one
-  # editor sync like two editors.
-  defp handle_hooks_block_sync_info({:fields_shipped, %{tab: from} = msg}, socket) do
-    me = BrandoAdmin.Presence.tab()
-
-    if from != me and Map.get(msg, :to) in [nil, me] do
-      schema = socket.assigns[:schema]
-
-      if schema && sender_may_update?(socket, msg.user_id, schema) do
-        singular = schema.__naming__().singular
-        form_id = "#{singular}_form"
-
-        send_update(BrandoAdmin.Components.Form,
-          id: form_id,
-          event: "apply_remote_field_changes",
-          changes: msg.changes,
-          clocks: Map.get(msg, :clocks)
         )
       end
     end
@@ -1601,13 +1571,6 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   end
 
   defp handle_hooks_block_sync_info(_, socket), do: {:cont, socket}
-
-  # A value in this form comes only from someone who may change the entry: it
-  # is stored as this editor's when they save. The sender checks too.
-  defp sender_may_update?(%{assigns: %{current_user: %{id: id}}}, id, _schema), do: true
-
-  defp sender_may_update?(_socket, user_id, schema),
-    do: Brando.Authorization.Boundary.authorize(%{id: user_id}, :update, schema) == :ok
 
   defp send_to_block_fields(socket, opts) do
     schema = socket.assigns[:schema]

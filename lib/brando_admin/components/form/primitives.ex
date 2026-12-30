@@ -211,6 +211,7 @@ defmodule BrandoAdmin.Components.Form.Primitives do
       |> assign_new(:parent_form_id, fn -> nil end)
       |> assign_new(:subform_id, fn -> nil end)
       |> assign_new(:form_id, fn -> nil end)
+      |> assign_new(:row, fn -> nil end)
       |> assign_new(:compact, fn -> Keyword.get(assigns.opts, :compact, false) end)
       |> assign_new(:size, fn -> Keyword.get(assigns.opts, :size, "full") end)
       |> assign_new(:component_target, fn -> input_target(assigns.type) end)
@@ -239,6 +240,7 @@ defmodule BrandoAdmin.Components.Form.Primitives do
           parent_form={@parent_form}
           parent_form_id={@parent_form_id}
           subform_id={@subform_id}
+          row={@row}
           field={@field}
           label={@label}
           path={@path}

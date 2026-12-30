@@ -1,0 +1,587 @@
+defmodule BrandoAdmin.BlockSettlementTest do
+  # A save settles a change to a block when the write asked for it, the site's
+  # context returned it and the entry still has it once its callbacks have run.
+  # Whatever fails one of the three is still its author's unsaved work, in every
+  # editor's form. Two editors in an article whose context a test decides.
+  # Grouped, one at a time: ProposalFixtures' module saves broadcast to every
+  # open form
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.TwoArticleEditors
+
+  alias Brando.Content.Block
+  alias Brando.Content.Ref
+  alias Brando.EditSession
+  alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.SyncTest.Article
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.Drafts
+  alias Ecto.Changeset
+  alias Phoenix.LiveView.Socket
+
+  setup c do
+    put_test_env(:collaborative_text, c[:shared] || false)
+    two_editors(c)
+  end
+
+  test "a save that stores everything leaves nothing pending", c do
+    type(c.a, "one", "<p>One by Ann</p>")
+    describe(c.b, "two", "Two by Bob")
+    save(c.a)
+
+    assert stored(c.article) == [
+             {"one", nil, "<p>One by Ann</p>"},
+             {"two", "Two by Bob", "<p>two</p>"},
+             {"three", nil, "<p>three</p>"}
+           ]
+
+    assert %{authors: authors, diffs: diffs} = state(c.article)
+    assert {authors, diffs} == {%{}, %{}}
+  end
+
+  test "a field the site's code drops stays its author's unsaved work, and the next save stores it", c do
+    type(c.a, "one", "<p>One by Ann</p>")
+    describe(c.b, "one", "Described by Bob")
+    await(fn -> description(c.a, "one") == "Described by Bob" end)
+    in_context(c.a, &without(&1, "one", [:description]))
+    save(c.a)
+
+    assert hd(stored(c.article)) == {"one", nil, "<p>One by Ann</p>"}
+    assert unsaved(c.article, "one") == [c.bob.id]
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Bob" end)
+
+    save(c.a)
+    assert hd(stored(c.article)) == {"one", "Described by Bob", "<p>One by Ann</p>"}
+    assert unsaved(c.article, "one") == []
+  end
+
+  test "text in a ref the site's code drops keeps the ref's other settings as they are stored", c do
+    type(c.a, "one", "<p>One by Ann</p>")
+
+    in_context(c.a, &without(&1, "one", [:refs]))
+
+    # something else in the same ref is stored meanwhile
+    after_save(c.a, fn article, _user ->
+      [%{block: %{refs: [ref]}} | _] = EditSession.saved_rows(Article, article.id).blocks
+      ref |> Changeset.change(description: "Kept") |> Repo.update!()
+    end)
+
+    save(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, "one") == "<p>One by Ann</p>" end)
+
+    save(c.b)
+    assert hd(stored(c.article)) == {"one", nil, "<p>One by Ann</p>"}
+    assert hd(hd(EditSession.saved_rows(Article, c.article.id).blocks).block.refs).description == "Kept"
+    assert state(c.article).diffs == %{}
+  end
+
+  test "a value the site's code makes another settles it", c do
+    describe(c.a, "one", "described by ann")
+
+    in_context(
+      c.a,
+      &in_block(&1, "one", fn block -> Changeset.update_change(block, :description, fn d -> String.upcase(d) end) end)
+    )
+
+    save(c.a)
+
+    assert hd(stored(c.article)) == {"one", "DESCRIBED BY ANN", "<p>one</p>"}
+    assert unsaved(c.article, "one") == []
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "DESCRIBED BY ANN" end)
+  end
+
+  # A new block comes back with what it has not got left out
+  test "a value the site's code makes another settles it beside a new block too", c do
+    row = add_row!(c)
+    describe(c.a, "one", "described by ann")
+
+    in_context(
+      c.a,
+      &in_block(&1, "one", fn block -> Changeset.update_change(block, :description, fn d -> String.upcase(d) end) end)
+    )
+
+    save(c.a)
+    assert {"one", "DESCRIBED BY ANN", _} = hd(stored(c.article))
+    assert [_, _, _, {^row, _, _}] = stored(c.article)
+    assert state(c.article).authors == %{}
+  end
+
+  # Of a module with one block that comes with it
+  defp add_row!(c) do
+    row = Fixtures.module!(c.user, "Row", "<section>{{ content }}</section>", multi: true)
+    item = Fixtures.module!(c.user, "Item", "<p></p>", parent_id: row.id)
+    blocks(c.a, event: "insert_block", sequence: 3, module_id: row.id)
+    await(fn -> length(state(c.article).order) == 4 end)
+    [_, _, _, uid] = state(c.article).order
+    await(fn -> has_element?(c.a, "#entry_block_form-#{uid}") end)
+    blocks(c.a, event: "insert_block", parent_uid: uid, module_id: item.id, type: :module_entry, sequence: 0)
+    await(fn -> match?([_], state(c.article).child_order[uid]) end)
+    uid
+  end
+
+  test "a value a callback replaces after the write is unsaved again", c do
+    describe(c.a, "one", "Described by Ann")
+
+    after_save(c.a, fn _article, _user ->
+      Block |> Repo.get_by!(uid: "one") |> Changeset.change(description: "Replaced") |> Repo.update!()
+    end)
+
+    save(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Ann" end)
+  end
+
+  test "a new block the site's code leaves out stays new, with everybody's work in it", c do
+    blocks(c.a, event: "insert_block", sequence: 1, module_id: c.text_module.id)
+
+    await(fn -> length(state(c.article).order) == 4 end)
+    [_, uid | _] = state(c.article).order
+    await(fn -> has_element?(c.b, "#entry_block_form-#{uid}") end)
+    type(c.b, uid, "<p>New by Bob</p>")
+    await(fn -> shown_text(c.a, uid) == "<p>New by Bob</p>" end)
+
+    in_context(c.a, fn blocks -> Enum.reject(blocks, &(Changeset.get_field(&1, :block).uid == uid)) end)
+    save(c.a)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
+    assert %{order: ["one", ^uid, "two", "three"], statuses: %{^uid => :inserted}} = state(c.article)
+    assert unsaved(c.article, uid) == Enum.sort([c.ann.id, c.bob.id])
+
+    save(c.b)
+    assert [{"one", _, _}, {^uid, _, "<p>New by Bob</p>"}, _, _] = stored(c.article)
+    assert state(c.article).authors == %{}
+  end
+
+  test "a removal and a new order the site's code ignores are still to be saved", c do
+    blocks(c.a, event: "delete_block", uid: "one")
+
+    target = with_target(c.b, cid_of(c.b, "#article_form-blocks-blocks-wrapper"))
+    await(fn -> state(c.article).order == ["two", "three"] end)
+    await(fn -> not has_element?(c.b, "#entry_block_form-one") end)
+    render_hook(target, "reposition", %{"uid" => "three", "old" => 1, "new" => 0})
+    await(fn -> state(c.article).order == ["three", "two"] end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+
+    save(c.a)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
+    assert %{order: ["three", "two"], deleted: ["one"]} = state = state(c.article)
+    assert Ops.marks(state, "one").removed |> hd() |> Map.get(:author_id) == c.ann.id
+    assert Ops.marks(state, "three").place |> hd() |> Map.get(:author_id) == c.bob.id
+
+    save(c.b)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(three two)
+    assert %{authors: authors, deleted: []} = state(c.article)
+    assert authors == %{}
+  end
+
+  # Markup is a superuser's to change. A save by anyone else writes the block
+  # with the markup it had, and must not take the change for saved.
+  test "markup an editor may not save stays the superuser's unsaved work", %{article: article} = c do
+    icon =
+      Fixtures.module!(c.user, "Icon", "{% ref refs.icon %}",
+        refs: [Fixtures.ref("icon", %{type: "svg", data: %{code: "<svg><!-- module --></svg>"}})]
+      )
+
+    ref = %{"uid" => "icon-ref", "name" => "icon", "data" => %{"type" => "svg", "data" => %{"code" => "<svg></svg>"}}}
+
+    params = %{
+      "uid" => "icon",
+      "type" => "module",
+      "module_id" => icon.id,
+      "source" => to_string(Article.Blocks),
+      "refs" => [ref]
+    }
+
+    block = %Block{} |> Block.recursive_block_changeset(params, c.ann) |> Repo.insert!()
+    Repo.insert!(%Article.Blocks{entry_id: article.id, block_id: block.id, sequence: 3})
+    EditSession.sync_saved(article)
+    editor = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    d = open(log_in_user(Phoenix.ConnTest.build_conn(), editor), article)
+    code = ["entry_block", "block", "refs", "0", "data", "data", "code"]
+    stored = fn -> hd(List.last(EditSession.saved_rows(Article, article.id).blocks).block.refs).data.data.code end
+
+    await(fn -> has_element?(c.a, "#entry_block_form-icon") end)
+    set(c.a, "icon", code, "<svg><path/></svg>")
+    await(fn -> unsaved(article, "icon") == [c.ann.id] end)
+    describe(d, "one", "By an editor")
+    save(d)
+    assert hd(stored(article)) == {"one", "By an editor", "<p>one</p>"}
+    assert stored.() == "<svg></svg>"
+    assert unsaved(article, "icon") == [c.ann.id]
+    assert unsaved(article, "one") == []
+
+    save(c.a)
+    assert stored.() == "<svg><path/></svg>"
+    assert unsaved(article, "icon") == []
+  end
+
+  # A redirect takes the page away before it can capture again
+  test "a save that closes the form keeps what the site's code dropped in its author's recovery copy", c do
+    describe(c.a, "one", "Described by Ann")
+    describe(c.b, "two", "Described by Bob")
+    await(fn -> description(c.a, "two") == "Described by Bob" end)
+
+    in_context(c.a, fn blocks -> Enum.reduce(~w(one two), blocks, &without(&2, &1, [:description])) end)
+
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert unsaved(c.article, "one") == [c.ann.id]
+    assert unsaved(c.article, "two") == [c.bob.id]
+    await(fn -> description(c.b, "one") == "Described by Ann" end)
+
+    assert [copy] = copies(c.article, c.ann)
+
+    assert for(%{"block" => block} <- copy.payload["blocks"]["blocks"], do: block["description"]) == [
+             "Described by Ann",
+             nil,
+             nil
+           ]
+
+    assert copy.payload["main"]["title"] == "Blocks"
+  end
+
+  # What is typed while the save runs is on top of what it left
+  test "a change made during a save goes over the one the save dropped", c do
+    describe(c.a, "one", "First")
+    test = self()
+
+    in_context(c.a, &without(&1, "one", [:description]))
+
+    # The transaction is done by then: while it runs, no other page can read
+    giving_back(c.a, fn article ->
+      describe(c.b, "two", "By Bob meanwhile")
+      send(test, :written)
+      article
+    end)
+
+    save(c.a)
+    assert_received :written
+    assert unsaved(c.article, "one") == [c.ann.id]
+    assert unsaved(c.article, "two") == [c.bob.id]
+    describe(c.b, "one", "Over it")
+    await(fn -> description(c.a, "one") == "Over it" end)
+    assert unsaved(c.article, "one") == [c.bob.id]
+  end
+
+  describe "with two variables that share a key," do
+    setup c, do: {:ok, images: two_photos(c)}
+
+    test "one picked in the second during the save stays there", %{images: [first, second]} = c do
+      pick_photo(c.a, "photos", 1, first)
+      push_save(c.a, "article_form", %{"stay" => true})
+      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+      pick_photo(c.a, "photos", 1, second)
+      push_save(c.a, "article_form", %{"token" => token})
+      settle(c.a)
+
+      assert stored_photos(c.article) == [nil, first]
+      assert unsaved(c.article, "photos") == [c.ann.id]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [nil, second] end)
+      save(c.a)
+      assert stored_photos(c.article) == [nil, second]
+      assert state(c.article).authors == %{}
+    end
+
+    test "one the site's code drops from the second stays there", %{images: [first, second]} = c do
+      pick_photo(c.a, "photos", 0, first)
+      pick_photo(c.b, "photos", 1, second)
+      await(fn -> shown_photos(c.a) == [first, second] end)
+
+      without_last = fn vars -> List.update_at(vars, -1, &Changeset.delete_change(&1, :image_id)) end
+      in_context(c.a, &in_block(&1, "photos", fn block -> update_in(block.changes.vars, without_last) end))
+      save(c.a)
+      assert stored_photos(c.article) == [first, nil]
+      assert unsaved(c.article, "photos") == [c.bob.id]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [first, second] end)
+
+      save(c.b)
+      assert stored_photos(c.article) == [first, second]
+      assert state(c.article).authors == %{}
+    end
+
+    # A new block's variables have no ids
+    test "a new block has them each with its own, also after a pick during its first save", %{images: images} = c do
+      [first, second] = images
+      uid = insert_photos(c)
+      pick_photo(c.a, uid, 1, first)
+
+      push_save(c.a, "article_form", %{"stay" => true})
+      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+      pick_photo(c.a, uid, 0, second)
+      push_save(c.a, "article_form", %{"token" => token})
+      settle(c.a)
+
+      assert stored_photos(c.article, uid) == [nil, first]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [second, first] end)
+      save(c.a)
+      assert stored_photos(c.article, uid) == [second, first]
+      assert state(c.article).authors == %{}
+    end
+
+    test "one in a new block that a callback replaces is unsaved again", %{images: [first, second]} = c do
+      uid = insert_photos(c)
+      pick_photo(c.a, uid, 0, first)
+      await(fn -> shown_photos(c.b, uid) == [first, nil] end)
+      pick_photo(c.b, uid, 1, second)
+      await(fn -> shown_photos(c.a, uid) == [first, second] end)
+
+      after_save(c.a, fn _article, _user ->
+        [_, last] = Repo.preload(Repo.get_by!(Block, uid: uid), :vars).vars
+        last |> Changeset.change(image_id: first) |> Repo.update!()
+      end)
+
+      save(c.a)
+      assert stored_photos(c.article, uid) == [first, first]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [first, second] end)
+      save(c.b)
+      assert stored_photos(c.article, uid) == [first, second]
+      assert state(c.article).authors == %{}
+    end
+
+    defp insert_photos(c) do
+      module = Repo.get_by!(Block, uid: "photos").module_id
+      blocks(c.a, event: "insert_block", sequence: 0, module_id: module)
+      await(fn -> length(state(c.article).order) == 5 end)
+      [uid | _] = state(c.article).order
+      for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
+      uid
+    end
+  end
+
+  # The saver's own copy, written as the form closes
+  defp copied_blocks(c, user) do
+    assert [copy] = copies(c.article, user)
+    copy.payload["blocks"]["blocks"]
+  end
+
+  defp insert_text(view, c) do
+    known = state(c.article).order
+    blocks(view, event: "insert_block", sequence: 1, module_id: c.text_module.id)
+    await(fn -> length(state(c.article).order) > length(known) end)
+    [uid] = state(c.article).order -- known
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
+    uid
+  end
+
+  test "the saver's recovery copy has nothing others wrote in a block that is left out", c do
+    [anns, bobs] = for view <- [c.a, c.b], do: insert_text(view, c)
+    describe(c.a, anns, "Ann in hers")
+    type(c.b, anns, "<p>Bob in Ann's</p>")
+    describe(c.b, bobs, "Bob in his")
+    type(c.a, bobs, "<p>Ann in Bob's</p>")
+    describe(c.b, "two", "Bob in a saved one")
+    await(fn -> shown_text(c.a, anns) == "<p>Bob in Ann's</p>" and description(c.a, "two") == "Bob in a saved one" end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
+
+    copied = copied_blocks(c, c.ann)
+    refute inspect(copied, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
+    by_uid = Map.new(copied, &{&1["block"]["uid"], &1["block"]})
+    assert %{"description" => "Ann in hers", "module_id" => module_id, "refs" => [%{"name" => "body"}]} = by_uid[anns]
+    assert module_id == c.text_module.id
+
+    assert %{"module_id" => ^module_id, "refs" => [%{"data" => %{"data" => %{"text" => "<p>Ann in Bob's</p>"}}}]} =
+             by_uid[bobs]
+
+    # everybody's is still in the session
+    assert unsaved(c.article, anns) == Enum.sort([c.ann.id, c.bob.id])
+    await(fn -> shown_text(c.b, bobs) == "<p>Ann in Bob's</p>" and shown_text(c.b, anns) == "<p>Bob in Ann's</p>" end)
+  end
+
+  # What a slot takes in is of the kind that was picked for it, by whoever
+  test "the saver's recovery copy has what was put in a slot for media, with their other fields", c do
+    data = %{available_blocks: ["picture", "gallery"], template_picture: %{}, template_gallery: %{}}
+    slot = Fixtures.ref("it", %{type: "media", data: data})
+    module = Fixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
+    kept = %{"available_blocks" => ["picture", "gallery"], "template_picture" => %{}, "template_gallery" => %{}}
+    ref = %{"name" => "it", "data" => %{"type" => "media", "data" => kept}}
+
+    for uid <- ~w(hers his) do
+      refs = [Map.put(ref, "uid", uid <> "-ref")]
+      add_root!(c, %{"uid" => uid, "type" => "module", "module_id" => module.id, "refs" => refs})
+    end
+
+    pick(c.a, "hers", "gallery")
+    pick(c.b, "his", "picture")
+    alt = ~w(entry_block block refs 0 data data alt)
+    await(fn -> c.a |> render() |> form_params("#entry_block_form-his") |> get_in(alt) != nil end)
+    set(c.a, "his", alt, "Ann in his")
+    type_title(c.a, "By Ann")
+
+    in_update(c.a, &%{&1 | changes: %{}})
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert [copy] = copies(c.article, c.ann)
+    assert copy.payload["main"]["title"] == "By Ann"
+
+    data =
+      for %{"block" => %{"uid" => uid, "refs" => [ref]}} <- copy.payload["blocks"]["blocks"],
+          into: %{},
+          do: {uid, ref["data"]}
+
+    assert %{"type" => "gallery", "data" => %{"allowed_types" => ["image", "video"]}} = data["hers"]
+    assert %{"type" => "picture", "data" => %{"alt" => "Ann in his"}} = data["his"]
+  end
+
+  defp pick(view, uid, kind) do
+    slot = "#block-#{uid}-ref-media-wrapper"
+    await(fn -> has_element?(view, slot) end)
+    view |> with_target(cid_of(view, slot)) |> render_click("select_block", %{"block" => kind})
+    await(fn -> not has_element?(view, slot) end)
+  end
+
+  test "the saver's recovery copy of a removed row has what a colleague moved out of it", c do
+    c = two_rows(c)
+    drag(c.b, "x", {"left", 0}, {"right", 1})
+    await(fn -> Enum.map(shown_row(c.a, "right"), &elem(&1, 0)) == ~w(z x) end)
+    blocks(c.a, event: "delete_block", uid: "left")
+    await(fn -> state(c.article).order == ~w(one two three right) end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+    save(c.a, false)
+    assert_redirect(c.a)
+
+    copied =
+      for %{"block" => block} <- copied_blocks(c, c.ann), do: {block["uid"], Enum.map(block["children"], & &1["uid"])}
+
+    assert [{"one", []}, {"two", []}, {"three", []}, {"right", ~w(z x)}] = copied
+  end
+
+  # No content is known that can be saved and not copied. This is what one would cost.
+  defmodule Unwritable do
+    @moduledoc false
+    def changeset(%{block: %{uid: "one"}}, %{"block" => %{"description" => _}}, _user, _recursive?), do: raise("no copy")
+    def changeset(row, params, user, recursive?), do: Article.Blocks.changeset(row, params, user, recursive?)
+  end
+
+  describe "when a block can't be put in the saver's recovery copy," do
+    setup c do
+      describe(c.a, "one", "Can't be copied")
+      :ok
+    end
+
+    @tag :capture_log
+    test "the earlier copy stays, and the rest is in another one", c do
+      describe(c.a, "two", "Can be copied")
+      capture(c.a)
+      assert [earlier] = copies(c.article, c.ann)
+
+      # The form's save takes the names alone of its block fields. The copy it
+      # makes afterwards is written with their modules.
+      in_form(c.a, fn assigns ->
+        update_in(assigns.block_map, &Enum.map(&1, fn {name, _module, rows, opts} -> {name, Unwritable, rows, opts} end))
+      end)
+
+      in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+      save(c.a)
+      # the page is told to stay, and has the work in it
+      assert_push_event(c.a, "b:draft-reset", %{clean: false})
+      assert has_element?(c.a, ~s(.draft-save-state[data-state="error"]))
+      assert description(c.a, "one") == "Can't be copied"
+
+      assert {[%{payload: payload}], [rest]} = c.article |> copies(c.ann) |> Enum.split_with(&(&1.id == earlier.id))
+      assert payload == earlier.payload
+      descriptions = &for(%{"block" => block} <- &1["blocks"]["blocks"], do: block["description"])
+      assert descriptions.(payload) == ["Can't be copied", "Can be copied", nil]
+      assert descriptions.(rest.payload) == [nil, "Can be copied", nil]
+    end
+
+    @tag :capture_log
+    test "the earlier copy stays when nothing else is left, and the browser goes on", c do
+      capture(c.a)
+      assert [earlier] = copies(c.article, c.ann)
+      assigns = Brando.TransformerForms.form_assigns(c.a, "article_form")
+      authors = %{"one" => Ops.marks(state(c.article), "one")}
+      rows = EditSession.saved_rows(Article, c.article.id).blocks
+      left = %{rows: rows, left: [{{:set_field, "one", :no_path, "Can't be copied", nil}, authors}]}
+      socket = Drafts.saved(%Socket{assigns: assigns}, Repo.reload!(c.article), %{blocks_left: %{blocks: left}})
+
+      assert %{status: :error, id: id} = socket.assigns.draft
+      assert [["b:draft-reset", %{clean: false}]] = Phoenix.LiveView.Utils.get_push_events(socket)
+      assert [%{payload: payload}] = copies(c.article, c.ann)
+      assert payload == earlier.payload
+      # which the next one doesn't go over
+      assert id != earlier.id
+    end
+  end
+
+  describe "a context that gives the entry back without its blocks" do
+    setup c do
+      giving_back(c.a, &Repo.get!(Article, &1.id))
+      describe(c.a, "one", "Described by Ann")
+      :ok
+    end
+
+    test "leaves nothing of a save that stored everything", c do
+      type(c.b, "two", "<p>Two by Bob</p>")
+      await(fn -> shown_text(c.a, "two") == "<p>Two by Bob</p>" end)
+      save(c.a)
+      assert [{"one", "Described by Ann", _}, {"two", _, "<p>Two by Bob</p>"}, _] = stored(c.article)
+      assert state(c.article).authors == %{}
+    end
+
+    test "says nothing of a value a callback stores instead", c do
+      after_save(c.a, fn _article, _user ->
+        Block |> Repo.get_by!(uid: "one") |> Changeset.change(description: "Replaced") |> Repo.update!()
+      end)
+
+      save(c.a)
+      assert unsaved(c.article, "one") == [c.ann.id]
+      for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Described by Ann" end)
+    end
+  end
+
+  describe "is all stored, and leaves nothing pending," do
+    test "a region given another name", c do
+      region = Fixtures.ref("old", %{type: "blocks", data: %{module_set: "all"}})
+      module = Fixtures.module!(c.user, "Aside", "{% ref refs.new %}", refs: [region])
+
+      slot = %{
+        "uid" => "slot",
+        "type" => "slot",
+        "slot_kind" => "region",
+        "slot_name" => "old",
+        "slot_module_set" => "all"
+      }
+
+      add_root!(c, %{"uid" => "aside", "type" => "module", "module_id" => module.id, "children" => [slot]})
+      # the module's region has another name since
+      Ref |> Repo.get_by!(module_id: module.id) |> Changeset.change(name: "new") |> Repo.update!()
+      Brando.Cache.Query.evict_schema(Brando.Content.Module)
+
+      reply_to = %Phoenix.LiveComponent.CID{cid: cid_of(c.a, "#entry_block_form-aside")}
+      blocks(c.a, event: "remap_region", owner_uid: "aside", uid: "slot", name: "new", reply_to: reply_to)
+      await(fn -> unsaved(c.article, "slot") == [c.ann.id] end)
+      save(c.a)
+      assert Repo.get_by!(Block, uid: "slot").slot_name == "new"
+      assert state(c.article).authors == %{}
+      assert copies(c.article, c.ann) == []
+    end
+
+    # The module's refs in a list of their own order, which is not the stored one
+    @tag :shared
+    test "refs reset, or fetched, from the module", c do
+      ref = &Fixtures.ref(&1, %{type: "text", data: %{text: &1}})
+      module = Fixtures.module!(c.user, "Two", "{% ref refs.a %}{% ref refs.b %}", refs: [ref.("a"), ref.("b")])
+      add_root!(c, %{"uid" => "both", "type" => "module", "module_id" => module.id, "refs" => []})
+      config = &(c.a |> with_target(cid_of(c.a, "#entry_block_form-both")) |> render_hook(&1, %{}))
+
+      refs = fn ->
+        Repo.get_by!(Block, uid: "both") |> Repo.preload(:refs) |> Map.get(:refs) |> Enum.map(& &1.name) |> Enum.sort()
+      end
+
+      for event <- ~w(fetch_missing_refs reset_refs) do
+        config.(event)
+        await(fn -> unsaved(c.article, "both") == [c.ann.id] end)
+        save(c.a)
+        assert refs.() == ~w(a b)
+        assert state(c.article).authors == %{}
+      end
+    end
+  end
+end

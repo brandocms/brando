@@ -7,7 +7,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   use Gettext, backend: Brando.Gettext
   import Brando.EditSession.RowKey
-  import Phoenix.Component, only: [assign: 3]
+  import Phoenix.Component, only: [assign: 2, assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3]
 
   alias Brando.Authorization.Boundary
@@ -24,27 +24,106 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
-  # A creation has no primary key yet. Only this editor of the same form
-  # in the same site can reconnect to its private session.
+  @doc """
+  The edit session of what the form shows. The entry's, unless the form has one
+  for itself (`:private_session`): a new entry has no primary key yet, and a
+  revision's working copy is not what the others edit.
+  """
+  def session_ref(%{entry: %schema{}, private_session: id}) when is_binary(id), do: EditSession.ref(schema, id)
+  def session_ref(%{entry: entry}), do: EditSession.ref_for(entry)
+
+  # Only this editor of the same form in the same site can reconnect to a
+  # creation's private session.
   def new_creation(socket) do
     id = Ecto.UUID.generate()
     token = Phoenix.Token.sign(Brando.endpoint(), "entry creation", {creation_scope(socket), id})
-    socket |> assign(:creation_id, id) |> assign(:creation_token, token)
+    put_creation(socket, id, token)
+  end
+
+  defp put_creation(socket, id, token) do
+    socket
+    |> assign(:creation_id, id)
+    |> assign(:creation_token, token)
+    |> assign(:private_session, "new-" <> id)
   end
 
   def recover_creation(%{assigns: %{entry: %{id: nil}}} = socket, %{"__entry_creation" => token}) when is_binary(token) do
     scope = creation_scope(socket)
 
     case Phoenix.Token.verify(Brando.endpoint(), "entry creation", token, max_age: :infinity) do
-      {:ok, {^scope, id}} when id != socket.assigns.creation_id ->
-        {:ok, socket |> assign(:creation_id, id) |> assign(:creation_token, token)}
-
-      _ ->
-        :unchanged
+      {:ok, {^scope, id}} when id != socket.assigns.creation_id -> {:ok, put_creation(socket, id, token)}
+      _ -> :unchanged
     end
   end
 
   def recover_creation(_, _), do: :unchanged
+
+  @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/2`)."
+  def copy?(%{assigns: %{private_session: "copy-" <> _}}), do: true
+  def copy?(_), do: false
+
+  @doc """
+  The form shows a revision's working copy from here on. It leaves the entry's
+  session for one of its own, where its edits have an author and an order as
+  any do.
+
+  The copy keeps which operations of the entry's session it replaced
+  (`:replaced`): the ones this editor had seen in the entry's fields, and the
+  ones the blocks held. Its save settles those there too, and leaves what others
+  have done since. A recovery copy of a working copy names them, so the
+  boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
+  A server restart moves it for the blocks: another editor's page sends its
+  changes again as new operations, which the copy did not replace.
+  """
+  def open_copy(socket, copy \\ nil) do
+    replaced =
+      cond do
+        copy -> replaced(socket, &(Brando.Drafts.checksum(&1) in (copy["replaced"] || [])))
+        copy?(socket) -> socket.assigns.replaced
+        true -> replaced(socket, fn _operation -> true end)
+      end
+
+    socket |> detach() |> assign(replaced: replaced, private_session: "copy-" <> Ecto.UUID.generate())
+  end
+
+  @doc "What the working copy the form `form_id` shows replaced in the entry's session, or `nil`."
+  def replaced_by(form_id), do: Process.get({__MODULE__, form_id})[:replaced]
+
+  @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
+  def show_entry(socket), do: assign(socket, private_session: nil, replaced: nil, working_copy: nil)
+
+  @doc "The block fields are taken out of the form, without a chance to leave the session of its working copy."
+  def leave_blocks(%{assigns: assigns} = socket) do
+    session = if copy?(socket), do: EditSession.whereis(session_ref(assigns))
+    if session, do: for(%{name: field} <- assigns.form_blueprint.blocks, do: EditSession.leave(session, field))
+    socket
+  end
+
+  defp replaced(%{assigns: assigns} = socket, seen?) do
+    session = EditSession.whereis(EditSession.ref_for(assigns.entry))
+    fields = if copy?(socket), do: session_operations(session), else: operations(socket)
+
+    %{
+      fields: for({key, %{operation: operation}} <- fields, seen?.(operation), into: %{}, do: {key, operation}),
+      blocks: for(id <- block_operations(session, assigns.form_blueprint.blocks), seen?.(id), into: MapSet.new(), do: id)
+    }
+  end
+
+  defp session_operations(session) do
+    case session && EditSession.text(session, :operations) do
+      %{} = operations -> operations
+      _ -> %{}
+    end
+  end
+
+  defp block_operations(nil, _blocks), do: []
+
+  defp block_operations(session, blocks) do
+    for %{name: field} <- blocks,
+        {:ok, %{state: state}} <- [EditSession.fetch(session, field)],
+        id <- Ops.operation_ids(state),
+        do: id
+  end
 
   defp creation_scope(%{assigns: assigns}),
     do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
@@ -59,12 +138,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def identity(_), do: nil
 
-  def join(%{assigns: %{entry: %{id: id} = entry, blocks_detached?: false}} = socket) do
+  def join(%{assigns: %{entry: %{id: id} = entry}} = socket) do
     creation = socket.assigns[:creation_id]
     old = membership(socket)
 
-    with true <- connected?(socket) and (not is_nil(id) or not is_nil(creation)),
-         {:ok, member} <- authorized(socket, new_member(socket, entry, creation)),
+    with true <- connected?(socket) and (not is_nil(id) or not is_nil(socket.assigns[:private_session])),
+         {:ok, member} <- authorized(socket, new_member(socket, entry)),
          writable = can_edit?(member),
          opts = join_options(member, creation, writable, held(member, old)),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
@@ -88,27 +167,33 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp held(%{ref: ref} = member, %{ref: ref} = old), do: visible(member, old.operations)
 
-  # The first successful insert changes the session key. Transfer only
-  # this creation's outstanding edits, with their original identities, and
-  # which stored row each added one is.
-  defp held(%{ref: ref} = member, %{created_ref: ref} = old) do
+  # The first save of a new entry or a working copy changes the session key.
+  # What the form has open goes by the names of its rows, so which stored row
+  # each added one is goes along. So do a creation's outstanding edits, with
+  # their original identities. What a copy's save left is in its recovery copy
+  # (`remaining/3`), a row it didn't store too.
+  defp held(%{ref: ref} = member, %{saved_ref: ref} = old) do
     added = Map.filter(old.operations, fn {_, held} -> held[:row_id] != nil end)
-    visible(member, Map.merge(added, private_edits(old)))
+
+    if old.replaced,
+      do: visible(member, Map.reject(added, fn {_, held} -> held.pending? end)),
+      else: visible(member, Map.merge(added, private_edits(old)))
   end
 
   defp held(_, _), do: %{}
 
-  defp new_member(socket, entry, creation) do
-    bound? = not is_nil(entry.id) and Brando.config(:collaborative_text) == true
+  defp new_member(socket, entry) do
+    bound? = is_nil(socket.assigns[:private_session]) and Brando.config(:collaborative_text) == true
 
     %{
       id: socket.assigns.id,
       user: socket.assigns.current_user,
       entry: entry,
-      ref: if(entry.id, do: EditSession.ref_for(entry), else: EditSession.ref(entry.__struct__, "new-#{creation}")),
+      ref: session_ref(%{entry: entry, private_session: socket.assigns[:private_session]}),
       form: socket.assigns.form_blueprint,
       frontend: socket.assigns[:frontend_edit],
       fields: Inputs.describe(socket),
+      replaced: socket.assigns[:replaced],
       bound?: bound?,
       operations: %{}
     }
@@ -176,19 +261,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  # A working copy replaces the operations this editor had seen when
-  # opening it. Subsequent edits retain their identity across a restart.
-  def detach_for_copy(socket, copy \\ nil) do
-    replaced =
-      for {key, %{operation: op}} <- operations(socket),
-          is_nil(copy) or Brando.Drafts.checksum(op) in (copy["replaced"] || []),
-          into: %{},
-          do: {key, op}
-
-    socket |> assign(:replaced_operations, replaced) |> detach()
-  end
-
-  def detach(socket) do
+  defp detach(socket) do
     if member = Process.delete({__MODULE__, socket.assigns.id}) do
       Process.demonitor(member.monitor, [:flush])
       Process.delete({__MODULE__, :monitor, member.monitor})
@@ -285,7 +358,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def committed(socket, entry, {receipts, operations}) do
     if member = membership(socket) do
       current = %{member | operations: visible(member, operations || member.operations)}
-      remember(if is_nil(member.entry.id), do: Map.put(current, :created_ref, EditSession.ref_for(entry)), else: current)
+      remember(Map.put(current, :saved_ref, EditSession.ref_for(entry)))
     end
 
     assign(socket, :saved_operations, receipts)
@@ -295,31 +368,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     Map.filter(member.operations, fn {_, held} -> Entry.authored?(held, member.user.id) end)
   end
 
-  # A revision is detached from the session. Compare just this form's
-  # edits against the return from the context and the row after callbacks.
-  # A partial copy should restore only the inputs that are still missing.
-  def remaining(%{assigns: %{working_copy: revision}} = socket, saved, _main, save) when not is_nil(revision) do
-    with {:ok, member} <- authorized(socket, new_member(socket, socket.assigns.entry, nil)),
-         true <- can_edit?(member) do
-      submitted = save.changeset
-      previous = Changeset.change(submitted.data)
-      edits = Inputs.replacements(member, previous, submitted, Map.keys(submitted.changes), :restore)
+  # What is left of a working copy is all its recovery copy holds. The rest of
+  # the form is the entry's by now.
+  def remaining(%{assigns: %{private_session: "copy-" <> _}} = socket, saved, _main) do
+    pending =
+      for {key, held} <- uncovered(socket, saved),
+          reduce: %{},
+          do: (acc -> overlay_field({key, Brando.Drafts.Params.snapshot(held.value)}, acc, :partial))
 
-      pending =
-        for %{key: key, value: value} <- edits,
-            not Inputs.matches?(saved, key, value),
-            not accepted?(save, save.written, key) or Text.stored(save.written, key) != Text.stored(saved.data, key),
-            reduce: %{} do
-          acc -> overlay_field({key, Brando.Drafts.Params.snapshot(value)}, acc, :partial)
-        end
-
-      if pending != %{}, do: {pending, []}
-    else
-      _ -> nil
-    end
+    if pending != %{}, do: {pending, []}
   end
 
-  def remaining(socket, saved, main, _save) do
+  def remaining(socket, saved, main) do
     edits = uncovered(socket, saved)
 
     if map_size(edits) > 0 do
@@ -434,7 +494,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     actions = hidden_actions(socket, member)
     params = Map.merge(params, actions)
-    omitted = received ++ hidden_edits(member, params, actions)
+    omitted = received ++ hidden_edits(socket, member, params, actions)
 
     {private, comparison} =
       Enum.reduce(omitted, {params, params}, fn key, {private, comparison} ->
@@ -471,10 +531,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # Once hidden, a peer's operation is no longer in this replica. A
   # delayed capture can still contain it. An explicit local action on a
-  # hidden sibling, by contrast, remains in the replica until saved.
-  defp hidden_edits(nil, _, _), do: []
+  # hidden sibling, by contrast, remains in the replica until saved. In a
+  # working copy's session there is no peer: what it hides is the revision's.
+  defp hidden_edits(_, nil, _, _), do: []
+  defp hidden_edits(%{assigns: %{private_session: "copy-" <> _}}, _, _, _), do: []
 
-  defp hidden_edits(member, params, actions) do
+  defp hidden_edits(_socket, member, params, actions) do
     for field <- Inputs.omitted(member),
         not Map.has_key?(actions, to_string(field)),
         {:ok, value} <- [Map.fetch(params, to_string(field))],
@@ -982,7 +1044,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           Map.put(acc, field, value)
       end)
 
-    for {field, value} <- values, do: %{field: field, value: value, assoc?: false, ordered?: true}
+    for {field, value} <- values, do: %{field: field, value: value}
   end
 
   defp permitted(socket, member, values, versions \\ nil) do

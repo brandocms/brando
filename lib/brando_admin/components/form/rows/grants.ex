@@ -5,16 +5,19 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
 
   An entry's lists are its embeds and the associations its form can write:
   those the Blueprint casts, and those a form draws. A one-to-one relation is
-  a list of at most one row. The blocks and an entry's alternates are not
-  among them. A list is the same on every form of the schema, whatever draws
-  it: an inline subform, a transformer, a picker or a component of the site's
-  own.
+  a list of at most one row, and so is a gallery field, whose row is the
+  gallery and has a list of its pictures. The blocks and an entry's alternates
+  are not among them. A list is the same on every form of the schema, whatever
+  draws it: an inline subform, a transformer, a picker or a component of the
+  site's own.
   """
 
   alias Brando.Blueprint.Forms.Subform
   alias Brando.Blueprint.Relations
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Rows
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Association
 
@@ -30,12 +33,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
 
     for field <- row_fields(schema, Enum.map(all, & &1.name)), into: %{} do
       input = Enum.find(drawn, &(&1.name == field))
-      {field, list(schema, field, input, Enum.filter(all, &(&1.name == field)), is_nil(blueprint), [])}
+      {field, list(schema, field, input, Enum.filter(all, &(&1.name == field)), is_nil(blueprint), {[], []})}
     end
   end
 
-  defp row_fields(schema, drawn),
-    do: schema.__schema__(:embeds) ++ Enum.filter(schema.__schema__(:associations), &rows?(schema, &1, drawn))
+  defp row_fields(schema, drawn) do
+    schema.__schema__(:embeds) ++
+      Enum.filter(schema.__schema__(:associations), &rows?(schema, &1, drawn)) ++ Rows.galleries(schema)
+  end
 
   # A row is told by its id
   defp rows?(schema, field, drawn) do
@@ -51,16 +56,17 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
   # Whether the schema's own changeset takes the rows
   defp casts?(schema, field) do
     match?(%{type: :entries}, relation(schema, field)) or match?(%{opts: %{cast: true}}, relation(schema, field)) or
-      schema.__schema__(:embed, field) != nil
+      schema.__schema__(:embed, field) != nil or field in Rows.galleries(schema)
   end
 
   # A plain Ecto schema has no Blueprint relations
   defp relation(schema, field),
     do: if(function_exported?(schema, :__naming__, 0), do: Relations.__relation__(schema, field))
 
-  # `everywhere` are the inputs of every form that has the list, and `above`
-  # the schemas of the rows around it: a tree's rows hold rows of their own kind
-  defp list(schema, field, input, everywhere, any?, above) do
+  # `everywhere` are the inputs of every form that has the list, `above` the
+  # schemas of the rows around it, as a tree's rows hold rows of their own kind,
+  # and `inputs` the inputs those rows are drawn by
+  defp list(schema, field, input, everywhere, any?, {above, inputs_above}) do
     relation = schema.__schema__(:embed, field) || schema.__schema__(:association, field)
     %{related: related, cardinality: cardinality, on_replace: on_replace} = relation
     sub_fields = sub_fields(input)
@@ -69,6 +75,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
     any? = any? or (input != nil and (not match?(%Subform{}, input) or input.component != nil))
     stored = stored_columns(relation)
     inputs = Map.new(sub_fields, &{column(related, &1.name), &1})
+    around = List.wrap(input) ++ inputs_above
 
     %{
       schema: related,
@@ -87,7 +94,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
       columns: stored ++ virtual_columns(relation),
       stored: stored,
       pick: pick(schema, field, everywhere),
-      nested: nested_lists(relation, inputs, declared, any?, [schema | above]),
+      around: around,
+      nested: nested_lists(relation, inputs, declared, any?, {[schema | above], around}),
       sort: control_param(schema, field, :sort_param),
       drop: control_param(schema, field, :drop_param)
     }
@@ -109,21 +117,31 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
 
   # The row of a many_to_many is the entry it points to, and has no inputs here
   defp kind(%Association.ManyToMany{}), do: :links
+  defp kind(%Association.BelongsTo{}), do: :gallery
   defp kind(%Association.Has{}), do: :assoc
   defp kind(_), do: :embed
 
   defp stored_columns(%Association.ManyToMany{}), do: []
+  defp stored_columns(%Association.BelongsTo{}), do: [:config_target]
+
+  # Whoever put a picture in a gallery is its creator, whoever saves it
+  defp stored_columns(%Association.Has{related: GalleryObject}), do: [:image_id, :video_id, :creator_id, :config]
 
   defp stored_columns(%Association.Has{related: related, related_key: owner}) do
-    skipped = [:id, owner | @system] ++ related.__schema__(:embeds)
+    skipped = [:id, owner | @system] ++ related.__schema__(:embeds) ++ gallery_keys(related)
     skipped = if sequenced?(related), do: [:sequence | skipped], else: skipped
-    galleries = Rows.galleries(related)
-    (related.__schema__(:fields) -- (skipped ++ Map.values(galleries))) ++ Map.keys(galleries)
+    related.__schema__(:fields) -- skipped
   end
 
-  defp stored_columns(%{related: related}),
-    do: related.__schema__(:fields) -- (related.__schema__(:primary_key) ++ related.__schema__(:embeds))
+  defp stored_columns(%{related: related}) do
+    related.__schema__(:fields) --
+      (related.__schema__(:primary_key) ++ related.__schema__(:embeds) ++ gallery_keys(related))
+  end
 
+  # A gallery is a list, and its key follows from it
+  defp gallery_keys(schema), do: Enum.map(Rows.galleries(schema), &schema.__schema__(:association, &1).owner_key)
+
+  defp virtual_columns(%{related: related}) when related in [Gallery, GalleryObject], do: []
   defp virtual_columns(%Association.ManyToMany{}), do: []
   defp virtual_columns(%{related: related}), do: related.__schema__(:virtual_fields) -- [:marked_as_deleted]
 
@@ -145,9 +163,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
   # The lists in a row: those its own changeset casts
   defp nested_lists(%Association.ManyToMany{}, _, _, _, _), do: %{}
 
-  defp nested_lists(%{related: related}, inputs, declared, any?, above) do
+  defp nested_lists(%{related: related}, inputs, declared, any?, {schemas, _} = above) do
     for field <- row_fields(related, []), into: %{} do
-      spec = if related not in above, do: nested_list(related, field, inputs, declared, any?, above)
+      spec = if related not in schemas, do: nested_list(related, field, inputs, declared, any?, above)
       {field, spec || :tree}
     end
   end
@@ -166,7 +184,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
 
   def spec_in(parent, field) do
     case parent.nested do
-      %{^field => :tree} -> nested_list(parent.schema, field, parent.inputs, [], parent.any?, [])
+      %{^field => :tree} -> nested_list(parent.schema, field, parent.inputs, [], parent.any?, {[], parent.around})
       %{^field => spec} -> spec
       _ -> nil
     end
@@ -185,11 +203,11 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
 
   defp conditional?(opts), do: is_tuple(opts[:hidden]) or is_function(opts[:hidden], 1) or is_tuple(opts[:show_if])
 
-  # A media input names its relation, and writes the foreign key. A gallery is
-  # written as a whole, under its own name.
+  # A media input names its relation, and writes the foreign key. A gallery's
+  # names the list.
   defp column(schema, name) do
     case schema.__schema__(:association, name) do
-      %Association.BelongsTo{owner_key: key} -> if(is_map_key(Rows.galleries(schema), name), do: name, else: key)
+      %Association.BelongsTo{owner_key: key} -> if(name in Rows.galleries(schema), do: name, else: key)
       _ -> name
     end
   end
@@ -232,6 +250,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
     cond do
       is_nil(spec) -> :unknown
       hd(list) not in grants.offered or not spec.offered? -> :foreign
+      Enum.any?(spec.around, &LockedFields.locked_input?(&1, grants.superuser?)) -> :locked
       kind != :leaf -> :write
       true -> column_access(grants, spec, Rows.column(name))
     end

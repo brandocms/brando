@@ -3270,7 +3270,10 @@ defmodule E2EFixtureController do
   defp seed_media(conn, type, target, names, params) do
     allow_sandbox(conn)
     user = get_admin_user()
-    assets = Enum.map(names, &seed_asset(type, target, &1, user))
+    seed = &seed_asset(type, target, &1, user)
+    # A gallery can hold one image twice
+    seeded = if type == "gallery", do: names |> Enum.uniq() |> Map.new(&{&1, seed.(&1)}), else: %{}
+    assets = Enum.map(names, &(seeded[&1] || seed.(&1)))
     asset = if type == "gallery", do: seed_gallery(target, assets), else: hd(assets)
 
     with %{"schema" => schema, "id" => id} <- params["entry"] do

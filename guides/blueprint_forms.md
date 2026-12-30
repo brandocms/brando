@@ -147,6 +147,16 @@ entry's first save. A custom control can also set an omitted field on
 the server. Brando keeps that change in the author's copy and checks
 their permissions again on restore.
 
+A block's fields, its place and its removal are saved when your context
+wrote them and the entry still has them after its callbacks. A change that
+your context leaves out, or that the saving editor may not make, stays unsaved
+in every open form, as the work of whoever made it, until a save stores it. That
+includes a change your context turns back into the value there was, such as a
+trailing space it trims. If your context stores another value than the one it was
+given, the forms show the stored one. Return the entry with its blocks, as the
+generated functions do: without them, any other value that is stored counts as
+one that replaced the editor's, whose change then stays unsaved.
+
 Edits made while a save is being written or after another editor opened
 a revision as a working copy stay in the editor for the next save. This
 also applies when the editor takes over the working copy in another tab
@@ -187,8 +197,10 @@ around it.
   typed. Restoring it applies that to the rows there are by then.
 * What you pick in a multi-select over a join table, or as a related entry, is
   a row too. If two editors pick the same thing, it is picked once.
-* A gallery in a row travels as one value. If two editors change the same
-  gallery, the last change wins.
+* The pictures of a gallery are rows too, and so are those of a gallery on the
+  entry itself. An image used twice is two pictures, each with its own place,
+  caption and alt text. Two editors who pick the same image at the same moment
+  get it twice. In a gallery in a block they get it once.
 * A relation that the form's `query` leaves out is left alone, on the screen and
   by a save.
 
@@ -199,7 +211,7 @@ cast and validated with its row, and its input is empty again after a save.
 
 When the entry's language changes, everyone editing that row stays together.
 Translations with their own IDs have separate sessions, as do new entries
-before their first save.
+before their first save and a revision someone has opened as a working copy.
 
 Route editors of the same entry to the same node. Their session runs in
 memory on that node. Sites and environments have separate sessions.

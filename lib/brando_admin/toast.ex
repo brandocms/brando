@@ -24,6 +24,17 @@ defmodule BrandoAdmin.Toast do
     })
   end
 
+  @doc """
+  Tells the editor in this tab that the caption, alt text or settings they saved
+  go nowhere: the image or video was taken out of the gallery while they typed.
+  """
+  def picture_gone(socket) do
+    Phoenix.LiveView.push_event(socket, "b:toast", %{
+      level: :error,
+      message: gettext("The text was not saved. Its image or video was removed from the gallery while you typed.")
+    })
+  end
+
   def send(payload, opts \\ %{type: :mutation, level: :success})
 
   def send(payload, %{type: :mutation} = opts) do

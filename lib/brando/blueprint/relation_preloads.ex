@@ -8,7 +8,7 @@ defmodule Brando.Blueprint.RelationPreloads do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Brando.Blueprint.Assets
+  alias Brando.Blueprint.AssetPreloads
   alias Brando.Blueprint.Relations
 
   @preload_relation_types [:belongs_to, :has_many, :has_one, :many_to_many]
@@ -60,7 +60,8 @@ defmodule Brando.Blueprint.RelationPreloads do
 
   defp preload_relation(%{name: name}, _parent_schema), do: name
 
-  defp asset_preloads(schema), do: Enum.map(Assets.__assets__(schema), & &1.name)
+  # As an entry's own: a gallery comes with its pictures
+  defp asset_preloads(schema), do: schema |> AssetPreloads.for_schema() |> Enum.reverse()
 
   # An `:entries` relation's join rows come with their identifiers, as the
   # entry's own do (`Brando.Content.Identifier.preloads_for/1`): the

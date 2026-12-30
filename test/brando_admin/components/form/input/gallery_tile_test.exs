@@ -13,7 +13,6 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.Gallery
   alias BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig
-  alias BrandoAdmin.Components.Form.Input.Gallery.Thumb
   alias BrandoAdmin.Components.Form.Input.Gallery.Tile
   alias Ecto.Changeset
   alias Phoenix.Component
@@ -99,7 +98,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
           target: @myself,
           save_event: "save_object_text",
           close_event: "close_text_editor",
-          params: %{index: 0, kind: :alt}
+          params: %{key: "id-11", kind: :alt}
         })
 
       doc = Floki.parse_fragment!(html)
@@ -128,49 +127,33 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
 
   describe "gallery field" do
     test "opening a caption patches only its own tile and skips the other row's inputs", ctx do
-      field = gallery_socket(ctx).assigns.field
-      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: @myself}}
-      {:ok, socket} = Gallery.update(%{id: "photos", field: field, opts: []}, socket)
+      socket = gallery_socket(ctx, %{myself: @myself, text_editor: nil})
 
       {full, prints, components} =
         Diff.render(socket, Gallery.render(socket.assigns), Diff.new_fingerprints(), Diff.new_components())
 
       socket = %{socket | assigns: %{socket.assigns | __changed__: %{}}}
-      {:noreply, socket} = Gallery.handle_event("open_text_editor", %{"index" => 0, "kind" => "caption"}, socket)
+      {:noreply, socket} = Gallery.handle_event("open_text_editor", %{"key" => "id-11", "kind" => "caption"}, socket)
       {patch, _, _} = Diff.render(socket, Gallery.render(socket.assigns), prints, components)
       full = Jason.encode!(full)
       patch = Jason.encode!(patch)
 
-      assert patch =~ "photos-tile-0-caption-editor"
+      assert patch =~ "project_photos-tile-id-11-caption-editor"
 
-      for marker <- ["photos-tile-1", "[gallery_objects][1][video_id]"] do
+      for marker <- ["project_photos-tile-id-12", "[gallery_objects][1][video_id]"] do
         assert full =~ marker
         refute patch =~ marker
       end
     end
 
-    test "media lookup matches the first object by kind and id, ignoring blanks", ctx do
-      image = %GalleryObject{image_id: ctx.image.id, image: ctx.image}
-      video = %GalleryObject{video_id: ctx.image.id}
-      copy = %{image | config: %{"alt" => "Another placement"}}
-      index = Thumb.index([video, image, copy])
-      id = to_string(ctx.image.id)
-      row = fn image, video -> to_form(%{"image_id" => image, "video_id" => video}, as: "row") end
-
-      assert Thumb.find(index, row.(id, "")) == image
-      assert Thumb.find(index, row.("", id)) == video
-      assert Thumb.find(index, row.(id, id)) == video
-      assert Thumb.find(index, row.("", nil)) == nil
-      assert Thumb.find(index, row.("pending", "")) == nil
-    end
-
-    test "nested rows keep their form positions and persistent ids while media arrives out of order", ctx do
-      [image, video] = gallery_socket(ctx).assigns.gallery_objects
+    test "each picture is drawn in its row, by its key, with its own media", ctx do
+      again = %GalleryObject{image_id: ctx.image.id, image: ctx.image, config: %{"alt" => "Again"}}
 
       rows = [
-        Changeset.cast(%{video | id: 42}, %{"_persistent_id" => "7"}, []),
-        Changeset.change(%GalleryObject{}),
-        Changeset.cast(image, %{"_persistent_id" => "3"}, [])
+        Changeset.cast(%GalleryObject{id: 42, video_id: ctx.video.id, video: ctx.video}, %{"_persistent_id" => "7"}, []),
+        Changeset.cast(again, %{"_persistent_id" => "3", "_key" => "new-a"}, []),
+        # Stored since it was put in: its element stays
+        Changeset.cast(%{again | id: 43, config: %{}}, %{"_persistent_id" => "4", "_row_name" => "new-b"}, [])
       ]
 
       gallery = Changeset.put_assoc(Changeset.change(%GallerySchema{}), :gallery_objects, rows)
@@ -181,27 +164,27 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
         |> Changeset.put_assoc(:photos, gallery)
         |> to_form(as: "page[items][2]", id: "page_items_8")
 
-      {:ok, socket} =
-        Gallery.update(%{id: "photos", field: form[:photos], opts: [layout: :list]}, %Phoenix.LiveView.Socket{})
+      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, myself: @myself}}
+      {:ok, socket} = Gallery.update(%{id: "photos", field: form[:photos], opts: [layout: :list]}, socket)
+      doc = render_component(&Gallery.render/1, socket.assigns) |> Floki.parse_fragment!()
 
-      assigns = Map.merge(socket.assigns, %{myself: @myself, gallery_objects: [image, video]})
-      doc = render_component(&Gallery.render/1, assigns) |> Floki.parse_fragment!()
+      figures = Floki.find(doc, "figure.gallery-object")
+      assert Floki.attribute(figures, "id") == ["photos-picture-id-42", "photos-picture-new-a", "photos-picture-new-b"]
+      assert Floki.attribute(figures, "data-key") == ["id-42", "new-a", "id-43"]
+      assert Floki.attribute(figures, "data-id") == Enum.map([ctx.video.id, ctx.image.id, ctx.image.id], &to_string/1)
+      assert figures |> hd() |> Floki.text() =~ ctx.video.title
+      assert figures |> Enum.at(1) |> Floki.text() =~ "Again"
+      refute figures |> Enum.at(2) |> Floki.text() =~ "Again"
 
-      [first, pending, last] = Floki.find(doc, "figure.gallery-object")
-      assert Floki.attribute(first, "data-id") == [to_string(ctx.video.id)]
-      assert Floki.text(first) =~ ctx.video.title
-      assert Floki.find(pending, ".gallery-object-list-row") == []
-      assert Floki.attribute(last, "data-index") == ["2"]
-      assert Floki.attribute(last, "ul", "id") == ["page_items_8_photos_0_gallery_objects_3-menu"]
+      prefix = "page[items][2][photos][gallery_objects]"
+      assert Floki.attribute(doc, "input[name='#{prefix}[0][_persistent_id]']", "value") == ["7"]
+      assert Floki.attribute(doc, "input[name='#{prefix}[0][id]']", "value") == ["42"]
+      assert Floki.attribute(doc, "input[name='#{prefix}[1][_key]']", "value") == ["new-a"]
+      assert Floki.attribute(doc, "input[name='#{prefix}[1][config][alt]']", "value") == ["Again"]
 
-      prefix = "page[items][2][photos]"
-      assert Floki.attribute(doc, "figure input[name='#{prefix}[sort_gallery_object_ids][]']", "value") == ~w(0 1 2)
-      assert Floki.attribute(doc, "input[name='#{prefix}[gallery_objects][0][_persistent_id]']", "value") == ["7"]
-      assert Floki.attribute(doc, "input[name='#{prefix}[gallery_objects][0][id]']", "value") == ["42"]
-      assert Floki.attribute(doc, "input[name='#{prefix}[gallery_objects][0][config][autoplay]']", "value") == ["true"]
-
-      assert Floki.attribute(doc, "#page_items_8_photos_0_gallery_objects_3_image_id", "name") ==
-               ["#{prefix}[gallery_objects][2][image_id]"]
+      assert Floki.attribute(doc, "#page_items_8_photos_0_gallery_objects_3_image_id", "name") == [
+               "#{prefix}[1][image_id]"
+             ]
     end
 
     test "the grid renders the tile and the open popover for its object", ctx do
@@ -210,7 +193,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
       html =
         render_component(&Gallery.gallery_object/1, %{
           id: "project_photos",
-          gallery_object: object,
+          placement: %{key: "id-1", name: "id-1", object: object},
           index: 0,
           preview_layout: :grid,
           editing: :caption,
@@ -235,10 +218,9 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
       html =
         render_component(&Gallery.gallery_object/1, %{
           id: "project_photos",
-          gallery_object: object,
+          placement: %{key: "id-1", name: "id-1", object: object},
           index: 0,
           preview_layout: :list,
-          row_id: "project_photos_0_gallery_objects_0",
           myself: @myself
         })
 
@@ -246,47 +228,46 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
       assert html =~ "Placed alt"
     end
 
-    test "saving a caption writes rich text to the image's config title", ctx do
-      socket = gallery_socket(ctx)
-
-      {:noreply, socket} =
-        Gallery.handle_event(
-          "save_object_text",
-          %{"index" => 0, "kind" => "caption", "value" => "<p><em>New</em> caption</p>"},
-          socket
-        )
-
+    test "saving a caption writes rich text to the image's config title, and nothing else", ctx do
+      params = %{"key" => "id-11", "kind" => "caption", "value" => "<p><em>New</em> caption</p>"}
+      {:noreply, socket} = Gallery.handle_event("save_object_text", params, gallery_socket(ctx))
       assert socket.assigns.text_editor == nil
-      assert put_config(0) == %{"title" => "<p><em>New</em> caption</p>", "credits" => "Kept"}
+      assert put_config("id-11") == %{"title" => "<p><em>New</em> caption</p>"}
     end
 
     test "saving alt text stores it plain; empty removes the override", ctx do
+      save = fn socket, kind, value ->
+        {:noreply, socket} =
+          Gallery.handle_event("save_object_text", %{"key" => "id-11", "kind" => kind, "value" => value}, socket)
+
+        socket
+      end
+
       socket = gallery_socket(ctx)
+      save.(socket, "alt", "  A <b>  ")
+      assert put_config("id-11") == %{"alt" => "A <b>"}
 
-      {:noreply, socket} =
-        Gallery.handle_event("save_object_text", %{"index" => 0, "kind" => "alt", "value" => "  A <b>  "}, socket)
+      # There is no caption to take away
+      save.(socket, "caption", "<p></p>")
+      refute_receive {:phoenix, :send_update, _}
 
-      assert put_config(0) == %{"alt" => "A <b>", "credits" => "Kept"}
-
-      {:noreply, _socket} =
-        Gallery.handle_event("save_object_text", %{"index" => 0, "kind" => "caption", "value" => "<p></p>"}, socket)
-
-      assert put_config(0) == %{"alt" => "A <b>", "credits" => "Kept"}
+      [object, video] = pictures(ctx)
+      socket = gallery_socket(ctx, %{}, [%{object | config: %{"alt" => "A <b>"}}, video])
+      save.(socket, "alt", " ")
+      assert put_config("id-11") == %{"alt" => nil}
     end
 
     test "a video's caption is its config caption; it has no alt text", ctx do
       socket = gallery_socket(ctx)
+      params = %{"key" => "id-12", "kind" => "caption", "value" => "<p>Tour</p>"}
+      {:noreply, socket} = Gallery.handle_event("save_object_text", params, socket)
+      assert put_config("id-12") == %{"caption" => "<p>Tour</p>"}
 
-      {:noreply, socket} =
-        Gallery.handle_event("save_object_text", %{"index" => 1, "kind" => "caption", "value" => "<p>Tour</p>"}, socket)
-
-      assert put_config(1) == %{"caption" => "<p>Tour</p>", "autoplay" => true}
-
-      assert {:noreply, ^socket} = Gallery.handle_event("open_text_editor", %{"index" => 1, "kind" => "alt"}, socket)
+      assert {:noreply, ^socket} = Gallery.handle_event("open_text_editor", %{"key" => "id-12", "kind" => "alt"}, socket)
     end
 
     test "the view switch is the admin's choice and does not touch the gallery", ctx do
-      socket = Component.assign(gallery_socket(ctx), preview_layout: :list, text_editor: %{index: 0, kind: :alt})
+      socket = Component.assign(gallery_socket(ctx), preview_layout: :list, text_editor: %{key: "id-11", kind: :alt})
 
       {:noreply, socket} = Gallery.handle_event("set_gallery_view", %{"view" => "grid"}, socket)
       assert socket.assigns.preview_layout == :grid
@@ -351,8 +332,9 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
       end
 
       params = %{"title" => ~s|<p onclick="x()"><em>A</em></p>|, "alt" => "Alt", "credits" => "", "loop" => "true"}
-      assert save_config(socket, 0, params) == %{"title" => "<p><em>A</em></p>", "alt" => "Alt"}
-      assert save_config(socket, 0, %{"title" => "<p></p>"}) == %{}
+      assert save_config(socket, "id-11", params) == %{"title" => "<p><em>A</em></p>", "alt" => "Alt", "credits" => nil}
+      # What stays as it was isn't sent: a colleague can have changed it meanwhile
+      assert save_config(socket, "id-11", %{"title" => "<p></p>", "credits" => "Kept"}) == %{}
     end
 
     test "video toggles keep edits, distinguish false from inherited and reset individually", ctx do
@@ -368,7 +350,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
       assert socket.assigns.form[:autoplay].value == false
       assert Map.take(socket.assigns.form.source, Map.keys(edits)) == edits
 
-      assert save_config(socket, 1, Map.merge(edits, %{"autoplay" => "false", "loop" => "true", "alt" => "Alt"})) ==
+      assert save_config(socket, "id-12", Map.merge(edits, %{"autoplay" => "false", "loop" => "true", "alt" => "Alt"})) ==
                %{
                  "title" => "<Title>",
                  "caption" => "<p>Film</p>",
@@ -379,53 +361,58 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
 
       {:noreply, socket} = ObjectConfig.handle_event("reset_override", %{"field" => "autoplay"}, socket)
       assert socket.assigns.form[:autoplay].value == nil
-      assert save_config(socket, 1, %{"quality" => "", "caption" => "<p></p>"}) == %{}
+      assert save_config(socket, "id-12", %{"quality" => "", "caption" => "<p></p>"}) == %{"autoplay" => nil}
     end
   end
 
   defp config_assigns(ctx, index) do
-    {:noreply, socket} = Gallery.handle_event("open_config_modal", %{"index" => index}, gallery_socket(ctx))
+    key = Enum.at(["id-11", "id-12"], index)
+    {:noreply, socket} = Gallery.handle_event("open_config_modal", %{"key" => key}, gallery_socket(ctx))
     object = socket.assigns.config_modal
 
     %{
-      id: "project_photos-#{object.type}-config-#{index}",
+      id: "project_photos-#{object.type}-config-#{key}",
       object: object,
       gallery_id: "project_photos",
       current_user: ctx.user
     }
   end
 
-  defp save_config(socket, index, params) do
+  defp save_config(socket, key, params) do
     ObjectConfig.handle_event("save_config", %{"config" => params}, socket)
 
     assert_receive {:phoenix, :send_update,
-                    {{Gallery, "project_photos"},
-                     %{event: "update_object_config", gallery_object_index: ^index, config: config}}}
+                    {{Gallery, "project_photos"}, %{event: "update_object_config", key: ^key, config: config}}}
 
     config
   end
 
-  defp gallery_socket(ctx) do
+  defp pictures(ctx) do
+    [
+      %GalleryObject{id: 11, image_id: ctx.image.id, image: ctx.image, sequence: 0, config: %{"credits" => "Kept"}},
+      %GalleryObject{id: 12, video_id: ctx.video.id, video: ctx.video, sequence: 1, config: %{"autoplay" => true}}
+    ]
+  end
+
+  defp gallery_socket(ctx, assigns \\ %{}, pictures \\ nil) do
     gallery = %GallerySchema{
+      id: 7,
       config_target: "gallery:Brando.MigrationTest.ProjectUpdate1:photos",
-      gallery_objects: [
-        %GalleryObject{image_id: ctx.image.id, image: ctx.image, sequence: 0, config: %{"credits" => "Kept"}},
-        %GalleryObject{video_id: ctx.video.id, video: ctx.video, sequence: 1, config: %{"autoplay" => true}}
-      ]
+      gallery_objects: pictures || pictures(ctx)
     }
 
     form = to_form(Changeset.change(%ProjectUpdate1{photos: gallery}), as: "project")
-
-    %Phoenix.LiveView.Socket{}
-    |> Component.assign(:field, form[:photos])
-    |> Component.assign(:path, [])
-    |> Component.assign(:form_id, "project_form")
-    |> Component.assign(:gallery_objects, gallery.gallery_objects)
-    |> Component.assign(:text_editor, %{index: 0, kind: :caption})
+    editor = %{key: "id-11", kind: :caption}
+    socket = %Phoenix.LiveView.Socket{assigns: Map.merge(%{__changed__: %{}, text_editor: editor}, assigns)}
+    inputs = %{id: "project_photos", field: form[:photos], opts: [], form_id: "project_form", current_user: ctx.user}
+    {:ok, socket} = Gallery.update(inputs, socket)
+    socket
   end
 
-  defp put_config(index) do
-    assert_receive {:phoenix, :send_update, {{Form, "project_form"}, %{action: :put_gallery, gallery: gallery}}}
-    gallery.gallery_objects |> Enum.at(index) |> Map.get(:config)
+  # The settings that the form is told of, for the picture `key`
+  defp put_config(key) do
+    assert_receive {:phoenix, :send_update, {{Form, "project_form"}, %{action: :edit_rows, field: :photos, ops: ops}}}
+    assert [{:put, ^key, %{config: config}}] = ops
+    config
   end
 end

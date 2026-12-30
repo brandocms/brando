@@ -3017,8 +3017,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     * `:block_target` — `{module, id}` of the editing component (required)
     * `:old_image_id` — pass when the edit replaces an existing image ref
     * `:gallery_object` — the gallery object the edit replaces the image of,
-      `%{gallery_object_id: id | nil, placement: {type, id, placement}}`;
-      handed back with the new copy (`image_editor_new_copy`)
+      `%{gallery_object_id: id | nil, placement: {type, id, placement}, uid: uid}`,
+      with its override's uid; handed back with the new copy
+      (`image_editor_new_copy`)
   """
   def push_image_editor_init(socket, image, opts) do
     form_update =

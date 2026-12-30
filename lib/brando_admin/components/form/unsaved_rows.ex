@@ -107,9 +107,23 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   @doc "This editor goes back to a copy's work, on the rows there are now."
   def restore(socket, work, opts \\ [author?: true]) do
     ctx = socket |> EntryRows.context() |> Recovery.naming(work)
-    work = %{work | "own" => Enum.filter(List.wrap(work["own"]), &available?(ctx, &1))}
+    work = %{work | "own" => available(ctx, List.wrap(work["own"]))}
     author = if opts[:author?], do: EntryRows.user_id(socket)
     socket |> remember_places(ctx, work) |> EntryRows.submit(Recovery.edits(ctx, work, source: :restore, author: author))
+  end
+
+  # A new picture in a gallery is nothing without its image or video
+  defp available(ctx, own) do
+    {own, gone} = Enum.split_with(own, &available?(ctx, &1))
+    row = &{&1["list"], &1["row"]}
+    pictures = for operation <- gone, picture?(ctx, operation), do: row.(operation)
+    added = for %{"op" => "add"} = operation <- own, row.(operation) in pictures, do: row.(operation)
+    Enum.reject(own, &(row.(&1) in added))
+  end
+
+  defp picture?(ctx, operation) do
+    {:leaf, list, _, _} = Recovery.key(ctx, operation)
+    Rows.spec(ctx, list).schema == Brando.Galleries.GalleryObject
   end
 
   # A picked asset can be in the trash, or gone, since the copy was made

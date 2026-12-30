@@ -1,274 +1,231 @@
 defmodule BrandoAdmin.Components.Form.RemoteFieldChangesTest do
+  # Another editor's change to a field arrives from the entry's edit session
+  # (`apply_remote/3`). What follows it here: the rich-text editor, the open
+  # preview, the blocks that read the field, and the relation it names.
   use ExUnit.Case, async: true
+  use Brando.ConnCase
 
+  alias Brando.Blueprint.Forms, as: BlueprintForms
+  alias Brando.Factory
+  alias Brando.Pages.Page
+  alias Brando.RichTextRows.Entry
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.SharedText
   alias Ecto.Changeset
   alias Phoenix.Component
 
-  defmodule Entry do
+  setup do
+    user = Factory.insert(:random_user, role: :superuser)
+    image = Factory.insert(:image, creator: user, path: "images/meta/first.jpg")
+    page = Factory.insert(:page, creator: user, meta_image_id: image.id)
+    parent = Factory.insert(:page, creator: user, title: "Example Hotel")
+    {:ok, user: user, page: %{page | meta_image: image}, parent: parent}
+  end
+
+  defmodule UriLink do
     use Ecto.Schema
 
-    embedded_schema do
-      field :title, :string
-      field :body, :string
-      field :caption, :string
+    schema "example_links" do
+      belongs_to :page, Brando.Pages.Page, foreign_key: :page_uri, references: :uri, type: :string
     end
 
-    def __rich_text_fields__, do: [:body, :caption]
+    # What the form asks of a Blueprint
+    def __traits__, do: []
+    def changeset(link, params, _user), do: Changeset.cast(link, params, [:page_uri])
   end
 
-  defmodule Hotel do
-    use Ecto.Schema
+  defp socket(%schema{} = entry, user, assigns \\ []) do
+    singular = schema |> Module.split() |> List.last() |> String.downcase()
 
-    schema "example_hotels" do
-      field :title, :string
-      belongs_to :cover, Brando.Images.Image
-    end
-
-    def __image_fields__, do: [%{name: :cover}]
-  end
-
-  defp socket(assigns \\ []) do
-    entry = %Entry{id: "entry-1", title: "Stored title", body: "<p>Stored body</p>", caption: "<p>Caption</p>"}
-    changeset = Changeset.change(entry, body: "<p>Local draft</p>")
-
-    Component.assign(
-      %Phoenix.LiveView.Socket{},
-      Keyword.merge(
-        [
-          schema: Entry,
-          entry: entry,
-          singular: "entry",
-          current_user: %{id: 1, role: :editor},
-          form: Component.to_form(changeset, as: "entry"),
-          tiptap_epoch: "mounted-form",
-          dirty_fields: [],
-          synced_values: %{},
-          unshipped_fields: MapSet.new(),
-          replaced_values: %{},
-          held_remote: %{},
-          field_clocks: %{},
-          live_preview_active?: false,
-          updated_entry_assocs: %{},
-          blocks_wanting_entry: %{},
-          # The transport carries a schema's collections. These plain columns
-          # stand in for one: applying a change is the same whatever it holds.
-          collection_fields: [:title, :body, :caption, :cover_id]
-        ],
-        assigns
-      )
-    )
-  end
-
-  test "remote field messages apply their list of changes without replacing untouched rich text" do
-    changes = [%{field: :title, value: "Remote title", assoc?: false, clock: {1, "remote"}}]
-
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket())
-    assert updated.assigns.form[:title].value == "Remote title"
-    assert updated.assigns.form[:body].value == "<p>Local draft</p>"
-
-    events = Phoenix.LiveView.Utils.get_push_events(updated)
-    assert ["b:component:remount", %{skip_rich_text: true}] in events
-    refute Enum.any?(events, fn [event, _] -> event == "b:tiptap:update" end)
-  end
-
-  test "remote rich-text changes target only their own editor, including an empty replacement" do
-    changes = [
-      %{field: :title, value: "Remote title", assoc?: false, clock: {1, "remote"}},
-      %{field: :body, value: "", assoc?: false, clock: {1, "remote"}}
+    defaults = [
+      id: "#{singular}_form",
+      schema: schema,
+      entry: entry,
+      singular: singular,
+      current_user: user,
+      private_session: if(is_nil(entry.id), do: "new-" <> Ecto.UUID.generate()),
+      form_blueprint: if(function_exported?(schema, :__form__, 1), do: schema.__form__(:default)),
+      form: Component.to_form(Changeset.change(entry), as: singular),
+      # The page's picture is in the meta drawer
+      has_meta?: true,
+      tiptap_epoch: "mounted-form",
+      dirty_fields: [],
+      live_preview_active?: false,
+      preview_update: nil,
+      fields_demanding_full_live_preview_rerender: [],
+      fields_demanding_live_preview_reassign: [],
+      updated_entry_assocs: %{},
+      blocks_wanting_entry: %{}
     ]
 
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket())
-    assert updated.assigns.form[:body].value == ""
-    assert updated.assigns.form[:caption].value == "<p>Caption</p>"
-
-    assert [["b:tiptap:update", payload]] =
-             updated
-             |> Phoenix.LiveView.Utils.get_push_events()
-             |> Enum.filter(fn [event, _] -> event == "b:tiptap:update" end)
-
-    assert payload.id == "entry_body-rich-text"
-    assert payload.html == ""
-    assert payload.epoch == "mounted-form"
-    assert payload.revision == 1
+    Component.assign(%Phoenix.LiveView.Socket{transport_pid: self()}, Keyword.merge(defaults, assigns))
   end
 
-  test "a remote change to the field being typed in waits until the editor leaves it" do
-    changes = [
-      %{field: :title, value: "Remote title", assoc?: false, clock: {1, "remote"}},
-      %{field: :body, value: "<p>Older remote body</p>", assoc?: false, clock: {1, "remote"}}
-    ]
+  # The message the session sends each of its editors, from another one
+  defp receive_change(socket, field, value) do
+    {socket, _} = SharedText.join(socket)
+    %{pid: session} = SharedText.member(socket)
+    message = {:change, {:entry, field}, %{value: value}, spawn(fn -> :ok end)}
+    {:ok, socket} = Form.update(%{event: "edit_text", pid: session, message: message}, socket)
+    socket
+  end
 
-    socket = socket(focused_field: "entry[body]")
+  defp editors_told(socket) do
+    for ["b:tiptap:update", payload] <- Phoenix.LiveView.Utils.get_push_events(socket), do: payload
+  end
 
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-    assert updated.assigns.form[:title].value == "Remote title"
-    assert updated.assigns.form[:body].value == "<p>Local draft</p>"
+  test "a change to a plain field leaves the rich-text editors alone", %{user: user} do
+    entry = %Entry{title: "Stored title", intro: "<p>Stored intro</p>"}
+    changeset = Changeset.change(entry, intro: "<p>Local draft</p>")
 
-    assert updated.assigns.held_remote == %{
-             body: %{field: :body, value: "<p>Older remote body</p>", assoc?: false, clock: {1, "remote"}}
-           }
+    socket =
+      entry |> socket(user, form: Component.to_form(changeset, as: "entry")) |> receive_change(:title, "Remote title")
+
+    assert socket.assigns.form[:title].value == "Remote title"
+    assert socket.assigns.form[:intro].value == "<p>Local draft</p>"
+    assert editors_told(socket) == []
+  end
+
+  test "a rich text goes to its own editor, also when it was cleared", %{user: user} do
+    entry = %Entry{title: "Stored title", intro: "<p>Stored intro</p>"}
+    socket = entry |> socket(user) |> receive_change(:intro, "")
+
+    refute socket.assigns.form[:intro].value
+    assert [%{id: "entry_intro-rich-text", html: "", epoch: "mounted-form", revision: 1}] = editors_told(socket)
+  end
+
+  test "a value equal to the saved one replaces what the editor's browser sent", %{page: page, user: user} do
+    changeset = Changeset.cast(page, %{"title" => "Typed title"}, [:title])
+    socket = page |> socket(user, form: Component.to_form(changeset, as: "page")) |> receive_change(:title, page.title)
+
+    assert socket.assigns.form[:title].value == page.title
   end
 
   # A field another editor changed arrives whole, so it covers a preview
   # trigger declared below it (an embed's field, say).
-  test "a remote change to a field fires a preview trigger declared below it" do
-    socket =
-      socket(
-        id: "entry_form",
-        live_preview_active?: true,
-        preview_update: nil,
-        fields_demanding_full_live_preview_rerender: [[:title, :lead]],
-        fields_demanding_live_preview_reassign: []
-      )
+  test "a change fires a preview trigger declared below the field", %{page: page, user: user} do
+    triggers = [live_preview_active?: true, fields_demanding_full_live_preview_rerender: [[:title, :lead]]]
+    socket = page |> socket(user, triggers) |> receive_change(:title, "Remote title")
 
-    changes = [%{field: :title, value: "Remote title", assoc?: false, clock: {1, "remote"}}]
-
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-    assert updated.assigns.preview_update.mode == :live_preview_full_rerender
+    assert socket.assigns.preview_update.mode == :live_preview_full_rerender
   end
 
-  # Another editor's asset pick arrives as its foreign key; the preview
-  # option names the relation, as this editor's own pick reports it.
-  test "a remote change to a relation's foreign key fires the triggers declared on the relation" do
+  # Another editor's pick arrives as its foreign key; the preview option
+  # names the relation, as this editor's own pick reports it.
+  test "a change to a foreign key fires the triggers declared on the relation", %{page: page, user: user} do
     cache_key = "remote-fk-#{System.unique_integer([:positive])}"
-    Cachex.put(:cache, "#{cache_key}__VAR__cover_key", "stale")
-    hotel = %Hotel{id: 1, title: "Example Hotel", cover_id: 4}
+    Cachex.put(:cache, "#{cache_key}__VAR__parent_key", "stale")
 
     socket =
-      socket(
-        id: "hotel_form",
-        schema: Hotel,
-        entry: hotel,
-        singular: "hotel",
-        form: Component.to_form(Changeset.change(hotel), as: "hotel"),
+      page
+      |> socket(user,
         live_preview_active?: true,
         live_preview_cache_key: cache_key,
-        preview_update: nil,
-        fields_demanding_full_live_preview_rerender: [[:cover]],
-        fields_demanding_live_preview_reassign: [{:cover_key, [:cover]}],
-        # a cover this editor picked earlier, which the preview merges over the entry
-        updated_entry_assocs: %{cover: %Brando.Images.Image{id: 4}}
+        fields_demanding_full_live_preview_rerender: [[:meta_image]],
+        fields_demanding_live_preview_reassign: [{:parent_key, [:meta_image]}],
+        # a picture this editor picked earlier, which the preview merges over the entry
+        updated_entry_assocs: %{meta_image: page.meta_image}
       )
+      |> receive_change(:meta_image_id, nil)
 
-    changes = [%{field: :cover_id, value: nil, assoc?: false, clock: {1, "remote"}}]
-
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-    assert updated.assigns.preview_update.mode == :live_preview_full_rerender
-    assert {:ok, nil} = Cachex.get(:cache, "#{cache_key}__VAR__cover_key")
-    assert updated.assigns.updated_entry_assocs == %{cover: nil}
+    assert socket.assigns.preview_update.mode == :live_preview_full_rerender
+    assert {:ok, nil} = Cachex.get(:cache, "#{cache_key}__VAR__parent_key")
+    assert socket.assigns.updated_entry_assocs == %{meta_image: nil}
   end
 
   # Blocks that read the entry (`{{ entry.title }}`) follow another editor's
   # change as they follow this editor's typing, and an asset's blocks get
   # the relation, as this editor's own pick sends it (`relation_changed/4`).
-  test "a remote change reaches the blocks that read the field it changed" do
-    hotel = %Hotel{id: 1, title: "Example Hotel", cover_id: 4}
+  test "a change reaches the blocks that read the field", %{page: page, user: user} do
+    image = Factory.insert(:image, creator: user, path: "images/meta/second.jpg")
 
-    socket =
-      socket(
-        schema: Hotel,
-        entry: hotel,
-        singular: "hotel",
-        form: Component.to_form(Changeset.change(hotel), as: "hotel"),
-        blocks_wanting_entry: %{
-          {Block, "reads-title"} => ["title"],
-          {Block, "reads-cover"} => ["cover"],
-          {Block, "reads-other"} => ["uri"]
-        }
-      )
+    wanted = %{
+      {Block, "reads-title"} => ["title"],
+      {Block, "reads-picture"} => ["meta_image"],
+      {Block, "reads-other"} => ["uri"]
+    }
 
-    changes = [
-      %{field: :title, value: "Example Hotel Annex", assoc?: false, clock: {1, "remote"}},
-      %{field: :cover_id, value: nil, assoc?: false, clock: {1, "remote"}}
-    ]
+    page
+    |> socket(user, blocks_wanting_entry: wanted)
+    |> receive_change(:title, "Example Hotel Annex")
+    |> receive_change(:meta_image_id, image.id)
 
-    assert {:ok, _updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
+    assert_received {:phoenix, :send_update,
+                     {{Block, "reads-title"}, %{event: "update_entry_field", path: [_], change: "Example Hotel Annex"}}}
 
-    assert_receive {:phoenix, :send_update,
-                    {{Block, "reads-title"}, %{event: "update_entry_field", path: [_], change: "Example Hotel Annex"}}}
+    assert_received {:phoenix, :send_update,
+                     {{Block, "reads-picture"}, %{event: "update_entry_field", change: %{path: "images/meta/second.jpg"}}}}
 
-    assert_receive {:phoenix, :send_update, {{Block, "reads-cover"}, %{event: "update_entry_field", change: nil}}}
-    refute_receive {:phoenix, :send_update, {{Block, "reads-other"}, _}}
+    refute_received {:phoenix, :send_update, {{Block, "reads-other"}, _}}
   end
 
-  # Two editors who send the same field at once each get the other's value.
-  # The clock (count, then tab) picks one, the same for both.
-  test "of two changes to one field, the newer clock wins and an older one is dropped" do
-    newer = [%{field: :title, value: "Newer", assoc?: false, clock: {2, "a"}}]
-    older = [%{field: :title, value: "Older", assoc?: false, clock: {1, "z"}}]
-    tie = [%{field: :title, value: "Tie, lower tab", assoc?: false, clock: {2, "0"}}]
+  describe "another editor's pick" do
+    # The next `validate` casts onto the entry, so the image has to be on it
+    # too, or the form and the preview go back to the old one.
+    test "goes on the entry this editor's next change casts onto", %{page: page, user: user} do
+      image = Factory.insert(:image, creator: user, path: "images/meta/second.jpg")
+      socket = page |> socket(user) |> receive_change(:meta_image_id, image.id)
 
-    assert {:ok, socket} = Form.update(%{event: "apply_remote_field_changes", changes: newer}, socket())
-    assert {:ok, socket} = Form.update(%{event: "apply_remote_field_changes", changes: older}, socket)
-    assert {:ok, socket} = Form.update(%{event: "apply_remote_field_changes", changes: tie}, socket)
-    assert socket.assigns.form[:title].value == "Newer"
-  end
+      assert socket.assigns.entry.meta_image.id == image.id
+    end
 
-  # A hybrid logical clock: the wall clock in milliseconds, or one past the
-  # newest clock known for the field when that is ahead of it.
-  test "a change this editor ships is stamped with the time, or past the newest clock it knows" do
-    Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("field_sync", Entry, "entry-1"))
-    tab = BrandoAdmin.Presence.tab()
-    before = System.os_time(:millisecond)
+    # The preview merges a relation this editor picked (a select with
+    # `update_relation`) over the entry, and otherwise preloads only a
+    # relation not loaded yet; another editor's pick replaces both.
+    test "replaces one this editor picked", %{page: page, user: user, parent: parent} do
+      socket = page |> socket(user, updated_entry_assocs: %{parent: nil}) |> receive_change(:parent_id, parent.id)
 
-    socket = socket(unshipped_fields: MapSet.new([:body]), field_clocks: %{body: {4, "other"}})
-    assert {:ok, _} = Form.update(%{event: "ship_field_changes"}, socket)
-    assert_receive {:fields_shipped, %{changes: [%{field: :body, clock: {n, ^tab}}]}}
-    assert n >= before
+      assert socket.assigns.updated_entry_assocs.parent.id == parent.id
+    end
 
-    ahead = before + 60_000
-    socket = socket(unshipped_fields: MapSet.new([:body]), field_clocks: %{body: {ahead, "other"}})
-    assert {:ok, _} = Form.update(%{event: "ship_field_changes"}, socket)
-    assert_receive {:fields_shipped, %{changes: [%{field: :body, clock: {n, ^tab}}]}}
-    assert n == ahead + 1
-  end
+    test "replaces a loaded one", %{page: page, user: user, parent: parent} do
+      socket = %{page | parent: nil} |> socket(user) |> receive_change(:parent_id, parent.id)
 
-  # A joining tab is sent the clocks with the values, also when there are no
-  # values, and keeps the newest of each.
-  test "clocks sent to a joining tab are merged, newest kept" do
-    socket = socket(field_clocks: %{title: {9, "a"}, body: {2, "a"}})
-    clocks = %{title: {3, "b"}, body: {5, "b"}, caption: {1, "b"}}
+      assert socket.assigns.updated_entry_assocs.parent.id == parent.id
+    end
 
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: [], clocks: clocks}, socket)
-    assert updated.assigns.field_clocks == %{title: {9, "a"}, body: {5, "b"}, caption: {1, "b"}}
-  end
+    # A select with `update_relation` puts what its fetcher returns on the
+    # relation (preloads included).
+    test "is fetched by the fetcher of the select that sets it", %{page: page, user: user, parent: parent} do
+      test_pid = self()
 
-  test "a remote value equal to the saved one replaces what the editor's browser sent" do
-    entry = %Entry{id: "entry-1", title: "Stored title", body: "<p>Stored body</p>", caption: "<p>Caption</p>"}
-    changeset = Changeset.cast(entry, %{"title" => "Typed title"}, [:title])
-    socket = socket(form: Component.to_form(changeset, as: "entry"))
-    changes = [%{field: :title, value: "Stored title", assoc?: false, clock: {1, "remote"}}]
+      fetcher = fn id ->
+        send(test_pid, {:fetched, id})
+        {:ok, %{Repo.get!(Page, id) | title: "Example Hotel, as fetched"}}
+      end
 
-    assert {:ok, updated} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-    assert updated.assigns.form[:title].value == "Stored title"
-  end
+      socket = page |> socket(user, picks_parent(fetcher, nil)) |> receive_change(:parent_id, parent.id)
 
-  test "a field changed back to its saved value ships, and the editors are told nothing is pending" do
-    Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("field_sync", Entry, "entry-1"))
-    Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.entry("dirty_fields", Entry, "entry-1"))
+      parent_id = to_string(parent.id)
+      assert_received {:fetched, ^parent_id}
+      assert socket.assigns.updated_entry_assocs.parent.title == "Example Hotel, as fetched"
+    end
 
-    # The editors got "Shipped title" from us; the form holds the stored title again.
-    socket =
-      socket(
-        synced_values: %{title: "Shipped title"},
-        unshipped_fields: MapSet.new([:title, :body]),
-        dirty_fields: ["entry[body]", "entry[title]"]
-      )
+    test "leaves the relation empty when its fetcher cannot find it", %{page: page, user: user} do
+      assigns = picks_parent(&Brando.Pages.get_page!/1, page)
+      socket = page |> socket(user, assigns) |> receive_change(:parent_id, page.id + 1_000_000)
 
-    assert {:ok, updated} = Form.update(%{event: "ship_field_changes"}, socket)
+      assert socket.assigns.updated_entry_assocs.parent == nil
+    end
 
-    assert_receive {:fields_shipped, %{changes: changes, user_id: 1}}
+    test "of a relation by another column loads it by that column", %{page: page, user: user, parent: parent} do
+      link = %UriLink{id: 1, page_uri: page.uri, page: page}
+      socket = link |> socket(user, form_blueprint: select(:page_uri, [])) |> receive_change(:page_uri, parent.uri)
 
-    tab = BrandoAdmin.Presence.tab()
+      assert socket.assigns.updated_entry_assocs.page.id == parent.id
+    end
 
-    assert [
-             %{field: :body, value: "<p>Local draft</p>", assoc?: false, clock: {_, ^tab}},
-             %{field: :title, value: "Stored title", assoc?: false, clock: {_, ^tab}}
-           ] = Enum.sort_by(changes, & &1.field)
+    defp picks_parent(fetcher, picked) do
+      [
+        form_blueprint: select(:parent_id, update_relation: {:parent, fetcher}),
+        updated_entry_assocs: %{parent: picked}
+      ]
+    end
 
-    assert_receive {:dirty_fields, [], 1}
-    assert updated.assigns.dirty_fields == []
+    defp select(name, opts) do
+      fieldset = %BlueprintForms.Fieldset{fields: [%BlueprintForms.Input{name: name, type: :select, opts: opts}]}
+      %BlueprintForms.Form{name: :default, tabs: [%BlueprintForms.Tab{fields: [fieldset]}], blocks: []}
+    end
   end
 end

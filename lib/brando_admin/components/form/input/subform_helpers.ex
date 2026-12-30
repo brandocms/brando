@@ -344,8 +344,12 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   @doc """
   Sends `ops` on the rows of `field`, an input's own list, to the form that has
   them (`BrandoAdmin.Components.Form.EntryRows.edit/3`). In a subform's row
-  they go by way of the subform, which knows whose row it is.
+  they go by way of the subform, which knows whose row it is. A transformer
+  tells its card's inputs themselves (`row`).
   """
+  def edit_list(%{assigns: %{field: field, row: {fields, key}, form_id: form_id}}, ops) when is_binary(form_id),
+    do: send_edits(form_id, {fields, key, field.field}, ops)
+
   def edit_list(%{assigns: %{field: field, subform_id: subform_id}}, ops) when not is_nil(subform_id),
     do:
       Phoenix.LiveView.send_update(BrandoAdmin.Components.Form.Subform,
@@ -358,14 +362,10 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def edit_list(%{assigns: %{field: field}}, ops), do: edit_rows(field.form.source.data.__struct__, field.field, ops)
 
   @doc "The same for the list `field`, or `{field, key, nested}`, of an entry of `schema`."
-  def edit_rows(schema, field, ops) do
-    Phoenix.LiveView.send_update(BrandoAdmin.Components.Form,
-      id: "#{schema.__naming__().singular}_form",
-      action: :edit_rows,
-      field: field,
-      ops: ops
-    )
-  end
+  def edit_rows(schema, field, ops), do: send_edits("#{schema.__naming__().singular}_form", field, ops)
+
+  defp send_edits(form_id, field, ops),
+    do: Phoenix.LiveView.send_update(BrandoAdmin.Components.Form, id: form_id, action: :edit_rows, field: field, ops: ops)
 
   @doc """
   Sends `op` for the subform's relation to the form that owns the changeset.

@@ -11,7 +11,13 @@ defmodule Brando.EditSession.Rows do
   A list is an address: `[:quotes]`, or `[:sections, "id-1", :links]` for one
   inside a row, so every level is named by identity. A row inside a one-to-one
   field is in a list of at most one. A leaf's `name` is the column, or
-  `{column, language}`.
+  `{column, key}` in a column that is a map of inputs (`keyed?/2`): a
+  localized text has one a language, and a picture in a gallery one for each
+  setting of its use there.
+
+  A gallery is a row too, the one its field points to, and its pictures are a
+  list in it: `[:photos, "id-7", :gallery_objects]`. A picture's image or
+  video is a leaf like any other, so one used twice is two rows.
 
   Only what an editor touched has a register. The stored entry supplies the
   rest (`read/2`), and the rows an editor sees are both together
@@ -37,6 +43,7 @@ defmodule Brando.EditSession.Rows do
   import Brando.EditSession.RowKey
 
   alias Brando.EditSession.Rows.Read
+  alias Brando.Galleries.GalleryObject
   alias Brando.Type.I18nString
 
   @type list_address :: [atom() | String.t(), ...]
@@ -68,22 +75,33 @@ defmodule Brando.EditSession.Rows do
     end)
   end
 
-  @doc """
-  By the name of the relation, the foreign key of each gallery in `schema`. A
-  gallery in a row is a single leaf with all of its pictures (`gallery/1`),
-  until its placements are rows too.
-  """
-  def galleries(schema) do
-    if function_exported?(schema, :__gallery_fields__, 0),
-      do: Map.new(schema.__gallery_fields__(), &{&1.name, schema.__schema__(:association, &1.name).owner_key}),
-      else: %{}
-  end
+  @doc "The gallery fields of `schema`."
+  def galleries(schema),
+    do:
+      if(function_exported?(schema, :__gallery_fields__, 0),
+        do: Enum.map(schema.__gallery_fields__(), & &1.name),
+        else: []
+      )
 
   @doc "The type of a row's column, a virtual one's too."
   def type(schema, column), do: schema.__schema__(:type, column) || schema.__schema__(:virtual_type, column)
 
-  @doc "The leaf's column, without its language."
-  def column({name, _language}), do: name
+  @doc "Whether each key of a column's map is an input of its own."
+  def keyed?(schema, column), do: settings?(schema, column) or type(schema, column) == I18nString
+
+  @doc """
+  Whether `column` holds what is set for one use of a picture in a gallery
+  (its caption, alt text and playback). A setting that isn't there has the
+  library's value.
+  """
+  def settings?(schema, column), do: schema == GalleryObject and column == :config
+
+  @doc "The inputs in a value of the column that is `keyed?/2`, by key."
+  def parts(schema, column, value),
+    do: if(settings?(schema, column), do: to_input(:map, value) || %{}, else: languages(value))
+
+  @doc "The leaf's column, without its key."
+  def column({name, _key}), do: name
   def column(name), do: name
 
   @doc "The row registers among `fields` (a session's fields or a replica), by row key."
@@ -297,15 +315,9 @@ defmodule Brando.EditSession.Rows do
   A row's column as the document holds it: a string, number, boolean, list
   or map with string keys, never a struct. Casting it gives the value back.
   """
+  def input(%schema{} = row, {column, key}), do: parts(schema, column, Map.get(row, column))[key]
+  def input(%schema{} = row, column), do: to_input(type(schema, column), Map.get(row, column))
   def input(row, {column, language}), do: languages(Map.get(row, column))[language]
-
-  def input(%schema{} = row, column) do
-    case Map.get(row, column) do
-      %Brando.Galleries.Gallery{} = gallery -> gallery(gallery)
-      value -> to_input(type(schema, column), value)
-    end
-  end
-
   def input(row, column), do: Map.get(row, column)
 
   @doc "A localized value as language → text. A plain string is the default language's."
@@ -328,55 +340,6 @@ defmodule Brando.EditSession.Rows do
   rescue
     _ -> Brando.Drafts.Params.snapshot(value)
   end
-
-  @doc """
-  A gallery as a leaf holds it: what it names, in the order it shows it. An
-  object that is stored keeps its id.
-  """
-  def gallery(%{gallery_objects: objects} = gallery) do
-    objects = if is_list(objects), do: Enum.map(objects, &placement/1), else: []
-    %{"id" => gallery.id, "config_target" => gallery.config_target, "gallery_objects" => objects}
-  end
-
-  defp placement(object) do
-    object
-    |> Brando.Galleries.slim_gallery_object()
-    |> Map.drop([:sequence, :gallery_id])
-    |> Map.reject(fn {_, value} -> is_nil(value) end)
-    |> json()
-  end
-
-  @doc """
-  The params a browser sent for a gallery, as its leaf holds it: the objects in
-  the order of the sort param, without those the drop param names.
-  """
-  def posted_gallery(%{} = params) do
-    objects = params["gallery_objects"]
-    objects = if is_list(objects), do: objects |> Enum.with_index(&{to_string(&2), &1}) |> Map.new(), else: objects || %{}
-    objects = if is_map(objects), do: Map.filter(objects, &is_map(elem(&1, 1))), else: %{}
-    listed = objects |> Map.keys() |> Enum.sort_by(&Integer.parse/1)
-    sorted = for index <- List.wrap(params["sort_gallery_object_ids"]), index in listed, do: index
-
-    kept = Enum.uniq(sorted ++ listed) -- List.wrap(params["drop_gallery_object_ids"])
-    objects = for index <- kept, do: posted_placement(objects[index])
-    %{"id" => number(params["id"]), "config_target" => params["config_target"], "gallery_objects" => objects}
-  end
-
-  def posted_gallery(_), do: nil
-
-  defp posted_placement(object) do
-    ids = for key <- ~w(id image_id video_id creator_id), id = number(object[key]), into: %{}, do: {key, id}
-    if is_map(object["config"]), do: Map.put(ids, "config", object["config"]), else: ids
-  end
-
-  defp number(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {number, ""} -> number
-      _ -> if value != "", do: value
-    end
-  end
-
-  defp number(value), do: value
 
   ## Order
 

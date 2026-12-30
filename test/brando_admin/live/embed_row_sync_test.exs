@@ -134,9 +134,8 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
     end
   end
 
-  # B's last value from before A's add is one the browser may still show
-  # (`replaced_values`): removing the added row gives that value again, and
-  # it is B's removal, not B's browser lagging behind
+  # Removing the added row gives the rows B's browser showed before A added
+  # it, and it is B's removal, not B's browser lagging behind
   test "a row the other editor added can be removed by this editor", c do
     {a, b} = editors(c, "rich_quotes")
 
