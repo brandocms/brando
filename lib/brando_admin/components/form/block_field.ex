@@ -154,7 +154,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
        live_preview_active?: false,
        live_preview_cache_key: nil,
        # Without a session, and what was to be restored meanwhile (`open_again/1`)
-       closed?: false,
+       # Not said yet: the form can have it from the field that was here before
+       closed?: nil,
        restore_later: nil,
        # `data-site` on the wrapper, which the application's admin stylesheet
        # scopes a site's module preview rules to. Set once: it never changes

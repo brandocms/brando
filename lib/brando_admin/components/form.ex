@@ -360,7 +360,7 @@ defmodule BrandoAdmin.Components.Form do
   # A block field is without its session, and takes nothing (`BlockField`). The page
   # sends what it has typed there once more, which is kept in a draft.
   def update(%{event: "block_session", field: field, closed?: true}, socket),
-    do: {:ok, socket |> update(:closed_fields, &[field | &1]) |> ask_for_typing()}
+    do: {:ok, socket |> update(:closed_fields, &[field | List.delete(&1, field)]) |> ask_for_typing()}
 
   def update(%{event: "block_session", field: field, closed?: false}, socket),
     do: {:ok, update(socket, :closed_fields, &List.delete(&1, field))}

@@ -27,3 +27,5 @@
 - An editor whose blocks were closed for a while, or whose page was slow to come back after a lost edit session, no longer puts colleagues' older text back over what they have written since.
 
 - What you type right before you undo a move or a deletion of an entry stays on the screen, as does what you type while the blocks are drawn again after a revision is activated.
+
+- Once blocks that were closed can be edited again, the page no longer sends all it holds with every key.
