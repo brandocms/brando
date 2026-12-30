@@ -62,32 +62,29 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp params(html) when is_binary(html), do: form_params(html, @form)
   defp params(view), do: view |> render() |> params()
 
+  # The rows as the page shows them. Every path names a row by its place there.
   defp rows(view, field \\ ["stops"]) do
-    case get_in(params(view), ["tour" | field]) do
-      %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
-      _ -> []
-    end
+    params = params(view)
+    {owner, [field]} = params |> FormRows.input_path(["tour" | field]) |> Enum.split(-1)
+    FormRows.rows(get_in(params, owner), field)
   end
 
   defp labels(view), do: Enum.map(rows(view), & &1["label"])
   defp guide(view), do: params(view)["tour"]["guide"]
   defp picked(view, field \\ ["tour_modules"]), do: Enum.map(rows(view, field), &String.to_integer(&1["module_id"]))
 
-  defp send_event(view, params, path),
-    do: view |> target() |> render_hook("validate", params |> Map.put("_target", path) |> with_operation(view))
+  defp send_event(view, event), do: view |> target() |> render_hook("validate", with_operation(event, view))
 
   # A change to one input, sent as `html` has the form
-  defp change(view, path, value, html \\ nil) do
-    path = ["tour" | path]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, value) |> FormRows.one_input(path), path)
-  end
+  defp change(view, path, value, html \\ nil),
+    do: send_event(view, FormRows.change(params(html || render(view)), ["tour" | path], value))
 
   defp label(index), do: ["stops", to_string(index), "label"]
 
   # Typing in a text input: shared, or with the form
   defp type(view, path, value) do
     if Brando.config(:collaborative_text) do
-      path = ["tour" | path]
+      path = FormRows.input_path(params(view), ["tour" | path])
       %{name: name, snapshot: snapshot} = shared(view, path, %{bind: true})
       doc = Yex.Doc.new()
       :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
@@ -101,8 +98,10 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       change(view, path, value)
     end
 
-    await(fn -> get_in(params(view), ["tour" | path]) == value end)
+    await(fn -> shown(view, path) == value end)
   end
+
+  defp shown(view, path), do: view |> params() |> FormRows.value(["tour" | path])
 
   defp shared(view, path, payload) do
     view |> target() |> render_hook("shared_text", Map.put(payload, :path, path))
@@ -116,17 +115,11 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp key(%{"id" => id}) when id != "", do: "id-" <> id
   defp key(%{"_key" => key}), do: key
 
-  defp remove(view, index, html \\ nil) do
-    path = ["tour", "drop_stop_ids"]
-    params = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""])
-    send_event(view, FormRows.one_input(params, ["tour", "stops", to_string(index)]), path)
-  end
+  defp remove(view, index, html \\ nil),
+    do: send_event(view, FormRows.remove(params(html || render(view)), ["tour", "stops"], index))
 
-  defp move(view, order, html \\ nil) do
-    path = ["tour", "sort_stop_ids"]
-    params = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1))
-    send_event(view, FormRows.new_order(params, "tour"), path)
-  end
+  defp move(view, order, html \\ nil),
+    do: send_event(view, FormRows.reorder(params(html || render(view)), ["tour", "stops"], order))
 
   # Opens a multi-select's options, clicks some, and closes them
   defp pick(view, field, modules) do

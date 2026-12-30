@@ -8,26 +8,96 @@ defmodule BrandoAdmin.Components.Form.Fields do
 
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.AlternatesDrawer
+  alias BrandoAdmin.Components.Form.FieldState
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.MetaDrawer
+  alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.RevisionsDrawer
   alias BrandoAdmin.Components.Form.Rows
+  alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.ScheduledPublishingDrawer
+  alias BrandoAdmin.Components.Form.Subform
 
-  def update(%{seed: %{ref: ref, form: form}} = assigns, socket) do
-    socket = assign(socket, Map.delete(assigns, :seed))
-    # A later parent render still carries the last synchronous seed.
-    if socket.assigns[:ref] == ref, do: {:ok, socket}, else: {:ok, assign(socket, ref: ref, form: form)}
+  @doc """
+  Sends the form `id` after an edit, `form`, to what draws it, which had
+  `before`. `ref` is that of the last seed.
+
+  The rows of a subform get it themselves (`Subform.send_edit/3`). With only
+  the row patched, an edit in it doesn't make the browser go through its list
+  and all the fields around that. All of it is sent at once, so the page has
+  it with the next thing it asks for.
+  """
+  def send_edit(id, ref, before, form, tabs) do
+    before = put_drawn(before, ref)
+    form = put_drawn(form, ref)
+    send_update(__MODULE__, id: id, ref: ref, form: form)
+    send_update(Rows.Page, id: "#{id}-rows", form: form)
+
+    for input <- inputs(tabs), do: send_edit(input, before, form)
+    :ok
   end
 
-  def update(%{ref: ref, form: form}, %{assigns: %{ref: ref}} = socket), do: {:ok, assign(socket, :form, form)}
+  # The options can be made of what is in the rows
+  defp send_edit(%{type: type, name: name, opts: opts}, _, form) when type in [:select, :multi_select] do
+    field = form[name]
+
+    if is_function(opts[:options]),
+      do: send_update(Primitives.input_target(type), id: field.id, action: :take_form, field: field)
+  end
+
+  defp send_edit(%{name: name} = input, before, form) do
+    if SubformHelpers.numbered?(input), do: Subform.send_edit("#{form.id}-subform-#{name}", before[name], form[name])
+  end
+
+  # What a subform's rows were last drawn with, other than by an edit
+  defp put_drawn(form, ref), do: %{form | options: Keyword.put(form.options, :drawn, ref)}
+
+  defp inputs(tabs),
+    do: for(tab <- tabs, %{fields: inputs} <- tab.fields, %{name: name} = input when name != nil <- inputs, do: input)
+
+  def update(%{seed: %{ref: ref, form: form}} = assigns, socket) do
+    # A later parent render still carries the last synchronous seed.
+    form = if socket.assigns[:ref] == ref, do: socket.private.latest, else: put_drawn(form, ref)
+    {:ok, socket |> assign(Map.delete(assigns, :seed)) |> assign(ref: ref, form: form) |> put_private(:latest, form)}
+  end
+
+  def update(%{ref: ref, form: form}, %{assigns: %{ref: ref} = assigns, private: %{latest: latest}} = socket) do
+    socket = put_private(socket, :latest, form)
+    {:ok, if(rows_alone?(latest, form, assigns[:body_tabs] || []), do: socket, else: assign(socket, :form, form))}
+  end
 
   # A save or replacement overtook this edit.
   def update(%{ref: _old}, socket), do: {:ok, socket}
 
+  # Whether an edit changed nothing but rows, which have it already
+  defp rows_alone?(before, form, tabs) do
+    {lists, inputs} = tabs |> inputs() |> Enum.split_with(&SubformHelpers.numbered?/1)
+    lists = Enum.map(lists, & &1.name)
+
+    lists != [] and not reads_all?(tabs, inputs) and without(before, lists) == without(form, lists) and
+      FieldState.inputs(before, inputs, :form) == FieldState.inputs(form, inputs, :form)
+  end
+
+  # Something of the site's own can show what is in the rows
+  defp reads_all?(tabs, inputs) do
+    Enum.any?(inputs, &FieldState.opaque?/1) or
+      Enum.any?(tabs, fn tab ->
+        (Map.get(tab, :alerts) || []) != [] or
+          Enum.any?(tab.fields, &(is_nil(Map.get(&1, :fields)) or &1.component != nil))
+      end)
+  end
+
+  defp without(%{source: source, params: params} = form, lists) do
+    names = Enum.map(lists, &to_string/1)
+
+    {source.action, source.data, Map.drop(source.changes, Grants.stamps() ++ lists), Keyword.drop(form.errors, lists),
+     Map.reject(params, fn {name, _} -> name in names or String.starts_with?(name, "_") end)}
+  end
+
   def render(assigns) do
     ~H"""
     <div id={"#{@id}-fields"} style="display: contents">
-      <Rows.page_inputs id={@id} form={@form} />
+      <.live_component module={Rows.Page} id={"#{@id}-rows"} form={@form} />
       <MetaDrawer.render
         :if={@has_meta?}
         id={"#{@id}-meta-drawer"}

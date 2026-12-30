@@ -11,7 +11,7 @@ import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import notes from '../../Notes'
-import trackColleagues, { getPresenceColor } from '../../Presence/fieldPresence'
+import trackColleagues, { entryLabel, getPresenceColor } from '../../Presence/fieldPresence'
 
 // The server answers these with the block they added, moved or put back.
 const NAMES_A_BLOCK = /^(insert_|paste_|duplicate_block|undo_structure|redo_structure|restore_block|start_from_template)/
@@ -215,9 +215,7 @@ export default (app) => ({
 
       const color = getPresenceColor(opts.user_id)
 
-      const fieldPresence = document.querySelector(
-        `[data-field-presence="${opts.field}"] .field-presence`
-      )
+      const fieldPresence = entryLabel(opts.field)?.querySelector('.field-presence')
 
       if (fieldPresence) {
         this.presence.inField(opts.user_id, fieldPresence.closest('.field-wrapper'))

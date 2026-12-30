@@ -108,9 +108,11 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
       input(:meta_canonical_url, :text, hidden: fn form -> form[:title].value == "Old" end)
     ]
 
-    patch = patch(&entry/1, inputs, page(title: "Old", template: "x"), page(title: "Shown", template: "x"))
+    {diff, _, _} = update_fields(&entry/1, inputs, page(title: "Old", template: "x"), page(title: "Shown", template: "x"))
+    patch = Jason.encode!(diff)
     assert patch =~ "page_title"
-    assert patch =~ "page_template"
+    # The option the select shows
+    assert Jason.encode!(diff.c) =~ "Shown"
     assert patch =~ "Site title Shown"
     assert patch =~ "page_meta_description"
     assert patch =~ "page_meta_canonical_url"

@@ -32,6 +32,19 @@ export function getPresenceColor(userId, alpha = 0.6) {
   return `color-mix(in srgb, var(--brando-presence-${getPresenceColorIndex(userId)}) ${Math.round(alpha * 100)}%, transparent)`
 }
 
+// The label of the entry input that another editor's page calls `name`. A
+// row has its number in the names of its inputs, which is each page's own,
+// so in its place is the row's name (`EntryRows.shared_name/2`).
+export function entryLabel(name) {
+  const labelled = name => document.querySelector(`[data-field-presence="${CSS.escape(name)}"]`)
+  const [, list, row, input] = name.match(/^(.+)\[((?:id|new)-[^\]]*)\](.*)$/) || []
+  if (!row) return labelled(name)
+  const number = document.querySelector(
+    `[data-row-name="${CSS.escape(row)}"] > input[name^="${CSS.escape(list)}["][name$="[_persistent_id]"]`
+  )
+  return number && labelled(`${list}[${number.value}]${input}`)
+}
+
 function blockEl(uid) {
   return document.querySelector(`[data-block-uid="${CSS.escape(uid)}"] > .block`)
 }

@@ -1007,35 +1007,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end)
   end
 
-  defp rev(%Form{source: %Changeset{params: %{@rev => rev}}}), do: rev
-  defp rev(_), do: nil
-
   @doc """
   What the entry form does on a change (`phx-change`): sends it, without the
   rows it isn't in (`assets/src/hooks/Form/oneInput.js`).
   """
   def on_change, do: "brando:one-input" |> JS.dispatch() |> JS.push("validate")
-
-  attr :id, :string, required: true
-  attr :form, :any, required: true
-
-  @doc """
-  What the page says of the rows it shows, drawn with them. Both inputs are
-  there from the start: one that comes later makes LiveView draw the
-  elements after it again, and an editor typing in one loses their place.
-  """
-  def page_inputs(assigns) do
-    ~H"""
-    <input :if={rev(@form)} id={"#{@id}-rows-rev"} type="hidden" name={rev_param()} value={rev(@form)} />
-    <input
-      :if={rev(@form)}
-      id={"#{@id}-rows-own"}
-      type="hidden"
-      name={marker_param()}
-      value={@form.source.params[marker_param()]}
-    />
-    """
-  end
 
   def rev_param, do: @rev
   def marker_param, do: @own

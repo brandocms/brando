@@ -23,6 +23,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   `get_assoc`.
   """
 
+  alias Brando.Blueprint.Forms.Subform
   alias Brando.EditSession.Rows, as: Registers
   alias BrandoAdmin.Components.Form.Rows
   alias Ecto.Changeset
@@ -139,7 +140,17 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   @number "_persistent_id"
 
-  @doc "The forms of the rows in `field`, a list a subform draws."
+  @doc "Whether a subform draws the rows of the input `input`, each under its number (`row_forms/1`)."
+  def numbered?(%Subform{cardinality: :many, component: nil, style: style}), do: not match?({:transformer, _}, style)
+  def numbered?(_input), do: false
+
+  @doc """
+  The forms of the rows in `field`, a list a subform draws. A row's number
+  (`Form.Rows.number_rows/1`) is its `index`, and in the names of its inputs,
+  wherever it is moved to. With its place there, each row after one that is
+  added, moved or removed had other names, and was drawn again. The order is
+  in the sort param.
+  """
   def row_forms(%Phoenix.HTML.FormField{field: field, form: form}) do
     rows = form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
     taken = for %{params: %{@number => number}} <- rows, into: MapSet.new(), do: number
@@ -157,6 +168,9 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
     %{
       row
       | id: "#{form.id}_#{field}_#{number}",
+        name: "#{form.name}[#{field}][#{number}]",
+        index: String.to_integer(number),
+        options: Keyword.take(form.options, [:drawn]),
         params: Map.put(row.params, @number, number),
         hidden: [{@number, number} | row.hidden]
     }

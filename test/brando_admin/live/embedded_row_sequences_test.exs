@@ -63,33 +63,23 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp params(html) when is_binary(html), do: form_params(html, @form)
   defp params(view), do: view |> render() |> params()
 
-  defp posted(view, field \\ "sections") do
-    case params(view)["brochure"][field] do
-      %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
-      _ -> []
-    end
-  end
+  # The rows as the page shows them. Every path names a row by its place there.
+  defp posted(view, field \\ "sections"), do: FormRows.rows(params(view)["brochure"], field)
 
   defp headings(view), do: Enum.map(posted(view), & &1["heading"])
 
+  defp send_event(view, event), do: view |> target() |> render_hook("validate", with_operation(event, view))
+
   # A change to one input, sent as `html` has the form
-  defp change(view, path, value, html \\ nil) do
-    path = ["brochure" | path]
-    # A row that has been cleared has no inputs until it is started again
-    keys = Enum.map(path, &Access.key(&1, %{}))
-
-    event =
-      (html || render(view)) |> params() |> put_in(keys, value) |> FormRows.one_input(path) |> Map.put("_target", path)
-
-    view |> target() |> render_hook("validate", with_operation(event, view))
-  end
+  defp change(view, path, value, html \\ nil),
+    do: send_event(view, FormRows.change(params(html || render(view)), ["brochure" | path], value))
 
   defp heading(index), do: ["sections", to_string(index), "heading"]
 
   # Typing in a text input: shared, or with the form
   defp type(view, path, value) do
     if Brando.config(:collaborative_text) do
-      path = ["brochure" | path]
+      path = FormRows.input_path(params(view), ["brochure" | path])
       %{name: name, snapshot: snapshot} = shared(view, path, %{bind: true})
       doc = Yex.Doc.new()
       :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
@@ -103,8 +93,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       change(view, path, value)
     end
 
-    await(fn -> get_in(params(view), ["brochure" | path]) == value end)
+    await(fn -> shown(view, path) == value end)
   end
+
+  defp shown(view, path), do: view |> params() |> FormRows.value(["brochure" | path])
 
   defp shared(view, path, payload) do
     view |> target() |> render_hook("shared_text", Map.put(payload, :path, path))
@@ -120,19 +112,11 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp key(%{"id" => id}) when id != "", do: "id-" <> id
   defp key(%{"_key" => key}), do: key
 
-  defp remove(view, index, html \\ nil) do
-    path = ["brochure", "drop_sections_ids"]
-    params = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""])
-    event = params |> FormRows.one_input(["brochure", "sections", to_string(index)]) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", with_operation(event, view))
-  end
+  defp remove(view, index, html \\ nil),
+    do: send_event(view, FormRows.remove(params(html || render(view)), ["brochure", "sections"], index))
 
-  defp move(view, order, html \\ nil) do
-    path = ["brochure", "sort_sections_ids"]
-    params = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1))
-    event = params |> FormRows.new_order("brochure") |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", with_operation(event, view))
-  end
+  defp move(view, order, html \\ nil),
+    do: send_event(view, FormRows.reorder(params(html || render(view)), ["brochure", "sections"], order))
 
   defp save(view, html \\ nil) do
     view |> target() |> render_hook("save_redirect_target", %{})
@@ -1125,7 +1109,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       second = tab(c, "second")
       move(colleague, [2, 0, 1])
       await(fn -> headings(first) == ["Three", "One by A", "Two"] end)
-      typed = put_in(params(first), ["brochure" | heading(2)], "Two, not sent")
+      typed = params(first)
+      typed = put_in(typed, FormRows.input_path(typed, ["brochure" | heading(2)]), "Two, not sent")
       second |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
       assert_push_event(first, "b:draft-release", %{}, 5_000)
 

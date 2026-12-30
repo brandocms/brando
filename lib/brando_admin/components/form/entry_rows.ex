@@ -636,7 +636,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     with [^root, field | path] <- Regex.scan(~r/[^\[\]]+/, name) |> List.flatten(),
          {field, _} <- Enum.find(lists(socket), fn {list, _} -> Atom.to_string(list) == field end),
          state = state(socket),
-         {key, to} <- focused_leaf(lists(socket), [field], path, before.shown, state.shown, "#{root}[#{field}]"),
+         {key, to} <- focused_leaf(lists(socket), [field], path, before, state, "#{root}[#{field}]"),
          true <- is_map_key(state.shown, key) do
       {to, text(before.shown[key]), text(state.shown[key])}
     else
@@ -647,11 +647,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp focused_leaf(lists, list, path, before, now, name) do
     spec = Grants.spec(lists, list)
     {index, path} = if spec.cardinality == :one, do: {"0", path}, else: {List.first(path) || "", Enum.drop(path, 1)}
-    order = Registers.order(list)
 
-    with {index, ""} <- Integer.parse(index),
-         row when row != nil <- Enum.at(before[order] || [], index),
-         at when at != nil <- Enum.find_index(now[order] || [], &(&1 == row)),
+    with row when row != nil <- row_at(before, spec, list, index),
+         at when at != nil <- index_of(now, spec, list, row),
          [column | rest] <- path,
          column when column != nil <- named_field(spec, column) do
       name = if(spec.cardinality == :one, do: name, else: "#{name}[#{at}]") <> "[#{column}]"
@@ -663,6 +661,54 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       end
     else
       _ -> nil
+    end
+  end
+
+  # The row whose inputs `state` drew under `index`, and the other way around:
+  # its number, or its place in a list whose rows go by that
+  defp row_at(state, spec, list, index) do
+    case {Integer.parse(index), numbers(state, spec, list)} do
+      {{place, ""}, nil} -> Enum.at(shown(state, list), place)
+      {{number, ""}, numbers} -> Enum.find(shown(state, list), &(numbers[&1] == number))
+      _ -> nil
+    end
+  end
+
+  defp index_of(state, spec, list, row) do
+    with nil <- numbers(state, spec, list)[row], do: Enum.find_index(shown(state, list), &(&1 == row))
+  end
+
+  @doc "`path`, a place in the form, as the names of its inputs have it: with the row's number, in a list that has them."
+  def input_path(socket, [field, place | rest] = path) when is_integer(place) do
+    list = [field]
+
+    with %{^field => %{numbered?: true}} <- lists(socket),
+         %{} = numbers <- state(socket).numbers[list],
+         {row, _} <- socket |> context() |> Rows.rows(list) |> Enum.at(place) do
+      [field, numbers[row] || place | rest]
+    else
+      _ -> path
+    end
+  end
+
+  def input_path(_, path), do: path
+
+  defp numbers(state, spec, list), do: if(spec.numbered?, do: state.numbers[list])
+  defp shown(state, list), do: state.shown[Registers.order(list)] || []
+
+  @doc """
+  The input `name` for the browsers of the other editors. A row's number is
+  this form's own, so its place in the name has the row's name instead
+  (`entryLabel` in assets/src/Presence/fieldPresence.js).
+  """
+  def shared_name(socket, name) do
+    with [root, field | path] <- Regex.scan(~r/[^\[\]]+/, name) |> List.flatten(),
+         {field, %{numbered?: true} = spec} <- Enum.find(lists(socket), fn {list, _} -> Atom.to_string(list) == field end),
+         [index | path] <- path,
+         row when is_binary(row) <- row_at(state(socket), spec, [field], index) do
+      "#{root}[#{field}][#{row}]" <> Enum.map_join(path, &"[#{&1}]")
+    else
+      _ -> name
     end
   end
 
@@ -687,6 +733,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   def follow(_, _, path), do: path
+
+  @doc "`path` in a row that is gone, as `follow/3` has it."
+  def no_row([field | path]), do: [field, @no_row | path]
 
   defp follow(lists, {before, now} = shown, list, [field | path]) when is_atom(field) do
     list = list ++ [field]
@@ -928,7 +977,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         else: {List.first(path), Enum.drop(path, 1), List.first(rows), Enum.drop(rows, 1)}
 
     with [name | rest] <- path,
-         {row, _} = held <- resolve_row(ctx, list, index, named),
+         {row, _} = held <- resolve_row(ctx, spec, list, index, named),
          field when field != nil <- named_field(spec, name) do
       if field in spec.columns, do: {list, held, field}, else: resolve_leaf(ctx, list ++ [row, field], rest, rows)
     else
@@ -936,16 +985,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end
   end
 
-  defp resolve_row(ctx, list, _, named) when is_binary(named) do
+  defp resolve_row(ctx, _, list, _, named) when is_binary(named) do
     List.keyfind(Rows.rows(ctx, list), Registers.canonical_row(list, named, ctx.names), 0)
   end
 
-  defp resolve_row(ctx, list, index, _) do
-    case Integer.parse(to_string(index)) do
-      {index, ""} -> Enum.at(Rows.rows(ctx, list), index)
-      _ -> nil
-    end
-  end
+  defp resolve_row(ctx, spec, list, index, _),
+    do: List.keyfind(Rows.rows(ctx, list), row_at(ctx.state, spec, list, to_string(index)), 0)
 
   @doc "Whether `changeset`, a save's, writes any list, so that it needs the entry's turn (`EditSession.take_turn/2`)."
   def writes?(socket, %Changeset{changes: changes}), do: Enum.any?(fields(socket), &is_map_key(changes, &1))

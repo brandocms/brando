@@ -222,11 +222,10 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         do: remove(ctx, list, row, [])
   end
 
-  # The positions are those the browser drew, and the sort param the order
-  # it has now.
+  # From the order the browser drew to the one its sort param has now
   defp sorted(ctx, list, spec, params, opts) do
     keys = for {index, row, _} when is_binary(row) <- keyed(ctx, list, spec, params, opts), do: {index, row}
-    from = Enum.map(keys, &elem(&1, 1))
+    from = drawn_rows(ctx, list, spec, opts[:shown])
     to = for index <- List.wrap(params[spec.sort]), {^index, row} <- keys, do: row
     for {row, anchor} <- Registers.moves(from, to), do: move(ctx, list, row, anchor, opts)
   end
@@ -824,9 +823,18 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp listed(spec, params) do
     rows = params[Atom.to_string(spec.field)]
-    rows = if spec.cardinality == :one, do: [{"0", rows}], else: indexed(rows)
+    rows = if spec.cardinality == :one, do: [{"0", rows}], else: rows |> indexed() |> in_order(params[spec.sort])
     Enum.filter(rows, fn {_, row} -> is_map(row) end)
   end
+
+  # A subform's rows are posted under their numbers, and their order in the
+  # sort param. One it doesn't list comes last.
+  defp in_order(rows, order) when is_list(order) do
+    places = order |> Enum.with_index() |> Map.new()
+    Enum.sort_by(rows, fn {index, _} -> Map.get(places, index, map_size(places)) end)
+  end
+
+  defp in_order(rows, _), do: rows
 
   # The rows of a posted list as `{index, key, params}`. A row is named by its
   # id, by the key it was drawn with, or by LiveView's number for it, which is
