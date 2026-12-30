@@ -629,26 +629,32 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   was opened for a new one or that the form showed before (`another_entry/2`), or
   `{:replaced, content_id}` (`content_of/2`), which can be looked at and no more.
 
-
-  Returns the inputs that are stored, and those that aren't: the write failed, or
-  their editor may not have them stored, by the rules any edit is accepted by. The
-  page goes on holding those.
+  Returns the inputs that are stored, those that their editor may not have stored, by
+  the rules any edit is accepted by, and those whose write failed, or whose editor's
+  rights can't be told. The page goes on holding the last two.
   """
-  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()]}
+  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()], [map()]}
+  def keep_apart(_socket, []), do: {[], [], []}
+
   def keep_apart(socket, typed) do
     typed = on_earlier(typed)
-    {permitted?, actions} = permitted_edits(socket, typed)
-    {allowed, refused} = Enum.split_with(typed, permitted?)
 
-    {kept, left} =
+    case permitted_edits(socket, typed) do
+      {:ok, permitted?, actions} -> store_apart(socket, Enum.split_with(typed, permitted?), actions)
+      :error -> {[], [], Enum.map(typed, &elem(&1, 0))}
+    end
+  end
+
+  defp store_apart(socket, {allowed, refused}, actions) do
+    {kept, failed} =
       allowed
       |> Enum.group_by(fn {input, _edits} -> input.of end)
       |> Enum.split_with(fn {of, typed} ->
-        store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of, actions) == :ok
+        store_draft(socket, Enum.flat_map(typed, &elem(&1, 1)), of, actions) == :ok
       end)
 
     inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
-    {inputs.(kept), Enum.map(refused, &elem(&1, 0)) ++ inputs.(left)}
+    {inputs.(kept), Enum.map(refused, &elem(&1, 0)), inputs.(failed)}
   end
 
   # A draft has one value for each address, and each day's hours can be an input
@@ -683,15 +689,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           Enum.all?(edits, fn {address, value, _} -> %{address: address, value: value} in allowed end)
       end
 
-      {permitted?, for(%{address: [name]} <- allowed -- inputs, uniq: true, do: name)}
-    else
-      :error -> {fn _typed -> false end, []}
+      {:ok, permitted?, for(%{address: [name]} <- allowed -- inputs, uniq: true, do: name)}
     end
   end
 
-  defp store_apart(_socket, [], _of, _actions), do: :ok
+  defp store_draft(_socket, [], _of, _actions), do: :ok
 
-  defp store_apart(socket, edits, of, actions) do
+  defp store_draft(socket, edits, of, actions) do
     if header = SharedText.header(socket) do
       header =
         case of do

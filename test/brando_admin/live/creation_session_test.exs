@@ -378,6 +378,61 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert {saved.title, saved.uri, saved(saved)} == {"Offline", "offline", [{c.one, "One"}, {c.two, "Two, offline"}]}
   end
 
+  # It hears nothing of its first save, and holds what it typed just before
+  test "a page isn't offered what its first save stored, and what it typed since is", c do
+    page = render(c.a)
+    stream = Ecto.UUID.generate()
+
+    [title, since] =
+      for {title, n} <- [{"Just before", 1}, {"Since", 2}], do: typed_input("page[title]", title, stamp: "#{stream}:#{n}")
+
+    path = ~w(page title)
+    event = %{"_target" => path, "__entry_operation" => title["stamp"]}
+    params = page |> form_params("#page_form_form") |> put_in(path, "Just before") |> Map.merge(event)
+
+    for {typed, offered} <- [{title, %{}}, {since, %{["title"] => %{"title" => "Since"}}}] do
+      a = create(c.conn)
+      a |> element("#page_form_form") |> render_change(params)
+      creation = a |> render() |> recovery_params("#page_form_form")
+      %{id: id} = save(a)
+      kill_live(a)
+
+      b = create(c.conn)
+      form = with_target(b, cid_of(b, "#page_form-el"))
+      render_hook(form, "recover_form", creation)
+      assert_push_event(b, "b:recovery", %{release: true})
+      hand_typing(b, "page_form", [typed])
+      path = "/admin/pages/update/#{id}"
+      key = typed["key"]
+      # In one word: what is typed when the page hears it goes along
+      assert_push_event(b, "b:recovery", %{forget: [^key], hold: [], created: ^path})
+      assert_redirect(b, path)
+      offers = for draft <- drafts(c.current_user), draft.entry_id == id, do: edits(draft)
+      assert Enum.reduce(offers, %{}, &Map.merge/2) == offered
+      Repo.delete!(Repo.get!(Page, id))
+    end
+  end
+
+  # The page keeps such a value until it hears that the entry is saved
+  test "a page is led to the entry it made with what no draft may hold", c do
+    path = "/admin/categories/create"
+    {a, page} = live_form(c.conn, path, "category_form")
+    a |> form("#category_form_form", %{"category" => %{"title" => "New"}}) |> render_change()
+    push_save(a, "category_form", %{"stay" => true})
+    {entry, _flash} = assert_redirect(a)
+
+    {b, _html} = live_form(c.conn, path, "category_form")
+    form = with_target(b, cid_of(b, "#category_form-el"))
+    render_hook(form, "recover_form", recovery_params(page, "#category_form_form"))
+    [title, note] = for name <- ~w(title note), do: typed_input("category[#{name}]", "Typed offline")
+    hand_typing(b, "category_form", [title, note])
+    key = title["key"]
+    assert_push_event(b, "b:recovery", %{forget: [^key], hold: [^note], created: ^entry})
+    refute_push_event(b, "b:alert", %{}, 0)
+    assert_redirect(b, entry)
+    assert stored_edits(c.current_user)[["title"]] == %{"title" => "Typed offline"}
+  end
+
   # A page that came back before the server had noticed that it was gone: its old
   # process saves too
   test "two first saves at once make one entry, and the page that is there goes on in it with its block's text", c do

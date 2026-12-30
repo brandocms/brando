@@ -262,12 +262,15 @@ export default function unstored(main, number = counter()) {
 
     // What was sent up to `push` is stored, but for the inputs in `keep`,
     // whose value the server stores nowhere: a secret, or markup it refuses.
-    // Without a number the entry has been saved, and none is kept.
+    // Without a number the entry has been saved, and none is kept. The form has those
+    // it keeps, so they aren't refused any more.
     stored(push, keep = []) {
       last = push ?? last
       const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
         name === entry.name.replace(/\[\d+\]/g, '[]') && String(rows) === String(entry.rows ?? []))
-      drop(entry => entry.sent !== null && entry.sent <= last && !kept(entry))
+      const taken = entry => entry.sent !== null && entry.sent <= last
+      drop(entry => taken(entry) && !kept(entry))
+      for (const entry of entries.values()) if (taken(entry)) entry.refused = false
     },
 
     // Everything typed, for a page that is back: the numbers so far were a

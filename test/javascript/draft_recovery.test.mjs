@@ -472,6 +472,28 @@ test('a page that goes on to the entry it made takes along what was typed until 
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
 })
 
+// A secret, or markup a rich text refuses: no draft may hold it
+test('what the server could keep nowhere is no longer refused once a form has it', t => {
+  const page = 'secret_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  const code = input(main, 'page[code]')
+  e.recovery.disconnected()
+  e.type(code, 'Secret')
+  e.recovery.reconnected()
+  e.tell({ forget: [], stamps: [], hold: e.sent.at(-1).inputs, created: '/admin/pages/update/7' })
+  e.leave('redirect', 'https://example.com/admin/pages/update/7')
+  e.recovery.destroy()
+
+  const after = editor(t, { page, id: '7' })
+  assert.equal(after.recovery.mayClose(), false)
+  after.tell({ stored: after.sent.at(-1).push, keep: [{ name: 'page[code]', rows: [] }] })
+  assert.equal(after.recovery.mayClose(), true)
+  assert.equal(after.unloads(), true, 'it is held until the entry is saved')
+  after.tell({ saved: true })
+  assert.equal(after.unloads(), false)
+})
+
 test('a form without a session, which would never hear of it, holds nothing', t => {
   const main = form('main')
   const e = editor(t, { main, enabled: false })

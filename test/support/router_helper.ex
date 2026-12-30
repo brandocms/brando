@@ -528,6 +528,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/user-context", BrandoAdmin.SyncTest.ArticleUserContextListLive
     live "/articles/filters", BrandoAdmin.SyncTest.ArticleFiltersListLive
     live "/articles/create", BrandoAdmin.SyncTest.ArticleFormLive, :create
+    live "/categories/create", BrandoAdmin.SelectCreateTest.CategoryFormLive, :create
     live "/categories/update/:entry_id", BrandoAdmin.SelectCreateTest.CategoryFormLive, :update
     live "/uuid-notes/update/:entry_id", BrandoAdmin.UuidTest.NoteFormLive, :update
     live "/status-attribute/notices", BrandoAdmin.StatusAttributeTest.NoticeListLive
