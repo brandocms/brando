@@ -251,6 +251,96 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     for view <- [a, c.b], do: await(fn -> description(view, "one") == "By Bob, after" end)
   end
 
+  # A revision with the blocks the entry has now
+  defp moved_on(c) do
+    number = revision!(c.article, c.ann)
+    type_title(c.a, "Moved on")
+    save(c.a)
+    number
+  end
+
+  # Ann's changes to the order of the entry's blocks, one of them undone, and a
+  # new block she took out again
+  defp rearrange(view) do
+    before = roots(view)
+    in_field(view, "reposition", %{"uid" => "one", "old" => 0, "new" => 2})
+    assert roots(view) == ~w(two three one)
+    in_field(view, "undo_structure")
+    assert roots(view) == before
+
+    blocks(view, event: "duplicate_block", uid: "two")
+    await(fn -> length(roots(view)) == 4 end)
+    [new] = roots(view) -- before
+    blocks(view, event: "delete_block", uid: new)
+    await(fn -> has_element?(view, "[data-testid=block-bin]") end)
+
+    # Last, so that it can be made again
+    in_field(view, "reposition", %{"uid" => "one", "old" => 0, "new" => 2})
+    in_field(view, "undo_structure")
+    assert roots(view) == before
+  end
+
+  # None of it can be put in the copy
+  defp nothing_to_redo(view) do
+    refute has_element?(view, "[data-testid=block-bin]")
+
+    for event <- ~w(redo_structure undo_structure) do
+      in_field(view, event)
+      assert roots(view) == ~w(one two three)
+    end
+  end
+
+  defp in_field(view, event, params \\ %{}) do
+    view |> with_target(cid_of(view, "[data-undo]")) |> render_hook(event, params)
+    settle(view)
+  end
+
+  defp roots(view), do: ~r/id="base-(?!block-)([^"]+)"/ |> Regex.scan(render(view), capture: :all_but_first) |> List.flatten()
+
+  test "what was undone and taken out in the entry can't be put in a copy that is restored", c do
+    number = moved_on(c)
+    load_revision(c.a, number)
+    type_title(c.a, "In the copy")
+    copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
+    assert Map.keys(edits(copy)) == [["title"]]
+    kill_live(c.a)
+
+    a = open(c.conn, c.article)
+    rearrange(a)
+    a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
+    await(fn -> title(a) == "In the copy" and shown_text(a, "one") == "<p>one</p>" end)
+    settle(a)
+    nothing_to_redo(a)
+  end
+
+  test "nor in one that another tab hands over", c do
+    number = moved_on(c)
+    kill_live(c.a)
+    a = open_tab(c, "tab-a")
+    rearrange(a)
+
+    b = open_tab(c, "tab-b")
+    take_over(b, a)
+    load_revision(b, number)
+    take_over(a, b)
+    await(fn -> title(a) == "Blocks" end)
+    nothing_to_redo(a)
+  end
+
+  defp open_tab(c, tab) do
+    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+    c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
+  end
+
+  # `to` presses Edit here, and `from`'s browser answers with what it has typed
+  defp take_over(to, from) do
+    to |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    assert_push_event(from, "b:recovery", %{release: true}, 5_000)
+    hand_typing(from, "article_form", [])
+    await(fn -> not has_element?(to, ~s([data-testid="tab-notice"])) end)
+    settle(to)
+  end
+
   test "activating a revision that is open as a working copy drops what the copy replaced", c do
     number = opened(c)
     describe(c.b, "two", "By Bob, after")

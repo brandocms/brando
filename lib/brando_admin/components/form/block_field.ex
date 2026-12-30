@@ -624,6 +624,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
         |> join_copy()
         |> show_state(Ops.from_entry_blocks(socket.assigns.entry_blocks || []), :all)
+        |> clear_undo()
         |> assign(:restored_blocks, BlockIdentity.index(revision_blocks))
       else
         socket
@@ -674,7 +675,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     case EditSession.join(ref, socket.assigns.block_field, {base, base}, join_options(socket)) do
       {:ok, info} ->
         socket = assign(socket, session_base: base, restored_blocks: BlockIdentity.index(revision_blocks))
-        {:ok, adopt_session(socket, ref, info, [])}
+        {:ok, socket |> adopt_session(ref, info, []) |> clear_undo()}
 
       {:error, _reason} ->
         {:ok, assign(socket, :edit_session, :failed)}
