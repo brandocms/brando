@@ -1656,7 +1656,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_hooks_live_preview_info(_, socket), do: {:cont, socket}
 
   defp handle_hooks_mutation_listener_info({:register_mutation_listener, schema, target}, socket) do
-    PubSub.subscribe(Brando.pubsub(), Topic.scoped("brando:mutations:#{inspect(schema)}"))
+    # Once for the page, which tells every listener: with a subscription for each,
+    # every one of them read its options as many times as there are of them
+    unless is_map_key(socket.assigns.mutation_listeners, schema),
+      do: PubSub.subscribe(Brando.pubsub(), Topic.scoped("brando:mutations:#{inspect(schema)}"))
 
     {:halt,
      update(socket, :mutation_listeners, fn mls ->
