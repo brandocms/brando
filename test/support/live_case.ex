@@ -676,13 +676,17 @@ defmodule Brando.LiveCase do
 
   @doc """
   `typed_input/3` in the entry's form as `html` has it: with the keys of the rows
-  the input `name` is in, or nil for them when one of the rows has none.
+  the input `name` is in, and the option of a form builder's field, or nil for them
+  when one of the rows has none.
   """
   def typed_in_form(html, name, value, opts \\ []) do
+    html = Floki.parse_document!(html)
+
     keys =
-      for row <- html |> Floki.parse_document!() |> Floki.find("[data-row-key]"),
+      for attribute <- ["data-row-key", "data-option"],
+          row <- Floki.find(html, "[#{attribute}]"),
           Floki.find(row, ~s([name="#{name}"])) != [],
-          key <- Floki.attribute(row, "data-row-key"),
+          key <- Floki.attribute(row, attribute),
           do: key
 
     named? = length(keys) == length(Regex.scan(~r/\[\d+\]/, name))

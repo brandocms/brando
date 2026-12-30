@@ -97,7 +97,12 @@ area in [the section map](form-map.md) and grep for the names it lists.
   never reaches the cast. Follow one change through:
   1. `Form.EntryRows.take_event/4`, `take_changeset/4` or `edit/3` turns it
      into edits (`Form.Rows.Changes`). An event names one input, told by the row key
-     posted at that index. An event without a target, and a component's
+     posted at that index, and has only the rows that input is in
+     (`assets/src/hooks/Form/oneInput.js`; a move has every row's identity and
+     the order the page drew (`rememberOrder` in `hooks/shared/sorted.js`), and
+     an event without a target has everything). The form's `phx-change` stays
+     `"validate"`: LiveView recovers only a form whose `phx-change` is what it
+     was, also over an upgrade. An event without a target, and a component's
      changeset, are compared with what their sender last drew: the event names
      the revision (`_rows_rev`, `Form.Rows.shown/2`), the changeset carries it
      (`Form.Rows.base/1`), however old the component's copy is. So a new
@@ -113,7 +118,14 @@ area in [the section map](form-map.md) and grep for the names it lists.
   3. `Form.Rows.project/3` puts the stored rows and the registers together.
      The cast, the form, the preview, the blocks, a save and a recovery copy
      all read that. Never patch rows into the form's changeset afterwards:
-     the next cast starts from the projection.
+     the next cast starts from the projection. `Fields.send_edit/5` sends the
+     form to the rows an edit changed, and to the fields around them when
+     those show another thing. Each row of a subform is a LiveComponent
+     (`Subform.Row`) that draws again when `drawn/1` differs, so what a row
+     shows of the form is compared there. The revision goes last (`Rows.Page`):
+     the browser can post between two of these patches, and rows that are older
+     than their revision would be its editor's own edits. A seed (`fields_seed`)
+     draws all of it, and an edit from before the seed is dropped by its `:drawn`.
   4. A save collects what `EntryRows.collectable/2` allows and casts it
      (`cast_save/3` in Form). If that writes a list, the save takes the
      session's turn (`EditSession.take_turn/2`), reads the entry again and
@@ -127,9 +139,17 @@ area in [the section map](form-map.md) and grep for the names it lists.
      write is left out whole.
   Restored rows and the notice about text whose row is gone go through
   `Form.UnsavedRows`. A path with an index
-  (`["quotes", 0]`) is only right for the form as drawn: open drawers follow
-  their row (`follow_rows/2` in Form), and a delivery names the row's key
-  (`EntryRows.row_path/3`). Coverage: `embedded_row_sequences_test.exs`,
+  (`["quotes", 0]`) is a place, only right for the form as drawn: open drawers
+  follow their row (`follow_rows/2` in Form), and a delivery names the row's key
+  (`EntryRows.row_path/3`). The inputs in a subform Brando draws have the
+  row's number there instead (`SubformHelpers.row_forms/1`), which stays when
+  rows move, so an edit redraws no other row. The row's `index` is its place.
+  Each form numbers its rows itself. What an input sends the form has its
+  `row_key` beside the path, a name for this browser is made by
+  `EntryRows.input_path/2`, and one for the other editors by
+  `EntryRows.shared_name/2`. What is stored has the row's key, as a note does
+  (`assets/src/Notes/fieldPath.js`). A processing job has the number, so what it
+  processed is found by its id (`EntryRows.refresh_media/3`). Coverage: `embedded_row_sequences_test.exs`,
   `association_row_sequences_test.exs`, `embed_row_sync_test.exs` and
   `embedded_rows_saved_elsewhere_test.exs` under `test/brando_admin/live`,
   `test/brando/edit_session_rows_test.exs`.
@@ -248,7 +268,8 @@ its changes reach the session as registers or block ops.
    which has to start with the entry's or the block's, and the keys of the rows
    it is in (`SubformHelpers.row_attrs/2` on the element around a row's inputs),
    for which `TypedInput.place/3` finds the registers. A row without a key is
-   told by nothing, so its typing is kept apart; a card's inputs, all
+   told by nothing, so its typing is kept apart, as is that in an item of a list
+   that is one value; a card's inputs, all
    named `transformer_item[…]`, go by the list and the row the card is of
    (`data-list`, `data-card`). Any other input isn't held. Each push has a
    number (`__entry_push`); `b:recovery` says up to which one everything is
@@ -259,8 +280,11 @@ its changes reach the session as registers or block ops.
    `TransformerFields` does. Passwords and files are never held. A value the
    server keeps nowhere (refused rich text, a redacted field) is named back in
    `keep`. Typing that can't go into the form is kept apart in a draft
-   (`Drafts.keep_apart/2`). The page lets go of what that stored (`forget`), and
-   gets the rest back to `hold`: never tell it to let go of anything else.
+   (`Drafts.keep_apart/2`). The page lets go of what that stored (`forget`, with
+   the `stamps` it had, as it can have been typed in since), and gets the rest
+   back to `hold`, which it sends again after a while: never tell it to let go of
+   anything else. A push that isn't all it holds says `part`. Don't lead the page
+   anywhere on one: ask for the rest (`release: true`).
 3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
    `"recover_form"`, which takes nothing else from the form but review
    ticks, and sends what it holds as `"unstored"`. Both wait
@@ -269,7 +293,9 @@ its changes reach the session as registers or block ops.
    fresh visit is asked, but not about a draft a session with somebody in it
    works on (`EditSession.writes?/2`). The name says which content the page was
    opened on. When an environment copy has replaced that, what the page typed is
-   kept for review and applied nowhere (`Drafts.content_of/2`).
+   kept for review and applied nowhere (`Drafts.content_of/2`). An input that was
+   typed in another entry than the form shows, as a settings screen's in another
+   language, says so (`entry`), and is kept for that one.
 4. Restoring makes the edits again as ordinary changes by the editor
    (`restore_draft/3`), never by patching the changeset. The draft is taken for
    the session first (`Brando.Drafts.take/2`), and each edit leaves it when the
@@ -305,8 +331,8 @@ replacements update dormant previews and their inputs as well as active
 editors. An entry form's rich text (a field, a subform row's field, a page
 variable; not a block's) shows what its hidden input holds after each patch,
 so a server write reaches a row's editor wherever the row has moved: write the
-form, not an event addressed to the editor, whose DOM id follows the row's
-position. Only an input in a form with `phx-change` is followed (a gallery
+form, not an event addressed to the editor, whose DOM id has a number only
+this form gave the row. Only an input in a form with `phx-change` is followed (a gallery
 caption's popover input names no form; such an input is read on Save, so
 after a patch it gets the editor's text back), and not during a rejoin: from
 `disconnected()` the input keeps the editor's text, and `reconnected()` puts
@@ -327,7 +353,8 @@ The main form and preview recovery form reconnect independently. Follow
 Choose the regression matching the changed boundary:
 the ones above for reconnects,
 `test/brando_admin/live/embedded_row_sequences_test.exs` and
-`association_row_sequences_test.exs` for rows,
+`association_row_sequences_test.exs` for rows, `row_edit_cost_test.exs` and
+`e2e/playwright/tests/projects/row-edit-patches.spec.js` for what an edit in one costs,
 `test/brando_admin/components/form/input/subform_helpers_test.exs` for pending
 nested edits, and the transformer routing test above for asynchronous delivery.
 For browser verification, exercise an edit followed by an unrelated update,

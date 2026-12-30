@@ -1,8 +1,9 @@
 defmodule BrandoAdmin.Components.Form.OldPages do
   @moduledoc """
-  The one thing a page opened before 0.55 is still heard for: what was typed in it
-  that its server hadn't stored when the upgrade came. It is kept as a whole copy,
-  as the release it was opened in did, and offered to its editor.
+  The one thing a page from before the edit session stored its editors' work is
+  still heard for: what was typed in it that its server hadn't stored when the
+  upgrade came. Those are pages of 0.55's development versions, which wrote whole
+  copies. It is kept as one, as they did, and offered to its editor.
 
   Its script holds nothing of what is typed but the inputs themselves. When it is
   back, LiveView sends its forms as they were, the entry's as `recover_form` and
@@ -12,6 +13,11 @@ defmodule BrandoAdmin.Components.Form.OldPages do
   (`recovered/2`). What is typed from then on reaches the session as any typing.
 
   `recover_blocks` is ignored.
+
+  A page of 0.54.0 asks for nothing. LiveView sends its entry's form as
+  `recover_form` too, but its script has no `draft_capture`, and its blocks' forms
+  have no `id`, without which LiveView doesn't send them. What was typed in it and
+  not saved goes with the upgrade.
 
   TODO: remove in 0.56, with `Brando.Drafts.write/7`.
   """

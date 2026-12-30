@@ -96,7 +96,10 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   def revisions(page),
     do: Repo.one(from(r in Brando.Revisions.Revision, where: r.entry_id == ^page.id, select: max(r.revision)))
 
+  # A form that comes back to a new session joins it with its text, and then
+  # with its blocks
   def session_state(page) do
+    await(fn -> match?({:ok, _}, EditSession.fetch(session_pid(page), :blocks)) end)
     {:ok, %{state: state}} = EditSession.fetch(session_pid(page), :blocks)
     state
   end
@@ -702,6 +705,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     kill_session(c.identity)
     # A comes back first and seeds the new session with its version
     await_joined(a, c.identity)
+    refute session_state(c.identity).statuses[uid <> "-kept"]
     release(b)
     await_joined(b, c.identity)
 
@@ -730,7 +734,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     type(b, second, "<p>B's second</p>")
     :sys.suspend(b.pid)
     Process.exit(old, :kill)
+    # A comes back first and seeds the new session with its versions
     await(fn -> session_pid(c.identity) not in [nil, old] end)
+    refute session_state(c.identity).statuses[first <> "-kept"]
     :sys.resume(b.pid)
 
     await(fn -> Enum.all?([first, second], &(session_state(c.identity).statuses[&1 <> "-kept"] == :inserted)) end)

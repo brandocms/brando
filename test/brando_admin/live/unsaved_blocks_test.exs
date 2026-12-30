@@ -35,6 +35,8 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     describe "after a #{back}" do
       @describetag back: back
 
+      # 21 are the fewest an entry loads after its fields (`Form.light_block_limit/0`).
+      # Nothing is counted beyond that: 115 come back the same way.
       test "a block added after 21 others is there once, last, with its text", c do
         page = page_of(c.current_user, c.body, 21)
         saved = uids(view = open(c.conn, page))
@@ -119,6 +121,76 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
                  Map.merge(before, Map.new(typed))
       end
     end
+  end
+
+  # Another of the editor's tabs took over while this one had no connection
+  test "typing offline in a saved block and in one that never was, after a takeover, is offered in the tab that edits",
+       c do
+    page = page_of(c.current_user, c.body, 21)
+    a = open_tab(c.conn, page, "tab-a")
+    new = insert(a, c.body, 21)
+    type(a, new, "<p>Twenty-second</p>")
+    flush_all()
+    html = render(a)
+    [saved | _] = uids_in(html)
+    b = open_tab(c.conn, page, "tab-b")
+    kill_live(a)
+    await(fn -> b |> render() |> String.contains?("The other tab was closed") end, 250)
+    b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    await(fn -> not has_element?(b, "#page_form_form[inert]") end)
+    assert shown_text(b, new) == "<p>Twenty-second</p>"
+
+    a = open_tab(c.conn, page, "tab-a")
+    typed = for uid <- [saved, new], do: typed_in_block(html, uid, "blocks", text_path(), "<p>Offline #{uid}</p>")
+    page_returns(a, html, "page_form", typed)
+    keys = Enum.map(typed, & &1["key"])
+    assert_push_event(a, "b:recovery", %{forget: ^keys, hold: []})
+    assert {shown_text(b, saved), shown_text(b, new)} == {"<p>1</p>", "<p>Twenty-second</p>"}
+
+    await(fn -> has_element?(b, "[data-testid=draft-notice]") end)
+    b |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(b, new) == "<p>Offline #{new}</p>" end)
+    save(b)
+    stored = Map.new(saved(page))
+    assert map_size(stored) == 22
+    assert Map.take(stored, [saved, new]) == Map.new([saved, new], &{&1, "<p>Offline #{&1}</p>"})
+  end
+
+  test "typing in a field and a block that comes back after its editor lost access stays with the page alone", c do
+    page = page_of(c.current_user, c.body, 1)
+    view = open(c.conn, page)
+    [uid] = uids(view)
+    html = leave(view, page, :restart)
+    superuser = c.current_user.role
+    c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
+
+    view = open(c.conn, page)
+
+    typed = [
+      typed_input("page[title]", "Typed offline"),
+      typed_in_block(html, uid, "blocks", text_path(), "<p>Typed offline</p>")
+    ]
+
+    page_returns(view, html, "page_form", typed)
+    assert_push_event(view, "b:recovery", %{forget: [], hold: held})
+    assert Enum.sort_by(held, & &1["key"]) == Enum.sort_by(typed, & &1["key"])
+    assert shown_text(view, uid) == "<p>1</p>"
+    assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == page.title
+    flush_all()
+    assert stored_edits(c.current_user) == %{}
+
+    # Its page sends it again by itself, and the access can be back by then
+    c.current_user
+    |> Ecto.Changeset.change(role: :user)
+    |> Ecto.Changeset.force_change(:role, superuser)
+    |> Repo.update!()
+
+    kill_live(view)
+    view = open(c.conn, page)
+    page_returns(view, html, "page_form", typed)
+    assert shown_text(view, uid) == "<p>Typed offline</p>"
+    assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == "Typed offline"
   end
 
   test "a block sent before its page shows a ref and a variable added elsewhere keeps them", c do
@@ -450,6 +522,11 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     await_selector(view, "[data-block-uid]")
     view
+  end
+
+  defp open_tab(conn, page, tab) do
+    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+    conn |> put_connect_params(params) |> open(page)
   end
 
   defp insert(view, module, at) do

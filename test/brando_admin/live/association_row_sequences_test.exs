@@ -17,6 +17,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   alias Brando.RowsTest.TourModule
   alias Brando.RowsTest.TourStop
   alias Brando.RowsTest.TourStopModule
+  alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form
   alias Yex.Text
@@ -62,32 +63,29 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp params(html) when is_binary(html), do: form_params(html, @form)
   defp params(view), do: view |> render() |> params()
 
+  # The rows as the page shows them. Every path names a row by its place there.
   defp rows(view, field \\ ["stops"]) do
-    case get_in(params(view), ["tour" | field]) do
-      %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
-      _ -> []
-    end
+    params = params(view)
+    {owner, [field]} = params |> FormRows.input_path(["tour" | field]) |> Enum.split(-1)
+    FormRows.rows(get_in(params, owner), field)
   end
 
   defp labels(view), do: Enum.map(rows(view), & &1["label"])
   defp guide(view), do: params(view)["tour"]["guide"]
   defp picked(view, field \\ ["tour_modules"]), do: Enum.map(rows(view, field), &String.to_integer(&1["module_id"]))
 
-  defp send_event(view, params, path),
-    do: view |> target() |> render_hook("validate", params |> Map.put("_target", path) |> with_operation(view))
+  defp send_event(view, event), do: view |> target() |> render_hook("validate", with_operation(event, view))
 
-  # A change to one input, sent with all the others as `html` has them
-  defp change(view, path, value, html \\ nil) do
-    path = ["tour" | path]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, value), path)
-  end
+  # A change to one input, sent as `html` has the form
+  defp change(view, path, value, html \\ nil),
+    do: send_event(view, FormRows.change(params(html || render(view)), ["tour" | path], value))
 
   defp label(index), do: ["stops", to_string(index), "label"]
 
   # Typing in a text input: shared, or with the form
   defp type(view, path, value) do
     if Brando.config(:collaborative_text) do
-      path = ["tour" | path]
+      path = FormRows.input_path(params(view), ["tour" | path])
       %{name: name, snapshot: snapshot} = shared(view, path, %{bind: true})
       doc = Yex.Doc.new()
       :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
@@ -101,8 +99,10 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       change(view, path, value)
     end
 
-    await(fn -> get_in(params(view), ["tour" | path]) == value end)
+    await(fn -> shown(view, path) == value end)
   end
+
+  defp shown(view, path), do: view |> params() |> FormRows.value(["tour" | path])
 
   defp shared(view, path, payload) do
     view |> target() |> render_hook("shared_text", Map.put(payload, :path, path))
@@ -116,15 +116,11 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp key(%{"id" => id}) when id != "", do: "id-" <> id
   defp key(%{"_key" => key}), do: key
 
-  defp remove(view, index, html \\ nil) do
-    path = ["tour", "drop_stop_ids"]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, [to_string(index), ""]), path)
-  end
+  defp remove(view, index, html \\ nil),
+    do: send_event(view, FormRows.remove(params(html || render(view)), ["tour", "stops"], index))
 
-  defp move(view, order, html \\ nil) do
-    path = ["tour", "sort_stop_ids"]
-    send_event(view, (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1)), path)
-  end
+  defp move(view, order, html \\ nil),
+    do: send_event(view, FormRows.reorder(params(html || render(view)), ["tour", "stops"], order))
 
   # Opens a multi-select's options, clicks some, and closes them
   defp pick(view, field, modules, form \\ "tour_") do
@@ -638,6 +634,40 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
                {"One", image.id}
              ]
     end
+  end
+
+  # The job that processes it has the path its input had, with the row's number
+  for {row, place} <- [stored: 1, new: 3] do
+    test "an image shows as it was processed in a #{row} row, wherever that is by then", c do
+      target = "image:Elixir.Brando.RowsTest.TourStop:cover"
+
+      raw =
+        Factory.insert(:image, creator_id: hd(c.users).id, status: :unprocessed, path: "raw.jpg", config_target: target)
+
+      {_, view} = editors(c)
+      if unquote(row) == :new, do: add(view)
+      change(view, label(unquote(place)), "Ferry")
+      ["tour", "stops", number, _] = FormRows.input_path(params(view), ["tour" | label(unquote(place))])
+      upload = view |> upload(unquote(place)) |> Map.put("path", ["stops", String.to_integer(number)])
+      move(view, [unquote(place) | List.delete(Enum.to_list(0..(length(labels(view)) - 1)), unquote(place))])
+      await(fn -> hd(labels(view)) == "Ferry" end)
+      send(view.pid, {:asset_ready, upload, raw})
+      await(fn -> covers_shown(view) == [{"Ferry", "raw.jpg"}] end)
+      assert_push_event(view, "b:validate", %{})
+
+      processed = raw |> Ecto.Changeset.change(status: :processed, path: "processed.jpg") |> Repo.update!()
+      report = {processed, [:image, :updated], [:stops, String.to_integer(number), :cover]}
+      Phoenix.PubSub.broadcast(Brando.pubsub(), Brando.Images.image_topic(raw.id), report)
+      assert_push_event(view, "b:validate", %{})
+      send_event(view, Map.put(params(view), "_target", ["tour", "__force_change"]))
+      assert covers_shown(view) == [{"Ferry", "processed.jpg"}]
+    end
+  end
+
+  # What a preview and the rows' summaries have
+  defp covers_shown(view) do
+    for %{label: label, cover: %{path: path}} <- Brando.Utils.apply_changes_recursively(source(view)).stops,
+        do: {label, path}
   end
 
   describe "a gallery in a row" do

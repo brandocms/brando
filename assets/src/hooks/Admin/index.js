@@ -1,6 +1,6 @@
 import tippy from 'tippy.js'
 import { Dom } from '@brandocms/jupiter'
-import { alertError, alertWarning, alertInfo } from '../../alerts'
+import { alertError, alertWarning, alertInfo, closeAlert } from '../../alerts'
 import { prefersReducedMotion } from '../../motion'
 import visitBlock from '../Form/visitBlock'
 
@@ -30,11 +30,18 @@ export default app => ({
     }, 1)
 
     // `message` is text; `html` is markup the server built and escaped
-    // (BrandoAdmin.Alert), for alerts that carry a link or a list.
-    this.handleEvent('b:alert', ({ title, message, html, type }) => {
+    // (BrandoAdmin.Alert), for alerts that carry a link or a list. One with an
+    // `id` is about something that goes on: it is shown once, however often it is
+    // sent, and closes when that is over (`brando:alert-over`).
+    const shown = new Set()
+    this.alertOver = ({ detail }) => { if (shown.delete(detail.id)) closeAlert(detail.id) }
+    window.addEventListener('brando:alert-over', this.alertOver)
+    this.handleEvent('b:alert', ({ id, title, message, html, type }) => {
+      if (id && shown.has(id)) return
+      if (id) shown.add(id)
       const body = typeof html === 'string' ? { html } : message
       if (type === 'error') {
-        alertError(title, body)
+        alertError(title, body, undefined, id)
       } else if (type === 'warning') {
         alertWarning(title, body)
       } else {
@@ -150,6 +157,7 @@ export default app => ({
   destroyed() {
     console.log('(!) Brando.Admin destroyed')
     this.navigation?.removeEventListener('scroll', this.saveScroll)
+    window.removeEventListener('brando:alert-over', this.alertOver)
     clearTimeout(this.scrollTimer)
     this.destroyTippys()
   }

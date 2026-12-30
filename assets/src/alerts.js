@@ -101,8 +101,9 @@ function buildChoice({ name, legend, options }) {
   return { $fieldset, values }
 }
 
-function openDialog({ title, message, tone, buttons, choice }) {
+function openDialog({ title, message, tone, buttons, choice, id }) {
   const dialog = document.createElement('dialog')
+  if (id) dialog.dataset.alert = id
   dialog.className = `admin-dialog${tone ? ` admin-dialog--${tone}` : ''}`
 
   const titleId = `admin-dialog-title-${Math.random().toString(36).slice(2)}`
@@ -188,13 +189,19 @@ function labels() {
 }
 
 function alert(tone) {
-  return (title, message, callback = () => {}) =>
+  return (title, message, callback = () => {}, id) =>
     openDialog({
       title,
       message,
       tone,
+      id,
       buttons: [{ label: labels().ok, value: true, kind: 'is-primary', focus: true }]
     }).then(callback)
+}
+
+// What the alert `id` was about has passed
+function closeAlert(id) {
+  document.querySelector(`dialog[data-alert="${CSS.escape(id)}"]`)?.dispatchEvent(new Event('cancel', { cancelable: true }))
 }
 
 const alertError = alert('error')
@@ -224,4 +231,4 @@ function alertConfirm(title, message, callback = () => {}, { confirmText, cancel
   }).then(confirmed => callback(confirmed))
 }
 
-export { alertError, alertInfo, alertWarning, alertConfirm }
+export { alertError, alertInfo, alertWarning, alertConfirm, closeAlert }

@@ -12,6 +12,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.SyncTest.ArticleItem
+  alias Brando.Test.FormRows
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
@@ -105,12 +106,9 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       ]
 
       view = restore(c, %{"items" => rows})
-      items = params(view)["items"]
-      assert items["0"]["cover_id"] == to_string(c.second.id)
-      assert items["1"]["cover_id"] == ""
-      assert items["2"]["cover_id"] == to_string(c.first.id)
+      [%{"_persistent_id" => number} | _] = items = FormRows.rows(params(view), "items")
+      assert Enum.map(items, & &1["cover_id"]) == [to_string(c.second.id), "", to_string(c.first.id)]
       # The row keeps the number its inputs had before it moved
-      number = items["0"]["_persistent_id"]
       assert has_element?(view, ~s(#article_items_#{number}_cover-media[data-asset-id="#{c.second.id}"]))
       assert has_element?(view, @notice, "Items 1 › Cover")
       assert has_element?(view, @notice, "Items 2 › Cover")

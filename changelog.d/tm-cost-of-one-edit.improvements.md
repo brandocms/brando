@@ -1,0 +1,1 @@
+- Typing in a long list of rows is as quick as in a short one, for the editor and for everyone else in the entry: a change sends and draws its own row, and no longer the whole list.

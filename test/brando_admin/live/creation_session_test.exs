@@ -193,7 +193,9 @@ defmodule BrandoAdmin.CreationSessionTest do
   test "a page that is back leaves the draft its work went on in to the tab that has it", c do
     page = render(c.a)
     flush_all()
+    ended = c.a |> session() |> EditSession.whereis() |> Process.monitor()
     kill_live(c.a)
+    assert_receive {:DOWN, ^ended, _, _, _}
     b = create(c.conn)
     b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
     b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
@@ -338,6 +340,105 @@ defmodule BrandoAdmin.CreationSessionTest do
     await(fn -> flush_all() == :ok and length(drafts(c.current_user)) == 1 end)
     [draft] = drafts(c.current_user)
     assert for(["blocks", "blocks", uid] <- draft |> edits() |> Map.keys(), do: uid) == [c.two]
+  end
+
+  # The page heard nothing of its first save, and typed on. It has no element for
+  # the block any more when it is back.
+  test "a page is led to the entry it made once all it typed has come, whatever it sent first", c do
+    page = render(c.a)
+    %{id: id} = save(c.a)
+    kill_live(c.a)
+
+    b = create(c.conn)
+    form = with_target(b, cid_of(b, "#page_form-el"))
+    render_hook(form, "recover_form", recovery_params(page, "#page_form_form"))
+    assert_push_event(b, "b:recovery", %{release: true})
+
+    [block | fields] = [
+      typed_in_block(page, c.two, "blocks", text_path(), "Two, offline"),
+      typed_input("page[title]", "Offline"),
+      typed_input("page[uri]", "offline")
+    ]
+
+    push = &%{"inputs" => &1, "push" => System.unique_integer([:positive, :monotonic])}
+    render_hook(form, "unstored", [block] |> push.() |> Map.put("part", true))
+    key = block["key"]
+    assert_push_event(b, "b:recovery", %{forget: [^key]})
+    assert_push_event(b, "b:recovery", %{release: true})
+
+    path = "/admin/pages/update/#{id}"
+    render_hook(form, "unstored", push.(fields))
+    assert_push_event(b, "b:recovery", %{created: ^path})
+    assert_redirect(b, path)
+
+    {view, _html} = live_form(c.conn, path)
+
+    for draft <- drafts(c.current_user), do: restore(view, draft)
+    saved = save_again(view, id)
+    assert {saved.title, saved.uri, saved(saved)} == {"Offline", "offline", [{c.one, "One"}, {c.two, "Two, offline"}]}
+  end
+
+  # A page that came back before the server had noticed that it was gone: its old
+  # process saves too
+  test "two first saves at once make one entry, and the page that is there goes on in it with its block's text", c do
+    page = render(c.a)
+    b = create(c.conn)
+    page_returns(b, page, "page_form")
+    assert uids(b) == [c.one, c.two]
+
+    [first, _second] =
+      for view <- [c.a, b] do
+        push_save(view, "page_form", %{"stay" => true}, &put_in(&1, ["page", "status"], "draft"))
+        assert_push_event(view, "b:submit", %{token: token}, 5_000)
+        token
+      end
+
+    type(b, c.two, "Two, during the saves")
+    push_save(c.a, "page_form", %{"token" => first}, &put_in(&1, ["page", "status"], "draft"))
+    "/admin/pages/update/" <> id = path = assert_patch(c.a)
+    assert_push_event(b, "b:recovery", %{release: true})
+    hand_typing(b, "page_form", [typed_in_block(page, c.one, "blocks", text_path(), "One, not sent")])
+    assert_redirect(b, path)
+    kill_live(c.a)
+
+    assert [%{id: only}] = Repo.all(Page)
+    assert to_string(only) == id
+    assert saved(Repo.get!(Page, id)) == [{c.one, "One"}, {c.two, "Two"}]
+
+    {view, _html} = live_form(c.conn, path)
+    flush_all()
+    for draft <- drafts(c.current_user), do: restore(view, draft)
+    assert uids(view) == [c.one, c.two]
+    assert {shown_text(view, c.one), shown_text(view, c.two)} == {"One, not sent", "Two, during the saves"}
+    assert saved(save_again(view, id)) == [{c.one, "One, not sent"}, {c.two, "Two, during the saves"}]
+  end
+
+  defp restore(view, draft) do
+    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
+    settle(view)
+  end
+
+  @tag :capture_log
+  test "a new block is saved once when its first save was refused and tried again", c do
+    push_save(c.a, "page_form", %{"stay" => true}, &put_in(&1, ["page", "title"], ""))
+    assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+    push_save(c.a, "page_form", %{"token" => token}, &put_in(&1, ["page", "title"], ""))
+    settle(c.a)
+    assert Repo.all(Page) == []
+    type(c.a, c.two, "Two, again")
+    c.a |> form("#page_form_form", %{"page" => %{"title" => "New page"}}) |> render_change()
+
+    page = save(c.a)
+    assert saved(page) == [{c.one, "One"}, {c.two, "Two, again"}]
+    await(fn -> flush_all() == :ok and stored_edits(c.current_user) == %{} end)
+  end
+
+  defp save_again(view, id) do
+    push_save(view, "page_form", %{"stay" => true})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    push_save(view, "page_form", %{"token" => token})
+    settle(view)
+    Repo.get!(Page, id)
   end
 
   test "what is typed during the first save goes to the entry's session as its author's", c do

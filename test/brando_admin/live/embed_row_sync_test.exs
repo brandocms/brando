@@ -10,6 +10,7 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
   import Brando.EditSessionEditors, only: [await: 1]
 
   alias Brando.SyncTest
+  alias Brando.Test.FormRows
 
   @rows ["<p>Første</p>", "<p>Andre</p>", "<p>Tredje</p>"]
 
@@ -42,13 +43,7 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
 
   defp params(view), do: view |> render() |> form_params("#article_form_form")
 
-  defp quotes(view) do
-    view
-    |> params()
-    |> get_in(["article", "quotes"])
-    |> Enum.sort_by(fn {index, _row} -> String.to_integer(index) end)
-    |> Enum.map(fn {_index, row} -> row["text"] end)
-  end
+  defp quotes(view), do: for(row <- FormRows.rows(params(view)["article"], "quotes"), do: row["text"])
 
   defp form_assigns(view) do
     {components, _, _} = :sys.get_state(view.pid).components
@@ -59,47 +54,21 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
     end)
   end
 
-  # A keystroke as the browser sends it: the whole form, one field changed
+  # Rows are named by their place on the page
   defp type(view, path, value) do
-    path = ["article" | path]
-    params = view |> params() |> put_in(path, value) |> Map.put("_target", path)
-    view |> element("#article_form_form") |> render_change(params)
+    event = FormRows.change(params(view), ["article" | path], value)
+    view |> element("#article_form_form") |> render_change(event)
   end
 
   defp add_row(view), do: view |> element(".add-entry-button") |> render_click()
 
   defp insert_row(view, index), do: view |> element("#article_quotes_#{index}-entry .subform-insert") |> render_click()
 
-  # As the browser sends a click on a row's remove button: every row's
-  # inputs stay in the form, and the button's value joins the drop param
-  # (`Brando.TableRows` copies it into a hidden input in the row, ahead of
-  # the subform's empty one)
-  defp remove_row(view, index) do
-    params =
-      view
-      |> params()
-      |> put_in(["article", "drop_quotes_ids"], [to_string(index), ""])
-      |> Map.put("_target", ["article", "drop_quotes_ids"])
+  defp remove_row(view, index),
+    do: view |> form() |> render_hook("validate", FormRows.remove(params(view), ["article", "quotes"], index))
 
-    view |> form() |> render_hook("validate", params)
-  end
-
-  # As the browser sends a drag: `Brando.SortableEmbeds` moves the rows and
-  # dispatches `input` on the moved row's sort input, so the whole form
-  # arrives in the new order with `_target` naming the sort param
-  defp reorder(view, order) do
-    params = params(view)
-    rows = get_in(params, ["article", "quotes"])
-    keys = Enum.map(order, &to_string/1)
-
-    params =
-      params
-      |> put_in(["article", "quotes"], Map.new(keys, &{&1, rows[&1]}))
-      |> put_in(["article", "sort_quotes_ids"], keys)
-      |> Map.put("_target", ["article", "sort_quotes_ids"])
-
-    view |> form() |> render_hook("validate", params)
-  end
+  defp reorder(view, order),
+    do: view |> form() |> render_hook("validate", FormRows.reorder(params(view), ["article", "quotes"], order))
 
   for form <- ["rich_quotes", "quote_listing"] do
     describe "on #{form}, a row the other editor" do
@@ -186,6 +155,50 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
     await(fn -> Enum.at(quotes(b), 1) == "<p>Rettet</p>" end)
   end
 
+  # Each form numbers its rows itself: the one moved first here is 2 in this
+  # form, and 0 in one that opens it once that is saved
+  test "a field an editor is in is marked in the same row for one who opened the entry later", c do
+    a = open(c.conn, c.article, "rich_quotes")
+    reorder(a, [2, 0, 1])
+    push_save(a, "article_form", %{"stay" => true})
+    assert_push_event(a, "b:submit", %{token: token})
+    push_save(a, "article_form", %{"token" => token})
+    b = open(c.other_conn, c.article, "rich_quotes")
+    assert Enum.at(quotes(b), 0) == "<p>Tredje</p>"
+
+    focus = fn view, number ->
+      view |> form() |> render_hook("focus", %{"field" => "article[quotes][#{number}][text]"})
+    end
+
+    for {from, number, to, there} <- [{a, 2, b, 0}, {b, 1, a, 0}] do
+      focus.(from, number)
+
+      [row] =
+        to |> render() |> Floki.parse_document!() |> Floki.attribute("#article_quotes_#{there}-entry", "data-row-name")
+
+      field = "article[quotes][#{row}][text]"
+      assert_push_event(to, "b:set_active_field", %{field: ^field})
+    end
+  end
+
+  # The rows left are 1 and 2 in the names of their inputs, and the new one is
+  # the third
+  test "a row a view beside the form adds gets the focus, after another was removed", c do
+    a = open(c.conn, c.article, "rich_quotes")
+    remove_row(a, 0)
+
+    Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      event: "append_embed",
+      field: :quotes,
+      attrs: %{text: "<p>Ny</p>"},
+      focus: :text
+    )
+
+    assert_push_event(a, "b:scroll_to", %{selector: selector})
+    assert a |> render() |> Floki.parse_document!() |> Floki.attribute(selector, "value") == ["<p>Ny</p>"]
+  end
+
   # The editor is in a row while the list changes above and below it
   for op <- [:add, :insert, :remove, :move] do
     @tag op: op
@@ -211,8 +224,8 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
       end
 
       for editor <- [a, b], do: await(fn -> quotes(editor) == rows end)
-      # The input they are in goes by its new name, and what they type next is in it
-      assert form_assigns(b).focused_field == "article[quotes][#{index}][text]"
+      # The input they are in has the name it had, and what they type next is in it
+      assert form_assigns(b).focused_field == "article[quotes][1][text]"
       type(b, ["quotes", to_string(index), "text"], "<p>Andre, B igjen</p>")
       for editor <- [a, b], do: await(fn -> Enum.at(quotes(editor), index) == "<p>Andre, B igjen</p>" end)
     end

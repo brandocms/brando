@@ -9,6 +9,7 @@ defmodule BrandoAdmin.SharedTextTest do
   alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.Pages.Page
+  alias Brando.Test.FormRows
   alias Yex.Text
 
   setup %{current_user: me, conn: conn} = c do
@@ -621,13 +622,15 @@ defmodule BrandoAdmin.SharedTextTest do
     {article, _, a, b} = article_forms(c)
     [first, second] = Enum.map(article.quotes, &"id-#{&1.id}")
     drop_quote(a, with_target(a, cid_of(a, "#article_form-el")), "0")
-    await(fn -> get_in(article_params(b), ~w(article quotes 0 text)) == "Sibling" end)
-    path = ~w(article quotes 1 text)
+    await(fn -> quote_texts(b) == ["Sibling"] end)
+    path = ~w(article quotes 0 text)
     assert %{error: true} = text(b, %{bind: true, rows: [first]}, path)
     assert %{value: "Sibling"} = field = text(b, %{bind: true, rows: [second]}, path)
     assert %{ok: true} = text(b, Map.put(insert(field, "My "), :rows, [second]), path)
-    await(fn -> get_in(article_params(a), ~w(article quotes 0 text)) == "My Sibling" end)
+    await(fn -> quote_texts(a) == ["My Sibling"] end)
   end
+
+  defp quote_texts(view), do: for(row <- FormRows.rows(article_params(view)["article"], "quotes"), do: row["text"])
 
   defp hold_notice(article, peers) do
     # Hold the real PubSub notice while peers still resolve the temporary row.
@@ -2691,6 +2694,7 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> get_in(article_params(peer), path) == "First" end)
     drop_quote(peer, form, "2")
     peer |> with_target(cid_of(peer, ~s(input[name="article[quotes][0][text]"]))) |> render_click("add_subentry", %{})
+    path = ~w(article quotes 3 text)
     assert %{ok: true} = text(peer, insert(text(peer, %{bind: true}, path), "Replacement"), path)
     save(peer, "article", article_params(peer))
     assert_receive {:entry_saved, _}
@@ -2703,7 +2707,7 @@ defmodule BrandoAdmin.SharedTextTest do
     Task.await(first)
     assert_receive {:entry_saved, _} = notice
     send(peer.pid, notice)
-    assert get_in(article_params(peer), ~w(article quotes 2 id)) == id
+    assert get_in(article_params(peer), ~w(article quotes 3 id)) == id
     assert get_in(article_params(peer), path) == "Pending Replacement"
     assert %{name: ^name, value: "Pending Replacement"} = next = text(peer, %{bind: true}, path)
     assert %{ok: true} = text(peer, insert(next, "Still "), path)
@@ -3173,8 +3177,7 @@ defmodule BrandoAdmin.SharedTextTest do
     end
 
     for index <- ["2", "0"], do: drop_quote(a, form, index)
-    assert get_in(article_params(a), first) == "Sibling"
-    refute get_in(article_params(a), sibling)
+    assert quote_texts(a) == ["Sibling"]
     render_click(form, "draft_restore", %{"id" => copy.id})
     await(fn -> get_in(article_params(a), first) == "Restored" end)
     assert Enum.map([first, last], &text(a, %{bind: true}, &1).value) == ["Restored", ""]
