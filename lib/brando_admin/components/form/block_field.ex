@@ -1161,9 +1161,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
 
     case EditSession.join(ref, socket.assigns.block_field, {base, base}, join_options(socket)) do
-      # Not what others have unsaved in the entry, which it showed until now
-      {:ok, info} -> socket |> assign(:session_base, base) |> put_replica(ref, info) |> show_state(base, :all)
-      {:error, reason} -> without_session(socket, reason)
+      {:ok, info} ->
+        # Not what others have unsaved in the entry, which it showed until now.
+        # A block that has moved there would be in both rows in between.
+        shown = socket.assigns.block_ops
+        parents = for {uid, _} <- shown.parents, Ops.known?(base, uid), into: %{}, do: {uid, base.parents[uid]}
+        release_leaving(shown, parents)
+        socket |> assign(:session_base, base) |> put_replica(ref, info) |> show_state(base, :all)
+
+      {:error, reason} ->
+        without_session(socket, reason)
     end
   end
 

@@ -7,7 +7,8 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
@@ -110,6 +111,22 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       await_rows([c.a, c.b], [@y, @x], [@z])
       save(c.b)
       assert stored_rows(c.article) == [{"left", [@y, @x]}, {"right", [@z]}]
+    end
+
+    # The page shows the entry, with the move, until the copy is there
+    test "a copy that is restored has a block where it is stored, though a colleague has moved it", c do
+      load_revision(c.a, c.number)
+      type(c.a, "two", "<p>In the copy</p>")
+      copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
+      kill_live(c.a)
+      drag(c.b, "x", {"left", 0}, {"right", 0})
+
+      a = open(c.conn, c.article)
+      await_rows([a], [@y], [@x, @z])
+      a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
+      await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+      await_rows([a], [@x, @y], [@z])
+      await_rows([c.b], [@y], [@x, @z])
     end
 
     test "a second move is its own editor's", c do
