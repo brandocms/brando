@@ -60,6 +60,8 @@ defmodule Brando.EditSession.Flush do
             refused: MapSet.new(),
             # edits whose value can't be made or held (`Recovery.unread/1`)
             unread: %{},
+            # accounts whose forms were told that all their draft has is on offer
+            kept: [],
             job: nil,
             # when the next write starts, `{timer, at}`
             timer: nil,
@@ -74,10 +76,11 @@ defmodule Brando.EditSession.Flush do
   @typedoc """
   What a form hears, in `{:edit_text, session, {:recovery, event}}`:
 
-    * `%{status: :stored, number: n, unsaved?: _, moving: ids}`: everything its
-      account had is stored, up to push `n` of the page, and whether it is
-      unsaved work at all. `moving` names the drafts whose restored edits are
-      still to be emptied there;
+    * `%{status: :stored, number: n, unsaved?: _, kept?: _, moving: ids}`:
+      everything its account had is stored, up to push `n` of the page, and
+      whether it is unsaved work at all. `kept?` when all of it is work somebody
+      took out, which is on offer by now. `moving` names the drafts whose
+      restored edits are still to be emptied there;
     * `%{status: :restored, source: id, moving: ids}`: the answer to
       `Brando.EditSession.restored/3`;
     * `%{status: :another, draft: id}`: somebody else closed or took its draft,
@@ -566,6 +569,7 @@ defmodule Brando.EditSession.Flush do
     session = put(session, %{session.recovery | state: Recovery.let_go(session.recovery.state)})
     later = delayed(session)
     {flushes, _state} = plan(session, work, later)
+    session = if flushes == [], do: tell_kept(session, later), else: session
 
     cond do
       flushes != [] or uncovered?(session, later) ->
@@ -643,12 +647,32 @@ defmodule Brando.EditSession.Flush do
 
     for {pid, account} <- told do
       {_count, number} = Map.get(covers, pid, {0, nil})
-      unsaved? = Recovery.held?(session.recovery.state, account)
-      tell(session, pid, %{status: :stored, number: number, unsaved?: unsaved?, moving: moving(session, account)})
+      tell_stored(session, pid, account, number)
     end
 
     covered = Map.take(covers, Enum.map(told, &elem(&1, 0)))
     put(session, %{session.recovery | covered: Map.merge(session.recovery.covered, covered)})
+  end
+
+  defp tell_stored(session, pid, account, number) do
+    state = session.recovery.state
+    whether = %{unsaved?: Recovery.held?(state, account), kept?: Recovery.kept?(state, account)}
+    tell(session, pid, Map.merge(%{status: :stored, number: number, moving: moving(session, account)}, whether))
+  end
+
+  # Somebody else's save can leave an account nothing but what is kept for it, and
+  # nothing to write
+  defp tell_kept(session, later) do
+    %{state: state, kept: told} = session.recovery
+    kept? = &if(&1 in later, do: &1 in told, else: Recovery.kept?(state, &1))
+    kept = session |> accounts() |> Enum.filter(kept?)
+
+    for {pid, client} <- session.clients,
+        account = account(client),
+        account in kept != account in told,
+        do: tell_stored(session, pid, account, nil)
+
+    put(session, %{session.recovery | kept: kept})
   end
 
   defp uncovered?(session, later) do
