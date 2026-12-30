@@ -228,8 +228,9 @@ defmodule Brando.Drafts.RestoreTest do
     end
 
     test "loads the moved images together, however many cards move", ctx do
-      assert image_reads(ctx, 1) == 1
-      assert image_reads(ctx, 4) == 1
+      # One asks which of them are still there
+      assert image_reads(ctx, 1) == 2
+      assert image_reads(ctx, 4) == 2
     end
 
     test "draws each card with its own image", ctx do
