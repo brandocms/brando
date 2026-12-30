@@ -8478,7 +8478,7 @@ defmodule BrandoAdmin.Components.Form do
     {others, inputs} = Enum.split_with(inputs, & &1.of)
 
     others =
-      for {_input, edits} = typed <- apart(socket, TypedInput.in_order(others)), not stored?(edits, streams), do: typed
+      for {_input, edits} = typed <- apart(socket, others), not stored?(edits, streams), do: typed
 
     {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
 
@@ -8497,6 +8497,8 @@ defmodule BrandoAdmin.Components.Form do
     typed = %{fields: map_size(by_field), number: number, apart: apart ++ apart(socket, gone)}
     socket |> add_typed(:typed_in_blocks, typed) |> typing_taken()
   end
+
+  defp stored?([], _streams), do: false
 
   defp stored?(edits, streams) do
     Enum.all?(edits, fn {address, _value, stamps} ->
@@ -8527,7 +8529,9 @@ defmodule BrandoAdmin.Components.Form do
     lists = Enum.map(EntryRows.fields(socket), &to_string/1)
 
     {rows, fields} =
-      inputs |> TypedInput.in_order() |> Enum.split_with(&(is_nil(&1.list) and hd(&1.path) in lists))
+      inputs
+      |> TypedInput.in_order(EntryRows.lists(socket))
+      |> Enum.split_with(&(is_nil(&1.list) and hd(&1.path) in lists))
 
     {changes, fields} = Enum.split_with(fields, & &1.list)
 
@@ -8543,34 +8547,34 @@ defmodule BrandoAdmin.Components.Form do
       [] ->
         {socket, apart}
 
-      [{_input, event} | _] ->
+      [{_input, _placed, event} | _] ->
         {:noreply, socket} = event |> with_shown(socket) |> validate(socket, drawn)
-        latest_first = Enum.map(taken, &elem(&1, 0))
         # The last input that is a part of a value has the others' parts too
-        lasts = Enum.uniq_by(latest_first, & &1.address)
-        lost = for input <- lasts, not typed_in?(socket, input), do: input.address
-        {socket, apart ++ apart(socket, for(input <- Enum.reverse(latest_first), input.address in lost, do: input))}
+        lasts = Enum.uniq_by(taken, fn {_input, placed, _event} -> placed.address end)
+        lost = for {_input, placed, _event} <- lasts, not typed_in?(socket, placed), do: placed.address
+        lost = for {input, placed, _event} <- Enum.reverse(taken), placed.address in lost, do: input
+        {socket, apart ++ apart(socket, lost)}
     end
   end
 
   defp take_input(input, {socket, apart, taken}, streams) do
-    input = placed(socket, input)
-    had = get_in(streams, [Access.key(input.address, %{}), input.stamp.stream]) || 0
+    placed = placed(socket, input)
+    had = get_in(streams, [Access.key(placed.address, %{}), input.stamp.stream]) || 0
 
     cond do
       had >= input.stamp.sequence ->
         {socket, apart, taken}
 
       # Which row it is in can't be told
-      not input.named? ->
+      not placed.named? ->
         {socket, apart ++ apart(socket, [input]), taken}
 
       input.list ->
-        {change_rows(socket, input), apart, taken}
+        {change_rows(socket, placed), apart, taken}
 
       true ->
-        event = TypedInput.event(input, socket.assigns.singular)
-        {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, event} | taken]}
+        event = TypedInput.event(placed, socket.assigns.singular)
+        {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, placed, event} | taken]}
     end
   end
 
@@ -8610,12 +8614,18 @@ defmodule BrandoAdmin.Components.Form do
 
   # A text that others may be typing in, in a document this page's is no part
   # of, keeps what it has
+  defp typed_in?(socket, %{changed: [_labels, _values] = options}),
+    do: Enum.all?(options, fn {address, value} -> EntryRows.holds?(socket, address, value) end)
+
   defp typed_in?(_socket, %{column?: false}), do: true
   defp typed_in?(socket, %{address: ["rows" | _] = address, value: value}), do: EntryRows.holds?(socket, address, value)
   defp typed_in?(socket, %{address: address, value: value}), do: SharedText.holds?(socket, address, value)
 
-  # Inputs that can't go into the form, each with its edits as a draft has them
+  # Inputs that can't go into the form, as the page sent them, each with its edits
+  # as a draft has them
   defp apart(socket, inputs) do
+    inputs = TypedInput.in_order(inputs, EntryRows.lists(socket))
+
     entries =
       for %{form: :main, of: {:entry, id} = of} <- Enum.uniq_by(inputs, &{&1.form, &1.of}),
           {:ok, entry} <- [Drafts.read_entry(socket, id)],
@@ -8663,7 +8673,8 @@ defmodule BrandoAdmin.Components.Form do
   defp keep_typing_apart(socket, apart) do
     {kept, left} = Drafts.keep_apart(socket, apart)
     if kept != [], do: Tabs.offer_copy()
-    socket = forget_typing(socket, kept, Enum.map(left, & &1.sent))
+    left = Enum.flat_map(left, & &1.sent)
+    socket = forget_typing(socket, kept, left)
 
     if left == [],
       do: {:ok, socket},
@@ -8681,7 +8692,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # The page lets go of what is kept elsewhere, as it sent it, and holds `left`
   defp forget_typing(socket, inputs, left \\ []) do
-    forget = %{forget: Enum.map(inputs, & &1.key), stamps: Enum.map(inputs, & &1.sent["stamp"])}
+    sent = Enum.flat_map(inputs, & &1.sent)
+    forget = %{forget: Enum.map(sent, & &1["key"]), stamps: Enum.map(sent, & &1["stamp"])}
     push_event(socket, "b:recovery", Map.merge(forget, %{id: socket.assigns.id, hold: left}))
   end
 

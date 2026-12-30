@@ -638,9 +638,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     |> elem(0)
   end
 
-  # Whether an input may be stored: every edit it has. With the fields the form draws
-  # in a component of its own, as the crawlers' access: it knows no input of
-  # them, so a draft names them (`RecoveryAccess.allowed?/4`).
+  # Whether an input may be stored: every edit it has, and it has one unless
+  # nothing is in it. With the fields the form draws in a component of its own, as
+  # the crawlers' access: it knows no input of them, so a draft names them
+  # (`RecoveryAccess.allowed?/4`).
   defp permitted_edits(socket, typed) do
     edits = for {_input, edits} <- typed, {address, value, _streams} <- edits, do: %{address: address, value: value}
     names = for %{address: [name]} <- edits, uniq: true, do: name
@@ -648,7 +649,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     permitted = &DraftOffer.permitted_edits(socket, edits, %{"actions" => &1}, typed?)
 
     with {:ok, allowed} <- permitted.(names), {:ok, inputs} <- permitted.([]) do
-      permitted? = &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
+      permitted? = fn {input, edits} ->
+        (edits != [] or TypedInput.blank?(input)) and
+          Enum.all?(edits, fn {address, value, _} -> %{address: address, value: value} in allowed end)
+      end
+
       {permitted?, for(%{address: [name]} <- allowed -- inputs, uniq: true, do: name)}
     else
       :error -> {fn _typed -> false end, []}
