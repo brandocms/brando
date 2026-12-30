@@ -28,6 +28,8 @@ defmodule BrandoAdmin.RowEditCostTest do
     for _ <- 1..2 do
       conn = log_in_user(Phoenix.ConnTest.build_conn(), Users.insert_user(role: :superuser))
       {view, _} = live_form(conn, "/admin/tours/update/#{entry.id}", "tour_form")
+      # A page draws some of itself again when any test writes a user or a group
+      ignore_authority_news(view)
       view
     end
   end
