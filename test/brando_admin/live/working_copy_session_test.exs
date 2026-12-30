@@ -460,6 +460,23 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       assert_nothing_in_the_entry(c)
     end
 
+    # The page can hold an input of the entry's still when a revision is opened
+    test "puts in the copy what was typed in it, whatever else the page holds", c do
+      typed = fn name, value -> Map.put(typed_input("article[#{name}]", value), "draft", draft_name(c.a)) end
+      entry = typed.("title", "Title, offline")
+      opened(c)
+      hand_typing(c.a, "article_form", [entry, typed.("subtitle", "Copy, offline")])
+      settle(c.a)
+
+      article = c.a |> render() |> form_params("#article_form_form") |> Map.get("article")
+      assert %{"title" => "Blocks", "subtitle" => "Copy, offline"} = article
+      kept = for draft <- drafts(c.ann), is_nil(draft.payload["working_copy"]), do: edits(draft)
+      assert %{["title"] => %{"title" => "Title, offline"}} in kept
+      refute unsaved_title(c.article) =~ "offline"
+    end
+
+    defp draft_name(view), do: view |> render() |> form_params("#article_form_form") |> Map.get("__entry_draft")
+
     defp assert_kept_apart(view, typed) do
       keys = typed |> Enum.map(& &1["key"]) |> Enum.sort()
       assert_push_event(view, "b:recovery", %{forget: [_ | _] = forgotten, hold: []})

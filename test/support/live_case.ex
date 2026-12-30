@@ -719,21 +719,22 @@ defmodule Brando.LiveCase do
   def page_returns(view, html, id, typed \\ []) do
     form = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{id}-el"))
     Phoenix.LiveViewTest.render_hook(form, "recover_form", recovery_params(html, "##{id}_form"))
-    hand_typing(view, id, typed, html |> form_params("##{id}_form") |> Map.get("__entry_draft"))
+    hand_typing(view, id, typed)
     settle(view)
   end
 
   @doc """
   The page sends what it holds, as it does when it is back or another of its
   editor's tabs takes over. `draft` is what its form named its draft when that was
-  typed.
+  typed. Without it, it is what the page named when it was back.
   """
   def hand_typing(view, id, typed, draft \\ nil) do
+    typed = if draft, do: Enum.map(typed, &Map.put_new(&1, "draft", draft)), else: typed
+
     view
     |> Phoenix.LiveViewTest.with_target(cid_of(view, "##{id}-el"))
     |> Phoenix.LiveViewTest.render_hook("unstored", %{
       "inputs" => typed,
-      "draft" => draft,
       "push" => System.unique_integer([:positive, :monotonic])
     })
   end

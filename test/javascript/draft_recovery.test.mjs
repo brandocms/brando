@@ -150,13 +150,41 @@ test('what is sent again says which draft the page had when it was typed', t => 
   e.type(title, 'AB')
   e.recovery.reconnected()
   const [again] = e.sent.filter(({ event }) => event === 'unstored')
-  assert.equal(again.draft, 'first')
+  assert.deepEqual(again.inputs.map(({ draft }) => draft), ['first'])
 
   e.tell({ stored: again.push })
   e.type(title, 'ABC')
   e.recovery.disconnected()
   e.recovery.reconnected()
-  assert.equal(e.sent.findLast(({ event }) => event === 'unstored').draft, 'second')
+  const { inputs } = e.sent.findLast(({ event }) => event === 'unstored')
+  assert.deepEqual(inputs.map(({ draft }) => draft), ['second'])
+})
+
+// A revision is opened as a working copy while the page holds a secret of the
+// entry's, which no draft may have
+test('each input says which draft the page had when it was typed in', t => {
+  const main = form('main')
+  const draft = { value: 'entry' }
+  main.elements.namedItem = name => (name === '__entry_draft' ? draft : null)
+  const e = editor(t, { main })
+  const [code, title] = ['code', 'title'].map(name => input(main, `page[${name}]`))
+  const of = () => Object.fromEntries(e.sent.findLast(({ event }) => event === 'unstored').inputs.map(({ name, draft }) => [name, draft]))
+  e.type(code, 'Secret')
+  const number = Number(e.push(code).get('__entry_push'))
+  e.tell({ stored: number, keep: [{ name: 'page[code]', rows: [] }] })
+
+  draft.value = 'copy'
+  e.type(title, 'In the copy')
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), { 'page[code]': 'entry', 'page[title]': 'copy' })
+
+  // The form had the first one, and this is another
+  e.tell({ stored: e.sent.at(-1).push, keep: [{ name: 'page[code]', rows: [] }] })
+  e.type(code, "The copy's")
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), { 'page[code]': 'copy' })
 })
 
 test("a word for another form on the page changes nothing", t => {

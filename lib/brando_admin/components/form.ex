@@ -5728,20 +5728,17 @@ defmodule BrandoAdmin.Components.Form do
   # lost connection, or another of the editor's tabs takes over. `part`, when it
   # holds more than this.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
-    # The draft its form named when that was typed, or when the page was back
-    token = params["draft"] || socket.assigns.page_token
-    replaced = Drafts.content_of(socket, token)
-
+    # By the draft its form named when that was typed, or when the page was back
     inputs =
       for input <- inputs,
-          typed <- TypedInput.read(input, socket.assigns.singular, token),
-          do: %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
+          %{page: page} = typed <- TypedInput.read(input, socket.assigns.singular, socket.assigns.page_token) do
+        replaced = Drafts.content_of(socket, page)
+        %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
+      end
 
     # The session of the entry it was typed in can have it since
-    socket =
-      if Enum.any?(inputs, &match?({:entry, _}, &1.of)),
-        do: assign(socket, :stored_streams, Drafts.streams(socket, token)),
-        else: socket
+    others = for %{of: {:entry, _}, page: page} <- inputs, uniq: true, do: page
+    socket = if others == [], do: socket, else: assign(socket, :stored_streams, Drafts.streams(socket, others))
 
     typed = %{inputs: inputs, number: number, part?: params["part"] == true}
 

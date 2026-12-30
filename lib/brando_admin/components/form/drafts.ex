@@ -303,12 +303,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def typed_in(_socket, _replaced, {:replaced, _content, _id} = of), do: of
   def typed_in(%{assigns: %{entry: %{id: id}}}, {:replaced, content}, nil), do: {:replaced, content, id}
 
-  @doc "What of the page's typing the draft it names has (`Brando.Drafts.Store.streams/2`)."
-  def streams(socket, token) do
-    case named(socket, token) do
-      {id, _content, _copy} when id != nil -> Drafts.streams(identity(socket), id)
-      _ -> %{}
-    end
+  @doc "What of a page's typing the drafts it names have (`Brando.Drafts.Store.streams/2`)."
+  def streams(socket, tokens) do
+    latest = fn _address, one, other -> Map.merge(one, other, fn _stream, a, b -> max(a, b) end) end
+    ids = for token <- tokens, {id, _content, _copy} when id != nil <- [named(socket, token)], do: id
+    Enum.reduce(ids, %{}, &Map.merge(&2, Drafts.streams(identity(socket), &1), latest))
   end
 
   defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),

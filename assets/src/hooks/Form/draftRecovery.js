@@ -110,7 +110,7 @@ export default function draftRecovery(hook) {
     source?.addEventListener('phx:push', ({ detail }) => {
       detail.loadingComplete?.then(() => pendingInputs.recovered(hook.$form, sequence))
     }, { once: true })
-    if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, draft: buffer.draft, part } })
+    if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, part } })
   }
 
   const sendLeft = everything => {
@@ -225,9 +225,7 @@ export default function draftRecovery(hook) {
     mayClose: () => !buffer.refused || window.confirm(hook.el.dataset.draftLeaveMessage),
     typed(input, stamp) {
       if (!enabled()) return
-      // Which content it was typed in is told by the draft the form named then
-      if (!buffer.waiting) buffer.draft = hook.$form.elements.namedItem('__entry_draft')?.value
-      buffer.typed(input, stamp)
+      buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },
     follows: buffer.follows,

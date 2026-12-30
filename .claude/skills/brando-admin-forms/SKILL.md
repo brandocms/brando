@@ -304,8 +304,9 @@ its changes reach the session as registers or block ops.
    for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
    unasked, without what somebody has changed since (`Drafts.unasked/2`). A
    fresh visit is asked, but not about a draft a session with somebody in it
-   works on (`EditSession.writes?/2`). The name says which content the page was
-   opened on. When an environment copy has replaced that, what the page typed is
+   works on (`EditSession.writes?/2`). Each input it sends has the name its form
+   had when that was typed (`draft`), as the page can hold one from before a
+   revision was opened. The name says which content the page was opened on. When an environment copy has replaced that, what the page typed is
    kept for review and applied nowhere (`Drafts.content_of/2`). It says which
    working copy the page showed, too. The form goes on in that one, also while the
    page's old process still shows it (`SharedText.take_copy/2`). Typing from a
