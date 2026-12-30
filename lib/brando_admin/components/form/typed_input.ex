@@ -134,7 +134,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:address` — as a draft has it (`Brando.EditSession.Recovery`);
     * `:named?` — whether the page has the key of every row it is in. Rows are
       drawn by position, so where the others are can't be told. Such an input is
-      addressed to a row that isn't there, as text whose row is gone;
+      addressed to a row that isn't there, as text whose row is gone. An item of a
+      list that is one value has its place alone, and is kept in that;
     * `:column?` — whether the entry can be asked for its value. A list of picked
       entries is no column, nor an input that a row's own changeset makes fields of.
 
@@ -222,7 +223,9 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp whole(input, address, value, part) do
     typed = input.value
     path = Enum.drop(input.path, -length(part))
-    put_change(%{input | path: path}, [{address, value}], fn [value] -> [put_part(value, part, typed)] end)
+    # An index in a value says nothing more of an item than its place either
+    named? = input.named? and not Enum.any?(part, &index?/1)
+    put_change(%{input | path: path, named?: named?}, [{address, value}], fn [value] -> [put_part(value, part, typed)] end)
   end
 
   # The field's changeset makes two columns of its options (`Brando.Forms.Field.Normalize`),
@@ -278,8 +281,13 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp put_part(_whole, [], value), do: value
 
   defp put_part(whole, [step | rest], value) do
-    whole = if is_map(whole), do: whole, else: %{}
-    Map.put(whole, step, put_part(whole[step], rest, value))
+    if index?(step) and (is_list(whole) or is_nil(whole)) do
+      {before, items} = Enum.split(whole || [], String.to_integer(step))
+      before ++ [put_part(List.first(items), rest, value) | Enum.drop(items, 1)]
+    else
+      whole = if is_map(whole), do: whole, else: %{}
+      Map.put(whole, step, put_part(whole[step], rest, value))
+    end
   end
 
   defp names(steps), do: Enum.map(steps, &to_string/1)
