@@ -1,0 +1,1 @@
+- The selects in the rows of a list read their options once for all the rows, when the entry opens and when one of the options is saved, if the options function leaves the form alone (`_form`).

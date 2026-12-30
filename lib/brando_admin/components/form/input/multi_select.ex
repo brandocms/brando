@@ -547,18 +547,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp option_map(options), do: options |> Enum.reverse() |> Map.new(&{option_value(&1), &1})
 
   defp get_input_options(field, opts, label_all?) do
-    case opts |> Keyword.get(:options) |> Options.expand() do
-      nil ->
-        []
-
-      options_fun when is_function(options_fun) ->
-        options_fun.(field.form, opts)
-
-      options ->
-        Options.translate_labels(options, field)
-    end
-    |> Enum.map(&ensure_string_values/1)
-    |> Options.preload_identifiers()
+    field
+    |> Options.read(opts, __MODULE__, fn options -> Enum.map(options, &ensure_string_values/1) end)
     |> Enum.map(&prepare_option(&1, label_all?))
   end
 

@@ -395,19 +395,10 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   end
 
   defp get_input_options(field, opts, open?) do
-    case opts |> Keyword.get(:options) |> Options.expand() do
-      nil ->
-        []
-
-      options_fun when is_function(options_fun) ->
-        options_fun.(field.form, opts)
-
-      options when is_list(options) ->
-        Options.translate_labels(options, field)
-    end
-    |> Enum.map(&ensure_string_values/1)
-    |> Enum.reject(&is_nil/1)
-    |> Options.preload_identifiers()
+    field
+    |> Options.read(opts, __MODULE__, fn options ->
+      options |> Enum.map(&ensure_string_values/1) |> Enum.reject(&is_nil/1)
+    end)
     |> Enum.map(&prepare_option(&1, open?))
   end
 

@@ -16,6 +16,8 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
 
   import Phoenix.Component, only: [assign: 2, assign: 3]
 
+  alias BrandoAdmin.Components.Form.Input.OptionReads
+
   @tokens [:languages, :admin_languages]
 
   @doc "The `:options` tokens this module expands."
@@ -92,6 +94,21 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
   def preload_identifiers(options), do: options
 
   @doc """
+  The options an input declares, as `normalize` makes them for the `picker` that
+  shows them. Those of a function that doesn't take the form are read once for the
+  rows that share it (`OptionReads`).
+  """
+  def read(field, opts, picker, normalize) do
+    normalize = &(&1 |> normalize.() |> preload_identifiers())
+
+    case opts |> Keyword.get(:options) |> expand() do
+      nil -> []
+      fun when is_function(fun) -> OptionReads.read(fun, field.form, opts, picker, normalize)
+      options -> options |> translate_labels(field) |> normalize.()
+    end
+  end
+
+  @doc """
   Toggles a picker, loading its options through `open` when it opens.
 
   A validation can have queued the new form just behind the click. Load a
@@ -113,7 +130,11 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
   end
 
   @doc "Opens a queued picker with the current form unless the editor already closed it."
-  def finish_open(%{assigns: %{opening: true}} = socket, open), do: open.(assign(socket, opening: false, open: true))
+  def finish_open(%{assigns: %{opening: true}} = socket, open) do
+    OptionReads.forget()
+    open.(assign(socket, opening: false, open: true))
+  end
+
   def finish_open(socket, _open), do: socket
 
   @doc "Whether the form has been drawn again, by a save or a replacement, since `field` was sent (`Form.Fields.send_edit/5`)."

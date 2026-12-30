@@ -72,6 +72,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.Gallery.Media
   alias BrandoAdmin.Components.Form.Input.MultiSelect
+  alias BrandoAdmin.Components.Form.Input.OptionReads
   alias BrandoAdmin.Components.Form.Input.Select
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.LockedFields
@@ -7691,6 +7692,7 @@ defmodule BrandoAdmin.Components.Form do
   defp request_select_options_update(socket) do
     form_blueprint = socket.assigns.form_blueprint
     singular = socket.assigns.singular
+    OptionReads.forget()
 
     form_blueprint
     |> Brando.Blueprint.Forms.list_fields(:select)
