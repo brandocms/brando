@@ -389,21 +389,22 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event(
-        "reposition",
-        %{"uid" => uid, "new" => new_idx, "old" => old_idx, "parent_uid" => _parent_uid},
-        socket
-      ) do
-    new_block_list =
-      socket.assigns.block_list
-      |> List.delete_at(old_idx)
-      |> List.insert_at(new_idx, uid)
+  # The page can have other children than this block by now, so where it had
+  # the child (`old`) says nothing here.
+  def handle_block_event("reposition", %{"uid" => uid, "new" => new_idx, "parent_uid" => _parent_uid}, socket) do
+    block_list = socket.assigns.block_list
 
-    socket
-    |> assign(:block_list, new_block_list)
-    |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
-    |> Block.refresh_live_preview()
-    |> then(&{:halt, &1})
+    if uid in block_list do
+      new_block_list = block_list |> List.delete(uid) |> List.insert_at(new_idx, uid)
+
+      socket
+      |> assign(:block_list, new_block_list)
+      |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
+      |> Block.refresh_live_preview()
+      |> then(&{:halt, &1})
+    else
+      {:halt, socket}
+    end
   end
 
   # "Move up" / "Move down" in the block's menu. The block does not hold its

@@ -21,3 +21,5 @@
 - What you type in a block right after you press save stays on the screen. The block could go back to the text that was saved, while the form had the new one.
 
 - An entry moved to another row of its module keeps its fields on the screen. Moved while the page was sending something else, by you or by a colleague, it could be drawn with empty ones, and what you typed in those was lost.
+
+- Dragging an entry in a row that another one is just leaving no longer takes the page down.
