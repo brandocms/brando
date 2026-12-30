@@ -573,18 +573,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp changed_rows(rows, was, now, key) do
     # Each as it is named where it is stored now
-    named = fn row -> Enum.find(now, row, &Ops.same_row?(&1, row)) end
+    named = fn row -> Enum.find(now, row, &one?(&1, row, key)) end
     was = Enum.map(was, named)
     names = &Enum.map(&1, fn row -> Ops.identity_only(row, key) end)
 
     mine =
       Enum.map(rows, fn row ->
-        saved = Enum.find(now ++ was, &Ops.same_row?(&1, row))
+        saved = Enum.find(now ++ was, &one?(&1, row, key))
         if saved, do: Ops.identity_only(saved, key), else: row
       end)
 
     {:list, names.(now), Ops.merge_list(names.(was), mine, names.(now), key)}
   end
+
+  # A pick has another id in a block that moved
+  defp one?(row, other, "block_identifiers" = key),
+    do: Ops.same_row?(row, other) or Ops.lasting_name(row, key) == Ops.lasting_name(other, key)
+
+  defp one?(row, other, _key), do: Ops.same_row?(row, other)
 
   defp rows_at(block, list) do
     case Ops.fetch_part(block, list) do

@@ -502,23 +502,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
-  # A form sends the entries of a selection whole, and a block that moves is
-  # written with new rows
-  test "an entry picked in a block that moved is picked again when the context leaves it out" do
-    picked = fn id, identifiers ->
-      %{block("x", id, []) | block_identifiers: for(n <- identifiers, do: %BlockIdentifier{id: id + n, identifier_id: n})}
+  describe "a selection in a block that moved, which is written with new rows" do
+    setup do
+      block = fn id, picks ->
+        block("x", id, block_identifiers: for(n <- picks, do: %BlockIdentifier{id: id + n, identifier_id: n}))
+      end
+
+      before = [entry_block("a", 1, children: [block.(50, [1, 3])]), entry_block("b", 2)]
+      moved = {drag(before, "x", "b"), by(:bob)}
+      saved = &[entry_block("a", 1), entry_block("b", 2, children: [block.(70, &1)])]
+
+      left = fn {value, asked} ->
+        pick = {:set_field, "x", ["block_identifiers"], value, nil}
+        after_save([moved, {pick, by(:ann)}], before, saved.(asked), saved.([1, 3]), saved.([1, 3]))
+      end
+
+      {:ok, left: left}
     end
 
-    before = [entry_block("a", 1, children: [picked.(50, [1])]), entry_block("b", 2)]
-    rows = &[entry_block("a", 1), entry_block("b", 2, children: [picked.(70, &1)])]
-    pick = {:set_field, "x", ["block_identifiers"], for(n <- [2, 1], do: %{"identifier_id" => n}), nil}
+    # A form sends the entries whole
+    test "has an entry again that the context left out", %{left: left} do
+      {left, state} = left.({for(n <- [2, 1, 3], do: %{"identifier_id" => n}), [2, 1, 3]})
+      assert [_] = left
+      assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["identifier_id"]) == [2, 1, 3]
+      assert who(state, "x") == [:ann]
+    end
 
-    {left, state} =
-      after_save([{drag(before, "x", "b"), by(:bob)}, {pick, by(:ann)}], before, rows.([2, 1]), rows.([1]), rows.([1]))
-
-    assert [_] = left
-    assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["identifier_id"]) == [2, 1]
-    assert who(state, "x") == [:ann]
+    test "has one taken out again that the context kept", %{left: left} do
+      [one, three] = for n <- [1, 3], do: %{"id" => 50 + n, "identifier_id" => n}
+      {left, state} = left.({{:list, [one, three], [three]}, [3]})
+      assert [_] = left
+      assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["id"]) == [73]
+      assert who(state, "x") == [:ann]
+    end
   end
 
   test "a gallery with a picture added twice has what was changed in the others" do
