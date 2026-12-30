@@ -4257,6 +4257,7 @@ msgstr ""
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
 #: lib/brando_admin/components/form/module_props.ex
+#: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
