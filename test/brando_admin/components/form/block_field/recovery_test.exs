@@ -781,6 +781,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert saved in [nil, "Saved"]
     end
 
+    test "one of a colleague's that is saved by now has the text, beside a saved one of its image", %{
+      rows: rows,
+      gallery: gallery
+    } do
+      again = &%{gallery | gallery_objects: gallery.gallery_objects ++ [object(nil, 20, &1)]}
+      ops = [{pictures(rows, gallery, again.(nil)), by(@ann)}, {pictures(rows, again.(nil), again.("Bob's")), by(@bob)}]
+      values = stored(rows, state(rows, ops), @bob)
+
+      saved = %{gallery | gallery_objects: gallery.gallery_objects ++ [object(9, 20, nil)]}
+      now = List.update_at(rows, 0, &update_in(&1.block.refs, fn [ref] -> [%{ref | gallery: saved}] end))
+      {back, []} = again(values, now, [], account: @bob, unasked: true)
+      assert for({id, _image, "Bob's"} <- shown(back), do: id) == [9]
+    end
+
     test "one its author took out stays out where a colleague has an image twice", %{rows: rows, gallery: gallery} do
       [_one, two] = saved = gallery.gallery_objects
       with_pictures = &%{gallery | gallery_objects: &1}

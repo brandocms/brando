@@ -12,8 +12,6 @@
 
 - An unsaved change you made in a block stays in your recovery copy when a colleague removes the block, or the picture, caption or table row it is in. A new block or row that a colleague has removed only comes back when you ask for it.
 
-- What you type on a picture that is in a gallery twice stays with that one, also before the gallery is saved.
-
 - Text with a null character in it, as some PDFs give when you paste from them, can be saved.
 
 - The system check reads which migrations have run without waiting for one that is running.
