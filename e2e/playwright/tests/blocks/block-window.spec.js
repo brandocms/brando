@@ -369,16 +369,24 @@ test.describe('A long entry', () => {
     await expect(container.getByLabel('Name', { exact: true }).first()).toHaveValue('John Doe')
   })
 
-  test('comes back to the same place, with what was typed meanwhile', async ({ page }) => {
+  test('comes back to the same place, with what was typed meanwhile in more blocks than it gets at once', async ({ page }) => {
     await routeLiveSocket(page)
-    await open(page)
+    await open(page, 'very-long-entry')
+    await page.keyboard.press('Control+f')
+    await expect(placeholders(page)).toHaveCount(0)
     await scrollTo(block(page, 35))
-    await settled(page)
     await syncLV(page)
     const field = heading(page, 35)
     const before = await top(field)
     await dropConnection(page)
     await field.fill('Typed offline')
+    const others = await page.locator('.header-block textarea').evaluateAll(all => all
+      .filter(input => input !== document.activeElement)
+      .map((input, n) => {
+        input.value = `Offline ${n}`
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }).length)
+    expect(others).toBeGreaterThan(40)
     await restoreConnection(page)
 
     await expect(placeholders(page)).not.toHaveCount(0)
@@ -389,9 +397,13 @@ test.describe('A long entry', () => {
     expect(Math.abs(await top(field) - before)).toBeLessThanOrEqual(1)
     await save(page)
     await visit(page)
-    await expect(roots(page)).toHaveCount(41)
+    await expect(roots(page)).toHaveCount(116)
+    // The second heading on the page, and the last
+    await expect(heading(page, 1)).toHaveValue('Offline 1')
     await scrollTo(block(page, 35))
     await expect(heading(page, 35)).toHaveValue('Typed offline')
+    await scrollTo(block(page, 115))
+    await expect(heading(page, 115)).toHaveValue(`Offline ${others - 1}`)
   })
 
   test('a tab that does not edit can be read to the end', async ({ page }) => {
