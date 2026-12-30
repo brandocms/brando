@@ -7,6 +7,8 @@ defmodule Brando.Revisions.RevisionSitesTest do
   alias Brando.Authorization.Boundary
   alias Brando.Authorization.Groups
   alias Brando.Authorization.Scope
+  alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Content.Var
   alias Brando.EntryDocument
   alias Brando.Factory
   alias Brando.Pages.Page
@@ -98,6 +100,20 @@ defmodule Brando.Revisions.RevisionSitesTest do
         assert in_each.(fn -> page.().title end) == titles
       end
     end
+  end
+
+  # The page has the same id in both
+  test "entries of two environments in one list have each its own rows", c do
+    pages =
+      for prefix <- [c.production, c.staging] do
+        Tenant.with_prefix(prefix, fn ->
+          Repo.insert!(%Var{type: :string, key: "place", value: prefix, page_id: c.page.id})
+          Repo.get!(Page, c.page.id)
+        end)
+      end
+
+    assert [%{vars: [%{value: production}]}, %{vars: [%{value: staging}]}] = EntryCodec.preload(pages)
+    assert {production, staging} == {c.production, c.staging}
   end
 
   # Users are the installation's: no site scope grants reading them

@@ -295,7 +295,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     settle(view)
   end
 
-  defp roots(view), do: ~r/id="base-(?!block-)([^"]+)"/ |> Regex.scan(render(view), capture: :all_but_first) |> List.flatten()
+  defp roots(view),
+    do: ~r/id="base-(?!block-)([^"]+)"/ |> Regex.scan(render(view), capture: :all_but_first) |> List.flatten()
 
   test "what was undone and taken out in the entry can't be put in a copy that is restored", c do
     number = moved_on(c)

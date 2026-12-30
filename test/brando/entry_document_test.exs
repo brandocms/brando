@@ -100,6 +100,28 @@ defmodule Brando.EntryDocumentTest do
       assert Enum.all?(links, &match?(%{gallery: %{gallery_objects: [_]}}, &1))
     end
 
+    # An import keeps the fingerprint of what it wrote. A row that is written
+    # again without a change comes last in the table.
+    test "has the rows of each row in one order, whatever the table's is", c do
+      %{items: [one, two], author: %{id: author_id}} = c.load.()
+      %{module_id: module_id} = hd(one.item_modules)
+      Repo.delete_all(ArticleItemModule)
+      Repo.delete_all(from(l in ArticleAuthorLink, where: l.author_id == ^author_id))
+
+      for {sequence, item} <- [{2, one}, {1, two}, {1, one}, {2, two}],
+          do: Repo.insert!(%ArticleItemModule{item_id: item.id, module_id: module_id, sequence: sequence})
+
+      links = for label <- ~w(first second), do: Repo.insert!(%ArticleAuthorLink{author_id: author_id, label: label})
+      fingerprint = EntryCodec.fingerprint(c.load.())
+      Repo.update_all(from(l in ArticleAuthorLink, where: l.id == ^hd(links).id), set: [label: "first"])
+      Repo.update_all(from(p in ArticleItemModule, where: p.sequence == 1), set: [module_id: module_id])
+
+      entry = c.load.()
+      assert for(item <- entry.items, do: Enum.map(item.item_modules, & &1.sequence)) == [[1, 2], [1, 2]]
+      assert Enum.map(entry.author.links, & &1.label) == ["first", "second"]
+      assert EntryCodec.fingerprint(entry) == fingerprint
+    end
+
     test "of several entries is stored with their rows read together" do
       put_test_env(:store_entry_documents, true)
       entries = for id <- [Stored.article_id(), Stored.translation_id()], do: Repo.get!(Article, id)

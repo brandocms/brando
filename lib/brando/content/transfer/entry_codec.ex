@@ -81,12 +81,21 @@ defmodule Brando.Content.Transfer.EntryCodec do
     Enum.reduce(owned, rows, &map_rows(&2, &1, fn rows -> preload_rows(rows, depth + 1) end))
   end
 
+  defp load([], _preload), do: []
+
   # Only for the rows that don't have it: in a list, Ecto gives what one row has
   # loaded to the others with the same key, and to all without one, which new rows
-  # are
+  # are. It reads all of them from where the first one is, so each site's go by
+  # themselves.
   defp load(rows, preload) do
     name = with {name, _query} <- preload, do: name
-    loaded = rows |> Enum.filter(&match?(%{^name => %NotLoaded{}}, &1)) |> Repo.preload([preload])
+    preload = with name when is_atom(name) <- preload, do: in_order(hd(rows), name)
+
+    loaded =
+      rows
+      |> Enum.filter(&match?(%{^name => %NotLoaded{}}, &1))
+      |> Enum.chunk_by(&prefix/1)
+      |> Enum.flat_map(&Repo.preload(&1, [preload]))
 
     {rows, []} =
       Enum.map_reduce(rows, loaded, fn
@@ -95,6 +104,23 @@ defmodule Brando.Content.Transfer.EntryCodec do
       end)
 
     rows
+  end
+
+  defp prefix(%{__meta__: %{prefix: prefix}}), do: prefix
+  defp prefix(_embed), do: nil
+
+  # One query reads the rows of many records, and gives those of each in any order
+  # where the relation names none (as `EntryDocument.complete/1` sorts them)
+  defp in_order(%schema{}, name) do
+    case schema.__schema__(:association, name) do
+      %{cardinality: :many, preload_order: order, queryable: queryable, related: related}
+      when order in [[], [asc: :sequence]] ->
+        order = Enum.filter([:sequence], &(&1 in related.__schema__(:fields))) ++ related.__schema__(:primary_key)
+        {name, from(row in queryable, order_by: ^order)}
+
+      _ ->
+        name
+    end
   end
 
   @doc """
