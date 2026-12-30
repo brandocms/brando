@@ -778,6 +778,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert saved in [nil, "Saved"]
     end
 
+    test "one its author took out stays out where a colleague has an image twice", %{rows: rows, gallery: gallery} do
+      [_one, two] = saved = gallery.gallery_objects
+      with_pictures = &%{gallery | gallery_objects: &1}
+      anns = pictures(rows, gallery, with_pictures.([two, object(nil, 50, nil)]))
+      twice = pictures(rows, gallery, with_pictures.(saved ++ [object(nil, 60, nil), object(nil, 60, nil)]))
+      values = stored(rows, state(rows, [{anns, by(@ann)}]), @ann)
+      {back, []} = again(values, rows, [{twice, by(@bob)}])
+      assert Enum.sort(for({id, image, _text} <- shown(back), do: id || image)) == [4, "50", "60", "60"]
+    end
+
     # What came before captions had names. The form gives them their pictures'
     test "an added caption leaves the saved ones that have no names" do
       caption = &%Blocks.GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: &3}

@@ -962,7 +962,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     for {{above, key}, added} <- Enum.group_by(added, fn {above, {key, _name}, _before} -> {above, key} end),
         list = above ++ [key],
-        there = shown |> saved_part(list) |> row_names(list) |> List.wrap() do
+        there = shown |> saved_part(list) |> List.wrap(),
+        # Among rows that can't be told apart there is no place to tell
+        there == [] or row_names(there, list) != nil do
       names = for {_above, {_key, name}, _before} <- added, do: name
       others = for row <- saved_part(diff, list), Ops.row_key(row, key) not in names, do: Ops.identity_only(row, key)
       there = Enum.map(there, &Ops.identity_only(&1, key))
