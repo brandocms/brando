@@ -609,7 +609,9 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
           </tr>
         </thead>
         <tbody>
-          <tr :for={{{value, label}, index} <- Enum.with_index(@entry.options)}>
+          <%!-- `data-option`: which option an input is of, for typing that comes back
+               (assets/src/Presence/unstored.js) --%>
+          <tr :for={{{value, label}, index} <- Enum.with_index(@entry.options)} data-option={value}>
             <td>
               <input
                 type="text"

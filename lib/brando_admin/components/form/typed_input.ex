@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   alias Brando.Drafts.Params
   alias Brando.EditSession.Rows, as: Registers
+  alias Brando.Forms.Field
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.Rows
   alias BrandoAdmin.Components.Form.Rows.Grants
@@ -107,6 +108,22 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   defp index?(step), do: match?({_, ""}, Integer.parse(step))
 
+  @doc """
+  Inputs in the order they were typed in. An option is told by the value it had, so
+  what was typed in one after its value goes by the new one.
+  """
+  def in_order(inputs) do
+    inputs
+    |> Enum.sort_by(& &1.stamp.sequence)
+    |> Enum.map_reduce(%{}, fn %{path: path, rows: rows} = input, values ->
+      input = if is_map_key(values, rows), do: %{input | rows: Enum.drop(rows, -1) ++ [values[rows]]}, else: input
+
+      {input,
+       if(match?(["option_rows", _, "value"], Enum.take(path, -3)), do: Map.put(values, rows, input.value), else: values)}
+    end)
+    |> elem(0)
+  end
+
   # What a row is called that the page has no key for: no row has this name
   @nameless "nameless-"
 
@@ -124,6 +141,9 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   A one-to-one field has one row, whose key the page needn't have. One of the
   inputs that make up a value, such as each day's hours, is that value: as it is
   now, with this input changed.
+
+  An option of a form builder's field has no key. The page tells it by the value it
+  had, and it is `:named?` when the field still has one with that value.
   """
   def place(%{path: path, rows: rows} = input, ctx, source) do
     keys = if is_list(rows) and length(rows) == Enum.count(path, &index?/1), do: rows, else: []
@@ -179,8 +199,12 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     spec = Rows.spec(ctx, list)
     column = known(spec.columns, name)
     address = ["rows", "leaf" | names(above)] ++ [name]
+    held = List.keyfind(Rows.rows(ctx, list), Registers.canonical_row(list, row, ctx.names), 0) || {row, nil}
 
     cond do
+      spec.schema == Field and name == "option_rows" and input.named? ->
+        option(input, &Rows.value(ctx, list, held, &1), ["rows", "leaf" | names(above)], part)
+
       is_nil(column) ->
         Map.merge(input, %{address: address, column?: false})
 
@@ -191,20 +215,65 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
         Map.put(input, :address, address ++ Enum.take(part, 1))
 
       true ->
-        held = List.keyfind(Rows.rows(ctx, list), Registers.canonical_row(list, row, ctx.names), 0) || {row, nil}
         whole(input, address, Rows.value(ctx, list, held, column), part)
     end
   end
 
   defp whole(input, address, value, part) do
+    typed = input.value
     path = Enum.drop(input.path, -length(part))
-
-    Map.merge(input, %{address: address, path: path, value: put_part(value, part, input.value), part: {part, input.value}})
+    put_change(%{input | path: path}, [{address, value}], fn [value] -> [put_part(value, part, typed)] end)
   end
 
-  @doc "An input that has its place, when an earlier one gave its address `value`: a part of a value changes that part of it."
-  def on(%{part: {part, typed}} = input, value), do: %{input | value: put_part(value, part, typed)}
-  def on(input, _value), do: input
+  # The field's changeset makes two columns of its options (`Brando.Forms.Field.Normalize`),
+  # and takes them all as rows. One that is gone comes last.
+  defp option(input, column, row, [_index, name]) do
+    {was, typed} = {List.last(input.rows), input.value}
+    values = column.(:option_values) || []
+
+    change = fn [values, labels] ->
+      options =
+        for value <- Enum.uniq(values ++ [was]) do
+          label = (labels || %{})[value] || ""
+          if value != was, do: {value, label}, else: if(name == "value", do: {typed, label}, else: {value, typed})
+        end
+
+      options = Enum.reject(options, &match?({"", _label}, &1))
+      [Enum.map(options, &elem(&1, 0)), Map.new(options)]
+    end
+
+    columns = [{row ++ ["option_values"], values}, {row ++ ["option_labels"], column.(:option_labels)}]
+    %{changed: [{_, left}, {_, labels}]} = input = put_change(input, columns, change)
+
+    rows =
+      for {value, index} <- Enum.with_index(left), do: {to_string(index), %{"value" => value, "label" => labels[value]}}
+
+    Map.merge(input, %{
+      address: row ++ ["option_" <> name <> "s"],
+      path: Enum.drop(input.path, -2),
+      value: Map.new(rows),
+      follows: Map.put(input.follows, "option_rows_present", "1"),
+      named?: was in values,
+      column?: false
+    })
+  end
+
+  # `held` is what each address has, and `change` what the input makes of that
+  defp put_change(input, held, change) do
+    changed = Enum.zip(Enum.map(held, &elem(&1, 0)), change.(Enum.map(held, &elem(&1, 1))))
+    [{address, value} | _] = changed
+    Map.merge(input, %{address: address, value: value, held: held, change: change, changed: changed})
+  end
+
+  @doc """
+  An input that is a part of a value, when earlier ones have made `earlier` of what
+  its addresses have, `%{address => value}`: it changes that. `:changed` has the
+  values then.
+  """
+  def on(%{change: change, held: held} = input, earlier) do
+    now = for {address, value} <- held, do: Map.get(earlier, address, value)
+    %{input | changed: Enum.zip(Enum.map(held, &elem(&1, 0)), change.(now))}
+  end
 
   defp put_part(_whole, [], value), do: value
 
@@ -222,13 +291,16 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     do: [{["rows", "member" | list] ++ [row], %{"op" => "remove"}}]
 
   def edits(%{list: {_field, _nothing}}), do: []
+  def edits(%{changed: [value]}), do: [edit(value)]
+  def edits(%{changed: changed, held: held}), do: Enum.map(changed -- held, &edit/1)
+  def edits(%{address: address, value: value}), do: [edit({address, value})]
 
-  def edits(%{address: ["rows", "leaf" | path] = address, value: value}) do
+  defp edit({["rows", "leaf" | path] = address, value}) do
     {_row, column} = Enum.split(path, if(rem(length(path), 2) == 1, do: -1, else: -2))
-    [{address, stored_value(column, value)}]
+    {address, stored_value(column, value)}
   end
 
-  def edits(%{address: address, value: value}), do: [{address, stored_value(address, value)}]
+  defp edit({address, value}), do: {address, stored_value(address, value)}
 
   defp stored_value([column], value), do: %{column => value}
   defp stored_value([column, language | _], value), do: %{column => %{language => value}}

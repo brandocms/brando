@@ -121,28 +121,75 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
            }
   end
 
-  # An option has nothing in the page to tell it by, and is no column of the field
-  test "typing in an option while offline changes none of them, and stays with the page", ctx do
-    %{conn: conn, form: form, current_user: user} = ctx
-    options = for n <- 0..1, into: %{}, do: {"#{n}", %{"value" => "v#{n}", "label" => "Option #{n}"}}
+  # An option has nothing in the page to tell it by but the value it had
+  describe "typing in the options of a field while offline" do
+    setup %{conn: conn, form: form, current_user: user} do
+      rows = for {value, label} <- [{"web", "Website"}, {"app", "App"}], do: %{"value" => value, "label" => label}
+      {:ok, _} = with_options(form, rows, user)
+      {view, html} = open(conn, form.id)
+      kill_live(view)
+      {:ok, html: html}
+    end
 
-    select = %{
-      "key" => "service",
-      "type" => "select",
-      "label" => "Service",
-      "option_rows_present" => "1",
-      "option_rows" => options
-    }
+    defp with_options(form, rows, user) do
+      options = Map.new(Enum.with_index(rows), fn {row, index} -> {to_string(index), row} end)
+      select = %{"key" => "service", "type" => "select", "label" => "Service"}
+      id = Enum.find_value(load(form.id).fields, &(&1.key == "service" && &1.id))
+      select = if id, do: Map.put(select, "id", id), else: select
+      field = Map.merge(select, %{"option_rows_present" => "1", "option_rows" => options})
+      Forms.update_form(form.id, %{"fields" => [field]}, user)
+    end
 
-    {:ok, form} = Forms.update_form(form.id, %{"fields" => [select]}, user)
-    {view, html} = open(conn, form.id)
-    kill_live(view)
+    defp typed_in_option(html, index, name, value),
+      do: typed_in_form(html, "form[fields][0][option_rows][#{index}][#{name}]", value)
 
-    {view, _html} = open(conn, form.id)
-    typed = typed_in_form(html, "form[fields][0][option_rows][1][label]", "Offline")
-    page_returns(view, html, "form_form", [typed])
-    assert_push_event(view, "b:recovery", %{hold: [^typed]})
-    assert view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"]) == options
+    defp options(form), do: form.id |> load() |> Map.get(:fields) |> hd() |> Map.take([:option_values, :option_labels])
+
+    test "is in them, in whatever order they are by then", c do
+      colleagues = for value <- ~w(app print web), do: %{"value" => value, "label" => String.upcase(value)}
+      {:ok, _} = with_options(c.form, colleagues, c.current_user)
+      {view, _html} = open(c.conn, c.form.id)
+
+      typed = [
+        typed_in_option(c.html, 0, "value", "site"),
+        typed_in_option(c.html, 0, "label", "Site, offline"),
+        typed_in_option(c.html, 1, "label", "App, offline")
+      ]
+
+      page_returns(view, c.html, "form_form", typed)
+      refute_push_event(view, "b:alert", %{}, 0)
+      save(view)
+
+      assert options(c.form) == %{
+               option_values: ["app", "print", "site"],
+               option_labels: %{"app" => "App, offline", "print" => "PRINT", "site" => "Site, offline"}
+             }
+    end
+
+    test "is offered when its option is gone", c do
+      {:ok, _} = with_options(c.form, [%{"value" => "app", "label" => "App"}], c.current_user)
+      {view, _html} = open(c.conn, c.form.id)
+
+      typed =
+        for {name, value} <- [{"value", "site"}, {"label", "Site, offline"}], do: typed_in_option(c.html, 0, name, value)
+
+      page_returns(view, c.html, "form_form", typed)
+      keys = Enum.map(typed, & &1["key"])
+      assert_push_event(view, "b:recovery", %{forget: ^keys, hold: []})
+      shown = view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+      assert shown == %{"0" => %{"value" => "app", "label" => "App"}}
+
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert view |> element("[data-testid=draft-panel]") |> render() =~ "Site, offline"
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      settle(view)
+      save(view)
+
+      assert options(c.form) == %{
+               option_values: ["app", "site"],
+               option_labels: %{"app" => "App", "site" => "Site, offline"}
+             }
+    end
   end
 
   # The options are inputs of the row's changeset, which makes two columns of

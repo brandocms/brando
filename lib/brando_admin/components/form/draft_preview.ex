@@ -250,6 +250,10 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
 
   defp rows(%References{} = reference, path), do: [%{field: Enum.join(path, " › "), value: reference}]
 
+  # A field of a form has a key and a type, as a variable does, and no value
+  defp rows(%{"key" => key, "option_labels" => _} = field, path) when is_binary(key),
+    do: content_rows(field, path ++ [label(key)])
+
   defp rows(%{"key" => key, "type" => type} = var, path) when is_binary(key) do
     name = var_name(var, key)
     path = path ++ [name]

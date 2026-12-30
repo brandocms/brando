@@ -612,11 +612,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp on_earlier(typed) do
     typed
     |> Enum.map_reduce(%{}, fn
-      {%{address: address, list: nil} = input, [{address, _value, streams}]}, values ->
-        at = {input.of, address}
-        input = if is_map_key(values, at), do: TypedInput.on(input, values[at]), else: input
-        [{address, value}] = TypedInput.edits(input)
-        {{input, [{address, value, streams}]}, Map.put(values, at, input.value)}
+      {%{changed: _} = input, [{_address, _value, streams} | _]}, values ->
+        %{changed: changed} = input = TypedInput.on(input, Map.get(values, input.of, %{}))
+        edits = for {address, value} <- TypedInput.edits(input), do: {address, value, streams}
+        {{input, edits}, Map.update(values, input.of, Map.new(changed), &Map.merge(&1, Map.new(changed)))}
 
       typed, values ->
         {typed, values}

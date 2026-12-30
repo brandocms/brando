@@ -22,7 +22,7 @@ function form({ block, entry = 'page' } = {}) {
   return el
 }
 
-function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true, card = null } = {}) {
+function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true, card = null, option } = {}) {
   let row = null
   for (const [rowKey, rowName] of rows) {
     const parent = row
@@ -31,7 +31,7 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
   const el = {
     name, value, type, checked, form: owner,
     hasAttribute: attribute => attribute === 'phx-change' && own,
-    closest: selector => selector === '[data-list][data-card]' ? card : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
+    closest: selector => selector === '[data-list][data-card]' ? card : selector === '[data-option]' ? option : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
   }
   owner.elements.push(el)
   return el
@@ -183,6 +183,19 @@ test('typing in rows without a name is held for each of them, and says that it h
     { form: 'main', rows: null, name: 'page[vars][0][value]', value: 'First' },
     { form: 'main', rows: null, name: 'page[vars][1][value]', value: 'Second' },
     { form: 'main', rows: null, name: 'page[vars][1][options][0][value]', value: 'An option' },
+  ])
+})
+
+test("an option of a form builder's field is told by the value it had", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const [web, app] = ['web', 'app'].map(option => ({ dataset: { option } }))
+  const rows = [['id-1']]
+  buffer.typed(input(main, 'page[fields][0][option_rows][0][label]', 'Site', { rows, option: web }), 's:1')
+  buffer.typed(input(main, 'page[fields][0][option_rows][1][label]', 'Phone', { rows, option: app }), 's:2')
+  buffer.typed(input(main, 'page[fields][3][option_rows][1][label]', 'No row', { option: app }), 's:3')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [
+    [['id-1', 'web'], 'Site'], [['id-1', 'app'], 'Phone'], [null, 'No row'],
   ])
 })
 

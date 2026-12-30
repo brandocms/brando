@@ -8435,11 +8435,14 @@ defmodule BrandoAdmin.Components.Form do
     # settings screen shows another entry. What is there by the same names now is
     # something else, so nothing is put in it.
     {others, inputs} = Enum.split_with(inputs, & &1.of)
-    others = for {_input, edits} = typed <- apart(socket, others), not stored?(edits, streams), do: typed
+
+    others =
+      for {_input, edits} = typed <- apart(socket, TypedInput.in_order(others)), not stored?(edits, streams), do: typed
+
     {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
 
     {socket, apart} =
-      main |> Enum.sort_by(& &1.stamp.sequence) |> Enum.reduce({socket, others}, &take_input(&1, &2, streams))
+      main |> TypedInput.in_order() |> Enum.reduce({socket, others}, &take_input(&1, &2, streams))
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))

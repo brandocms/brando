@@ -40,6 +40,16 @@ export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
   return keys.length === (input.name.match(/\[\d+\]/g)?.length || 0) ? keys : null
 }
 
+// An option of a form builder's field has nothing but its value to tell it by
+// (`data-option`), as the innermost row
+function entryRows(input, key) {
+  const option = input.closest('[data-option]')
+  if (!option) return rowKeys(input, key)
+  const name = input.name.replace(/\[\d+\](?=[^\d]*$)/, '[]')
+  const keys = rowKeys({ name, closest: selector => input.closest(selector) }, key)
+  return keys && [...keys, option.dataset.option]
+}
+
 const control = (form, name) => {
   const found = form.elements.namedItem(name)
   return found && found.name === undefined && found.length ? found[0] : found
@@ -134,9 +144,9 @@ function place(input, main) {
       const taken = change?.change === 'drop' && change.row
       return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), taken] }
     }
-    const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
+    const names = entryRows(input, row => row.dataset.rowName ?? row.dataset.rowKey)
     // In a row without a name it is held by its index, and never put back by it
-    return { form: 'main', rows: rowKeys(input), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
+    return { form: 'main', rows: entryRows(input), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
   }
 
   const uid = blockOf(form)
