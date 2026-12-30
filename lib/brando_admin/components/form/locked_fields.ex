@@ -25,7 +25,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   A writer past the form (a transfer bundle, a stored revision) holds the same
   fields for anyone but a superuser (`held_keys/2`, `hold/3`). A stored revision
-  holds the locked inputs of the entry's rows too (`hold_rows/4`).
+  holds the locked inputs of the entry's rows too (`hold_rows/4`), and a content
+  proposal that sets one is refused (`written_rows/3`).
 
   A locked `:slug` input whose value is empty is filled in from its source
   on the server (`derive_slugs/5`), as the browser's Slug hook fills in an
@@ -199,6 +200,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       params -> Map.update!(params, name, &(&1 |> string_keys() |> lock_params(locked, entry)))
     end
   end
+
+  @doc "The relations and embeds of `schema` whose rows have inputs that `hold_rows/4` holds without a form."
+  @spec held_relations(module()) :: [String.t()]
+  def held_relations(schema), do: for(%{subform: %{name: name}} <- held_subforms(schema, nil), do: to_string(name))
 
   @doc """
   The locked inputs of `entry`'s rows, those `hold_rows/4` holds without a form,

@@ -853,6 +853,7 @@ defmodule Brando.Content.Proposals do
 
         true ->
           Enum.uniq(protected_fields(op.fields, op.schema) ++ locked_fields(op.fields, op.schema, actor)) ++
+            locked_rows(op.fields, op.schema, struct(op.schema), actor) ++
             asset_fields(op.fields, op.schema, actor) ++
             list_fields(op.fields, op.schema, actor) ++ draft_dependencies(op.fields, proposal)
       end
@@ -904,6 +905,7 @@ defmodule Brando.Content.Proposals do
     {status, fields} = Map.split(op.fields, ["status"])
 
     Enum.uniq(protected_fields(fields, schema) ++ locked_fields(op.fields, schema, actor)) ++
+      locked_rows(fields, schema, proposal.targets[op.target], actor) ++
       text_fields(fields) ++
       status_problems(status, schema, proposal.targets[op.target], actor) ++
       asset_fields(op.fields, schema, actor) ++
@@ -2214,6 +2216,16 @@ defmodule Brando.Content.Proposals do
       locked ->
         if Boundary.superuser?(actor), do: [], else: Enum.map(locked, &protected_field/1)
     end
+  end
+
+  # As above, the locked inputs in the rows of `entry` (`LockedFields.written_rows/3`).
+  # A list that is none of the entry's is refused as such (`list_fields/3`).
+  defp locked_rows(fields, schema, entry, actor) do
+    rows = Map.take(fields, LockedFields.held_relations(schema))
+
+    if rows == %{} or Boundary.superuser?(actor) or EntryFields.problems(schema, rows, actor) != [],
+      do: [],
+      else: schema |> EntryFields.params(rows) |> LockedFields.written_rows(schema, entry) |> Enum.map(&protected_field/1)
   end
 
   # Templates output entry fields as they are, so each text in a field — a

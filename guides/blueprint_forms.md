@@ -584,8 +584,9 @@ Every input type reads these:
   it is shown locked but saved as sent, and the form warns when it
   compiles (`mix brando.doctor` warns too, also when the Blueprint did
   not compile again after the embedded schema changed). Restoring a
-  revision keeps a row's locked inputs as the form's save does. Importing
-  a transfer bundle and applying a proposal keep top-level ones only.
+  revision keeps a row's locked inputs as the form's save does. A content
+  proposal by anyone but a superuser is refused when it sets one. Importing
+  a transfer bundle keeps top-level ones only.
 * `monospace`: a monospace font, for keys and codes.
 * `class`: extra classes on the input's wrapper.
 * `debounce`: milliseconds after the last keystroke before validation.

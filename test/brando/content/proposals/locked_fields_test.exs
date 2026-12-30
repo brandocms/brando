@@ -53,6 +53,7 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
   defp quotes(%{id: id}), do: for(quote <- Repo.get!(Note, id).quotes, do: {quote.text, quote.credit, quote.anchor})
 
   defp codes(proposal), do: Enum.map(proposal.problems, & &1.code)
+  defp messages(proposal), do: Enum.map(proposal.problems, & &1.message)
 
   defp approve_and_apply(proposal, user) do
     with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
@@ -188,6 +189,31 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
         assert {saved.title, saved.subtitle} == {"Proposed", "Stored"}
       end
 
+      test "a non-superuser's change of a row's locked input is refused by name, and nothing written" do
+        user = editor(unquote(mode))
+        %{quotes: [row]} = note = note([%Quote{text: "Stored", credit: "Desk", anchor: "stored"}])
+        kept = %{id: row.id, text: "Proposed", credit: "Desk", anchor: "stored"}
+
+        for {rows, inputs} <- [
+              {[%{kept | credit: "Proposed"}], ["quotes.credit"]},
+              {[Map.delete(kept, :anchor), %{text: "New", credit: "Proposed", anchor: "n"}],
+               ["quotes.anchor", "quotes.credit"]},
+              {%{"0" => %{kept | anchor: ""}}, ["quotes.anchor"]}
+            ] do
+          ops = [%SetFields{target: {Note, note.id}, fields: %{quotes: rows, title: "Proposed"}}]
+          assert {:ok, proposal} = Proposals.propose(ops, user)
+          assert Enum.uniq(codes(proposal)) == [:protected_field]
+          assert Enum.sort(messages(proposal)) == Enum.map(inputs, &"#{&1} cannot be changed by a proposal.")
+          assert {:error, _} = approve_and_apply(proposal, user)
+        end
+
+        assert quotes(note) == [{"Stored", "Desk", "stored"}]
+
+        ops = [%CreateEntry{schema: Note, ref: "new", fields: %{title: "New", quotes: [%{text: "New", credit: "Own"}]}}]
+        assert {:ok, proposal} = Proposals.prepare(ops, user)
+        assert messages(proposal) == ["quotes.credit cannot be changed by a proposal."]
+      end
+
       # Neither the input's default nor the slug of the text, which a save gives it
       test "a row's locked inputs that are empty are not changed by a proposal that says so" do
         user = editor(unquote(mode))
@@ -212,6 +238,16 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
         assert proposal.problems == []
         assert {:ok, _} = approve_and_apply(proposal, user)
         assert Repo.get!(Note, note.id).subtitle == "Proposed"
+      end
+
+      test "a superuser's proposal still writes one in a row", %{superuser: user} do
+        %{quotes: [row]} = note = note([%Quote{text: "Stored", credit: "Desk", anchor: "stored"}])
+        rows = [%{id: row.id, text: "Stored", credit: "Proposed"}, %{text: "New", credit: "Own"}]
+
+        assert {:ok, proposal} = Proposals.propose([%SetFields{target: {Note, note.id}, fields: %{quotes: rows}}], user)
+        assert proposal.problems == []
+        assert {:ok, _} = approve_and_apply(proposal, user)
+        assert quotes(note) == [{"Stored", "Proposed", "stored"}, {"New", "Own", nil}]
       end
 
       test "a superuser's new entry can name one", %{superuser: user} do
@@ -278,17 +314,20 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
   # A stored proposal is checked again at apply, on the role as it is then
   test "a proposal its author lost the superuser role since can't be applied" do
     %{superuser: user} = put_mode(:legacy)
-    note = note()
+    %{quotes: [row]} = note = note([%Quote{text: "Stored", credit: "Desk"}])
 
-    assert {:ok, proposal} =
-             Proposals.propose([%SetFields{target: {Note, note.id}, fields: %{subtitle: "Proposed"}}], user)
-
-    assert {:ok, _} = Proposals.approve(proposal.id, proposal.version, user)
+    approved =
+      for fields <- [%{subtitle: "Proposed"}, %{quotes: [%{id: row.id, credit: "Proposed"}]}] do
+        assert {:ok, proposal} = Proposals.propose([%SetFields{target: {Note, note.id}, fields: fields}], user)
+        assert {:ok, _} = Proposals.approve(proposal.id, proposal.version, user)
+        proposal
+      end
 
     demoted = user |> Ecto.Changeset.change(role: :editor) |> Repo.update!()
 
-    assert {:error, _} = Proposals.apply(proposal.id, proposal.version, demoted)
+    for proposal <- approved, do: assert({:error, _} = Proposals.apply(proposal.id, proposal.version, demoted))
     assert Repo.get!(Note, note.id).subtitle == "Stored"
+    assert quotes(note) == [{"Stored", "Desk", nil}]
   end
 
   test "a superuser can't approve an editor's proposal for them" do
