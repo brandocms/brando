@@ -237,8 +237,90 @@ test("typing in a card after a first save whose answer never came is on offer wi
   await expect(page).toHaveURL(/\/clients\/update\//, { timeout: 30000 })
   await syncLV(page)
   await expect(page.locator('.draft-pending')).toHaveCount(0)
+  // A client is made in another of its forms, which has the offer
+  await page.goto(`/admin/projects/clients/transformer/${page.url().split('/').pop()}/created`)
+  await syncLV(page)
   await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
   for (const text of ['Lost client, offline', 'Card, offline', 'card-offline']) {
     await expect(page.getByTestId('draft-panel')).toContainText(text)
   }
+})
+
+test("typing in the options of a form's field while offline is in the option it was typed in", async ({ page }) => {
+  test.setTimeout(90000)
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'Brando.Forms.Form',
+      attributes: {
+        title: 'Offline options', key: 'offline-options', status: 'published', language: 'en',
+        fields: [{
+          key: 'service', type: 'select', label: 'Service',
+          option_values: ['web', 'app'], option_labels: { web: 'Website', app: 'App' },
+        }],
+      },
+      creator_id: 1, fields: ['id'],
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await routeLiveSocket(page)
+  await page.goto(`/admin/config/forms/update/${(await response.json()).id}`)
+  await syncLV(page)
+  const open = async () => {
+    await page.locator('.var-chip', { hasText: 'service' }).click()
+    await expect(options.first()).toBeVisible()
+    await syncLV(page)
+  }
+  const options = page.locator('.form-field-options tbody input')
+  await open()
+  await expect.poll(() => values(options)).toEqual(['web', 'Website', 'app', 'App'])
+
+  // The option keeps its name while its value is typed
+  await options.first().pressSequentially('site', { delay: 60 })
+  await workStored(page)
+  await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+
+  await dropConnection(page)
+  await options.nth(0).fill('site')
+  await options.nth(1).fill('Site, offline')
+  await options.nth(3).fill('App, offline')
+  await restoreConnection(page)
+  await workStored(page)
+  await expect.poll(() => values(options)).toEqual(['site', 'Site, offline', 'app', 'App, offline'])
+  await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+})
+
+// The content language is the account's, and each has settings of its own
+test('typing while offline on a settings screen is offered in its language, when another tab has switched meanwhile', async ({ page }) => {
+  test.setTimeout(90000)
+  await routeLiveSocket(page)
+  await page.goto('/admin/config/identity')
+  await syncLV(page)
+  const name = page.locator('[name="identity[name]"]')
+  const before = await name.inputValue()
+  const switchTo = async (tab, language) => {
+    await tab.locator('#content-language-trigger').click()
+    await tab.locator('#content-language-options').getByRole('option', { name: new RegExp(`^${language}`) }).click()
+    await expect(tab.locator('.workspace-language')).toHaveText(language === 'Norsk' ? 'no' : 'en', { ignoreCase: true })
+    await syncLV(tab)
+  }
+
+  await dropConnection(page)
+  await name.fill('MyApp, offline')
+  const other = await page.context().newPage()
+  await other.goto('/admin/config/identity')
+  await syncLV(other)
+  await switchTo(other, 'Norsk')
+  await other.close()
+  await restoreConnection(page)
+
+  await expect(page.locator('.workspace-language')).toHaveText('no', { ignoreCase: true })
+  await expect(name).not.toHaveValue('MyApp, offline')
+  await expect(page.locator('.draft-pending')).toHaveCount(0)
+
+  await switchTo(page, 'English')
+  await expect(name).toHaveValue(before)
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+  await expect(page.getByTestId('draft-panel')).toContainText('MyApp, offline')
+  await page.getByTestId('draft-panel').getByRole('button', { name: 'Restore recovery copy' }).click()
+  await expect(name).toHaveValue('MyApp, offline')
 })
