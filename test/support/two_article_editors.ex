@@ -28,12 +28,25 @@ defmodule Brando.TwoArticleEditors do
   @description ["entry_block", "block", "description"]
   @item_text ["child_block", "refs", "0", "data", "data", "text"]
 
-  @doc "The setup: `ann` and `bob`, their views `a` and `b`, and the `article`."
-  def two_editors(%{current_user: ann, conn: conn}) do
+  @doc """
+  The setup: `ann` and `bob`, their views `a` and `b`, and the `article`. A test
+  with the tag `notes: true` has a second block field, `notes`, with the block
+  `note`, and the form that shows both. With `mode: :groups` the two are
+  superusers by their group.
+  """
+  def two_editors(%{current_user: ann, conn: conn} = tags) do
     c = ProposalFixtures.context()
     bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     article = Repo.insert!(%Article{title: "Blocks", slug: "blocks", language: :en, status: :draft, creator_id: ann.id})
     for {uid, n} <- Enum.with_index(~w(one two three)), do: insert_root!(c, article, n, block(uid, c.text_module, "body"))
+    if tags[:notes], do: insert_root!(c, article, 0, block("note", c.text_module, "body"), Article.Notes)
+    form = if tags[:notes], do: "/notes", else: ""
+
+    if tags[:mode] == :groups do
+      Brando.Test.Support.put_test_env(:authorization_mode, :groups)
+      {:ok, _} = Brando.Authorization.Migration.run()
+    end
+
     bob_conn = log_in_user(Phoenix.ConnTest.build_conn(), bob)
 
     Map.merge(c, %{
@@ -41,14 +54,15 @@ defmodule Brando.TwoArticleEditors do
       bob: bob,
       bob_conn: bob_conn,
       article: article,
-      a: open(conn, article),
-      b: open(bob_conn, article)
+      a: open(conn, article, form),
+      b: open(bob_conn, article, form)
     })
   end
 
-  defp insert_root!(c, article, sequence, params) do
+  defp insert_root!(c, article, sequence, params, join \\ Article.Blocks) do
+    params = Map.put(params, "source", to_string(join))
     block = %Block{} |> Block.recursive_block_changeset(params, c.user) |> Repo.insert!()
-    Repo.insert!(%Article.Blocks{entry_id: article.id, block_id: block.id, sequence: sequence})
+    Repo.insert!(struct!(join, entry_id: article.id, block_id: block.id, sequence: sequence))
   end
 
   # A block with one text, in the ref `ref` of its module
@@ -69,7 +83,7 @@ defmodule Brando.TwoArticleEditors do
 
   @doc "Adds the root `params` to the article, seen in both views."
   def add_root!(c, params) do
-    insert_root!(c, c.article, 3, Map.put(params, "source", to_string(Article.Blocks)))
+    insert_root!(c, c.article, 3, params)
     EditSession.sync_saved(c.article)
     for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{params["uid"]}") end)
   end
@@ -126,15 +140,15 @@ defmodule Brando.TwoArticleEditors do
   defp item(uid, module, sequence),
     do: block(uid, module, "body", %{"type" => "module_entry", "sequence" => sequence})
 
-  def open(conn, article) do
-    {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}", "article_form")
+  def open(conn, article, form \\ "") do
+    {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}#{form}", "article_form")
     await_selector(view, "[data-block-uid]")
     view
   end
 
   @doc "The saved blocks: uid, description and text."
-  def stored(article) do
-    for %{block: block} <- EditSession.saved_rows(Article, article.id).blocks,
+  def stored(article, field \\ :blocks) do
+    for %{block: block} <- EditSession.saved_rows(Article, article.id)[field],
         do: {block.uid, block.description, block.refs |> List.first() |> then(&(&1 && Map.get(&1.data.data, :text)))}
   end
 
@@ -179,8 +193,8 @@ defmodule Brando.TwoArticleEditors do
   end
 
   @doc "The blocks' state in the entry's edit session."
-  def state(article) do
-    {:ok, %{state: state}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(article)), :blocks)
+  def state(article, field \\ :blocks) do
+    {:ok, %{state: state}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(article)), field)
     state
   end
 

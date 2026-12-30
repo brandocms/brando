@@ -340,13 +340,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The save gives the blocks it writes with the revision's content the
   # module version they had in it (`restored_blocks`, read here on the
   # server; see `Brando.Content.BlockIdentity`).
+  #
+  # A revision from before the field has no blocks to give (nil): the entry's
+  # stay.
   def update(%{event: "load_working_copy", entry_blocks: revision_blocks}, socket) do
     socket = join_copy(socket)
     rows = socket.assigns.entry_blocks || []
+    changesets = working_copy_changesets(socket, revision_blocks || rows, rows)
 
     {:ok,
      socket
-     |> restore_draft(working_copy_changesets(socket, revision_blocks, rows), rows, place?: true, source: :copy)
+     |> restore_draft(changesets, rows, place?: true, source: :copy)
      |> assign(:restored_blocks, BlockIdentity.index(revision_blocks))}
   end
 
@@ -611,13 +615,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # leaves what somebody has changed or saved since as it is. A block whose
   # module no longer fits it, or has no place any more, stays in the draft.
   #
-  # A working copy's goes to a session of the copy's own first, with the
-  # revision's blocks for their module versions (`load_working_copy`).
+  # A working copy's goes to a session of the copy's own first, on the rows as
+  # they are stored, with the revision's blocks for their module versions
+  # (`load_working_copy`).
   def update(%{event: "restore_edits", source: source, edits: edits} = message, socket) do
     socket =
-      if revision_blocks = message[:working_copy],
-        do: socket |> join_copy() |> assign(:restored_blocks, BlockIdentity.index(revision_blocks)),
-        else: socket
+      if revision_blocks = message[:working_copy] do
+        socket
+        |> join_copy()
+        |> show_state(Ops.from_entry_blocks(socket.assigns.entry_blocks || []), :all)
+        |> assign(:restored_blocks, BlockIdentity.index(revision_blocks))
+      else
+        socket
+      end
 
     field = to_string(socket.assigns.block_field)
     {values, issues} = fitting(edits, message.modules)

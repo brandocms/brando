@@ -42,6 +42,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.Blocks
   alias Brando.EditSession
+  alias Brando.EntryDocument
   alias Brando.Images
   alias Brando.LivePreview
   alias Brando.Tracing
@@ -986,7 +987,7 @@ defmodule BrandoAdmin.Components.Form do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "load_working_copy",
-        entry_blocks: Map.get(revision_entry, :"entry_#{field}", [])
+        entry_blocks: revision_blocks(revision_entry, field)
       )
     end
 
@@ -8213,11 +8214,16 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # Each block field makes its own again. Returns how many do.
+  # Each block field makes its own again. A working copy has all of them in its
+  # session, also one without edits. Returns how many answer.
   defp restore_blocks(socket, %{id: source, payload: payload}, blocks, revision, opts) do
-    blocks = Map.take(blocks, Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name)))
+    fields =
+      for %{name: name} <- socket.assigns.form_blueprint.blocks,
+          edits = Map.get(blocks, to_string(name), %{}),
+          revision || edits != %{},
+          do: {name, edits}
 
-    for {field, edits} <- blocks do
+    for {field, edits} <- fields do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "restore_edits",
@@ -8225,11 +8231,11 @@ defmodule BrandoAdmin.Components.Form do
         edits: edits,
         modules: (payload || %{})["modules"] || %{},
         unasked: opts[:unasked],
-        working_copy: revision && (Map.get(revision, :"entry_#{field}") || [])
+        working_copy: revision && (revision_blocks(revision, field) || [])
       )
     end
 
-    map_size(blocks)
+    length(fields)
   end
 
   defp restore_rows(socket, %{"own" => []}), do: {socket, [], []}
@@ -8326,7 +8332,7 @@ defmodule BrandoAdmin.Components.Form do
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "take_copy",
         private_session: copy.private_session,
-        working_copy: Map.get(revision || %{}, :"entry_#{field}") || []
+        working_copy: revision_blocks(revision, field)
       )
     end
 
@@ -8528,7 +8534,7 @@ defmodule BrandoAdmin.Components.Form do
 
       message =
         if working_copy,
-          do: Keyword.put(message, :working_copy, Map.get(revision_entry || %{}, :"entry_#{field.name}") || []),
+          do: Keyword.put(message, :working_copy, revision_blocks(revision_entry, field.name)),
           else: message
 
       send_update(BlockField, message)
@@ -8670,6 +8676,15 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp working_copy_revision(_socket, _working_copy), do: nil
+
+  # The blocks a revision has in a block field, nil for one from before the
+  # field (`Brando.EntryDocument`) and for a revision that is gone
+  defp revision_blocks(nil, _field), do: nil
+
+  defp revision_blocks(revision, field) do
+    key = :"entry_#{field}"
+    if EntryDocument.held?(revision, key), do: Map.get(revision, key)
+  end
 
   # A synchronized translation is checked against the version its editor
   # worked from before it is written (`Brando.Translations.check_target_save/4`).
