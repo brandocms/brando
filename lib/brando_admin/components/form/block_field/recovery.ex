@@ -15,7 +15,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     * `"fields"` — what they changed in it: each with its address (`"at"`),
       the `"value"`, the checksum of the saved value they changed (`"base"`),
       for a list the names of the rows it had (`"was"`), and in a ref's data its
-      type (`"kind"`): as any other the value would be lost. Rows are named by
+      type (`"kind"`): as any other the value would be lost. `"taken"` when it was
+      in a row somebody else took out (`Ops.rows_out/1`). Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -23,7 +24,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   Text the session merged is in the work of everyone who has typed in it. A
   block somebody took out goes on holding what others had in it (`:gone?` in
-  their edits): that it isn't there says nothing of theirs.
+  their edits): that it isn't there says nothing of theirs. So does a block
+  somebody took a row out of.
 
   The session has no rows, only their structure. What was saved is read by the
   editor who makes the change (`saved_parts/2`), and by whoever writes the rows
@@ -136,9 +138,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   """
   @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
-    gone = for {state, authors, remover} <- Ops.taken_out(state), do: {state, authors, &(&1 != remover), %{gone?: true}}
+    gone =
+      for {state, authors, remover} <- Ops.taken_out(state),
+          do: {state, authors, &(&1 != remover), &Map.put(&1, :gone?, true)}
 
-    for {state, authors, whose?, gone} <- gone ++ [{state, authors, fn _author -> true end, %{}}],
+    rows =
+      for {state, authors, remover, written?} <- Ops.rows_out(state),
+          do: {state, authors, &(&1 != remover), &row_out(&1, written?)}
+
+    for {state, authors, whose?, as_gone} <- [{state, authors, fn _author -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
         {author, _form} = account <- accounts(marks),
         whose?.(author),
@@ -146,11 +154,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       work ->
         edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
         streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
-        edit = edit |> Map.put(:streams, streams) |> Map.merge(gone)
+        edit = edit |> Map.put(:streams, streams) |> as_gone.()
         address = ["blocks", to_string(field), uid]
-        Map.update(work, account, %{address => edit}, &Map.put(&1, address, edit))
+        Map.update(work, account, %{address => edit}, &Map.update(&1, address, edit, fn first -> both(first, edit) end))
     end
   end
+
+  # What was in a row that somebody took out
+  defp row_out(edit, written?) do
+    read = fn ->
+      {%{"fields" => fields} = value, nil, nil} = edit.read.()
+      {%{value | "fields" => Enum.map(fields, &Map.put(&1, "taken", true))}, nil, nil}
+    end
+
+    Map.merge(edit, %{mark: {edit.mark, written?}, read: read, gone?: true, left?: written?})
+  end
+
+  # With what the account has in the block beside it. Last of its fields, it puts
+  # the row back also when the list without it is the account's.
+  defp both(first, row) do
+    read = fn ->
+      {{value, nil, nil}, {%{"fields" => taken}, nil, nil}} = {first.read.(), row.read.()}
+      fields = List.wrap(value["fields"])
+      typed = Enum.map(fields, & &1["at"])
+      {Map.put(value, "fields", fields ++ Enum.reject(taken, &(&1["at"] in typed))), nil, nil}
+    end
+
+    [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and row[flag]
+    Map.merge(first, %{mark: {first.mark, row.mark}, read: read, gone?: gone?, left?: left?})
+  end
+
+  @doc "Whether the work in a block has a new row that somebody took out, which nobody puts back unasked."
+  @spec row_taken?(map()) :: boolean()
+  def row_taken?(value), do: Enum.any?(value["fields"] || [], &(&1["taken"] == true and is_list(List.last(&1["at"]))))
 
   @doc "The fields `op` sets: `{uid, address}`, named from the block."
   @spec changed(Ops.op()) :: [{Ops.uid(), [Authors.step()]}]
@@ -793,7 +829,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         {:set_field, uid, if(root?, do: ["block" | path], else: path), value, nil}
       end
 
-    {ops, left == []}
+    # A table takes no row back that somebody has removed from it
+    {ops, left == [] and not Enum.any?(ops, &Ops.removed_rows?(now, &1))}
   end
 
   defp put_kind(diff, %{"kind" => kind, "at" => address}), do: put_part(diff, kind_address(address), kind)

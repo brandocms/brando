@@ -12,8 +12,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #   * it holds nothing somebody else did, whatever kind of value it is, except
   #     what says which row or block something is in and what kind that is;
   #   * the copies together have everything, and so have the drafts the session
-  #     stores of them, whoever puts theirs back first. What was in a block when
-  #     somebody took it out is in the others' drafts, as if it were there;
+  #     stores of them, whoever puts theirs back first. What was in a block, or
+  #     in a row of one, when somebody took it out is in the others' drafts, as if
+  #     it were there, and comes back with it or is refused;
   #   * what a save leaves is all of it, less what was stored, also when that is
   #     some of the blocks, or a working copy with changes of its own.
   #
@@ -103,6 +104,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       last: %{},
       moves: [],
       binned: %{},
+      rows_lost: [],
       log: [],
       accounts: accounts
     }
@@ -117,13 +119,56 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     by = Authors.operation(who, :default, "#{who}:#{n}")
 
     with true <- op != nil, {:ok, ops} <- Ops.apply_op(state.ops, op, if(both?, do: {:merged, by}, else: by)) do
+      lost = rows_lost(c, state, ops, who, n)
+
       state
       |> Map.merge(%{log: [{who, op} | state.log], moves: moved(op, state.ops, ops) ++ state.moves})
+      |> Map.put(:rows_lost, lost ++ state.rows_lost)
       |> changed(leaves(c, ops), ops, {who, n}, op, both?)
     else
       _ -> state
     end
   end
+
+  # What the others had in the rows `who` took out, and don't have any more
+  defp rows_lost(c, state, ops, who, n) do
+    [before, now] = for ops <- [state.ops, ops], do: work(c, state, ops)
+
+    for other <- state.accounts -- [who],
+        has = before |> stored(other) |> draft_leaves(),
+        left = now |> stored(other) |> draft_leaves(),
+        {{uid, address} = part, value} <- has,
+        Ops.known?(ops, uid),
+        row_gone?(address, block_diff(state.ops, uid), block_diff(ops, uid)),
+        Map.fetch(left, part) != {:ok, value},
+        do: "#{who}'s change #{n} takes #{inspect(part)} from #{other}: #{inspect(value)}, not #{inspect(left[part])}"
+  end
+
+  defp row_gone?(address, was, now) do
+    Enum.any?(rows_of(address), &(Ops.fetch_part(was, &1) != :error and Ops.fetch_part(now, &1) == :error))
+  end
+
+  defp block_diff(ops, uid), do: if(uid in ops.order, do: ops.diffs[uid]["block"] || %{}, else: ops.diffs[uid] || %{})
+
+  # The values of a draft by address. The order of a list is not one
+  defp draft_leaves(values) do
+    for {uid, value} <- values,
+        new = if(value["inserted"], do: [{[], value["inserted"]}], else: []),
+        {at, value} <- new ++ Enum.map(value["fields"] || [], &{loaded(&1["at"]), &1["value"]}),
+        {address, value} <- if(is_map(value), do: leaves_in(value, at, nil), else: [{at, value}]),
+        not is_list(value) and is_binary(List.last(address)),
+        into: %{},
+        do: {{uid, Enum.map(address, &named/1)}, plain(value)}
+  end
+
+  defp named({key, {name, value}}), do: {key, {name, to_string(value)}}
+  defp named(key), do: key
+
+  defp plain(value) when value in ["", [], %{}], do: nil
+  defp plain(value) when is_atom(value) and not is_boolean(value) and value != nil, do: to_string(value)
+  defp plain(value), do: value
+
+  defp loaded(at), do: Enum.map(at, &with([key, name, value] <- &1, do: {key, {name, value}}))
 
   defp moved(op, was, now) when elem(op, 0) == :move,
     do: [{elem(op, 1), Ops.neighbours(was.order, elem(op, 1)), Ops.neighbours(now.order, elem(op, 1))}]
@@ -482,6 +527,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       together_problems(c, state, again, Enum.map(copies, &elem(&1, 1))),
       draft_problems(c, state),
       taken_out_problems(c, state),
+      state.rows_lost,
+      rows_out_problems(c, state),
       if(rem(run, 4) == 0, do: save_problems(c, state), else: []),
       if(rem(run, 4) == 2, do: replaced_problems(c, state), else: [])
     ]
@@ -576,7 +623,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # One editor's blocks stand where they stood. Two who moved blocks about can
   # have them in another order.
   defp draft_problems(c, state) do
-    work = work(c, state, state.ops)
+    work = work(c, state, %{state.ops | row_bins: %{}})
     drafts = for who <- state.accounts, do: {who, stored(work, who, &(not Map.get(&1, :gone?, false)))}
 
     for drafts <- Enum.uniq([drafts, Enum.reverse(drafts)]) do
@@ -606,11 +653,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         do: "what #{who} had in #{uid}, which #{by} took out, is not all in their draft"
   end
 
+  # Put back by itself, all of a draft is there or it is refused, the block it is
+  # in with it
+  defp rows_out_problems(c, %{ops: ops} = state) do
+    work = work(c, state, ops)
+
+    for who <- state.accounts,
+        ops.row_bins != %{},
+        values = stored(work, who),
+        {back, refused} = put_back([{who, values}], c.rows, state.base),
+        values = Map.drop(values, Enum.map(refused, &elem(&1, 1))),
+        {{uid, address}, value} <- draft_leaves(values),
+        there = with({:ok, value} <- Ops.fetch_part(block_diff(back, uid), address), do: plain(value)),
+        there != value and {there, value} != {:error, nil},
+        do: "#{who}'s draft alone gives #{inspect(there)} for #{inspect({uid, address})}, not #{inspect(value)}"
+  end
+
   defp without_place(value), do: with(%{} <- value, do: Map.drop(value, ~w(after at place)))
 
   defp work(c, state, ops) do
     authors =
-      for {_state, gone, _by} <- Ops.taken_out(ops),
+      for {_state, gone, _by} <- Ops.taken_out(ops) ++ Enum.map(Ops.rows_out(ops), &Tuple.delete_at(&1, 3)),
           reduce: ops.authors,
           do: (all -> Map.merge(gone, all, fn _uid, a, b -> Map.merge(a, b) end))
 
@@ -675,9 +738,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     end
   end
 
-  # A draft that is offered after all of it was saved gives nothing more
+  # A draft that is offered after all of it was saved gives nothing more, but for
+  # what was in rows that were taken out
   defp more(c, state, stored) do
-    work = work(c, state, state.ops)
+    work = work(c, state, %{state.ops | row_bins: %{}})
 
     for who <- state.accounts,
         {uid, %{"inserted" => _} = value} <- stored(work, who, &(not Map.get(&1, :gone?, false))),

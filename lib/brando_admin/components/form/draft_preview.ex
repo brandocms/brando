@@ -61,7 +61,9 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   def gone_blocks(values) do
     contents =
       for value <- values,
-          do: value["inserted"] || Enum.map(value["fields"] || [], &%{field_name(&1["at"]) => &1["value"]})
+          content <- [value["inserted"], Enum.map(value["fields"] || [], &%{field_name(&1["at"]) => &1["value"]})],
+          content not in [nil, []],
+          do: content
 
     lines =
       for content <- contents,

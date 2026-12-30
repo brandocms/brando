@@ -7,7 +7,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, remove_row: 3, set: 4, shown_text: 2, type: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Brando.TwoArticleEditors
 
@@ -566,6 +566,96 @@ defmodule BrandoAdmin.BlockSettlementTest do
       again = open(c.conn, c.article)
       again |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
       assert again |> element("[data-testid=draft-panel]") |> render() =~ "Since then"
+    end
+  end
+
+  describe "what was typed in a row of a table that a colleague removes" do
+    setup c do
+      template = Repo.insert!(%Brando.Content.TableTemplate{uid: "people", name: "People"})
+      name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
+      Repo.insert!(struct!(Brando.Content.Var, name))
+      loop = "{% for row in table_rows %}{{ row.name }}{% endfor %}"
+      module = Fixtures.module!(c.user, "People", loop, table_template_id: template.id)
+      var = %{"type" => "string", "key" => "name", "label" => "Name"}
+
+      rows =
+        for {name, n} <- Enum.with_index(~w(Alice Carol)),
+            do: %{"sync_uid" => name, "sequence" => n, "vars" => [Map.put(var, "value", name)]}
+
+      add_root!(c, %{"uid" => "table", "type" => "module", "module_id" => module.id, "table_rows" => rows})
+      :ok
+    end
+
+    defp name_row(view, index, name),
+      do: set(view, "table", ["entry_block", "block", "table_rows", "#{index}", "vars", "0", "value"], name)
+
+    defp row_names(view) do
+      rows = view |> render() |> form_params("#entry_block_form-table") |> get_in(["entry_block", "block", "table_rows"])
+      for {_index, %{"vars" => %{"0" => %{"value" => name}}}} <- Enum.sort(rows || %{}), do: name
+    end
+
+    defp offered(view) do
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      view |> element("[data-testid=draft-panel]") |> render()
+    end
+
+    test "is on offer to who typed it when the colleague doesn't save, and is there again", c do
+      name_row(c.a, 1, "Carol by Ann")
+      describe(c.a, "table", "By Ann")
+      flush_all()
+      kill_live(c.a)
+      remove_row(c.b, "table", 1)
+      assert row_names(c.b) == ["Alice"]
+      flush_all()
+      ended(c, [c.b])
+
+      a = open(c.conn, c.article)
+      assert offered(a) =~ "Carol by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> row_names(a) == ["Alice", "Carol by Ann"] end)
+      assert description(a, "table") == "By Ann"
+      await(fn -> not has_element?(a, "[data-testid=draft-notice]") end)
+    end
+
+    test "is kept for who typed it when the colleague saves, and is no unsaved work of theirs", c do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      flush_all()
+      await(fn -> c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes" end)
+      assert row_names(c.a) == ["Alice"]
+      assert inspect(stored_blocks(c.ann)) =~ "Carol by Ann"
+
+      # What she goes on with in the block is saved as ever, and that stays
+      name_row(c.a, 0, "Alice by Ann")
+      save(c.a)
+      flush_all()
+      assert %{"table" => %{"fields" => [%{"value" => "Carol by Ann"}]}} = stored_blocks(c.ann)
+      ended(c, [c.a, c.b])
+      a = open(c.conn, c.article)
+      assert offered(a) =~ "Carol by Ann"
+      assert row_names(a) == ["Alice by Ann"]
+    end
+
+    test "isn't put back with a new row unasked", c do
+      c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(c.a)) == 3 end)
+      name_row(c.a, 2, "Dave by Ann")
+      page = render(c.a)
+      await(fn -> length(row_names(c.b)) == 3 end)
+      remove_row(c.b, "table", 2)
+      flush_all()
+      ended(c, [c.a, c.b])
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      flush_all()
+      settle(a)
+      assert row_names(a) == ["Alice", "Carol"]
+      assert offered(a) =~ "Dave by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> row_names(a) == ["Alice", "Carol", "Dave by Ann"] end)
     end
   end
 

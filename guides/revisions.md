@@ -191,11 +191,11 @@ closing it lets go of the rest.
 
 A copy holds your own changes: the fields, rows and blocks you edited, added,
 moved or removed, values that failed validation included. What a colleague
-changed is in theirs. When a colleague removes a block you have unsaved changes
-in, your copy keeps them. If you both typed in one text with collaborative text
-enabled, both copies have the merged text. Passwords, fields marked as
-sensitive, files, uploads that haven't finished and unsaved edits in the asset
-drawers are left out.
+changed is in theirs. When a colleague removes a block or a row you have unsaved
+changes in, your copy keeps them. If you both typed in one text with
+collaborative text enabled, both copies have the merged text. Passwords, fields
+marked as sensitive, files, uploads that haven't finished and unsaved edits in
+the asset drawers are left out.
 
 **After a lost connection** or a server restart, a page that is still open gets
 its changes back by itself, also in blocks and rows it doesn't show. A change
