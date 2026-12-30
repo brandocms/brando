@@ -511,6 +511,11 @@ defmodule Brando.EditSession.Recovery do
     end
   end
 
+  @doc "Whether what is kept for `account` is all its draft has: it is on offer then (`writes?/2`)."
+  @spec kept?(t(), account()) :: boolean()
+  def kept?(%__MODULE__{drafts: drafts} = recovery, account),
+    do: match?(%{^account => %{held: held}} when held != %{}, drafts) and not held?(recovery, account)
+
   @doc "Whether something of `account` is still to be written."
   @spec unwritten?(t(), account()) :: boolean()
   def unwritten?(%__MODULE__{drafts: drafts}, account) do

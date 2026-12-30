@@ -685,6 +685,35 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert %{"table" => %{"fields" => [%{"value" => "Alice by Ann"}]}} = stored_blocks(c.ann)
     end
 
+    for what <- [:row, :block] do
+      test "is offered in the form its author still has open, once what it was in is saved away (#{what})", c do
+        name_row(c.a, 1, "Carol by Ann")
+        flush_all()
+        if unquote(what) == :row, do: remove_row(c.b, "table", 1), else: remove(c.b, "table")
+        flush_all()
+        settle(c.a)
+        refute has_element?(c.a, "[data-testid=draft-notice]")
+
+        save(c.b)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+        assert offered(c.a) =~ "Carol by Ann"
+
+        # Not while there is work in the same draft, and no more once she has put it away
+        type(c.a, "one", "<p>One by Ann</p>")
+        await(fn -> not has_element?(c.a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+        save(c.a)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        c.a |> element("[data-testid=draft-notice] button[phx-click=draft_dismiss]") |> render_click()
+        type(c.a, "one", "<p>One, on</p>")
+        save(c.a)
+        flush_all()
+        settle(c.a)
+        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+        refute has_element?(c.a, "[data-testid=draft-notice]")
+      end
+    end
+
     test "isn't put back with a new row unasked", c do
       c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
       await(fn -> length(row_names(c.a)) == 3 end)

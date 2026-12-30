@@ -47,6 +47,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # session's own draft when that was found out
     offers: [],
     held: nil,
+    # whether that one is on offer, as all it has is what somebody took out
+    # (`Recovery.kept?/2`), and what of it the editor has put away in this form
+    kept?: false,
+    put_away: [],
     open?: false,
     selected: nil,
     preview: [],
@@ -142,8 +146,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   defp held(socket), do: with(%{id: id} <- SharedText.draft(socket), do: id)
 
-  defp put_offers(%{assigns: %{draft: draft}} = socket),
-    do: put_draft(socket, %{draft | offers: offers(socket), held: held(socket)})
+  defp put_offers(%{assigns: %{draft: draft}} = socket) do
+    {offers, held} = {offers(socket), held(socket)}
+    put_draft(socket, %{draft | offers: offers, held: held, kept?: draft.kept? or Enum.any?(offers, &(&1.id == held))})
+  end
 
   @doc """
   The session has what push `number` of the page changed. It says itself when that
@@ -171,7 +177,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       %{status: :stored, unsaved?: unsaved?, moving: moving} ->
         status = if unsaved?, do: :saved, else: :ready
         saved_at = if unsaved?, do: DateTime.utc_now()
-        socket |> put_draft(%{draft | status: status, unsaved?: unsaved?, saved_at: saved_at}) |> moved(moving)
+        socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at})
+        socket |> offer_kept(event[:kept?] == true) |> moved(moving)
 
       %{status: :restored, source: source, moving: moving} ->
         restored(socket, source, moving)
@@ -190,6 +197,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   def stored(socket, _event), do: socket
+
+  # What a colleague took out is on offer once it is saved away, and not while its
+  # author's draft has other work too
+  defp offer_kept(%{assigns: %{draft: %{kept?: kept?}}} = socket, kept?), do: socket
+
+  defp offer_kept(%{assigns: %{draft: draft}} = socket, kept?),
+    do: socket |> put_draft(%{draft | kept?: kept?}) |> refresh()
 
   @doc "A part of what was made again from the draft `source` is this session's (`taken/3`)."
   def restored(%{assigns: %{draft: %{taken: taken} = draft}} = socket, source, moving) do
@@ -357,12 +371,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     (Enum.map(drafts, &settle_saved(socket, &1)) ++ copies)
     |> Enum.reject(&is_map_key(draft.taken, &1.id))
     |> Enum.flat_map(&DraftOffer.new(socket, &1))
+    |> Enum.map(&asked(&1, mine, draft.put_away))
     |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
   rescue
     error ->
       Logger.error("Recovery copies unavailable: #{inspect(error.__struct__)}")
       []
   end
+
+  # The session's own draft is written on in this form. What it goes on having is
+  # asked about once here.
+  defp asked(%{id: id, edits: edits} = offer, %{id: id}, put_away) do
+    if Enum.all?(edits, &(put_away(&1) in put_away)),
+      do: %{offer | dismissed_at: offer.dismissed_at || DateTime.utc_now()},
+      else: offer
+  end
+
+  defp asked(offer, _mine, _put_away), do: offer
+
+  defp put_away(edit), do: {edit.address, :erlang.phash2(edit.value)}
 
   defp settle_saved(socket, draft) do
     case Enum.split_with(draft.edits, &DraftOffer.saved_already?(socket, &1)) do
@@ -423,7 +450,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         if is_nil(offer.dismissed_at) and permitted?(socket, offer), do: dismiss_one(socket, offer), else: offer
       end
 
-    put_draft(socket, %{draft | offers: offers})
+    own = for %{id: id, edits: edits} <- draft.offers, id == draft.held, edit <- edits, do: put_away(edit)
+    put_draft(socket, %{draft | offers: offers, put_away: own ++ draft.put_away})
   end
 
   defp dismiss_one(socket, offer) do
