@@ -61,7 +61,9 @@ defmodule BrandoAdmin.EmbeddedRowsSavedElsewhereTest do
 
   defp remove(view, article, text) do
     %{id: id} = Enum.find(Repo.get!(Article, article.id).quotes, &(&1.text == text))
-    view |> subform() |> render_click("remove_subentry", %{"key" => "id-#{id}"})
+    params = params(view)
+    place = Enum.find_index(FormRows.rows(params["article"], "quotes"), &(&1["id"] == id))
+    view |> element("#article_form_form") |> render_change(FormRows.remove(params, ["article", "quotes"], place))
   end
 
   # "Save and continue editing": the first submit collects the blocks, the

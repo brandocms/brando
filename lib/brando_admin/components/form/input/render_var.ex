@@ -945,19 +945,19 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                         />
                         <Input.toggle field={@var[:link_allow_custom_text]} label={gettext("Allow setting custom link text")} />
                       <% :select -> %>
-                        <div
-                          phx-hook="Brando.SortableEmbeds"
-                          id={"#{@var.id}-variable-options"}
-                          data-target={@myself}
-                          data-sortable-id={"sortable-#{@var.id}-variable-options"}
-                          data-sortable-handle=".sort-handle"
-                          data-sortable-selector=".input-group"
+                        <Primitives.field_base
+                          field={@var[:options]}
+                          label={gettext("Options")}
+                          left_justify_meta
+                          skip_presence
                         >
-                          <Primitives.field_base
-                            field={@var[:options]}
-                            label={gettext("Options")}
-                            left_justify_meta
-                            skip_presence
+                          <%!-- Sortable moves only what is directly in its element --%>
+                          <div
+                            phx-hook="Brando.SortableEmbeds"
+                            id={"#{@var.id}-variable-options"}
+                            data-sortable-id={"sortable-#{@var.id}-variable-options"}
+                            data-sortable-handle=".sort-handle"
+                            data-sortable-selector=".input-group"
                           >
                             <.inputs_for :let={opt} field={@var[:options]}>
                               <input
@@ -966,9 +966,6 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                                 name={opt[:_key].name}
                                 value={SubformHelpers.new_row_key(opt)}
                               />
-                              <%!-- `.input-group` is the hook's sortable selector and
-                                `.sort-handle` the handle it looks for — there was
-                                no handle, so options could not be reordered. --%>
                               <div
                                 class="input-group variable-option draggable drag-item"
                                 {SubformHelpers.row_attrs(opt, @var[:options])}
@@ -1004,17 +1001,17 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                                 </button>
                               </div>
                             </.inputs_for>
+                          </div>
 
-                            <button
-                              type="button"
-                              class="btn"
-                              phx-click={JS.push("add_select_var_option", value: %{var_key: @key}, target: @target)}
-                            >
-                              <.icon name="plus" />
-                              {gettext("Add option")}
-                            </button>
-                          </Primitives.field_base>
-                        </div>
+                          <button
+                            type="button"
+                            class="btn"
+                            phx-click={JS.push("add_select_var_option", value: %{var_key: @key}, target: @target)}
+                          >
+                            <.icon name="plus" />
+                            {gettext("Add option")}
+                          </button>
+                        </Primitives.field_base>
                     <% end %>
                   </section>
                 </:section>

@@ -116,11 +116,6 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
     SubformHelpers.remove_subentry(socket, key)
   end
 
-  def handle_event("force_validate", _, socket) do
-    event_id = "#{socket.assigns.field.id}-add-entry"
-    {:noreply, push_event(socket, "b:validate:#{event_id}", %{})}
-  end
-
   def handle_event("sequenced_subform", %{"ids" => order_indices}, socket) do
     SubformHelpers.sequenced_subform(socket, order_indices)
   end

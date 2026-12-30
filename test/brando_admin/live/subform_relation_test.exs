@@ -72,10 +72,7 @@ defmodule BrandoAdmin.SubformRelationTest do
     [a, b, c] = article |> Repo.preload(:items) |> Map.get(:items) |> Enum.sort_by(& &1.label)
     view = open(%{ctx | article: article})
 
-    view
-    |> with_target(cid_of(view, ~s(input[name="article[items][1][label]"])))
-    |> render_click("remove_subentry", %{"key" => "id-#{b.id}"})
-
+    remove_row(view, 1)
     assert row_labels(render(view)) == ["A", "C"]
 
     assert %Ecto.Changeset{action: :replace} =
@@ -113,6 +110,12 @@ defmodule BrandoAdmin.SubformRelationTest do
     assert Enum.map(saved, &{&1.id, &1.cover_id}) == [{a.id, nil}, {c.id, ctx.image.id}]
     refute Repo.get(ArticleItem, b.id)
   end
+
+  defp remove_row(view, place),
+    do:
+      view
+      |> element(@form)
+      |> render_change(view |> render() |> form_params(@form) |> FormRows.remove(["article", "items"], place))
 
   defp row_labels(html) do
     html
@@ -259,9 +262,7 @@ defmodule BrandoAdmin.SubformRelationTest do
 
     view = open(ctx)
 
-    view
-    |> with_target(cid_of(view, ~s(input[name="article[items][0][label]"])))
-    |> render_hook("remove_subentry", %{"key" => "id-#{ctx.item.id}"})
+    remove_row(view, 0)
 
     # The row's components stay its own
     settle(view)
@@ -509,10 +510,7 @@ defmodule BrandoAdmin.SubformRelationTest do
       Brando.endpoint().subscribe("user:#{ctx.current_user.id}")
       view = open(ctx)
 
-      view
-      |> with_target(cid_of(view, ~s(input[name="article[items][1][label]"])))
-      |> render_click("remove_subentry", %{"key" => "id-#{ctx.b.id}"})
-
+      remove_row(view, 1)
       assert row_labels(render(view)) == ["A", "C"]
 
       deliver_upload(view, [:items, 1], ctx.image, "id-#{ctx.b.id}")

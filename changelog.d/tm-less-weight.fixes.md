@@ -1,0 +1,1 @@
+- The options of a select variable can be dragged into another order.

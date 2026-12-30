@@ -10,6 +10,7 @@ defmodule BrandoAdmin.SEOSettingsLiveTest do
   import Phoenix.Component, only: [sigil_H: 2]
 
   alias Brando.Pages.Page
+  alias Brando.Test.FormRows
 
   setup do
     # Saving refreshes the global SEO cache. Put back what it held, since the
@@ -182,8 +183,8 @@ defmodule BrandoAdmin.SEOSettingsLiveTest do
     assert "new-" <> _ = key
     assert has_element?(view, "input[name='seo[redirects][0][from]'][value='/example/:slug']")
 
-    [_, cid] = Regex.run(~r/&quot;target&quot;:(\d+)/, render(add))
-    view |> with_target(String.to_integer(cid)) |> render_hook("remove_subentry", %{"key" => key})
+    params = view |> render() |> form_params("#seo_form_form") |> FormRows.remove(["seo", "redirects"], 0)
+    view |> element("#seo_form_form") |> render_change(params)
     settle(view)
 
     refute has_element?(view, "input[name='seo[redirects][0][from]']")

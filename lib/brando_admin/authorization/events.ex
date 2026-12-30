@@ -187,7 +187,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(edit_image open_video_picker remove_object reposition select_image select_video set_target)
     ],
     "BrandoAdmin.Components.Form.Input.Globals" => [
-      read: ~w(add_subentry force_validate remove_subentry sequenced_subform)
+      read: ~w(add_subentry remove_subentry sequenced_subform)
     ],
     "BrandoAdmin.Components.Form.Input.Image" => [
       read: ~w(browse_image open_image),
@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(save_new_entry)
     ],
     "BrandoAdmin.Components.Form.Input.Vars" => [
-      read: ~w(add_subentry focus force_validate insert_subentry remove_subentry sequenced_subform)
+      read: ~w(add_subentry focus insert_subentry)
     ],
     "BrandoAdmin.Components.Form.Input.Video" => [
       read: ~w(browse_video open_video remove_video select_video upload_error video_upload_progress),
@@ -242,8 +242,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(load select)
     ],
     "BrandoAdmin.Components.Form.Subform" => [
-      read:
-        ~w(add_subentry blur edit_subentry focus force_validate insert_subentry remove_subentry reposition sequenced_subform)
+      read: ~w(add_subentry blur edit_subentry focus insert_subentry reposition)
     ],
     "BrandoAdmin.Components.Form.Transformer" => [
       read:
@@ -272,7 +271,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(apply refresh)
     ],
     "BrandoAdmin.Components.Pages.PageVars" => [
-      read: ~w(add_subentry force_validate remove_subentry sequenced_subform toggle_advanced)
+      read: ~w(add_subentry remove_subentry sequenced_subform toggle_advanced)
     ],
     "BrandoAdmin.Components.PickerHelpers" => [
       read: ~w(cancel_new_folder_form go_folder go_parent_folder go_recent_folder go_root show_new_folder_form),
