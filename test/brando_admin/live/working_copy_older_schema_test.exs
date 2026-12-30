@@ -564,11 +564,8 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   end
 
   defp older_blocks(entry) do
-    update_in(entry.entry_blocks, fn rows ->
-      for row <- rows do
-        if row.block.uid == "facts", do: update_in(row.block, &older_block/1), else: row
-      end
-    end)
+    at = Enum.find_index(entry.entry_blocks, &(&1.block.uid == "facts"))
+    update_in(entry.entry_blocks, &List.update_at(&1, at, fn row -> %{row | block: older_block(row.block)} end))
   end
 
   # The text's data is from before it had a text, too
