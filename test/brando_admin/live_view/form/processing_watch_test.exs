@@ -306,7 +306,6 @@ defmodule BrandoAdmin.LiveView.Form.ProcessingWatchTest do
     |> Component.assign(:schema, ProjectUpdate1)
     |> Component.assign(:singular, "project")
     |> Component.assign(:current_user, user)
-    |> Component.assign(:processing_images, [])
     |> Component.assign(:dirty_fields, [])
     |> Component.assign(:has_blocks?, false)
     |> Component.assign(:live_preview_active?, false)

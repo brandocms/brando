@@ -34,7 +34,6 @@ defmodule BrandoAdmin.Components.Form.PickerSelectTest do
     |> Component.assign(:schema, Brando.Pages.Page)
     |> Component.assign(:singular, "page")
     |> Component.assign(:current_user, user)
-    |> Component.assign(:processing_images, [])
     |> Component.assign(:blocks_wanting_entry, %{})
     |> Component.assign(:updated_entry_assocs, %{})
     # drawer state `assign_drawer_recovery_state/1` destructures

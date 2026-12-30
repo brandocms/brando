@@ -123,7 +123,6 @@ defmodule BrandoAdmin.Components.Form do
         do: attach_hook(socket, :entry_fields, :after_render, &update_fields/1),
         else: socket
 
-    # TODO: maybe check oban queue for :processing_images?
     {:ok,
      socket
      |> assign(:edit_image, %{path: [], field: nil, relation_field: nil})
@@ -181,7 +180,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:editing_file?, false)
      |> assign(:editing_video?, false)
      |> assign(:video_context, :asset)
-     |> assign(:processing_images, [])
      |> assign(:presences, %{})
      |> assign(:notes_open_count, 0)
      |> assign(:has_meta?, false)
@@ -503,10 +501,6 @@ defmodule BrandoAdmin.Components.Form do
      |> Drafts.refresh()}
   end
 
-  def update(%{action: :image_processed, image_id: id}, socket) do
-    {:ok, update(socket, :processing_images, &Enum.reject(&1, fn proc_id -> proc_id == id end))}
-  end
-
   # The picker's choice for the drawer that is open, or the asset a field opens its drawer with
   def update(%{action: :update_edit_file} = message, socket), do: {:ok, update_drawer(socket, :file, message)}
   def update(%{action: :update_edit_image} = message, socket), do: {:ok, update_drawer(socket, :image, message)}
@@ -801,9 +795,12 @@ defmodule BrandoAdmin.Components.Form do
     key = params[:row_key] || with({key, _} <- List.last(path_row_keys(socket.assigns.form.source, path)), do: key)
     gallery = if path == [], do: field, else: {Enum.filter(path, &is_atom/1), saved_row_key(socket, path, key), field}
 
-    if EntryRows.list?(socket, gallery),
-      do: {:ok, deliver_picture(socket, gallery, params)},
-      else: {:ok, upload_row_gone(socket, params)}
+    if EntryRows.list?(socket, gallery) do
+      picture = Media.picture(params.asset, socket.assigns.current_user)
+      {:ok, edit_rows(socket, gallery, [{:upload, params[:ref], picture}])}
+    else
+      {:ok, upload_row_gone(socket, params)}
+    end
   end
 
   # An upload into a subform row names the row by its key as well as its
@@ -894,7 +891,8 @@ defmodule BrandoAdmin.Components.Form do
         %{event: "entry_field_upload_complete", asset_type: :image, field: field, path: path, asset: image},
         socket
       ) do
-    {:ok, socket |> follow_new_image(image) |> deliver_entry_field_asset(:image, field, path, image)}
+    send_update(ImagePicker, id: "image-picker", refresh_images: true)
+    {:ok, deliver_entry_field_asset(socket, :image, field, path, image)}
   end
 
   def update(
@@ -2068,18 +2066,6 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # An image already processed (inline-Oban race) gets no later [:image,
-  # :updated] broadcast. An unconditional add would leave a stale
-  # never-cleared processing_images entry.
-  defp deliver_picture(socket, gallery, %{asset: asset} = params) do
-    socket =
-      if match?(%Images.Image{}, asset) and asset.status != :processed and not EntryRows.locked?(socket, gallery),
-        do: update(socket, :processing_images, &[asset.id | &1]),
-        else: socket
-
-    edit_rows(socket, gallery, [{:upload, params[:ref], Media.picture(asset, socket.assigns.current_user)}])
-  end
-
   defp clear_entry_field_asset(socket, field, path) do
     relation_key = String.to_existing_atom("#{field}_id")
 
@@ -2182,21 +2168,6 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp commit_selected_asset(socket, _edit_asset, _asset), do: socket
-
-  # A new image for an entry field, uploaded in its drawer or made by the
-  # image editor (`own_or_field_copy/3`): followed while it processes, and
-  # shown in the picker.
-  defp follow_new_image(socket, image) do
-    socket =
-      if image.status != :processed do
-        update(socket, :processing_images, &[image.id | &1])
-      else
-        socket
-      end
-
-    send_update(ImagePicker, id: "image-picker", refresh_images: true)
-    socket
-  end
 
   # Delivery for the three single-asset entry fields. They differ only in which
   # pair of assigns they write (`edit_image`/`image_changeset` and so on), so one
@@ -9589,9 +9560,10 @@ defmodule BrandoAdmin.Components.Form do
         gettext("The copy is in the library. The form could not add it to the field it was made for.")
       )
     else
+      send_update(ImagePicker, id: "image-picker", refresh_images: true)
+
       {:noreply,
        socket
-       |> follow_new_image(image)
        |> commit_entry_field_asset(field, path, relation_key, image)
        |> show_delivered_asset(:image, copy_of, image)}
     end
