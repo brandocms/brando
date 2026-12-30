@@ -138,8 +138,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
                 <.inputs_for :let={sub_form} field={@field} skip_hidden>
                   <div
                     id={"#{sub_form.id}-entry"}
-                    data-row-key={SubformHelpers.row_key(sub_form)}
-                    data-row-name={SubformHelpers.row_name(sub_form)}
+                    {SubformHelpers.row_attrs(sub_form, @field)}
                     class={[
                       "subform-entry",
                       @subform.style == :inline && "inline",

@@ -108,6 +108,42 @@ test('a row taken out while offline stays out, and typing in another is in that 
   await expect.poll(() => values(titles)).toEqual(['B', 'C, offline'])
 })
 
+test('typing while offline is in the row its input was in then, not the one that was there before', async ({ page }) => {
+  test.setTimeout(90000)
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'E2eProject.Projects.Client',
+      attributes: {
+        name: 'Moved rows', slug: 'moved-rows', status: 'draft', language: 'en',
+        inline_rows: ['A', 'B'].map((title, sequence) => ({ title, sequence, status: 'draft' })),
+      },
+      creator_id: 1, fields: ['id'],
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await routeLiveSocket(page)
+  await page.goto(`/admin/projects/clients/update/${(await response.json()).id}`)
+  await syncLV(page)
+  await page.getByRole('button', { name: 'Inline fields' }).click()
+  await syncLV(page)
+  const rows = page.locator('.subform--table .subform-table-body > .subform-entry')
+  const titles = rows.locator('input[name$="[title]"]')
+  await expect.poll(() => values(titles)).toEqual(['A', 'B'])
+
+  await titles.first().fill('A, on')
+  await workStored(page)
+  await rows.first().hover()
+  await rows.first().getByRole('button', { name: 'Insert entry' }).click()
+  await expect(titles).toHaveCount(3)
+  await syncLV(page)
+
+  await dropConnection(page)
+  await titles.first().fill('New, offline')
+  await restoreConnection(page)
+  await expect.poll(() => values(titles), { timeout: 15000 }).toEqual(['New, offline', 'A, on', 'B'])
+  await workStored(page)
+})
+
 test("typing in two cards while offline is in each, and the entry's field with the same name in the entry", async ({ page }) => {
   test.setTimeout(90000)
   const response = await page.request.post('/__e2e/db/factory', {

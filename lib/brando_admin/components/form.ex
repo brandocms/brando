@@ -8356,7 +8356,7 @@ defmodule BrandoAdmin.Components.Form do
     do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
 
   defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id}, typed) when not is_nil(id) do
-    case keep_typing_apart(socket, Enum.map(typed.inputs, &apart/1), id) do
+    case keep_typing_apart(socket, Enum.map(typed.inputs, &apart(socket, &1)), id) do
       {:ok, socket} -> push_navigate(socket, to: schema.__admin_route__(:update, [id]))
       # What this page still holds would be gone with it
       {:error, socket} -> assign(socket, :typed_waiting, nil)
@@ -8384,7 +8384,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_typing(socket, inputs, number \\ nil)
 
   defp take_typing(%{assigns: %{tab_editing?: false}} = socket, inputs, _number),
-    do: socket |> keep_typing_apart(Enum.map(inputs, &apart/1)) |> elem(1)
+    do: socket |> keep_typing_apart(Enum.map(inputs, &apart(socket, &1))) |> elem(1)
 
   defp take_typing(socket, inputs, number) do
     streams = socket.assigns[:stored_streams] || %{}
@@ -8399,22 +8399,30 @@ defmodule BrandoAdmin.Components.Form do
       send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "take_inputs", inputs: inputs)
     end
 
-    typed = %{fields: map_size(by_field), number: number, apart: apart ++ Enum.map(gone, &apart/1)}
+    typed = %{fields: map_size(by_field), number: number, apart: apart ++ Enum.map(gone, &apart(socket, &1))}
     socket |> assign(:typed_in_blocks, typed) |> typing_taken()
   end
 
   defp take_input(input, {socket, apart}, streams) do
-    address = TypedInput.address(input)
-    taken = get_in(streams, [Access.key(address, %{}), input.stamp.stream]) || 0
+    input = placed(socket, input)
+    taken = get_in(streams, [Access.key(input.address, %{}), input.stamp.stream]) || 0
 
-    if taken >= input.stamp.sequence do
-      {socket, apart}
-    else
-      event = TypedInput.event(input, socket.assigns.singular)
-      {:noreply, socket} = event |> with_shown(socket) |> validate(socket)
-      if typed_in?(socket, address, input), do: {socket, apart}, else: {socket, apart ++ [apart(input)]}
+    cond do
+      taken >= input.stamp.sequence ->
+        {socket, apart}
+
+      # Which row it is in can't be told
+      not input.named? ->
+        {socket, apart ++ [apart(socket, input)]}
+
+      true ->
+        event = TypedInput.event(input, socket.assigns.singular)
+        {:noreply, socket} = event |> with_shown(socket) |> validate(socket)
+        if typed_in?(socket, input), do: {socket, apart}, else: {socket, apart ++ [apart(socket, input)]}
     end
   end
+
+  defp placed(socket, input), do: TypedInput.place(input, EntryRows.context(socket), socket.assigns.form.source)
 
   # The page's own event would have the form's other inputs too, as they are
   defp with_shown(event, %{assigns: %{schema: schema, singular: singular} = assigns} = socket) do
@@ -8432,18 +8440,18 @@ defmodule BrandoAdmin.Components.Form do
 
   # A text that others may be typing in, in a document this page's is no part
   # of, keeps what it has
-  defp typed_in?(_socket, nil, _input), do: true
-  defp typed_in?(_socket, _address, %{list: {_field, _keys}}), do: true
-  defp typed_in?(socket, ["rows" | _] = address, input), do: EntryRows.holds?(socket, address, input.value)
-  defp typed_in?(socket, address, input), do: SharedText.holds?(socket, address, input.value)
+  defp typed_in?(_socket, %{list: {_field, _keys}}), do: true
+  defp typed_in?(_socket, %{column?: false}), do: true
+  defp typed_in?(socket, %{address: ["rows" | _] = address, value: value}), do: EntryRows.holds?(socket, address, value)
+  defp typed_in?(socket, %{address: address, value: value}), do: SharedText.holds?(socket, address, value)
 
   # An input that can't go into the form, with its edits as a draft has them
-  defp apart(%{form: :main, stamp: stamp} = input) do
-    streams = %{stamp.stream => stamp.sequence}
-    {input, for({address, value} <- TypedInput.edits(input), do: {address, value, streams})}
+  defp apart(socket, %{form: :main, stamp: stamp} = input) do
+    edits = socket |> placed(input) |> TypedInput.edits()
+    {input, for({address, value} <- edits, do: {address, value, %{stamp.stream => stamp.sequence}})}
   end
 
-  defp apart(input), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
+  defp apart(_socket, input), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
 
   defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
     do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()

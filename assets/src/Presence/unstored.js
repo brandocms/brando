@@ -30,7 +30,7 @@ const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name]
 const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
 
 // The keys of the rows an input is in, from the outside in, but for the `own`
-// innermost ones. Null when a list around it has no key.
+// innermost ones. Null when one of them has no key (`data-row-key`).
 export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
   const keys = []
   for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
@@ -116,13 +116,15 @@ function place(input, main) {
     const card = cardOf(input)
     if (card) return inCard(input, card, entry)
     if (!name.startsWith(`${entry}[`)) return null
-    const change = listChange(input)
-    if (change) {
-      const rows = rowKeys(input, undefined, 1)
-      return { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), change.taken] }
+    if (LIST_CHANGE.test(name)) {
+      // Positions among rows without names say nothing once they are drawn again
+      const change = listChange(input)
+      const rows = change && rowKeys(input, undefined, 1)
+      return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), change.taken] }
     }
     const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
-    return { form: 'main', rows: rowKeys(input), key: ['main', names, name.replace(/\[\d+\]/g, '[]')] }
+    // In a row without a name it is held by its index, and never put back by it
+    return { form: 'main', rows: rowKeys(input), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
   }
 
   const uid = blockOf(form)

@@ -171,6 +171,21 @@ test('a row inside a row, and one without a key', () => {
   assert.equal(rowKeys(input(main, 'page[a][0][url]', '')), null)
 })
 
+test('typing in rows without a name is held for each of them, and says that it has none', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  buffer.typed(input(main, 'page[vars][0][value]', 'First'), 's:1')
+  buffer.typed(input(main, 'page[vars][1][value]', 'Second'), 's:2')
+  buffer.typed(input(main, 'page[vars][1][options][0][value]', 'An option', { rows: [['id-1']] }), 's:3')
+  // Positions among them say nothing
+  buffer.typed(input(main, 'page[sort_var_ids][]', '0', { type: 'hidden' }), 's:4')
+  assert.deepEqual(again(buffer), [
+    { form: 'main', rows: null, name: 'page[vars][0][value]', value: 'First' },
+    { form: 'main', rows: null, name: 'page[vars][1][value]', value: 'Second' },
+    { form: 'main', rows: null, name: 'page[vars][1][options][0][value]', value: 'An option' },
+  ])
+})
+
 test("a block's variable is told by the names its form has for it", () => {
   const main = form()
   const block = form({ block: 'b1' })

@@ -18,9 +18,11 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:sent` — all of it as the page sent it, which is how it gets it back.
   """
 
+  alias Brando.Drafts.Params
   alias Brando.EditSession.Rows, as: Registers
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.Rows
+  alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.SharedText
 
   @doc """
@@ -99,41 +101,126 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   defp index?(step), do: match?({_, ""}, Integer.parse(step))
 
-  @doc "Its address in the entry (`Brando.EditSession.Recovery`), nil for one in a row without a key."
-  def address(%{list: {field, _keys}, path: path, rows: rows}) when is_list(rows),
-    do: ["rows", "order" | in_rows(Enum.drop(path, -1), rows)] ++ [field]
+  # What a row is called that the page has no key for: no row has this name
+  @nameless "nameless-"
 
-  def address(%{path: path, rows: rows}) do
-    cond do
-      not Enum.any?(path, &index?/1) -> path
-      is_list(rows) and length(rows) == Enum.count(path, &index?/1) -> ["rows", "leaf" | in_rows(path, rows)]
-      true -> nil
+  @doc """
+  `input`, one of the entry's form, where it is in the entry now: `source` is the
+  form's changeset, and `ctx` reads its rows (`EntryRows.context/2`). It has:
+
+    * `:address` — as a draft has it (`Brando.EditSession.Recovery`);
+    * `:named?` — whether the page has the key of every row it is in. Rows are
+      drawn by position, so where the others are can't be told. Such an input is
+      addressed to a row that isn't there, as text whose row is gone;
+    * `:column?` — whether the entry can be asked for its value. A list of picked
+      entries is no column, nor an input that a row's own changeset makes fields of.
+
+  A one-to-one field has one row, whose key the page needn't have. One of the
+  inputs that make up a value, such as each day's hours, is that value: as it is
+  now, with this input changed.
+  """
+  def place(%{path: path, rows: rows} = input, ctx, source) do
+    keys = if is_list(rows) and length(rows) == Enum.count(path, &index?/1), do: rows, else: []
+    {above, fields, path} = through(ctx, [], Map.keys(ctx.grants.lists), path, keys)
+    known = %{named?: not Enum.any?(above, &nameless?/1), column?: is_nil(known(fields, hd(path)))}
+    input |> Map.merge(known) |> put_address({ctx, source}, above, path)
+  end
+
+  # The rows a path runs through, as a list's address has them, the lists in the
+  # last one, and the rest of the path
+  defp through(ctx, above, fields, [name | rest] = path, keys) do
+    field = known(fields, name)
+    list = above ++ [field]
+    spec = field && Rows.spec(ctx, list)
+
+    case {spec, rest} do
+      {%{cardinality: :one}, [_ | _]} ->
+        through(ctx, list ++ [only_row(ctx, list)], Grants.nested(spec), rest, keys)
+
+      {%{cardinality: :many}, [index, _ | _]} ->
+        {key, keys} = List.pop_at(keys, 0)
+        key = if is_binary(key), do: key, else: @nameless <> index
+        through(ctx, list ++ [key], Grants.nested(spec), tl(rest), keys)
+
+      _ ->
+        {above, fields, path}
     end
   end
 
-  defp in_rows([], _rows), do: []
+  defp only_row(ctx, list) do
+    case Rows.rows(ctx, list) do
+      [{key, _stored} | _] -> key
+      [] -> Rows.implicit_key(ctx, list)
+    end
+  end
 
-  defp in_rows([step | rest], [key | keys] = rows),
-    do: if(index?(step), do: [key | in_rows(rest, keys)], else: [step | in_rows(rest, rows)])
+  defp nameless?(step), do: is_binary(step) and String.starts_with?(step, @nameless)
+  defp known(names, name), do: Enum.find(names, &(Atom.to_string(&1) == name))
 
-  defp in_rows(path, []), do: path
+  defp put_address(%{list: {field, _keys}} = input, _now, above, _path),
+    do: Map.put(input, :address, ["rows", "order" | names(above)] ++ [field])
 
-  @doc "What it did, `{address, value}` each, as a draft keeps it. Empty for one that has no address."
-  def edits(%{list: {_field, keys}, value: positions} = input) do
-    ["rows", "order" | list] = order = address(input)
+  defp put_address(input, {_ctx, %{data: %schema{}} = source}, [], [name | part] = path) do
+    field = known(schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields), name)
 
+    if part == [] or is_nil(field) or Registers.keyed?(schema, field),
+      do: Map.put(input, :address, path),
+      else: whole(input, [name], source |> Ecto.Changeset.get_field(field) |> Params.snapshot(), part)
+  end
+
+  defp put_address(input, {ctx, _source}, above, [name | part]) do
+    {list, [row]} = Enum.split(above, -1)
+    spec = Rows.spec(ctx, list)
+    column = known(spec.columns, name)
+    address = ["rows", "leaf" | names(above)] ++ [name]
+
+    cond do
+      is_nil(column) ->
+        Map.merge(input, %{address: address, column?: false})
+
+      part == [] ->
+        Map.put(input, :address, address)
+
+      Registers.keyed?(spec.schema, column) ->
+        Map.put(input, :address, address ++ Enum.take(part, 1))
+
+      true ->
+        held = List.keyfind(Rows.rows(ctx, list), Registers.canonical_row(list, row, ctx.names), 0) || {row, nil}
+        whole(input, address, Rows.value(ctx, list, held, column), part)
+    end
+  end
+
+  defp whole(input, address, value, part) do
+    path = Enum.drop(input.path, -length(part))
+    Map.merge(input, %{address: address, path: path, value: put_part(value, part, input.value)})
+  end
+
+  defp put_part(_whole, [], value), do: value
+
+  defp put_part(whole, [step | rest], value) do
+    whole = if is_map(whole), do: whole, else: %{}
+    Map.put(whole, step, put_part(whole[step], rest, value))
+  end
+
+  defp names(steps), do: Enum.map(steps, &to_string/1)
+
+  @doc "What an input that has its place (`place/3`) did, `{address, value}` each, as a draft keeps it."
+  def edits(%{list: {_field, keys}, value: positions, address: ["rows", "order" | list] = order} = input) do
     case list_change(keys, positions, input) do
       {:order, rows} -> [{order, %{"moves" => for({row, anchor} <- Registers.moves(keys, rows), do: [row, anchor])}}]
       {:without, rows} -> for(row <- rows, do: {["rows", "member" | list] ++ [row], %{"op" => "remove"}})
     end
   end
 
-  def edits(input) do
-    case address(input) do
-      [_ | _] = address -> [{address, stored_value(input)}]
-      nil -> []
-    end
+  def edits(%{address: ["rows", "leaf" | path] = address, value: value}) do
+    {_row, column} = Enum.split(path, if(rem(length(path), 2) == 1, do: -1, else: -2))
+    [{address, stored_value(column, value)}]
   end
+
+  def edits(%{address: address, value: value}), do: [{address, stored_value(address, value)}]
+
+  defp stored_value([column], value), do: %{column => value}
+  defp stored_value([column, language | _], value), do: %{column => %{language => value}}
 
   @doc "The rows a change of a list leaves, by their keys: `{list, the rows it leaves, the rows it was drawn with}`."
   @spec rows_left(map()) :: {String.t(), [String.t()], [String.t()]}
@@ -153,13 +240,6 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     case Integer.parse(to_string(position)) do
       {index, ""} -> Enum.at(keys, index)
       _ -> nil
-    end
-  end
-
-  defp stored_value(%{path: path, value: value}) do
-    case path |> Enum.reverse() |> Enum.take_while(&(not index?(&1))) |> Enum.reverse() do
-      [column] -> %{column => value}
-      [column, language | _] -> %{column => %{language => value}}
     end
   end
 end

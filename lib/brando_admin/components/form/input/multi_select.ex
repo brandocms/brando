@@ -973,6 +973,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       :if={Changeset.get_change(@selected_option.source, :marked_as_deleted) in [false, nil]}
       id={"#{@selected_option.id}-selected"}
       data-key={SubformHelpers.row_key(@selected_option)}
+      data-row-key={SubformHelpers.row_key(@selected_option)}
+      data-row-name={SubformHelpers.row_name(@selected_option)}
       class="selected-label"
     >
       <div class="selected-label-text">

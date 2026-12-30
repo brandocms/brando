@@ -642,6 +642,21 @@ defmodule Brando.LiveCase do
     }
   end
 
+  @doc """
+  `typed_input/3` in the entry's form as `html` has it: with the keys of the rows
+  the input `name` is in, or nil for them when one of the rows has none.
+  """
+  def typed_in_form(html, name, value, opts \\ []) do
+    keys =
+      for row <- html |> Floki.parse_document!() |> Floki.find("[data-row-key]"),
+          Floki.find(row, ~s([name="#{name}"])) != [],
+          key <- Floki.attribute(row, "data-row-key"),
+          do: key
+
+    named? = length(keys) == length(Regex.scan(~r/\[\d+\]/, name))
+    %{typed_input(name, value, [rows: keys] ++ opts) | "rows" => if(named?, do: keys)}
+  end
+
   @block_row_names ~w(id uid key sync_uid image_id video_id)
 
   @doc "`typed_input/3` in the form of the block `uid`, as `html` has it: `path` is that of its params."

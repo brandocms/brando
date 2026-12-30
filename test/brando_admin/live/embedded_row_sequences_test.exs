@@ -977,8 +977,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
-  # A component of the site's own names an unsaved row with LiveView's number alone
-  test "a page of the site's own rows gives back an unsaved one among the stored", c do
+  # A component of the site's own names an unsaved row with LiveView's number
+  # alone. The session has the row by its key, and the page nothing to tell it by.
+  test "a page of the site's own rows gets an unsaved one back, and is offered what it typed offline", c do
     b = open(c.conns.b, c.entry, "custom")
     row = BrandoAdmin.Components.Form.Input.SubformHelpers.new_row(%RowsTest.Section{heading: "New"})
     [one | rest] = Ecto.Changeset.get_embed(form_source(b), :sections)
@@ -990,12 +991,12 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     close([b], c.entry)
 
     b = open(c.conns.b, c.entry, "custom")
-    # Nothing in the page tells the row
-    typed = put_in(typed_input("brochure[sections][1][heading]", "New by B, offline")["rows"], nil)
-    page_returns(b, page, "brochure_form", [typed])
-    assert headings(b) == ["One", "New by B, offline", "Two", "Three"]
+    page_returns(b, page, "brochure_form", [typed_in_form(page, "brochure[sections][1][heading]", "New by B, offline")])
+    assert headings(b) == ["One", "New by B", "Two", "Three"]
+    b |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    assert b |> element("[data-testid=draft-panel]") |> render() =~ "New by B, offline"
     save(b)
-    assert stored_headings(c.entry) == ["One", "New by B, offline", "Two", "Three"]
+    assert stored_headings(c.entry) == ["One", "New by B", "Two", "Three"]
   end
 
   # The page of a form that an earlier release drew names no draft, and sends

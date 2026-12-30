@@ -58,7 +58,12 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
           >
             <.inputs_for :let={var} field={@field} skip_hidden>
               <%!-- Its id keeps a row that is being dragged itself when a patch arrives --%>
-              <div id={"#{var.id}-entry"} class="subform-entry vars-row" data-id={var.index}>
+              <div
+                id={"#{var.id}-entry"}
+                class="subform-entry vars-row"
+                data-id={var.index}
+                {SubformHelpers.row_attrs(var, @field)}
+              >
                 <Subform.row_inputs row={var} />
                 <input type="hidden" name={"#{@field.form.name}[sort_var_ids][]"} value={var.index} data-sort-input />
                 <div class="subform-tools">
