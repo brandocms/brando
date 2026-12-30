@@ -775,7 +775,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
   same boundary. A server restart does not for the blocks: a colleague's page sends its
-  changes again as new operations, which count as made since. When the copy is saved, or its revision activated,
+  changes again as new operations, which count as made since. Operations in a field or a block
+  field the revision says nothing of aren't replaced. When the copy is saved, or its revision activated,
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both
   sessions from the one write: what it left stays in the copy's own drafts. A synchronized translation's pending

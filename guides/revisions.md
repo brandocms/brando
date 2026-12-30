@@ -29,7 +29,8 @@ Revision operations run in the entry's environment and obey the entry's
    If the server restarts while the working copy is open, the unsaved block changes
    that other editors' open pages send again are kept as well.
    A field, a list or a block field the content type got after the revision was stored shows
-   what the entry has now, and **History** names those fields.
+   what the entry has now, and **History** names those fields. Unsaved changes in them, yours and
+   others', aren't discarded: they are back in the editor once the working copy is saved or activated.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.

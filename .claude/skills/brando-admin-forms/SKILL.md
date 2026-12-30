@@ -75,7 +75,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   (`:private_session`): ask `SharedText.session_ref/1` for the form's session
   and `SharedText.copy?/1` for whether the others see what it shows, never
   `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
-  the entry's session it replaced (`:replaced`). Its save settles those there
+  the entry's session it replaced (`:replaced`), without those in what its
+  revision says nothing of (`EntryDocument.unsaid/1`). Its save settles those there
   (`settle_replaced/2` in Form) after its own session, from the one write. The
   names of the rows it added go along to the entry's session, as a new entry's
   do, so what is open on them stays open. See
