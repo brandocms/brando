@@ -1,16 +1,22 @@
 defmodule BrandoAdmin.Components.Form.OldPages do
   @moduledoc """
-  The one thing a page opened before 0.55 is still heard for. Its script holds
-  nothing of what is typed but the inputs themselves, and sends its whole form
-  when it is back after the upgrade (`draft_capture`). That is kept as a whole
-  copy, as the release it was opened in did, and offered to its editor.
+  The one thing a page opened before 0.55 is still heard for: what was typed in it
+  that its server hadn't stored when the upgrade came. It is kept as a whole copy,
+  as the release it was opened in did, and offered to its editor.
 
-  Everything else its script sends is ignored: `recover_blocks`, and an event
-  called `ignore` for each block.
+  Its script holds nothing of what is typed but the inputs themselves. When it is
+  back, LiveView sends its forms as they were, the entry's as `recover_form` and
+  one for each block as `ignore`, the name the new markup has for that. It then
+  puts what is saved in the inputs, and the script sends them (`draft_capture`)
+  if something in them wasn't stored. So the copy is of what came before
+  (`recovered/2`). What is typed from then on reaches the session as any typing.
+
+  `recover_blocks` is ignored.
 
   TODO: remove in 0.56, with `Brando.Drafts.write/7`.
   """
 
+  import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Brando.Drafts
@@ -21,12 +27,31 @@ defmodule BrandoAdmin.Components.Form.OldPages do
 
   require Logger
 
-  def keep_capture(%{assigns: %{draft: %{}, blocks_ready?: true}} = socket, params) do
-    payload = payload(socket, params)
+  @doc "The entry's form as a page that is back had it. One opened since the upgrade names its draft in it."
+  def recovered(socket, %{"__entry_draft" => _token}), do: socket
+  def recovered(socket, params), do: assign(socket, :old_page, Map.put(old_page(socket), :main, params))
 
-    if payload == payload(socket, %{}),
-      do: stored(socket, params, Ecto.UUID.generate()),
-      else: write(socket, params, payload)
+  @doc "The same for the form of the block `uid`, which only such a page sends."
+  def recovered_block(socket, uid, params),
+    do: assign(socket, :old_page, Map.update!(old_page(socket), :blocks, &Map.put(&1, uid, block_params(params))))
+
+  defp old_page(%{assigns: assigns}), do: assigns[:old_page] || %{main: nil, blocks: %{}}
+
+  @doc "The script's word that the page has something that wasn't stored, with its inputs as they are now."
+  def keep_capture(%{assigns: %{old_page: :kept}} = socket, params), do: stored(socket, params, page_copy())
+
+  def keep_capture(%{assigns: %{draft: %{}, blocks_ready?: true}} = socket, params) do
+    before = old_page(socket)
+    main = before.main || Plug.Conn.Query.decode(params["main"] || "")
+
+    now =
+      Map.new(params["blocks"] || %{}, fn {uid, form} -> {uid, form |> Plug.Conn.Query.decode() |> block_params()} end)
+
+    payload = payload(socket, main, Map.merge(now, before.blocks))
+
+    if payload == payload(socket, %{}, %{}),
+      do: stored(socket, params, page_copy()),
+      else: write(socket, params, payload, page_copy())
   rescue
     error ->
       Logger.error("A form from before the upgrade could not be kept: #{inspect(error.__struct__)}")
@@ -35,11 +60,17 @@ defmodule BrandoAdmin.Components.Form.OldPages do
 
   def keep_capture(socket, _params), do: socket
 
-  defp write(%{assigns: %{schema: schema, entry: entry}} = socket, params, payload) do
+  # One page keeps to one copy
+  defp page_copy do
+    with nil <- Process.get(__MODULE__) do
+      id = Ecto.UUID.generate()
+      Process.put(__MODULE__, id)
+      id
+    end
+  end
+
+  defp write(%{assigns: %{schema: schema, entry: entry}} = socket, params, payload, id) do
     identity = FormDrafts.identity(socket)
-    # One page keeps to one copy
-    id = Process.get(__MODULE__) || Ecto.UUID.generate()
-    Process.put(__MODULE__, id)
     version = Brando.Blueprint.Snapshot.get_current_version(schema)
     generation = System.unique_integer([:positive, :monotonic])
 
@@ -51,6 +82,8 @@ defmodule BrandoAdmin.Components.Form.OldPages do
 
   # Its script waits for this before it lets go of the text
   defp stored(socket, params, id) do
+    socket = if socket.assigns[:old_page], do: assign(socket, :old_page, :kept), else: socket
+
     push_event(socket, "b:draft-saved", %{
       id: socket.assigns.id,
       generation: params["generation"],
@@ -59,9 +92,8 @@ defmodule BrandoAdmin.Components.Form.OldPages do
     })
   end
 
-  defp payload(%{assigns: assigns}, params) do
+  defp payload(%{assigns: assigns}, main, forms) do
     %{schema: schema, form_blueprint: blueprint, entry: entry, current_user: user, singular: singular} = assigns
-    main = Plug.Conn.Query.decode(params["main"] || "")
 
     raw =
       LockedFields.lock(
@@ -75,7 +107,6 @@ defmodule BrandoAdmin.Components.Form.OldPages do
 
     changeset = entry |> schema.changeset(raw, user) |> Brando.RichText.validate_form(blueprint)
     saved = FormDrafts.saved_payload(schema, blueprint, entry, user)
-    forms = Map.new(params["blocks"] || %{}, &block_form/1)
 
     blocks =
       Map.new(saved["blocks"], fn {field, rows} ->
@@ -86,8 +117,5 @@ defmodule BrandoAdmin.Components.Form.OldPages do
     %{saved | "main" => main, "blocks" => blocks} |> Map.put("modules", Modules.manifest(blocks))
   end
 
-  defp block_form({uid, encoded}) do
-    decoded = Plug.Conn.Query.decode(encoded)
-    {uid, decoded["entry_block"] || decoded["child_block"] || %{}}
-  end
+  defp block_params(params), do: params["entry_block"] || params["child_block"] || %{}
 end

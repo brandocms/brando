@@ -1014,9 +1014,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     Repo.delete_all(Brando.Drafts.RecoveryDraft)
 
     a = open(c.conns.a, c.entry)
+    # LiveView sends the form as the page had it, and then puts in it what is saved
     a |> target() |> render_hook("recover_form", Map.put(page, "_target", ["image_editor_upload"]))
     assert headings(a) == ["One", "Two", "Three"]
-    main = Plug.Conn.Query.encode(page)
+    main = a |> params() |> Plug.Conn.Query.encode()
     a |> target() |> render_hook("draft_capture", %{"main" => main, "generation" => 1, "request_id" => 1})
     assert_push_event(a, "b:draft-saved", %{request_id: 1})
     a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()

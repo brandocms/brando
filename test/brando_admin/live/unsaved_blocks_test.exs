@@ -285,6 +285,53 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert offered =~ "Offline note"
   end
 
+  # Its script knows nothing of the server's numbers. LiveView sends the page's
+  # forms as they were, a block's by the event the new markup has for it, and then
+  # puts what is saved in them. The script collects them after that.
+  test "a page opened before the upgrade is offered what was typed in a field and a block during the deploy", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid, other] = uids(view)
+    form = "#entry_block_form-#{uid}"
+    html = render(view)
+    kill_live(view)
+
+    title =
+      html |> form_params("#page_form_form") |> Map.delete("__entry_draft") |> put_in(~w(page title), "In the deploy")
+
+    block = html |> form_params(form) |> put_in(text_path(), "<p>In the deploy</p>")
+
+    view = open(c.conn, page)
+    target = with_target(view, cid_of(view, "#page_form-el"))
+    render_hook(target, "recover_form", Map.put(title, "_target", ["page", "title"]))
+    view |> with_target(cid_of(view, form)) |> render_hook("ignore", Map.put(block, "_target", text_path()))
+
+    capture = fn number ->
+      html = render(view)
+
+      blocks =
+        for id <- [uid, other],
+            into: %{},
+            do: {id, html |> form_params("#entry_block_form-#{id}") |> Plug.Conn.Query.encode()}
+
+      main = html |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
+      render_hook(target, "draft_capture", %{main: main, blocks: blocks, generation: number, request_id: number})
+      assert_push_event(view, "b:draft-saved", %{request_id: ^number})
+    end
+
+    capture.(1)
+
+    # It goes on collecting, and what is typed since comes the usual way
+    capture.(2)
+    assert shown_text(view, uid) == "<p>1</p>"
+
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(view, uid) == "<p>In the deploy</p>" end)
+    assert shown_text(view, other) == "<p>2</p>"
+    assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == "In the deploy"
+  end
+
   # The page of an editor who loses the connection, as it was. A colleague's
   # page keeps the session, or it dies when it has stored the work.
   defp leave(view, page, back) do

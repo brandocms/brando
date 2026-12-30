@@ -305,6 +305,10 @@ defmodule BrandoAdmin.Components.Form do
     if SharedText.joined?(socket, pid), do: {:ok, Drafts.stored(socket, event)}, else: {:ok, socket}
   end
 
+  # The form of a block in a page opened before 0.55. TODO: remove in 0.56
+  def update(%{event: "old_page_block", uid: uid, params: params}, socket),
+    do: {:ok, OldPages.recovered_block(socket, uid, params)}
+
   # A block or the form itself (`tell_received/2`) has taken a push of the page.
   # The ops it gave have gone ahead of this, through the block field.
   def update(%{event: "push_received", number: number}, socket) do
@@ -5618,8 +5622,8 @@ defmodule BrandoAdmin.Components.Form do
       else: {:noreply, socket |> assign(:typed_waiting, %{inputs: inputs, number: number}) |> take_waiting()}
   end
 
-  # A page opened before 0.55 sends its whole form when it is back, and holds
-  # its text nowhere else. TODO: remove in 0.56
+  # A page opened before 0.55 collects its forms, and holds its text nowhere
+  # else. TODO: remove in 0.56
   def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
 
   def handle_event("draft_open", _, socket) do
@@ -5772,7 +5776,10 @@ defmodule BrandoAdmin.Components.Form do
     # (`reconnected` in assets/src/hooks/TipTap)
     socket = push_event(socket, "b:form_recovered", %{form: "#{socket.assigns.id}_form"})
     socket = socket |> assign(:returned, params["__entry_draft"]) |> take_waiting()
-    socket = socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params)
+
+    socket =
+      socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params) |> OldPages.recovered(params)
+
     {:noreply, maybe_finish_live_preview_recovery(socket)}
   end
 
