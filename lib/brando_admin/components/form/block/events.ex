@@ -854,7 +854,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp settle_rows(params, target, socket) do
     params
     |> keep_unseen(socket)
-    |> TableRows.settle(target, current_rows(socket))
+    |> TableRows.settle(target, block_changeset(socket))
   end
 
   # A variable that was added after the browser drew the form isn't in what it
@@ -884,8 +884,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp loaded(rows), do: if(is_list(rows), do: rows, else: [])
 
-  defp current_rows(%{assigns: assigns}),
-    do: assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> TableRows.entries()
+  defp current_rows(socket), do: socket |> block_changeset() |> TableRows.entries()
+  defp block_changeset(%{assigns: assigns}), do: Block.get_block_changeset(assigns.form.source, assigns.belongs_to)
 
   # A row's position can change during a reorder; its key does not.
   defp restore_row_media(%{"table_rows" => rows} = params, %{assigns: %{owned_row_media: owned}} = socket, target)
