@@ -615,17 +615,11 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   defp keep_errors(%Changeset{} = changeset, refused, specs, parent, names) do
     changeset = %{changeset | errors: changeset.errors ++ (refused.errors -- changeset.errors), valid?: false}
 
-    Enum.reduce(specs, changeset, fn %{field: field} = spec, %{changes: changes} = changeset ->
+    Enum.reduce(specs, changeset, fn %{field: field} = spec, changeset ->
       list = parent ++ [field]
       key = &Registers.canonical_row(list, SubformHelpers.row_key(&1), names)
       refused = for %Changeset{valid?: false} = row <- List.wrap(refused.changes[field]), into: %{}, do: {key.(row), row}
-      keep = &keep_row_errors(&1, refused[key.(&1)], spec, list ++ [key.(&1)], names)
-
-      case changes do
-        %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, keep))
-        %{^field => %Changeset{} = row} -> put_in(changeset.changes[field], keep.(row))
-        _ -> changeset
-      end
+      Rows.update_rows(changeset, field, &keep_row_errors(&1, refused[key.(&1)], spec, list ++ [key.(&1)], names))
     end)
   end
 
@@ -1143,19 +1137,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   defp put_ids(changeset, specs, parent, ids, names) do
-    Enum.reduce(specs, changeset, fn %{field: field} = spec, %{changes: changes} = changeset ->
-      list = parent ++ [field]
-
-      case changes do
-        %{^field => rows} when is_list(rows) ->
-          put_in(changeset.changes[field], Enum.map(rows, &put_id(&1, spec, list, ids, names)))
-
-        %{^field => %Changeset{} = row} ->
-          put_in(changeset.changes[field], put_id(row, spec, list, ids, names))
-
-        _ ->
-          changeset
-      end
+    Enum.reduce(specs, changeset, fn %{field: field} = spec, changeset ->
+      Rows.update_rows(changeset, field, &put_id(&1, spec, parent ++ [field], ids, names))
     end)
   end
 
