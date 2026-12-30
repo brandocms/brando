@@ -146,10 +146,10 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   @doc """
   The forms of the rows in `field`, a list a subform draws. A row's number
-  (`Form.Rows.number_rows/1`) is its `index`, and in the names of its inputs,
+  (`Form.Rows.number_rows/1`, `row_number/1`) is in the names of its inputs,
   wherever it is moved to. With its place there, each row after one that is
   added, moved or removed had other names, and was drawn again. The order is
-  in the sort param.
+  in the sort param, and the row's place is its `index`.
   """
   def row_forms(%Phoenix.HTML.FormField{field: field, form: form}) do
     rows = form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
@@ -169,12 +169,14 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
       row
       | id: "#{form.id}_#{field}_#{number}",
         name: "#{form.name}[#{field}][#{number}]",
-        index: String.to_integer(number),
         options: Keyword.take(form.options, [:drawn]),
         params: Map.put(row.params, @number, number),
         hidden: [{@number, number} | row.hidden]
     }
   end
+
+  @doc "The number of a row that `row_forms/1` gives."
+  def row_number(%Phoenix.HTML.Form{params: %{@number => number}}), do: String.to_integer(number)
 
   defp free_number(number, taken) do
     name = Integer.to_string(number)

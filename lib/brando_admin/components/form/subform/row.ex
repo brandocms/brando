@@ -44,6 +44,7 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   # shows is compared instead, as `FieldState` does for an input.
   defp drawn(%{row: row, subform: subform, listing?: listing?, open_entries: open_entries}) do
     %{
+      number: SubformHelpers.row_number(row),
       key: SubformHelpers.row_key(row),
       name: SubformHelpers.row_name(row),
       identity: Subform.identity(row),
@@ -54,7 +55,8 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   end
 
   # What an input that reads the whole row can show of it: not what tells the
-  # form which row it is, nor its place among the others.
+  # form which row it is, nor its place among the others, which `FieldState` has
+  # for one of the site's own.
   defp content(%{source: %{changes: changes}, params: params} = row),
     do: {row.data, Map.delete(changes, :sequence), row.errors, Map.drop(params, ~w(id _key _persistent_id _row_name))}
 
@@ -73,14 +75,14 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
       class={["subform-entry", @table? && "inline", @listing? && "summary-entry"]}
     >
       <Subform.identity_inputs row={@row.name} inputs={@drawn.identity} />
-      <input type="hidden" name={@sort_name} value={@row.index} data-sort-input />
+      <input type="hidden" name={@sort_name} value={@drawn.number} data-sort-input />
       <div class="subform-tools">
         <Subform.subentry_insert
           :if={@table? && @subform.add_entry}
-          on_click={JS.push("insert_subentry", value: %{index: @row.index, key: @drawn.key}, target: @target)}
+          on_click={JS.push("insert_subentry", value: %{index: @drawn.number, key: @drawn.key}, target: @target)}
         />
         <Subform.subentry_sequence :if={@sortable?} />
-        <Subform.subentry_remove :if={@drop_name && !@table? && !@listing?} name={@drop_name} index={@row.index} />
+        <Subform.subentry_remove :if={@drop_name && !@table? && !@listing?} name={@drop_name} index={@drawn.number} />
       </div>
 
       <div :if={@listing?} class="subform-summary">
@@ -96,12 +98,12 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
           class="subform-summary-edit"
           aria-expanded={to_string(@drawn.open?)}
           aria-controls={"#{@row.id}-fields"}
-          phx-click={JS.push("edit_subentry", value: %{index: @row.index, open: !@drawn.open?}, target: @target)}
+          phx-click={JS.push("edit_subentry", value: %{index: @drawn.number, open: !@drawn.open?}, target: @target)}
         >
           <.icon name={if @drawn.open?, do: "chevron-up", else: "square-pen"} />
           {if @drawn.open?, do: gettext("Done"), else: gettext("Edit")}
         </button>
-        <Subform.subentry_remove :if={@drop_name} name={@drop_name} index={@row.index} />
+        <Subform.subentry_remove :if={@drop_name} name={@drop_name} index={@drawn.number} />
       </div>
       <.fields
         id={"#{@row.id}-fields"}
@@ -109,14 +111,14 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
         cells={@drawn.cells}
         form={@form}
         table?={@table?}
-        path={@path ++ [@row.index]}
+        path={@path ++ [@drawn.number]}
         parent_form_id={@parent_form_id}
         subform_id={@subform_id}
         current_user={@current_user}
         read_generation={@read_generation}
       />
       <div :if={@table?} class="subform-row-end">
-        <Subform.subentry_remove :if={@drop_name} name={@drop_name} index={@row.index} />
+        <Subform.subentry_remove :if={@drop_name} name={@drop_name} index={@drawn.number} />
       </div>
     </div>
     """

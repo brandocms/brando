@@ -601,6 +601,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/brochures/update/:entry_id/title_only", BrandoAdmin.RowsTest.BrochureFormLive, :title_only
     live "/brochures/update/:entry_id/locked_pages", BrandoAdmin.RowsTest.BrochureFormLive, :locked_pages
     live "/brochures/update/:entry_id/locked_heading", BrandoAdmin.RowsTest.BrochureFormLive, :locked_heading
+    live "/brochures/update/:entry_id/placed", BrandoAdmin.RowsTest.BrochureFormLive, :placed
     live "/brochures/update/:entry_id/conditional", BrandoAdmin.RowsTest.BrochureFormLive, :conditional
     live "/brochures/update/:entry_id/terms", BrandoAdmin.RowsTest.BrochureFormLive, :terms
     live "/brochures/update/:entry_id/nested", BrandoAdmin.RowsTest.BrochureFormLive, :nested

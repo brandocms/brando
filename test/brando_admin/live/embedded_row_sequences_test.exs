@@ -319,6 +319,31 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # Its inputs are named by a number the row keeps, and `index` is still what a
+  # component of the site's own knows it as
+  test "a site's own input in a row has the row's place in both browsers", c do
+    {a, b} = editors(c, "placed")
+
+    places = fn view ->
+      view |> render() |> Floki.parse_document!() |> Floki.find("[data-testid=place]") |> Enum.map(&Floki.text/1)
+    end
+
+    shown = fn headings ->
+      for view <- [a, b] do
+        await(fn -> headings(view) == headings end)
+        assert places.(view) == for(place <- 1..length(headings), do: "Section #{place}")
+      end
+    end
+
+    shown.(["One", "Two", "Three"])
+    insert(a, 1)
+    shown.(["One", nil, "Two", "Three"] |> Enum.map(&(&1 || "")))
+    move(b, [3, 0, 1, 2])
+    shown.(["Three", "One", "", "Two"])
+    remove(a, 1)
+    shown.(["Three", "", "Two"])
+  end
+
   describe "an image for a row" do
     setup c do
       image = Factory.insert(:image, creator_id: hd(c.users).id, status: :processed, path: "images/ferry.jpg")

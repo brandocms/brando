@@ -62,7 +62,7 @@ defmodule BrandoAdmin.Components.Form.FieldState do
           hidden?: false,
           field: input_value(input, form[input.name]),
           row: SubformHelpers.row_key(form),
-          dependencies: with(:form <- dependencies(input, form), do: whole || form)
+          dependencies: with(:form <- dependencies(input, form), do: {whole || form, place(input, form)})
         }
     end
   end
@@ -86,6 +86,9 @@ defmodule BrandoAdmin.Components.Form.FieldState do
   def choice(field), do: {value(field), field.form.params[to_string(field.field)]}
 
   defp value(field), do: {field.id, field.name, field.value, field.errors, field.errors != [] and used_input?(field)}
+
+  # A component of the site's own can say which row it is in
+  defp place(input, %{index: index}), do: if(opaque?(input), do: index)
 
   defp dependencies(%{type: type}, _) when type in @simple, do: nil
 

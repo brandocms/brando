@@ -87,6 +87,24 @@ defmodule Brando.RowsTest.Brochure do
       end
     end
 
+    # A component of the site's own says which section it is in
+    form :placed do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :sections do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :heading, :text
+            input :kind, &BrandoAdmin.RowsTest.PlaceInput.render/1
+          end
+        end
+      end
+    end
+
     # A new brochure starts with a section
     form :starting do
       default_params %{"sections" => [%{"heading" => "Contents"}]}
@@ -491,6 +509,17 @@ defmodule BrandoAdmin.RowsTest.SectionsInput do
       </.inputs_for>
       <input type="hidden" name={"#{@field.form.name}[drop_sections_ids][]"} />
     </div>
+    """
+  end
+end
+
+defmodule BrandoAdmin.RowsTest.PlaceInput do
+  @moduledoc false
+  use Phoenix.Component
+
+  def render(assigns) do
+    ~H"""
+    <output data-testid="place">{"Section #{@field.form.index + 1}"}</output>
     """
   end
 end

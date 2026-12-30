@@ -896,12 +896,13 @@ instructions like the built-in inputs.
 
 Both kinds of custom input receive the current form in `@field.form` when
 another field changes. Inside a subform this is the form for that row, and it
-comes when the row changes.
+comes when the row changes or moves. Its `index` is the row's place in the list,
+counted from 0.
 
-In a row of a subform, the index in `@field.name` and `path`, which is also
-`@field.form.index`, is a number the row keeps when rows are added, moved or
-removed. It isn't the row's place in the list. An input that sends the form its
-`path`, as one that opens a media drawer does, sends the row's key with it:
+In a row of a subform, the index in `@field.name`, `@field.id` and `path` is a
+number the row keeps when rows are added, moved or removed. It isn't the row's
+place. An input that sends the form its `path`, as one that opens a media drawer
+does, sends the row's key with it:
 `row_key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(@field.form)`.
 
 An atom type names a built-in input. An unknown atom is not caught when the

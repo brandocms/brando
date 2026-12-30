@@ -80,7 +80,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
   def send_edit(id, before, field) do
     drawn = SubformHelpers.row_forms(before)
     rows = SubformHelpers.row_forms(field)
-    same? = Enum.map(drawn, & &1.index) == Enum.map(rows, & &1.index)
+    same? = Enum.map(drawn, &SubformHelpers.row_number/1) == Enum.map(rows, &SubformHelpers.row_number/1)
     send_update(__MODULE__, id: id, edited: field, same_rows?: same?)
 
     if same? do
@@ -90,7 +90,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
     :ok
   end
 
-  defp row_id(id, row), do: "#{id}-row-#{row.index}"
+  defp row_id(id, row), do: "#{id}-row-#{SubformHelpers.row_number(row)}"
 
   # Transformer rendering has been moved to BrandoAdmin.Components.Form.Transformer
 
@@ -175,14 +175,14 @@ defmodule BrandoAdmin.Components.Form.Subform do
                 <.empty_subform :if={@empty_subform_fields} field={@heading} />
                 <.live_component
                   :for={row <- @rows}
-                  :key={row.index}
+                  :key={SubformHelpers.row_number(row)}
                   module={Subform.Row}
                   id={row_id(@id, row)}
                   row={row}
                   subform={@subform}
                   subform_id={@id}
                   target={@myself}
-                  open_entries={Map.take(@open_entries, [to_string(row.index)])}
+                  open_entries={Map.take(@open_entries, [to_string(SubformHelpers.row_number(row))])}
                   sort_name={"#{@heading.form.name}[#{@sort_param}][]"}
                   drop_name={@removable? && "#{@heading.form.name}[#{@drop_param}][]"}
                   sortable?={@sequenced? and @sortable?}
@@ -346,7 +346,8 @@ defmodule BrandoAdmin.Components.Form.Subform do
   end
 
   def handle_event("insert_subentry", %{"index" => number} = params, socket) do
-    place = Enum.find_index(socket.assigns.rows, &(&1.index == number)) || length(socket.assigns.rows)
+    rows = socket.assigns.rows
+    place = Enum.find_index(rows, &(SubformHelpers.row_number(&1) == number)) || length(rows)
     SubformHelpers.insert_subentry(socket, params["key"], place, new_entry(socket))
   end
 
