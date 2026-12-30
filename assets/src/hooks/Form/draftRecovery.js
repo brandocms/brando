@@ -1,5 +1,5 @@
 import pendingInputs from '../../Presence/pending.js'
-import { forget, unstoredOn } from '../../Presence/unstored.js'
+import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
 
 // The download already contains the full, formatted JSON. Mirror its UTF-8
@@ -20,9 +20,17 @@ export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPaylo
 // after a lost connection, or another of the editor's tabs takes over, what is
 // still held is sent once more.
 export default function draftRecovery(hook) {
-  const page = `${window.location.pathname}#${hook.el.id}`
-  const entry = hook.el.dataset.entryId
+  const address = () => `${window.location.pathname}#${hook.el.id}`
+  let page = address()
   const buffer = unstoredOn(page, () => hook.$form)
+  // A new entry that is saved is the same one, with an ID. A settings screen
+  // goes on to another entry in the same form.
+  const follow = () => {
+    const { entryId } = hook.el.dataset
+    if (buffer.entry && buffer.entry !== entryId) buffer.clear()
+    buffer.entry = entryId
+  }
+  follow()
   // The push that is being put together, and the form it is of
   let push = null
   const enabled = () => hook.el.dataset.draftEnabled === 'true'
@@ -87,6 +95,12 @@ export default function draftRecovery(hook) {
       event.stopImmediatePropagation()
     }
   }
+  // The first save of a new entry patches the address, not the form
+  const onNavigate = ({ detail }) => {
+    if (!detail.patch) return
+    moved(page, address())
+    page = address()
+  }
   // Another page has nothing to do with what this one holds
   const onLoading = ({ detail }) => { if (detail?.kind === 'redirect') forget(page) }
 
@@ -120,6 +134,7 @@ export default function draftRecovery(hook) {
   hook.el.addEventListener('click', copyContent)
   window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('click', beforeNavigate, true)
+  window.addEventListener('phx:navigate', onNavigate)
   window.addEventListener('phx:page-loading-start', onLoading)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
@@ -152,8 +167,7 @@ export default function draftRecovery(hook) {
       push = null
     },
     updated() {
-      // A settings screen goes on to another entry in the same form
-      if (hook.el.dataset.entryId !== entry) buffer.clear()
+      follow()
       showPending()
     },
     disconnected() {
@@ -171,6 +185,7 @@ export default function draftRecovery(hook) {
       hook.el.removeEventListener('click', copyContent)
       window.removeEventListener('beforeunload', beforeUnload)
       window.removeEventListener('click', beforeNavigate, true)
+      window.removeEventListener('phx:navigate', onNavigate)
       window.removeEventListener('phx:page-loading-start', onLoading)
     },
   }

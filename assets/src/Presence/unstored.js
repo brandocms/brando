@@ -263,4 +263,11 @@ export function unstoredOn(page, main) {
   return entry.buffer
 }
 
+// The same form is at another address from here on
+export function moved(from, to) {
+  if (from === to || !pages.has(from)) return
+  pages.set(to, pages.get(from))
+  pages.delete(from)
+}
+
 export function forget(page) { pages.delete(page) }
