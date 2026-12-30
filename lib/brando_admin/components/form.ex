@@ -997,7 +997,7 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> assign(:working_copy, Map.get(message, :revision))
-    |> SharedText.open_copy()
+    |> SharedText.open_copy(revision_entry)
     |> join_text()
     |> reset_locked_values()
     |> put_locked_values(changeset)
@@ -8283,7 +8283,7 @@ defmodule BrandoAdmin.Components.Form do
     socket =
       socket
       |> assign(:working_copy, working_copy["revision"])
-      |> SharedText.open_copy(working_copy)
+      |> SharedText.open_copy(revision, working_copy)
       |> join_text()
       |> show_revision(revision)
       |> revised_fields(revised_changeset(socket, revision))
@@ -8587,7 +8587,7 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
-          |> SharedText.open_copy(working_copy)
+          |> SharedText.open_copy(revision_entry, working_copy)
           |> assign(:working_copy, working_copy["revision"])
           |> join_text()
           |> put_revision_locked_values(revised),

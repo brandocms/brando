@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.EditSession.Recovery
   alias Brando.EditSession.Rows, as: Registers
   alias Brando.EditSession.Text
+  alias Brando.EntryDocument
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.EntryRows
@@ -71,24 +72,32 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   The copy keeps which operations of the entry's session it replaced
   (`:replaced`): the ones this editor had seen in the entry's fields, and the
   ones the blocks held. Its save settles those there too, and leaves what others
-  have done since. A recovery copy of a working copy names them, so the
+  have done since. What `revision` says nothing of (`EntryDocument.unsaid/1`) is
+  the entry's in the copy too, and what is unsaved there isn't replaced, whoever
+  it is of. A recovery copy of a working copy names the operations, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
   A server restart moves it for the blocks: another editor's page sends its
   changes again as new operations, which the copy did not replace.
   """
-  def open_copy(socket, copy \\ nil) do
-    replaced =
+  def open_copy(socket, revision, copy \\ nil) do
+    seen =
       cond do
-        copy -> replaced(socket, &(Brando.Drafts.checksum(&1) in (copy["replaced"] || [])))
-        copy?(socket) -> socket.assigns.replaced
-        true -> replaced(socket, fn _operation -> true end)
+        copy -> seen(socket, &(Brando.Drafts.checksum(&1) in (copy["replaced"] || [])))
+        copy?(socket) -> socket.assigns.replaced.seen
+        true -> seen(socket, fn _operation -> true end)
       end
 
-    socket |> detach() |> assign(replaced: replaced, private_session: "copy-" <> Ecto.UUID.generate())
+    socket |> detach() |> assign(replaced: replaced(seen, revision), private_session: "copy-" <> Ecto.UUID.generate())
   end
 
-  @doc "What the working copy the form `form_id` shows replaced in the entry's session, or `nil`."
-  def replaced_by(form_id), do: Process.get({__MODULE__, form_id})[:replaced]
+  @doc """
+  What `revision` replaces in the entry's session when it is activated while the
+  form `form_id` shows a working copy, of it or of another one. `nil` when the
+  form shows none.
+  """
+  def replaced_by(form_id, revision) do
+    with %{seen: seen} <- Process.get({__MODULE__, form_id})[:replaced], do: replaced(seen, revision)
+  end
 
   @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
   def show_entry(socket), do: assign(socket, private_session: nil, replaced: nil, working_copy: nil)
@@ -100,13 +109,28 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     socket
   end
 
-  defp replaced(%{assigns: assigns} = socket, seen?) do
+  # What there was in the entry's session when the first of the copies was opened
+  defp seen(%{assigns: assigns} = socket, seen?) do
     session = EditSession.whereis(EditSession.ref_for(assigns.entry))
     fields = if copy?(socket), do: session_operations(session), else: operations(socket)
 
     %{
       fields: for({key, %{operation: operation}} <- fields, seen?.(operation), into: %{}, do: {key, operation}),
-      blocks: for(id <- block_operations(session, assigns.form_blueprint.blocks), seen?.(id), into: MapSet.new(), do: id)
+      blocks:
+        for(
+          %{name: field} <- assigns.form_blueprint.blocks,
+          do: {field, Enum.filter(block_operations(session, field), seen?)}
+        )
+    }
+  end
+
+  defp replaced(seen, revision) do
+    unsaid = if revision, do: EntryDocument.unsaid(revision), else: []
+
+    %{
+      seen: seen,
+      fields: Map.reject(seen.fields, fn {key, _operation} -> Entry.parent(key) in unsaid end),
+      blocks: for({field, ids} <- seen.blocks, :"entry_#{field}" not in unsaid, id <- ids, into: MapSet.new(), do: id)
     }
   end
 
@@ -117,13 +141,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  defp block_operations(nil, _blocks), do: []
-
-  defp block_operations(session, blocks) do
-    for %{name: field} <- blocks,
-        {:ok, %{state: state}} <- [EditSession.fetch(session, field)],
-        id <- Ops.operation_ids(state),
-        do: id
+  defp block_operations(session, field) do
+    case session && EditSession.fetch(session, field) do
+      {:ok, %{state: state}} -> Ops.operation_ids(state)
+      _ -> []
+    end
   end
 
   defp creation_scope(%{assigns: assigns}),

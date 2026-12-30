@@ -7,7 +7,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
-  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
 
@@ -21,6 +21,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   alias Brando.SyncTest.ArticleQuote
   alias Brando.Translations
   alias BrandoAdmin.Components.Form
+  alias BrandoAdmin.Components.Form.BlockField
 
   @moduletag notes: true
 
@@ -112,6 +113,153 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert stored(c.article, :notes) == [{"note", nil, "<p>In the copy</p>"}]
   end
 
+  # Bob had unsaved work in what revision 0 lacks, and in what it has, before Ann
+  # loads it
+  defp opened_over_bobs_work(c) do
+    older!(c)
+    type(c.b, "note", "<p>By Bob</p>")
+    type_field(c.b, "subtitle", "<p>By Bob</p>")
+    describe(c.b, "one", "By Bob")
+    await(fn -> {shown_text(c.a, "note"), field(c.a, "subtitle")} == {"<p>By Bob</p>", "<p>By Bob</p>"} end)
+    load_revision(c.a, 0)
+    shows_older(c.a)
+  end
+
+  # Nothing of it is saved, and it is still unsaved in the forms
+  defp keeps_bobs_work(c, views) do
+    assert Repo.reload!(c.article).title == "Blocks"
+    assert Repo.reload!(c.article).subtitle == "<p>Since</p>"
+    assert stored(c.article, :notes) == [{"note", nil, "<p>Noted since</p>"}]
+
+    for view <- views do
+      await(fn -> {shown_text(view, "note"), field(view, "subtitle")} == {"<p>By Bob</p>", "<p>By Bob</p>"} end)
+      # What the revision has replaced his work, as it did
+      await(fn -> description(view, "one") == "" end)
+    end
+
+    save(c.b)
+    assert stored(c.article, :notes) == [{"note", nil, "<p>By Bob</p>"}]
+    assert Repo.reload!(c.article).subtitle == "<p>By Bob</p>"
+  end
+
+  test "saving the copy leaves what a colleague had unsaved in what the revision lacks", c do
+    opened_over_bobs_work(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    save(c.a)
+    keeps_bobs_work(c, [c.a, c.b])
+  end
+
+  test "so does activating the revision while the copy is open", c do
+    opened_over_bobs_work(c)
+    drawer(c.a, "activate_revision", %{"value" => 0})
+    await(fn -> Repo.reload!(c.article).title == "Blocks" end)
+    await(fn -> has_element?(c.a, "#entry_block_form-note") end)
+    keeps_bobs_work(c, [c.a, c.b])
+  end
+
+  test "so does saving a copy that is restored after a reload", c do
+    opened_over_bobs_work(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    assert [draft] = drafts(c.ann)
+    kill_live(c.a)
+
+    a = open(c.conn, c.article, "/notes")
+    form_event(a, "draft_restore", %{"id" => draft.id})
+    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+    settle(a)
+    shows_older(a)
+    save(a)
+    keeps_bobs_work(c, [a, c.b])
+  end
+
+  # Which operations a copy replaced is of the revision it shows, or that is
+  # activated, not of the one that was open before
+  test "a revision that has the field replaces what was unsaved there, whichever copy is open", c do
+    older!(c)
+    number = revision!(c.article, c.ann)
+    type_title(c.a, "Moved on")
+    save(c.a)
+    type(c.b, "note", "<p>By Bob</p>")
+    type_field(c.b, "subtitle", "<p>By Bob</p>")
+    await(fn -> {shown_text(c.a, "note"), field(c.a, "subtitle")} == {"<p>By Bob</p>", "<p>By Bob</p>"} end)
+    load_revision(c.a, 0)
+    load_revision(c.a, number)
+    assert title(c.a) == "Since"
+    save(c.a)
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, "note") == "<p>Noted since</p>" end)
+    await(fn -> field(c.b, "subtitle") == "<p>Since</p>" end)
+    assert state(c.article, :notes).authors == %{}
+  end
+
+  test "activating a revision without the field leaves the work there, though the open copy has it", c do
+    older!(c)
+    number = revision!(c.article, c.ann)
+    type_title(c.a, "Moved on")
+    save(c.a)
+    type(c.b, "note", "<p>By Bob</p>")
+    await(fn -> shown_text(c.a, "note") == "<p>By Bob</p>" end)
+    load_revision(c.a, number)
+    await(fn -> shown_text(c.a, "note") == "<p>Noted since</p>" end)
+    drawer(c.a, "activate_revision", %{"value" => 0})
+    await(fn -> Repo.reload!(c.article).title == "Blocks" end)
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, "note") == "<p>By Bob</p>" end)
+  end
+
+  test "an editor's own unsaved work there is theirs again when the copy is saved", c do
+    older!(c)
+    type(c.a, "note", "<p>By Ann, before</p>")
+    type_field(c.a, "subtitle", "<p>By Ann, before</p>")
+    load_revision(c.a, 0)
+    shows_older(c.a)
+    save(c.a)
+    assert stored(c.article, :notes) == [{"note", nil, "<p>Noted since</p>"}]
+    await(fn -> shown_text(c.a, "note") == "<p>By Ann, before</p>" end)
+    assert field(c.a, "subtitle") == "<p>By Ann, before</p>"
+    assert [draft] = drafts(c.ann)
+    assert Map.keys(edits(draft)) == [["blocks", "notes", "note"], ["subtitle"]]
+
+    save(c.a)
+    assert stored(c.article, :notes) == [{"note", nil, "<p>By Ann, before</p>"}]
+    assert Repo.reload!(c.article).subtitle == "<p>By Ann, before</p>"
+  end
+
+  test "and when the copy is let go", c do
+    older!(c)
+    type(c.a, "note", "<p>By Ann, before</p>")
+    type_field(c.a, "subtitle", "<p>By Ann, before</p>")
+    load_revision(c.a, 0)
+    shows_older(c.a)
+    drawer(c.a, "activate_revision", %{"value" => 0})
+    await(fn -> Repo.reload!(c.article).title == "Blocks" end)
+    await(fn -> has_element?(c.a, "#entry_block_form-note") and shown_text(c.a, "note") == "<p>By Ann, before</p>" end)
+    assert field(c.a, "subtitle") == "<p>By Ann, before</p>"
+  end
+
+  test "what the copy's editor saves there leaves a colleague's unsaved work on it", c do
+    opened_over_bobs_work(c)
+    type(c.a, "note", "<p>In the copy</p>")
+    describe(c.a, "note", "In the copy")
+    type_field(c.a, "subtitle", "<p>In the copy</p>")
+    save(c.a)
+    assert stored(c.article, :notes) == [{"note", "In the copy", "<p>In the copy</p>"}]
+    assert Repo.reload!(c.article).subtitle == "<p>In the copy</p>"
+
+    for view <- [c.a, c.b] do
+      await(fn -> {shown_text(view, "note"), description(view, "note")} == {"<p>By Bob</p>", "In the copy"} end)
+      await(fn -> field(view, "subtitle") == "<p>By Bob</p>" end)
+    end
+  end
+
+  test "a block the copy's editor takes out there comes back with a colleague's unsaved work in it", c do
+    opened_over_bobs_work(c)
+    Phoenix.LiveView.send_update(c.a.pid, BlockField, id: "article_form-blocks-notes", event: "delete_block", uid: "note")
+    await(fn -> not has_element?(c.a, "#entry_block_form-note") end)
+    save(c.a)
+    assert stored(c.article, :notes) == []
+    for view <- [c.a, c.b], do: await(fn -> render(view) =~ "By Bob" end)
+    assert inspect(state(c.article, :notes)) =~ "By Bob"
+  end
+
   test "restored after a reload, the copy still leaves it, and keeps to itself", c do
     note = older!(c)
     load_revision(c.a, 0)
@@ -182,21 +330,80 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert note() == note
   end
 
-  # `quotes` are embeds and `items` rows of their own
-  @tag notes: false
-  test "lists the revision lacks stay as the entry has them", c do
+  # `quotes` are embeds and `items` rows of their own. Revision 0 is from before
+  # both, and each has a row now.
+  defp older_lists!(c) do
     entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
     StoredVersions.revision!(entry, 0, &Map.drop(&1, [:quotes, :items]))
-    kill_live(c.a)
     item = Repo.insert!(%ArticleItem{article_id: entry.id, label: "Since", uid: "since", sequence: 0})
     quotes = [%ArticleQuote{uid: "since", text: "Since"}]
     entry |> Ecto.Changeset.change(title: "Since") |> Ecto.Changeset.put_embed(:quotes, quotes) |> Repo.update!()
+    item
+  end
 
+  defp lists(view) do
+    article = view |> render() |> form_params("#article_form_form") |> Map.fetch!("article")
+    for {list, key} <- [{"items", "label"}, {"quotes", "text"}], do: get_in(article, [list, "0", key])
+  end
+
+  defp type_row(view, list, key, value) do
+    path = ["article", list, "0", key]
+    params = view |> render() |> form_params("#article_form_form") |> put_in(path, value)
+    view |> element("#article_form_form") |> render_change(Map.put(params, "_target", path))
+  end
+
+  for way <- [:saved, :activated, :restored] do
+    @tag notes: false
+    test "work a colleague had unsaved in such lists stays when the copy is #{way}", c do
+      older_lists!(c)
+      for view <- [c.a, c.b], do: kill_live(view)
+      [a, b] = for conn <- [c.conn, c.bob_conn], do: open(conn, c.article)
+      type_row(b, "items", "label", "By Bob")
+      type_row(b, "quotes", "text", "By Bob")
+      await(fn -> lists(a) == ["By Bob", "By Bob"] end)
+      load_revision(a, 0)
+      assert lists(a) == ["Since", "Since"]
+      type(a, "two", "<p>In the copy</p>")
+
+      a =
+        case unquote(way) do
+          :saved ->
+            save(a)
+            a
+
+          :activated ->
+            drawer(a, "activate_revision", %{"value" => 0})
+            settle(a)
+            a
+
+          :restored ->
+            [draft] = drafts(c.ann)
+            kill_live(a)
+            a = open(c.conn, c.article)
+            form_event(a, "draft_restore", %{"id" => draft.id})
+            await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+            settle(a)
+            save(a)
+            a
+        end
+
+      assert %{title: "Blocks", quotes: [%{text: "Since"}]} = article = Repo.reload!(c.article)
+      assert [%{label: "Since"}] = Repo.preload(article, :items).items
+      for view <- [a, b], do: await(fn -> lists(view) == ["By Bob", "By Bob"] end)
+      save(b)
+      assert %{quotes: [%{text: "By Bob"}]} = article = Repo.reload!(c.article)
+      assert [%{label: "By Bob"}] = Repo.preload(article, :items).items
+    end
+  end
+
+  @tag notes: false
+  test "lists the revision lacks stay as the entry has them", c do
+    kill_live(c.a)
+    item = older_lists!(c)
     a = open(c.conn, c.article)
     load_revision(a, 0)
     assert title(a) == "Blocks"
-    params = a |> render() |> form_params("#article_form_form")
-    assert %{"items" => %{"0" => %{"label" => "Since"}}, "quotes" => %{"0" => %{"text" => "Since"}}} = params["article"]
+    assert lists(a) == ["Since", "Since"]
 
     save(a)
     assert %{title: "Blocks", quotes: [%{text: "Since"}]} = article = Repo.reload!(c.article)
