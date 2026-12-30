@@ -30,6 +30,7 @@ defmodule Brando.Translations do
   alias Brando.Content.Blocks
   alias Brando.Content.Identifier
   alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Drafts.Restore
   alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.RichText.IdentifierLinks
@@ -40,7 +41,6 @@ defmodule Brando.Translations do
   alias Brando.Translations.Sync
   alias Brando.Translations.WorkItem
   alias Brando.Utils
-  alias BrandoAdmin.Components.Form.Drafts, as: FormDrafts
   alias Ecto.Changeset
 
   # A work item as it is carried, resolved and opened again
@@ -1180,8 +1180,8 @@ defmodule Brando.Translations do
     end
   end
 
-  # The block fields the default form does not show: `payload_changeset/4`
-  # restores the others only
+  # The block fields the default form does not show: `work_changeset/4` takes the
+  # others only
   defp left_out_block_fields(schema) do
     shown = Enum.map(schema.__form__(:default).blocks, &"entry_#{&1.name}")
     Enum.map(blocks_fields(schema), &to_string/1) -- shown
@@ -2993,47 +2993,17 @@ defmodule Brando.Translations do
       texts = repoint_text_links(texts, member.language)
       payload = Sync.put_entry_texts(payload, schema, texts, module_uids([payload], schema))
 
-      case payload_changeset(schema, saved, payload, user) do
-        {:ok, changeset} -> {:ok, changeset, pending && pending.id}
-        :error -> {:error, :unbuildable}
+      # A block whose module no longer fits it keeps the saved text, not what was
+      # answered: refused rather than saved without it.
+      case Restore.prepare_version(payload, saved, schema.__form__(:default), user, load_entry_relations: true) do
+        {:ok, changeset, []} -> {:ok, changeset, pending && pending.id}
+        _ -> {:error, :unbuildable}
       end
     else
       %{pending: {:error, _} = error} -> error
       nil -> {:error, :not_translation}
       %{} -> {:error, :not_translation}
       _ -> {:error, :not_found}
-    end
-  end
-
-  # The pending version as the translation form restores it
-  # (`BrandoAdmin.Components.Form.Translation.restore_changeset/1`): the
-  # default form's fields, every block field and transformer, on top of the
-  # saved translation.
-  defp payload_changeset(schema, saved, payload, user) do
-    blueprint = schema.__form__(:default)
-    main = FormDrafts.main_params(schema, blueprint, Changeset.change(payload))
-
-    blocks =
-      Map.new(blueprint.blocks, fn field ->
-        {to_string(field.name), Brando.Drafts.Params.snapshot(Map.get(payload, :"entry_#{field.name}") || [])}
-      end)
-
-    draft = %{
-      format_version: 1,
-      schema_version: Brando.Blueprint.Snapshot.get_current_version(schema),
-      base_fingerprint: Brando.Drafts.fingerprint(saved),
-      payload: FormDrafts.payload(blueprint, main, blocks)
-    }
-
-    # A block whose module no longer matches it would be left out, and with
-    # it the translation's text: refused rather than saved without it.
-    case Brando.Drafts.Restore.prepare(draft, saved, schema, user,
-           accept_conflict: true,
-           compatible_only: true,
-           load_entry_relations: true
-         ) do
-      {:ok, changeset, []} -> {:ok, changeset}
-      _ -> :error
     end
   end
 

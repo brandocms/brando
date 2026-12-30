@@ -41,6 +41,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.Forms, as: BlueprintForms
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.Blocks
+  alias Brando.Drafts.Restore
   alias Brando.EditSession
   alias Brando.EntryDocument
   alias Brando.Images
@@ -1649,8 +1650,10 @@ defmodule BrandoAdmin.Components.Form do
   defp load_translation(socket, how, moment) do
     if socket.assigns.translation.applied_version_id && Translation.changes?(socket.assigns) &&
          not kept_from_older_save?(socket, how) do
-      case Translation.restore_changeset(socket) do
-        {:ok, changeset, socket} ->
+      %{entry: entry, form_blueprint: blueprint, current_user: user, translation: %{payload: version}} = socket.assigns
+
+      case Restore.prepare_version(version, entry, blueprint, user) do
+        {:ok, changeset, _issues} ->
           socket = socket |> reset_locked_values() |> put_locked_values(changeset)
           previous = socket.assigns.form.source
 

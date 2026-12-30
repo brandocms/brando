@@ -385,7 +385,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # it leaves out comes as a `:replace` changeset (`put_assoc/3` in
   # `Brando.Drafts.Restore`): a row it drops, not one it holds. A block the
   # restore cannot carry because of its module comes as it is saved
-  # (`keep_saved`, `Form.Translation.restore_changeset/1`).
+  # (`Brando.Drafts.Restore.prepare_version/5`).
   def update(%{event: "restore_draft", source: :translation, changesets: changesets, entry_blocks: originals}, socket) do
     held = Enum.reject(changesets, &(&1.action == :replace))
     {:ok, restore_draft(socket, held, originals, place?: true, source: :translation)}

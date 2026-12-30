@@ -1,27 +1,26 @@
 defmodule Brando.Drafts.Restore do
-  @moduledoc "Preflights recovery copies and builds editor changesets without writing content."
+  @moduledoc """
+  Builds the changesets that put unsaved content on an entry, without writing any:
+  a recovery copy's (`prepare_copy/5`) and a pending version's (`prepare_version/5`).
+  """
   alias Brando.Content.BlockIdentity
   alias Brando.Drafts.Media
   alias Brando.Drafts.Modules
+  alias Brando.Drafts.Params
+  alias Brando.EntryDocument
+  alias BrandoAdmin.Components.Form.Drafts, as: FormDrafts
   alias Ecto.Changeset
 
-  def prepare(draft, entry, schema, user, opts \\ []) do
-    with {:ok, changeset, issues, _} <- preflight(draft, entry, schema, user, opts, :version),
-         do: {:ok, changeset, issues}
-  end
-
-  @doc "Also checks the media in a recovery copy, returning the affected locations."
-  def prepare_copy(draft, entry, schema, user, opts),
-    do: preflight(draft, entry, schema, user, opts, :recovery_copy)
-
-  defp preflight(draft, entry, schema, user, opts, source) do
+  @doc """
+  The changeset that restores the recovery copy `draft` on `entry`, once it is
+  compared with the entry and with the blocks' modules as they are now, with the
+  locations of media that is gone.
+  """
+  def prepare_copy(draft, entry, schema, user, opts \\ []) do
     with :ok <- format(draft),
          :ok <- schema_version(draft, schema) do
       {blocks, issues} =
-        Modules.check(draft.payload["blocks"] || %{}, draft.payload["modules"] || %{},
-          keep_saved: opts[:keep_saved],
-          copy_positions: source == :recovery_copy
-        )
+        Modules.check(draft.payload["blocks"] || %{}, draft.payload["modules"] || %{}, copy_positions: true)
 
       conflict? = draft.base_fingerprint != Brando.Drafts.fingerprint(entry)
 
@@ -34,17 +33,43 @@ defmodule Brando.Drafts.Restore do
 
         true ->
           params = Map.merge(draft.payload["main"], draft.payload["transformers"] || %{})
-          {params, blocks, unavailable} = prepare_fields(source, entry, params, blocks, draft)
-          {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues, unavailable}
+          {params, blocks, unavailable} = available(entry, params, blocks, draft)
+          {:ok, build_changeset(params, entry, schema, user, blocks, []), issues, unavailable}
       end
     end
   rescue
     _ -> {:error, "This recovery copy could not be applied. Its contents are still available below."}
   end
 
-  defp prepare_fields(:version, _entry, params, blocks, _draft), do: {params, blocks, []}
+  @doc """
+  The changeset that puts `version` on `entry`: what a pending version decides
+  there (`Brando.Translations.pending_content/2`), in the fields and block fields
+  the form `blueprint` shows. A block field `version` does not have loaded stays
+  as it is.
 
-  defp prepare_fields(:recovery_copy, %schema{} = entry, params, blocks, draft) do
+  A block whose module no longer fits it (a leftover variable or ref, one of
+  another type) can't be taken from the version. It stays as `entry` has it, and
+  has an issue: only the blocks the version itself leaves out go.
+
+  `load_entry_relations: true` is for a changeset that is rendered as it is
+  (`load_moved_relations/2`).
+  """
+  @spec prepare_version(struct(), struct(), struct(), term(), keyword()) :: {:ok, Changeset.t(), [map()]} | :error
+  def prepare_version(version, %schema{} = entry, blueprint, user, opts \\ []) do
+    params = FormDrafts.main_params(schema, blueprint, Changeset.change(version))
+
+    blocks =
+      for %{name: name} <- blueprint.blocks, key = :"entry_#{name}", EntryDocument.held?(version, key), into: %{} do
+        {to_string(name), version |> Map.get(key) |> Params.snapshot()}
+      end
+
+    {blocks, issues} = Modules.check(blocks, Modules.manifest(blocks), keep_saved: true)
+    {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues}
+  rescue
+    _ -> :error
+  end
+
+  defp available(%schema{} = entry, params, blocks, draft) do
     params = if draft.payload["working_copy"], do: restore_translations(params, entry), else: params
     name = Map.get(draft, :form_name, "default")
     form = Enum.find(schema.__forms__(), &(to_string(&1.name) == name))

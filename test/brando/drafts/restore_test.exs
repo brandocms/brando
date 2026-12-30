@@ -46,7 +46,7 @@ defmodule Brando.Drafts.RestoreTest do
   end
 
   test "restores a new block and entry values without updating the saved entry", ctx do
-    assert {:ok, cs, []} = Restore.prepare(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user)
+    assert {:ok, cs, [], []} = Restore.prepare_copy(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user)
     assert Changeset.get_field(cs, :title) == "Recovered title"
     assert [join] = Changeset.get_assoc(cs, :entry_blocks)
     [var] = join |> Changeset.get_assoc(:block) |> Changeset.get_assoc(:vars)
@@ -75,7 +75,7 @@ defmodule Brando.Drafts.RestoreTest do
       }
     }
 
-    assert {:ok, cs, []} = Restore.prepare(draft, set, ModuleSet, ctx.user)
+    assert {:ok, cs, [], []} = Restore.prepare_copy(draft, set, ModuleSet, ctx.user)
     assert [row] = Changeset.get_assoc(cs, :module_set_modules)
     assert Changeset.get_field(row, :module_id) == ctx.module.id
   end
@@ -93,7 +93,7 @@ defmodule Brando.Drafts.RestoreTest do
         ctx.user
       )
 
-    assert {:ok, cs, []} = Restore.prepare(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user)
+    assert {:ok, cs, [], []} = Restore.prepare_copy(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user)
     [join] = Changeset.get_assoc(cs, :entry_blocks)
 
     vars =
@@ -107,8 +107,11 @@ defmodule Brando.Drafts.RestoreTest do
 
   test "removed or retyped variables require review and compatible-only recovery retains the payload", ctx do
     {:ok, _} = Brando.Content.update_module(ctx.module, %{vars: []}, ctx.user)
-    assert {:review, :modules_changed, [_]} = Restore.prepare(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user)
-    assert {:ok, cs, [_]} = Restore.prepare(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user, compatible_only: true)
+    assert {:review, :modules_changed, [_]} = Restore.prepare_copy(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user)
+
+    assert {:ok, cs, [_], []} =
+             Restore.prepare_copy(ctx.draft, ctx.page, Brando.Pages.Page, ctx.user, compatible_only: true)
+
     assert Changeset.get_assoc(cs, :entry_blocks) == []
     assert Changeset.get_field(cs, :title) == "Recovered title"
     assert get_in(ctx.draft.payload, ["blocks", "blocks"]) != []
@@ -147,7 +150,7 @@ defmodule Brando.Drafts.RestoreTest do
 
     draft = %{ctx.draft | payload: %{"main" => %{}, "blocks" => blocks, "modules" => Modules.manifest(blocks)}}
 
-    assert {:ok, cs, []} = Restore.prepare(draft, ctx.page, Brando.Pages.Page, ctx.user)
+    assert {:ok, cs, [], []} = Restore.prepare_copy(draft, ctx.page, Brando.Pages.Page, ctx.user)
     [join] = Changeset.get_assoc(cs, :entry_blocks)
     [ref] = join |> Changeset.get_assoc(:block) |> Changeset.get_assoc(:refs)
 
@@ -191,18 +194,25 @@ defmodule Brando.Drafts.RestoreTest do
     draft = %{ctx.draft | payload: %{"main" => %{}, "blocks" => blocks, "modules" => Modules.manifest(blocks)}}
 
     assert {:review, :modules_changed, [%{reasons: [reason]}]} =
-             Restore.prepare(draft, ctx.page, Brando.Pages.Page, ctx.user)
+             Restore.prepare_copy(draft, ctx.page, Brando.Pages.Page, ctx.user)
 
     assert reason =~ "content"
   end
 
   test "a changed saved entry requires explicit confirmation", ctx do
     changed = %{ctx.page | updated_at: NaiveDateTime.add(ctx.page.updated_at, 10, :second)}
-    assert {:review, :entry_changed, []} = Restore.prepare(ctx.draft, changed, Brando.Pages.Page, ctx.user)
-    assert {:ok, _, []} = Restore.prepare(ctx.draft, changed, Brando.Pages.Page, ctx.user, accept_conflict: true)
+    assert {:review, :entry_changed, []} = Restore.prepare_copy(ctx.draft, changed, Brando.Pages.Page, ctx.user)
+
+    assert {:ok, _, [], []} =
+             Restore.prepare_copy(ctx.draft, changed, Brando.Pages.Page, ctx.user, accept_conflict: true)
 
     assert {:review, :entry_changed, []} =
-             Restore.prepare(ctx.draft, %{ctx.page | title: "Changed in the same second"}, Brando.Pages.Page, ctx.user)
+             Restore.prepare_copy(
+               ctx.draft,
+               %{ctx.page | title: "Changed in the same second"},
+               Brando.Pages.Page,
+               ctx.user
+             )
   end
 
   describe "a copy that moves the image of saved cards" do
@@ -307,13 +317,13 @@ defmodule Brando.Drafts.RestoreTest do
       }
 
       before_restore.()
-      assert {:ok, cs, []} = Restore.prepare(draft, page, Brando.Pages.Page, ctx.user)
+      assert {:ok, cs, [], []} = Restore.prepare_copy(draft, page, Brando.Pages.Page, ctx.user)
       {cs, images}
     end
   end
 
   test "unsupported payloads fail without modifying the entry", ctx do
-    assert {:error, _} = Restore.prepare(%{ctx.draft | format_version: 99}, ctx.page, Brando.Pages.Page, ctx.user)
+    assert {:error, _} = Restore.prepare_copy(%{ctx.draft | format_version: 99}, ctx.page, Brando.Pages.Page, ctx.user)
     assert Brando.Repo.get!(Brando.Pages.Page, ctx.page.id).title == ctx.page.title
   end
 

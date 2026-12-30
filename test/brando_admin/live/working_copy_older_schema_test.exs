@@ -143,7 +143,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   test "a whole copy from an earlier release leaves it too", c do
     note = older!(c)
     entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
-    older = %{revision(c, 0) |> EntryDocument.fill(entry) | entry_notes: []}
+    older = %{(revision(c, 0) |> EntryDocument.fill(entry)) | entry_notes: []}
     blueprint = Article.__form__(:notes)
 
     payload =
