@@ -137,6 +137,36 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
       do: Changeset.get_field(changeset, field)
   end
 
+  @number "_persistent_id"
+
+  @doc "The forms of the rows in `field`, a list a subform draws."
+  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}) do
+    rows = form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
+    taken = for %{params: %{@number => number}} <- rows, into: MapSet.new(), do: number
+
+    {rows, _} =
+      Enum.map_reduce(rows, taken, fn row, taken ->
+        number = row.params[@number] || free_number(MapSet.size(taken), taken)
+        {number_row(row, form, field, number), MapSet.put(taken, number)}
+      end)
+
+    rows
+  end
+
+  defp number_row(row, form, field, number) do
+    %{
+      row
+      | id: "#{form.id}_#{field}_#{number}",
+        params: Map.put(row.params, @number, number),
+        hidden: [{@number, number} | row.hidden]
+    }
+  end
+
+  defp free_number(number, taken) do
+    name = Integer.to_string(number)
+    if MapSet.member?(taken, name), do: free_number(number + 1, taken), else: name
+  end
+
   @doc """
   The keys of the relation's rows, in the order the form renders them. For
   rows rendered without their own changeset (`inputs_for_poly`), look the key

@@ -3,6 +3,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
   # use Phoenix.HTML
 
   alias Brando.Blueprint.Relations
+  alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
@@ -43,6 +44,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
       |> assign_new(:open_entries, fn -> %{} end)
       |> assign_new(:read_generation, fn -> nil end)
       |> assign_relation()
+      |> assign(:rows, if(assigns.subform.cardinality == :many, do: SubformHelpers.row_forms(assigns.field)))
       |> assign(
         :empty_subform_fields,
         SubformHelpers.current_entries(assigns.field.form.source, assigns.subform.name) == []
@@ -131,101 +133,22 @@ defmodule BrandoAdmin.Components.Form.Subform do
                 data-sortable-selector=".subform-entry"
               >
                 <.empty_subform :if={@empty_subform_fields} field={@field} />
-                <%!-- The row's hidden inputs (its id, LiveView's _persistent_id)
-                      go inside the row, not beside it: beside it they would be
-                      matched by position, and after a removal one would be left
-                      over and sent as an extra, empty row (#3157). --%>
-                <.inputs_for :let={sub_form} field={@field} skip_hidden>
-                  <div
-                    id={"#{sub_form.id}-entry"}
-                    data-row-key={SubformHelpers.row_key(sub_form)}
-                    data-row-name={SubformHelpers.row_name(sub_form)}
-                    class={[
-                      "subform-entry",
-                      @subform.style == :inline && "inline",
-                      @subform.style == :listing && "summary-entry"
-                    ]}
-                  >
-                    <.row_inputs row={sub_form} />
-                    <input
-                      type="hidden"
-                      name={"#{@field.form.name}[#{@sort_param}][]"}
-                      value={sub_form.index}
-                      data-sort-input
-                    />
-                    <div class="subform-tools">
-                      <.subentry_insert
-                        :if={@table? && @subform.add_entry}
-                        on_click={
-                          JS.push("insert_subentry",
-                            value: %{index: sub_form.index, key: SubformHelpers.row_key(sub_form)},
-                            target: @myself
-                          )
-                        }
-                      />
-                      <.subentry_sequence :if={@sequenced? and @sortable?} />
-                      <.subentry_remove
-                        :if={@removable? and !@table? and !@listing?}
-                        name={"#{@field.form.name}[#{@drop_param}][]"}
-                        index={sub_form.index}
-                      />
-                    </div>
-
-                    <div :if={@subform.style == :listing} class="subform-summary">
-                      <div class="subform-summary-content">
-                        {Phoenix.LiveView.TagEngine.component(
-                          @subform.listing,
-                          [entry: Changeset.apply_changes(sub_form.source)],
-                          {__ENV__.module, __ENV__.function, __ENV__.file, __ENV__.line}
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        class="subform-summary-edit"
-                        aria-expanded={to_string(entry_open?(sub_form, @open_entries))}
-                        aria-controls={"#{sub_form.id}-fields"}
-                        phx-click={
-                          JS.push("edit_subentry",
-                            value: %{index: sub_form[:_persistent_id].value, open: !entry_open?(sub_form, @open_entries)},
-                            target: @myself
-                          )
-                        }
-                      >
-                        <.icon name={if entry_open?(sub_form, @open_entries), do: "chevron-up", else: "square-pen"} />
-                        {if entry_open?(sub_form, @open_entries), do: gettext("Done"), else: gettext("Edit")}
-                      </button>
-                      <.subentry_remove
-                        :if={@removable?}
-                        name={"#{@field.form.name}[#{@drop_param}][]"}
-                        index={sub_form.index}
-                      />
-                    </div>
-                    <div
-                      id={"#{sub_form.id}-fields"}
-                      class="subform-fields"
-                      hidden={@subform.style == :listing && !entry_open?(sub_form, @open_entries)}
-                    >
-                      <Subform.Field.list
-                        inputs={@subform.sub_fields}
-                        cardinality={:many}
-                        table={@table?}
-                        sub_form={sub_form}
-                        path={@path ++ [sub_form.index]}
-                        parent_form_id={@parent_form_id}
-                        subform_id={@id}
-                        current_user={@current_user}
-                        read_generation={@read_generation}
-                      />
-                    </div>
-                    <div :if={@table?} class="subform-row-end">
-                      <.subentry_remove
-                        :if={@removable?}
-                        name={"#{@field.form.name}[#{@drop_param}][]"}
-                        index={sub_form.index}
-                      />
-                    </div>
-                  </div>
-                </.inputs_for>
+                <.entry
+                  :for={row <- @rows}
+                  :key={row.id}
+                  row={row}
+                  subform={@subform}
+                  id={@id}
+                  myself={@myself}
+                  path={@path}
+                  sort_name={"#{@field.form.name}[#{@sort_param}][]"}
+                  drop_name={@removable? && "#{@field.form.name}[#{@drop_param}][]"}
+                  sortable?={@sequenced? and @sortable?}
+                  open_entries={@open_entries}
+                  parent_form_id={@parent_form_id}
+                  current_user={@current_user}
+                  read_generation={@read_generation}
+                />
                 <input type="hidden" name={"#{@field.form.name}[#{@drop_param}][]"} />
               </div>
             </div>
@@ -250,6 +173,114 @@ defmodule BrandoAdmin.Components.Form.Subform do
     """
   end
 
+  # A change to the entry makes the form of every row anew. What a row draws
+  # is compared instead (as `FieldState` does for an input), so one that shows
+  # what it did isn't drawn again, or visited in the browser.
+  defp entry(%{row: row, subform: subform} = assigns) do
+    drawn = %{
+      id: row.id,
+      input: row.name,
+      number: row.index,
+      key: SubformHelpers.row_key(row),
+      name: SubformHelpers.row_name(row),
+      identity: identity(row),
+      open?: subform.style == :listing && entry_open?(row, assigns.open_entries),
+      entry: subform.style == :listing && Changeset.apply_changes(row.source),
+      cells: FieldState.inputs(row, subform.sub_fields)
+    }
+
+    assigns = assigns |> assign(:drawn, [drawn]) |> Map.put(:form, row)
+
+    ~H"""
+    <.drawn_entry
+      :for={drawn <- @drawn}
+      drawn={drawn}
+      form={@form}
+      subform={@subform}
+      id={@id}
+      myself={@myself}
+      path={@path}
+      sort_name={@sort_name}
+      drop_name={@drop_name}
+      sortable?={@sortable?}
+      parent_form_id={@parent_form_id}
+      current_user={@current_user}
+      read_generation={@read_generation}
+    />
+    """
+  end
+
+  # One element around everything, for LiveView to leave a row alone by. The
+  # row's hidden inputs (its id, LiveView's _persistent_id) go inside it too:
+  # beside it, after a removal, one would be left over and sent as an extra,
+  # empty row (#3157).
+  defp drawn_entry(assigns) do
+    %{style: style, cardinality: cardinality} = assigns.subform
+    assigns = assign(assigns, table?: style == :inline, listing?: style == :listing, cardinality: cardinality)
+
+    ~H"""
+    <div
+      id={"#{@drawn.id}-entry"}
+      data-row-key={@drawn.key}
+      data-row-name={@drawn.name}
+      class={["subform-entry", @table? && "inline", @listing? && "summary-entry"]}
+    >
+      <.identity_inputs row={@drawn.input} inputs={@drawn.identity} />
+      <input type="hidden" name={@sort_name} value={@drawn.number} data-sort-input />
+      <div class="subform-tools">
+        <.subentry_insert
+          :if={@table? && @subform.add_entry}
+          on_click={JS.push("insert_subentry", value: %{index: @drawn.number, key: @drawn.key}, target: @myself)}
+        />
+        <.subentry_sequence :if={@sortable?} />
+        <.subentry_remove :if={@drop_name && !@table? && !@listing?} name={@drop_name} index={@drawn.number} />
+      </div>
+
+      <div :if={@listing?} class="subform-summary">
+        <div class="subform-summary-content">
+          {Phoenix.LiveView.TagEngine.component(
+            @subform.listing,
+            [entry: @drawn.entry],
+            {__ENV__.module, __ENV__.function, __ENV__.file, __ENV__.line}
+          )}
+        </div>
+        <button
+          type="button"
+          class="subform-summary-edit"
+          aria-expanded={to_string(@drawn.open?)}
+          aria-controls={"#{@drawn.id}-fields"}
+          phx-click={
+            JS.push("edit_subentry",
+              value: %{index: @form[:_persistent_id].value, open: !@drawn.open?},
+              target: @myself
+            )
+          }
+        >
+          <.icon name={if @drawn.open?, do: "chevron-up", else: "square-pen"} />
+          {if @drawn.open?, do: gettext("Done"), else: gettext("Edit")}
+        </button>
+        <.subentry_remove :if={@drop_name} name={@drop_name} index={@drawn.number} />
+      </div>
+      <div id={"#{@drawn.id}-fields"} class="subform-fields" hidden={@listing? && !@drawn.open?}>
+        <Subform.Field.list
+          cells={@drawn.cells}
+          cardinality={:many}
+          table={@table?}
+          sub_form={@form}
+          path={@path ++ [@drawn.number]}
+          parent_form_id={@parent_form_id}
+          subform_id={@id}
+          current_user={@current_user}
+          read_generation={@read_generation}
+        />
+      </div>
+      <div :if={@table?} class="subform-row-end">
+        <.subentry_remove :if={@drop_name} name={@drop_name} index={@drawn.number} />
+      </div>
+    </div>
+    """
+  end
+
   attr :row, Phoenix.HTML.Form, required: true
 
   @doc """
@@ -263,7 +294,13 @@ defmodule BrandoAdmin.Components.Form.Subform do
   """
   def row_inputs(assigns) do
     ~H"""
-    <input :for={{name, value} <- identity(@row)} type="hidden" name={Phoenix.HTML.Form.input_name(@row, name)} value={value} />
+    <.identity_inputs row={@row.name} inputs={identity(@row)} />
+    """
+  end
+
+  defp identity_inputs(assigns) do
+    ~H"""
+    <input :for={{name, value} <- @inputs} type="hidden" name={"#{@row}[#{name}]"} value={value} />
     """
   end
 
