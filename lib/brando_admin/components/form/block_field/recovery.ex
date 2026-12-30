@@ -1130,6 +1130,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp with_changes(_was, now), do: now
 
+  # A gallery that isn't saved can be there too, from a colleague's draft, with
+  # what they typed in its pictures. Each picture is put in by itself then.
+  defp in_row(%{"at" => [_, "gallery"] = at, "value" => %{} = value} = field, saved, shown, known) do
+    there = saved_part(shown, at)
+    {pictures, gallery} = Map.pop(value, "gallery_objects")
+    names = row_names(pictures, at ++ ["gallery_objects"])
+
+    if is_map(there) and there["id"] == nil and value["id"] == nil and names != nil do
+      rows =
+        for picture <- pictures, step = {"gallery_objects", Ops.row_key(picture, "gallery_objects")} do
+          %{field | "at" => at ++ [step], "value" => picture}
+        end
+
+      list = Map.merge(field, %{"at" => at ++ ["gallery_objects"], "value" => names, "was" => []})
+      in_parts(field, leaves(gallery, there), saved) ++ [list | Enum.flat_map(rows, &in_row(&1, saved, shown, known))]
+    else
+      [field]
+    end
+  end
+
   # A row that was added can be there: somebody else has changed something in
   # it, and that is back before it, or it took the place of a saved one with its
   # name, as the ones of a revision do. What it holds is put in that then.
@@ -1138,12 +1158,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
          {:ok, %{} = row} <- Ops.fetch_part(shown, address),
          was = saved_part(saved, address),
          true <- was == nil or replaced?(address, known) do
-      for {at, value} <- leaves(value, row),
-          at = address ++ at,
-          do: %{field | "at" => at, "value" => value, "base" => base_in(field, was, at, saved)}
+      in_parts(field, leaves(value, row), saved)
     else
       _ -> [field]
     end
+  end
+
+  defp in_parts(%{"at" => address} = field, parts, saved) do
+    was = saved_part(saved, address)
+
+    for {at, value} <- parts,
+        at = address ++ at,
+        do: %{field | "at" => at, "value" => value, "base" => base_in(field, was, at, saved)}
   end
 
   # What is in a row that hasn't changed hasn't either

@@ -688,6 +688,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [{3, _, ^saved_text}, {4, _, _}, {nil, "20", "Ann's"}] = shown(back)
     end
 
+    test "keep what a colleague typed in one when the gallery comes back after it", %{rows: rows} do
+      slot = %{"uid" => "r", "name" => "it", "gallery" => nil}
+      insert = {{:insert, "n", 1, %{"block" => %{"uid" => "n", "refs" => [slot]}}}, by(@bob)}
+      gallery = %{"id" => nil, "config_target" => "default", "gallery_objects" => []}
+      at = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "gallery", gallery}]
+      picked = {{:set_field, "n", at ++ ["gallery_objects"], {:list, [], [%{"image_id" => 10}]}, nil}, by(@ann)}
+      config = [{:at, "gallery_objects", {"image_id", 10}, [%{"image_id" => 10}]}, {:map, "config", %{}}, "alt"]
+      typed = {{:set_field, "n", at ++ config, "Bob's", nil}, by(@bob, 2)}
+      state = state(rows, [insert, picked, typed])
+
+      # Hers is on offer when his block is back, and she asks for it
+      back =
+        for {who, unasked} <- [{@bob, true}, {@ann, true}, {@ann, false}], reduce: state(rows, []) do
+          now ->
+            {made, left} = Recovery.restore(stored(rows, state, who), rows, now, account: who, unasked: unasked)
+            if not unasked, do: assert(left == [])
+            apply_all(now, for({_uid, op} <- made, do: {op, by(who, 9)}))
+        end
+
+      assert [%{"gallery" => %{"gallery_objects" => [%{"image_id" => 10, "config" => %{"alt" => "Bob's"}}]}}] =
+               back.diffs["n"]["block"]["refs"]
+    end
+
     test "that can't be told apart are one value with what they hold", %{rows: rows} do
       # In Ann's new block, where hers comes back without the pictures
       twice =
