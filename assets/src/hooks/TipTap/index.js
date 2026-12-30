@@ -170,8 +170,8 @@ export default app => ({
         // input's blur event, and does nothing when none is pending.
         //
         // An entry's rich text field then tells the form it was left, as
-        // `FieldBase` does for other inputs: that ships it to the other
-        // editors and releases the field they see locked.
+        // `FieldBase` does for other inputs: that releases the field the other
+        // editors see locked.
         onBlur: () => {
           if (this.el.dataset.footnotes === 'true' || this.el.closest('.block-slot-drawer')) this.commitInput()
           else this._input.dispatchEvent(new Event('blur'))

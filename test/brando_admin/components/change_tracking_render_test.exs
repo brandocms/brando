@@ -80,14 +80,14 @@ defmodule BrandoAdmin.Components.ChangeTrackingRenderTest do
     view |> element("#first_photos-sortable-gallery-objects button", "Configure") |> render_click()
     view |> element("#second_photos-sortable-gallery-objects button", "Configure") |> render_click()
 
-    assert has_element?(view, "#first-gallery-object-config-modal #first-gallery-image-config-0_title")
-    assert has_element?(view, "#second-gallery-object-config-modal #second-gallery-image-config-0_title")
+    assert has_element?(view, "#first-gallery-object-config-modal #first-gallery-image-config-id-1_title")
+    assert has_element?(view, "#second-gallery-object-config-modal #second-gallery-image-config-id-1_title")
     ids = view |> render() |> Floki.parse_document!() |> Floki.attribute("[id]", "id")
     assert Enum.uniq(ids) == ids
 
     view |> element("#first-gallery-object-config-modal button", "Cancel") |> render_click()
-    refute has_element?(view, "#first-gallery-image-config-0_title")
-    assert has_element?(view, "#second-gallery-image-config-0_title")
+    refute has_element?(view, "#first-gallery-image-config-id-1_title")
+    assert has_element?(view, "#second-gallery-image-config-id-1_title")
   end
 
   test "file browser wrappers retain child change tracking on unrelated updates" do

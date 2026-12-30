@@ -126,12 +126,12 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   end
 
   # Opens a multi-select's options, clicks some, and closes them
-  defp pick(view, field, modules) do
-    toggle = "#tour_#{field}-field-base button.button-edit"
+  defp pick(view, field, modules, form \\ "tour_") do
+    toggle = "##{form}#{field}-field-base button.button-edit"
     view |> element(toggle) |> render_click()
 
     for module <- List.wrap(modules),
-        do: view |> element("#tour_#{field}-options button.multiselect-option[value='#{module.id}']") |> render_click()
+        do: view |> element("##{form}#{field}-options button.multiselect-option[value='#{module.id}']") |> render_click()
 
     view |> element(toggle) |> render_click()
   end
@@ -639,11 +639,11 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   end
 
   describe "a gallery in a row" do
-    # The pictures are one value until they are rows of their own
+    # What happens to its pictures is in BrandoAdmin.GalleryPlacementsTest
     test "reaches the other editor with its pictures, and is stored in its row", c do
       [first, second] = for _ <- 1..2, do: Factory.insert(:image, creator_id: hd(c.users).id, status: :processed)
       {a, b} = editors(c)
-      put_gallery(a, 1, [first, second])
+      pick_pictures(a, 1, [first, second])
       photos = fn view -> get_in(params(view), ~w(tour stops 1 photos gallery_objects)) |> List.wrap() end
 
       for view <- [a, b],
@@ -665,18 +665,13 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       assert Repo.aggregate(Brando.Galleries.Gallery, :count) == 1
     end
 
-    defp put_gallery(view, index, images) do
-      objects =
-        for {image, n} <- Enum.with_index(images), do: %{image_id: image.id, sequence: n, creator_id: image.creator_id}
-
-      Phoenix.LiveView.send_update(view.pid, Form,
-        id: "tour_form",
-        action: :put_gallery,
-        path: [:stops, index],
-        key: :photos,
-        gallery: %{config_target: "gallery:Brando.RowsTest.TourStop:photos", gallery_objects: objects}
-      )
-
+    # What the gallery input sends for pictures picked in the asset browser
+    defp pick_pictures(view, index, images) do
+      %{"id" => id} = Enum.at(rows(view), index)
+      picture = &Ecto.Changeset.change(%Brando.Galleries.GalleryObject{image_id: &1.id})
+      ops = for image <- images, do: {:click, picture.(image), %{}}
+      update = [id: "tour_form", action: :edit_rows, field: {[:stops], "id-#{id}", :photos}, ops: ops]
+      Phoenix.LiveView.send_update(view.pid, Form, update)
       settle(view)
     end
   end
@@ -725,6 +720,31 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     await(fn -> cards.() == Enum.map(rows(a), &key/1) end)
     save(a)
     assert stored_labels(c.entry) == ["Three", "Between", "One", "Two"]
+  end
+
+  # The form isn't posted a card's inputs. What is picked on one goes by its key.
+  test "picks on a card are made, moved and taken back for both editors", c do
+    [walk, swim, row] = c.modules
+    [stop | _] = stored(c.entry).stops
+    a = open(c.conns.a, c.entry, "grid_cards")
+    b = open(c.conns.b, c.entry)
+    a |> element("#transformer-item-#{stop.id} button[phx-click*=toggle_entry]") |> render_click()
+    field = "transformer-item-#{stop.id}_stop_modules"
+    label = "##{field}-selected-options .selected-label"
+    keys = fn -> a |> render() |> Floki.parse_document!() |> Floki.find(label) |> Floki.attribute("data-key") end
+    theirs = fn -> picked(b, ~w(stops 0 stop_modules)) end
+
+    pick(a, field, [walk, swim, row], "")
+    await(fn -> theirs.() == [walk.id, swim.id, row.id] end)
+    [first, second, third] = keys.()
+    order = %{"order" => [third, first, second]}
+    a |> with_target(cid_of(a, "##{field}-selected-options")) |> render_hook("reposition", order)
+    await(fn -> theirs.() == [row.id, walk.id, swim.id] and keys.() == [third, first, second] end)
+    pick(a, field, walk, "")
+    await(fn -> theirs.() == [row.id, swim.id] and keys.() == [third, second] end)
+
+    save(b)
+    assert Enum.map(hd(stored(c.entry).stops).stop_modules, & &1.module_id) == [row.id, swim.id]
   end
 
   # A card sends a text with all its languages, as its browser shows them

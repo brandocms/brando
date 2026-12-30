@@ -288,7 +288,7 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
   describe "the editor changed another quote and sent it" do
     # B's quotes, as the others were sent them, keep the old link in the
     # first quote until B's form takes the rewrite. An editor who opens the
-    # entry after it is given B's quotes (`ship_fields_to/2`), and saves
+    # entry after it is given B's quotes by the edit session, and saves
     # them with their own change.
     test "an editor who opens the entry later is given the new address", %{conn: conn, article: article} = c do
       b = open(conn, article)

@@ -1,75 +1,62 @@
 defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
   @moduledoc """
-  Custom `inputs_for` component for managing gallery objects directly
-  on the Gallery schema's form. Supports adding images via ImagePicker,
-  drag-and-drop reordering, and removal.
+  The pictures in the form of a gallery itself: the rows of its
+  `gallery_objects`, which the form has (`Form.EntryRows`). See
+  `Input.Gallery` for a gallery field.
   """
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
 
   alias BrandoAdmin.Components.Assets.MediaField
+  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Gallery.Media
   alias BrandoAdmin.Components.Form.Input.Gallery.Thumb
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.ImagePicker
   alias BrandoAdmin.Components.VideoPicker
+  alias BrandoAdmin.LiveView.Form.ProcessingWatch
 
-  def update(%{event: "upload_complete", asset: asset}, socket) do
-    type = if is_struct(asset, Brando.Images.Image), do: :image, else: :video
-    {:ok, add_gallery_media(socket, type, asset.id)}
+  def update(%{event: "upload_complete", asset: asset} = delivery, socket),
+    do: {:ok, edit(socket, [{:upload, delivery[:ref], Media.picture(asset, socket.assigns.current_user)}])}
+
+  # An image or a video in the gallery finished processing (`ProcessingWatch`)
+  def update(%{event: event} = params, socket) when event in ["image_processed", "video_processed"] do
+    send_update(Form, id: form_id(socket), event: "gallery_media_processed", media: params[:image] || params[:video])
+    {:ok, socket}
   end
 
-  def update(%{event: "image_processed", image: image}, socket) do
-    update(%{action: :update_image, updated_image: image, force_validation: true}, socket)
-  end
+  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
+    do: {:ok, click(socket, :video, id, %{"pick" => true})}
 
-  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket) do
-    {:ok, add_gallery_media(socket, :video, id)}
-  end
-
-  # A video uploaded in the picker. Added, never toggled: it is new. The
-  # picker, which may be open for another field by now, marks it itself.
+  # A video uploaded in the picker
   def update(%{event: "select_video", id: id}, socket) do
-    {:ok, add_gallery_media(socket, :video, id, notify_picker: false)}
-  end
-
-  def update(%{action: :update_image, updated_image: updated_image, force_validation: true}, socket) do
-    updated_image_id = updated_image.id
-
-    updated_gallery_objects =
-      Enum.map(socket.assigns.gallery_objects, fn
-        %{image_id: ^updated_image_id} = go -> %{go | image: updated_image}
-        other -> other
-      end)
-
-    {:ok, assign(socket, :gallery_objects, updated_gallery_objects)}
+    case Media.uploaded_video(id, socket.assigns.current_user) do
+      {:ok, op} -> {:ok, edit(socket, [op])}
+      _ -> {:ok, socket}
+    end
   end
 
   def update(assigns, socket) do
-    changeset = assigns.field.form.source
-    config_target = Brando.Assets.ConfigTarget.serialize(Ecto.Changeset.get_field(changeset, :config_target) || "default")
+    gallery = assigns.field.form.source
+    config_target = Brando.Assets.ConfigTarget.serialize(Ecto.Changeset.get_field(gallery, :config_target) || "default")
     {video_config, _} = Brando.Uploads.resolve_video_config(config_target)
-
-    gallery_objects =
-      changeset
-      |> Ecto.Changeset.get_field(:gallery_objects)
-      |> List.wrap()
-      |> Brando.Galleries.merge_loaded_media(socket.assigns[:gallery_objects] || [])
-      |> Media.load_missing()
+    placements = Media.placements(gallery)
+    socket = assign(socket, assigns)
 
     {:ok,
      socket
-     |> assign(assigns)
+     |> Media.tell_pickers(placements)
      |> assign(:config_target, config_target)
      |> assign(:video_upload_enabled?, Brando.Uploads.video_upload_available?(video_config))
-     |> assign(:gallery_objects, gallery_objects)
-     |> assign(:selected_images, Media.selected_ids(gallery_objects, :image_id))
-     |> assign(:selected_videos, Media.selected_ids(gallery_objects, :video_id))}
+     |> assign(:placements, placements)
+     |> ProcessingWatch.watch(__MODULE__, :image, Enum.map(placements, & &1.object.image))
+     |> ProcessingWatch.watch(__MODULE__, :video, Enum.map(placements, & &1.object.video))}
   end
 
   def render(assigns) do
-    assigns = assign(assigns, :media_index, Thumb.index(assigns.gallery_objects))
+    assigns = assign(assigns, :by_key, Map.new(assigns.placements, &{&1.key, &1}))
 
     ~H"""
     <fieldset>
@@ -93,8 +80,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
           <div id={"#{@id}-progress"} class="media-field-progress" phx-update="ignore" role="status" aria-live="polite"></div>
           <div class="media-field-drop" aria-hidden="true">{gettext("Drop to add to this gallery")}</div>
           <div class="gallery-toolbar">
-            <span :if={@gallery_objects != []} class="gallery-count">
-              {ngettext("1 object", "%{count} objects", length(@gallery_objects))}
+            <span :if={@placements != []} class="gallery-count">
+              {ngettext("1 object", "%{count} objects", length(@placements))}
             </span>
             <div class="actions segmented-buttons">
               <button type="button" class="media-button primary upload-trigger">
@@ -113,7 +100,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
             </div>
           </div>
 
-          <%= if @gallery_objects == [] do %>
+          <%= if @placements == [] do %>
             <div class="media-gallery-empty">
               {if @video_upload_enabled?, do: gettext("Drop images or videos to add"), else: gettext("Drop images to add")}
             </div>
@@ -125,28 +112,28 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
               data-sortable-id="sortable-gallery-edit"
               data-sortable-handle=".sort-handle"
               data-sortable-selector=".gallery-object"
+              data-sortable-push-event="true"
+              data-sortable-order-key="key"
               class="gallery-objects gallery-objects--tiles"
             >
-              <.inputs_for :let={gallery_object} field={@field}>
+              <.inputs_for :let={row} field={@field}>
                 <figure
+                  :for={%{key: key, name: name, object: object} <- List.wrap(@by_key[SubformHelpers.row_key(row)])}
+                  id={"#{@id}-picture-#{name}"}
                   class="gallery-object sort-handle draggable"
-                  data-id={Thumb.media_id(gallery_object)}
+                  data-key={key}
+                  data-id={Media.media_id(object)}
                 >
-                  <Thumb.thumb
-                    media_index={@media_index}
-                    gallery_object_field={gallery_object}
-                    form_name={@field.form.name}
-                  />
-                  <input
-                    type="hidden"
-                    name={"#{@field.form.name}[sort_gallery_object_ids][]"}
-                    value={gallery_object.index}
-                  />
+                  <Thumb.thumb object={object} remove={JS.push("remove_object", target: @myself, value: %{key: key})} />
                 </figure>
-                <Input.input type={:hidden} field={gallery_object[:image_id]} />
-                <Input.input type={:hidden} field={gallery_object[:video_id]} />
-                <Input.input type={:hidden} field={gallery_object[:gallery_id]} />
-                <Input.input type={:hidden} field={gallery_object[:creator_id]} />
+                <Input.input type={:hidden} field={row[:image_id]} />
+                <Input.input type={:hidden} field={row[:video_id]} />
+                <input
+                  :for={key <- List.wrap(SubformHelpers.new_row_key(row))}
+                  type="hidden"
+                  name={"#{row.name}[_key]"}
+                  value={key}
+                />
               </.inputs_for>
             </div>
           <% end %>
@@ -156,9 +143,12 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     """
   end
 
-  def handle_event("reposition", _, socket) do
-    {:noreply, socket}
-  end
+  # The pictures named, in their new order
+  def handle_event("reposition", %{"order" => keys}, socket) when is_list(keys),
+    do: {:noreply, edit(socket, [{:reorder, keys}])}
+
+  def handle_event("reposition", _, socket), do: {:noreply, socket}
+  def handle_event("remove_object", %{"key" => key}, socket), do: {:noreply, edit(socket, [{:remove, key}])}
 
   def handle_event("set_target", _, socket) do
     send_update(ImagePicker,
@@ -166,19 +156,13 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
       config_target: socket.assigns.config_target,
       event_target: socket.assigns.myself,
       multi: true,
-      selected_images: socket.assigns.selected_images
+      selected_images: Media.selected_ids(socket.assigns.placements, :image_id)
     )
 
     {:noreply, socket}
   end
 
-  def handle_event("select_image", %{"id" => id}, socket) do
-    if Media.selected?(socket.assigns.selected_images, id) do
-      {:noreply, remove_gallery_media(socket, :image, id)}
-    else
-      {:noreply, add_gallery_media(socket, :image, id)}
-    end
-  end
+  def handle_event("select_image", %{"id" => id} = params, socket), do: {:noreply, click(socket, :image, id, params)}
 
   def handle_event("open_video_picker", _, socket) do
     send_update(VideoPicker,
@@ -186,64 +170,28 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
       config_target: socket.assigns.config_target,
       event_target: socket.assigns.myself,
       multi: true,
-      selected_videos: socket.assigns.selected_videos
+      selected_videos: Media.selected_ids(socket.assigns.placements, :video_id)
     )
 
     {:noreply, socket}
   end
 
-  def handle_event("select_video", %{"id" => id}, socket) do
-    if Media.selected?(socket.assigns.selected_videos, id) do
-      {:noreply, remove_gallery_media(socket, :video, id)}
-    else
-      {:noreply, add_gallery_media(socket, :video, id)}
+  def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
+  def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
+
+  defp click(socket, type, id, params) do
+    case Media.row(type, id, socket.assigns.current_user) do
+      {:ok, row} -> edit(socket, [{:click, row, params}])
+      _ -> socket
     end
   end
 
-  def handle_event("edit_image", %{"id" => _id}, socket) do
-    {:noreply, socket}
+  # What was done to the pictures, for the form that has them
+  # (`Form.EntryRows.edit/3`)
+  defp edit(socket, ops) do
+    send_update(Form, id: form_id(socket), action: :edit_rows, field: socket.assigns.field.field, ops: ops)
+    socket
   end
 
-  defp add_gallery_media(socket, media_type, media_id, opts \\ []) do
-    %{gallery_objects: gallery_objects, current_user: current_user} = socket.assigns
-
-    {updated, selected_ids} = Media.add(gallery_objects, media_type, media_id, current_user)
-
-    if Keyword.get(opts, :notify_picker, true), do: Media.notify_picker(media_type, selected_ids)
-
-    commit_gallery_objects(socket, updated, media_type, selected_ids)
-  end
-
-  defp remove_gallery_media(socket, media_type, media_id) do
-    {updated, selected_ids} = Media.remove(socket.assigns.gallery_objects, media_type, media_id)
-    Media.notify_picker(media_type, selected_ids)
-
-    commit_gallery_objects(socket, updated, media_type, selected_ids)
-  end
-
-  # Unlike `Input.Gallery`, the changeset this component edits IS the entry
-  # changeset (see `update_gallery_form/2`), so the objects go straight onto it.
-  defp commit_gallery_objects(socket, gallery_objects, media_type, selected_ids) do
-    field = socket.assigns.field
-
-    field.form.source
-    |> Ecto.Changeset.put_assoc(:gallery_objects, Media.slim(gallery_objects))
-    |> then(&update_gallery_form(field, &1))
-
-    assign(socket, [
-      {:gallery_objects, gallery_objects},
-      {Media.selection_key(media_type), selected_ids}
-    ])
-  end
-
-  defp update_gallery_form(field, updated_changeset) do
-    root = field.form.name |> String.split("[", parts: 2) |> hd()
-
-    send_update(BrandoAdmin.Components.Form,
-      id: "#{root}_form",
-      action: :update_changeset,
-      changeset: updated_changeset,
-      force_validation: true
-    )
-  end
+  defp form_id(%{assigns: %{field: %{form: form}}}), do: "#{form.name |> String.split("[", parts: 2) |> hd()}_form"
 end

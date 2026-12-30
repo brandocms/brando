@@ -153,6 +153,25 @@ defmodule Brando.Content.Usage do
   end
 
   @doc """
+  Whether anything but one field uses asset `id` of `kind`, for a write that
+  deletes the asset with the field. The field is `{schema, foreign_key,
+  entry_id}`: another field of the same entry counts, as every other place
+  `used?/2` looks but an editor's unsaved copy does.
+  """
+  @spec used_elsewhere?(kind(), integer(), {module(), atom(), integer()}) :: boolean()
+  def used_elsewhere?(kind, id, {_, _, _} = field) when kind in @kinds do
+    opts = [include_deleted: true]
+
+    fields =
+      for {schema, foreign_key} <- asset_fields(kind),
+          {_, entry_id} <- field_references(schema, foreign_key, [id], opts),
+          do: {schema, foreign_key, entry_id}
+
+    Enum.any?(fields, &(&1 != field)) or in_blocks(kind, [id], opts) != [] or in_vars(kind, [id], opts) != [] or
+      in_galleries(kind, [id]) != [] or in_defaults(kind, [id]) != []
+  end
+
+  @doc """
   The entries each of `ids` belongs to, as `%{id => [{schema, entry_id}]}`.
   Unlike `list/2`, a gallery is not an owner: an image or video in one
   belongs to the entries that show the gallery. Ids no entry uses are left

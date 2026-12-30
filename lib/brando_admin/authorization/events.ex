@@ -167,7 +167,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(get_video_upload_url)
     ],
     "BrandoAdmin.Components.Form.Input.Entries" => [
-      read: ~w(clear_all close_picker open_picker select_identifier select_schema)
+      read: ~w(clear_all close_picker open_picker remove_entry reposition select_identifier select_schema)
     ],
     "BrandoAdmin.Components.Form.Input.File" => [
       read: ~w(browse_file open_file remove_file select_file)
@@ -184,7 +184,7 @@ defmodule BrandoAdmin.Authorization.Events do
         ~w(cancel_config change_config focus reset_override reset_override_group save_config tiptap_link_dialog tiptap_link_result toggle_override)
     ],
     "BrandoAdmin.Components.Form.Input.GalleryObjects" => [
-      read: ~w(edit_image open_video_picker reposition select_image select_video set_target)
+      read: ~w(edit_image open_video_picker remove_object reposition select_image select_video set_target)
     ],
     "BrandoAdmin.Components.Form.Input.Globals" => [
       read: ~w(add_subentry force_validate remove_subentry sequenced_subform)
@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.MultiSelect" => [
       read:
-        ~w(add_preset clear_invalid_options focus hide_form reset select_option show_form toggle_modal validate_new_entry),
+        ~w(add_preset clear_invalid_options focus hide_form reposition reset select_option show_form toggle_modal validate_new_entry),
       write: ~w(save_new_entry)
     ],
     "BrandoAdmin.Components.Form.Input.RenderVar" => [

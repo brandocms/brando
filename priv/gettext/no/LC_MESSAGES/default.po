@@ -23670,6 +23670,11 @@ msgstr "Teksten ble endret mens dialogen var åpen. Avbryt og velg teksten på n
 msgid "The text is marked when you save the entry."
 msgstr "Teksten blir merket når du lagrer oppføringen."
 
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "The text was not saved. Its image or video was removed from the gallery while you typed."
+msgstr "Teksten ble ikke lagret. Bildet eller videoen ble fjernet fra galleriet mens du skrev."
+
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "The thumbnail was set on the video it was picked for"

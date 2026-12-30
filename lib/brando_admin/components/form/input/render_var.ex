@@ -2134,12 +2134,12 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     show_video(socket, video)
   end
 
-  def handle_event("select_image", %{"id" => image_id}, %{assigns: %{type: :gallery}} = socket) do
-    {:noreply, toggle_gallery_media(socket, :image, image_id)}
+  def handle_event("select_image", %{"id" => image_id} = params, %{assigns: %{type: :gallery}} = socket) do
+    {:noreply, pick_gallery_media(socket, :image, image_id, params)}
   end
 
-  def handle_event("select_video", %{"id" => video_id}, %{assigns: %{type: :gallery}} = socket) do
-    {:noreply, toggle_gallery_media(socket, :video, video_id)}
+  def handle_event("select_video", %{"id" => video_id} = params, %{assigns: %{type: :gallery}} = socket) do
+    {:noreply, pick_gallery_media(socket, :video, video_id, params)}
   end
 
   def handle_event("remove_gallery_object", %{"id" => object_id}, socket) do
@@ -2168,19 +2168,24 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     |> then(&{:noreply, &1})
   end
 
-  defp toggle_gallery_media(socket, media_type, media_id) do
+  defp pick_gallery_media(socket, media_type, media_id, params) do
     media_id = normalize_id(media_id)
     id_field = if media_type == :image, do: :image_id, else: :video_id
     objects = gallery_objects(socket.assigns.gallery)
 
-    updated_objects =
-      if Enum.any?(objects, &(Map.get(&1, id_field) == media_id)) do
-        Enum.reject(objects, &(Map.get(&1, id_field) == media_id))
-      else
-        objects ++ [%{id_field => media_id, creator_id: socket.assigns.current_user_id}]
-      end
+    {uses, others} = Enum.split_with(objects, &(Map.get(&1, id_field) == media_id))
 
-    persist_gallery(socket, updated_objects)
+    # A click can ask for what is done already
+    case {SubformHelpers.pick?(params, uses != []), uses} do
+      {true, []} ->
+        persist_gallery(socket, objects ++ [%{id_field => media_id, creator_id: socket.assigns.current_user_id}])
+
+      {false, [_ | _]} ->
+        persist_gallery(socket, others)
+
+      _ ->
+        socket
+    end
   end
 
   defp remove_gallery_object(socket, object_id) do
@@ -2211,27 +2216,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
 
   defp write_gallery(socket, objects, opts) do
     gallery = socket.assigns.gallery
-    current_user_id = normalize_id(socket.assigns.current_user_id)
-
-    params = %{
-      config_target:
-        (gallery && gallery.config_target) ||
-          Brando.Assets.ConfigTarget.serialize({"gallery", Brando.Content.Var, :gallery}),
-      gallery_objects:
-        objects
-        |> Enum.map(&Brando.Galleries.slim_gallery_object/1)
-        |> Enum.with_index()
-        |> Enum.map(fn {object, sequence} ->
-          object
-          |> Map.put(:sequence, sequence)
-          |> Map.update(:creator_id, current_user_id, &normalize_id(&1 || current_user_id))
-        end)
-    }
-
-    result =
-      if own_gallery?(socket, gallery),
-        do: Brando.Galleries.save_gallery(gallery, params, gallery_actor(socket)),
-        else: {:error, :forbidden}
+    result = if own_gallery?(socket, gallery), do: save_objects(socket, gallery, objects), else: {:error, :forbidden}
 
     case result do
       {:ok, saved_gallery} ->
@@ -2257,6 +2242,53 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
       {:error, changeset} ->
         put_flash(socket, :error, gettext("Could not update gallery: %{error}", error: inspect(changeset.errors)))
     end
+  end
+
+  defp save_objects(socket, nil, objects) do
+    config_target = Brando.Assets.ConfigTarget.serialize({"gallery", Brando.Content.Var, :gallery})
+    Brando.Galleries.save_gallery(nil, gallery_params(socket, config_target, objects), gallery_actor(socket))
+  end
+
+  # Another editor can have changed the gallery since it was shown here. What
+  # this editor put in or took out goes on what it holds now, and the next
+  # writer waits.
+  defp save_objects(socket, %{id: id} = shown, objects) do
+    Repo.transaction(fn ->
+      case Repo.one(from(g in Brando.Galleries.Gallery, where: g.id == ^id, lock: "FOR UPDATE")) do
+        nil ->
+          save_or_rollback(save_objects(socket, nil, Enum.map(objects, &Map.drop(&1, [:id, :gallery_id]))))
+
+        gallery ->
+          gallery = Repo.preload(gallery, @own_gallery_preload)
+          params = gallery_params(socket, gallery.config_target, changed_objects(gallery, shown, objects))
+          save_or_rollback(Brando.Galleries.save_gallery(gallery, params, gallery_actor(socket)))
+      end
+    end)
+  end
+
+  defp save_or_rollback({:ok, gallery}), do: gallery
+  defp save_or_rollback({:error, reason}), do: Repo.rollback(reason)
+
+  defp changed_objects(gallery, shown, objects) do
+    removed = Enum.map(gallery_objects(shown), & &1.id) -- Enum.map(objects, &Map.get(&1, :id))
+    kept = gallery |> gallery_objects() |> Enum.reject(&(&1.id in removed))
+    media = &{Map.get(&1, :image_id), Map.get(&1, :video_id)}
+    held = Enum.map(kept, media)
+    kept ++ Enum.reject(objects, &(Map.get(&1, :id) || media.(&1) in held))
+  end
+
+  defp gallery_params(socket, config_target, objects) do
+    current_user_id = normalize_id(socket.assigns.current_user_id)
+
+    objects =
+      for {object, sequence} <- Enum.with_index(objects) do
+        object
+        |> Brando.Galleries.slim_gallery_object()
+        |> Map.put(:sequence, sequence)
+        |> Map.update(:creator_id, current_user_id, &normalize_id(&1 || current_user_id))
+      end
+
+    %{config_target: config_target, gallery_objects: objects}
   end
 
   defp refuse_gallery_change(socket, what) do

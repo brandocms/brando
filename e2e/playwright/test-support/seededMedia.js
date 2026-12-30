@@ -3,7 +3,8 @@ import { expect } from '@playwright/test'
 // Media as an upload leaves it once processed (E2EFixtureController's
 // seeded_media), for tests whose subject is not the upload: processed images,
 // an image gallery, video records with no file, or files in the file library,
-// one per name in `files` from playwright/fixtures. With `entry`
+// one per name in `files` from playwright/fixtures. A gallery given a name
+// twice holds that image twice. With `entry`
 // ({ schema, id }), the asset field the config target names takes the image,
 // the video or the gallery.
 //

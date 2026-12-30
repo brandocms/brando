@@ -33,8 +33,8 @@ export default (app) => ({
   // A save flushes the focused input's pending change with a synthetic blur
   // (`Form/saveForm.js`); the editor is still in the field.
   //
-  // The blur ships what the editor changed to the other editors, so the
-  // last keystrokes have to reach the server first. LiveView sends a
+  // The blur releases the field to the other editors, so the last
+  // keystrokes have to reach the server first. LiveView sends a
   // pending debounced change on blur, from a listener it adds after this
   // one (on the first keystroke): flushing it here keeps the change ahead
   // of the blur.

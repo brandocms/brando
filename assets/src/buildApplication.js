@@ -96,6 +96,12 @@ export default (hooks, enableDebug = false) => {
     target.setAttribute('phx-value-pick', target.classList.contains('selected') !== toggled)
   })
 
+  // The same for an image or a video in a picker: whether the click picks it or
+  // takes it back is what the row showed. Another editor can have picked it too.
+  window.addEventListener('b:media-picker:click', ({ target }) => {
+    target.setAttribute('phx-value-pick', !target.classList.contains('selected'))
+  })
+
   window.addEventListener('phx:b:component:remount', ({ detail }) => {
     app.components
       .filter(cmp => !detail?.skip_rich_text || cmp.el?.dataset.tiptapType !== 'rich_text')

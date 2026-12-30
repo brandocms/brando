@@ -1422,7 +1422,6 @@ defmodule BrandoAdmin.SharedTextTest do
     plain |> element("#note_form_form") |> render_change(Map.put(typed, "_target", path))
     assert get_in(form_params(render(plain), "#note_form_form"), path) == outside
     refute Map.has_key?(source(plain).changes, :subtitle)
-    refute :subtitle in form_assigns(plain).unshipped_fields
     save(plain, "note", typed, false)
     assert Repo.reload!(note).subtitle == outside
     save(plain, "note", put_in(params, ~w(note title), "Renamed"), false)
@@ -1471,7 +1470,6 @@ defmodule BrandoAdmin.SharedTextTest do
 
     plain |> element("#note_form_form") |> render_change(Map.put(params, "_target", ~w(note title)))
     assert Ecto.Changeset.get_field(source(plain), :subtitle) == html
-    refute :subtitle in form_assigns(plain).unshipped_fields
     save(plain, "note", params, false)
     assert %{title: "Renamed", subtitle: ^html} = Repo.reload!(note)
     assert %{ok: true} = text(rich, append_rich(field, " edit"), path)
@@ -1517,7 +1515,7 @@ defmodule BrandoAdmin.SharedTextTest do
     form = element(plain, "#note_form_form")
 
     render_change(form, Map.put(params, "_target", ~w(note title)))
-    refute :subtitle in form_assigns(plain).unshipped_fields
+    assert Ecto.Changeset.get_field(source(plain), :subtitle) == note.subtitle
     render_change(form, Map.put(params, "_target", path))
     save(plain, "note", params, false)
     assert Repo.reload!(note).subtitle == "<p>Onetwo</p>"
@@ -3268,7 +3266,6 @@ defmodule BrandoAdmin.SharedTextTest do
       assigns: %{
         __changed__: %{},
         layout: :entry,
-        blocks_detached?: false,
         current_user: user,
         id: "policy",
         singular: "page",
