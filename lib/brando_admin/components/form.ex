@@ -311,6 +311,10 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "old_page_block", uid: uid, params: params}, socket),
     do: {:ok, OldPages.recovered_block(socket, uid, params)}
 
+  # The new entry this form is for was saved by another process of its page
+  def update(%{event: "created"}, socket),
+    do: {:ok, socket |> assign(:returned, Drafts.token(socket)) |> take_waiting()}
+
   # A block or the form itself (`tell_received/2`) has taken a push of the page.
   # The ops it gave have gone ahead of this, through the block field.
   def update(%{event: "push_received", number: number}, socket), do: {:ok, Drafts.received(socket, number)}
