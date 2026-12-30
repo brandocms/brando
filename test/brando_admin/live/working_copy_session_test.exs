@@ -70,6 +70,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       describe(c.b, "two", "By Bob, meanwhile")
+      await(fn -> unsaved(c.article, "two") == [c.bob.id] end)
       before = state(c.article)
 
       c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("store_revision", %{})
