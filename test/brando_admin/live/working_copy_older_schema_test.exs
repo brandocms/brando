@@ -55,6 +55,16 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert shown_text(view, "note") == "<p>Noted since</p>"
   end
 
+  # What the open drawer says of the revision that is loaded
+  defp notice(view) do
+    drawer = "#article_form-revisions-drawer"
+    unless has_element?(view, "#{drawer} .activity-timeline"), do: form_event(view, "toggle_revisions_drawer_status")
+    view |> element("#{drawer} .revision-preview-notice") |> render()
+  end
+
+  defp form_event(view, event, params \\ %{}),
+    do: view |> with_target(cid_of(view, "#article_form-el")) |> render_hook(event, params)
+
   defp revision(c, number) do
     {:ok, {_revision, document}} = Revisions.get_document(Article, c.article.id, number)
     document
@@ -74,8 +84,10 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
         load_revision(c.a, 0)
         shows_older(c.a)
         type(c.a, "two", "<p>In the copy</p>")
+        assert notice(c.a) =~ "Revision 0 is loaded"
+        assert notice(c.a) =~ "from before these fields, which keep what the entry has now: Subtitle, Notes."
 
-        c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("store_revision", %{})
+        form_event(c.a, "store_revision")
         await(fn -> match?({:ok, _}, Revisions.get_document(Article, c.article.id, 2)) end)
         assert %{title: "Blocks", subtitle: "<p>Since</p>", entry_notes: [%{block: %{uid: "note"}}]} = revision(c, 2)
 
@@ -108,7 +120,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     describe(c.b, "three", "By Bob")
 
     a = open(c.conn, c.article, "/notes")
-    a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
+    form_event(a, "draft_restore", %{"id" => draft.id})
     await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
     settle(a)
     shows_older(a)
@@ -145,7 +157,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
     kill_live(c.a)
     a = open(c.conn, c.article, "/notes")
-    a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
+    form_event(a, "draft_restore", %{"id" => copy.id})
     settle(a)
     shows_older(a)
     save(a)
@@ -182,6 +194,8 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert EntryDocument.held?(revision(c, 9), :entry_notes)
     load_revision(c.a, 9)
     await(fn -> not has_element?(c.a, "#entry_block_form-note") end)
+    assert notice(c.a) =~ "Revision 9 is loaded"
+    refute notice(c.a) =~ "from before"
     save(c.a)
     assert stored(c.article, :notes) == []
     assert Repo.reload!(c.article).subtitle == nil

@@ -231,7 +231,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   def asset_location(labels, {path, field}), do: DraftPreview.media_location(path, field, labels)
   def asset_location(labels, field), do: {field, field_label(labels, field)}
 
-  defp field_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(to_string(field))
+  @doc "What a field of the entry's is called, by its form's `labels` (`Brando.Translations.Labels.field_labels/2`)."
+  def field_label(labels, field), do: Map.get(labels, to_string(field)) || default_label(to_string(field))
 
   # The Meta drawer's image, when the form has no input of its own for it
   defp default_label("meta_image"), do: gettext("Meta image")

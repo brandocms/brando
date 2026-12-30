@@ -326,6 +326,11 @@ defmodule Brando.EntryDocument do
     end
   end
 
+  @doc "The fields and relations of its schema that `document` says nothing of (`held?/2`): the entry got them since."
+  @spec unsaid(struct()) :: [atom()]
+  def unsaid(%schema{} = document),
+    do: Enum.reject(schema.__schema__(:fields) ++ relations(schema), &held?(document, &1))
+
   @doc """
   `document` as params for a changeset of `entry`: maps with atom keys and the
   values as they are. Without what it does not say (`held?/2`), and without the
@@ -380,8 +385,7 @@ defmodule Brando.EntryDocument do
   def comparable(documents) do
     unsaid =
       for %schema{} = record <- Enum.flat_map(documents, &records/1),
-          key <- schema.__schema__(:fields) ++ relations(schema),
-          not held?(record, key),
+          key <- unsaid(record),
           of <- if(is_map_key(record, key), do: names(record), else: [schema]),
           uniq: true,
           do: {of, key}

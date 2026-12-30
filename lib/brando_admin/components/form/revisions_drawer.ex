@@ -4,11 +4,15 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Blueprint.ErrorTranslator
+  alias Brando.EntryDocument
+  alias Brando.Translations.Labels
   alias BrandoAdmin.Components.Activity, as: Events
   alias BrandoAdmin.Components.Activity.Comparison
   alias BrandoAdmin.Components.Button
   alias BrandoAdmin.Components.CircleDropdown
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form.DraftOffer
+  alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.SharedText
   alias Phoenix.LiveView.AsyncResult
@@ -87,6 +91,18 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           </p>
         </:info>
 
+        <div :if={@status == :open and @preview_revision} class="revision-preview-notice" role="status">
+          {gettext(
+            "Revision %{revision} is loaded as an unsaved working copy.",
+            %{revision: @preview_revision.number}
+          )}
+          <span :if={@preview_revision.older_than != []}>
+            {gettext("It is from before these fields, which keep what the entry has now: %{fields}.",
+              fields: Enum.join(@preview_revision.older_than, ", ")
+            )}
+          </span>
+        </div>
+
         <.activity
           :if={@status == :open and @tab == :activity}
           id={"#{@id}-activity"}
@@ -97,13 +113,6 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         />
 
         <%= if @status == :open and @tab == :revisions do %>
-          <div :if={@preview_revision} class="revision-preview-notice" role="status">
-            {gettext(
-              "Revision %{revision} is loaded as an unsaved working copy.",
-              %{revision: @preview_revision}
-            )}
-          </div>
-
           <.async_result :let={data} assign={@revision_data}>
             <:loading>
               <div class="revisions-loading" role="status">
@@ -508,7 +517,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           revision_entry: decoded_entry
         )
 
-        {:noreply, assign(socket, :preview_revision, revision_number)}
+        preview = %{number: revision_number, older_than: older_than(decoded_entry, socket.assigns.form_blueprint)}
+        {:noreply, assign(socket, :preview_revision, preview)}
 
       {:error, {:revision, reason}} ->
         {:noreply, alert_error(socket, Brando.Revisions.unreadable_message(reason))}
@@ -542,6 +552,15 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
       {:error, reason} ->
         {:noreply, alert_error(socket, activation_error(socket, reason))}
     end
+  end
+
+  # The form's fields the entry got after the revision was stored
+  defp older_than(%schema{} = document, blueprint) do
+    unsaid = document |> EntryDocument.unsaid() |> MapSet.new(&to_string/1)
+    labels = Labels.field_labels(schema, blueprint)
+    fields = for name <- Drafts.input_names(blueprint), key <- [name, name <> "_id"], key in unsaid, uniq: true, do: name
+    blocks = for %{name: name} <- blueprint.blocks, "entry_#{name}" in unsaid, do: to_string(name)
+    Enum.map(fields ++ blocks, &DraftOffer.field_label(labels, &1))
   end
 
   # Postgres cancelled the restore to break a wait on the same rows (an
