@@ -45,7 +45,8 @@ defmodule BrandoAdmin.Components.Form.Subform do
   def update(%{edited: field, same_rows?: same?}, %{assigns: %{field: %{form: drawn}}} = socket) do
     if drawn.options[:drawn] == field.form.options[:drawn] do
       socket = socket |> assign(:field, field) |> assign_heading()
-      {:ok, if(same?, do: socket, else: assign_rows(socket))}
+      # Drawn again with a new heading, the list gives each row its form anew
+      {:ok, if(same? and not changed?(socket, :heading), do: socket, else: assign_rows(socket))}
     else
       {:ok, socket}
     end

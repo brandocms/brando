@@ -356,6 +356,19 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
       assert [{Subform, "rows", %{same_rows?: false}}] = send_edit.(["One", "Two", "Three", "Four"])
     end
 
+    test "is in the row also when the list is drawn again for something around it" do
+      field = fn title, errors -> %{document([title]) | errors: errors, options: [drawn: 1]}[:rows] end
+      edit = fn socket, field -> Subform.update(%{edited: field, same_rows?: true}, socket) end
+      {:ok, socket} = %Socket{} |> assign(field: field.("Old", []), rows: []) |> edit.(field.("Old", []))
+      {:ok, socket} = socket |> Phoenix.LiveView.Utils.clear_changed() |> edit.(field.("Typed", []))
+      refute changed?(socket, :rows)
+      refute changed?(socket, :heading)
+
+      {:ok, socket} = edit.(socket, field.("Typed", rows: {"needs another row", []}))
+      assert [row] = socket.assigns.rows
+      assert row[:title].value == "Typed"
+    end
+
     test "doesn't undo a save or a replacement it was queued before" do
       row = fn title, number ->
         [title] |> document() |> drawn(number) |> then(&hd(SubformHelpers.row_forms(&1[:rows])))

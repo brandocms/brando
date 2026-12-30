@@ -1,9 +1,10 @@
 // The rows of an inline subform, a table block or a variable list: a row added with Insert or
 // Add opens over 350ms, making space as its contents appear.
 //
-// Rows are keyed by position, so after an insert the server patches the
-// existing row elements with shifted content and adds one at the end. The new
-// row is the one at the clicked position, whichever element now holds it.
+// In a table block and a variable list rows are keyed by position: after an
+// insert the server patches the existing row elements with shifted content and
+// adds one at the end. A subform's row keeps its element. The new row is the
+// one at the clicked position, whichever element now holds it.
 // The Web Animations API leaves no inline style for a patch to strip.
 import revealRow from '../../rowMotion'
 
@@ -35,7 +36,7 @@ export default () => ({
       }
       this.removing = { row, animation, drop, count: this.count }
       // Push the existing change immediately; only its DOM patch waits for the
-      // exit. Index-keyed rows otherwise show their neighbour's content halfway
+      // exit. Rows keyed by position otherwise show their neighbour's content halfway
       // through leaving. Keep the collapsed effect until that patch arrives.
       animation.finished.catch(() => {}).finally(() => event.detail.done?.())
       this.removeTimer = setTimeout(() => this.finishRemove(), 5000)

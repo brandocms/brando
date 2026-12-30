@@ -1,0 +1,3 @@
+- In a subform that Brando draws, a row's inputs are named by a number the row keeps when rows are added, moved or removed, and no longer by its place in the list.
+  In a component of your own in such a row, `@field.name`, `@field.form.index` and the index in `path` are that number. A script finds the row's place among the `.subform-entry` elements, or in the order of the inputs for the relation's `sort_param`.
+  Add `row_key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(@field.form)` to a message that gives the form such a `path`: in `edit_image`, `edit_video` or `edit_file` of `:update_edit_image` and its like, and beside `path` in `"clear_entry_field_asset"` and `"entry_field_upload_complete"`.
