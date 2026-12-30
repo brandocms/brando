@@ -221,23 +221,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp moved(_op, _was, _now), do: []
 
   defp changed(state, now, ops, {who, n}, op, both?) do
-    parts =
-      for {part, _} <- Map.merge(state.was, now),
-          state.was[part] != now[part],
-          not hidden?(op, part),
-          # What is in the pictures is as it was when only the list has another shape
-          not other_shape?(part, state.was, now) or List.last(elem(part, 1)) in [:rows, "gallery_objects"],
-          part <- [part | same_list(part)],
-          uniq: true,
-          do: part
-
-    owners =
-      Enum.reduce(parts, state.owners, fn part, owners ->
-        before = if both? and state.was[part] != nil, do: Map.get(owners, part, MapSet.new()), else: MapSet.new()
-        Map.put(owners, part, MapSet.put(before, who))
-      end)
-
-    owners = Map.merge(owners, came_apart(state, now))
+    parts = changed_parts(state, now, op)
+    owners = state |> owners(parts, who, both?) |> Map.merge(came_apart(state, now))
     whole = set_whole(op, Enum.uniq(Map.keys(now) ++ Map.keys(state.owners)))
     owners = for part <- whole, into: owners, do: {part, MapSet.new([who])}
     # What a block that is gone held is changed no more, nor when it comes back
@@ -254,6 +239,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     touched = for part <- parts, into: state.touched, do: {part, MapSet.put(state.touched[part] || MapSet.new(), who)}
     twice = for {{_uid, address} = part, _} <- now, pictures?(address), into: state.twice, do: part
     %{state | ops: ops, was: now, owners: owners, touched: touched, last: last, binned: binned, twice: twice}
+  end
+
+  defp owners(state, parts, who, both?) do
+    Enum.reduce(parts, state.owners, fn part, owners ->
+      before = if both? and state.was[part] != nil, do: Map.get(owners, part, MapSet.new()), else: MapSet.new()
+      Map.put(owners, part, MapSet.put(before, who))
+    end)
+  end
+
+  defp changed_parts(state, now, op) do
+    for {part, _} <- Map.merge(state.was, now),
+        state.was[part] != now[part],
+        not hidden?(op, part),
+        # What is in the pictures is as it was when only the list has another shape
+        not other_shape?(part, state.was, now) or List.last(elem(part, 1)) in [:rows, "gallery_objects"],
+        part <- [part | same_list(part)],
+        uniq: true,
+        do: part
   end
 
   # A block that comes back has the authors it had
@@ -692,14 +695,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # What is not the account's own is as it is saved or, in a block or a row that
   # isn't, as it is when nobody has given it a value
-  defp leaks(c, state, who, copied, came_back? \\ fn _part, _value -> false end) do
+  defp leaks(c, state, who, copied, came_along? \\ fn _part, _value -> false end) do
     own? = fn part -> who in Map.get(state.owners, part, []) end
     [copy, saved, bare] = for ops <- [copied, Ops.from_entry_blocks(c.rows), bare(copied)], do: leaves(c, ops)
 
     for {part, value} <- copy,
         not own?.(part) and not own?.(told_by(part)) and not shape?(part),
         not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
-        value not in [saved[part], bare[part]] and not came_back?.(part, value),
+        value not in [saved[part], bare[part]] and not came_along?.(part, value),
         do: "#{who} gets #{inspect(part)}: #{inspect(value)}"
   end
 
@@ -964,38 +967,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp replaced_problems(c, state, rows, opened) do
     replaced = for who <- state.accounts, n <- 1..opened, do: "#{who}:#{n}"
     left = Settlement.after_copy(state.ops, replaced, state.base, rows)
-    own = for who <- state.accounts, do: {who, Settlement.state(rows, OwnWork.of(left, rows, who))}
     there = %{c | rows: rows}
     [stored, now] = for ops <- [Ops.from_entry_blocks(rows), Settlement.state(rows, left)], do: leaves(there, ops)
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
-
-    # A gallery that was started since came with what it is for, which is as it was
-    came_along? = fn {uid, address} = part, value ->
-      {field, above} = if is_list(address), do: List.pop_at(address, -1), else: {nil, []}
-
-      field == "config_target" and value == state.was[part] and value == state.saved[part] and
-        Map.get(state.last, {uid, above ++ ["gallery_objects", :rows]}, 0) > opened
-    end
 
     changes =
       for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
           comparable?(c, state, stored, part),
           expected <- [if(Map.get(state.last, part, 0) > opened, do: state.was[part], else: stored[part])],
-          now[part] != expected and not entry_of_url?(part, now) and not came_along?.(part, now[part]),
+          now[part] != expected and not entry_of_url?(part, now) and not started_since?(state, opened, part, now[part]),
           do: "on a copy's rows: #{inspect(part)} is #{inspect(now[part])}, not #{inspect(expected)}"
 
-    # The list of a gallery that somebody has changed since is as they had it, with
-    # a caption that the copy took out (`Settlement.known_rows/3`)
-    came_back? = fn {uid, address} = part, value ->
-      out? = &(is_map_key(state.saved, {uid, &1}) and not is_map_key(stored, {uid, &1}))
-
-      came_along?.(part, value) or
-        (value == state.saved[part] and is_list(address) and Enum.any?(rows_of(address), out?))
-    end
-
-    leaks = for {who, copied} <- own, leak <- leaks(there, state, who, copied, came_back?), do: leak
-    changes ++ Enum.map(leaks, &"on a copy's rows: #{&1}")
+    came_along? = &(started_since?(state, opened, &1, &2) or came_back?(state, stored, &1, &2))
+    changes ++ Enum.flat_map(state.accounts, &replaced_leaks(there, state, left, &1, came_along?))
   end
+
+  defp replaced_leaks(there, state, left, who, came_along?) do
+    copied = Settlement.state(there.rows, OwnWork.of(left, there.rows, who))
+    for leak <- leaks(there, state, who, copied, came_along?), do: "on a copy's rows: #{leak}"
+  end
+
+  # A gallery that was started since came with what it is for, which is as it was
+  defp started_since?(state, opened, {uid, address} = part, value) when is_list(address) do
+    {field, above} = List.pop_at(address, -1)
+
+    field == "config_target" and value == state.was[part] and value == state.saved[part] and
+      Map.get(state.last, {uid, above ++ ["gallery_objects", :rows]}, 0) > opened
+  end
+
+  defp started_since?(_state, _opened, _part, _value), do: false
+
+  # The list of a gallery that somebody has changed since is as they had it, with
+  # a caption that the copy took out (`Settlement.known_rows/3`)
+  defp came_back?(state, stored, {uid, address} = part, value) when is_list(address) do
+    out? = &(is_map_key(state.saved, {uid, &1}) and not is_map_key(stored, {uid, &1}))
+    value == state.saved[part] and Enum.any?(rows_of(address), out?)
+  end
+
+  defp came_back?(_state, _stored, _part, _value), do: false
 
   # A value of a block and rows that are there in all three. In a slot, a change
   # brings along the kind of data it was made in. A block that was put in one the

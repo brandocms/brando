@@ -2581,16 +2581,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # had in the one before, what it has put in this one since is let go. So is all
   # that whoever takes it out had in it, and in what is in it.
   defp still_kept({{at, {author_id, _form} = account, _operation} = key, bin}, address, was, marks, by) do
-    since = own_marks(marks, account)
     own = own_marks(bin.marks, account)
     one? = at == address or (ref_name(bin.diff, at) != nil and ref_name(bin.diff, at) == ref_name(was, address))
-    now = &(address ++ Enum.drop(&1, length(at)))
-
-    again =
-      for {part, _by} <- own,
-          one? and (part != at or at == address),
-          Authors.operations(since, now.(part)) != [],
-          do: part
+    again = if one?, do: put_in_again(own, at, own_marks(marks, account), address), else: []
 
     cond do
       author_id == by.author_id and (one? or Authors.under?(at, address)) -> []
@@ -2599,9 +2592,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  # The parts of the row `at` that have been changed again since, in the one at
+  # `address`. That another ref was put in says nothing of what was in the first
+  defp put_in_again(own, at, since, address) do
+    for {part, _by} <- own,
+        part != at or at == address,
+        Authors.operations(since, address ++ Enum.drop(part, length(at))) != [],
+        do: part
+  end
+
   # A ref that is reset has another uid. Its name says which one of the block it is
   defp ref_name(params, [{"refs", _identity}] = address) do
-    with {:ok, %{"name" => name}} when is_binary(name) <- fetch_part(params, address), do: name, else: (_ -> nil)
+    case fetch_part(params, address) do
+      {:ok, %{"name" => name}} when is_binary(name) -> name
+      _ -> nil
+    end
   end
 
   defp ref_name(_params, _address), do: nil

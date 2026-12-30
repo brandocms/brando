@@ -64,21 +64,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       params = Ops.block_params(block)
 
       parts =
-        for {[_ | _] = address, _operations} <- Authors.from_block(authors[uid]), into: %{} do
-          beside = beside(params, address)
-          value = if beside == nil, do: saved_part(params, address)
-
-          {address,
-           %{
-             base: checksum(address, value),
-             was: row_names(value, address),
-             names: lasting(params, address),
-             beside: beside
-           }}
-        end
+        for {[_ | _] = address, _operations} <- Authors.from_block(authors[uid]),
+            into: %{},
+            do: {address, before_change(params, address)}
 
       {uid, %{module: module(params), parts: parts}}
     end
+  end
+
+  defp before_change(params, address) do
+    beside = beside(params, address)
+    value = if beside == nil, do: saved_part(params, address)
+    names = lasting(params, address)
+    %{base: checksum(address, value), was: row_names(value, address), names: names, beside: beside}
   end
 
   defp saved_blocks(rows, uids) do
