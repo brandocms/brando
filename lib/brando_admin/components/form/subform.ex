@@ -79,8 +79,9 @@ defmodule BrandoAdmin.Components.Form.Subform do
   only when it has other rows, or another order.
   """
   def send_edit(id, before, field) do
-    drawn = SubformHelpers.row_forms(before)
-    rows = SubformHelpers.row_forms(field)
+    keyed? = Grants.list?(field.form.data.__struct__, field.field)
+    drawn = SubformHelpers.row_forms(before, keyed?)
+    rows = SubformHelpers.row_forms(field, keyed?)
     same? = Enum.map(drawn, &SubformHelpers.row_number/1) == Enum.map(rows, &SubformHelpers.row_number/1)
     send_update(__MODULE__, id: id, edited: field, same_rows?: same?)
 
@@ -367,8 +368,8 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   defp assign_rows(%{assigns: %{subform: %{cardinality: :one}}} = socket), do: socket
 
-  defp assign_rows(%{assigns: %{field: field}} = socket) do
-    rows = SubformHelpers.row_forms(field)
+  defp assign_rows(%{assigns: %{field: field, keyed?: keyed?}} = socket) do
+    rows = SubformHelpers.row_forms(field, keyed?)
     assign(socket, rows: rows, empty_subform_fields: rows == [])
   end
 

@@ -64,6 +64,12 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     send_event(view, params |> put_in(target, Enum.map(order, &Enum.at(sort, &1))) |> Map.put("_target", target))
   end
 
+  defp add_line(view, module) do
+    add(view)
+    change(view, ["lines", "2", "label"], "Three")
+    change(view, ["lines", "2", "module_id"], to_string(module.id))
+  end
+
   defp save(view) do
     view |> target() |> render_hook("save_redirect_target", %{})
     view |> element(@form) |> render_submit(view |> params() |> with_operation(view))
@@ -103,6 +109,19 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     view = open(c.a, c.entry)
     queue_clicks(view, element(view, "#ledger_lines-table .add-entry-button"))
     await(fn -> labels(view) == ["One", "Two", "", ""] end)
+  end
+
+  # The number is what an input sends the form as its row's place, for a picked
+  # or uploaded image too
+  test "the rows are numbered by their places after rows were removed and moved", c do
+    view = open(c.a, c.entry)
+    add_line(view, c.module)
+    remove(view, 0)
+    reorder(view, [1, 0])
+    assert labels(view) == ["Three", "Two"]
+    lines = params(view)["ledger"]["lines"]
+    assert %{"0" => %{"label" => "Three"}, "1" => %{"label" => "Two"}} = lines
+    assert map_size(lines) == 2
   end
 
   test "a row is put in above another", c do

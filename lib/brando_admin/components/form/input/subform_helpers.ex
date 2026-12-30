@@ -150,9 +150,17 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   wherever it is moved to. With its place there, each row after one that is
   added, moved or removed had other names, and was drawn again. The order is
   in the sort param, and the row's place is its `index`.
+
+  A row that nothing but its place tells from the others (not `keyed?`,
+  `Form.Rows.Grants.list?/2`) has that as its number.
   """
-  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}) do
-    rows = form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
+  def row_forms(field, keyed? \\ true)
+
+  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}, false),
+    do: for({row, place} <- Enum.with_index(forms(form, field)), do: number_row(row, form, field, to_string(place)))
+
+  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}, true) do
+    rows = forms(form, field)
     taken = for %{params: %{@number => number}} <- rows, into: MapSet.new(), do: number
 
     {rows, _} =
@@ -163,6 +171,8 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
     rows
   end
+
+  defp forms(form, field), do: form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
 
   defp number_row(row, form, field, number) do
     %{
