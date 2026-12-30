@@ -347,6 +347,13 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       ends_with(c, [a, b], [{ferry.id, "Second"}, {reef.id, nil}])
     end
 
+    test "used by two editors at once adds a picture for each", c do
+      [_, _, reef] = c.images
+      {a, b} = editors(c)
+      in_order(c.entry, for(view <- [a, b], do: fn -> pick(view, reef) end))
+      for view <- [a, b], do: await(fn -> Enum.count(pictures(view), &(&1 == {reef.id, nil})) == 2 end)
+    end
+
     test "that lets go of an image starts no gallery", c do
       entry = article(hd(c.users), nil)
       a = open(c.conns.a, entry)

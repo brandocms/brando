@@ -30,6 +30,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
           {"", {:add, :c}, {:add, :d}, [c: "", d: ""]},
           {"", {:pick, :c}, {:pick, :d}, [c: "", d: ""]},
           {"ab", {:add, :c}, {:add, :d}, [a: "0", b: "1", c: "", d: ""]},
+          {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: ""]},
           {"ab", {:add, :c}, {:drop, 0}, [b: "1", c: ""]},
           {"ab", {:title, 0, "Mine"}, {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
           {"aba", {:drop, 2}, {:title, 0, "Theirs"}, [a: "Theirs", b: "1"]},
