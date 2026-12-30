@@ -1063,13 +1063,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   The key each new row of `changeset`, a save's, had, and the one it is stored
   under (`reserve/2`, `learn_ids/3`): an upload that began in the row names the
-  first. The key of a one-to-one row is only its own within its field, and the
-  form finds that one by it (`row_path/3`).
+  first. Without the rows of one-to-one fields: a gallery and a `has_one` are
+  both `new-only` while they are new, and the form finds each by its field and
+  that key, saved or not (`row_path/3`).
   """
   def saved_keys(socket, %Changeset{} = changeset) do
     ctx = context(socket)
 
     for {{list, row}, _} <- added_rows(changeset, Map.values(lists(socket)), [], ctx.names),
+        Rows.spec(ctx, list).cardinality == :many,
         id = reserved(ctx, list, row),
         into: %{},
         do: {row, "id-#{id}"}

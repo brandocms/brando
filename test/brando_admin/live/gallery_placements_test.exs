@@ -228,6 +228,29 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     end
   end
 
+  # The row of any one-to-one field is "new-only" until it is stored, and a
+  # gallery is one too
+  @tag :empty
+  test "an upload into a one-to-one row lands after a save that began a gallery", c do
+    [quay, ferry, _] = c.images
+    a = open(c.conns.a, c.entry)
+    a |> with_target(cid_of(a, ~s([name="article[author][portrait_id]"]))) |> render_click("open_image", %{})
+    drawer = a |> render() |> Floki.parse_document!() |> Floki.find("[data-kind=entry_field][data-field=portrait]")
+    assert ["new-only"] = Floki.attribute(drawer, "data-row-key")
+    a |> form() |> render_hook("save_image", %{})
+    pick(a, quay)
+    save(a)
+
+    target = %{"kind" => "entry_field", "field" => "portrait", "path" => ["author"], "row_key" => "new-only"}
+    send(a.pid, {:asset_ready, Map.put(target, "expected_asset_id", "none"), ferry})
+    portrait = fn view -> view |> render() |> form_params(@form) |> get_in(~w(article author portrait_id)) end
+    await(fn -> portrait.(a) == to_string(ferry.id) end)
+    save(a)
+    assert %{portrait_id: id} = Repo.get_by!(Brando.SyncTest.ArticleAuthor, article_id: c.entry.id)
+    assert id == ferry.id
+    assert stored_pictures(c.entry) == [{quay.id, nil}]
+  end
+
   test "an upload lands once, and stays out when its picture was taken out", c do
     [_, _, reef] = c.images
     {a, b} = editors(c)

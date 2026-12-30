@@ -825,7 +825,9 @@ defmodule BrandoAdmin.Components.Form do
         %{event: "entry_field_upload_complete", expected_asset_id: expected, field: field, path: path} = assigns,
         socket
       ) do
-    current_id = get_shown(socket.assigns.form.source, path ++ [String.to_existing_atom("#{field}_id")])
+    # A one-to-one row that nobody has started shows no asset
+    changeset = socket.assigns.form.source
+    current_id = shown_asset(changeset, path, path_row_keys(changeset, path), String.to_existing_atom("#{field}_id"))
 
     if Brando.Uploads.AssetIntent.current_selection?(expected, current_id) do
       update(Map.delete(assigns, :expected_asset_id), socket)
