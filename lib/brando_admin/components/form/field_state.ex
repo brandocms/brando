@@ -25,8 +25,11 @@ defmodule BrandoAdmin.Components.Form.FieldState do
   """
   def opaque?(%Subform{component: nil, style: {:transformer, _}, default: default}), do: is_function(default)
 
-  def opaque?(%Subform{component: component}),
-    do: component not in [nil, Input.Vars, Input.Globals, Input.IdentityTypeConfig]
+  def opaque?(%Subform{component: component})
+      when component in [nil, Input.Vars, Input.Globals, Input.IdentityTypeConfig],
+      do: false
+
+  def opaque?(%Subform{}), do: true
 
   def opaque?(%{type: :radios, opts: opts}), do: is_function(opts[:options]) and is_nil(opts[:options_depends_on])
   def opaque?(%{type: type}), do: type not in @simple and type not in @known
