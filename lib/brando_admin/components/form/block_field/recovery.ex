@@ -991,7 +991,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp find([], _params, _beside), do: {:there, []}
 
   defp find([{key, {field, _value} = name} | below], params, beside) do
-    case {params |> step(key) |> List.wrap() |> Ops.named(name, beside), below} do
+    beside_it = if key == "gallery_objects", do: beside, else: []
+
+    case {params |> step(key) |> List.wrap() |> Ops.named(name, beside_it), below} do
       {[row], _below} ->
         with {there, below} <- find(below, row, beside), do: {there, [{key, Ops.row_key(row, key)} | below]}
 
@@ -1020,7 +1022,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       others =
         for {at, other} <- differences(value, there, at), other not in [:only_there, :no_place], do: part(at, other)
 
-      for piece <- others, do: part |> Map.take(["kind", "beside"]) |> Map.merge(piece) |> put_base(part, saved)
+      others = for piece <- others, do: part |> Map.take(["kind", "beside"]) |> Map.merge(piece) |> put_base(part, saved)
+      if placed_after?(part, shown), do: others, else: [%{part | "value" => Map.new([elem(List.last(at), 1)])} | others]
     else
       [part]
     end

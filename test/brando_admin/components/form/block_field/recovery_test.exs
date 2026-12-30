@@ -301,6 +301,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
+    test "one that was added and is there in another place goes where it was put, when its author asks" do
+      rows = &[entry_block("a", 1, table_rows: Enum.map(&1, fn row -> row(row) end))]
+      bobs = {nil, "bobs", "Bob's"}
+
+      ops = [
+        {list([@one, @two], [@one, @new, @two]), by(@ann)},
+        {list([@one, @new, @two], [@one, @new, @two, bobs]), by(@bob)}
+      ]
+
+      values = stored(rows.([@one, @two]), state(rows.([@one, @two]), ops), @ann)
+      new = {9, "new", "New"}
+      since = rows.([new, @one, @two])
+
+      {left, ["a"]} = again(values, since, [], account: @ann, unasked: true)
+      assert left.diffs["a"] in [nil, %{}]
+      {back, []} = again(values, since)
+      assert Enum.map(cells(back), &elem(&1, 0)) == [1, 9, 2]
+
+      # Others can be between it and the one it was put after
+      for unasked <- [true, false] do
+        {back, []} = again(values, rows.([@one, @two, new]), [], account: @ann, unasked: unasked)
+        assert back.diffs["a"] in [nil, %{}]
+      end
+    end
+
     # A block that has moved is saved with new rows
     test "a removed entry goes again when the entries have other ids by now" do
       picked = &for({id, entry} <- &1, do: %BlockIdentifier{id: id, identifier_id: entry})
@@ -839,6 +864,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       op = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 20, "Ann's") | gallery.gallery_objects]})
       {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
       assert [{nil, "20", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
+    end
+
+    test "one that is picked a second time has a place in a ref with the id of the first", %{gallery: gallery} do
+      data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{}}
+
+      rows = [
+        entry_block("a", 1, refs: [%Ref{id: 3, uid: "ref", name: "it", data: data, gallery_id: 9, gallery: gallery}])
+      ]
+
+      op = pictures(rows, gallery, %{gallery | gallery_objects: gallery.gallery_objects ++ [object(nil, 20, "Ann's")]})
+      {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
+      assert [{3, _, _}, {4, _, _}, {nil, "20", "Ann's"}] = shown(state)
     end
 
     test "one that is picked again after the saved one of its image leaves that as it is", %{rows: rows, gallery: gallery} do
