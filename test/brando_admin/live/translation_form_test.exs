@@ -1363,9 +1363,19 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     def first_block_uid(c), do: hd(load(c.target.id).entry_blocks).block.uid
 
+    # It stops by itself once its last editor has left, so it may be gone by now
     def stop_session(c) do
-      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")),
-        do: GenServer.stop(pid, :normal)
+      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")) do
+        ref = Process.monitor(pid)
+
+        try do
+          GenServer.stop(pid, :normal)
+        catch
+          :exit, {:noproc, _} -> :ok
+        end
+
+        assert_receive {:DOWN, ^ref, _, _, _}
+      end
     end
 
     # The source adds another block and changes the year again.
@@ -2612,7 +2622,8 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     await_selector(view, "input[name='article[year]'][value='2030']")
     saved = load(c.target.id)
     assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
-    stop_session(c)
+    # A form that is still open when its session ends begins another
+    kill_live(view)
   end
 
   # Translate with AI reads the work of the version the form holds, and
