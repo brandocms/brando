@@ -188,18 +188,22 @@ defmodule Brando.EditSession.Recovery do
       {edits, draft} = edits(draft, now)
       moves = moves(draft, &saved?.(account, &1))
       payload = payload.(account, there(draft, now))
+      recovery = put_in(recovery.drafts[account], draft)
 
-      if edits == [] and moves == %{} and not other_gone?(draft, payload) do
-        {[], put_in(recovery.drafts[account], draft)}
-      else
-        # A payload by itself is later than the one before it all the same
-        recovery = if edits == [], do: %{recovery | next: recovery.next + 1}, else: recovery
-        held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
-        flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
-        flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
-        {[flush], put_in(recovery.drafts[account], %{draft | held: held})}
-      end
+      if edits != [] or moves != %{} or other_gone?(draft, payload),
+        do: flush(recovery, account, header, {edits, moves, payload}),
+        else: {[], recovery}
     end)
+  end
+
+  defp flush(recovery, account, header, {edits, moves, payload}) do
+    draft = recovery.drafts[account]
+    # A payload by itself is later than the one before it all the same
+    recovery = if edits == [], do: %{recovery | next: recovery.next + 1}, else: recovery
+    held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
+    flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
+    flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
+    {[flush], put_in(recovery.drafts[account].held, held)}
   end
 
   # Where a draft has edits, those that are kept too
