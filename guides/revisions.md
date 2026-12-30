@@ -214,7 +214,9 @@ them. You can copy its text or download it as JSON. **Restore recovery copy**
 makes your changes in the editor again and leaves everything else as it is now.
 **Continue without restoring** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
-another tab or for a colleague isn't offered: it is in that form already.
+another tab or for a colleague isn't offered: it is in that form already. A form
+you have open shows the prompt too, when a colleague saves without a block or a
+row you had changes in and you have nothing else unsaved.
 
 A copy is yours alone. It opens only while you may edit the entry, and leaves
 out a field, language or row your form no longer lets you edit.
