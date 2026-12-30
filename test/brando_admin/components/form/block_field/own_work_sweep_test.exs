@@ -385,30 +385,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # The form names captions that were stored without a name by their pictures, when
   # one of them changes
   defp with_named_captions(%{refs: [_ | _] = refs} = now, before) do
-    name = fn caption, gallery ->
-      picture = Enum.find(rows(gallery || %{}, :gallery_objects), &(to_string(&1.image_id) == caption.object_id))
-      %{caption | uid: caption.uid || GalleryObjectOverride.object_uid(picture || %{image_id: caption.object_id})}
-    end
-
-    refs =
-      for ref <- refs do
-        case ref do
-          %{data: %{type: "gallery", data: %{gallery_object_overrides: [_ | _] = captions}}} ->
-            same? = Enum.any?(before.refs, &match?(%{data: %{data: %{gallery_object_overrides: ^captions}}}, &1))
-
-            if same?,
-              do: ref,
-              else: put_in(ref.data.data.gallery_object_overrides, Enum.map(captions, &name.(&1, ref.gallery)))
-
-          _ ->
-            ref
-        end
-      end
-
-    %{now | refs: refs}
+    was = for %{data: %{data: %{gallery_object_overrides: captions}}} <- before.refs, do: captions
+    %{now | refs: Enum.map(refs, &name_captions(&1, was))}
   end
 
   defp with_named_captions(now, _before), do: now
+
+  defp name_captions(%{data: %{type: "gallery", data: %{gallery_object_overrides: [_ | _] = captions}}} = ref, was) do
+    name = fn caption ->
+      picture = Enum.find(rows(ref.gallery || %{}, :gallery_objects), &(to_string(&1.image_id) == caption.object_id))
+      %{caption | uid: caption.uid || GalleryObjectOverride.object_uid(picture || %{image_id: caption.object_id})}
+    end
+
+    if captions in was, do: ref, else: put_in(ref.data.data.gallery_object_overrides, Enum.map(captions, name))
+  end
+
+  defp name_captions(ref, _was), do: ref
 
   defp insert(c, state, parent) do
     params = block_params(c, c.content.())
@@ -1009,24 +1001,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp value_at(nil, _address, _names), do: :error
 
   defp value_at(block, address, names) do
-    addresses = [address, Enum.map(address, &Map.get(names, &1, &1))]
-
-    # A caption is named by its uid, or by its image as in the leaves (`names/3`)
-    by_image = &{"uid", with([{"uid", name}] <- names([&1], "gallery_object_overrides", nil), do: name)}
-
-    Enum.find_value(addresses, :error, fn address ->
-      with [{"gallery_object_overrides", name}] <- for({"gallery_object_overrides", _} = step <- address, do: step),
-           {above, [_ | below]} = Enum.split_while(address, &(not match?({"gallery_object_overrides", _}, &1))),
-           {:ok, captions} when is_list(captions) <- Ops.fetch_part(block, above ++ ["gallery_object_overrides"]),
-           %{} = caption <- Enum.find(captions, &({"uid", &1["uid"]} == name or by_image.(&1) == name)),
-           {:ok, value} <- Ops.fetch_part(caption, below) do
-        {:ok, plain(value)}
-      else
-        [] -> with({:ok, value} <- Ops.fetch_part(block, address), do: {:ok, plain(value)}, else: (_ -> nil))
-        _ -> nil
+    Enum.find_value([address, Enum.map(address, &Map.get(names, &1, &1))], :error, fn address ->
+      case Enum.split_while(address, &(not match?({"gallery_object_overrides", _}, &1))) do
+        {_address, []} -> found(Ops.fetch_part(block, address))
+        {above, [{key, name} | below]} -> found(in_caption(Ops.fetch_part(block, above ++ [key]), name, below))
       end
     end)
   end
+
+  defp found({:ok, value}), do: {:ok, plain(value)}
+  defp found(:error), do: nil
+
+  # A caption is named by its uid, or by its image as in the leaves (`names/3`)
+  defp in_caption({:ok, [_ | _] = captions}, name, below) do
+    named? = &({"uid", &1["uid"]} == name or names([&1], "gallery_object_overrides", nil) == [name])
+    with(%{} = caption <- Enum.find(captions, :error, named?), do: Ops.fetch_part(caption, below))
+  end
+
+  defp in_caption(_captions, _name, _below), do: :error
 
   defp saved_names(rows) do
     for {_uid, block} <- BlockIdentity.index(rows),

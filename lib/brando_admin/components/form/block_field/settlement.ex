@@ -812,8 +812,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   defp with_captions_named(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
-    objects = with(%{"gallery_objects" => objects} <- ref["gallery"], do: objects, else: (_ -> []))
-    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, List.wrap(objects)))
+    objects = (ref["gallery"] || %{})["gallery_objects"] || []
+    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, objects))
   end
 
   defp with_captions_named(ref), do: ref

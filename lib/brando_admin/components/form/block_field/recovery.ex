@@ -701,20 +701,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     address = address(field, stored)
 
     case {Ops.fetch_part(before, address), Ops.fetch_part(now, address)} do
-      {same, same} ->
-        [field]
-
-      {_, :error} ->
-        []
-
-      {_, {:ok, value}} ->
-        if saved_part(stored, address) == value, do: [], else: [%{field | "value" => named(value, field)}]
+      {same, same} -> [field]
+      {_, :error} -> []
+      {_, {:ok, value}} -> if saved_part(stored, address) == value, do: [], else: [with_value(field, value)]
     end
   end
 
   # The order of a list is the names of its rows
-  defp named(rows, %{"was" => _, "at" => at}), do: Enum.map(rows, &Ops.identity_only(&1, List.last(at)))
-  defp named(value, _field), do: value
+  defp with_value(%{"was" => _, "at" => at} = field, rows),
+    do: %{field | "value" => Enum.map(rows, &Ops.identity_only(&1, List.last(at)))}
+
+  defp with_value(field, value), do: %{field | "value" => value}
 
   @doc """
   The ops that make the work in `values`, by block uid, again on `now`, what the
@@ -891,8 +888,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     if(in_place?(value, uid, now), do: [], else: placement(value, uid, now, ctx)) ++ set(parts, uid, now, shown)
   end
 
-  # The block as it is saved, as it is told by what there is of it, and as it is
-  # shown
+  # The block as it is saved, as what there is of it tells, and as it is shown
   defp there(uid, now, ctx) do
     saved = if block = ctx.saved[uid], do: Settlement.block_params(block), else: %{}
     # A colleague's block that isn't saved is told by what the session has
@@ -1080,17 +1076,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp pieces(%{"at" => at, "value" => %{} = value} = part, saved, shown) do
     there = saved_part(shown, at)
-    row? = is_tuple(List.last(at)) or (List.last(at) == "gallery" and value["id"] == nil and there["id"] == nil)
+    unsaved? = List.last(at) == "gallery" and value["id"] == nil and there["id"] == nil
 
-    if row? and is_map(there) do
-      # What is in a row that hasn't changed hasn't either
-      was = saved_part(saved, at)
-      same? = was != nil and checksum(at, was) == part["base"]
+    if is_map(there) and (unsaved? or is_tuple(List.last(at))) do
+      others =
+        for {at, other} <- differences(value, there, at), other not in [:only_there, :no_place], do: part(at, other)
 
-      for {at, other} <- differences(value, there, at), other not in [:only_there, :no_place] do
-        base = if same?, do: checksum(at, saved_part(saved, at)), else: part["base"]
-        part |> Map.take(["kind", "beside"]) |> Map.put("base", base) |> Map.merge(part(at, other))
-      end
+      for piece <- others, do: part |> Map.take(["kind", "beside"]) |> Map.merge(piece) |> put_base(part, saved)
     else
       [part]
     end
@@ -1098,10 +1090,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp pieces(part, _saved, _shown), do: [part]
 
+  # What is in a row that hasn't changed hasn't either
+  defp put_base(%{"at" => at} = piece, %{"at" => row, "base" => base}, saved) do
+    was = saved_part(saved, row)
+    same? = was != nil and checksum(row, was) == base
+    Map.put(piece, "base", if(same?, do: checksum(at, saved_part(saved, at)), else: base))
+  end
+
   defp overtaken?(_part, _stored, _marks, %{unasked?: false}), do: false
 
   defp overtaken?(%{"at" => at} = part, stored, marks, %{account: account}) do
-    saved = with {:there, at} <- find(at, stored, part["beside"] || []), do: saved_part(stored, at), else: (_ -> nil)
+    found = find(at, stored, part["beside"] || [])
+    saved = if match?({:there, _at}, found), do: saved_part(stored, elem(found, 1))
     changed? = not is_tuple(List.last(at)) and part["base"] != checksum(at, saved)
     operations = marks[at]
     changed? or (operations != nil and not by?(operations, account))
