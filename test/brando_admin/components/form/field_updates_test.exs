@@ -450,7 +450,7 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     test "is in the row also when the list is drawn again for something around it" do
       field = fn title, errors -> %{document([title]) | errors: errors, options: [drawn: 1]}[:rows] end
       edit = fn socket, field -> Subform.update(%{edited: field, same_rows?: true}, socket) end
-      {:ok, socket} = %Socket{} |> assign(field: field.("Old", []), rows: []) |> edit.(field.("Old", []))
+      {:ok, socket} = %Socket{} |> assign(field: field.("Old", []), keyed?: true, rows: []) |> edit.(field.("Old", []))
       {:ok, socket} = socket |> Phoenix.LiveView.Utils.clear_changed() |> edit.(field.("Typed", []))
       refute changed?(socket, :rows)
       refute changed?(socket, :heading)
@@ -472,7 +472,7 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
       assert socket.assigns.row[:title].value == "Typed"
 
       field = fn titles, number -> drawn(document(titles), number)[:rows] end
-      socket = assign(%Socket{}, field: field.(["Replaced"], 2))
+      socket = assign(%Socket{}, field: field.(["Replaced"], 2), keyed?: true)
       {:ok, socket} = Subform.update(%{edited: field.(["Old", "Old"], 1), same_rows?: false}, socket)
       assert titles(socket.assigns.field.form) == ["Replaced"]
       {:ok, socket} = Subform.update(%{edited: field.(["Replaced", "Added"], 2), same_rows?: false}, socket)
