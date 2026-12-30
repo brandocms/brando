@@ -41,7 +41,9 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.Forms, as: BlueprintForms
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.Blocks
+  alias Brando.Drafts.Restore
   alias Brando.EditSession
+  alias Brando.EntryDocument
   alias Brando.Images
   alias Brando.LivePreview
   alias Brando.Tracing
@@ -1041,17 +1043,17 @@ defmodule BrandoAdmin.Components.Form do
 
     %{schema: schema, entry: entry, current_user: current_user, form_blueprint: blueprint} = socket.assigns
     block_assocs = Enum.map(blueprint.blocks, &:"entry_#{&1.name}")
-    params = revision_entry |> Brando.Revisions.restore_params(entry, current_user, blueprint) |> Map.drop(block_assocs)
+    params = restore_params(socket, revision_entry)
 
     changeset =
       entry
-      |> schema.changeset(params, current_user)
+      |> schema.changeset(Map.drop(params, block_assocs), current_user)
       |> Map.put(:action, :validate)
 
     socket =
       socket
       |> assign(:working_copy, Map.get(message, :revision))
-      |> SharedText.open_copy()
+      |> SharedText.open_copy(revision_entry, params)
       |> join_text()
       |> enter_copy(revision_entry, open?: true, reread?: reread?)
 
@@ -1059,7 +1061,7 @@ defmodule BrandoAdmin.Components.Form do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "load_working_copy",
-        entry_blocks: Map.get(revision_entry, :"entry_#{field}", [])
+        entry_blocks: revision_blocks(revision_entry, field)
       )
     end
 
@@ -1731,8 +1733,10 @@ defmodule BrandoAdmin.Components.Form do
   defp load_translation(socket, how, moment) do
     if socket.assigns.translation.applied_version_id && Translation.changes?(socket.assigns) &&
          not kept_from_older_save?(socket, how) do
-      case Translation.restore_changeset(socket) do
-        {:ok, changeset, socket} ->
+      %{entry: entry, form_blueprint: blueprint, current_user: user, translation: %{payload: version}} = socket.assigns
+
+      case Restore.prepare_version(version, entry, blueprint, user) do
+        {:ok, changeset, _issues} ->
           socket = socket |> reset_locked_values() |> put_locked_values(changeset)
           previous = socket.assigns.form.source
 
@@ -5240,6 +5244,7 @@ defmodule BrandoAdmin.Components.Form do
               has_meta?={@has_meta?}
               has_revisioning?={@has_revisioning?}
               status_revisions={@status_revisions}
+              working_copy={@working_copy}
               has_scheduled_publishing?={@has_scheduled_publishing?}
               has_alternates?={@has_alternates?}
               body_tabs={@body_tabs}
@@ -8348,11 +8353,16 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # Each block field makes its own again. Returns how many do.
+  # Each block field makes its own again. A working copy has all of them in its
+  # session, also one without edits. Returns how many answer.
   defp restore_blocks(socket, %{id: source, payload: payload}, blocks, revision, opts) do
-    blocks = Map.take(blocks, Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name)))
+    fields =
+      for %{name: name} <- socket.assigns.form_blueprint.blocks,
+          edits = Map.get(blocks, to_string(name), %{}),
+          revision || edits != %{},
+          do: {name, edits}
 
-    for {field, edits} <- blocks do
+    for {field, edits} <- fields do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "restore_edits",
@@ -8364,7 +8374,7 @@ defmodule BrandoAdmin.Components.Form do
       )
     end
 
-    map_size(blocks)
+    length(fields)
   end
 
   defp restore_rows(socket, %{"own" => []}), do: {socket, [], []}
@@ -8404,7 +8414,7 @@ defmodule BrandoAdmin.Components.Form do
     socket =
       if(reread?, do: read_entry_again(socket), else: socket)
       |> assign(:working_copy, working_copy["revision"])
-      |> SharedText.open_copy(working_copy)
+      |> SharedText.open_copy(revision, restore_params(socket, revision), working_copy)
       |> join_text()
       |> enter_copy(revision, open?: true, reread?: reread?)
       |> show_revision(revision)
@@ -8454,7 +8464,7 @@ defmodule BrandoAdmin.Components.Form do
         copy: copy,
         open?: opts[:open?] == true,
         reread?: opts[:reread?] == true,
-        revision_blocks: Map.get(revision || %{}, :"entry_#{field}") || []
+        revision_blocks: revision_blocks(revision, field)
       )
     end
 
@@ -8914,7 +8924,7 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
-          |> SharedText.open_copy(working_copy)
+          |> SharedText.open_copy(revision_entry, restore_params(socket, revision_entry), working_copy)
           |> assign(:working_copy, working_copy["revision"])
           |> join_text()
           |> enter_copy(revision_entry, open?: true, reread?: true)
@@ -8950,7 +8960,7 @@ defmodule BrandoAdmin.Components.Form do
 
       message =
         if working_copy,
-          do: Keyword.put(message, :working_copy, Map.get(revision_entry || %{}, :"entry_#{field.name}") || []),
+          do: Keyword.put(message, :working_copy, revision_blocks(revision_entry, field.name)),
           else: message
 
       send_update(BlockField, message)
@@ -8999,9 +9009,13 @@ defmodule BrandoAdmin.Components.Form do
   # The revision a recovered working copy is of, cast onto the entry
   defp revised_changeset(_socket, nil), do: nil
 
-  defp revised_changeset(%{assigns: %{schema: schema, entry: entry, current_user: user} = assigns}, revision_entry),
-    do:
-      schema.changeset(entry, Brando.Revisions.restore_params(revision_entry, entry, user, assigns.form_blueprint), user)
+  defp revised_changeset(%{assigns: %{schema: schema, entry: entry, current_user: user}} = socket, revision_entry),
+    do: schema.changeset(entry, restore_params(socket, revision_entry), user)
+
+  defp restore_params(_socket, nil), do: nil
+
+  defp restore_params(%{assigns: %{entry: entry, current_user: user, form_blueprint: blueprint}}, revision_entry),
+    do: Brando.Revisions.restore_params(revision_entry, entry, user, blueprint)
 
   # A recovered working copy's locked fields are the revision's, as its
   # locked values are (`put_revision_locked_values/2`): the copy holds what
@@ -9092,6 +9106,15 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp working_copy_revision(_socket, _working_copy), do: nil
+
+  # The blocks a revision has in a block field, nil for one from before the
+  # field (`Brando.EntryDocument`) and for a revision that is gone
+  defp revision_blocks(nil, _field), do: nil
+
+  defp revision_blocks(revision, field) do
+    key = :"entry_#{field}"
+    if EntryDocument.held?(revision, key), do: Map.get(revision, key)
+  end
 
   # A synchronized translation is checked against the version its editor
   # worked from before it is written (`Brando.Translations.check_target_save/4`).

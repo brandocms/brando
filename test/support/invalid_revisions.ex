@@ -8,6 +8,7 @@ defmodule Brando.InvalidRevisions do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.EntryDocument
   alias Brando.Factory
   alias Brando.Pages
   alias Brando.Pages.Page
@@ -26,15 +27,14 @@ defmodule Brando.InvalidRevisions do
         limit: 1
 
     %{revision: revision, encoded_entry: encoded} = Repo.one!(query)
-    entry = :erlang.binary_to_term(encoded)
-    invalid = %{entry | vars: Enum.map(entry.vars, &%{&1 | label: nil})}
+    {:ok, invalid} = EntryDocument.rewrite(encoded, &%{&1 | vars: Enum.map(&1.vars, fn var -> %{var | label: nil} end)})
 
     {1, _} =
       Repo.update_all(
         from(r in Revision,
           where: r.entry_type == ^to_string(Page) and r.entry_id == ^page.id and r.revision == ^revision
         ),
-        set: [encoded_entry: Brando.Utils.term_to_binary(invalid)]
+        set: [encoded_entry: invalid]
       )
 
     {:ok, page} = Pages.update_page(page.id, %{title: "Changed since"}, user)

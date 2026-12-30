@@ -98,14 +98,11 @@ defmodule Brando.Impact.Dynamic do
     entry = saved |> schema.changeset(params, user) |> with_refused() |> Brando.Utils.apply_changes_recursively()
 
     # As in the editor's working copy, block trees belong to the revision
-    blocks = for %{name: name} <- form.blocks, field = :"entry_#{name}", EntryDocument.held?(document, field), do: field
-
-    unsaid =
-      Enum.reject(schema.__schema__(:fields) ++ EntryDocument.relations(schema), &EntryDocument.held?(document, &1))
+    blocks = for %{name: name} <- form.blocks, do: :"entry_#{name}"
 
     entry
     |> Map.merge(document |> EntryDocument.fill(current) |> Map.take(blocks))
-    |> Map.merge(Map.take(current, unsaid))
+    |> Map.merge(Map.take(current, EntryDocument.unsaid(document)))
     |> EntryDocument.with_references()
   end
 

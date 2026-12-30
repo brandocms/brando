@@ -4,12 +4,14 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   use Gettext, backend: Brando.Gettext
 
   alias Brando.Blueprint.ErrorTranslator
+  alias Brando.EntryDocument
   alias BrandoAdmin.Authorization
   alias BrandoAdmin.Components.Activity, as: Events
   alias BrandoAdmin.Components.Activity.Comparison
   alias BrandoAdmin.Components.Button
   alias BrandoAdmin.Components.CircleDropdown
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.SharedText
@@ -36,9 +38,24 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
      |> assign_new(:activity, fn -> nil end)
      |> assign_new(:comparison, fn -> nil end)
      |> assign_new(:show_publish_at, fn -> nil end)
-     |> assign_new(:preview_revision, fn -> nil end)
-     |> assign_new(:revision_data, fn -> AsyncResult.loading() end)}
+     |> assign_new(:revision_data, fn -> AsyncResult.loading() end)
+     |> assign_copy()}
   end
+
+  # The revision's working copy that the form shows (`:working_copy`, its
+  # number), and the fields the entry got after that was stored. Read once the
+  # drawer is open.
+  defp assign_copy(%{assigns: %{working_copy: number, status: :open}} = socket) when not is_nil(number) do
+    if match?(%{number: ^number}, socket.assigns[:copy]) do
+      socket
+    else
+      document = document(socket, number)
+      older_than = if document, do: older_than(document, socket.assigns.form_blueprint)
+      assign(socket, :copy, %{number: number, older_than: older_than})
+    end
+  end
+
+  defp assign_copy(socket), do: assign(socket, :copy, nil)
 
   def render(assigns) do
     ~H"""
@@ -89,6 +106,15 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           </p>
         </:info>
 
+        <div :if={@copy} class="revision-preview-notice" role="status">
+          {gettext("Revision %{revision} is loaded as an unsaved working copy.", revision: @copy.number)}
+          <span :if={@copy.older_than}>
+            {gettext("It is from before these fields, which keep what the entry has now: %{fields}.",
+              fields: @copy.older_than
+            )}
+          </span>
+        </div>
+
         <.activity
           :if={@status == :open and @tab == :activity}
           id={"#{@id}-activity"}
@@ -99,13 +125,6 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         />
 
         <%= if @status == :open and @tab == :revisions do %>
-          <div :if={@preview_revision} class="revision-preview-notice" role="status">
-            {gettext(
-              "Revision %{revision} is loaded as an unsaved working copy.",
-              %{revision: @preview_revision}
-            )}
-          </div>
-
           <.async_result :let={data} assign={@revision_data}>
             <:loading>
               <div class="revisions-loading" role="status">
@@ -510,7 +529,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           revision_entry: decoded_entry
         )
 
-        {:noreply, assign(socket, :preview_revision, revision_number)}
+        {:noreply, socket}
 
       {:error, {:revision, reason}} ->
         {:noreply, alert_error(socket, Brando.Revisions.unreadable_message(reason))}
@@ -523,7 +542,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   def handle_event("activate_revision", %{"value" => revision_number}, socket) do
     # `set_entry_to_revision/5` restores these colours empty, and what is
     # locked for the user not at all
-    {cleared, locked} = left_out(socket, revision_number)
+    {cleared, locked} = left_out(socket, document(socket, revision_number))
 
     case restore(socket, revision_number) do
       {:ok, new_entry} ->
@@ -539,13 +558,20 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
          socket
          |> warn_cleared_colors(cleared)
          |> warn_not_restored(locked)
-         |> assign(:preview_revision, nil)
          |> load_revisions()
          |> load_activity()}
 
       {:error, reason} ->
         {:noreply, alert_error(socket, activation_error(socket, reason))}
     end
+  end
+
+  # The form's fields the entry got after the revision was stored, in words
+  defp older_than(%schema{} = document, blueprint) do
+    unsaid = document |> EntryDocument.unsaid() |> MapSet.new(&to_string/1)
+    fields = for name <- Drafts.input_names(blueprint), key <- [name, name <> "_id"], key in unsaid, uniq: true, do: name
+    blocks = for %{name: name} <- blueprint.blocks, "entry_#{name}" in unsaid, do: to_string(name)
+    Events.names_phrase(schema, fields ++ blocks)
   end
 
   # Postgres cancelled the restore to break a wait on the same rows (an
@@ -815,15 +841,18 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   defp schedule_error({:revision, reason}), do: Brando.Revisions.unreadable_message(reason)
   defp schedule_error(_reason), do: gettext("Scheduled publishing could not be updated.")
 
-  defp left_out(socket, revision_number) do
+  defp document(socket, revision_number) do
     case Brando.Revisions.get_document(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
-      {:ok, {_revision, document}} ->
-        {document, cleared} = Brando.Color.clear_invalid(document)
-        {cleared, not_restored(socket, document)}
-
-      _ ->
-        {[], []}
+      {:ok, {_revision, document}} -> document
+      _ -> nil
     end
+  end
+
+  defp left_out(_socket, nil), do: {[], []}
+
+  defp left_out(socket, document) do
+    {document, cleared} = Brando.Color.clear_invalid(document)
+    {cleared, not_restored(socket, document)}
   end
 
   defp not_restored(%{assigns: %{current_user: user, form_blueprint: form}}, document),

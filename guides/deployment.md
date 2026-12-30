@@ -1161,6 +1161,13 @@ florist prod rollback --restore-db
 Restores the database backup that was taken before the deployment you're rolling
 back from.
 
+### Stored versions of entries
+
+With `config :brando, store_entry_documents: true`, revisions, pending translations and applied proposals
+are stored in a format that older Brando releases can't read. Turn it on in a deploy of its own, once every
+node, job worker and rollback target runs a release that reads it. [The stored
+format](revisions.md#the-stored-format) says what a rollback past that costs.
+
 ### Pinning releases
 
 Prevent a release from being cleaned up (Florist keeps the last 5 by default):

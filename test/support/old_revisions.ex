@@ -11,6 +11,7 @@ defmodule Brando.OldRevisions do
 
   alias Brando.Content.Block
   alias Brando.Content.TableRow
+  alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.Revisions.Revision
 
@@ -21,8 +22,7 @@ defmodule Brando.OldRevisions do
         where: r.entry_type == ^to_string(entry.__struct__) and r.entry_id == ^entry.id and r.revision == ^revision_number
       )
 
-    encoded = Repo.one!(from(r in query, select: r.encoded_entry))
-    old = encoded |> :erlang.binary_to_term() |> forget() |> Brando.Utils.term_to_binary()
+    {:ok, old} = from(r in query, select: r.encoded_entry) |> Repo.one!() |> EntryDocument.rewrite(&forget/1)
     {1, _} = Repo.update_all(query, set: [encoded_entry: old])
     :ok
   end

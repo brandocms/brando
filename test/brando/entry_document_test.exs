@@ -7,12 +7,17 @@ defmodule Brando.EntryDocumentTest do
   alias Brando.Content.Transfer.Catalog
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.Images.Image
   alias Brando.Pages.Page
   alias Brando.Repo
   alias Brando.Revisions
   alias Brando.StoredVersions, as: Stored
   alias Brando.SyncTest.Article
+  alias Brando.SyncTest.ArticleAuthorLink
+  alias Brando.SyncTest.ArticleItem
+  alias Brando.SyncTest.ArticleItemModule
 
   # A type of a site's own, whose values are any Erlang term
   defmodule Term do
@@ -69,6 +74,135 @@ defmodule Brando.EntryDocumentTest do
       assert [harbour, beach] == [Stored.image_id(0), Stored.image_id(1)]
       assert [%{gallery: %{gallery_objects: [_]}, entry_blocks: []}] = document.author.links
       assert EntryDocument.differing(document, c.load.()) == []
+    end
+
+    test "is loaded in as many queries for many rows as for few", c do
+      load = fn -> Article |> Repo.get!(Stored.article_id()) |> EntryDocument.complete() end
+      few = queries(load)
+      %{items: [item | _], author: %{id: author_id}} = c.load.()
+
+      for n <- 1..20 do
+        picks = [%ArticleItemModule{module_id: hd(item.item_modules).module_id, sequence: 0}]
+        Repo.insert!(%ArticleItem{article_id: item.article_id, label: "#{n}", sequence: n + 1, item_modules: picks})
+
+        gallery = %Gallery{
+          config_target: "default",
+          gallery_objects: [%GalleryObject{image_id: item.cover_id, sequence: 0}]
+        }
+
+        Repo.insert!(%ArticleAuthorLink{author_id: author_id, label: "#{n}", gallery: gallery})
+      end
+
+      assert queries(load) == few
+      assert %{items: items, author: %{links: links}} = load.()
+      assert Enum.all?(items, &match?([%{module_id: _}], &1.item_modules))
+      assert Enum.map(links, & &1.label) == Enum.map(1..20, &to_string/1) ++ ["Example Hotel"]
+      assert Enum.all?(links, &match?(%{gallery: %{gallery_objects: [_]}}, &1))
+    end
+
+    test "tells for a field, a row and a field in a row whether it says anything of it", c do
+      {:ok, document} = c.load.() |> EntryDocument.encode() |> EntryDocument.decode(Article, Stored.article_id())
+      [one, two] = document.items
+      [%{block: story} | _] = document.entry_blocks
+      author = Map.delete(document.author, :links)
+
+      document = %{
+        Map.drop(document, [:subtitle, :quotes])
+        | items: [Map.drop(one, [:link, :item_modules])],
+          author: author
+      }
+
+      item = &[:items, {:id, to_string(&1.id)} | &2]
+
+      for said <- [
+            [:title],
+            [:items],
+            item.(one, []),
+            item.(one, [:label]),
+            # Gone, or never there
+            item.(two, [:link]),
+            [:items, {:id, nil}, :link],
+            [:author, {:id, "another"}, :name],
+            [:photos, {:id, "another"}, :gallery_objects, {:id, "another"}, :config]
+          ],
+          do: assert({said, EntryDocument.says?(document, said)} == {said, true})
+
+      for unsaid <- [
+            [:subtitle],
+            [:quotes, {:id, "1"}, :text],
+            item.(one, [:link]),
+            item.(one, [:item_modules, {:id, "1"}, :module_id]),
+            [:author, {:id, "another"}, :links]
+          ],
+          do: assert({unsaid, EntryDocument.says?(document, unsaid)} == {unsaid, false})
+
+      # A block names its fields as its form does
+      %{refs: [%{uid: uid} = ref | _]} = story
+      text = ["refs", {"uid", uid}, "data", "data", "text"]
+      assert EntryDocument.says?(story, text)
+      older = %{Map.delete(story, :anchor) | refs: [update_in(ref.data.data, &Map.delete(&1, :text))]}
+      refute EntryDocument.says?(older, text)
+      refute EntryDocument.says?(older, ["anchor"])
+
+      # A text has no field for what a picture is described with
+      assert EntryDocument.says?(story, ["refs", {"uid", uid}, "data", "data", "alt"])
+
+      # The params that restore a version have all that is written
+      params = %{title: "Then", items: [%{"id" => one.id, "label" => "A"}], author: %{id: 1, name: "Ada"}}
+
+      for said <- [[:title], item.(one, [:label]), item.(two, [:link]), [:author, {:id, "2"}, :name]],
+          do: assert({said, EntryDocument.says?(params, said)} == {said, true})
+
+      for unsaid <- [[:unpublish_at], item.(one, [:link]), [:author, {:id, "1"}, :links]],
+          do: assert({unsaid, EntryDocument.says?(params, unsaid)} == {unsaid, false})
+
+      # A revision that is gone lacks nothing
+      assert EntryDocument.says?(nil, [:subtitle])
+    end
+
+    # An import keeps the fingerprint of what it wrote. A row that is written
+    # again without a change comes last in the table.
+    test "has the rows of each row in one order, whatever the table's is", c do
+      %{items: [one, two], author: %{id: author_id}} = c.load.()
+      %{module_id: module_id} = hd(one.item_modules)
+      Repo.delete_all(ArticleItemModule)
+      Repo.delete_all(from(l in ArticleAuthorLink, where: l.author_id == ^author_id))
+
+      for {sequence, item} <- [{2, one}, {1, two}, {1, one}, {2, two}],
+          do: Repo.insert!(%ArticleItemModule{item_id: item.id, module_id: module_id, sequence: sequence})
+
+      links = for label <- ~w(first second), do: Repo.insert!(%ArticleAuthorLink{author_id: author_id, label: label})
+      fingerprint = EntryCodec.fingerprint(c.load.())
+      Repo.update_all(from(l in ArticleAuthorLink, where: l.id == ^hd(links).id), set: [label: "first"])
+      Repo.update_all(from(p in ArticleItemModule, where: p.sequence == 1), set: [module_id: module_id])
+
+      entry = c.load.()
+      assert for(item <- entry.items, do: Enum.map(item.item_modules, & &1.sequence)) == [[1, 2], [1, 2]]
+      assert Enum.map(entry.author.links, & &1.label) == ["first", "second"]
+      assert EntryCodec.fingerprint(entry) == fingerprint
+    end
+
+    test "of several entries is stored with their rows read together" do
+      put_test_env(:store_entry_documents, true)
+      entries = for id <- [Stored.article_id(), Stored.translation_id()], do: Repo.get!(Article, id)
+
+      assert queries(fn -> EntryDocument.store(entries) end) == queries(fn -> EntryDocument.store(hd(entries)) end)
+      assert EntryDocument.store(entries) == Enum.map(entries, &EntryDocument.store/1)
+    end
+
+    # As a form stores an entry it has not saved: a new row has no id to load by
+    test "gives a row nothing that another one has", c do
+      %{items: [item, _], author: author} = article = c.load.()
+      picks = item.item_modules
+      items = [%ArticleItem{label: "A", item_modules: picks}, %ArticleItem{label: "B"}, %{item | item_modules: []}, item]
+      gallery = fn objects -> %{hd(author.links).gallery | gallery_objects: objects} end
+      not_loaded = %ArticleAuthorLink{}.gallery
+      [link] = author.links
+      links = [%{link | id: 1, gallery: gallery.([])}, %{link | id: 2, gallery: not_loaded}]
+
+      entry = EntryCodec.preload(%{article | items: items, author: %{author | links: links}})
+      assert Enum.map(entry.items, & &1.item_modules) == [picks, [], [], picks]
+      assert [%{gallery: %{gallery_objects: []}}, %{gallery: %{gallery_objects: [_]}}] = entry.author.links
     end
 
     test "is refused by a release from before documents, and one of a later format by this", c do

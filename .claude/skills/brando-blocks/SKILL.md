@@ -777,7 +777,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   Form `:load_working_copy`) is unsaved CHANGES on top of the current rows — never the
   form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
   saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
-  `restore_draft/4` (blocks the entry lost come back with fresh uids). A copy's diffs hold only what
+  `restore_draft/4` (blocks the entry lost come back with fresh uids). A block field the
+  revision is from before comes as nil, and keeps the entry's rows: an empty list empties it. A copy's diffs hold only what
   the revision has otherwise than the rows (`only_changes/3`): a whole block would put the rest
   back over what a colleague saves there. The Form takes ALL its BlockFields along when it leaves
   the entry's session for the copy's (`enter_copy/3` → `"enter_copy"`, answered with
@@ -791,11 +792,16 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
   same boundary. A server restart does not for the blocks: a colleague's page sends its
-  changes again as new operations, which count as made since. When the copy is saved, or its revision activated,
+  changes again as new operations, which count as made since. Operations on what
+  the revision says nothing of aren't replaced: a block field, a column of a block or of its rows,
+  a key in a ref's data (`EntryDocument.says?/2`). Nor are those on markup when the copy is of
+  somebody whose save puts it back (`RefGuard.without_markup/1`). In a block, ref or variable it lacks they are, as
+  the copy takes that out. When the copy is saved, or its revision activated,
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both
   sessions from the one write: what it left stays in the copy's own drafts. A synchronized translation's pending
-  version arrives as `restore_draft` with `source: :translation` and is carried onto the
+  version is cast in `Brando.Drafts.Restore.prepare_version/5`, for the form and for a save on the
+  server alike, arrives as `restore_draft` with `source: :translation` and is carried onto the
   field (`{:carry, ...}`) whatever it holds: only the form that took the version for the
   session sends it (`EditSession.take_version/3` → `{:load, id}`); a form joining a session
   that holds a version loads its entry fields alone. Do not bring back a per-field "joined

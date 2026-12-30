@@ -9,6 +9,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
   # which a test's sandbox transaction holds until the test ends
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.{Boundary, Group, Membership, Migration}
@@ -119,6 +120,14 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
     assert_push_event(view, "b:submit", %{})
     view |> form(@form) |> render_submit()
     assert_redirect(view)
+  end
+
+  defp shown(view, path), do: view |> render() |> form_params(@form) |> get_in(["article" | path])
+
+  defp type(view, path, value) do
+    path = ["article" | path]
+    params = view |> render() |> form_params(@form) |> put_in(path, value) |> Map.put("_target", path)
+    view |> element(@form) |> render_change(params)
   end
 
   # Scheduled by `user`, and run once its time has come
@@ -290,6 +299,59 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
         save(view)
         assert items(article) == Enum.zip_with(before, ["A then", "B then"], &put_elem(&1, 0, &2))
         assert quotes(article) == [{"One then", "First"}, {"Two then", "Second"}]
+      end
+
+      # `superuser_rows` locks the links and credits for the editor alone
+      for way <- [:saved, :activated] do
+        test "a superuser's unsaved work in a locked input stays when a working copy is #{way}",
+             %{article: article} = c do
+          [_, b] = article.items
+          then = changed(article, c.superuser)
+          number = revision(%{then | items: [hd(then.items)]}, c.superuser)
+          mine = open(c.editor, article, "superuser_rows")
+          theirs = open(c.superuser, article, "superuser_rows")
+
+          for path <- [["items", "0", "label"], ["items", "0", "link"], ["items", "1", "link"], ["quotes", "0", "credit"]],
+              do: type(theirs, path, "By a superuser")
+
+          await(fn -> shown(mine, ["items", "0", "label"]) == "By a superuser" end)
+          load_working_copy(mine, number)
+          await(fn -> shown(mine, ["items", "0", "label"]) == "A then" end)
+          assert shown(mine, ["items", "0", "link"]) == "https://a.example"
+
+          case unquote(way) do
+            :saved -> save(mine)
+            :activated -> activate(mine, number)
+          end
+
+          await(fn ->
+            [{"A then", "https://a.example"}] == for({label, link, _, _} <- items(article), do: {label, link})
+          end)
+
+          assert Repo.get(SyncTest.ArticleItem, b.id) == nil
+          assert quotes(article) == [{"One then", "First"}, {"Two then", "Second"}]
+
+          await(fn -> shown(theirs, ["items", "0", "label"]) == "A then" end)
+          assert shown(theirs, ["items", "0", "link"]) == "By a superuser"
+          assert shown(theirs, ["quotes", "0", "credit"]) == "By a superuser"
+          # Its row is gone
+          assert shown(theirs, ["items", "1"]) == nil
+        end
+      end
+
+      # `item_entries` has no input for the link, which the revision sets
+      test "work in an input that a working copy's form doesn't show stays too", %{article: article} = c do
+        number = article |> changed(c.superuser) |> revision(c.superuser)
+        mine = open(c.editor, article, "item_entries")
+        theirs = open(c.superuser, article, "superuser_rows")
+        for key <- ["label", "link"], do: type(theirs, ["items", "0", key], "By a superuser")
+        await(fn -> shown(mine, ["items", "0", "label"]) == "By a superuser" end)
+        load_working_copy(mine, number)
+        await(fn -> shown(mine, ["items", "0", "label"]) == "A then" end)
+        save(mine)
+        assert [{"A then", "https://then.example", _, _}, _] = items(article)
+        await(fn -> shown(theirs, ["items", "0", "label"]) == "A then" end)
+        assert shown(theirs, ["items", "0", "link"]) == "By a superuser"
       end
 
       test "a row's own rows are held, and those of a single row", %{article: article} = c do

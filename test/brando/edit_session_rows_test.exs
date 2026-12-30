@@ -510,6 +510,17 @@ defmodule Brando.EditSession.RowsTest do
       by_id = type("id-l", "Link by Bob", list: [:sections, "id-s", :links])
       assert text |> edit(by_id, @bob) |> shown(entry, @links) == [{"new-l", "Link by Bob"}]
     end
+
+    test "is looked up in a stored version by the ids its rows are stored under" do
+      text = nil |> edit(insert("new-s", nil, [], [], [:sections])) |> edit(insert("new-l", nil, [], [], @links))
+      {_, text} = Entry.reserve(text, %{{[:sections], "new-s"} => "s"}, @alice, 1)
+      names = text |> Entry.project() |> Rows.registers() |> Rows.names()
+
+      assert Rows.address(Rows.order(@links), names) == [:sections, {:id, "s"}, :links]
+      assert Rows.address(Rows.member([:sections], "id-7"), names) == [:sections, {:id, "7"}]
+      note = Rows.leaf(@links, "new-l", {:note, "en"})
+      assert Rows.address(note, names) == [:sections, {:id, "s"}, :links, {:id, nil}, :note]
+    end
   end
 
   test "a leaf's text binding follows the row through a removal, its undo and the first save" do

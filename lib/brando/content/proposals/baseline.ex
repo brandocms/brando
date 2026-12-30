@@ -90,7 +90,7 @@ defmodule Brando.Content.Proposals.Baseline do
   @spec document(struct()) :: map()
   def document(entry) do
     entry = EntryDocument.complete(entry)
-    document = entry |> EntryDocument.own(withhold: true) |> EntryDocument.store(withhold: true)
+    document = EntryDocument.store(entry, withhold: true)
     %{document: document, digest: digest(document), fingerprint: EntryCodec.fingerprint(entry)}
   end
 

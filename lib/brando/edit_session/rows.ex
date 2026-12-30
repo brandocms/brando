@@ -67,6 +67,23 @@ defmodule Brando.EditSession.Rows do
   @doc "The entry's own field a row key is under."
   def field({_, [field | _], _, _}), do: field
 
+  @doc """
+  What a row key is of, as `Brando.EntryDocument.says?/2` takes it: each row by the
+  id it is stored under, nil for one that isn't.
+  """
+  def address({_kind, list, row, name}, names) do
+    {steps, _above} =
+      Enum.map_reduce(list ++ List.wrap(row), [], fn
+        field, above when is_atom(field) -> {field, above ++ [field]}
+        row, above -> {{:id, stored_id(above, row, names)}, above ++ [row]}
+      end)
+
+    steps ++ List.wrap(name && column(name))
+  end
+
+  defp stored_id(_list, "id-" <> id, _names), do: id
+  defp stored_id(list, row, names), do: names.ids[{list, row}]
+
   @doc "The schema of the rows at `list` in an entry of `schema`."
   def schema(schema, list) do
     Enum.reduce(shape(list), schema, fn field, schema ->
