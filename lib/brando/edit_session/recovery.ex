@@ -27,9 +27,9 @@ defmodule Brando.EditSession.Recovery do
 
   Each account has one draft per named form. An edit whose `mark` has changed
   since it was last seen gets the next operation number. One that is no longer
-  there has been saved or taken back, and its address is emptied. A draft
-  without edits is closed, and the next edit starts another that goes on from
-  it.
+  there has been saved or taken back, and its address is emptied, but for one
+  that went with what somebody else did (`keep/3`). A draft without edits is
+  closed, and the next edit starts another that goes on from it.
 
   Numbers are given here and not when an edit is written, so that a save can
   name what it collected before that is stored (`collected/3`).
@@ -49,11 +49,22 @@ defmodule Brando.EditSession.Recovery do
   @typedoc """
   One edit as it is now. `mark` changes with it. `read` gives its value, the
   stored value it was made over and its label, and is asked only for an edit
-  that is to be written.
+  that is to be written. `gone?` when it is in something somebody else took out:
+  no save has it. `module` is the one a block follows.
   """
-  @type edit :: %{mark: term(), streams: map(), read: (-> {map(), String.t() | nil, String.t() | nil})}
+  @type edit :: %{
+          required(:mark) => term(),
+          required(:streams) => map(),
+          required(:read) => (-> {map(), String.t() | nil, String.t() | nil}),
+          optional(:gone?) => boolean(),
+          optional(:module) => map()
+        }
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
-  @type payload :: (account(), %{optional(address()) => edit()} -> map())
+  @typedoc """
+  What a draft says beside its edits, given where those are, the module of each
+  block and whether it is `gone?`: somebody else has taken it out.
+  """
+  @type payload :: (account(), %{optional(address()) => %{module: map() | nil, gone?: boolean()}} -> map())
   @type t :: %__MODULE__{writer: Ecto.UUID.t(), next: pos_integer(), drafts: %{optional(account()) => map()}}
 
   @doc "Nothing is stored yet by the session with the token `writer`."
@@ -83,7 +94,8 @@ defmodule Brando.EditSession.Recovery do
     Enum.reduce(accounts, recovery, fn account, recovery ->
       edits = Map.get(work, account, %{})
       draft = draft(recovery, account)
-      kept = Map.filter(draft.held, fn {address, held} -> is_map_key(edits, address) or written?(held) end)
+      held = Map.new(draft.held, fn {address, held} -> {address, still_kept(held, address, edits)} end)
+      kept = Map.filter(held, fn {address, held} -> is_map_key(edits, address) or written?(held) or held.kept != nil end)
 
       {held, next} = edits |> Enum.sort_by(&elem(&1, 0)) |> Enum.reduce({kept, recovery.next}, &number_edit/2)
 
@@ -93,15 +105,56 @@ defmodule Brando.EditSession.Recovery do
     end)
   end
 
-  defp number_edit({address, %{mark: mark}}, {held, next}) do
+  defp number_edit({address, %{mark: mark} = edit}, {held, next}) do
     case held do
       %{^address => %{mark: ^mark}} ->
         {held, next}
 
       _ ->
         written = get_in(held, [address, :written])
-        {Map.put(held, address, %{operation: next, mark: mark, written: written, refused?: false, unread: nil}), next + 1}
+
+        now = %{
+          operation: next,
+          mark: mark,
+          module: edit[:module],
+          written: written,
+          refused?: false,
+          unread: nil,
+          kept: nil
+        }
+
+        {Map.put(held, address, now), next + 1}
     end
+  end
+
+  # Until it is there again, or in a copy of its block
+  defp still_kept(%{kept: %{copies: copies}} = held, address, edits) do
+    if is_map_key(edits, address) or copies(edits, address) -- copies != [], do: %{held | kept: nil}, else: held
+  end
+
+  defp still_kept(held, _address, _edits), do: held
+
+  # A block that is brought back is `<uid>-kept`, or `<uid>-kept-2` and on
+  defp copies(edits, ["blocks", field, uid]),
+    do: for({["blocks", ^field, copy], _edit} <- edits, String.starts_with?(copy, uid <> "-kept"), do: copy)
+
+  defp copies(_edits, _address), do: []
+
+  @doc """
+  The `edits` of `account`, numbered already, are gone from its work, though they
+  weren't saved: somebody else has removed what they were in, or the entry was
+  written without it. They stay stored, for their author to look at.
+  """
+  @spec keep(t(), account(), %{optional(address()) => edit()}) :: t()
+  def keep(%__MODULE__{} = recovery, account, edits) do
+    now = Map.new(edits)
+
+    update_in(recovery.drafts[account].held, fn held ->
+      Map.new(held, fn {address, held_now} ->
+        edit = now[address]
+        {address, if(edit, do: %{held_now | kept: %{edit: edit, copies: copies(held, address)}}, else: held_now)}
+      end)
+    end)
   end
 
   # Stored, or on its way: what it holds has to be emptied when the edit goes
@@ -110,38 +163,60 @@ defmodule Brando.EditSession.Recovery do
   @doc """
   What is to be written for `work`: a flush per draft with changes, for
   `Brando.Drafts.store/1`. `header` holds what the drafts of the session have
-  in common, `payload` gives what an account's draft says beside its edits.
+  in common, `payload` gives what an account's draft says beside its edits:
+  under `"gone"`, which of its blocks somebody else has taken out.
 
   An edit whose value can't be made is left out, and the rest is written
   (`unread/1`). `saved?` tells whether an account's work at an address it has
-  none at now was saved (`saved?/3`).
+  none at now was saved (`saved?/3`). The accounts in `later` get no flush now.
   """
-  @spec plan(t(), work(), map(), payload(), (account(), address() -> boolean())) :: {[map()], t()}
+  @spec plan(t(), work(), map(), payload(), (account(), address() -> boolean()), [account()]) :: {[map()], t()}
   def plan(
         %__MODULE__{} = recovery,
         work,
         header,
         payload \\ fn _account, _edits -> %{} end,
-        saved? \\ fn _account, _address -> false end
+        saved? \\ fn _account, _address -> false end,
+        later \\ []
       ) do
     recovery = number(recovery, work)
 
-    Enum.flat_map_reduce(recovery.drafts, recovery, fn {account, draft}, recovery ->
+    recovery.drafts
+    |> Map.drop(later)
+    |> Enum.flat_map_reduce(recovery, fn {account, draft}, recovery ->
       now = Map.get(work, account, %{})
       {edits, draft} = edits(draft, now)
       moves = moves(draft, &saved?.(account, &1))
+      payload = payload.(account, there(draft, now))
+      recovery = put_in(recovery.drafts[account], draft)
 
-      if edits == [] and moves == %{} do
-        {[], put_in(recovery.drafts[account], draft)}
-      else
-        payload = payload.(account, now)
-        held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
-        flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
-        flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
-        {[flush], put_in(recovery.drafts[account], %{draft | held: held})}
-      end
+      if edits != [] or moves != %{} or other_gone?(draft, payload),
+        do: flush(recovery, account, header, {edits, moves, payload}),
+        else: {[], recovery}
     end)
   end
+
+  defp flush(recovery, account, header, {edits, moves, payload}) do
+    draft = recovery.drafts[account]
+    # A payload by itself is later than the one before it all the same
+    recovery = if edits == [], do: %{recovery | next: recovery.next + 1}, else: recovery
+    held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
+    flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
+    flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
+    {[flush], put_in(recovery.drafts[account].held, held)}
+  end
+
+  # Where a draft has edits, those that are kept too
+  defp there(draft, now) do
+    for {address, held} <- draft.held, edit = now[address] || held.kept, into: %{} do
+      {address, %{module: held.module, gone?: held.kept != nil or Map.get(edit, :gone?, false)}}
+    end
+  end
+
+  # That a block was taken out is no edit of its author's, and is stored at once.
+  # The rest of a payload goes with the next edit.
+  defp other_gone?(draft, payload),
+    do: payload["gone"] != draft.payload["gone"] and Enum.any?(draft.held, fn {_address, held} -> written?(held) end)
 
   defp header(header, recovery, {owner_id, form_name}, draft, payload) do
     changed? = payload != draft.payload
@@ -161,7 +236,7 @@ defmodule Brando.EditSession.Recovery do
 
   defp edits(draft, work) do
     Enum.flat_map_reduce(draft.held, draft, fn {address, held}, draft ->
-      case read(address, held, work[address]) do
+      case read(address, held, work[address] || held.kept[:edit]) do
         {:unread, kind} -> {[], put_in(draft.held[address].unread, kind)}
         edits -> {edits, draft}
       end
@@ -176,10 +251,11 @@ defmodule Brando.EditSession.Recovery do
   end
 
   @doc """
-  The edits that have no value to store, by account: why, by the kind of error.
-  They are tried again when they change.
+  The edits that have no value to store, or one the database can't hold
+  (`:unstorable`), by account: why, by the kind of error. They are tried again
+  when they change.
   """
-  @spec unread(t()) :: %{optional(account()) => %{optional(address()) => module()}}
+  @spec unread(t()) :: %{optional(account()) => %{optional(address()) => module() | :unstorable}}
   def unread(%__MODULE__{drafts: drafts}) do
     for {account, %{held: held}} <- drafts,
         unread = for({address, %{unread: kind}} when kind != nil <- held, into: %{}, do: {address, kind}),
@@ -189,8 +265,8 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp edit(_address, %{refused?: true}, _work), do: []
-  defp edit(_address, %{unread: kind}, _work) when kind != nil, do: []
   defp edit(address, %{operation: operation}, nil), do: [%RecoveryEdit{address: address, operation: operation}]
+  defp edit(_address, %{unread: kind}, _work) when kind != nil, do: []
   defp edit(_address, %{operation: operation, written: operation}, _work), do: []
 
   defp edit(address, %{operation: operation}, %{read: read, streams: streams}) do
@@ -226,12 +302,13 @@ defmodule Brando.EditSession.Recovery do
   end
 
   @doc """
-  How writing `flush` went. A draft the store closed is empty. One that is
-  gone, or that another session has, takes nothing more: what that flush held
-  is let go, and only a later edit starts another draft.
+  How writing `flush` went. A draft the store closed is empty. One that
+  somebody else closed or took takes nothing more. What was stored in it went
+  with it, and what never was goes to another draft.
 
   Returns whether the account's work is stored, is to be written again, or can
-  never be (`:refused`), when its entry, account or content is gone.
+  never be (`:refused`), when its entry, account or content is gone, or another
+  session went on with it.
   """
   @spec done(t(), map(), {:ok, :open | :settled} | {:error, term()}) :: {:stored | :retry | :refused, t()}
   def done(%__MODULE__{} = recovery, %{account: account, draft: %{id: id}} = flush, result) do
@@ -268,7 +345,22 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp done(recovery, account, draft, flush, {:error, reason}) when reason in [:closed, :taken] do
-    {:stored, put_in(recovery.drafts[account], %{new_draft(nil) | held: refused(draft, flush)})}
+    held = for {address, held} <- draft.held, not emptied?(flush, address, held), into: %{}, do: {address, held}
+    held = Map.new(held, fn {address, held} -> {address, elsewhere(held, sent?(flush, address, held))} end)
+    {:retry, put_in(recovery.drafts[account], %{new_draft(nil) | held: held, moves: draft.moves, taken: draft.taken})}
+  end
+
+  # The rest is written without the values the database can't hold
+  defp done(recovery, account, draft, flush, {:error, {:unstorable, addresses}}) do
+    draft = not_written(draft, flush)
+
+    held =
+      Map.new(draft.held, fn {address, held} ->
+        unstorable? = address in addresses and sent?(flush, address, held)
+        {address, if(unstorable?, do: %{held | unread: :unstorable}, else: held)}
+      end)
+
+    {:retry, put_in(recovery.drafts[account], %{draft | held: held})}
   end
 
   defp done(recovery, account, draft, flush, {:error, :failed}),
@@ -291,10 +383,22 @@ defmodule Brando.EditSession.Recovery do
 
   defp refused(draft, flush) do
     for {address, held} <- draft.held, into: %{} do
-      sent? = Enum.any?(flush.edits, &(&1.address == address and &1.operation == held.operation))
-      {address, %{held | written: nil, refused?: held.refused? or sent? or held.written == held.operation}}
+      stored? = sent?(flush, address, held) or held.written == held.operation
+      {address, %{held | written: nil, refused?: held.refused? or stored?}}
     end
   end
+
+  # An edit that is as it was stored is as closed as the draft it is in
+  defp elsewhere(held, sent?) do
+    refused? = held.refused? or (held.written == held.operation and not sent?)
+    %{held | written: nil, refused?: refused?, kept: if(refused?, do: nil, else: held.kept)}
+  end
+
+  defp sent?(flush, address, %{operation: operation}),
+    do: Enum.any?(flush.edits, &(&1.address == address and &1.operation == operation))
+
+  defp emptied?(flush, address, %{operation: operation}),
+    do: Enum.any?(flush.edits, &(&1.address == address and &1.operation == operation and is_nil(&1.value)))
 
   # Written again, whether or not it arrived: the store keeps the latest
   # operation of an address, and no edit has number 0
@@ -321,21 +425,36 @@ defmodule Brando.EditSession.Recovery do
 
   defp collected_edits(draft, work, written?) do
     for {address, %{operation: operation, refused?: false}} <- draft.held,
-        is_map_key(work, address) and written?.(address),
+        %{} = edit <- [work[address]],
+        not Map.get(edit, :gone?, false) and written?.(address),
         do: %RecoveryEdit{address: address, operation: operation}
   end
 
   @doc """
   The edits at `addresses` came from the draft `source`, which this session
   has taken (`Brando.Drafts.take/2`): the flush that stores them empties them
-  there. A save has `taken` what they were by then (`taken?/3`).
+  there. A save has `taken` what they were by then (`taken?/3`). What came from
+  the session's own draft is where it belongs.
   """
   @spec moved(t(), account(), Ecto.UUID.t(), [address()], [address()]) :: t()
   def moved(%__MODULE__{} = recovery, account, source, addresses, taken \\ []) do
     draft = draft(recovery, account)
-    moves = Map.update(draft.moves, source, addresses, &Enum.uniq(&1 ++ addresses))
-    put_in(recovery.drafts[account], %{draft | moves: moves, taken: Enum.uniq(draft.taken ++ taken)})
+
+    if draft.id == source do
+      recovery
+    else
+      moves = Map.update(draft.moves, source, addresses, &Enum.uniq(&1 ++ addresses))
+      put_in(recovery.drafts[account], %{draft | moves: moves, taken: Enum.uniq(draft.taken ++ taken)})
+    end
   end
+
+  @doc """
+  Whether an account's work goes to the draft `id` now. One with nothing in it but
+  what is kept (`keep/3`) is for its author to look at.
+  """
+  @spec writes?(t(), Ecto.UUID.t()) :: boolean()
+  def writes?(%__MODULE__{drafts: drafts} = recovery, id),
+    do: Enum.any?(drafts, fn {account, draft} -> draft.id == id and (draft.held == %{} or held?(recovery, account)) end)
 
   @doc "The drafts `account` has edits from that aren't emptied there yet. `work` gives what the session has now."
   @spec moving(t(), account(), (-> work())) :: [Ecto.UUID.t()]
@@ -359,10 +478,14 @@ defmodule Brando.EditSession.Recovery do
     end
   end
 
-  @doc "Whether `account` has unsaved work, stored or not."
+  @doc "Whether `account` has unsaved work, stored or not, beside what is kept for it (`keep/3`)."
   @spec held?(t(), account()) :: boolean()
-  def held?(%__MODULE__{drafts: drafts}, account),
-    do: match?(%{^account => %{held: held}} when held != %{}, drafts)
+  def held?(%__MODULE__{drafts: drafts}, account) do
+    case drafts do
+      %{^account => %{held: held}} -> Enum.any?(held, fn {_address, held} -> held.kept == nil end)
+      _ -> false
+    end
+  end
 
   @doc "Whether something of `account` is still to be written."
   @spec unwritten?(t(), account()) :: boolean()

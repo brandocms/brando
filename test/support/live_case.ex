@@ -649,18 +649,20 @@ defmodule Brando.LiveCase do
 
     * `:in` — the block's uid and field (`{uid, "blocks"}`), for one in a block;
     * `:rows` — the rows it is in: their keys, and in a block their names;
-    * `:list` — for a list's order, or the rows taken out: `{field, keys}`,
-      the rows its positions are of;
+    * `:list` — for a list's order, or a row taken out: `{field, %{order: keys,
+      moved: keys}}` or `{field, %{taken: key}}`, and in a block `{field, %{drawn:
+      keys}}`, the rows that the value has positions of;
     * `:follows` — the slugs the page made from it, by name;
     * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
   """
   def typed_input(name, value, opts \\ []) do
     {form, field} = opts[:in] || {"main", nil}
-    {list, drawn} = opts[:list] || {nil, nil}
+    {list, change} = opts[:list] || {nil, %{}}
 
-    %{
+    change
+    |> Map.new(fn {name, keys} -> {to_string(name), keys} end)
+    |> Map.merge(%{
       "list" => list,
-      "drawn" => drawn,
       "form" => form,
       "field" => field,
       "name" => name,
@@ -669,7 +671,22 @@ defmodule Brando.LiveCase do
       "follows" => opts[:follows] || %{},
       "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
       "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
-    }
+    })
+  end
+
+  @doc """
+  `typed_input/3` in the entry's form as `html` has it: with the keys of the rows
+  the input `name` is in, or nil for them when one of the rows has none.
+  """
+  def typed_in_form(html, name, value, opts \\ []) do
+    keys =
+      for row <- html |> Floki.parse_document!() |> Floki.find("[data-row-key]"),
+          Floki.find(row, ~s([name="#{name}"])) != [],
+          key <- Floki.attribute(row, "data-row-key"),
+          do: key
+
+    named? = length(keys) == length(Regex.scan(~r/\[\d+\]/, name))
+    %{typed_input(name, value, [rows: keys] ++ opts) | "rows" => if(named?, do: keys)}
   end
 
   @block_row_names ~w(id uid key sync_uid image_id video_id)
@@ -698,16 +715,21 @@ defmodule Brando.LiveCase do
   def page_returns(view, html, id, typed \\ []) do
     form = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{id}-el"))
     Phoenix.LiveViewTest.render_hook(form, "recover_form", recovery_params(html, "##{id}_form"))
-    hand_typing(view, id, typed)
+    hand_typing(view, id, typed, html |> form_params("##{id}_form") |> Map.get("__entry_draft"))
     settle(view)
   end
 
-  @doc "The page sends what it holds, as it does when it is back or another of its editor's tabs takes over."
-  def hand_typing(view, id, typed) do
+  @doc """
+  The page sends what it holds, as it does when it is back or another of its
+  editor's tabs takes over. `draft` is what its form named its draft when that was
+  typed.
+  """
+  def hand_typing(view, id, typed, draft \\ nil) do
     view
     |> Phoenix.LiveViewTest.with_target(cid_of(view, "##{id}-el"))
     |> Phoenix.LiveViewTest.render_hook("unstored", %{
       "inputs" => typed,
+      "draft" => draft,
       "push" => System.unique_integer([:positive, :monotonic])
     })
   end

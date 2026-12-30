@@ -1,5 +1,5 @@
 import pendingInputs from '../../Presence/pending.js'
-import { forget, unstoredOn } from '../../Presence/unstored.js'
+import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
 
 // The download already contains the full, formatted JSON. Mirror its UTF-8
@@ -20,9 +20,17 @@ export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPaylo
 // after a lost connection, or another of the editor's tabs takes over, what is
 // still held is sent once more.
 export default function draftRecovery(hook) {
-  const page = `${window.location.pathname}#${hook.el.id}`
-  const entry = hook.el.dataset.entryId
+  const address = () => `${window.location.pathname}#${hook.el.id}`
+  let page = address()
   const buffer = unstoredOn(page, () => hook.$form)
+  // A new entry that is saved is the same one, with an ID. A settings screen
+  // goes on to another entry in the same form.
+  const follow = () => {
+    const { entryId } = hook.el.dataset
+    if (buffer.entry && buffer.entry !== entryId) buffer.clear()
+    buffer.entry = entryId
+  }
+  follow()
   // The push that is being put together, and the form it is of
   let push = null
   const enabled = () => hook.el.dataset.draftEnabled === 'true'
@@ -56,8 +64,7 @@ export default function draftRecovery(hook) {
     push = null
   }
 
-  const send = () => {
-    const { number, inputs } = buffer.again()
+  const send = ({ number, inputs } = buffer.again()) => {
     const sequence = hook.$form.brandoInputRevision
     // Pushed from an empty element: a push locks its element until the reply,
     // and a lock around the block fields drops blocks LiveView adds meanwhile
@@ -65,7 +72,7 @@ export default function draftRecovery(hook) {
     source?.addEventListener('phx:push', ({ detail }) => {
       detail.loadingComplete?.then(() => pendingInputs.recovered(hook.$form, sequence))
     }, { once: true })
-    if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number } })
+    if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, draft: buffer.draft } })
   }
 
   const beforeUnload = event => {
@@ -86,6 +93,12 @@ export default function draftRecovery(hook) {
       event.preventDefault()
       event.stopImmediatePropagation()
     }
+  }
+  // The first save of a new entry patches the address, not the form
+  const onNavigate = ({ detail }) => {
+    if (!detail.patch) return
+    moved(page, address())
+    page = address()
   }
   // Another page has nothing to do with what this one holds
   const onLoading = ({ detail }) => { if (detail?.kind === 'redirect') forget(page) }
@@ -120,11 +133,15 @@ export default function draftRecovery(hook) {
   hook.el.addEventListener('click', copyContent)
   window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('click', beforeNavigate, true)
+  window.addEventListener('phx:navigate', onNavigate)
   window.addEventListener('phx:page-loading-start', onLoading)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget)
+    if (event.hold) buffer.hold(event.hold)
+    const left = buffer.left()
+    if (left) send(left)
     showPending()
     // Another of the editor's tabs takes over editing, and gets what this one
     // has typed: first what a widget still holds back
@@ -141,6 +158,8 @@ export default function draftRecovery(hook) {
     get waiting() { return buffer.waiting },
     typed(input, stamp) {
       if (!enabled()) return
+      // Which content it was typed in is told by the draft the form named then
+      if (!buffer.waiting) buffer.draft = hook.$form.elements.namedItem('__entry_draft')?.value
       buffer.typed(input, stamp)
       showPending()
     },
@@ -152,8 +171,7 @@ export default function draftRecovery(hook) {
       push = null
     },
     updated() {
-      // A settings screen goes on to another entry in the same form
-      if (hook.el.dataset.entryId !== entry) buffer.clear()
+      follow()
       showPending()
     },
     disconnected() {
@@ -171,6 +189,7 @@ export default function draftRecovery(hook) {
       hook.el.removeEventListener('click', copyContent)
       window.removeEventListener('beforeunload', beforeUnload)
       window.removeEventListener('click', beforeNavigate, true)
+      window.removeEventListener('phx:navigate', onNavigate)
       window.removeEventListener('phx:page-loading-start', onLoading)
     },
   }

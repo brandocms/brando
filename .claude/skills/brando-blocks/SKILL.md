@@ -466,6 +466,10 @@ work, and nothing else does: see "Unsaved work" in
   account's, each field with the checksum of what was saved. `restore/4` turns them into
   ops on what the field holds now, and says which blocks have no place any more. What of
   a block is whose is `BlockField.OwnWork.of/3`'s to say.
+- A block that is taken out goes on holding what others had in it: `Ops.taken_out/1`
+  gives those blocks from `bins` with the account that took each out, and their edits
+  are `gone?`, which no save counts as stored. When the rows are written without the
+  block, `Flush.rows_written/4` keeps the edits until a `-kept` copy has them.
 - The session has no rows. A block field tells it what was saved where a block is first
   changed (`EditSession.saved_parts/3`), before the op that changes it.
 - Block forms carry `phx-auto-recover="ignore"`: a block's form is never posted again

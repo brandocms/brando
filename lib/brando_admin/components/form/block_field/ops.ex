@@ -623,7 +623,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     if known?(state, uid) do
       doomed = [uid | descendants(state, uid)]
       newly_deleted = Enum.filter(doomed, &(state.statuses[&1] == :persisted))
-      bin = bin_snapshot(state, uid)
+      bin = state |> bin_snapshot(uid) |> Map.put(:by, with(%{author_id: author_id} <- by, do: author_id))
 
       state = detach(state, uid)
 
@@ -843,6 +843,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         }
 
         {:ok, reattach(state, uid, restore_position(snapshot, uid, location))}
+    end
+  end
+
+  @doc """
+  The blocks somebody took out that aren't there again, for the work others had
+  in them: each time one was taken out, `state` with what went put back where it
+  was, whose work that held, and the account that took it out. What it was in
+  can be gone too.
+  """
+  @spec taken_out(t()) :: [{t(), authors(), author_id :: term()}]
+  def taken_out(%__MODULE__{} = state) do
+    for {uid, %{authors: authors} = bin} <- state.bins, authors != %{}, not known?(state, uid) do
+      {put_back(state, bin), Map.reject(authors, fn {uid, _marks} -> known?(state, uid) end), bin[:by]}
+    end
+  end
+
+  defp put_back(state, %{uids: [uid | _], location: location} = bin) do
+    state = %{
+      state
+      | parents: Map.merge(bin.parents, state.parents),
+        child_order: Map.merge(bin.child_order, state.child_order),
+        diffs: Map.merge(bin.diffs, state.diffs),
+        statuses: Map.merge(bin.statuses, state.statuses)
+    }
+
+    case location do
+      {:root, at} -> %{state | order: List.insert_at(state.order, at, uid)}
+      {:child, parent, at} -> update_in(state.child_order[parent], &List.insert_at(List.wrap(&1), at, uid))
     end
   end
 

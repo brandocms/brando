@@ -9,3 +9,7 @@
 - Saving a new entry twice at once, or again after the reply was lost, makes one entry.
 
 - A field that is still empty is no longer stored as unsaved work.
+
+- An unsaved change you made in a block stays in your recovery copy when a colleague removes the block.
+
+- Text with a null character in it, as some PDFs give when you paste from them, can be saved.

@@ -140,16 +140,17 @@ defmodule Brando.Drafts.StoreTest do
       gone = draft(c.page, %{id: 0})
       # jsonb refuses the null character, and quotes what it was given
       refused = edit("title", "secret words\0", 1)
+      fine = edit("uri", "fine", 2)
 
       log =
         capture_log(fn ->
           assert %{
-                   mine.id => {:error, :failed},
+                   mine.id => {:error, {:unstorable, [["title"]]}},
                    gone.id => {:error, :owner_deleted},
                    theirs.id => {:ok, :open}
                  } ==
                    Drafts.store([
-                     flush(mine, [refused]),
+                     flush(mine, [refused, fine]),
                      flush(gone, [edit("title", "secret words", 1)]),
                      flush(theirs, [edit("title", "Stored", 1)])
                    ])
@@ -160,12 +161,16 @@ defmodule Brando.Drafts.StoreTest do
       assert values(theirs) == %{"title" => "Stored"}
       assert header(mine) == nil
 
-      # Sent again once it can be stored
-      assert {:ok, :open} = store(mine, [edit("title", "Corrected", 2)])
+      # The rest can be stored without it, and it when it is corrected
+      assert {:ok, :open} = store(mine, [fine])
+      assert {:ok, :open} = store(mine, [edit("title", "Corrected", 3)])
+      assert values(mine) == %{"title" => "Corrected", "uri" => "fine"}
     end
 
     test "a value that is not JSON fails without being named", %{draft: draft} do
-      log = capture_log(fn -> assert {:error, :failed} = store(draft, [edit("title", {"secret"}, 1)]) end)
+      log =
+        capture_log(fn -> assert {:error, {:unstorable, [["title"]]}} = store(draft, [edit("title", {"secret"}, 1)]) end)
+
       assert log =~ "Protocol.UndefinedError"
       refute log =~ "secret"
     end
@@ -179,6 +184,14 @@ defmodule Brando.Drafts.StoreTest do
   end
 
   describe "restoring" do
+    test "an edit that came from the draft it is stored in stays there", %{draft: draft} do
+      store(draft, [edit("title", "Kept", 1)])
+      flush = Map.put(flush(draft, [edit("uri", "new", 2)]), :moved, %{draft.id => [["title"], ["uri"]]})
+      assert %{draft.id => {:ok, :open}} == Drafts.store([flush])
+      assert values(draft) == %{"title" => "Kept", "uri" => "new"}
+      assert header(draft).next_id == nil
+    end
+
     test "offers an account its own open drafts of this form and entry, newest first", c do
       older = c.draft
       newer = draft(c.page, c.owner)
@@ -310,6 +323,16 @@ defmodule Brando.Drafts.StoreTest do
       assert :ok = Drafts.discard(Enum.find(offers, &(&1.id == one.id)))
       assert [%{id: id}] = Drafts.Store.offers(identity(one))
       assert id == two.id
+    end
+
+    test "a dismissed draft that is written on is asked about again, one that is saved is not", %{draft: draft} do
+      store(draft, [edit("title", "A", 1), edit("subtitle", "B", 2)])
+      [offer] = Drafts.Store.offers(identity(draft))
+      :ok = Drafts.dismiss(offer)
+      assert {:ok, :open} = store(draft, [settled("subtitle", 2)])
+      assert [%{dismissed_at: %DateTime{}}] = Drafts.Store.offers(identity(draft))
+      assert {:ok, :open} = store(draft, [edit("title", "AB", 3)])
+      assert [%{dismissed_at: nil}] = Drafts.Store.offers(identity(draft))
     end
 
     test "a dismissed draft stays on offer", %{draft: draft} do

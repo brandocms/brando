@@ -84,6 +84,30 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccessTest do
     end
   end
 
+  describe "what was typed" do
+    defp typed(member, address, value), do: RecoveryAccess.typed?(member, address, value, [])
+
+    test "in an input that a condition hides by now may be kept, though it isn't there" do
+      hidden = member(:partial, @editor, params: %{"featured" => "false"})
+      refute field(hidden, "subtitle", "New")
+      assert typed(hidden, ["subtitle"], %{"subtitle" => "New"})
+    end
+
+    test "in a locked input, or as markup its rich text refuses, may not" do
+      refute typed(member(:no_blocks), ["subtitle"], %{"subtitle" => "New"})
+      quote = ["rows", "leaf", "quotes", "id-q1", "text"]
+      assert typed(member(:rich_quotes), quote, %{"text" => "<p>New</p>"})
+      refute typed(member(:rich_quotes), quote, %{"text" => ~s(<p onclick="example">New</p>)})
+    end
+
+    test "in a block on the site may, and in an entry's field there not in a block" do
+      block = ["blocks", "notes", "uid"]
+      refute RecoveryAccess.allowed?(member(:notes, @editor, frontend: %{target: "uid"}), block, %{})
+      assert typed(member(:notes, @editor, frontend: %{target: "uid"}), block, %{})
+      refute typed(member(:notes, @editor, frontend: %{input: :title}), block, %{})
+    end
+  end
+
   describe "a whole copy" do
     test "keeps what the editor may have now, and leaves out the rest" do
       payload = %{

@@ -52,7 +52,7 @@ defmodule BrandoAdmin.PageVarsTest do
 
       var |> Ecto.Changeset.change(value: "<p>Saved</p>") |> Repo.update!()
       {view, _html} = live_form(conn, path)
-      %{view: view, html: html, key: "id-#{var.id}"}
+      %{view: view, html: html, var: var}
     end
 
     defp recover(view, html, typed \\ []) do
@@ -73,7 +73,7 @@ defmodule BrandoAdmin.PageVarsTest do
     end
 
     test "a field edited offline keeps its text, whatever it is", %{view: view, html: html} = c do
-      assert recover(view, html, [typed_input("page[vars][0][value]", "<p>Before</p>", rows: [c.key])]) == "<p>Before</p>"
+      assert recover(view, html, [typed_in_form(html, "page[vars][0][value]", "<p>Before</p>")]) == "<p>Before</p>"
 
       # It is this editor's own from here, also after the next disconnect
       {view, text} = reconnect(view, c)
@@ -84,14 +84,31 @@ defmodule BrandoAdmin.PageVarsTest do
 
     test "an option translated offline stays beside what was saved", %{view: view, html: html} = c do
       path = ["page", "vars", "1", "options", "0", "label", "no"]
-      # The option has no key of its own in the page
-      typed = %{typed_input("page[vars][1][options][0][label][no]", "Rutenett") | "rows" => nil}
-
+      typed = typed_in_form(html, "page[vars][1][options][0][label][no]", "Rutenett")
       assert recover(view, html, [typed]) == "<p>Saved</p>"
       assert view |> render() |> form_params("#page_form_form") |> get_in(path) == "Rutenett"
       save(view)
       assert [%Var{value: "<p>Saved</p>"}, %Var{options: [%{label: label}]}] = saved_vars(c.page)
       assert label == %{"en" => "Grid", "no" => "Rutenett"}
+    end
+
+    test "typing in a variable is in that one, wherever it is by then", %{view: view, html: html} = c do
+      typed = [typed_in_form(html, "page[vars][1][label][en]", "Layout, offline")]
+      Repo.delete!(c.var)
+      kill_live(view)
+      {view, _html} = live_form(c.conn, c.path)
+      page_returns(view, html, "page_form", typed)
+      save(view)
+      assert [%Var{key: "layout", label: %{"en" => "Layout, offline"}}] = saved_vars(c.page)
+    end
+
+    # A site's own component can draw rows that nothing in the page tells apart
+    test "typing in a row the page has no name for goes into none, and is offered", %{view: view, html: html} do
+      typed = %{typed_in_form(html, "page[vars][1][value]", "Typed offline") | "rows" => nil}
+      assert recover(view, html, [typed]) == "<p>Saved</p>"
+      assert view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars", "1", "value"]) == "grid"
+      view |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+      assert view |> element("[data-testid=draft-panel]") |> render() =~ "Typed offline"
     end
 
     test "what was typed before the connection was lost comes back", %{view: view} = c do

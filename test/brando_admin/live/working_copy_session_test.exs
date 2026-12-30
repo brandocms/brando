@@ -200,6 +200,33 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert state(c.article).authors == %{}
   end
 
+  # Nobody else is there, and the entry's session waits for somebody
+  test "leaving the copy for what was unsaved before it finds that work in its session, and it stays stored", c do
+    opened(c)
+    session = c.article |> EditSession.ref_for() |> EditSession.whereis()
+    grace = fn ms -> :sys.replace_state(session, &%{&1 | grace_ms: ms}) end
+    grace.(30_000)
+    kill_live(c.b)
+    [draft] = Enum.reject(drafts(c.ann), & &1.payload["working_copy"])
+    before = edits(draft)
+    assert %{["title"] => _, ["blocks", "blocks", "one"] => _} = before
+
+    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form, id: "article_form", event: "recheck_reads")
+    settle(c.a)
+    c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
+    await(fn -> title(c.a) == "Discarded by Ann" and shown_text(c.a, "one") == "<p>Discarded by Ann</p>" end)
+    grace.(0)
+    assert EditSession.whereis(EditSession.ref_for(c.article)) == session
+
+    type(c.a, "two", "<p>Since</p>")
+
+    now =
+      c.ann |> drafts() |> Enum.reject(& &1.payload["working_copy"]) |> Enum.map(&edits/1) |> Enum.reduce(&Map.merge/2)
+
+    assert Map.keys(now) == Enum.sort([["blocks", "blocks", "two"] | Map.keys(before)])
+    assert now[["title"]] == before[["title"]]
+  end
+
   # The boundary goes with the copy: opened again from its draft, it still
   # replaces what it did, and nothing done since.
   test "a working copy restored after a reload keeps what others have done since it was first opened", c do

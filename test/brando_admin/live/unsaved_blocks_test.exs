@@ -232,6 +232,38 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     end
   end
 
+  test "a push of the entry's form is told of after the block's push before it has reached the session", c do
+    page = page_of(c.current_user, c.body, 1)
+    view = open(c.conn, page)
+    [uid] = uids(view)
+    html = render(view)
+    form = "#entry_block_form-#{uid}"
+    block = html |> form_params(form) |> put_in(text_path(), "<p>In the block</p>")
+    entry = html |> form_params("#page_form_form") |> put_in(~w(page title), "In the entry")
+    session = page |> EditSession.ref_for() |> EditSession.whereis()
+    1 = :erlang.trace(session, true, [:receive])
+
+    pushes = [
+      {form, "validate_block", Map.merge(block, %{"_target" => text_path(), "__entry_push" => "5"})},
+      {"#page_form_form", "validate", Map.merge(entry, %{"_target" => ~w(page title), "__entry_push" => "6"})}
+    ]
+
+    pushes = for {form, event, params} <- pushes, do: {cid_of(view, form), event, Plug.Conn.Query.encode(params)}
+    queue_events(view, fn push -> for {cid, event, params} <- pushes, do: push.(cid, "form", event, params) end)
+
+    assert [:op, 5, 6] = for(_ <- 1..3, do: next_told())
+  end
+
+  # The next change of a block, or number of a push, that a traced session gets
+  defp next_told do
+    receive do
+      {:trace, _session, :receive, {:"$gen_cast", {:op, _view, _field, _op, _seq, _stamp}}} -> :op
+      {:trace, _session, :receive, {:"$gen_cast", {:received, _view, number}}} when is_integer(number) -> number
+    after
+      1_000 -> nil
+    end
+  end
+
   test "typing in two fields of a block that is gone by then is offered, all of it", c do
     page = page_of(c.current_user, c.body, 2)
     view = open(c.conn, page)
@@ -251,6 +283,149 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     offered = view |> element("[data-testid=draft-panel]") |> render()
     assert offered =~ "Offline text"
     assert offered =~ "Offline note"
+  end
+
+  # The page sends it when it next hears from the server: LiveView drops what an
+  # input still held back when its element goes
+  test "the last keystrokes in a block a colleague takes out meanwhile are offered, and heard of", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid, other] = uids(view)
+    typed = typed_in_block(render(view), uid, "blocks", text_path(), "<p>Not sent yet</p>")
+    bob = build_conn() |> log_in_user(Brando.Test.Users.insert_user(role: :superuser)) |> open(page)
+    bob |> element("#block-#{uid}-dropdown button[phx-click=delete_block]") |> render_click()
+    await(fn -> uids(view) == [other] end)
+
+    hand_typing(view, "page_form", [typed])
+    settle(view)
+    key = typed["key"]
+    assert_push_event(view, "b:recovery", %{forget: [^key], hold: []})
+    view |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    assert view |> element("[data-testid=draft-panel]") |> render() =~ "Not sent yet"
+    assert uids(view) == [other]
+  end
+
+  test "typing that comes back in several blocks of a container draws each of its blocks once", c do
+    %{work: page, multi_uid: multi, child_uids: children} = Fixtures.multi_context(Fixtures.context())
+    view = open(c.conn, page)
+    drawn = count_drawn(view)
+    typed = for uid <- children, do: typed_input("child_block[description]", "Typed", in: {uid, "blocks"})
+    hand_typing(view, "page_form", typed)
+    settle(view)
+    html = render(view)
+
+    for uid <- children,
+        do: assert(html |> form_params("#child_block_form-#{uid}") |> get_in(~w(child_block description)) == "Typed")
+
+    assert length(children) == 3
+    assert drawn.() == Map.new([multi | children], &{&1, 1})
+  end
+
+  # How often each block has been given its form again since
+  defp count_drawn(view) do
+    {id, test, pid} = {make_ref(), self(), view.pid}
+
+    :telemetry.attach(
+      id,
+      [:phoenix, :live_component, :update, :start],
+      fn _event, _measurements, %{assigns_sockets: updates}, _config ->
+        for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
+      end,
+      nil
+    )
+
+    fn ->
+      :telemetry.detach(id)
+      Enum.frequencies(drawn(id))
+    end
+  end
+
+  defp drawn(id) do
+    receive do
+      {^id, uid} -> [uid | drawn(id)]
+    after
+      0 -> []
+    end
+  end
+
+  # A page can send what has no input any more while the blocks still have what it
+  # sent before
+  test "typing sent twice, one right after the other, is all in the form or on offer", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid, gone] = uids(view)
+    html = render(view)
+    view |> element("#block-#{gone}-dropdown button[phx-click=delete_block]") |> render_click()
+    await(fn -> uids(view) == [uid] end)
+
+    first =
+      for {uid, text} <- [{uid, "<p>In the block</p>"}, {gone, "<p>In no block</p>"}],
+          do: typed_in_block(html, uid, "blocks", text_path(), text)
+
+    cid = cid_of(view, "#page_form-el")
+
+    queue_events(view, fn push ->
+      push.(cid, "hook", "unstored", %{"inputs" => first, "push" => 101})
+      push.(cid, "hook", "unstored", %{"inputs" => [typed_input("page[title]", "In the entry")], "push" => 102})
+    end)
+
+    key = first |> List.last() |> Map.fetch!("key")
+    assert_push_event(view, "b:recovery", %{forget: [^key], hold: []})
+    assert shown_text(view, uid) == "<p>In the block</p>"
+    assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == "In the entry"
+    flush_all()
+    assert_push_event(view, "b:recovery", %{stored: 102})
+  end
+
+  # Its script knows nothing of the server's numbers. LiveView sends the page's
+  # forms as they were, and then puts what is saved in them. The script collects
+  # them after that.
+  test "a page opened before the upgrade is offered what was typed in a field and a block during the deploy", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid, other] = uids(view)
+    form = "#entry_block_form-#{uid}"
+    html = render(view)
+    kill_live(view)
+
+    title =
+      html |> form_params("#page_form_form") |> Map.delete("__entry_draft") |> put_in(~w(page title), "In the deploy")
+
+    block = html |> form_params(form) |> put_in(text_path(), "<p>In the deploy</p>")
+
+    # LiveView sends the forms whose id and `phx-change` are what the page has:
+    # as 0.54 drew them. The event's name is the new markup's.
+    view = open(c.conn, page)
+    assert has_element?(view, ~s(form#page_form_form[phx-change="validate"][phx-auto-recover="recover_form"]))
+    assert has_element?(view, ~s(form#{form}[phx-change="validate_block"][phx-auto-recover="ignore"]))
+    target = with_target(view, cid_of(view, "#page_form-el"))
+    render_hook(target, "recover_form", Map.put(title, "_target", ["page", "title"]))
+    view |> with_target(cid_of(view, form)) |> render_hook("ignore", Map.put(block, "_target", text_path()))
+
+    capture = fn number ->
+      html = render(view)
+
+      blocks =
+        for id <- [uid, other],
+            into: %{},
+            do: {id, html |> form_params("#entry_block_form-#{id}") |> Plug.Conn.Query.encode()}
+
+      main = html |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
+      render_hook(target, "draft_capture", %{main: main, blocks: blocks, generation: number, request_id: number})
+      assert_push_event(view, "b:draft-saved", %{request_id: ^number})
+    end
+
+    capture.(1)
+
+    # It goes on collecting, and what is typed since comes the usual way
+    capture.(2)
+    assert shown_text(view, uid) == "<p>1</p>"
+
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(view, uid) == "<p>In the deploy</p>" end)
+    assert shown_text(view, other) == "<p>2</p>"
+    assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == "In the deploy"
   end
 
   # The page of an editor who loses the connection, as it was. A colleague's

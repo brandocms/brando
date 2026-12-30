@@ -234,6 +234,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  @doc "This editor's work goes to the draft `id` from here on."
+  def goes_to(socket, id) do
+    with %{draft: %{} = draft} = member <- membership(socket), do: remember(%{member | draft: %{draft | id: id}})
+    :ok
+  end
+
+  @doc "Whether a session is working on `draft` (`Brando.EditSession.writes?/2`)."
+  def writes?(socket, draft), do: EditSession.writes?(membership(socket)[:pid], draft)
+
   @doc "Whether the form's session stores its editors' work."
   def stores?(socket), do: draft(socket) != nil
 

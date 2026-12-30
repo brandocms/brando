@@ -89,9 +89,12 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
   defp download(edit), do: %{"address" => edit.address, "value" => edit.value, "changed_at" => edit.updated_at}
 
-  @doc "The `edits` this editor may have now, by the form as the work would leave it. `:error` when that can't be told."
-  @spec permitted_edits(Phoenix.LiveView.Socket.t(), [struct()], map() | nil) :: {:ok, [struct()]} | :error
-  def permitted_edits(socket, edits, payload) do
+  @doc """
+  The `edits` this editor may have now, by the form as the work would leave it.
+  `:error` when that can't be told. `allowed?` is one of `RecoveryAccess`'s rules.
+  """
+  @spec permitted_edits(Phoenix.LiveView.Socket.t(), [map()], map() | nil, function()) :: {:ok, [map()]} | :error
+  def permitted_edits(socket, edits, payload, allowed? \\ &RecoveryAccess.allowed?/4) do
     params =
       for %{address: [_field | rest], value: value} <- edits,
           length(rest) < 2,
@@ -100,12 +103,22 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
     with {:ok, access} <- RecoveryAccess.new(socket, params) do
       actions = List.wrap((payload || %{})["actions"])
-      {:ok, Enum.filter(edits, &RecoveryAccess.allowed?(access, &1.address, &1.value, actions))}
+      {:ok, Enum.filter(edits, &allowed?.(access, &1.address, &1.value, actions))}
     end
   end
 
   @doc "Whether a save has stored the edit: it left its mark, ended before it could say so, and the entry has the value."
   @spec saved_already?(Phoenix.LiveView.Socket.t(), struct()) :: boolean()
+  def saved_already?(
+        %{assigns: %{entry: entry} = assigns},
+        %{possibly_saved: true, address: ["blocks", field, uid]} = edit
+      ) do
+    rows = Map.get(entry, block_assoc(entry.__struct__, field))
+
+    entry.id != nil and assigns[:blocks_ready?] == true and is_list(rows) and
+      BlockField.Recovery.restore(%{uid => edit.value}, rows, Ops.from_entry_blocks(rows)) == {[], []}
+  end
+
   def saved_already?(%{assigns: %{entry: %{id: id} = entry}}, %{possibly_saved: true, address: address} = edit)
       when not is_nil(id) do
     case saved_value(entry, address) do
@@ -201,7 +214,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   end
 
   defp blocks(schema, entry, field, edits, user) do
-    assoc = Enum.find(schema.__schema__(:associations), &(to_string(&1) == "entry_#{field}"))
+    assoc = block_assoc(schema, field)
     module = schema.__schema__(:association, assoc).queryable
     rows = Map.get(entry, assoc) || []
     values = Map.new(edits, fn {uid, edit} -> {uid, edit.value} end)
@@ -219,6 +232,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     # that have no place in it
     {Settlement.snapshot(state, rows, module, user.id), Enum.map(refused, &values[&1])}
   end
+
+  defp block_assoc(schema, field), do: Enum.find(schema.__schema__(:associations), &(to_string(&1) == "entry_#{field}"))
 
   defp saved_since(entry, edits, schema, blueprint) do
     labels = Brando.Translations.Labels.field_labels(schema, blueprint)

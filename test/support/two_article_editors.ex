@@ -266,8 +266,8 @@ defmodule Brando.TwoArticleEditors do
   def after_save(view, fun), do: in_form(view, &put_in(&1.form_blueprint.after_save, fun))
 
   @doc "Changes the assigns of the view's form."
-  def in_form(view, fun) do
-    cid = cid_of(view, "#article_form-el")
+  def in_form(view, fun, id \\ "article_form") do
+    cid = cid_of(view, "##{id}-el")
 
     :sys.replace_state(view.pid, fn state ->
       update_in(state.components, fn {components, ids, next} ->

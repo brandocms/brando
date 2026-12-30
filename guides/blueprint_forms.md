@@ -1535,6 +1535,22 @@ and remove rows with the relation's sort and drop params. If rows can be
 dragged, give each an `id` (`"#{row.id}-entry"`), so that the row being dragged
 stays itself when a colleague's change arrives.
 
+Say which row it is on the element around each row's inputs, its input for the
+sort param included:
+
+```heex
+<.inputs_for :let={row} field={@field}>
+  <div id={"#{row.id}-entry"} {SubformHelpers.row_attrs(row, @field)}>
+    …
+  </div>
+</.inputs_for>
+```
+
+`SubformHelpers` is `BrandoAdmin.Components.Form.Input.SubformHelpers`. By then
+the row can have another place in the list, so text that was typed while the
+connection was down goes back into a row that says so and into no other: without
+it the editor is offered the text as a recovery copy.
+
 An input can have a name that is no field of the row's schema, if the row's own
 `changeset` makes fields of it. The form keeps those fields, not the input.
 

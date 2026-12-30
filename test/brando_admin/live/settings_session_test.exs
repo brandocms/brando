@@ -97,6 +97,43 @@ defmodule BrandoAdmin.SettingsSessionTest do
     for {key, %{pending?: true}} <- operations, do: key
   end
 
+  test "a choice made offline leaves the others in the same setting as they are" do
+    policy = %{"ai_train" => "no", "crawlers" => %{"ClaudeBot" => "block"}}
+    seo() |> Ecto.Changeset.change(crawler_policy: policy) |> Repo.update!()
+    a = open("seo", "seo")
+    html = render(a.view)
+    page_returns(a.view, html, "seo_form", [typed_input("seo[crawler_policy][crawlers][GPTBot]", "block")])
+    refute_push_event(a.view, "b:alert", %{}, 0)
+    save(a)
+
+    assert %{"ai_train" => "no", "crawlers" => %{"ClaudeBot" => "block", "GPTBot" => "block"}} =
+             Brando.Drafts.Params.snapshot(seo().crawler_policy)
+  end
+
+  test "hours entered offline are the day's, and leave the other days as they are" do
+    hours = %{"monday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"}}
+    {english, a, _} = identity_with(%Identity.TypeConfig{vat_id: "NO 999", opening_hours_specification: hours})
+    name = "identity[type_config]"
+    opens = "#{name}[opening_hours_specification][sunday]"
+
+    typed =
+      for {name, value} <- [
+            {"#{name}[legal_name]", "MyApp AS"},
+            {"#{opens}[opens]", "12:00"},
+            {"#{opens}[closes]", "14:00"}
+          ],
+          do: typed_input(name, value)
+
+    page_returns(a.view, render(a.view), "identity_form", typed)
+    refute_push_event(a.view, "b:alert", %{}, 0)
+    assert drafts(a.user) |> Enum.flat_map(& &1.edits) |> length() == 2
+    save(a)
+    assert %{legal_name: "MyApp AS", vat_id: "NO 999"} = Repo.reload!(english).type_config
+    assert %{"monday" => %{"opens" => "10:00"}, "sunday" => sunday} = stored_hours(english)
+    assert %{"opens" => "12:00", "closes" => "14:00"} = sunday
+    assert drafts(a.user) == []
+  end
+
   test "a change to one of the identity's settings for its type leaves the others as they are" do
     hours = %{"monday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"}}
     config = %Identity.TypeConfig{vat_id: "NO 999", area_served: ["Norway"], opening_hours_specification: hours}

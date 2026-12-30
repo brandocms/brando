@@ -82,28 +82,37 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   def authorize(member, form, access) do
     schema = member.entry.__struct__
     locked = LockedFields.keys(schema, member.form, access.superuser?)
-
-    offered =
-      for {key, input} <- member.fields.inputs,
-          key not in locked,
-          offered?(member.frontend, input),
-          not Visibility.hidden?(input.opts, form),
-          permitted?(key, access),
-          into: %{},
-          do: {key, input}
-
-    visible =
-      for {key, input} <- offered,
-          input.type != :password,
-          key not in access.protected,
-          not Sensitive.field?(schema, key),
-          leaf <- leaves(key, input, schema.__schema__(:type, key)),
-          into: %{},
-          do: {leaf, input}
-
+    member = Map.merge(member, %{access: access, locked: locked})
+    granted = granted(member)
+    offered = Map.reject(granted, fn {_key, input} -> Visibility.hidden?(input.opts, form) end)
     grants = rows(member, locked, access.superuser?)
-    Map.merge(member, %{access: access, locked: locked, visible: visible, offered: Map.keys(offered), rows: grants})
+    Map.merge(member, %{visible: shared(schema, offered, access), offered: Map.keys(offered), rows: grants})
   end
+
+  # The inputs this editor may write in, whether or not a condition hides them
+  defp granted(%{access: access} = member) do
+    for {key, input} <- member.fields.inputs,
+        key not in member.locked,
+        offered?(member.frontend, input),
+        permitted?(key, access),
+        into: %{},
+        do: {key, input}
+  end
+
+  # Without the ones whose value stays in the form it was typed in
+  defp shared(schema, inputs, access) do
+    for {key, input} <- inputs,
+        input.type != :password,
+        key not in access.protected,
+        not Sensitive.field?(schema, key),
+        leaf <- leaves(key, input, schema.__schema__(:type, key)),
+        into: %{},
+        do: {leaf, input}
+  end
+
+  @doc "`member` as if no condition hid an input: what the editor can have typed in before one did."
+  def without_conditions(%{entry: %schema{}, access: access} = member),
+    do: %{member | visible: shared(schema, granted(member), access)}
 
   # Embedded rows have grants of their own, by the same rules: the list has
   # to be on the form and open, and so does each input in it.

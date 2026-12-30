@@ -12,7 +12,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #   * it holds nothing somebody else did, whatever kind of value it is, except
   #     what says which row or block something is in and what kind that is;
   #   * the copies together have everything, and so have the drafts the session
-  #     stores of them, whoever puts theirs back first;
+  #     stores of them, whoever puts theirs back first. What was in a block when
+  #     somebody took it out is in the others' drafts, as if it were there;
   #   * what a save leaves is all of it, less what was stored, also when that is
   #     some of the blocks, or a working copy with changes of its own.
   #
@@ -480,6 +481,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       for({who, copy} <- copies, do: copy_problems(c, state, who, copy)),
       together_problems(c, state, again, Enum.map(copies, &elem(&1, 1))),
       draft_problems(c, state),
+      taken_out_problems(c, state),
       if(rem(run, 4) == 0, do: save_problems(c, state), else: []),
       if(rem(run, 4) == 2, do: replaced_problems(c, state), else: [])
     ]
@@ -574,8 +576,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # One editor's blocks stand where they stood. Two who moved blocks about can
   # have them in another order.
   defp draft_problems(c, state) do
-    work = Recovery.work(:blocks, state.ops, state.base, Recovery.saved_parts(c.rows, state.ops.authors))
-    drafts = for who <- state.accounts, do: {who, stored(work, who)}
+    work = work(c, state, state.ops)
+    drafts = for who <- state.accounts, do: {who, stored(work, who, &(not Map.get(&1, :gone?, false)))}
 
     for drafts <- Enum.uniq([drafts, Enum.reverse(drafts)]) do
       what = "the drafts of #{Enum.map_join(drafts, ", then ", &elem(&1, 0))}"
@@ -590,10 +592,37 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     end
   end
 
+  # Each block that was taken out, against the same with that undone
+  defp taken_out_problems(c, state) do
+    gone = work(c, state, state.ops)
+
+    for {_uid, %{by: by, uids: uids} = bin} <- state.ops.bins,
+        {:ok, undone} <- [Ops.apply_op(state.ops, {:restore, bin})],
+        there = work(c, state, undone),
+        who <- state.accounts -- [by],
+        {uid, value} <- stored(there, who),
+        uid in uids,
+        without_place(value) != without_place(stored(gone, who)[uid]),
+        do: "what #{who} had in #{uid}, which #{by} took out, is not all in their draft"
+  end
+
+  defp without_place(value), do: with(%{} <- value, do: Map.drop(value, ~w(after at place)))
+
+  defp work(c, state, ops) do
+    authors =
+      for {_state, gone, _by} <- Ops.taken_out(ops),
+          reduce: ops.authors,
+          do: (all -> Map.merge(gone, all, fn _uid, a, b -> Map.merge(a, b) end))
+
+    Recovery.work(:blocks, ops, state.base, Recovery.saved_parts(c.rows, authors))
+  end
+
   defp places(ops), do: {ops.order, Map.reject(ops.child_order, fn {_uid, children} -> children == [] end)}
 
-  defp stored(work, who) do
-    for {["blocks", "blocks", uid], %{read: read}} <- Map.get(work, {who, "default"}, %{}), into: %{} do
+  defp stored(work, who, which? \\ fn _edit -> true end) do
+    for {["blocks", "blocks", uid], %{read: read} = edit} <- Map.get(work, {who, "default"}, %{}),
+        which?.(edit),
+        into: %{} do
       {value, nil, nil} = read.()
       {uid, value |> Jason.encode!() |> Jason.decode!()}
     end
@@ -639,8 +668,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       again = leaves(%{c | rows: stored}, Settlement.state(stored, left))
       [again, was] = for leaves <- [again, state.was], do: Map.drop(leaves, not_told_apart(c, stored, leaves))
       left = if what == :all, do: Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}"), else: []
-      left ++ differ("what is left when #{what} is stored", again, was)
+
+      left ++
+        differ("what is left when #{what} is stored", again, was) ++
+        if(what == :all, do: more(c, state, stored), else: [])
     end
+  end
+
+  # A draft that is offered after all of it was saved gives nothing more
+  defp more(c, state, stored) do
+    work = work(c, state, state.ops)
+
+    for who <- state.accounts,
+        {uid, %{"inserted" => _} = value} <- stored(work, who, &(not Map.get(&1, :gone?, false))),
+        {ops, refused} = Recovery.restore(%{uid => value}, stored, Ops.from_entry_blocks(stored)),
+        {ops, refused} != {[], []},
+        do: "saved, #{who}'s new #{uid} still gives #{inspect({ops, refused}, limit: 30)}"
   end
 
   defp some_of(ops) do

@@ -9,12 +9,14 @@ defmodule Brando.EditSession.FlushTest do
 
   import Brando.Test.EditSessionFlushes, only: [stored: 2, stored_edits: 1]
 
+  alias Brando.Content.Block
   alias Brando.Drafts
   alias Brando.Drafts.RecoveryDraft
   alias Brando.EditSession
   alias Brando.Factory
   alias Brando.Pages.Page
   alias Brando.Test.QueryPause
+  alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
 
   setup do
@@ -151,6 +153,20 @@ defmodule Brando.EditSession.FlushTest do
     assert stored(ref, alice) == %{["title"] => %{"title" => "ABC"}}
   end
 
+  test "nobody hears that all is stored while more of theirs has come, which the database may not hold", ctx do
+    %{page: page, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    run(ann, fn -> type(session, :title, "Alice") end)
+    writer = QueryPause.await(pause)
+    run(ann, fn -> type(session, :uri, "Bad" <> <<0>>) end)
+    QueryPause.resume(pause, writer)
+
+    assert_receive {:told, ^ann, %{status: :failed}}
+    refute_received {:told, ^ann, %{status: :stored}}
+    assert stored_edits(alice) == %{["title"] => %{"title" => "Alice"}}
+  end
+
   test "a saved edit is emptied, its draft closed, and the next edit starts another", ctx do
     %{page: page, ref: ref, alice: alice} = ctx
     {ann, session} = editor(page, alice)
@@ -166,6 +182,48 @@ defmodule Brando.EditSession.FlushTest do
     assert stored(ref, alice) == %{["title"] => %{"title" => "Newer"}}
     assert [closed, open] = alice |> drafts() |> Enum.sort_by(& &1.status, :desc)
     assert closed.next_id == open.id
+  end
+
+  test "typing goes on into another draft when somebody closed or took the one it went to", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+
+    for close <- [&Drafts.discard/1, &Drafts.take(&1, Ecto.UUID.generate())] do
+      {ann, session} = editor(page, alice)
+      run(ann, fn -> for {key, value} <- [title: "Before", uri: "before"], do: type(session, key, value) end)
+      stored(ref, alice)
+      id = run(ann, fn -> EditSession.draft(session) end).id
+      [draft] = Enum.filter(Drafts.offers(Drafts.identity(Page, page.id, alice.id)).drafts, &(&1.id == id))
+      close.(draft)
+
+      run(ann, fn ->
+        type(session, :title, "After")
+        EditSession.received(session, 2)
+      end)
+
+      assert_receive {:told, ^ann, %{status: :stored, number: 2}}
+      %{id: next} = run(ann, fn -> EditSession.draft(session) end)
+      assert next != id
+      now = for edit <- Repo.preload(Repo.get(RecoveryDraft, next), :edits).edits, do: {edit.address, edit.value}
+      assert now == [{["title"], %{"title" => "After"}}]
+
+      monitor = Process.monitor(session)
+      send(ann, :leave)
+      assert_receive {:DOWN, ^monitor, _, _, :normal}
+    end
+  end
+
+  test "a node that stops stores what is unwritten also when the draft was closed elsewhere", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    run(ann, fn -> type(session, :title, "Before") end)
+    stored(ref, alice)
+    [draft] = Drafts.offers(Drafts.identity(Page, page.id, alice.id)).drafts
+    Drafts.discard(draft)
+
+    :sys.replace_state(session, &put_in(&1.recovery.started_at, System.monotonic_time(:millisecond) + 60_000))
+    run(ann, fn -> type(session, :title, "After") end)
+    :ok = DynamicSupervisor.terminate_child(EditSession.Supervisor, session)
+    assert stored_edits(alice) == %{["title"] => %{"title" => "After"}}
   end
 
   test "the last editor's work is stored before the session stops", %{page: page, alice: alice} do
@@ -229,6 +287,86 @@ defmodule Brando.EditSession.FlushTest do
     assert stored_edits(bob) == %{["uri"] => %{"uri" => "bob"}}
   end
 
+  test "a value the database can't hold leaves the rest of its editor's work stored, and the session stops", ctx do
+    %{page: page, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    monitor = Process.monitor(session)
+
+    run(ann, fn ->
+      type(session, :uri, "fine")
+      type(session, :title, "Bad" <> <<0>>)
+    end)
+
+    assert_receive {:told, ^ann, %{status: :failed}}
+    assert EditSession.flush(session) == :error
+    assert stored_edits(alice) == %{["uri"] => %{"uri" => "fine"}}
+
+    # Nobody is there to change it
+    send(ann, :leave)
+    assert_receive {:DOWN, ^monitor, _, _, :normal}
+  end
+
+  test "an account whose write failed waits by itself, and others are stored meanwhile", ctx do
+    %{page: page, ref: ref, alice: alice, bob: bob} = ctx
+    {ann, session} = editor(page, alice)
+    {ben, ^session} = editor(page, bob)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    run(ann, fn -> type(session, :title, "Alice") end)
+    writer = QueryPause.await(pause)
+
+    # As when the database goes away under the write
+    %{recovery: %{job: %{task: %{ref: write}}}} = :sys.get_state(session)
+    send(session, {write, :failed})
+    assert_receive {:told, ^ann, %{status: :failed}}
+    QueryPause.resume(pause, writer)
+    later = &Map.new(&1, fn {whose, delay} -> {whose, %{delay | until: delay.until + 60_000}} end)
+    :sys.replace_state(session, &update_in(&1.recovery.delays, later))
+
+    run(ben, fn ->
+      type(session, :uri, "bob")
+      EditSession.received(session, 1)
+    end)
+
+    assert_receive {:told, ^ben, %{status: :stored, number: 1}}
+    refute_received {:told, ^ann, %{status: :stored}}
+    assert stored_edits(bob) == %{["uri"] => %{"uri" => "bob"}}
+
+    # What is asked for is tried at once
+    assert stored(ref, alice) == %{["title"] => %{"title" => "Alice"}}
+    assert_receive {:told, ^ann, %{status: :stored}}
+  end
+
+  test "a session whose account has nothing left to write after a failure rests", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+
+    run(ann, fn ->
+      base = Ops.new([])
+      {:ok, _} = EditSession.join(ref, :blocks, {base, base}, user_id: alice.id, form: :default)
+    end)
+
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    insert = &{:insert, "n", 0, %{"block" => %{"uid" => "n", "type" => "module", "refs" => &1}}}
+    run(ann, fn -> EditSession.submit(session, :blocks, insert.([]), 1) end)
+    writer = QueryPause.await(pause)
+    %{recovery: %{job: %{task: %{ref: write}}}} = :sys.get_state(session)
+    :sys.suspend(session)
+    send(session, {write, :failed})
+    # By the time it is tried again its copy can't be made
+    run(ann, fn ->
+      EditSession.submit(session, :blocks, {:delete, "n"}, 2)
+      EditSession.submit(session, :blocks, insert.([%{"name" => "body"} | "not a row"]), 3)
+    end)
+
+    :sys.resume(session)
+    assert EditSession.flush(session) == :error
+    monitor = Process.monitor(writer)
+    QueryPause.resume(pause, writer)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+    assert %{recovery: %{timer: nil, delays: delays}} = :sys.get_state(session)
+    assert delays == %{}
+  end
+
   test "work on an entry that is gone is refused for good, and the session stops", %{page: page, alice: alice} do
     {ann, session} = editor(page, alice)
     monitor = Process.monitor(session)
@@ -269,6 +407,27 @@ defmodule Brando.EditSession.FlushTest do
     assert %{status: :moved, next_id: next} = Repo.get(RecoveryDraft, first)
     assert %{id: ^next} = EditSession.draft(pid)
     assert Enum.count(drafts(bob), &(&1.status == :open)) == 1
+  end
+
+  # The entry's session goes on from a new entry's while that one still has
+  # something to write, which the form took along
+  test "a session whose work another went on with starts no draft of its own for it", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    run(ann, fn -> type(session, :title, "Alice") end)
+    stored(ref, alice)
+    %{writer: writer} = run(ann, fn -> EditSession.draft(session) end)
+    held = EditSession.text(session, :operations)
+
+    opts = [user_id: alice.id, form: :default, held: held, recovery: %{header: header(page), before: writer}]
+    {:ok, next, _, _} = EditSession.join_text(EditSession.ref(Page, "next-#{page.id}"), opts)
+    :ok = EditSession.flush(next)
+    run(ann, fn -> type(session, :uri, "taken along") end)
+    EditSession.flush(session)
+
+    assert [%{id: id}] = alice |> drafts() |> Enum.filter(&(&1.status == :open))
+    assert id == EditSession.draft(next).id
+    assert stored_edits(alice) == %{["title"] => %{"title" => "Alice"}}
   end
 
   test "work the new session doesn't have stays on offer in the old draft", ctx do
@@ -361,6 +520,132 @@ defmodule Brando.EditSession.FlushTest do
     offers = &Drafts.offers(Drafts.identity(Page, page.id, &1.id)).drafts
     assert [%{edits: [%{address: ["title"], possibly_saved: true}]}] = offers.(alice)
     assert [%{edits: [%{address: ["uri"], possibly_saved: false}]}] = offers.(bob)
+  end
+
+  describe "a block with a colleague's work in it" do
+    setup %{page: page, alice: alice, bob: bob} do
+      block = fn uid, id, active ->
+        block = %Block{uid: uid, id: id, type: :module, module_id: 5, active: active, description: "Saved"}
+        %{id: id, block: %{block | children: [], refs: [], vars: [], table_rows: [], block_identifiers: []}}
+      end
+
+      rows = [block.("x", 1, true), block.("y", 2, true)]
+      base = Ops.from_entry_blocks(rows)
+      {ann, session} = editor(page, alice)
+      {ben, ^session} = editor(page, bob)
+
+      for {editor, user} <- [{ann, alice}, {ben, bob}],
+          do: run(editor, fn -> join_blocks(session, base, user) end)
+
+      typed = %{["blocks", "blocks", "x"] => [%{"at" => ["description"], "value" => "Alice's"}]}
+      %{ann: ann, ben: ben, session: session, rows: rows, typed: typed}
+    end
+
+    defp join_blocks(session, base, user) do
+      {:ok, %{session: ^session}} =
+        EditSession.join(ref_of(session), :blocks, {base, base}, user_id: user.id, form: :default)
+    end
+
+    defp ref_of(session), do: session |> :sys.get_state() |> Map.take([:key, :topic])
+
+    defp describe_block(session, rows, uid, text) do
+      op = {:set_field, uid, ["block", "description"], text, nil}
+      {:ok, state} = rows |> Ops.from_entry_blocks() |> Ops.apply_op(op, %{author_id: 1, form: :default, id: 1})
+      EditSession.saved_parts(session, :blocks, BlockField.Recovery.saved_parts(rows, state.authors))
+      EditSession.submit(session, :blocks, op, System.unique_integer([:positive, :monotonic]))
+    end
+
+    defp delete_block(session, uid),
+      do: EditSession.submit(session, :blocks, {:delete, uid}, System.unique_integer([:positive, :monotonic]))
+
+    defp fields(edits) do
+      for {address, %{"fields" => fields}} <- edits,
+          into: %{},
+          do: {address, Enum.map(fields, &Map.take(&1, ["at", "value"]))}
+    end
+
+    test "is theirs also when somebody takes it out, undoes that, takes it out again and leaves", ctx do
+      %{ref: ref, alice: alice, bob: bob, ann: ann, ben: ben, session: session, rows: rows, typed: typed} = ctx
+      run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
+      assert ref |> stored(alice) |> fields() == typed
+      before = stored(ref, alice)
+      send(ann, :leave)
+
+      run(ben, fn -> delete_block(session, "x") end)
+      assert stored(ref, alice) == before
+
+      run(ben, fn ->
+        EditSession.submit(session, :blocks, {:restore, %{uids: ["x"], location: {:root, 0}}}, 90_000_000)
+      end)
+
+      assert stored(ref, alice) == before
+      run(ben, fn -> EditSession.submit(session, :blocks, {:delete, "x"}, 90_000_001) end)
+      assert stored(ref, alice) == before
+      assert %{["blocks", "blocks", "x"] => %{"removed" => true}} = stored(ref, bob)
+
+      monitor = Process.monitor(session)
+      send(ben, :leave)
+      assert_receive {:DOWN, ^monitor, _, _, :normal}
+      assert stored_edits(alice) == before
+    end
+
+    test "is theirs when a save removes it, also what wasn't written by then", ctx do
+      %{ref: ref, alice: alice, bob: bob, ann: ann, ben: ben, session: session, rows: rows, typed: typed} = ctx
+      :sys.suspend(session)
+      run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
+      run(ben, fn -> delete_block(session, "x") end)
+
+      left = tl(rows)
+
+      send(ben, {
+        :run,
+        fn ->
+          {:ok, _} = EditSession.fetch(session, :blocks, purpose: :save)
+          {:ok, _} = EditSession.rebase(session, :blocks, Ops.from_entry_blocks(left), :own_save, rows: left)
+          :saved
+        end
+      })
+
+      :sys.resume(session)
+      assert_receive {:ran, ^ben, :saved}
+      assert ref |> stored(alice) |> fields() == typed
+      assert stored(ref, bob) == %{}
+    end
+
+    test "is theirs when it is written without the block elsewhere, until a copy of it is there", ctx do
+      %{ref: ref, alice: alice, ann: ann, session: session, rows: rows, typed: typed} = ctx
+      run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
+      before = stored(ref, alice)
+      assert fields(before) == typed
+      left = tl(rows)
+      {:ok, _} = EditSession.rebase(session, :blocks, Ops.from_entry_blocks(left), :carry, rows: left)
+      assert stored(ref, alice) == before
+
+      # As the editor who is asked to brings it back
+      block = %{"uid" => "x-kept", "type" => "module", "description" => "Alice's"}
+      authors = %{"x-kept" => %{inserted: [%{author_id: alice.id, form: :default, id: "copy"}]}}
+
+      run(ann, fn ->
+        EditSession.submit(session, :blocks, {:insert, "x-kept", 0, %{"block" => block}, authors}, 90_000_000)
+      end)
+
+      assert [{["blocks", "blocks", "x-kept"], %{"inserted" => %{"description" => "Alice's"}}}] =
+               Enum.to_list(stored(ref, alice))
+    end
+
+    test "is saved when a save has it, whoever's", ctx do
+      %{ref: ref, alice: alice, ann: ann, ben: ben, session: session, rows: rows} = ctx
+      run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
+      assert stored(ref, alice) != %{}
+
+      run(ben, fn ->
+        {:ok, _} = EditSession.fetch(session, :blocks, purpose: :save)
+        saved = List.update_at(rows, 0, &put_in(&1.block.description, "Alice's"))
+        {:ok, _} = EditSession.rebase(session, :blocks, Ops.from_entry_blocks(saved), :own_save, rows: saved)
+      end)
+
+      assert stored(ref, alice) == %{}
+    end
   end
 
   test "blocks are stored with the entry's fields, and with what was saved of them", ctx do

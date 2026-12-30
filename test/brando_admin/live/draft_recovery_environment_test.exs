@@ -2,6 +2,7 @@ defmodule BrandoAdmin.DraftRecoveryEnvironmentTest do
   # Not async: registers a site and an environment, and clears the tenant cache, which is the node's
   use Brando.LiveCase, async: false
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
 
   alias Brando.Tenant
@@ -51,6 +52,86 @@ defmodule BrandoAdmin.DraftRecoveryEnvironmentTest do
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => id})
     assert [%{id: ^id}] = drafts(c.current_user)
     assert form_params(render(view), "#page_form_form")["page"]["title"] in [nil, ""]
+  end
+
+  # Another environment is copied over this one, with an entry by the same ID in
+  # it, while a page sleeps with typing the server never had
+  test "what a page typed before the content was replaced is offered to look at, and put nowhere", c do
+    prefix = Tenant.prefix(c.site, c.environment)
+    page = Factory.insert(:page, [creator: c.current_user, title: "Before", uri: "before"], prefix: prefix)
+    path = "/admin/pages/update/#{page.id}"
+    {view, _html} = live_form(c.conn, path)
+    html = render(view)
+    kill_live(view)
+
+    :ok = Registry.put_content_id(prefix, Ecto.UUID.generate())
+    Repo.update!(Ecto.Changeset.change(page, title: "Copied over", uri: "copied-over"))
+
+    {view, _html} = live_form(c.conn, path)
+
+    typed = [
+      typed_input("page[title]", "Typed asleep"),
+      typed_input("entry_block[block][description]", "Block typed asleep", in: {"gone", "blocks"})
+    ]
+
+    page_returns(view, html, "page_form", typed)
+    assert form_params(render(view), "#page_form_form")["page"]["title"] == "Copied over"
+
+    # The page has let go of it, and sends the next typing with the new form
+    assert [draft] = drafts(c.current_user)
+    assert_push_event(view, "b:recovery", %{stored: _number})
+    assert %{["title"] => %{"title" => "Typed asleep"}, ["blocks", "blocks", "gone"] => _} = edits(draft)
+    html = render(view)
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    panel = view |> element("[data-testid=draft-panel]") |> render()
+    assert panel =~ "Typed asleep" and panel =~ "Block typed asleep"
+    assert has_element?(view, "[data-testid=draft-review-only]")
+    refute has_element?(view, "[data-testid=draft-panel] button[phx-click=draft_restore]")
+    kill_live(view)
+
+    {view, _html} = live_form(c.conn, path)
+    page_returns(view, html, "page_form", [typed_input("page[uri]", "typed-since")])
+    assert %{"title" => "Copied over", "uri" => "typed-since"} = form_params(render(view), "#page_form_form")["page"]
+  end
+
+  test "what a tab from before the content was replaced hands over is put nowhere either", c do
+    prefix = Tenant.prefix(c.site, c.environment)
+    page = Factory.insert(:page, [creator: c.current_user, title: "Before", uri: "before"], prefix: prefix)
+    before = open_tab(c.conn, page, "tab-a")
+    :ok = Registry.put_content_id(prefix, Ecto.UUID.generate())
+    Repo.update!(Ecto.Changeset.change(page, title: "Copied over"))
+
+    view = open_tab(c.conn, page, "tab-b")
+    view |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    assert_push_event(before, "b:recovery", %{release: true}, 5_000)
+    hand_typing(before, "page_form", [typed_input("page[title]", "Typed before")])
+    await(fn -> not has_element?(view, "#page_form_form[inert]") end)
+    settle(view)
+    assert form_params(render(view), "#page_form_form")["page"]["title"] == "Copied over"
+    assert [draft] = drafts(c.current_user)
+    assert edits(draft) == %{["title"] => %{"title" => "Typed before"}}
+    assert has_element?(view, "[data-testid=draft-notice]")
+  end
+
+  defp open_tab(conn, page, tab) do
+    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+    {view, _html} = conn |> put_connect_params(params) |> live_form("/admin/pages/update/#{page.id}")
+    view
+  end
+
+  # LiveView draws the page again without telling which form it had
+  test "a page that says itself which content its typing is of is believed", c do
+    {view, _html} = live_form(c.conn, "/admin/pages/create")
+    [token] = view |> render() |> Floki.parse_document!() |> Floki.attribute("input[name=__entry_draft]", "value")
+    kill_live(view)
+    :ok = Registry.put_content_id(Tenant.prefix(c.site, c.environment), Ecto.UUID.generate())
+
+    {view, _html} = live_form(c.conn, "/admin/pages/create")
+    hand_typing(view, "page_form", [typed_input("page[title]", "Typed asleep")], token)
+    settle(view)
+    assert form_params(render(view), "#page_form_form")["page"]["title"] in [nil, ""]
+    assert [draft] = drafts(c.current_user)
+    assert edits(draft) == %{["title"] => %{"title" => "Typed asleep"}}
   end
 
   defp type(view, title) do

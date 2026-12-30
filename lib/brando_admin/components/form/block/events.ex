@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   use Gettext, backend: Brando.Gettext
   import Phoenix.LiveView, only: [attach_hook: 4, push_event: 3, send_update: 2]
   import Phoenix.Component
+  import Brando.Utils, only: [without_null_characters: 1]
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
@@ -25,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         {:halt, BrandoAdmin.Authorization.Events.refuse(socket)}
 
       Tabs.editing?() ->
+        params = without_null_characters(params)
         event |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
 
       true ->
@@ -46,14 +48,18 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   def handle_block_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
       when is_binary(form) and is_list(target) do
-    params = Map.put(Plug.Conn.Query.decode(form), "_target", target)
+    params = form |> Plug.Conn.Query.decode() |> without_null_characters() |> Map.put("_target", target)
     "validate_block" |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
   end
 
   # LiveView gives a block's form back to nobody after a reconnect: the block
-  # field has the blocks from its session. A page opened before 0.55 sends this
-  # event for each. TODO: remove in 0.56
-  def handle_block_event("ignore", _params, socket), do: {:halt, socket}
+  # field has the blocks from its session. A page opened before 0.55 sends each
+  # as this event, which the form keeps (`Form.OldPages`). TODO: remove in 0.56
+  def handle_block_event("ignore", params, socket) do
+    message = [id: socket.assigns.form_id, event: "old_page_block", uid: socket.assigns.uid, params: params]
+    send_update(BrandoAdmin.Components.Form, message)
+    {:halt, socket}
+  end
 
   def handle_block_event("open_block_slot", %{"ref_name" => name}, socket),
     do: {:halt, Block.open_named_slot(socket, name)}

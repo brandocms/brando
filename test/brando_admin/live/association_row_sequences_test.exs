@@ -197,13 +197,8 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp stop_session(entry) do
     if pid = session(entry) do
       ref = Process.monitor(pid)
-      # It stops by itself once its last editor has left, so it may be gone by now
-      try do
-        GenServer.stop(pid)
-      catch
-        :exit, {:noproc, _} -> :ok
-      end
-
+      # It can be ending by itself: its last editor has left
+      DynamicSupervisor.terminate_child(EditSession.Supervisor, pid)
       assert_receive {:DOWN, ^ref, _, _, _}
     end
   end
