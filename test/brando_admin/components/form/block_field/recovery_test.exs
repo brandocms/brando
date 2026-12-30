@@ -301,6 +301,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
     end
 
+    test "one that was added to a colleague's new block goes in the one that is there with what they typed in it" do
+      rows = [entry_block("a", 1)]
+      table = &params(for name <- &1, do: {nil, name, name})
+      new = %{"uid" => "n", "type" => "module", "table_rows" => table.(~w(r1 r2))}
+      cell = ["block", {:at, "table_rows", {"sync_uid", "mine"}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+
+      state =
+        state(rows, [
+          {{:insert, "n", 1, %{"block" => new}}, by(@bob)},
+          {{:set_field, "n", ["block", "table_rows"], {:list, table.(~w(r1 r2)), table.(~w(r1 mine r2))}, nil}, by(@ann)},
+          {{:set_field, "n", cell, "Bob in Ann's", nil}, by(@bob, 2)}
+        ])
+
+      {bobs, []} = rows |> stored(state, @bob) |> again(rows, [], account: @bob, unasked: true)
+      {made, []} = Recovery.restore(stored(rows, state, @ann), rows, bobs, account: @ann)
+
+      {:ok, %{"block" => %{"table_rows" => table}}} =
+        Ops.materialize_root(apply_all(bobs, for({_, op} <- made, do: {op, by(@ann, 9)})), "n")
+
+      assert [["r1", "r1"], ["mine", "Bob in Ann's"], ["r2", "r2"]] =
+               for(row <- table, do: [row["sync_uid"], hd(row["vars"])["value"]])
+    end
+
     test "an unsaved one of a colleague's is not in it, nor what they typed in mine" do
       rows = [entry_block("a", 1, table_rows: [row(@one)])]
       cell = ["block", {:at, "table_rows", {"sync_uid", "new"}, []}, {:at, "vars", {"key", "name"}, []}, "value"]

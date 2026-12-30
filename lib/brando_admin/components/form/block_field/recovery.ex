@@ -19,9 +19,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       in a row somebody else took out (`Ops.rows_out/1`). For a ref that was
       added, what was changed in it since (`"typed"`). One that somebody else had
       added and has taken out has that alone (`"part"`). Another row that was
-      added has the ones before it (`"after"`). What is in a picture that was not
-      saved has the id of the saved one that shows the same (`"beside"`), which it
-      is not for. Rows are named by
+      added has the ones before it (`"after"`). A part of a picture that isn't
+      saved has the id of the saved one with the same image (`"beside"`), which it
+      is not about. Rows are named by
       identity, never by index: a saved one by its id, and beside it
       (`"names"`) by what it keeps when the block is moved and saved as new
       rows. A name two rows of a list have names neither;
@@ -1193,8 +1193,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
+  # What it goes in is there, and so is its place (`"after"`)
   defp in_parts(%{"at" => address} = field, parts, saved) do
     was = saved_part(saved, address)
+    field = Map.delete(field, "after")
 
     for {at, value} <- parts,
         at = address ++ at,
