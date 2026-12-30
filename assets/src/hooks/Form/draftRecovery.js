@@ -35,7 +35,8 @@ export default function draftRecovery(hook) {
   follow()
   // The push that is being put together, and the form it is of
   let push = null
-  // From a lost connection until everything held is sent again
+  // From a lost connection until everything held is sent again, and once the
+  // page is left: nothing goes by itself
   let away = false
   // Where the entry is that this new one was saved as, when the server leads the
   // page there
@@ -119,8 +120,20 @@ export default function draftRecovery(hook) {
   // the entry it was saved as: that is where it goes on
   const onLoading = ({ detail }) => {
     if (detail?.kind !== 'redirect') return
+    away = true
     if (created && new URL(detail.to).pathname === created) moved(page, address(created))
     else forget(page)
+  }
+
+  // LiveView drops what an input holds back when the input goes in a patch, and
+  // the server may have nothing to say after it. A block that moved has given its
+  // typing to its new element by then (`Presence/pendingInputs.js`).
+  const onPatch = () => {
+    if (buffer.waiting) queueMicrotask(() => {
+      if (away) return
+      sendLeft()
+      showPending()
+    })
   }
 
   const copyContent = async event => {
@@ -155,6 +168,7 @@ export default function draftRecovery(hook) {
   window.addEventListener('click', beforeNavigate, true)
   window.addEventListener('phx:navigate', onNavigate)
   window.addEventListener('phx:page-loading-start', onLoading)
+  window.addEventListener('phx:update', onPatch)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
@@ -179,6 +193,8 @@ export default function draftRecovery(hook) {
 
   return {
     get waiting() { return buffer.waiting },
+    // Before a save that closes the editor, which takes along what the server has
+    mayClose: () => !buffer.refused || window.confirm(hook.el.dataset.draftLeaveMessage),
     typed(input, stamp) {
       if (!enabled()) return
       // Which content it was typed in is told by the draft the form named then
@@ -217,6 +233,7 @@ export default function draftRecovery(hook) {
       window.removeEventListener('click', beforeNavigate, true)
       window.removeEventListener('phx:navigate', onNavigate)
       window.removeEventListener('phx:page-loading-start', onLoading)
+      window.removeEventListener('phx:update', onPatch)
     },
   }
 }

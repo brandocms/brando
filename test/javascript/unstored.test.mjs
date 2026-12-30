@@ -189,7 +189,7 @@ test('typing in rows without a name is held for each of them, and says that it h
 test("an option of a form builder's field is told by the value it had", () => {
   const main = form()
   const buffer = unstored(() => main)
-  const [web, app] = ['web', 'app'].map(option => ({ dataset: { option } }))
+  const [web, app] = ['web', 'app'].map(option => ({ dataset: { option, optionName: option } }))
   const rows = [['id-1']]
   buffer.typed(input(main, 'page[fields][0][option_rows][0][label]', 'Site', { rows, option: web }), 's:1')
   buffer.typed(input(main, 'page[fields][0][option_rows][1][label]', 'Phone', { rows, option: app }), 's:2')
@@ -197,6 +197,23 @@ test("an option of a form builder's field is told by the value it had", () => {
   assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [
     [['id-1', 'web'], 'Site'], [['id-1', 'app'], 'Phone'], [null, 'No row'],
   ])
+})
+
+// The answer to one keystroke comes while the next one waits for its push
+test('an input is in the same option when its value is another', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const option = { dataset: { option: 'web', optionName: 'web' } }
+  const value = input(main, 'page[fields][0][option_rows][0][value]', 's', { rows: [['id-1']], option })
+  buffer.typed(value, 's:1')
+  buffer.sent(buffer.number(), { input: value })
+  value.value = 'si'
+  buffer.typed(value, 's:2')
+  option.dataset.option = 's'
+  assert.equal(buffer.left(), null)
+  value.value = 'sit'
+  buffer.typed(value, 's:3')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['id-1', 's'], 'sit']])
 })
 
 test("a block's variable is told by the names its form has for it", () => {
@@ -350,6 +367,15 @@ test('what the server could put nowhere stays, whatever else is stored, and is n
   assert.deepEqual(JSON.parse(JSON.stringify(sent.inputs[2])), other)
   buffer.stored(sent.number)
   assert.equal(buffer.waiting, false)
+})
+
+test('typing another tab handed over, which has no input here, goes when it is back without one', () => {
+  const buffer = unstored(() => form())
+  const theirs = { key: 'theirs', form: 'b1', name: 'entry_block[block][description]', value: 'From another tab', stamp: 't:1' }
+  buffer.hold([theirs])
+  buffer.again()
+  buffer.lost()
+  assert.deepEqual(buffer.left().inputs.map(({ key }) => key), ['theirs'])
 })
 
 test('passwords, files, internal inputs and those with an event of their own are never held', () => {

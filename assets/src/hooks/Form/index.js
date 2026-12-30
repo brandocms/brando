@@ -59,6 +59,8 @@ export default (app) => ({
     this.draftRecovery = draftRecovery(this)
     // A slug that follows its source has no typing of its own (hooks/Slug)
     this.$form.brandoFollows = (input, name, value) => this.draftRecovery.follows(input, name, value)
+    // On a screen that stays open when it is saved there is nothing to ask
+    if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
     // A card's push of what was typed in it (hooks/TransformerFields)

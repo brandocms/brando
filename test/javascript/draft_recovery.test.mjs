@@ -211,6 +211,55 @@ test('typing in a block that is taken out of the page before its push went is se
   assert.equal(e.unloads(), false)
 })
 
+// LiveView drops what an input held back, when its element goes in a patch
+test('typing whose block goes in a patch before its push went is sent, though the server says nothing', async t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Not sent')
+  e.patched()
+  await null
+  assert.deepEqual(e.again(), [], 'its push is still to come')
+  text.isConnected = false
+  e.patched()
+  await null
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'Not sent']]])
+  e.tell({ stored: e.sent.at(-1).push })
+  assert.equal(e.unloads(), false)
+})
+
+test("a page that is back sends typing in a block it hasn't drawn yet with the rest", async t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.recovery.disconnected()
+  const text = input(form('block', 'b1'), 'entry_block[block][description]', 'b1')
+  e.type(text, 'In a block')
+  e.type(input(main, 'page[title]'), 'In a field')
+  text.isConnected = false
+  e.patched()
+  e.recovery.updated()
+  e.recovery.reconnected()
+  await null
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'In a block'], ['page[title]', 'In a field']]])
+})
+
+test('a save that closes the editor asks first when the server could not keep what was typed', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const asked = []
+  window.confirm = message => { asked.push(message); return false }
+  e.el.dataset.draftLeaveMessage = 'Leave?'
+  e.type(input(main, 'page[title]'), 'A')
+  assert.equal(e.recovery.mayClose(), true, 'the save takes it')
+  e.recovery.reconnected()
+  e.tell({ hold: e.sent.at(-1).inputs })
+  assert.equal(e.recovery.mayClose(), false)
+  window.confirm = () => true
+  assert.equal(e.recovery.mayClose(), true)
+  assert.deepEqual(asked, ['Leave?'])
+  assert.equal(e.unloads(), true, 'the save can be refused')
+})
+
 test('what the server keeps elsewhere is let go of', t => {
   const main = form('main')
   const e = editor(t, { main })

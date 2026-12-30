@@ -97,6 +97,10 @@ export function flushPendingEdits(form, collect, key = collect) {
   attempt()
 }
 
+// A save that closes the editor asks first when it would leave typing behind that
+// the server could not keep (`draftRecovery.js`)
+const mayClose = form => !form.brandoMayClose || form.brandoMayClose()
+
 // Leave LiveView's click commands, focus handling and native submit alone
 // when ready. Otherwise stop the event before any of its handlers run and
 // repeat it only if the original control still represents the same action.
@@ -111,7 +115,7 @@ export function guardCollection(form, event) {
       if (button.isConnected && button.dataset.collectEntry === key) button.click()
     } else if (!submitter || submitter.form === form) form.requestSubmit(submitter)
   }
-  if (readyToCollect(form, key, retry)) return
+  if (readyToCollect(form, key, retry) && (button || mayClose(form))) return
   event.preventDefault()
   event.stopImmediatePropagation()
 }
@@ -126,6 +130,8 @@ export default function saveForm(hook, form, { token, stay, mode, collect } = {}
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     return
   }
+
+  if (token === undefined && !stay && mode !== 'minor' && !mayClose(form)) return
 
   const push = () => {
     markSubmitted(form)

@@ -40,14 +40,14 @@ export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
   return keys.length === (input.name.match(/\[\d+\]/g)?.length || 0) ? keys : null
 }
 
-// An option of a form builder's field has nothing but its value to tell it by
-// (`data-option`), as the innermost row
-function entryRows(input, key) {
+// An option of a form builder's field is told by the value it has (`data-option`),
+// as the innermost row. `data-option-name` stays as it is while that is edited.
+function entryRows(input, key, optionKey) {
   const option = input.closest('[data-option]')
   if (!option) return rowKeys(input, key)
   const name = input.name.replace(/\[\d+\](?=[^\d]*$)/, '[]')
   const keys = rowKeys({ name, closest: selector => input.closest(selector) }, key)
-  return keys && [...keys, option.dataset.option]
+  return keys && [...keys, option.dataset[optionKey]]
 }
 
 const control = (form, name) => {
@@ -144,9 +144,9 @@ function place(input, main) {
       const taken = change?.change === 'drop' && change.row
       return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), taken] }
     }
-    const names = entryRows(input, row => row.dataset.rowName ?? row.dataset.rowKey)
+    const names = entryRows(input, row => row.dataset.rowName ?? row.dataset.rowKey, 'optionName')
     // In a row without a name it is held by its index, and never put back by it
-    return { form: 'main', rows: entryRows(input), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
+    return { form: 'main', rows: entryRows(input, undefined, 'option'), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
   }
 
   const uid = blockOf(form)
@@ -215,6 +215,9 @@ export default function unstored(main, number = counter()) {
   return {
     get waiting() { return entries.size > 0 },
 
+    // The server could not keep some of it
+    get refused() { return [...entries.values()].some(({ refused }) => refused) },
+
     // `stamp`: which input of this page it is (`stream:sequence`), so that one
     // that did arrive is not taken twice
     typed(input, stamp) {
@@ -267,11 +270,11 @@ export default function unstored(main, number = counter()) {
     },
 
     // What no push will carry any more: its input was taken out of the page, or
-    // is another row's, before its own went. Or `everything` that no push has
+    // is another row's, before its own went, or was another tab's. Or `everything` that no push has
     // carried, from a page whose changes aren't taken. Null when there is none.
     left(everything = false) {
       const gone = ([key, { input, sent, refused }]) =>
-        sent === null && !refused && (everything || input.isConnected === false || placeOf(input)?.key !== key)
+        sent === null && !refused && (everything || !input || input.isConnected === false || placeOf(input)?.key !== key)
       const held = [...entries].filter(gone)
       return held.length ? { ...carry(held), part: true } : null
     },
