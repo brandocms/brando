@@ -19,7 +19,7 @@ defmodule BrandoAdmin.Components.Form.EmptyParamsErrorsTest do
   alias Phoenix.Component
 
   # What the form's own params say of its rows of variables: no input of the page
-  @rows ~w(_rows_own _rows_rev _rows_shown)
+  @rows ~w(_rows_rev _rows_shown)
 
   setup do
     {:ok, user: Factory.insert(:random_user)}

@@ -139,6 +139,29 @@ test('a new order sends which row is where, and no values', () => {
   assert.ok(!sorted.includes('tour[stops][2][cover_id]'))
 })
 
+// The rows of a multi-select, whose inputs are all in one element of the row
+test('a new order says which row is where also when a row has that further in', () => {
+  const { root, form } = setup()
+  form.elements = []
+  for (const [n, key] of ['id', '_key'].entries()) {
+    const label = element(element(null, { key: `row-${n}` }))
+    for (const name of ['_persistent_id', key, 'guide_id']) {
+      form.elements.push(element(label, { form, type: 'hidden', name: `tour[guides][${n}][${name}]`, value: `${n}` }))
+    }
+    form.elements.push(element(label, { form, type: 'hidden', name: 'tour[sort_guide_ids][]', sort: true, value: `${n}` }))
+  }
+  const sent = push({ root, form, target: form.elements.at(-1) })
+  assert.deepEqual(sent, [
+    'tour[guides][0][_persistent_id]',
+    'tour[guides][0][id]',
+    'tour[sort_guide_ids][]',
+    'tour[guides][1][_persistent_id]',
+    'tour[guides][1][_key]',
+    'tour[guides][1][guide_id]',
+    'tour[sort_guide_ids][]',
+  ])
+})
+
 test('a control that can be about any row sends them all', () => {
   assert.deepEqual(names('tour[__force_change]'), all())
   // Beside the rows, by a row's place

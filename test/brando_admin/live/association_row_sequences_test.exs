@@ -6,6 +6,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   # have in common with embedded ones is in EmbeddedRowSequencesTest.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2, where: 2]
@@ -192,13 +193,8 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp stop_session(entry) do
     if pid = session(entry) do
       ref = Process.monitor(pid)
-      # It stops by itself once its last editor has left, so it may be gone by now
-      try do
-        GenServer.stop(pid)
-      catch
-        :exit, {:noproc, _} -> :ok
-      end
-
+      # It can be ending by itself: its last editor has left
+      DynamicSupervisor.terminate_child(EditSession.Supervisor, pid)
       assert_receive {:DOWN, ^ref, _, _, _}
     end
   end
@@ -337,6 +333,20 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   describe "picks" do
     defp open_options(view, field), do: view |> element("#tour_#{field}-field-base button.button-edit") |> render_click()
     defp option(field, module), do: "#tour_#{field}-options button.multiselect-option[value='#{module.id}']"
+
+    # Every saved module is told to each page that has them to pick from
+    test "are read again once for each list when a module is saved, however many rows have one", c do
+      a = open(c.conns.a, c.entry)
+      settle(a)
+      topic = Brando.Tenant.Topic.scoped("brando:mutations:Brando.Content.Module")
+      assert Enum.count(Registry.keys(Brando.pubsub(), a.pid), &(&1 == topic)) == 1
+
+      fields = ["tour_modules", "stops_0_stop_modules", "stops_2_stop_modules"]
+      for field <- fields, do: open_options(a, field)
+      fly = Factory.insert(:module, name: "Fly", namespace: "tour")
+      send(a.pid, {:mutation, Brando.Content.Module, fly, :create})
+      for field <- fields, do: await(fn -> has_element?(a, option(field, fly)) end)
+    end
 
     for field <- ["tour_modules", "stops_0_stop_modules"] do
       @tag field: field
@@ -826,10 +836,11 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   end
 
   describe "a page that comes back when the session is gone" do
-    defp reconnect(view, c, captured) do
+    defp reconnect(view, c, captured, form \\ nil) do
+      flush_all()
       kill_live(view)
       stop_session(c.entry)
-      view = open(c.conns.a, c.entry)
+      view = open(c.conns.a, c.entry, form)
       view |> target() |> render_hook("recover_form", captured)
       view
     end
@@ -858,14 +869,27 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
       assert id == walk.id
     end
 
-    # The version before said nothing of what its page knew
-    test "from before the upgrade gives back its new rows, and takes back nothing saved since", c do
+    test "gives back what was typed on a card, where the card is stored", c do
+      a = open(c.conns.a, c.entry, "cards")
+      type_note(a, 1, %{"en" => "", "no" => ""}, %{"en" => "On the second card"})
+      b = open(c.conns.b, c.entry)
+      move(b, [2, 0, 1])
+      await(fn -> Enum.map(notes(a), & &1["en"]) == ["", "", "On the second card"] end)
+      kill_live(b)
+
+      a = reconnect(a, c, a |> render() |> recovery_params(@form), "cards")
+      assert Enum.map(notes(a), & &1["en"]) == ["", "On the second card", ""]
+      save(open(c.conns.third, c.entry))
+      assert Enum.map(stored(c.entry).stops, & &1.note["en"]) == [nil, "On the second card", nil]
+    end
+
+    test "gives back its new rows, and takes back nothing saved since", c do
       a = open(c.conns.a, c.entry)
       [walk, swim, _] = c.modules
       add(a)
       change(a, label(3), "Four by A")
       pick(a, "tour_modules", walk)
-      captured = a |> render() |> recovery_params(@form) |> Map.drop(["_rows_rev", "_rows_own"])
+      captured = a |> render() |> recovery_params(@form)
 
       [one, two, _three] = stored(c.entry).stops
       Repo.delete!(two)
@@ -882,7 +906,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     end
   end
 
-  test "an author's recovery copy holds their rows and picks, and nothing of a colleague's", c do
+  test "an author's draft holds their rows and picks, and nothing of a colleague's", c do
     {a, b} = editors(c)
     [walk, swim, _] = c.modules
     add(a)
@@ -894,22 +918,17 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     await(fn -> labels(a) == ["One", "Two", "Three", "Four by A", "Five by B"] end)
     await(fn -> picked(a, ~w(stops 0 stop_modules)) == [walk.id, swim.id] end)
 
-    main = a |> render() |> params() |> Plug.Conn.Query.encode()
-
-    a
-    |> target()
-    |> render_hook("draft_capture", %{"generation" => 1, "request_id" => 1, "main" => main, "blocks" => %{}})
-
-    identity = Brando.Drafts.identity(Tour, c.entry.id, hd(c.users).id)
-    await(fn -> Brando.Drafts.list(identity) != [] end)
-    [copy] = Brando.Drafts.list(identity)
-    assert Enum.map(copy.payload["main"]["stops"], & &1["label"]) == ["One", "Two", "Three", "Four by A"]
-    refute inspect(copy.payload) =~ "Five by B"
+    assert [draft] = drafts(hd(c.users))
+    refute inspect(for edit <- draft.edits, do: {edit.value, edit.label}) =~ "Five by B"
 
     kill_live(a)
     save(b)
+    kill_live(b)
+    stop_session(c.entry)
     a = open(c.conns.a, c.entry)
-    a |> target() |> render_hook("draft_restore", %{"id" => copy.id})
+    panel = a |> target() |> render_hook("draft_open", %{})
+    assert panel =~ "Four by A"
+    a |> target() |> render_hook("draft_restore", %{"id" => draft.id})
     settle(a)
     save(a)
     assert Enum.sort(stored_labels(c.entry)) == ["Five by B", "Four by A", "One", "Three", "Two"]

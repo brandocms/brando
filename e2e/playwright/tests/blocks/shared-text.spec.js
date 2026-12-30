@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { getPreviewFrame, syncLV, routeLiveSocket, dropConnection, restoreConnection, waitForPreviewDocument } from '../../utils'
+import { entrySaved, getPreviewFrame, syncLV, routeLiveSocket, dropConnection, restoreConnection, waitForPreviewDocument } from '../../utils'
 import { replies } from '../../test-support/latency'
 import { drag, quoteRows, editorOf, inputOf } from '../../test-support/richTextRows'
 import { recordFormPatches } from '../../test-support/formPatches'
@@ -38,7 +38,7 @@ const ready = async input => {
 }
 
 const holdBind = async other => {
-  await other.locator('.brando-form').evaluate(el => {
+  await other.locator('.brando-form > [data-push-source]').evaluate(el => {
     window.liveSocket.owner(el, view => {
       const hook = view.getHook(el)
       hook.handleEvent('b:text', () => { window.peerArrived = true })
@@ -149,7 +149,7 @@ test.describe('Ordered entry fields', () => {
     await page.goto(url)
     await syncLV(page)
     return async () => {
-      const saved = socket.received(frame => frame.includes('b:draft-reset'))
+      const saved = entrySaved(page)
       await page.keyboard.press('ControlOrMeta+s')
       await saved
       await syncLV(page)
@@ -889,7 +889,7 @@ test.describe('Shared text', () => {
       }
       await remove(other, first)
       // Both copies must reach the session before the waiting editor binds.
-      await page.locator('.brando-form').evaluate(el => {
+      await page.locator('.brando-form > [data-push-source]').evaluate(el => {
         window.liveSocket.owner(el, view => {
           const hook = view.getHook(el)
           const push = hook.pushEventTo.bind(hook)
@@ -973,7 +973,7 @@ test.describe('Shared text', () => {
         data: { schema: 'page', entry_id: url.split('/').at(-1) },
       })
       expect(response.ok()).toBeTruthy()
-      return (await response.json()).drafts.map(copy => copy.main.title)
+      return (await response.json()).drafts.flatMap(draft => draft.edits.map(edit => edit.value.title))
     }, { timeout: 12000 }).toContain('Offline garden')
     await expect(title(other)).toHaveValue('Peer garden')
     await save(other)
@@ -1109,8 +1109,8 @@ test.describe('Shared text', () => {
         data: { schema: 'page', entry_id: url.split('/').at(-1) },
       })
       expect(response.ok()).toBeTruthy()
-      return (await response.json()).drafts.some(copy => copy.main.title === 'Offline title' &&
-        JSON.stringify(copy.blocks).includes('Offline heading') && JSON.stringify(copy.blocks).includes('online offline'))
+      const drafts = JSON.stringify((await response.json()).drafts)
+      return ['Offline title', 'Offline heading', 'online offline'].every(text => drafts.includes(text))
     }, { timeout: 12000 }).toBe(true)
     await expect(body(other)).toContainText('online peer')
     await expect.poll(() => field(page).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
@@ -1210,7 +1210,7 @@ test.describe('Shared text', () => {
     const url = await project(page, original)
     let captured = false
     other.on('websocket', ws => ws.on('framesent', ({ payload }) => {
-      if (typeof payload === 'string' && payload.includes('draft_capture')) captured = true
+      if (typeof payload === 'string' && payload.includes('"unstored"')) captured = true
     }))
     await other.goto(url.replace('/update/', '/plain/'))
     await syncLV(other)

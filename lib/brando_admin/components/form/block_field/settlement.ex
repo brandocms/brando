@@ -27,6 +27,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   alias Brando.Content.Block
   alias Brando.Content.BlockIdentity
+  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -102,6 +103,60 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     left(state, {base, []}, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
   end
+
+  @doc """
+  What `authors` have unsaved in `state`, built on the entry blocks `loaded`,
+  for a session that went on without it. `rows` are the entry blocks as they are
+  stored now. `nil` among the authors is nobody: what a pending version changed.
+
+  The others' work is left out: they can have changed it since. So is what
+  somebody has saved over since, unless it is among the `unconfirmed` operations,
+  by id: whoever saved had any other in front of them. Text several typed in
+  together is the work of each. A new block, or an added
+  row, is everybody's who has work in it, and is there whole: the session would
+  take a hollow one (`OwnWork`) for the block. What is kept of removed blocks and
+  rows is not told apart.
+  """
+  @spec work_of(Ops.t(), [term()], {[struct()], [struct()]}, [term()]) :: Ops.t()
+  def work_of(%Ops{} = state, authors, {loaded, rows}, unconfirmed) do
+    uids = MapSet.new(Map.keys(state.authors))
+    before = Ops.from_entry_blocks(loaded)
+    {then, now} = {blocks(loaded, uids), blocks(rows, uids)}
+    # As `left/5` names the rows
+    named = Ops.with_lasting_names(state, before)
+
+    whose = %{
+      marks: &(named |> Ops.marks(&1) |> Authors.from_block()),
+      theirs?: fn operations -> Enum.any?(operations, &(&1.author_id in authors)) end,
+      unconfirmed: unconfirmed
+    }
+
+    settled? = &(not own?(whose, &1, &2, &3) or saved_since?(whose, then[&1], now[&1], &2, &3))
+    left = left(state, {before, loaded}, loaded, %{stored: then}, settled?)
+    %{state(loaded, left) | bins: state.bins, row_bins: state.row_bins}
+  end
+
+  defp own?(whose, uid, part, operations) do
+    whose.theirs?.(operations) or
+      ((part == :inserted or added_row?(part)) and
+         Enum.any?(whose.marks.(uid), fn {below, by} ->
+           whose.theirs?.(by) and (part == :inserted or Authors.under?(below, part))
+         end))
+  end
+
+  # A block that is gone has not been: its work comes back
+  defp saved_since?(_whose, _then, nil, _part, _operations), do: false
+  defp saved_since?(_whose, _then, _now, part, _operations) when is_atom(part), do: false
+
+  defp saved_since?(whose, then, now, part, operations) do
+    if added_row?(part),
+      do: Ops.fetch_part(now, part) != :error,
+      else:
+        not Enum.any?(operations, &(&1.id in whose.unconfirmed)) and
+          Ops.fetch_part(then || %{}, part) != Ops.fetch_part(now, part)
+  end
+
+  defp added_row?(part), do: is_list(part) and is_tuple(List.last(part))
 
   defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
 
@@ -492,9 +547,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp leaves(key, value), do: if(blank?(value), do: [], else: [[key]])
 
-  # The ops' changes for the parts that are left, on the block as it is stored.
-  # A list is put together first, with the rows somebody added.
-  defp changes(left, diff, known_rows, stored) do
+  @doc """
+  The parts `left` of a block's `diff` as changes to the block `stored`, its
+  params: `{path, value, authors}` for `:set_field`. A list is put together
+  first, with the rows somebody added. `known_rows` gives the rows a list had
+  when it was changed.
+  """
+  @spec changes(Authors.marks(), Ops.params(), ([Authors.step()] -> [map()]), Ops.params()) ::
+          [{Ops.field_path(), term(), Authors.marks()}]
+  def changes(left, diff, known_rows, stored) do
     lists = left |> Map.keys() |> Enum.map(&list_of(&1, diff)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
     in_list? = &(&1 == &2 or added_to?(&1, &2, left, stored))
 
@@ -502,7 +563,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for list <- Enum.sort_by(lists, &length/1),
           {:ok, path} <- [path(list, stored)],
           do:
-            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored),
+            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, is_map_key(left, list)),
              for(part <- left, in_list?.(elem(part, 0), list), into: %{}, do: stored_name(part, left, stored))}
 
     from_fields =
@@ -551,29 +612,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       (is_map_key(left, row) or Ops.fetch_part(stored, row) == :error)
   end
 
-  defp list_change(list, diff, was, stored) do
+  # When only a row was added (`whole?`), the others there are not theirs to say
+  # anything of
+  defp list_change(list, diff, was, stored, whole?) do
     key = List.last(list)
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
-    names = Enum.map(rows, &Ops.row_key(&1, key))
-
-    # Rows that can't be told apart, a picture added twice or a text stored
-    # before it had a name, were set whole and are again
-    if alike?(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
-      do: rows,
+    # Rows that can't be told apart, as a picture added twice, were set whole and are again
+    if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
+      do: if(whole?, do: rows, else: now ++ rows),
       else: changed_rows(rows, was, now, key)
   end
 
   defp changed_rows(rows, was, now, key) do
     # Each as it is named where it is stored now
-    named = fn row -> Enum.find(now, row, &Ops.same_row?(&1, row)) end
+    named = fn row -> Enum.find(now, row, &Ops.same_row?(&1, row, key)) end
     was = Enum.map(was, named)
     names = &Enum.map(&1, fn row -> Ops.identity_only(row, key) end)
 
     mine =
       Enum.map(rows, fn row ->
-        saved = Enum.find(now ++ was, &Ops.same_row?(&1, row))
+        saved = Enum.find(now ++ was, &Ops.same_row?(&1, row, key))
         if saved, do: Ops.identity_only(saved, key), else: row
       end)
 
@@ -587,9 +647,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
-  # The path of an op to a part of the block as it is stored: its rows by the
-  # names they have there, and an embed whole for a diff without it.
-  defp path(address, stored), do: path(address, stored, [], :block)
+  @doc """
+  The path of an op to a part of the block as it is stored: its rows by the
+  names they have there, and an embed whole for a diff without it.
+  """
+  @spec path([Authors.step()], Ops.params()) :: {:ok, Ops.field_path()} | :error
+  def path(address, stored), do: path(address, stored, [], :block)
 
   defp path([], _stored, path, _level), do: {:ok, Enum.reverse(path)}
 
@@ -602,7 +665,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp path([{key, name} | rest], stored, path, _level) do
     rows = List.wrap(stored[key])
 
-    case Enum.find(rows, &Ops.same_item?(&1, name)) do
+    case Ops.find_item(rows, name) do
       nil ->
         :error
 
@@ -623,7 +686,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       |> Enum.with_index(1)
       |> Enum.map_reduce(stored, fn
         {{key, name} = step, n}, %{} = stored ->
-          row = Enum.find(List.wrap(stored[key]), &Ops.same_item?(&1, name))
+          row = stored[key] |> List.wrap() |> Ops.find_item(name)
           # An added row is another one, though a saved one can have its name
           if row == nil or is_map_key(left, Enum.take(address, n)),
             do: {step, nil},
@@ -737,8 +800,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         block <- [root | below(root)],
         block.uid in uids,
         into: %{},
-        do: {block.uid, block |> Ops.block_params() |> with_gallery_id()}
+        do: {block.uid, block |> block_params() |> with_gallery_id()}
   end
+
+  @doc """
+  The params of a stored block, with the names the form gives the captions in it that
+  were stored without one, as every change to them has them.
+  """
+  @spec block_params(struct()) :: Ops.params()
+  def block_params(block) do
+    block
+    |> Ops.block_params()
+    |> Map.replace_lazy("refs", &Enum.map(List.wrap(&1), fn ref -> with_captions_named(ref) end))
+  end
+
+  defp with_captions_named(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
+    objects = (ref["gallery"] || %{})["gallery_objects"] || []
+    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, objects))
+  end
+
+  defp with_captions_named(ref), do: ref
 
   # A row with its gallery loaded has the gallery's id there alone
   defp with_gallery_id(%{} = params) when not is_struct(params) do

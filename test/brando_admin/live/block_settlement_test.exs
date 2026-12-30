@@ -7,7 +7,8 @@ defmodule BrandoAdmin.BlockSettlementTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, remove_row: 3, set: 4, shown_text: 2, type: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
@@ -16,9 +17,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
   alias BrandoAdmin.Components.Form.BlockField.Ops
-  alias BrandoAdmin.Components.Form.Drafts
   alias Ecto.Changeset
-  alias Phoenix.LiveView.Socket
 
   setup c do
     put_test_env(:collaborative_text, c[:shared] || false)
@@ -217,8 +216,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(article, "icon") == []
   end
 
-  # A redirect takes the page away before it can capture again
-  test "a save that closes the form keeps what the site's code dropped in its author's recovery copy", c do
+  test "a save that closes the form keeps what the site's code dropped in its author's draft", c do
     describe(c.a, "one", "Described by Ann")
     describe(c.b, "two", "Described by Bob")
     await(fn -> description(c.a, "two") == "Described by Bob" end)
@@ -231,15 +229,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "two") == [c.bob.id]
     await(fn -> description(c.b, "one") == "Described by Ann" end)
 
-    assert [copy] = copies(c.article, c.ann)
-
-    assert for(%{"block" => block} <- copy.payload["blocks"]["blocks"], do: block["description"]) == [
-             "Described by Ann",
-             nil,
-             nil
-           ]
-
-    assert copy.payload["main"]["title"] == "Blocks"
+    assert [draft] = drafts(c.ann)
+    assert %{["blocks", "blocks", "one"] => %{"fields" => [field]}} = edits(draft)
+    assert %{"value" => "Described by Ann"} = field
+    assert map_size(edits(draft)) == 1
   end
 
   # What is typed while the save runs is on top of what it left
@@ -350,10 +343,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
-  # The saver's own copy, written as the form closes
-  defp copied_blocks(c, user) do
-    assert [copy] = copies(c.article, user)
-    copy.payload["blocks"]["blocks"]
+  # What is stored of the user's blocks, by uid
+  defp stored_blocks(user) do
+    assert [draft] = drafts(user)
+    for {["blocks", "blocks", uid], value} <- edits(draft), into: %{}, do: {uid, value}
   end
 
   defp insert_text(view, c) do
@@ -365,7 +358,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     uid
   end
 
-  test "the saver's recovery copy has nothing others wrote in a block that is left out", c do
+  test "the saver's draft has nothing others wrote in a block that is left out", c do
     [anns, bobs] = for view <- [c.a, c.b], do: insert_text(view, c)
     describe(c.a, anns, "Ann in hers")
     type(c.b, anns, "<p>Bob in Ann's</p>")
@@ -379,14 +372,14 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert_redirect(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 0)) == ~w(one two three)
 
-    copied = copied_blocks(c, c.ann)
-    refute inspect(copied, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
-    by_uid = Map.new(copied, &{&1["block"]["uid"], &1["block"]})
-    assert %{"description" => "Ann in hers", "module_id" => module_id, "refs" => [%{"name" => "body"}]} = by_uid[anns]
-    assert module_id == c.text_module.id
+    kept = stored_blocks(c.ann)
+    refute inspect(kept, limit: :infinity, printable_limit: :infinity) =~ "Bob in"
+    module_id = c.text_module.id
 
-    assert %{"module_id" => ^module_id, "refs" => [%{"data" => %{"data" => %{"text" => "<p>Ann in Bob's</p>"}}}]} =
-             by_uid[bobs]
+    assert %{"inserted" => %{"description" => "Ann in hers", "module_id" => ^module_id, "refs" => [%{"name" => "body"}]}} =
+             kept[anns]
+
+    assert %{"fields" => [%{"value" => "<p>Ann in Bob's</p>"}], "module" => %{"module_id" => ^module_id}} = kept[bobs]
 
     # everybody's is still in the session
     assert unsaved(c.article, anns) == Enum.sort([c.ann.id, c.bob.id])
@@ -394,7 +387,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   end
 
   # What a slot takes in is of the kind that was picked for it, by whoever
-  test "the saver's recovery copy has what was put in a slot for media, with their other fields", c do
+  test "the saver's draft has what was put in a slot for media, with their other fields", c do
     data = %{available_blocks: ["picture", "gallery"], template_picture: %{}, template_gallery: %{}}
     slot = Fixtures.ref("it", %{type: "media", data: data})
     module = Fixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
@@ -416,16 +409,17 @@ defmodule BrandoAdmin.BlockSettlementTest do
     in_update(c.a, &%{&1 | changes: %{}})
     save(c.a, false)
     assert_redirect(c.a)
-    assert [copy] = copies(c.article, c.ann)
-    assert copy.payload["main"]["title"] == "By Ann"
+    assert [draft] = drafts(c.ann)
+    assert %{["title"] => %{"title" => "By Ann"}} = edits(draft)
+    # What only a slot has is emptied with the pick
+    [hers, [his]] =
+      for uid <- ~w(hers his), do: Enum.reject(stored_blocks(c.ann)[uid]["fields"], &is_nil(&1["value"]))
 
-    data =
-      for %{"block" => %{"uid" => uid, "refs" => [ref]}} <- copy.payload["blocks"]["blocks"],
-          into: %{},
-          do: {uid, ref["data"]}
-
-    assert %{"type" => "gallery", "data" => %{"allowed_types" => ["image", "video"]}} = data["hers"]
-    assert %{"type" => "picture", "data" => %{"alt" => "Ann in his"}} = data["his"]
+    # Which kind it is, and what one of that kind starts with
+    assert Enum.all?(hers, &(&1["kind"] == "gallery"))
+    assert %{"value" => "gallery"} = Enum.find(hers, &match?([_ref, "data", "type"], &1["at"]))
+    assert %{"value" => ["image", "video"]} = Enum.find(hers, &match?([_ref, "data", "data", "allowed_types"], &1["at"]))
+    assert %{"at" => [_ref, "data", "data", "alt"], "kind" => "picture", "value" => "Ann in his"} = his
   end
 
   defp pick(view, uid, kind) do
@@ -435,7 +429,355 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> not has_element?(view, slot) end)
   end
 
-  test "the saver's recovery copy of a removed row has what a colleague moved out of it", c do
+  for saved? <- [false, true] do
+    test "what is in a block a colleague removes stays on offer to who wrote it (saved: #{saved?})", c do
+      type(c.a, "two", "<p>Written by Ann</p>")
+      flush_all()
+      kill_live(c.a)
+      blocks(c.b, event: "delete_block", uid: "two")
+      await(fn -> not has_element?(c.b, "#entry_block_form-two") end)
+      if unquote(saved?), do: save(c.b)
+      flush_all()
+      kill_live(c.b)
+      await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+      assert length(stored(c.article)) == if(unquote(saved?), do: 2, else: 3)
+
+      a = open(c.conn, c.article)
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+
+      if unquote(saved?) do
+        # It has no place to go to, and stays
+        await(fn -> has_element?(a, "[data-testid=draft-notice]") or has_element?(a, ".draft-save-history") end)
+        assert [draft] = drafts(c.ann)
+        assert inspect(edits(draft)) =~ "Written by Ann"
+      else
+        await(fn -> shown_text(a, "two") == "<p>Written by Ann</p>" end)
+      end
+    end
+  end
+
+  test "what is in a block a colleague's save removed is on offer to who wrote it while the colleague goes on", c do
+    type(c.a, "two", "<p>Written by Ann</p>")
+    flush_all()
+    kill_live(c.a)
+    blocks(c.b, event: "delete_block", uid: "two")
+    await(fn -> not has_element?(c.b, "#entry_block_form-two") end)
+    save(c.b)
+    flush_all()
+
+    a = open(c.conn, c.article)
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
+    assert a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+    assert drafts(c.ann) == []
+    type(a, "one", "<p>Since then</p>")
+    assert [draft] = drafts(c.ann)
+    assert [{["blocks", "blocks", "one"], one}] = Map.to_list(edits(draft))
+    assert inspect(one) =~ "Since then"
+  end
+
+  # One of a module nothing else of hers has
+  defp insert_own(c) do
+    ref = Fixtures.ref("body", %{type: "text", data: %{text: ""}})
+    module = Fixtures.module!(c.user, "Own", "{% ref refs.body %}", refs: [ref])
+    uid = insert_text(c.a, %{c | text_module: module})
+    type(c.a, uid, "<p>Written by Ann</p>")
+    await(fn -> shown_text(c.b, uid) == "<p>Written by Ann</p>" end)
+    flush_all()
+    uid
+  end
+
+  defp remove(view, uid) do
+    blocks(view, event: "delete_block", uid: uid)
+    await(fn -> not has_element?(view, "#entry_block_form-#{uid}") end)
+  end
+
+  defp ended(c, views) do
+    for view <- views, do: kill_live(view)
+    await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+  end
+
+  test "a new block a colleague removes can be restored after its author has gone on in others", c do
+    uid = insert_own(c)
+    remove(c.b, uid)
+    flush_all()
+    type(c.a, "one", "<p>Ann in one</p>")
+    settle(c.a)
+    flush_all()
+    describe(c.a, "two", "Ann in two")
+    settle(c.a)
+    flush_all()
+    ended(c, [c.a, c.b])
+
+    a = open(c.conn, c.article)
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
+    assert shown_text(a, uid) == "<p>Written by Ann</p>"
+    assert shown_text(a, "one") == "<p>Ann in one</p>"
+    await(fn -> not has_element?(a, "[data-testid=draft-notice]") end)
+    assert [_draft] = drafts(c.ann)
+  end
+
+  for ended? <- [false, true] do
+    test "a page that is back doesn't bring back a new block a colleague removed (session ended: #{ended?})", c do
+      uid = insert_own(c)
+      if unquote(ended?), do: describe(c.a, "one", "Ann in one")
+      page = settle(c.a)
+      flush_all()
+      remove(c.b, uid)
+      if unquote(ended?), do: kill_live(c.b), else: save(c.b)
+      flush_all()
+      kill_live(c.a)
+      if unquote(ended?), do: await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      if unquote(ended?), do: await(fn -> description(a, "one") == "Ann in one" end)
+      flush_all()
+      settle(a)
+      assert state(c.article).order == ~w(one two three)
+      refute has_element?(a, "#entry_block_form-#{uid}")
+
+      # It is there when she asks for it
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
+      assert shown_text(a, uid) == "<p>Written by Ann</p>"
+    end
+  end
+
+  for answer <- ~w(draft_dismiss draft_restore) do
+    test "an editor is asked about what they went on writing after #{answer}", c do
+      type(c.a, "two", "<p>Written by Ann</p>")
+      settle(c.a)
+      flush_all()
+      kill_live(c.a)
+      remove(c.b, "two")
+      save(c.b)
+      flush_all()
+
+      a = open(c.conn, c.article)
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=#{unquote(answer)}]") |> render_click()
+      settle(a)
+      type(a, "one", "<p>Since then</p>")
+      settle(a)
+      flush_all()
+      ended(c, [a, c.b])
+
+      again = open(c.conn, c.article)
+      again |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert again |> element("[data-testid=draft-panel]") |> render() =~ "Since then"
+    end
+  end
+
+  # A block with a table that has two rows
+  defp people(c) do
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: "people", name: "People"})
+    name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
+    Repo.insert!(struct!(Brando.Content.Var, name))
+    loop = "{% for row in table_rows %}{{ row.name }}{% endfor %}"
+    module = Fixtures.module!(c.user, "People", loop, table_template_id: template.id)
+    var = %{"type" => "string", "key" => "name", "label" => "Name"}
+
+    rows =
+      for {name, n} <- Enum.with_index(~w(Alice Carol)),
+          do: %{"sync_uid" => name, "sequence" => n, "vars" => [Map.put(var, "value", name)]}
+
+    add_root!(c, %{"uid" => "table", "type" => "module", "module_id" => module.id, "table_rows" => rows})
+    :ok
+  end
+
+  describe "what was typed in a row of a table that a colleague removes" do
+    setup :people
+
+    defp name_row(view, index, name) do
+      set(view, "table", ["entry_block", "block", "table_rows", "#{index}", "vars", "0", "value"], name)
+      # Until the block has told the form's block field, which tells the session
+      settle(view)
+    end
+
+    defp row_names(view) do
+      rows = view |> render() |> form_params("#entry_block_form-table") |> get_in(["entry_block", "block", "table_rows"])
+      for {_index, %{"vars" => %{"0" => %{"value" => name}}}} <- Enum.sort(rows || %{}), do: name
+    end
+
+    defp offered(view) do
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      view |> element("[data-testid=draft-panel]") |> render()
+    end
+
+    test "is on offer to who typed it when the colleague doesn't save, and is there again", c do
+      name_row(c.a, 1, "Carol by Ann")
+      describe(c.a, "table", "By Ann")
+      flush_all()
+      kill_live(c.a)
+      remove_row(c.b, "table", 1)
+      assert row_names(c.b) == ["Alice"]
+      flush_all()
+      ended(c, [c.b])
+
+      a = open(c.conn, c.article)
+      assert offered(a) =~ "Carol by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> row_names(a) == ["Alice", "Carol by Ann"] end)
+      assert description(a, "table") == "By Ann"
+      await(fn -> not has_element?(a, "[data-testid=draft-notice]") end)
+    end
+
+    test "is kept for who typed it when the colleague saves, and is no unsaved work of theirs", c do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      flush_all()
+      await(fn -> c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes" end)
+      assert row_names(c.a) == ["Alice"]
+      assert inspect(stored_blocks(c.ann)) =~ "Carol by Ann"
+
+      # What she goes on with in the block is saved as ever, and that stays
+      name_row(c.a, 0, "Alice by Ann")
+      save(c.a)
+      flush_all()
+      assert %{"table" => %{"fields" => [%{"value" => "Carol by Ann"}]}} = stored_blocks(c.ann)
+      ended(c, [c.a, c.b])
+      a = open(c.conn, c.article)
+      assert offered(a) =~ "Carol by Ann"
+      assert row_names(a) == ["Alice by Ann"]
+    end
+
+    for how <- [:save, :outside] do
+      test "is still theirs when the block goes later (#{how})", c do
+        name_row(c.a, 1, "Carol by Ann")
+        flush_all()
+        kill_live(c.a)
+        remove_row(c.b, "table", 1)
+        save(c.b)
+        flush_all()
+
+        if unquote(how) == :save do
+          remove(c.b, "table")
+          save(c.b)
+        else
+          Repo.delete!(Repo.get_by!(Block, uid: "table"))
+          EditSession.sync_saved(c.article)
+          await(fn -> not has_element?(c.b, "#entry_block_form-table") end)
+        end
+
+        assert %{"table" => %{"fields" => [%{"value" => "Carol by Ann"}]}} = stored_blocks(c.ann)
+        ended(c, [c.b])
+        assert c.conn |> open(c.article) |> offered() =~ "Carol by Ann"
+      end
+    end
+
+    test "is gone for good once its author has discarded it, also when they go on in the block", c do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      kill_live(c.a)
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      flush_all()
+
+      a = open(c.conn, c.article)
+      assert offered(a) =~ "Carol by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+      assert drafts(c.ann) == []
+      name_row(a, 0, "Alice by Ann")
+      assert %{"table" => %{"fields" => [%{"value" => "Alice by Ann"}]}} = stored_blocks(c.ann)
+    end
+
+    for what <- [:row, :block] do
+      test "is offered in the form its author still has open, once what it was in is saved away (#{what})", c do
+        name_row(c.a, 1, "Carol by Ann")
+        flush_all()
+        if unquote(what) == :row, do: remove_row(c.b, "table", 1), else: remove(c.b, "table")
+        flush_all()
+        settle(c.a)
+        refute has_element?(c.a, "[data-testid=draft-notice]")
+
+        save(c.b)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+        assert offered(c.a) =~ "Carol by Ann"
+
+        # Not while there is work in the same draft, and no more once she has put it away
+        type(c.a, "one", "<p>One by Ann</p>")
+        await(fn -> not has_element?(c.a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+        save(c.a)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        c.a |> element("[data-testid=draft-notice] button[phx-click=draft_dismiss]") |> render_click()
+        type(c.a, "one", "<p>One, on</p>")
+        save(c.a)
+        flush_all()
+        settle(c.a)
+        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+        refute has_element?(c.a, "[data-testid=draft-notice]")
+      end
+    end
+
+    test "isn't put back with a new row unasked", c do
+      c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(c.a)) == 3 end)
+      name_row(c.a, 2, "Dave by Ann")
+      name_row(c.a, 0, "Alice by Ann")
+      describe(c.a, "table", "Described by Ann")
+      page = settle(c.a)
+      await(fn -> length(row_names(c.b)) == 3 end)
+      remove_row(c.b, "table", 2)
+      flush_all()
+      ended(c, [c.a, c.b])
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      flush_all()
+      settle(a)
+      # The rest of what she had in the block is
+      assert row_names(a) == ["Alice by Ann", "Carol"]
+      assert description(a, "table") == "Described by Ann"
+      # and is no more on offer: she goes on with it, and saves some
+      name_row(a, 0, "Alicia by Ann")
+      save(a)
+      describe(a, "table", "Described again by Ann")
+      refute (offer = offered(a)) =~ "Alice by Ann"
+      assert offer =~ "Dave by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> row_names(a) == ["Alicia by Ann", "Carol", "Dave by Ann"] end)
+      assert description(a, "table") == "Described again by Ann"
+      await(fn -> not has_element?(a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+    end
+  end
+
+  describe "a page that comes back with a row it added to a table" do
+    setup :people
+
+    test "takes none of the others out when a colleague has added one since", c do
+      c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(c.a)) == 3 end)
+      name_row(c.a, 2, "Dave by Ann")
+      page = settle(c.a)
+      flush_all()
+      ended(c, [c.a, c.b])
+
+      b = open(c.bob_conn, c.article)
+      b |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(b)) == 3 end)
+      name_row(b, 2, "Eve by Bob")
+      save(b)
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      flush_all()
+      settle(a)
+      assert row_names(a) == ["Alice", "Carol", "Dave by Ann", "Eve by Bob"]
+    end
+  end
+
+  test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})
     await(fn -> Enum.map(shown_row(c.a, "right"), &elem(&1, 0)) == ~w(z x) end)
@@ -446,68 +788,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     save(c.a, false)
     assert_redirect(c.a)
 
-    copied =
-      for %{"block" => block} <- copied_blocks(c, c.ann), do: {block["uid"], Enum.map(block["children"], & &1["uid"])}
-
-    assert [{"one", []}, {"two", []}, {"three", []}, {"right", ~w(z x)}] = copied
-  end
-
-  # No content is known that can be saved and not copied. This is what one would cost.
-  defmodule Unwritable do
-    @moduledoc false
-    def changeset(%{block: %{uid: "one"}}, %{"block" => %{"description" => _}}, _user, _recursive?), do: raise("no copy")
-    def changeset(row, params, user, recursive?), do: Article.Blocks.changeset(row, params, user, recursive?)
-  end
-
-  describe "when a block can't be put in the saver's recovery copy," do
-    setup c do
-      describe(c.a, "one", "Can't be copied")
-      :ok
-    end
-
-    @tag :capture_log
-    test "the earlier copy stays, and the rest is in another one", c do
-      describe(c.a, "two", "Can be copied")
-      capture(c.a)
-      assert [earlier] = copies(c.article, c.ann)
-
-      # The form's save takes the names alone of its block fields. The copy it
-      # makes afterwards is written with their modules.
-      in_form(c.a, fn assigns ->
-        update_in(assigns.block_map, &Enum.map(&1, fn {name, _module, rows, opts} -> {name, Unwritable, rows, opts} end))
-      end)
-
-      in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
-      save(c.a)
-      # the page is told to stay, and has the work in it
-      assert_push_event(c.a, "b:draft-reset", %{clean: false})
-      assert has_element?(c.a, ~s(.draft-save-state[data-state="error"]))
-      assert description(c.a, "one") == "Can't be copied"
-
-      assert {[%{payload: payload}], [rest]} = c.article |> copies(c.ann) |> Enum.split_with(&(&1.id == earlier.id))
-      assert payload == earlier.payload
-      descriptions = &for(%{"block" => block} <- &1["blocks"]["blocks"], do: block["description"])
-      assert descriptions.(payload) == ["Can't be copied", "Can be copied", nil]
-      assert descriptions.(rest.payload) == [nil, "Can be copied", nil]
-    end
-
-    @tag :capture_log
-    test "the earlier copy stays when nothing else is left, and the browser goes on", c do
-      capture(c.a)
-      assert [earlier] = copies(c.article, c.ann)
-      assigns = Brando.TransformerForms.form_assigns(c.a, "article_form")
-      authors = %{"one" => Ops.marks(state(c.article), "one")}
-      rows = EditSession.saved_rows(Article, c.article.id).blocks
-      left = %{rows: rows, left: [{{:set_field, "one", :no_path, "Can't be copied", nil}, authors}]}
-      socket = Drafts.saved(%Socket{assigns: assigns}, Repo.reload!(c.article), %{blocks_left: %{blocks: left}})
-
-      assert %{status: :error, id: id} = socket.assigns.draft
-      assert [["b:draft-reset", %{clean: false}]] = Phoenix.LiveView.Utils.get_push_events(socket)
-      assert [%{payload: payload}] = copies(c.article, c.ann)
-      assert payload == earlier.payload
-      # which the next one doesn't go over
-      assert id != earlier.id
-    end
+    assert %{"left" => %{"removed" => true}, "y" => %{"removed" => true}} = anns = stored_blocks(c.ann)
+    assert map_size(anns) == 2
+    assert %{"x" => %{"place" => %{"parent" => "right", "after" => ["z"]}}} = bobs = stored_blocks(c.bob)
+    assert map_size(bobs) == 1
   end
 
   describe "a context that gives the entry back without its blocks" do
@@ -560,7 +844,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       save(c.a)
       assert Repo.get_by!(Block, uid: "slot").slot_name == "new"
       assert state(c.article).authors == %{}
-      assert copies(c.article, c.ann) == []
+      assert drafts(c.ann) == []
     end
 
     # The module's refs in a list of their own order, which is not the stored one

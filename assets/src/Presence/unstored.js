@@ -1,0 +1,364 @@
+// What this editor has typed that the server has not said is stored.
+//
+// An input is held from its first keystroke, by where it is in the entry (the
+// entry's form or a block, the rows around it and its name) and never by its
+// element: LiveView can take a block out of the page, or draw the form again
+// after a reconnect, with the typing in it still on its way.
+//
+// What is in the entry is told by the name, which starts with the entry's or
+// the block's. Any other input in those forms, a picker's search, isn't held.
+//
+// Every push gets a number (`number`). An input is carried by the push that
+// sent it, and leaves when the server says that number is stored. Without
+// that word it is sent again when the page is back, whatever is on it then.
+//
+// Passwords and files are never held.
+//
+// Dependency free, so `test/javascript/unstored.test.mjs` runs it in Node.
+
+// What names a list item in a block, as the server has it
+const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
+
+const segments = name => name.match(/[^[\]]+/g) || []
+
+// Rows are drawn by position, so an element can be another row's from one patch
+// to the next, under the same name. Whether it is still in the row it was in: a
+// block's row is told by every name it has, and gets more when it is saved.
+const LASTING = ['id', 'uid', 'sync_uid']
+const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
+  NAMES.some(name => a[name] && a[name] === b[name])
+const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
+
+// The keys of the rows an input is in, from the outside in, but for the `own`
+// innermost ones. Null when one of them has no key (`data-row-key`).
+export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
+  const keys = []
+  for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
+    keys.unshift(key(row))
+  }
+  if (own) keys.splice(-own)
+  return keys.length === (input.name.match(/\[\d+\]/g)?.length || 0) ? keys : null
+}
+
+// An option of a form builder's field is told by the value it has (`data-option`),
+// as the innermost row. `data-option-name` stays as it is while that is edited.
+function entryRows(input, key, optionKey) {
+  const option = input.closest('[data-option]')
+  if (!option) return rowKeys(input, key)
+  const name = input.name.replace(/\[\d+\](?=[^\d]*$)/, '[]')
+  const keys = rowKeys({ name, closest: selector => input.closest(selector) }, key)
+  return keys && [...keys, option.dataset[optionKey]]
+}
+
+const control = (form, name) => {
+  const found = form.elements.namedItem(name)
+  return found && found.name === undefined && found.length ? found[0] : found
+}
+
+// The list items a block's input is in, each by every name it has
+function blockItems(input) {
+  const items = []
+  const [root, ...path] = segments(input.name)
+  let name = root
+  for (const step of path) {
+    name += `[${step}]`
+    if (!/^\d+$/.test(step)) continue
+    const item = {}
+    for (const key of NAMES) {
+      const value = control(input.form, `${name}[${key}]`)?.value
+      if (value) item[key] = value
+    }
+    items.push(item)
+  }
+  return items
+}
+
+// A drag, and a row taken out: an input of the row, whose value is the row's
+// index. In an entry's list the rows are named, so that the server needs no index:
+// the ones that were moved and the order they have in the page now, or the one
+// that is taken out. In a block's table the indexes are the places the rows were
+// drawn in, and which rows those are goes along.
+const LIST_CHANGE = /^(.+)\[(sort|drop)_[^\]]+\]\[\]$/
+
+// `named`: how a row says its key, `row` in the entry's form and `tableRow` in
+// a block's table
+function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }) {
+  const [, prefix, change] = input.name.match(LIST_CHANGE) || []
+  const row = prefix && input.closest(named.selector)
+  if (!row) return null
+  const drawn = []
+  const order = new Set()
+  let list = null
+  for (const el of input.form.elements) {
+    if (!el.name?.startsWith(`${prefix}[`)) continue
+    const [, field, index] = el.name.slice(prefix.length).match(/^\[([^\]]+)\]\[(\d+)\]\[[^\]]+\]$/) || []
+    const its = field && el.closest(named.selector)
+    if (its?.parentElement !== row.parentElement) continue
+    list = field
+    drawn[Number(index)] = its.dataset[named.key]
+    order.add(its.dataset[named.key])
+  }
+  // The order the page had drawn the list in when it was dragged in
+  // (`rememberOrder` in hooks/shared/sorted.js)
+  const before = row.parentElement.querySelector?.(':scope > [data-drawn-order]')
+  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value), row: row.dataset[named.key] }
+}
+
+const after = (order, row) => order[order.indexOf(row) - 1]
+
+// The change as it is sent. `earlier` is one of the same list that isn't stored.
+// What it moved is moved again, but for a row that the page has been drawn with in
+// its new place since: the server has that, and a colleague can have moved others.
+function told({ change, order, before, row }, earlier, takesOut) {
+  if (change === 'drop') return { taken: takesOut ? row : null }
+  const moved = (earlier?.moved || []).filter(row => !before || after(before, row) !== after(earlier.order, row))
+  return { order, moved: [...new Set([...moved, row])] }
+}
+
+// A transformer's card is in the entry's form, and every one of them gives its
+// inputs the same names (hooks/TransformerFields). Its row is in the list
+// `data-list`: named here as an inline subform would.
+const cardOf = input => input.closest('[data-list][data-card]')
+
+function inCard(input, card, entry) {
+  const [, field] = input.name.match(/^transformer_item(\[.+)$/) || []
+  const { list, card: row } = card.dataset
+  if (!field) return null
+  const name = `${entry}[${list}][0]${field}`
+  return { form: 'main', name, rows: [row], key: ['main', [row], name.replace(/\[\d+\]/g, '[]')] }
+}
+
+const TABLE_ROW = { selector: '[data-table-row-key]', key: 'tableRowKey' }
+
+// The block a form is of. (`data-block-uid` around an input can be its ref's.)
+const blockOf = form => form.getAttribute('phx-change') === 'validate_block'
+  ? form.getAttribute('id').match(/_block_form-(.+)$/)?.[1] : null
+
+function place(input, main) {
+  const { form, name, type } = input
+  if (!form || !name || type === 'file' || type === 'password' || /password/i.test(name)) return null
+  // LiveView's and the form's own inputs, and one with an event of its own
+  if (/(^|\[)_/.test(name) || input.hasAttribute('phx-change')) return null
+
+  if (form === main) {
+    const { entry } = main.dataset
+    const card = cardOf(input)
+    if (card) return inCard(input, card, entry)
+    if (!name.startsWith(`${entry}[`)) return null
+    if (LIST_CHANGE.test(name)) {
+      // Positions among rows without names say nothing once they are drawn again
+      const change = listChange(input)
+      const rows = change && rowKeys(input, undefined, 1)
+      const taken = change?.change === 'drop' && change.row
+      return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), taken] }
+    }
+    const names = entryRows(input, row => row.dataset.rowName ?? row.dataset.rowKey, 'optionName')
+    // In a row without a name it is held by its index, and never put back by it
+    return { form: 'main', rows: entryRows(input, undefined, 'option'), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
+  }
+
+  const uid = blockOf(form)
+  if (!uid || !/^(entry|child)_block\[/.test(name)) return null
+  const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
+  const change = listChange(input, TABLE_ROW)
+  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.change === 'drop' && change.row] }
+  const rows = blockItems(input)
+  // Two variables of a block can have one key
+  const at = name.match(/\[\d+\]/g) || []
+  const names = rows.map((item, i) => item.uid ?? item.sync_uid ?? item.id ?? `${item.key} ${at[i]}`)
+  return { form: uid, field, rows, items: rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
+}
+
+// The value as the form sends it
+function valueOf(input) {
+  if (input.type === 'select-multiple') return Array.from(input.selectedOptions, option => option.value)
+  const card = cardOf(input)
+  const same = Array.from(input.form.elements).filter(el => el.name === input.name && (!card || cardOf(el) === card))
+  if (input.name.endsWith('[]')) {
+    return same
+      .filter(el => !el.disabled && el.type !== 'button' && (el.type !== 'checkbox' || el.checked))
+      .map(el => el.value)
+  }
+  if (input.type !== 'checkbox') return input.value
+  return input.checked ? input.value : same[0]?.type === 'hidden' ? same[0].value : 'false'
+}
+
+const counter = () => {
+  let numbers = 0
+  return () => ++numbers
+}
+
+export default function unstored(main, number = counter()) {
+  const entries = new Map()
+  // Where each input was when it was last asked for
+  const places = new WeakMap()
+  // The last push the server said is stored
+  let last = 0
+
+  const placeOf = input => {
+    const found = input.name ? place(input, main()) : null
+    if (!found) return null
+    const known = places.get(input)
+    const same = known?.items && found.items && known.name === input.name && sameItems(known.items, found.items)
+    const at = { name: input.name, ...found, key: same ? known.key : JSON.stringify(found.key) }
+    places.set(input, at)
+    return at
+  }
+
+  const drop = condition => {
+    for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
+  }
+
+  // `held` in a push of its own
+  const carry = held => {
+    const push = number()
+    const inputs = held.map(([key, entry]) => {
+      entry.sent = push
+      const { input, sent, refused, inForm, ...typed } = entry
+      return { key, ...typed }
+    })
+    return { number: push, inputs }
+  }
+
+  return {
+    get waiting() { return entries.size > 0 },
+
+    // The server could not keep some of it
+    get refused() { return [...entries.values()].some(({ refused }) => refused) },
+
+    // `stamp`: which input of this page it is (`stream:sequence`), so that one
+    // that did arrive is not taken twice. `draft`: what the form names its draft,
+    // which says what the page shows. Until a form has the input it is of what it
+    // was typed in first, whatever is drawn around it since.
+    typed(input, stamp, draft) {
+      const at = placeOf(input)
+      if (!at) return
+      const { form, field, rows, key, name, list, change, drawn } = at
+      // A row is taken out by a button or a checkbox of its own
+      const takesOut = input.type !== 'checkbox' || input.checked
+      const value = change !== 'drop' ? valueOf(input) : takesOut ? [input.value] : []
+      const was = entries.get(key)
+      const rowsOfList = change && (form === 'main' ? told(at, was, takesOut) : { drawn })
+      if (was && !was.inForm) draft = was.draft
+      entries.delete(key)
+      const rest = { ...(draft !== undefined && { draft }), ...(list && { list, ...rowsOfList }) }
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null })
+    },
+
+    // The page made the value of `name`, a slug beside it, from `input`
+    follows(input, name, value) {
+      const entry = entries.get(placeOf(input)?.key)
+      if (entry) entry.follows = { ...entry.follows, [name]: value }
+    },
+
+    // The number of a push that is going out
+    number,
+
+    // `push` carries `input`, or everything typed in `form`
+    sent(push, { input, form }) {
+      if (input) {
+        const entry = entries.get(placeOf(input)?.key)
+        if (entry) entry.sent = push
+      } else {
+        const uid = form === main() ? 'main' : blockOf(form)
+        for (const entry of entries.values()) if (entry.form === uid) entry.sent = push
+      }
+    },
+
+    // What was sent up to `push` is stored, but for the inputs in `keep`,
+    // whose value the server stores nowhere: a secret, or markup it refuses.
+    // Without a number the entry has been saved, and none is kept. The form has those
+    // it keeps, so they aren't refused any more.
+    stored(push, keep = []) {
+      last = push ?? last
+      const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
+        name === entry.name.replace(/\[\d+\]/g, '[]') && String(rows) === String(entry.rows ?? []))
+      const had = entry => entry.sent !== null && entry.sent <= last
+      drop(entry => had(entry) && !kept(entry))
+      for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
+    },
+
+    // Everything typed, for a page that is back: the numbers so far were a
+    // process's that is gone
+    again() {
+      last = 0
+      return carry([...entries])
+    },
+
+    // What no push will carry any more: its input was taken out of the page, or
+    // is another row's, before its own went, or was another tab's. Or `everything` that no push has
+    // carried, from a page whose changes aren't taken. Null when there is none.
+    left(everything = false) {
+      const gone = ([key, { input, sent, refused }]) =>
+        sent === null && !refused && (everything || !input || input.isConnected === false || placeOf(input)?.key !== key)
+      const held = [...entries].filter(gone)
+      return held.length ? { ...carry(held), part: true } : null
+    },
+
+    // What the server could not keep, once more
+    refusedAgain() {
+      return { ...carry([...entries].filter(([, { refused }]) => refused)), part: true }
+    },
+
+    // Without a connection nothing is on its way
+    lost() {
+      for (const entry of entries.values()) entry.sent = null
+    },
+
+    // These could go nowhere, this page's or what another tab handed over. The
+    // server stores none of it: it is sent again after a while, and when the page
+    // is back.
+    hold(inputs) {
+      for (const sent of inputs) {
+        const held = entries.get(sent.key)
+        if (!held || held.stamp === sent.stamp) entries.set(sent.key, { ...sent, ...held, sent: null, refused: true })
+      }
+    },
+
+    // The server has these in another place, where the editor is offered them.
+    // `stamps` says what each was then: what is typed in it since stays.
+    release(keys, stamps = []) {
+      const kept = new Map(keys.map((key, i) => [key, stamps[i]]))
+      drop(({ stamp }, key) => kept.has(key) && (kept.get(key) ?? stamp) === stamp)
+    },
+
+    // The form shows another entry from here on. What is held is of `entry`, and
+    // goes to the server with it, whichever push it was in.
+    leave(entry) {
+      for (const [key, held] of [...entries]) {
+        if (held.entry) continue
+        entries.delete(key)
+        entries.set(`${entry} ${key}`, { ...held, entry, sent: null })
+      }
+    },
+
+    clear() { entries.clear() },
+  }
+}
+
+// A form that LiveView draws from the start after a reconnect has a new hook,
+// which goes on with what the one before it held. The server has a page's
+// highest number, whichever form it had: they go on too.
+const pages = new Map()
+const nextNumber = counter()
+
+export function unstoredOn(page, main) {
+  const held = pages.get(page)
+  if (held) {
+    held.main = main
+    return held.buffer
+  }
+  const entry = { main }
+  entry.buffer = unstored(() => entry.main(), nextNumber)
+  pages.set(page, entry)
+  return entry.buffer
+}
+
+// The same form is at another address from here on
+export function moved(from, to) {
+  if (from === to || !pages.has(from)) return
+  pages.set(to, pages.get(from))
+  pages.delete(from)
+}
+
+export function forget(page) { pages.delete(page) }

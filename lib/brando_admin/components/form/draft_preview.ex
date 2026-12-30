@@ -46,6 +46,43 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     [%{kind: :content, title: gettext("Typed in rows that are gone"), before: [], after: lines}]
   end
 
+  @doc "The fields, by their `labels`, a working copy has as its version `number` has them, as one more comparison."
+  def revised(number, labels) do
+    lines = for label <- labels, do: %{text: label, key: label, type: :heading}
+    %{kind: :content, title: gettext("As in version %{number}", number: number), before: [], after: lines}
+  end
+
+  @doc """
+  The work in blocks that has no place in the entry (`BlockField.Recovery`), as
+  one more comparison.
+  """
+  def gone_blocks([]), do: []
+
+  def gone_blocks(values) do
+    contents =
+      for value <- values,
+          content <- [value["inserted"], Enum.map(value["fields"] || [], &%{field_name(&1["at"]) => &1["value"]})],
+          content not in [nil, []],
+          do: content
+
+    lines =
+      for content <- contents,
+          row <- rows(content, []),
+          line <- [%{text: row.field, key: {row.field, :label}, type: :heading} | value_lines(row.value, row.field)],
+          do: line
+
+    if lines == [],
+      do: [],
+      else: [%{kind: :content, title: gettext("Changed in blocks that are gone"), before: [], after: lines}]
+  end
+
+  defp field_name(address) do
+    Enum.map_join(address, " › ", fn
+      [_list, _name, value] -> value
+      key -> key
+    end)
+  end
+
   @doc "The list, row and input a loose value was typed in, in words."
   def loose_title(item) do
     position = item.position && gettext("row %{number}", number: item.position)
@@ -214,6 +251,10 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   end
 
   defp rows(%References{} = reference, path), do: [%{field: Enum.join(path, " › "), value: reference}]
+
+  # A field of a form has a key and a type, as a variable does, and no value
+  defp rows(%{"key" => key, "option_labels" => _} = field, path) when is_binary(key),
+    do: content_rows(field, path ++ [label(key)])
 
   defp rows(%{"key" => key, "type" => type} = var, path) when is_binary(key) do
     name = var_name(var, key)

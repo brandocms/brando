@@ -7,6 +7,10 @@ defmodule BrandoAdmin.Alert do
   other admins control show as written. An alert that needs markup, such as a
   link, sends `html` instead of `message`, built with `escape/1` around every
   value it interpolates.
+
+  An alert with an `id` is about something that goes on. It is shown once, however
+  often it is sent, and closes when the page says that it is over: the event
+  `brando:alert-over` on the window, with the `id` in its `detail`.
   """
   defmacro __using__(_) do
     quote do

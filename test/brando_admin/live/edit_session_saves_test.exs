@@ -8,6 +8,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   import Brando.EditSessionEditors
   import Brando.EditSessionRejoin
+  import Brando.Test.EditSessionFlushes, only: [stored: 2]
   import Ecto.Query, only: [from: 2, where: 3]
 
   alias Brando.Content.Proposals
@@ -95,7 +96,10 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   def revisions(page),
     do: Repo.one(from(r in Brando.Revisions.Revision, where: r.entry_id == ^page.id, select: max(r.revision)))
 
+  # A form that comes back to a new session joins it with its text, and then
+  # with its blocks
   def session_state(page) do
+    await(fn -> match?({:ok, _}, EditSession.fetch(session_pid(page), :blocks)) end)
     {:ok, %{state: state}} = EditSession.fetch(session_pid(page), :blocks)
     state
   end
@@ -701,6 +705,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     kill_session(c.identity)
     # A comes back first and seeds the new session with its version
     await_joined(a, c.identity)
+    refute session_state(c.identity).statuses[uid <> "-kept"]
     release(b)
     await_joined(b, c.identity)
 
@@ -729,7 +734,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     type(b, second, "<p>B's second</p>")
     :sys.suspend(b.pid)
     Process.exit(old, :kill)
+    # A comes back first and seeds the new session with its versions
     await(fn -> session_pid(c.identity) not in [nil, old] end)
+    refute session_state(c.identity).statuses[first <> "-kept"]
     :sys.resume(b.pid)
 
     await(fn -> Enum.all?([first, second], &(session_state(c.identity).statuses[&1 <> "-kept"] == :inserted)) end)
@@ -981,8 +988,11 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     await(fn -> shown_text(a, kept) == "<p>B's work, B gone</p>" end)
     assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
 
-    # A's page put it back, and it is still B's work alone
+    # A's page put it back, and it is still B's work alone, offered to B
     assert authors(c.identity, kept) == [c.other.id]
+    ref = EditSession.ref_for(c.identity)
+    assert %{["blocks", "blocks", ^kept] => %{"inserted" => _}} = stored(ref, c.other)
+    assert stored(ref, c.me) == %{}
   end
 
   # Two editors in one block that another write removes: one of them brings
@@ -1516,7 +1526,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       a = open(c.conn, trashed)
       drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
       a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      await(fn -> render(a) =~ ~r/draft-save-state" data-state="dirty"/ end)
+      settle(a)
 
       [uri] = a |> render() |> Floki.parse_document!() |> Floki.attribute(~s(#page_form_form [name$="[uri]"]), "value")
       assert uri == trashed.uri

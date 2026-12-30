@@ -7,6 +7,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
   # Not async: puts Req.Test in shared mode, where every test's stubs are one
   use Brando.LiveCase, async: false
 
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
@@ -762,29 +763,13 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       assert saved(article).cover_id == if(unquote(form) == :locked_media, do: ctx.stored.id, else: forged.id)
     end
 
-    # A recovery copy taken while the working copy was loaded is a working
-    # copy again: a locked field has the revision's assets, whatever the copy
-    # holds for them
-    test "a working copy's recovery copy, on form #{form}", %{conn: conn, article: article} = ctx do
+    # What is stored of a working copy opens as one again: a locked field has
+    # the revision's assets, whatever the browser sent for it
+    test "a working copy's draft, on form #{form}", %{conn: conn, article: article} = ctx do
       [revised, forged, other] = [image(ctx.current_user), image(ctx.current_user), image(ctx.current_user)]
       {view, _html} = open(conn, article, unquote(form))
-      form_cid = cid_of(view, "#article_form-el")
       revision_entry = revised_entry(form_assigns(view).entry, revised, other, ctx.current_user)
-
-      send_form(view, action: :load_working_copy, revision: revision_entry.revision, revision_entry: revision_entry.entry)
-
-      main =
-        view
-        |> render()
-        |> form_params(@form)
-        |> put_in(["article", "cover_id"], to_string(forged.id))
-        |> Plug.Conn.Query.encode()
-
-      view
-      |> with_target(form_cid)
-      |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
-
-      view |> with_target(form_cid) |> render_hook("draft_restore", %{"id" => latest_copy(article).id})
+      view = reopen_copy(conn, article, view, {unquote(form), revision_entry, forged})
       save(view)
 
       assert saved(article).cover_id == if(unquote(form) == :locked_media, do: revised.id, else: forged.id)
@@ -792,40 +777,26 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
     end
   end
 
-  # A working copy's recovery copy whose revision was deleted since: a
-  # locked field shows and saves the entry's asset, not the copy's, as in an
-  # ordinary recovery copy (its blocks still go where the copy has them,
-  # WorkingCopyPlacementTest)
+  # A working copy's draft whose revision was deleted since: a locked field
+  # shows and saves the entry's asset, as in a draft of the entry (its blocks
+  # still go where the copy has them, WorkingCopyPlacementTest)
   for form <- [:media, :locked_media] do
-    test "a working copy's recovery copy, its revision deleted since, on form #{form}",
+    test "a working copy's draft, its revision deleted since, on form #{form}",
          %{conn: conn, article: article} = ctx do
       [revised, forged, other] = [image(ctx.current_user), image(ctx.current_user), image(ctx.current_user)]
       {view, _html} = open(conn, article, unquote(form))
-      form_cid = cid_of(view, "#article_form-el")
       revision_entry = revised_entry(form_assigns(view).entry, revised, other, ctx.current_user)
 
-      send_form(view, action: :load_working_copy, revision: revision_entry.revision, revision_entry: revision_entry.entry)
-
-      main =
-        view
-        |> render()
-        |> form_params(@form)
-        |> put_in(["article", "cover_id"], to_string(forged.id))
-        |> Plug.Conn.Query.encode()
-
-      view
-      |> with_target(form_cid)
-      |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
-
-      assert {1, _} =
-               Repo.delete_all(
-                 from r in Brando.Revisions.Revision,
-                   where:
-                     r.entry_type == ^to_string(Article) and r.entry_id == ^article.id and
-                       r.revision == ^revision_entry.revision
-               )
-
-      view |> with_target(form_cid) |> render_hook("draft_restore", %{"id" => latest_copy(article).id})
+      view =
+        reopen_copy(conn, article, view, {unquote(form), revision_entry, forged}, fn ->
+          assert {1, _} =
+                   Repo.delete_all(
+                     from r in Brando.Revisions.Revision,
+                       where:
+                         r.entry_type == ^to_string(Article) and r.entry_id == ^article.id and
+                           r.revision == ^revision_entry.revision
+                   )
+        end)
 
       expected = if unquote(form) == :locked_media, do: ctx.stored.id, else: forged.id
       assigns = form_assigns(view)
@@ -835,6 +806,25 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       save(view)
       assert saved(article).cover_id == expected
     end
+  end
+
+  # A working copy in which the browser sends `forged` as the cover, closed and
+  # restored in another page
+  defp reopen_copy(conn, article, view, {form, revision, forged}, meanwhile \\ fn -> :ok end) do
+    send_form(view, action: :load_working_copy, revision: revision.revision, revision_entry: revision.entry)
+
+    for {field, value} <- [{"title", "In the copy"}, {"cover_id", to_string(forged.id)}] do
+      params = view |> render() |> form_params(@form) |> put_in(["article", field], value)
+      view |> element(@form) |> render_change(Map.put(params, "_target", ["article", field]))
+    end
+
+    assert [draft] = drafts(form_assigns(view).current_user)
+    kill_live(view)
+    meanwhile.()
+    {view, _html} = open(conn, article, form)
+    view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
+    settle(view)
+    view
   end
 
   # A working copy goes over to the editor's other tab as a working copy, its
@@ -848,32 +838,27 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
 
       b = open_tab(conn, article, unquote(form), "tab-b")
       b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
-      assert_push_event(a, "b:draft-release", %{})
-      capture(a)
+      assert_push_event(a, "b:recovery", %{release: true})
+      hand_typing(a, "article_form", [])
       await(fn -> form_assigns(b).working_copy == revision_entry.revision end)
 
       save(b)
       assert {saved(article).cover_id, saved_gallery_images(article)} == {revised.id, [other.id]}
     end
 
-    # The copy of a tab that had no working copy: the form takes what doesn't
-    # sync from it (a value typed that didn't cast here), and keeps its own
-    # working copy's locked assets
-    test "a handover to a tab with a working copy, on form #{form}", %{conn: conn, article: article} = ctx do
+    # The typing goes into the copy it was typed in, whose locked assets stay
+    test "typing handed over to a tab with a working copy, on form #{form}", %{conn: conn, article: article} = ctx do
       [revised, other] = [image(ctx.current_user), image(ctx.current_user)]
       {view, _html} = open(conn, article, unquote(form))
       revision_entry = revised_entry(form_assigns(view).entry, revised, other, ctx.current_user)
-
-      main = view |> render() |> form_params(@form) |> put_in(["article", "title"], "") |> Plug.Conn.Query.encode()
-      capture(view, main)
-      copy = latest_copy(article)
-
       send_form(view, action: :load_working_copy, revision: revision_entry.revision, revision_entry: revision_entry.entry)
+
+      page = view |> render() |> form_params(@form) |> Map.get("__entry_draft")
 
       send_form(view,
         event: "tab_access",
         access: form_assigns(view).tab_access,
-        handover: %{draft_id: copy.id, fields: ["title"]}
+        handover: %{inputs: Form.TypedInput.read(typed_input("article[title]", ""), "article", page), copy: nil}
       )
 
       assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)
@@ -890,14 +875,6 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
     view
   end
 
-  defp capture(view, main \\ nil) do
-    main = main || view |> render() |> form_params(@form) |> Plug.Conn.Query.encode()
-
-    view
-    |> with_target(cid_of(view, "#article_form-el"))
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
-  end
-
   # A stored revision of `entry` with `cover` and a gallery of `image`
   defp revised_entry(entry, cover, image, user) do
     gallery = %{
@@ -910,15 +887,6 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
 
     {:ok, {_revision, {number, revision_entry}}} = Brando.Revisions.get_revision(Article, entry.id, revision.revision)
     %{revision: number, entry: revision_entry}
-  end
-
-  defp latest_copy(article) do
-    Repo.one!(
-      from d in Brando.Drafts.EntryDraft,
-        where: d.entry_id == ^article.id and is_nil(d.resolved_at),
-        order_by: [desc: d.id],
-        limit: 1
-    )
   end
 
   # An attached form follows only unlocked fields. Once detached, the

@@ -180,6 +180,14 @@ defmodule BrandoAdmin.Chrome do
     # different arbitrary order. Sort on the value actually rendered instead.
     inactive = Enum.sort_by(inactive, & &1.last_seen, &sort_recent_first/2)
 
+    # A stream that is reset is sent whole. The news can be of somebody who isn't
+    # shown here, in another environment.
+    if active == socket.assigns[:active_presences] and inactive == socket.assigns[:inactive_presences],
+      do: socket,
+      else: put_presences(socket, active, inactive)
+  end
+
+  defp put_presences(socket, active, inactive) do
     socket
     |> assign(:active_presences, active)
     |> assign(:inactive_presences, inactive)

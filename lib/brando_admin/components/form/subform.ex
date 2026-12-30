@@ -179,6 +179,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   module={Subform.Row}
                   id={row_id(@id, row)}
                   row={row}
+                  place_key={Enum.at(@place_keys, row.index)}
                   subform={@subform}
                   subform_id={@id}
                   target={@myself}
@@ -367,7 +368,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   defp assign_rows(%{assigns: %{field: field}} = socket) do
     rows = SubformHelpers.row_forms(field)
-    assign(socket, rows: rows, empty_subform_fields: rows == [])
+    assign(socket, rows: rows, place_keys: SubformHelpers.place_keys(field), empty_subform_fields: rows == [])
   end
 
   # The list's field for what is drawn around the rows, kept while that is the

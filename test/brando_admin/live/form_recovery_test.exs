@@ -1,13 +1,8 @@
 defmodule BrandoAdmin.FormRecoveryTest do
-  # Form recovery through a mounted LiveView. Driving form components through
-  # `update/2` and `handle_event/3` directly cannot see what survives the
-  # LiveView process dying, and why.
-  #
-  # The contract these pin: LiveView's default form recovery replays the DOM
-  # against a changeset freshly loaded from the database. So a value is
-  # recoverable **if and only if** it has a DOM input backing it. A value that
-  # lives only in changeset `changes` or in component assigns is out of
-  # recovery's reach.
+  # What a page has again when its LiveView process has died: the draft its form
+  # names, which the edit session stored (`BrandoAdmin.Components.Form.Drafts`),
+  # and nothing that is read from its inputs. And the parts of
+  # `Brando.LiveCase` that play the browser there.
   use Brando.LiveCase, async: true
 
   alias Brando.Factory
@@ -227,70 +222,20 @@ defmodule BrandoAdmin.FormRecoveryTest do
   end
 
   describe "form recovery" do
-    # The baseline the rest of this file is measured against: a crash on its own
-    # restores nothing. Recovery is the *client* replaying the DOM afterwards,
-    # not the server remembering anything.
-    test "an unsaved edit is gone after the process dies", %{conn: conn, page: page} do
+    test "an unsaved edit is back when the page is, not in one that is opened", %{conn: conn, page: page} do
       {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
-
       type_title(view, html, "Edited title")
-      assert render(view) =~ "Edited title"
-
+      left = render(view)
       kill_live(view)
 
-      {_view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
+      {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
       assert form_params(html, "#page_form_form")["page"]["title"] == "Stored title"
-    end
 
-    # ...and this is what makes it recoverable: the edit is in the DOM, so
-    # replaying the DOM through `phx-change` against the fresh changeset brings
-    # it back. This models exactly what `getFormsForRecovery()` does on
-    # reconnect.
-    test "replaying the captured DOM restores the edit", %{conn: conn, page: page} do
-      {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
-
-      type_title(view, html, "Edited title")
-
-      # What the browser holds when the socket drops: the current DOM, nothing else.
-      captured =
-        render(view)
-        |> form_params("#page_form_form")
-        |> Map.put("_target", ["page", "title"])
-
-      assert captured["page"]["title"] == "Edited title"
-
-      kill_live(view)
-
-      {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-      view |> element("#page_form_form") |> render_change(captured)
-      recovered = render(view)
-
-      assert form_params(recovered, "#page_form_form")["page"]["title"] == "Edited title"
-    end
-
-    # The one above replays with the `_target` a *keystroke* would carry. This
-    # one replays with the `_target` **recovery** actually carries, which is not
-    # the same thing: `pushFormRecovery` has no
-    # originating element, so it names the first non-hidden input in the form —
-    # and on the entry form that is the hidden-by-CSS `image_editor_upload` file
-    # input (`form.ex:2105`), not an entry field at all.
-    test "recovery replays through the target LiveView actually sends", %{conn: conn, page: page} do
-      {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
-
-      type_title(view, html, "Edited title")
-
-      captured = recovery_params(render(view), "#page_form_form")
-      # Pin the premise, so this test explains itself if the form's first input
-      # ever changes: the target is not under the entry's singular.
-      assert captured["_target"] == ["image_editor_upload"]
-
-      kill_live(view)
-
-      {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-      render_change(view |> element("#page_form_form"), captured)
-      recovered = render(view)
-
-      assert form_params(recovered, "#page_form_form")["page"]["title"] == "Edited title"
+      # `pushFormRecovery` names the first input that isn't hidden, and here
+      # that is no field of the entry
+      assert recovery_params(left, "#page_form_form")["_target"] == ["image_editor_upload"]
+      page_returns(view, left, "page_form")
+      assert form_params(render(view), "#page_form_form")["page"]["title"] == "Edited title"
     end
 
     # `validate` handles a change event carrying no target at all. Branching on
@@ -305,46 +250,21 @@ defmodule BrandoAdmin.FormRecoveryTest do
       assert Process.alive?(view.pid)
     end
 
-    # The corollary, stated as a test so it cannot quietly stop being true: a
-    # change the user made is only replayable because an input carries it. This
-    # asserts the *mechanism* rather than the outcome — if the title input ever
-    # stopped rendering its value, the test above would still pass by replaying
-    # a stale param, and this one would not.
-    test "the edited value is carried by an input, not by server state", %{conn: conn, page: page} do
-      {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
-
-      type_title(view, html, "Edited title")
-
-      title_input =
-        render(view)
-        |> Floki.parse_document!()
-        |> Floki.find(~s(#page_form_form input[name="page[title]"]))
-
-      assert Floki.attribute(title_input, "value") == ["Edited title"]
-    end
-
-    # A delivered asset is owned by the process that received it, and params
-    # never override it there. A fresh process owns nothing, so the recovery
-    # replay is still what brings an unsaved upload back.
-    test "recovery restores an unsaved delivered image", %{conn: conn, page: page, current_user: user} do
+    test "an unsaved delivered image is back with the page", %{conn: conn, page: page, current_user: user} do
       image = Factory.insert(:image, creator: user, focal: %Brando.Images.Focal{x: 50, y: 50}, status: :processed)
       {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
 
       send(view.pid, {:asset_ready, %{"kind" => "entry_field", "field" => "meta_image"}, image})
       await_selector(view, "#page_meta_image-media img")
 
-      captured = recovery_params(render(view), "#page_form_form")
-      assert captured["page"]["meta_image_id"] == to_string(image.id)
-
+      left = render(view)
       kill_live(view)
 
       {view, html} = live_form(conn, "/admin/pages/update/#{page.id}")
       assert form_params(html, "#page_form_form")["page"]["meta_image_id"] == ""
 
-      render_change(view |> element("#page_form_form"), captured)
-      recovered = render(view)
-
-      assert form_params(recovered, "#page_form_form")["page"]["meta_image_id"] == to_string(image.id)
+      page_returns(view, left, "page_form")
+      assert form_params(render(view), "#page_form_form")["page"]["meta_image_id"] == to_string(image.id)
       assert has_element?(view, "#page_meta_image-media img")
     end
   end
@@ -377,25 +297,6 @@ defmodule BrandoAdmin.FormRecoveryTest do
 
       assert form != [], "the drawer recovery form must render whether or not a drawer is open"
       assert Floki.attribute(form, "phx-change") == ["noop"]
-    end
-
-    # The block recovery snapshot is keyed on the hook element and scoped to
-    # the entry, which only works if the entry id actually reaches the DOM.
-    test "the block field hook element carries its entry id", %{conn: conn, page: page} do
-      {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-
-      # A heavy entry's block editor follows its fields (`Form.open_entry/1`),
-      # so the form being rendered is not always the blocks being rendered.
-      html = await_selector(view, ~s([phx-hook="Brando.BlockField"]))
-
-      entry_ids =
-        html
-        |> Floki.parse_document!()
-        |> Floki.find(~s([phx-hook="Brando.BlockField"]))
-        |> Floki.attribute("data-entry-id")
-
-      assert entry_ids != [], "no BlockField hook element rendered"
-      assert Enum.all?(entry_ids, &(&1 == to_string(page.id)))
     end
   end
 

@@ -57,7 +57,6 @@ defmodule BrandoAdmin.Components.Form.Rows do
   # Events the browser can still have been sending when it drew a change
   @history 200
   @rev "_rows_rev"
-  @own "_rows_own"
   @shown "_rows_shown"
   @key "_key"
   @number "_persistent_id"
@@ -1014,12 +1013,11 @@ defmodule BrandoAdmin.Components.Form.Rows do
   def event_rev(_), do: nil
 
   @doc """
-  `changeset` with the revision it is drawn at, what the page says of its
-  rows (`Rows.Recovery.marker/2`), and what it shows. A component hands the
-  last back with it, however long it has kept its copy.
+  `changeset` with the revision it is drawn at, and what it shows. A component
+  hands that back with it, however long it has kept its copy.
   """
-  def stamp(%Changeset{} = changeset, %__MODULE__{rev: rev, shown: shown}, marker \\ nil),
-    do: %{changeset | params: Map.merge(changeset.params || %{}, %{@rev => rev, @own => marker, @shown => shown})}
+  def stamp(%Changeset{} = changeset, %__MODULE__{rev: rev, shown: shown}),
+    do: %{changeset | params: Map.merge(changeset.params || %{}, %{@rev => rev, @shown => shown})}
 
   @doc "What the form showed when it drew `form`, a form or changeset. Nil when that isn't known."
   def base(%Form{source: source}), do: base(source)
@@ -1041,7 +1039,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   def rev_param, do: @rev
-  def marker_param, do: @own
+  def key_param, do: @key
 
   defp stored_id(row), do: Map.get(row, :id)
 end

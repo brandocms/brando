@@ -1,9 +1,8 @@
 defmodule BrandoAdmin.TransformerAddressPromptTest do
   # B saves a new transformer row with a change of the entry's address, and
   # the form asks whether to redirect the old address. While B's prompt is
-  # open, A saves the entry. B's form takes A's save then, its rows, rich-text
-  # editors and recovery baseline too: B's row shows once, and B's next save
-  # stores it once.
+  # open, A saves the entry. B's form takes A's save then, its rows and
+  # rich-text editors too: B's row shows once, and B's next save stores it once.
   #
   # Each save is the browser's, as in TransformerSavedElsewhereTest: a first
   # `save_form` collects the rows (and blocks), the second, with the token
@@ -14,11 +13,12 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
 
   @moduletag :capture_log
 
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
+
   import Brando.TransformerForms,
     only: [
       open_tab: 4,
       await: 1,
-      browser_form: 2,
       form_assigns: 2,
       form_target: 1,
       form_title: 1,
@@ -34,7 +34,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
-  alias BrandoAdmin.Components.Form.Drafts
 
   setup %{conn: conn, current_user: me} do
     preserve_cache(:seo)
@@ -92,28 +91,6 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
   defp answer(form, event) do
     form |> form_target() |> render_hook(event, %{})
     settle(form.view)
-  end
-
-  # What recovery compares a copy with: the entry as saved now
-  defp saved_baseline(%{view: view, id: id}, article) do
-    %{schema: schema, form_blueprint: blueprint, current_user: user} = form_assigns(view, id)
-    entry = schema |> Repo.get!(article.id) |> Repo.preload(Brando.Blueprint.preloads_for(schema), force: true)
-    payload = Drafts.saved_payload(schema, blueprint, entry, user)
-    payload |> Map.put("modules", Brando.Drafts.Modules.manifest(payload["blocks"])) |> Brando.Drafts.Content.checksum()
-  end
-
-  # B's recovery copy, as the browser captures it
-  defp capture(form) do
-    params = %{"main" => browser_form(form, []), "blocks" => %{}, "generation" => 1, "request_id" => 1}
-    form |> form_target() |> render_hook("draft_capture", params)
-    settle(form.view)
-  end
-
-  defp open_copies(article) do
-    Repo.aggregate(
-      from(d in Brando.Drafts.EntryDraft, where: d.entry_id == ^article.id and is_nil(d.resolved_at)),
-      :count
-    )
   end
 
   # B saves a new row with a new address, and A saves while B's prompt is
@@ -178,31 +155,16 @@ defmodule BrandoAdmin.TransformerAddressPromptTest do
         end
       end
 
-      # B's recovery compares with the entry as A saved it: A's title is
-      # not B's edit to keep a copy of
-      test "B's recovery baseline is A's save", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      # Stored, it would come back as a row of its own when restored
+      test "nothing is stored of B's saved row, nor of what A saved", %{a_conn: a_conn, b_conn: b_conn, article: article} do
         a = open(a_conn, article, unquote(kind), "a")
         b = open(b_conn, article, unquote(kind), "b")
 
         save_under_prompt(a, b, article, &save_title(&1, article, "Saved by A"))
-        answer(b, "skip_permalink_redirect")
-
-        assert form_assigns(b.view, b.id).draft.baseline == saved_baseline(b, article)
-      end
-
-      # A copy captured before B answers would store the row again when
-      # restored, if it held the row as new
-      test "B keeps no recovery copy of B's saved row", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-
-        save_under_prompt(a, b, article, &save_title(&1, article, "Saved by A"))
-        capture(b)
-        assert open_copies(article) == 0
+        for form <- [a, b], do: assert(drafts(form_assigns(form.view, form.id).current_user) == [])
 
         answer(b, "skip_permalink_redirect")
-        capture(b)
-        assert open_copies(article) == 0
+        for form <- [a, b], do: assert(drafts(form_assigns(form.view, form.id).current_user) == [])
       end
 
       # A rich-text editor in B's browser keeps its text until the form

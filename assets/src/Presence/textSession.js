@@ -1,5 +1,7 @@
 import { plainText } from './plainText.js'
+import { rowKeys } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
+import { beside } from '../hooks/PushSource/index.js'
 
 const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]') &&
   !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
@@ -65,15 +67,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     field.doc?.destroy()
   }
 
-  // The keys of the rows an input of the entry's form is in, from the
-  // outside in. Null when one of them has none.
-  function rows(input, key = row => row.dataset.rowKey) {
-    if (input.form !== hook.$form) return null
-    const keys = []
-    for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
-      keys.unshift(key(row))
-    }
-    return keys.length && keys.length === input.name.match(/\[\d+\]/g)?.length ? keys : null
+  // The keys of the rows an input of the entry's form is in. Null when it is
+  // in none.
+  function rows(input, key) {
+    const keys = input.form === hook.$form && rowKeys(input, key)
+    return keys?.length ? keys : null
   }
 
   // LiveView can reuse the same input name and element for a different
@@ -127,9 +125,20 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     input.brandoText = field
 
     function push(payload, reply) {
-      if (payload.update) hook.markInput()
+      if (payload.update) {
+        hook.markInput()
+        // Which push has the text, for the page to hear when it is stored. The
+        // event that says the input changed follows or came in the same task.
+        const number = hook.draftRecovery?.number()
+        if (number) {
+          payload = { ...payload, push: number }
+          field.pushed = number
+          hook.draftRecovery.sent(input, number)
+          queueMicrotask(() => queueMicrotask(() => { if (field.pushed === number) field.pushed = null }))
+        }
+      }
       const target = { path: path(), rows: rows(input) }
-      return hook.pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
+      return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
     }
 
     // Release cancels a collection waiting on this edit. Return the input to

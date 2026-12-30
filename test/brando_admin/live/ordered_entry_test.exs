@@ -5,10 +5,12 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
 
   alias Brando.Authorization.Boundary
   alias Brando.Authorization.Membership
   alias Brando.Authorization.Migration
+  alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.EditSession.Rows
   alias Brando.SelectCreateTest.Category
@@ -256,15 +258,19 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert Repo.reload!(entry).cover_id == cover.id
   end
 
-  defp capture_copy(e, form \\ nil) do
-    render_hook(e.target, "draft_capture", %{
-      "main" => Plug.Conn.Query.encode(form || params(e)),
-      "blocks" => %{},
-      "generation" => 1,
-      "request_id" => 1
-    })
+  # The unsaved work that is stored for this editor, by address
+  defp unsaved(e) do
+    case drafts(assigns(e).current_user) do
+      [] -> %{}
+      [draft] -> edits(draft)
+    end
+  end
 
-    assert_push_event(e.view, "b:draft-saved", %{}, 5_000)
+  defp field(name, value), do: {[name], %{name => value}}
+
+  # The page that had `html` is back, with typing the server hadn't stored
+  defp returns(e, html, typed, opts \\ []) do
+    page_returns(e.view, html, e.root <> "_form", for({name, value} <- typed, do: typed_input(name, value, opts)))
   end
 
   defp after_save(e, callback) do
@@ -348,16 +354,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
       replace(a, "subtitle", "Pending approval", c.shared)
       shows(a, "subtitle", "Pending approval")
       %{title: %{operation: title}, subtitle: %{operation: subtitle}} = operations(entry)
-      capture_copy(a)
-      identity = assigns(a).draft.identity
-      assert [_] = Brando.Drafts.list(identity)
+      assert unsaved(a) == Map.new([field("title", "Edited"), field("subtitle", "Pending approval")])
       drop_subtitle(a, :prepare_update)
       save(a)
       assert %{title: "EDITED", subtitle: "Stored"} = Repo.reload!(entry)
       assert assigns(a).saved_operations == %{title: title}
       assert operations(entry).subtitle.pending?
-      assert [copy] = Brando.Drafts.list(identity)
-      assert copy.payload["main"]["subtitle"] == "Pending approval"
+      assert unsaved(a) == Map.new([field("subtitle", "Pending approval")])
       kill_session(entry)
       await_joined(a.view, entry)
       assert operations(entry).subtitle.operation == subtitle
@@ -365,20 +368,18 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(a)
       assert Repo.reload!(entry).subtitle == "Pending approval"
       assert assigns(a).saved_operations == %{subtitle: subtitle}
-      assert Brando.Drafts.list(identity) == []
+      assert unsaved(a) == %{}
     end
   end
 
   for shared <- [false, true], stay <- [false, true], restart <- [false, true] do
     @tag shared: shared, stay: stay, restart: restart
-    test "a callback keeps the overwritten field's recovery copy, stay #{stay}, restart #{restart}, Yjs #{shared}", c do
+    test "a callback leaves the overwritten field's draft, stay #{stay}, restart #{restart}, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "elsewhere")
       replace(a, "subtitle", "My pending note", c.shared)
       replace(a, "title", "Written after save", c.shared)
       shows(a, "title", "Written after save")
-      capture_copy(a)
-      identity = assigns(a).draft.identity
       form = params(a)
       token = collect(a, form, c.stay)
       title = operations(entry).title.operation
@@ -404,13 +405,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
       end
 
       assert %{title: "Written after save", subtitle: "Set by after_save"} = Repo.reload!(entry)
-      assert [copy] = Brando.Drafts.list(identity)
-      assert copy.payload["main"]["subtitle"] == "My pending note"
       await(fn -> is_nil(session(entry)) end)
       again = open(c.current_user, entry, "elsewhere")
+      # The session that ended in the save had marked the title as taken by it
+      assert [draft] = drafts(c.current_user)
+      assert edits(draft) == Map.new([field("subtitle", "My pending note")])
       assert has_element?(again.view, "[data-testid=draft-notice]")
-      assert copy.base_fingerprint == assigns(again).draft.base_fingerprint
-      render_click(again.target, "draft_restore", %{"id" => copy.id})
+      render_click(again.target, "draft_restore", %{"id" => draft.id})
       assert shown(again, "subtitle") == "My pending note"
     end
   end
@@ -575,18 +576,14 @@ defmodule BrandoAdmin.OrderedEntryTest do
       during_save(a, fn ->
         replace(b, "title", "Original", c.shared)
         shows(b, "title", "Original")
-        # Autosave already saw the undo, while it still matched the old baseline.
-        capture_copy(b)
-        assert assigns(b).draft.generation == assigns(b).draft.persisted
+        # Nothing is stored of the undo while it still matches the old baseline.
+        assert unsaved(b) == %{}
         if c.restart, do: kill_session(entry)
       end)
 
       await_joined(b.view, entry)
       await(fn -> assigns(b).entry.title == "Written" end)
-      assert assigns(b).draft.generation > assigns(b).draft.persisted
-      capture_copy(b)
-      assert [copy] = Brando.Drafts.list(assigns(b).draft.identity)
-      assert copy.payload["main"]["title"] == "Original"
+      assert unsaved(b) == Map.new([field("title", "Original")])
       assert %{title: %{initial: "Written", value: "Original", pending?: true}} = operations(entry)
       Repo.reload!(entry) |> Changeset.change(title: "Outside") |> Repo.update!() |> EditSession.sync_saved()
       await(fn -> assigns(b).entry.title == "Outside" end)
@@ -604,7 +601,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       writer = open(editor(), entry, "no-blocks")
       edit_text(a, "title", " A", false)
       for e <- [writer, b], do: shows(e, "title", "Original A")
-      capture_copy(a)
+      assert unsaved(a) == Map.new([field("title", "Original A")])
 
       during_save(writer, fn ->
         edit_text(b, "title", " B", false)
@@ -624,25 +621,20 @@ defmodule BrandoAdmin.OrderedEntryTest do
         await_joined(e.view, entry)
         await(fn -> assigns(e).entry.title == "Original A" end)
         shows(e, "title", expected)
-        capture_copy(e)
       end
 
-      assert [copy] = Brando.Drafts.list(assigns(b).draft.identity)
-      assert copy.payload["main"]["title"] == expected
-      own = Enum.map(Brando.Drafts.list(assigns(a).draft.identity), & &1.payload["main"]["title"])
-      assert own == if(c.again, do: [expected], else: [])
+      assert unsaved(b) == Map.new([field("title", expected)])
+      assert unsaved(a) == if(c.again, do: Map.new([field("title", expected)]), else: %{})
     end
   end
 
   for stay <- [false, true] do
     @tag stay: stay
-    test "an unavailable read after a callback leaves the recovery copy open, stay #{stay}", c do
+    test "an unavailable read after a callback leaves the draft open, stay #{stay}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "elsewhere")
       type(a, "title", "Written after save")
       type(a, "subtitle", "My pending note")
-      capture_copy(a)
-      identity = assigns(a).draft.identity
       form = params(a)
       token = collect(a, form, c.stay)
 
@@ -657,8 +649,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
       render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
       assert_redirect(a.view)
-      assert [copy] = Brando.Drafts.list(identity)
-      assert copy.payload["main"]["subtitle"] == "My pending note"
+      assert [draft] = drafts(c.current_user)
+      assert %{["subtitle"] => %{"subtitle" => "My pending note"}} = edits(draft)
     end
   end
 
@@ -696,30 +688,25 @@ defmodule BrandoAdmin.OrderedEntryTest do
       if b, do: type(b, "title", "Only the peer edited this"), else: await(fn -> is_nil(session(entry)) end)
       type(a, "title", "Written after save")
       type(a, "subtitle", "My pending note")
-      capture_copy(a)
-      identity = assigns(a).draft.identity
       form = params(a)
       token = collect(a, form, c.stay)
       render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
 
       if c.stay do
         settle(a.view)
-        # The browser captures again after a partial save.
-        capture_copy(a)
-        assert has_element?(a.view, "[data-testid=draft-notice]")
+        await(fn -> has_element?(a.view, "[data-testid=draft-notice]") end)
         kill_live(a.view)
       else
         assert_redirect(a.view)
       end
 
       assert %{title: "Written after save", subtitle: "Set by after_save"} = Repo.reload!(entry)
-      assert [copy] = Brando.Drafts.list(identity)
-      assert copy.payload["main"] == %{"subtitle" => "My pending note"}
+      assert [draft] = drafts(c.current_user)
+      assert edits(draft) == Map.new([field("subtitle", "My pending note")])
       if b, do: assert(operations(entry).title.value == "Only the peer edited this")
-      assert copy.payload["working_copy"]["revision"] == 1
+      assert draft.payload["working_copy"]["revision"] == 1
       again = open(c.current_user, entry, "elsewhere")
-      assert copy.base_fingerprint == assigns(again).draft.base_fingerprint
-      render_click(again.target, "draft_restore", %{"id" => copy.id})
+      render_click(again.target, "draft_restore", %{"id" => draft.id})
       assert assigns(again).working_copy == 1
       assert shown(again, "title") == "Written after save"
       assert shown(again, "subtitle") == "My pending note"
@@ -742,7 +729,6 @@ defmodule BrandoAdmin.OrderedEntryTest do
     a.view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
     await(fn -> assigns(a).working_copy == 0 end)
     type(a, ["quotes", "no"], "Min tekst")
-    identity = assigns(a).draft.identity
 
     callback = fn written, _ ->
       written |> Changeset.change(quotes: Map.put(written.quotes, "no", "Adjusted")) |> Repo.update!()
@@ -753,20 +739,20 @@ defmodule BrandoAdmin.OrderedEntryTest do
     render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(a)), "stay" => true})
     settle(a.view)
     assert Repo.reload!(note).quotes == %{"en" => "First", "no" => "Adjusted"}
-    assert [copy] = Brando.Drafts.list(identity)
+    assert [draft] = drafts(c.current_user)
+    assert edits(draft) == %{["quotes", "no"] => %{"quotes" => %{"no" => "Min tekst"}}}
     kill_live(a.view)
 
     note |> Repo.reload!() |> Changeset.change(quotes: %{"en" => "Later", "no" => "Adjusted"}) |> Repo.update!()
     b = open_form(c.current_user, path, "note")
-    render_click(b.target, "draft_restore_compatible", %{"id" => copy.id})
+    render_click(b.target, "draft_restore", %{"id" => draft.id})
     assert shown(b, "quotes")["no"] == "Min tekst"
     render_hook(b.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(b)), "stay" => true})
     settle(b.view)
     assert Repo.reload!(note).quotes == %{"en" => "Later", "no" => "Min tekst"}
-    assert copy.payload["main"]["quotes"] == %{"no" => "Min tekst"}
   end
 
-  test "a partial insert moves the pending operation and recovery copy to the new entry", c do
+  test "a partial insert moves the pending operation and its draft to the new entry", c do
     a = open_form(c.current_user, "/admin/articles/create", "article")
     type(a, "title", "New article", put_in(params(a), ~w(article slug), "new-article"))
     type(a, "subtitle", "Pending approval")
@@ -777,7 +763,6 @@ defmodule BrandoAdmin.OrderedEntryTest do
     creation = assigns(a).creation_id
     pid = EditSession.whereis(EditSession.ref(Article, "new-#{creation}"))
     subtitle = EditSession.text(pid, :operations).subtitle.operation
-    # The first save can finish before the browser's first capture.
     drop_subtitle(a, :prepare_create)
     save(a)
     entry = assigns(a).entry
@@ -786,8 +771,9 @@ defmodule BrandoAdmin.OrderedEntryTest do
     refute Map.has_key?(assigns(a).saved_operations, :subtitle)
     assert %{subtitle: %{operation: ^subtitle, pending?: true}} = operations(entry)
     assert shown(a, "subtitle") == "Pending approval"
-    assert [copy] = Brando.Drafts.list(Brando.Drafts.identity(Article, entry.id, c.current_user.id))
-    assert copy.payload["main"]["subtitle"] == "Pending approval"
+    assert [draft] = drafts(c.current_user)
+    assert draft.entry_id == entry.id
+    assert edits(draft) == Map.new([field("subtitle", "Pending approval")])
     save(a)
     assert Repo.reload!(entry).subtitle == "Pending approval"
     assert assigns(a).saved_operations == %{subtitle: subtitle}
@@ -838,22 +824,15 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert Map.keys(assigns(a).saved_operations) == [:tags]
   end
 
-  test "offline array input names include the trailing brackets", c do
+  test "an array input's name, typed offline, ends with brackets", c do
     entry = Repo.insert!(%Category{title: "Original"})
     a = category(c.current_user, entry)
     b = category(editor(), entry)
-    offline = params(a)
+    html = render(a.view)
     kill_live(a.view)
     type(b, "tags", [to_string(entry.id)])
     a = category(c.current_user, entry)
-
-    recovered =
-      offline
-      |> put_in(~w(category tags), [""])
-      |> Map.put("__offline_edits", "category[tags][]")
-      |> Map.put("_target", ["image_editor_upload"])
-
-    render_hook(a.target, "recover_form", recovered)
+    returns(a, html, [{"category[tags][]", [""]}])
     assert %{tags: %{operation: %{author_id: author}}} = operations(entry)
     assert author == c.current_user.id
     save_category(b, params(b))
@@ -867,9 +846,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(a, "note", "Private note")
     render_hook(a.target, "blur", %{"field" => "category[note]"})
     type(a, "title", "Authored")
-    capture_copy(a)
-    [copy] = Brando.Drafts.list(assigns(a).draft.identity)
-    refute Map.has_key?(copy.payload["main"], "note")
+    assert unsaved(a) == Map.new([field("title", "Authored")])
     refute Map.has_key?(operations(entry), :note)
     assert shown(b, "note") == "Stored"
     type(b, "title", "Changed by B")
@@ -891,7 +868,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       literal = ~s(<p onclick="example">Sample markup</p>)
       type(a, "subtitle", "Public")
       shows(b, "subtitle", "Public")
-      capture_copy(a)
+      assert unsaved(a) == Map.new([field("subtitle", "Public")])
       type(a, "subtitle", literal)
       assert shown(b, "subtitle") == "Public"
 
@@ -915,7 +892,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert Repo.reload!(entry).subtitle == literal
       refute Map.has_key?(operations(entry), :subtitle)
       refute Map.has_key?(assigns(a).saved_operations, :subtitle)
-      assert Brando.Drafts.list(assigns(a).draft.identity) == []
+      assert unsaved(a) == %{}
       assert Changeset.get_field(assigns(a).form.source, :subtitle) == literal
       save(a, put_in(params(a), ~w(article subtitle), literal))
       assert Repo.reload!(entry).subtitle == literal
@@ -1272,9 +1249,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(a, "title", "Authored")
     type(a, "subtitle", literal)
     render_hook(a.target, "blur", %{"field" => "article[subtitle]"})
-    capture_copy(a, put_in(params(a), ~w(article subtitle), literal))
-    [copy] = Brando.Drafts.list(assigns(a).draft.identity)
-    refute Map.has_key?(copy.payload["main"], "subtitle")
+    assert unsaved(a) == Map.new([field("title", "Authored")])
     refute Map.has_key?(operations(entry), :subtitle)
     assert shown(b, "subtitle") == "Stored"
     type(b, "title", "Changed by B")
@@ -1356,9 +1331,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(a, "title", "From revision")
     type(a, "subtitle", "Restored")
     shows(b, "subtitle", "Restored")
-    capture_copy(a)
-    [ordinary] = Brando.Drafts.list(assigns(a).draft.identity)
-    refute ordinary.payload["working_copy"]
+    assert [%{payload: payload}] = drafts(c.current_user)
+    refute payload["working_copy"]
 
     Phoenix.LiveView.send_update(a.view.pid, Form,
       id: "article_form",
@@ -1381,33 +1355,40 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert Repo.reload!(entry).title == "After preview"
   end
 
-  defp resume_copy(a, entry, %{via: via, current_user: user}) when via in [:reload, :legacy] do
-    capture_copy(a)
-    identity = assigns(a).draft.identity
-    [copy] = Brando.Drafts.list(identity)
-    refute Jason.encode!(copy.payload["working_copy"]) =~ "author_id"
+  defp resume_copy(a, entry, %{via: :reload, current_user: user}) do
+    draft = Enum.find(drafts(user), & &1.payload["working_copy"])
+    refute Jason.encode!(draft.payload["working_copy"]) =~ "author_id"
+    reopen_copy(a, entry, user, draft.id)
+  end
 
-    if via == :legacy do
-      payload = put_in(copy.payload, ["working_copy"], %{"revision" => 1})
-
-      {:ok, _} =
-        Brando.Drafts.write(identity, copy.id, copy.generation + 1, payload, copy.base_fingerprint, copy.schema_version)
-    end
-
-    kill_live(a.view)
-    again = open(user, entry, "no-blocks")
-    shows(again, "title", "After preview")
-    render_click(again.target, "draft_restore", %{"id" => copy.id})
-    again
+  # A whole copy, from a release that didn't say what the working copy replaced
+  defp resume_copy(a, entry, %{via: :legacy, current_user: user}) do
+    %{form: form, form_blueprint: blueprint, draft: _} = assigns(a)
+    main = Form.Drafts.main_params(Article, blueprint, form.source)
+    payload = %{"main" => main, "blocks" => %{}, "transformers" => %{}, "modules" => %{}}
+    payload = Map.put(payload, "working_copy", %{"revision" => 1})
+    identity = Drafts.identity(Article, entry.id, user.id, blueprint.name)
+    fingerprint = Drafts.fingerprint(form.source.data)
+    version = Brando.Blueprint.Snapshot.get_current_version(Article)
+    {:ok, copy} = Drafts.write(identity, Ecto.UUID.generate(), 1, payload, fingerprint, version)
+    reopen_copy(a, entry, user, copy.id)
   end
 
   defp resume_copy(a, entry, %{via: :handover, current_user: user}) do
     again = open(user, entry, "no-blocks")
     shows(again, "title", "After preview")
     again.view |> element("[data-testid=tab-notice] button[phx-click=brando_tab_claim]") |> render_click()
-    assert_push_event(a.view, "b:draft-release", %{}, 5_000)
-    capture_copy(a)
+    assert_push_event(a.view, "b:recovery", %{release: true}, 5_000)
+    hand_typing(a.view, "article_form", [])
     await(fn -> assigns(again).working_copy == 1 end)
+    again
+  end
+
+  defp reopen_copy(a, entry, user, id) do
+    kill_live(a.view)
+    again = open(user, entry, "no-blocks")
+    shows(again, "title", "After preview")
+    render_click(again.target, "draft_restore", %{"id" => id})
     again
   end
 
@@ -1425,18 +1406,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
     kill_session(entry)
     assert await_joined(a.view, entry) == await_joined(b.view, entry)
 
-    for e <- [a, b] do
-      capture_copy(e)
-      assert [copy] = Brando.Drafts.list(assigns(e).draft.identity)
-      assert copy.payload["main"]["title"] == "Original A B"
-      if e == a, do: refute(Map.has_key?(copy.payload["main"], "subtitle"))
-    end
+    assert unsaved(a) == Map.new([field("title", "Original A B")])
+    assert unsaved(b) == Map.new([field("title", "Original A B"), field("subtitle", "Only B")])
 
     replacement = Changeset.put_change(assigns(b).form.source, :title, "From a control")
     Phoenix.LiveView.send_update(b.view.pid, Form, id: "article_form", action: :update_changeset, changeset: replacement)
     shows(a, "title", "From a control")
-    capture_copy(a)
-    assert Brando.Drafts.list(assigns(a).draft.identity) == []
+    assert unsaved(a) == %{}
 
     edit_text(a, "title", " A", false)
     shows(b, "title", "From a control A")
@@ -1444,8 +1420,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     await(fn -> assigns(a).entry.title == "From a control A" end)
     edit_text(b, "title", " B", false)
     shows(a, "title", "From a control A B")
-    capture_copy(a)
-    assert Brando.Drafts.list(assigns(a).draft.identity) == []
+    assert unsaved(a) == %{}
   end
 
   for mode <- [:legacy, :groups], shared <- [false, true], form <- ["entries", "no-blocks"] do
@@ -1482,6 +1457,31 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert %{title: "Reviewed", subtitle: "Pending"} = Repo.reload!(entry)
       assert assigns(a).saved_operations == %{subtitle: pending}
       refute operations(entry).subtitle.pending?
+    end
+  end
+
+  for mode <- [:legacy, :groups], shared <- [false, true] do
+    @tag shared: shared, mode: mode
+    test "#{mode} / Yjs #{shared}: a title saved for its author, and changed since, stays when the rest is restored", c do
+      owner = editor()
+      entry = article(owner)
+      a = open(owner, entry, "no-blocks")
+      replace(a, "title", "By A", c.shared)
+      replace(a, "subtitle", "Mine", c.shared)
+      b = open(restricted(c.mode), entry, "entries")
+      save(b)
+      assert %{title: "By A", subtitle: "Stored"} = Repo.reload!(entry)
+      for e <- [a, b], do: kill_live(e.view)
+      entry |> Repo.reload!() |> Changeset.change(title: "Newer") |> Repo.update!()
+
+      a = open(owner, entry, "no-blocks")
+      assert unsaved(a) == Map.new([field("subtitle", "Mine")])
+      [draft] = drafts(owner)
+      render_hook(a.target, "draft_restore", %{"id" => draft.id})
+      shows(a, "subtitle", "Mine")
+      assert shown(a, "title") == "Newer"
+      save(a)
+      assert %{title: "Newer", subtitle: "Mine"} = Repo.reload!(entry)
     end
   end
 
@@ -1652,7 +1652,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   for peer <- [false, true] do
     @tag peer: peer
-    test "an omitted action survives recapture and expiry without displacing a newer edit, peer #{peer}", c do
+    test "an omitted action survives expiry without displacing a newer edit, peer #{peer}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "entries")
       refute has_element?(a.view, "[name='article[subtitle]']")
@@ -1663,18 +1663,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
       save(a)
       assert Repo.reload!(entry).subtitle == "Stored"
       assert operations(entry).subtitle.pending?
-      identity = assigns(a).draft.identity
-      assert [copy] = Brando.Drafts.list(identity)
-      assert copy.payload["main"]["subtitle"] == "Set by a control"
-      capture_copy(a)
-      capture_copy(a, put_in(params(a), ~w(article subtitle), "Forged"))
-      assert [copy] = Brando.Drafts.list(identity)
-      assert copy.payload["main"]["subtitle"] == "Set by a control"
+      assert [draft] = drafts(c.current_user)
+      assert edits(draft) == Map.new([field("subtitle", "Set by a control")])
       kill_live(a.view)
       await(fn -> is_nil(session(entry)) end)
       if c.peer, do: type(open(editor(), entry, "no-blocks"), "subtitle", "Newer")
       again = open(c.current_user, entry, "entries")
-      render_click(again.target, "draft_restore", %{"id" => copy.id})
+      render_click(again.target, "draft_restore", %{"id" => draft.id})
       save(again)
 
       if c.peer do
@@ -1682,13 +1677,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
         assert %{subtitle: %{pending?: true, value: "Newer"}} = operations(entry)
       else
         assert Repo.reload!(entry).subtitle == "Set by a control"
-        assert Brando.Drafts.list(identity) == []
+        assert unsaved(again) == %{}
       end
     end
   end
 
   @tag mode: :groups
-  test "restoring a copy rechecks an omitted action's grants", c do
+  test "restoring a draft rechecks an omitted action's grants", c do
     entry = article(c.current_user)
     publish = "brando.synctest_articles.publish"
     user = Users.insert_user(role: :editor, permissions: [@edit | @access] -- [publish])
@@ -1698,16 +1693,15 @@ defmodule BrandoAdmin.OrderedEntryTest do
     changeset = Changeset.put_change(assigns(a).form.source, :status, :published)
     Phoenix.LiveView.send_update(a.view.pid, Form, id: "article_form", action: :update_changeset, changeset: changeset)
     settle(a.view)
-    capture_copy(a)
-    assert [copy] = Brando.Drafts.list(assigns(a).draft.identity)
-    assert copy.payload["main"]["status"] == "published"
+    assert [draft] = drafts(user)
+    assert edits(draft) == Map.new([field("title", "Edited"), field("status", "published")])
     kill_live(a.view)
     await(fn -> is_nil(session(entry)) end)
 
     Repo.delete!(Repo.get_by!(Membership, group_id: group.id, user_id: user.id))
     refute Brando.Authorization.can?(user, :publish, Article)
     again = open(user, entry, "entries")
-    render_click(again.target, "draft_restore", %{"id" => copy.id})
+    render_click(again.target, "draft_restore", %{"id" => draft.id})
     refute Map.has_key?(operations(entry), :status)
     save(again)
     assert %{title: "Edited", status: :draft} = Repo.reload!(entry)
@@ -1768,29 +1762,28 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert operations(entry).subtitle.pending?
   end
 
-  test "a stale capture after a field is hidden cannot adopt the displayed peer edit", c do
+  test "a page returning with typing in a field that is hidden by now leaves the peer edit in it", c do
     entry = article(c.current_user)
     a = open(c.current_user, entry, "no-blocks")
     reviewer = editor()
     b = open(reviewer, entry, "partial")
+    other = open(editor(), entry, "partial")
     type(a, "subtitle", "Not mine")
     type(b, "featured", "true")
     shows(b, "subtitle", "Not mine")
-    type(b, "title", "My own")
-    displayed = params(b)
-    type(b, "featured", "false")
+    html = render(b.view)
+    kill_live(b.view)
+    type(other, "featured", "false")
 
-    render_hook(b.target, "draft_capture", %{
-      "main" => Plug.Conn.Query.encode(displayed),
-      "blocks" => %{},
-      "generation" => 1,
-      "request_id" => 1
-    })
-
-    assert_push_event(b.view, "b:draft-saved", %{}, 5_000)
-    [copy] = Brando.Drafts.list(Brando.Drafts.identity(Article, entry.id, reviewer.id, :partial))
-    assert copy.payload["main"]["title"] == "My own"
-    refute Map.has_key?(copy.payload["main"], "subtitle")
+    b = open(reviewer, entry, "partial")
+    returns(b, html, [{"article[subtitle]", "Mine"}, {"article[title]", "My own"}])
+    assert %{title: %{value: "My own"}, subtitle: %{value: "Not mine"}} = operations(entry)
+    # The editor is offered it, for the day the field is there again
+    refute Map.has_key?(unsaved(a), ["title"])
+    # The form and the session store one each, in either order
+    assert {[apart], [own]} = Enum.split_with(drafts(reviewer), &is_map_key(edits(&1), ["subtitle"]))
+    assert edits(apart) == Map.new([field("subtitle", "Mine")])
+    assert edits(own)[["title"]] == %{"title" => "My own"}
   end
 
   test "a controlling input changing on submit cannot commit a now hidden peer field", c do
@@ -1928,7 +1921,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   for shared <- [false, true] do
     @tag shared: shared
-    test "restoring a partial private copy leaves the omitted peer input alone, Yjs #{shared}", c do
+    test "restoring an editor's draft leaves the peer's input beside it alone, Yjs #{shared}", c do
       entry = article(c.current_user)
       author = open(c.current_user, entry, "no-blocks")
       peer = open(editor(), entry, "no-blocks")
@@ -1936,23 +1929,17 @@ defmodule BrandoAdmin.OrderedEntryTest do
       shows(author, "subtitle", "Not mine")
       replace(author, "title", "My title", c.shared)
       shows(author, "title", "My title")
+      assert [draft] = drafts(c.current_user)
+      assert edits(draft) == Map.new([field("title", "My title")])
 
-      render_hook(author.target, "draft_capture", %{
-        "main" => Plug.Conn.Query.encode(params(author)),
-        "blocks" => %{},
-        "generation" => 1,
-        "request_id" => 1
-      })
-
-      assert_push_event(author.view, "b:draft-saved", %{}, 5_000)
-      [copy] = Brando.Drafts.list(Brando.Drafts.identity(Article, entry.id, c.current_user.id, :no_blocks))
-      assert copy.payload["main"]["title"] == "My title"
-      refute Map.has_key?(copy.payload["main"], "subtitle")
-      replace(author, "title", "Discard me", c.shared)
+      for e <- [author, peer], do: kill_live(e.view)
+      await(fn -> is_nil(session(entry)) end)
+      author = open(c.current_user, entry, "no-blocks")
+      peer = open(editor(), entry, "no-blocks")
       replace(peer, "subtitle", "Even later", c.shared)
       shows(author, "subtitle", "Even later")
       pending = operations(entry).subtitle
-      render_click(author.target, "draft_restore", %{"id" => copy.id})
+      render_click(author.target, "draft_restore", %{"id" => draft.id})
 
       for e <- [author, peer] do
         shows(e, "title", "My title")
@@ -1976,19 +1963,13 @@ defmodule BrandoAdmin.OrderedEntryTest do
       if c.manual == :before, do: type(a, "uri", "chosen")
       # Keep this creation alive during the reconnect, as in production.
       :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
-      offline = if c.manual == :offline, do: "page[title] page[uri]", else: "page[title]"
+      offline = [{"page[title]", "Offline page"}] ++ if(c.manual == :offline, do: [{"page[uri]", "chosen"}], else: [])
       uri = if c.manual == :never, do: "offline-page", else: "chosen"
-
-      recovered =
-        params(a)
-        |> put_in(~w(page title), "Offline page")
-        |> put_in(~w(page uri), if(c.manual == :offline, do: uri, else: "offline-page"))
-        |> Map.put("__offline_edits", offline)
-        |> Map.put("_target", ["image_editor_upload"])
-
+      html = render(a.view)
       kill_live(a.view)
       again = open_form(c.current_user, "/admin/pages/create", "page")
-      render_hook(again.target, "recover_form", recovered)
+      follows = if c.manual == :never, do: %{"page[uri]" => "offline-page"}, else: %{}
+      returns(again, html, offline, follows: follows)
       assert shown(again, "title") == "Offline page"
       :sys.replace_state(pid, &%{&1 | grace_ms: 0})
       assert shown(again, "uri") == uri
@@ -2076,20 +2057,15 @@ defmodule BrandoAdmin.OrderedEntryTest do
     expiry = ~U[2026-06-01 10:00:00Z]
     entry = Factory.insert(:page, creator: c.current_user, title: "About", uri: "about", unpublish_at: expiry)
     a = page(c.current_user, entry)
+    type(a, "unpublish_at", "not a date")
+    assert [draft] = drafts(c.current_user)
+    assert edits(draft) == Map.new([field("unpublish_at", "not a date")])
+    kill_live(a.view)
+    await(fn -> is_nil(session(entry)) end)
+
+    a = page(c.current_user, entry)
     b = page(editor(), entry)
-    raw = put_in(params(a), ~w(page unpublish_at), "not a date")
-
-    render_hook(a.target, "draft_capture", %{
-      "main" => Plug.Conn.Query.encode(raw),
-      "blocks" => %{},
-      "generation" => 1,
-      "request_id" => 1
-    })
-
-    assert_push_event(a.view, "b:draft-saved", %{}, 5_000)
-    [copy] = Brando.Drafts.list(Brando.Drafts.identity(entry.__struct__, entry.id, c.current_user.id))
-    assert copy.payload["main"]["unpublish_at"] == "not a date"
-    render_click(a.target, "draft_restore", %{"id" => copy.id})
+    render_click(a.target, "draft_restore", %{"id" => draft.id})
     assert %{unpublish_at: %{value: "not a date"}} = operations(entry)
     await(fn -> assigns(b).form.source.params["unpublish_at"] == "not a date" end)
     save(b)
@@ -2097,28 +2073,22 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert Repo.reload!(entry).unpublish_at == expiry
   end
 
-  for shared <- [false, true], target <- [["image_editor_upload"], ~w(image credits en)] do
-    @tag shared: shared, first_input: target
-    test "recovering one translation keeps the other language, first input #{inspect(target)}, Yjs #{shared}", c do
+  for shared <- [false, true] do
+    @tag shared: shared
+    test "one translation typed offline keeps the other language, Yjs #{shared}", c do
       credits = %{"en" => "Garden", "no" => "Hagen", "other" => "Untouched"}
       image = Factory.insert(:image, path: "images/credits/a.jpg", status: :processed, credits: credits)
       url = "/admin/assets/images/update/#{image.id}"
       a = open_form(c.current_user, url, "image")
       b = open_form(editor(), url, "image")
-      stale = params(a)
+      html = render(a.view)
       kill_live(a.view)
       type(b, ["credits", "en"], "Updated live")
       english = operations(image)[{:credits, "en"}].operation
       a = open_form(c.current_user, url, "image")
       await(fn -> shown(a, "credits")["en"] == "Updated live" end)
 
-      recovered =
-        stale
-        |> put_in(~w(image credits no), "Typed offline")
-        |> Map.put("__offline_edits", "image[credits][no]")
-        |> Map.put("_target", c.first_input)
-
-      render_hook(a.target, "recover_form", recovered)
+      returns(a, html, [{"image[credits][no]", "Typed offline"}])
       render_hook(a.target, "save_form", %{"form" => Plug.Conn.Query.encode(params(a)), "stay" => true})
       settle(a.view)
       assert Repo.reload!(image).credits == %{"en" => "Updated live", "no" => "Typed offline", "other" => "Untouched"}

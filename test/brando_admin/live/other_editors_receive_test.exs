@@ -7,6 +7,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
   use Brando.LiveCase
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
 
   alias Brando.SyncTest
 
@@ -44,15 +45,11 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
     conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(article, form)
   end
 
-  # `to` presses Edit here; `from`'s browser answers with its last capture
-  defp take_over(to, from) do
+  # `to` presses Edit here; `from`'s browser sends what it has typed
+  defp take_over(to, from, typed \\ []) do
     to |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
-    assert_push_event(from, "b:draft-release", %{})
-    main = from |> params() |> Plug.Conn.Query.encode()
-
-    from
-    |> form_of()
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => "r1"})
+    assert_push_event(from, "b:recovery", %{release: true})
+    hand_typing(from, "article_form", typed)
 
     await(fn -> :sys.get_state(to.pid).socket.assigns.tab_access.mode == :editing end)
     settle(to)
@@ -93,11 +90,11 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
     end)
   end
 
-  defp safe_copy(c, name) do
-    identity = Brando.Drafts.identity(SyncTest.Article, c.article.id, c.current_user.id, name)
-    assert [copy] = Brando.Drafts.list(identity)
-    refute Jason.encode!(copy.payload) =~ "javascript:"
-    assert copy.payload["main"]["title"] == "Safe edit"
+  defp safe_draft(c, name) do
+    assert [draft] = drafts(c.current_user)
+    assert draft.form_name == to_string(name)
+    assert edits(draft)[["title"]] == %{"title" => "Safe edit"}
+    refute draft |> edits() |> inspect() =~ "javascript:"
   end
 
   # The error messages the form shows under a field
@@ -111,6 +108,15 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
     |> get_in(["article", "quotes"])
     |> Enum.sort_by(fn {index, _row} -> String.to_integer(index) end)
     |> Enum.map(fn {_index, row} -> row["text"] end)
+  end
+
+  # The page is told what is stored, and what it has to keep
+  defp flush_kept(view) do
+    view
+    |> form_of()
+    |> render_hook("validate", Map.merge(params(view), %{"_target" => ["article", "language"], "__entry_push" => "7"}))
+
+    assert_push_event(view, "b:recovery", %{stored: 7, keep: [%{name: "article[subtitle]", rows: []}]}, 5_000)
   end
 
   # Whatever one editor shipped has reached the other's form: B handles a
@@ -192,21 +198,22 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       assert Brando.Repo.get!(SyncTest.Article, article.id).subtitle == "<p>Stored</p>"
     end
 
-    # A recovered form ships what differs from the saved entry, as the
-    # oldest edit: not a value the check refuses, which stays this editor's
-    # edit, so the other editor's save keeps it. The other editor is on
-    # `notes` too, whose save sends the subtitle as the form holds it.
+    # A value the check refuses is in no session, and no draft: the page holds
+    # it, and gives it back. The other editor's save keeps it theirs. The other
+    # editor is on `notes` too, whose save sends the subtitle as the form holds
+    # it.
     test "stays out of the other editor's form after a reconnect", %{conn: conn, article: article} = c do
       a = open(conn, article, "notes")
       b = open(c.other_conn, article, "notes")
 
       type(a, "subtitle", @unsafe)
-      recovered = a |> params() |> Map.put("_target", ["image_editor_upload"])
+      flush_kept(a)
+      page = render(a)
       kill_live(a)
 
       a = open(conn, article, "notes")
       settle_both(a, b)
-      a |> form_of() |> render_hook("recover_form", recovered)
+      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe)])
       assert Brando.RichText.refused?(form_source(a), :subtitle)
       settle_both(a, b)
       assert subtitle(b) == "<p>Stored</p>"
@@ -224,8 +231,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       await(fn -> subtitle(b) == "<p>Fixed</p>" end)
     end
 
-    # Not shipped, the value has no clock from a shipment: the recovery
-    # stamps one, so the other editor's older value loses
+    # The other editor's older value doesn't replace it
     test "typed offline stays when the join reply comes after the recovery", %{conn: conn, article: article} = c do
       a = open(conn, article, "notes")
       b = open(c.other_conn, article, "notes")
@@ -234,47 +240,18 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       leave(b, "article[subtitle]")
       await(fn -> subtitle(a) == "<p>From B</p>" end)
 
-      recovered =
-        a
-        |> params()
-        |> put_in(["article", "subtitle"], @unsafe)
-        |> Map.put("__offline_edits", "article[subtitle]")
-        |> Map.put("_target", ["image_editor_upload"])
-
+      page = render(a)
       kill_live(a)
 
       # B's join reply waits until A's recovered form is in
       :sys.suspend(b.pid)
       a = open(conn, article, "notes")
-      a |> form_of() |> render_hook("recover_form", recovered)
+      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe)])
       :sys.resume(b.pid)
       settle_both(a, b)
 
       assert subtitle(a) == @unsafe
       assert subtitle(b) == "<p>From B</p>"
-    end
-
-    # Typed before the connection dropped, not offline: an edit the other
-    # editor made meanwhile is newer, and wins
-    test "typed before a drop gives way to the other editor's edit made meanwhile",
-         %{conn: conn, article: article} = c do
-      a = open(conn, article, "notes")
-      b = open(c.other_conn, article, "notes")
-
-      type(a, "subtitle", @unsafe)
-      recovered = a |> params() |> Map.put("_target", ["image_editor_upload"])
-      kill_live(a)
-
-      type(b, "subtitle", "<p>From B</p>")
-      leave(b, "article[subtitle]")
-
-      :sys.suspend(b.pid)
-      a = open(conn, article, "notes")
-      a |> form_of() |> render_hook("recover_form", recovered)
-      :sys.resume(b.pid)
-      settle_both(a, b)
-
-      assert subtitle(a) == "<p>From B</p>"
     end
 
     # A late notice about the version the form already saw before it
@@ -288,18 +265,12 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       leave(b, "article[subtitle]")
       await(fn -> subtitle(a) == "<p>From B</p>" end)
 
-      recovered =
-        a
-        |> params()
-        |> put_in(["article", "subtitle"], @unsafe)
-        |> Map.put("__offline_edits", "article[subtitle]")
-        |> Map.put("_target", ["image_editor_upload"])
-
+      page = render(a)
       kill_live(a)
       a = open(conn, article, "notes")
       settle_both(a, b)
       assert subtitle(a) == "<p>From B</p>"
-      a |> form_of() |> render_hook("recover_form", recovered)
+      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe)])
 
       pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(article))
       send(a.pid, {:edit_text, pid, {:fields, [:subtitle]}})
@@ -319,18 +290,12 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       leave(a, "article[subtitle]")
       await(fn -> subtitle(b) == "<p>From A</p>" end)
 
-      recovered =
-        a
-        |> params()
-        |> put_in(["article", "subtitle"], @unsafe)
-        |> Map.put("__offline_edits", "article[subtitle]")
-        |> Map.put("_target", ["image_editor_upload"])
-
+      page = render(a)
       kill_live(a)
 
       :sys.suspend(b.pid)
       a = open(conn, article, "notes")
-      a |> form_of() |> render_hook("recover_form", recovered)
+      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe)])
       :sys.resume(b.pid)
       settle_both(a, b)
       assert subtitle(a) == @unsafe
@@ -347,10 +312,10 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
     end
   end
 
-  # A tab hands over the editor's recoverable work. The rejected markup
+  # Another of the editor's tabs goes on with their work. The rejected markup
   # and its inline error belong only to the input where it was typed.
   describe "a refused value when another of the editor's tabs takes over" do
-    test "stays out of the copy, which keeps other edits", %{conn: conn, article: article} = c do
+    test "stays out of the draft, which keeps other edits", %{conn: conn, article: article} = c do
       a = open_tab(conn, article, "notes", "tab-a")
       b = open_tab(conn, article, "notes", "tab-b")
       other = open(c.other_conn, article, "notes")
@@ -360,7 +325,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       assert [_ | _] = shown_errors(a, "article_subtitle")
       take_over(b, a)
 
-      safe_copy(c, :notes)
+      safe_draft(c, :notes)
       assert subtitle(b) == "<p>Stored</p>"
       assert shown_errors(b, "article_subtitle") == []
       assert Ecto.Changeset.get_field(form_source(b), :title) == "Safe edit"
@@ -372,7 +337,6 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       assert subtitle(other) == "<p>Stored</p>"
     end
 
-    # A revision's working copy goes over whole (`Restore.prepare/5`)
     test "stays out of a working copy, which keeps other edits", %{conn: conn, article: article} = c do
       entry =
         SyncTest.Article
@@ -391,13 +355,13 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       assert [_ | _] = shown_errors(a, "article_subtitle")
       take_over(b, a)
 
-      safe_copy(c, :notes)
+      safe_draft(c, :notes)
       assert subtitle(b) == "<p>Stored</p>"
       assert shown_errors(b, "article_subtitle") == []
       assert Ecto.Changeset.get_field(form_source(b), :title) == "Safe edit"
     end
 
-    test "in a row stays out of the copy, checked by the form in use", %{conn: conn, article: article} = c do
+    test "in a row stays out of the draft, checked by the form in use", %{conn: conn, article: article} = c do
       a = open_tab(conn, article, "rich_quotes", "tab-a")
       b = open_tab(conn, article, "rich_quotes", "tab-b")
       other = open(c.other_conn, article, "rich_quotes")
@@ -407,7 +371,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       assert [_ | _] = shown_errors(a, "article_quotes_1_text")
       take_over(b, a)
 
-      safe_copy(c, :rich_quotes)
+      safe_draft(c, :rich_quotes)
       assert quotes(b) == ["<p>Første</p>", "<p>Andre</p>"]
       assert shown_errors(b, "article_quotes_1_text") == []
       assert Ecto.Changeset.get_field(form_source(b), :title) == "Safe edit"

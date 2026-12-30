@@ -29,6 +29,9 @@ defmodule Brando.EditSessionRejoin do
     process is gone.
   * `await_joined/2` — wait until a LiveView's block field has joined the
     entry's current session.
+  * `shut_out/2`, `let_in/1` — kill a session, and refuse every join until its
+    editors are let in again, as when it can't be started. `keep_out/1` refuses
+    without killing one.
   * `shown_rows/3` — the ids of a block's rows (`"table_rows"`, `"refs"`,
     `"vars"`) a LiveView's form shows.
   """
@@ -132,6 +135,61 @@ defmodule Brando.EditSessionRejoin do
     assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
     pid
   end
+
+  defmodule Refusing do
+    @moduledoc false
+    use GenServer
+
+    def init(state), do: {:ok, state}
+    def handle_call(_request, _from, state), do: {:reply, {:error, :refused}, state}
+    def handle_cast(_request, state), do: {:noreply, state}
+    def handle_info(_message, state), do: {:noreply, state}
+  end
+
+  @doc """
+  Kill the session with `ref`. What stands in its place refuses `views`, and anybody
+  else, until `let_in/1`.
+  """
+  def shut_out(%{key: key} = ref, views) do
+    Enum.each(views, &hold/1)
+    pid = EditSession.whereis(ref) || flunk("nobody has this edit session")
+    down = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^down, :process, ^pid, _reason}
+    refusing = refuse({:via, Registry, {EditSession.Registry, key}})
+    Enum.each(views, &release/1)
+    refusing
+  end
+
+  # The registry can still name the one that was killed
+  defp refuse(name, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
+    case GenServer.start(Refusing, nil, name: name) do
+      {:ok, pid} -> pid
+      _ when tries == 0 -> flunk("the edit session's name was never free")
+      _ -> Process.sleep(20) && refuse(name, tries - 1)
+    end
+  end
+
+  @doc """
+  Refuse everybody who comes to the session with `ref`, whether there is one or not,
+  until `let_in/1`. Those who are in it go on.
+  """
+  def keep_out(%{key: key} = ref) do
+    session = EditSession.whereis(ref)
+    if session, do: in_session(session, fn -> Registry.unregister(EditSession.Registry, key) end)
+    {refuse({:via, Registry, {EditSession.Registry, key}}), session, key}
+  end
+
+  def let_in({refusing, nil, _key}), do: let_in(refusing)
+
+  def let_in({refusing, session, key}) do
+    let_in(refusing)
+    in_session(session, fn -> {:ok, _} = Registry.register(EditSession.Registry, key, nil) end)
+  end
+
+  def let_in(refusing), do: GenServer.stop(refusing)
+
+  defp in_session(session, fun), do: :sys.replace_state(session, &tap(&1, fn _state -> fun.() end))
 
   @doc """
   Wait until `view`'s block field has joined the entry's current session,

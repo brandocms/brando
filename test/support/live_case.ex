@@ -352,6 +352,22 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Takes `view`, and the views in it such as the navigation, off the topic every
+  permission change is told on. Another test's at the same time would have them
+  check their own rights, and one that has lost them ends, and the page with it,
+  before the test has seen what it tests of losing them.
+  """
+  def deaf_to_permissions(view) do
+    :sys.replace_state(view.pid, fn state ->
+      :ok = Phoenix.PubSub.unsubscribe(Brando.pubsub(), "brando:authorization")
+      state
+    end)
+
+    for child <- Phoenix.LiveViewTest.live_children(view), do: deaf_to_permissions(child)
+    view
+  end
+
+  @doc """
   Waits until the LiveView has handled the events in its mailbox and the
   updates they sent itself, and the client proxy has their diffs; returns the
   rendered view.
@@ -555,9 +571,12 @@ defmodule Brando.LiveCase do
   Follows the browser rules that matter here: skips disabled inputs, unchecked
   checkboxes and radios, and file inputs (a browser never sends their value).
   """
-  def form_params(html, form_selector) do
-    html
-    |> Floki.parse_document!()
+  def form_params(html, form_selector) when is_binary(html),
+    do: html |> Floki.parse_document!() |> form_params(form_selector)
+
+  # Already parsed, to read many forms of a long page
+  def form_params(document, form_selector) do
+    document
     |> Floki.find(form_selector)
     |> Floki.find("input, select, textarea")
     |> Enum.flat_map(&serialize_field/1)
@@ -621,6 +640,103 @@ defmodule Brando.LiveCase do
     <<stream::binary-size(16), _::binary>> = :crypto.hash(:sha256, :erlang.term_to_binary(view.pid))
     number = System.unique_integer([:positive, :monotonic])
     Map.put(params, "__entry_operation", "#{Ecto.UUID.load!(stream)}:#{number}")
+  end
+
+  @doc """
+  An input as a page holds it from its editor's first keystroke until it
+  hears that it is stored (`assets/src/Presence/unstored.js`), for
+  `page_returns/4`: `name` as the form has it.
+
+    * `:in` — the block's uid and field (`{uid, "blocks"}`), for one in a block;
+    * `:rows` — the rows it is in: their keys, and in a block their names;
+    * `:list` — for a list's order, or a row taken out: `{field, %{order: keys,
+      moved: keys}}` or `{field, %{taken: key}}`, and in a block `{field, %{drawn:
+      keys}}`, the rows that the value has positions of;
+    * `:follows` — the slugs the page made from it, by name;
+    * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
+  """
+  def typed_input(name, value, opts \\ []) do
+    {form, field} = opts[:in] || {"main", nil}
+    {list, change} = opts[:list] || {nil, %{}}
+
+    change
+    |> Map.new(fn {name, keys} -> {to_string(name), keys} end)
+    |> Map.merge(%{
+      "list" => list,
+      "form" => form,
+      "field" => field,
+      "name" => name,
+      "value" => value,
+      "rows" => opts[:rows] || [],
+      "follows" => opts[:follows] || %{},
+      "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
+      "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
+    })
+  end
+
+  @doc """
+  `typed_input/3` in the entry's form as `html` has it: with the keys of the rows
+  the input `name` is in, and the option of a form builder's field, or nil for them
+  when one of the rows has none.
+  """
+  def typed_in_form(html, name, value, opts \\ []) do
+    html = Floki.parse_document!(html)
+
+    keys =
+      for attribute <- ["data-row-key", "data-option"],
+          row <- Floki.find(html, "[#{attribute}]"),
+          Floki.find(row, ~s([name="#{name}"])) != [],
+          key <- Floki.attribute(row, attribute),
+          do: key
+
+    named? = length(keys) == length(Regex.scan(~r/\[\d+\]/, name))
+    %{typed_input(name, value, [rows: keys] ++ opts) | "rows" => if(named?, do: keys)}
+  end
+
+  @block_row_names ~w(id uid key sync_uid image_id video_id)
+
+  @doc "`typed_input/3` in the form of the block `uid`, as `html` has it: `path` is that of its params."
+  def typed_in_block(html, uid, field, [root | _] = path, value, opts \\ []) do
+    form = if root == "entry_block", do: "#entry_block_form-#{uid}", else: "#child_block_form-#{uid}"
+    params = form_params(html, form)
+
+    rows =
+      for {step, index} <- Enum.with_index(path), step =~ ~r/^\d+$/ do
+        params
+        |> get_in(Enum.take(path, index + 1))
+        |> Map.take(@block_row_names)
+        |> Map.reject(fn {_, name} -> name == "" end)
+      end
+
+    typed_input(root <> Enum.map_join(tl(path), &"[#{&1}]"), value, [in: {uid, field}, rows: rows] ++ opts)
+  end
+
+  @doc """
+  The page that had the form `id` as in `html` is back, in `view`: LiveView
+  sends its form, which names the draft and the new entry it had, and the
+  hook sends what it was typing (`typed_input/3`), if anything.
+  """
+  def page_returns(view, html, id, typed \\ []) do
+    form = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{id}-el"))
+    Phoenix.LiveViewTest.render_hook(form, "recover_form", recovery_params(html, "##{id}_form"))
+    hand_typing(view, id, typed)
+    settle(view)
+  end
+
+  @doc """
+  The page sends what it holds, as it does when it is back or another of its
+  editor's tabs takes over. `draft` is what its form named its draft when that was
+  typed. Without it, it is what the page named when it was back.
+  """
+  def hand_typing(view, id, typed, draft \\ nil) do
+    typed = if draft, do: Enum.map(typed, &Map.put_new(&1, "draft", draft)), else: typed
+
+    view
+    |> Phoenix.LiveViewTest.with_target(cid_of(view, "##{id}-el"))
+    |> Phoenix.LiveViewTest.render_hook("unstored", %{
+      "inputs" => typed,
+      "push" => System.unique_integer([:positive, :monotonic])
+    })
   end
 
   @doc """

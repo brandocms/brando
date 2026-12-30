@@ -5,7 +5,7 @@ import { syncLV } from '../../utils'
 async function type(page, input) {
   await input.focus()
   await syncLV(page)
-  const finish = await recordFormPatches(page, input, { waitForDirty: true })
+  const finish = await recordFormPatches(page, input, { waitForStored: true })
   await input.press('x')
   const edit = await finish()
   expect(edit.unrelated).toEqual([])

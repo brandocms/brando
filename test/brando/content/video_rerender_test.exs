@@ -313,10 +313,20 @@ defmodule Brando.Content.VideoRerenderTest do
     end)
   end
 
-  defp cached_interview do
+  # The list as rendering the page has cached it. A read that overlaps a write of
+  # its schema, such as another test's, is left out of the cache: the next one
+  # is stored.
+  defp cached_interview(page) do
     query = %{cache: true, preload: [clip: :thumbnail], filter: %{title: "Interview"}}
     key = Query.hash_query({:list, Article.__schema__(:source), query})
-    assert [old] = Query.get(key)
+
+    cached =
+      Enum.find_value(0..20, fn renders ->
+        if renders > 0, do: assert({:ok, _} = Blocks.render_entry(Page, page.id))
+        Query.get(key)
+      end)
+
+    assert [old] = cached
     {key, old}
   end
 
@@ -351,7 +361,7 @@ defmodule Brando.Content.VideoRerenderTest do
     preserve_cache({Freshness, :tokens})
     testimonial!(ctx)
     page = listing!(ctx)
-    {key, old} = cached_interview()
+    {key, old} = cached_interview(page)
 
     inner = Factory.insert(:fragment, creator: ctx.user, key: "film", parent_key: "site")
     module = ProposalFixtures.module!(ctx.user, "Film", "{% video film %}", [])
@@ -387,7 +397,7 @@ defmodule Brando.Content.VideoRerenderTest do
   test "a coalesced render on a node still caching the old testimonial uses the new cover", ctx do
     testimonial!(ctx)
     page = listing!(ctx)
-    {key, old} = cached_interview()
+    {key, old} = cached_interview(page)
     image = Factory.insert(:image, path: "images/portrait.jpg")
 
     Oban.Testing.with_testing_mode(:manual, fn ->

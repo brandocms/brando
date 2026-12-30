@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   use Gettext, backend: Brando.Gettext
   import Phoenix.LiveView, only: [attach_hook: 4, push_event: 3, send_update: 2]
   import Phoenix.Component
+  import Brando.Utils, only: [without_null_characters: 1]
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
@@ -19,31 +20,24 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   # A tab that does not edit (`BrandoAdmin.LiveView.Form.Tabs`) changes no
   # block: its blocks are inert, and an event that comes anyway is dropped.
-  # A block form LiveView recovers after a reconnect with edits typed into
-  # it offline (the Form hook lists them in `__offline_edits`) goes to the
-  # form, for a recovery copy the editing tab offers.
   defp guard_block_event(event, params, socket) do
     cond do
       BrandoAdmin.Authorization.Events.component_refused?(__MODULE__, event) ->
         {:halt, BrandoAdmin.Authorization.Events.refuse(socket)}
 
-      event == "validate_block" and Map.get(params, "__offline_edits", "") != "" and
-          (not Tabs.editing?() or SharedText.active?(socket)) ->
-        send_update(BrandoAdmin.Components.Form,
-          id: socket.assigns.form_id,
-          event: "offline_block_form",
-          uid: socket.assigns.uid,
-          params: Map.take(params, ["entry_block", "child_block"])
-        )
-
-        if Tabs.editing?(), do: handle_block_event(event, params, socket), else: {:halt, socket}
-
       Tabs.editing?() ->
-        handle_block_event(event, params, socket)
+        params = without_null_characters(params)
+        event |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
 
       true ->
         {:halt, socket}
     end
+  end
+
+  # After the op the event gave, which goes to the block field the same way
+  defp tell_received(params, %{assigns: %{form_id: form, block_field: field}}) do
+    if number = SharedText.push_number(params),
+      do: send_update(BrandoAdmin.Components.Form, id: form, event: "push_received", number: number, field: field)
   end
 
   ##
@@ -53,8 +47,19 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     do: {:halt, SharedText.event(socket, params), socket}
 
   def handle_block_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
-      when is_binary(form) and is_list(target),
-      do: handle_block_event("validate_block", Map.put(Plug.Conn.Query.decode(form), "_target", target), socket)
+      when is_binary(form) and is_list(target) do
+    params = form |> Plug.Conn.Query.decode() |> without_null_characters() |> Map.put("_target", target)
+    "validate_block" |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
+  end
+
+  # LiveView gives a block's form back to nobody after a reconnect: the block
+  # field has the blocks from its session. An old page (`Form.OldPages`) sends each
+  # as this event, which the form keeps (`Form.OldPages`). TODO: remove in 0.56
+  def handle_block_event("ignore", params, socket) do
+    message = [id: socket.assigns.form_id, event: "old_page_block", uid: socket.assigns.uid, params: params]
+    send_update(BrandoAdmin.Components.Form, message)
+    {:halt, socket}
+  end
 
   def handle_block_event("open_block_slot", %{"ref_name" => name}, socket),
     do: {:halt, Block.open_named_slot(socket, name)}
@@ -384,21 +389,22 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event(
-        "reposition",
-        %{"uid" => uid, "new" => new_idx, "old" => old_idx, "parent_uid" => _parent_uid},
-        socket
-      ) do
-    new_block_list =
-      socket.assigns.block_list
-      |> List.delete_at(old_idx)
-      |> List.insert_at(new_idx, uid)
+  # The page can have other children than this block by now, so where it had
+  # the child (`old`) says nothing here.
+  def handle_block_event("reposition", %{"uid" => uid, "new" => new_idx, "parent_uid" => _parent_uid}, socket) do
+    block_list = socket.assigns.block_list
 
-    socket
-    |> assign(:block_list, new_block_list)
-    |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
-    |> Block.refresh_live_preview()
-    |> then(&{:halt, &1})
+    if uid in block_list do
+      new_block_list = block_list |> List.delete(uid) |> List.insert_at(new_idx, uid)
+
+      socket
+      |> assign(:block_list, new_block_list)
+      |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
+      |> Block.refresh_live_preview()
+      |> then(&{:halt, &1})
+    else
+      {:halt, socket}
+    end
   end
 
   # "Move up" / "Move down" in the block's menu. The block does not hold its
@@ -482,8 +488,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     applied_block = Changeset.apply_changes(changeset)
 
     # Keep the persisted table_rows, a removed one included - cast_assoc needs them to match against
-    # params, and the form names them (`TableRows.known/1`). Unsaved rows (nil IDs) come from the
-    # params: here they would give duplicate primary key warnings
+    # params. Unsaved rows (nil IDs) come from the params: here they would give duplicate primary key warnings
     # For block_identifiers, use the ORIGINAL data from socket assigns so cast_assoc can match records
     # Clear vars/refs only for new blocks
     # See: https://github.com/elixir-ecto/ecto/issues/3514
@@ -521,7 +526,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: params_target)
+    |> Block.assign_block_form(updated_form, target: params_target, stamp: SharedText.identity(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_live_preview_block(whole?)
@@ -619,7 +624,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: params_target)
+    |> Block.assign_block_form(updated_form, target: params_target, stamp: SharedText.identity(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_container(params_target)
@@ -847,11 +852,41 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {Map.put(params, "block", nested), target}
   end
 
-  defp settle_rows(params, target, socket),
-    do: TableRows.settle(params, target, current_rows(socket), TableRows.session(socket.assigns.form_id))
+  defp settle_rows(params, target, socket) do
+    params
+    |> keep_unseen(socket)
+    |> TableRows.settle(target, block_changeset(socket))
+  end
 
-  defp current_rows(%{assigns: assigns}),
-    do: assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> TableRows.entries()
+  # A variable that was added after the browser drew the form isn't in what it
+  # posts. No input of the form takes one out, so it stays, as a ref does
+  # (`restore_unposted_refs/2`). A saved one is posted by its id alone, and one
+  # that isn't by its key. The form can have either, whichever the browser has.
+  # Two of a block's can have one key.
+  defp keep_unseen(%{"vars" => %{} = posted} = params, %{assigns: assigns}) do
+    changeset = Block.get_block_changeset(assigns.form.source, assigns.belongs_to)
+    vars = changeset |> Changeset.apply_changes() |> Map.get(:vars) |> loaded()
+
+    ids = for {_index, %{"id" => id}} <- posted, id != "", do: id
+    renamed = ids -- Enum.map(vars, &to_string(&1.id))
+    named = for {_index, %{} = var} <- posted, do: var["key"]
+    keys = named ++ for var <- loaded(changeset.data.vars), to_string(var.id) in renamed, do: var.key
+
+    added =
+      for {var, index} <- Enum.with_index(vars, map_size(posted)),
+          to_string(var.id) not in ids and var.key not in keys,
+          into: %{},
+          do: {"unseen-#{index}", Ops.row_params(var)}
+
+    %{params | "vars" => Map.merge(posted, added)}
+  end
+
+  defp keep_unseen(params, _socket), do: params
+
+  defp loaded(rows), do: if(is_list(rows), do: rows, else: [])
+
+  defp current_rows(socket), do: socket |> block_changeset() |> TableRows.entries()
+  defp block_changeset(%{assigns: assigns}), do: Block.get_block_changeset(assigns.form.source, assigns.belongs_to)
 
   # A row's position can change during a reorder; its key does not.
   defp restore_row_media(%{"table_rows" => rows} = params, %{assigns: %{owned_row_media: owned}} = socket, target)

@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, mediaMenu } from '../../utils'
+import { syncLV, mediaMenu, workStored } from '../../utils'
 
 const fixture = async (page, schema, attributes) => {
   const response = await page.request.post('/__e2e/db/factory', {
@@ -179,7 +179,7 @@ test('a recovery copy restores an unsaved note and keeps it through the next sav
   await expect(drawer.locator('.tiptap')).toBeFocused()
   await drawer.locator('.tiptap').fill('A source recovered with its reference.')
   await drawer.getByRole('button', { name: 'Done', exact: true }).click()
-  await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout: 25000 })
+  await workStored(page)
 
   await page.reload()
   await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()

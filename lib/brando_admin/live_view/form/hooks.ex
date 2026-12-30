@@ -1476,19 +1476,38 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
+  # Another of this editor's processes saved the working copy it is edited in
+  defp handle_hooks_block_sync_info({:edit_session_copy_saved, id}, socket) do
+    if schema = socket.assigns[:schema] do
+      send_update(BrandoAdmin.Components.Form,
+        id: "#{schema.__naming__().singular}_form",
+        event: "copy_saved",
+        copy: id
+      )
+    end
+
+    {:halt, socket}
+  end
+
   # The session a BlockField replicates died (BlockField put the monitor).
   # The BlockField joins a new one; then the Form tells it the pending
   # version it holds.
   defp handle_hooks_block_sync_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     case Process.delete({:brando_edit_session_monitor, ref}) do
       nil ->
-        case Process.delete({BrandoAdmin.Components.Form.SharedText, :monitor, ref}) do
-          nil ->
-            {:cont, socket}
+        shared_text = BrandoAdmin.Components.Form.SharedText
 
-          id ->
+        cond do
+          id = Process.delete({shared_text, :monitor, ref}) ->
             send_update(BrandoAdmin.Components.Form, id: id, event: "text_session_down")
             {:halt, socket}
+
+          id = Process.delete({shared_text, :copy_left, ref}) ->
+            send_update(BrandoAdmin.Components.Form, id: id, event: "refresh_draft_candidates")
+            {:halt, socket}
+
+          true ->
+            {:cont, socket}
         end
 
       component_id ->
@@ -1650,7 +1669,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_hooks_live_preview_info(_, socket), do: {:cont, socket}
 
   defp handle_hooks_mutation_listener_info({:register_mutation_listener, schema, target}, socket) do
-    PubSub.subscribe(Brando.pubsub(), Topic.scoped("brando:mutations:#{inspect(schema)}"))
+    # Once for the page, which tells every listener: with a subscription for each,
+    # every one of them read its options as many times as there are of them
+    unless is_map_key(socket.assigns.mutation_listeners, schema),
+      do: PubSub.subscribe(Brando.pubsub(), Topic.scoped("brando:mutations:#{inspect(schema)}"))
 
     {:halt,
      update(socket, :mutation_listeners, fn mls ->

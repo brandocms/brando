@@ -1,182 +1,565 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
+import publishInput from '../../assets/src/hooks/PublishInput/index.js'
 
-// The library ships unbundled source for consumer Vite builds, without a root
-// ESM package declaration. Load that exact, dependency-free hook for Node tests.
-async function loadHook(path) {
-  const source = await readFile(new URL(`../../assets/src/hooks/${path}`, import.meta.url), 'utf8')
-  return (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default
-}
-const draftRecovery = await loadHook('Form/draftRecovery.js')
-const publishInput = await loadHook('PublishInput/index.js')
+// The page's side of storing what is typed (`hooks/Form/draftRecovery.js`): it
+// numbers what goes to the server, holds the typing until the server says a
+// number is stored, and sends the rest again when it is back. What is held and
+// how is `unstored.test.mjs`. The form is a stand-in with the DOM the hook uses.
 
-function editor(t) {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 })
+let pages = 0
+
+function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled = true, id = '1' } = {}) {
+  const pathname = id ? `/admin/pages/update/${id}` : '/admin/pages/create'
   const listeners = new Map()
   const handlers = new Map()
   const sent = []
   const classes = new Set()
-  const main = { values: [['page[title]', 'Working title']], matches: () => true }
-  const block = { id: 'entry_block_form-abc', values: [['entry_block[text]', 'Focused text']] }
-  let connected = true
-  const el = {
-    dataset: { draftEnabled: 'true', draftFormId: 'page_form' },
-    querySelector: () => main,
-    querySelectorAll: () => [block],
-    addEventListener: (name, fn) => listeners.set(name, fn),
-    removeEventListener: name => listeners.delete(name),
-  }
-  t.mock.method(globalThis, 'FormData', function (form) { return form.values })
-  const previousWindow = globalThis.window
-  t.after(() => {
-    if (previousWindow === undefined) delete globalThis.window
-    else globalThis.window = previousWindow
-  })
+  const source = Object.assign(new EventTarget(), {})
+  const previous = { window: globalThis.window, document: globalThis.document }
   globalThis.window = {
+    location: { pathname, href: `https://example.com${pathname}` },
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name),
+    dispatchEvent: event => sent.push({ window: event.type, ...event.detail }),
+    confirm: () => false,
+  }
+  globalThis.document = { dispatchEvent: event => sent.push({ flushed: event.type }), activeElement: null }
+  const el = {
+    id: page,
+    dataset: { draftEnabled: enabled ? 'true' : undefined, draftFormId: 'page_form', ...(id && { entryId: id }) },
+    querySelector: () => source,
+    contains: () => false,
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
   }
+  let sequence = 0
   const hook = {
     el,
-    liveSocket: { isConnected: () => connected },
-    pushEventTo: (_el, event, payload) => sent.push({ event, ...payload }),
+    $form: main,
+    stamp: () => `page:${sequence}`,
     handleEvent: (name, fn) => handlers.set(name, fn),
-    // Captures are pushed from their own element with `js().push`.
-    js: () => ({ addClass: (_el, name) => classes.add(name), removeClass: (_el, name) => classes.delete(name), push: (_el, event, { value }) => sent.push({ event, ...value }) }),
+    js: () => ({
+      addClass: (_el, name) => classes.add(name),
+      removeClass: (_el, name) => classes.delete(name),
+      push: (_el, event, { value }) => sent.push({ event, ...value }),
+    }),
   }
   const recovery = draftRecovery(hook)
-  const emit = (name, data = {}) => handlers.get(`b:draft-${name}`)({ id: 'page_form', ...data })
-  const pending = () => {
+  const { window } = globalThis
+  t.after(() => {
+    Object.assign(globalThis, { window })
+    recovery.destroy()
+    Object.assign(globalThis, previous)
+  })
+
+  const type = (input, value) => {
+    input.value = value
+    sequence++
+    recovery.typed(input, hook.stamp())
+  }
+  // What LiveView does to push an input's change
+  const push = input => {
+    const data = new Map([['__entry_draft', 'a token']])
+    data.set = (key, value) => Map.prototype.set.call(data, key, value)
+    listeners.get('formdata')({ target: input.form, formData: data })
+    listeners.get('phx:push')({ target: input, detail: { eventType: 'change' } })
+    listeners.get('phx:push')({ target: input.form, detail: { eventType: 'change' } })
+    return data
+  }
+  const unloads = () => {
     let prevented = false
     listeners.get('beforeunload')({ preventDefault: () => { prevented = true } })
     return prevented
   }
   return {
-    sent, main, recovery, emit, pending, classes,
-    tick: ms => t.mock.timers.tick(ms),
-    input: () => listeners.get('input')({ target: { closest: () => main } }),
-    submit: () => listeners.get('submit')({ target: main }),
-    // the save button and ⌘S save without a form submit (saveForm.js)
-    save: () => listeners.get('brando:save')({ target: main }),
-    ack: (request = sent.at(-1)) => emit('saved', request),
-    disconnect() { connected = false; recovery.disconnected() },
-    reconnect() { connected = true; recovery.reconnected() },
-    // a heavy entry's form while its blocks load: no recovery yet
-    setEnabled(on) { el.dataset.draftEnabled = on ? 'true' : undefined; recovery.updated?.() },
+    el, sent, classes, recovery, type, push, unloads,
+    tell: event => handlers.get('b:recovery')({ id: 'page_form', ...event }),
+    // The first save of a new entry patches the form to it, and then the address
+    created: id => {
+      el.dataset.entryId = id
+      recovery.updated()
+      const href = `/admin/pages/update/${id}`
+      Object.assign(window.location, { pathname: href })
+      listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
+    },
+    patched: () => listeners.get('phx:update')?.(),
+    leave: (kind, to) => listeners.get('phx:page-loading-start')({ detail: { kind, to } }),
+    again: () => sent.filter(({ event }) => event === 'unstored').map(({ inputs }) => inputs.map(({ name, value }) => [name, value])),
   }
 }
 
-test('idle editors and clean reconnects send no recovery captures', t => {
-  const e = editor(t)
-  e.tick(60000)
-  e.disconnect()
-  e.reconnect()
-  e.tick(60000)
-  assert.equal(e.sent.length, 0)
-  assert.equal(e.pending(), false)
-})
-
-test('captures visible raw input once, three seconds after the last change', t => {
-  const e = editor(t)
-  e.input()
-  e.tick(2000)
-  e.main.values.push(['page[password]', 'excluded'])
-  e.input()
-  e.tick(2999)
-  assert.equal(e.sent.length, 0)
-  e.tick(1)
-  assert.equal(e.sent.length, 1)
-  assert.equal(e.sent[0].main, 'page%5Btitle%5D=Working+title')
-  assert.equal(e.sent[0].blocks.abc, 'entry_block%5Btext%5D=Focused+text')
-  e.ack()
-  e.tick(60000)
-  assert.equal(e.sent.length, 1)
-  assert.equal(e.pending(), false)
-})
-
-test('continuous edits are captured at least every fifteen seconds', t => {
-  const e = editor(t)
-  for (let second = 0; second < 45; second++) {
-    e.main.values = [['page[title]', `Edit ${second}`]]
-    e.input()
-    e.tick(1000)
-    if ((second + 1) % 15 === 0) {
-      assert.equal(e.sent.length, (second + 1) / 15)
-      assert.equal(new URLSearchParams(e.sent.at(-1).main).get('page[title]'), `Edit ${second}`)
-      e.ack()
-    }
+function form(name, block) {
+  const el = {
+    name, brandoInputRevision: 0, elements: [], dataset: { entry: 'page' },
+    getAttribute: attribute => ({
+      id: block ? `child_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
+    })[attribute],
+    querySelectorAll: () => [],
   }
-  assert.equal(e.sent.length, 3)
+  el.elements.namedItem = () => null
+  return el
+}
+
+const input = (owner, name, block) => ({
+  name, value: '', type: 'text', form: owner, dataset: {},
+  hasAttribute: () => false,
+  closest: selector => (block && selector !== '[data-row-key]' ? { dataset: { blockField: 'page[blocks]' } } : null),
 })
 
-test('server-owned changes schedule capture without DOM input', t => {
+test('a page where nothing was typed says so when it is back, and warns of nothing', t => {
   const e = editor(t)
-  e.emit('dirty')
-  e.tick(3000)
-  assert.equal(e.sent.length, 1)
-  e.ack()
-  e.tick(60000)
-  assert.equal(e.sent.length, 1)
+  assert.equal(e.unloads(), false)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(e.again(), [[]])
 })
 
-test('an acknowledgement preserves input edited while the capture was in flight', t => {
-  const e = editor(t)
-  e.input()
-  e.tick(3000)
-  e.tick(1000)
-  e.input()
-  e.ack()
-  assert.equal(e.pending(), true)
-  e.tick(2999)
-  assert.equal(e.sent.length, 1)
-  e.tick(1)
-  assert.equal(e.sent.length, 2)
-  e.ack()
-  assert.equal(e.pending(), false)
+test('typing holds the page until the push that carried it is stored', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+
+  e.type(title, 'A')
+  assert.equal(e.unloads(), true)
+  assert.equal(e.classes.has('draft-pending'), true)
+
+  const first = Number(e.push(title).get('__entry_push'))
+  e.type(title, 'AB')
+  e.tell({ stored: first })
+  assert.equal(e.unloads(), true, 'the letter typed since is not stored')
+
+  const second = Number(e.push(title).get('__entry_push'))
+  assert.ok(second > first)
+  e.tell({ stored: second })
+  assert.equal(e.unloads(), false)
+  assert.equal(e.classes.has('draft-pending'), false)
 })
 
-test('an ignored or failed capture retries, and a late acknowledgement cannot acknowledge its replacement', t => {
-  const e = editor(t)
-  e.input()
-  e.tick(3000)
-  e.tick(11000)
-  assert.equal(e.sent.length, 2)
-  e.ack(e.sent[0])
-  assert.equal(e.pending(), true)
-  e.ack()
-  assert.equal(e.pending(), false)
-  e.tick(60000)
-  assert.equal(e.sent.length, 2)
+test('what is sent again says which draft the page had when it was typed', t => {
+  const main = form('main')
+  const draft = { value: 'first' }
+  main.elements.namedItem = name => (name === '__entry_draft' ? draft : null)
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  e.recovery.disconnected()
+  // The page is drawn by another process by now
+  draft.value = 'second'
+  e.type(title, 'AB')
+  e.recovery.reconnected()
+  const [again] = e.sent.filter(({ event }) => event === 'unstored')
+  assert.deepEqual(again.inputs.map(({ draft }) => draft), ['first'])
+
+  e.tell({ stored: again.push })
+  e.type(title, 'ABC')
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  const { inputs } = e.sent.findLast(({ event }) => event === 'unstored')
+  assert.deepEqual(inputs.map(({ draft }) => draft), ['second'])
 })
 
-test('releasing an unchanged hidden input after Save leaves the form clean', async t => {
-  const e = editor(t)
-  const input = { ...publishInput(), el: { value: '1', isConnected: true, dispatchEvent: e.input } }
-  e.input()
-  e.save()
-  input.beforeUpdate()
-  input.updated()
-  await Promise.resolve()
-  e.emit('reset', { clean: true })
-  assert.equal(e.pending(), false)
+// A revision is opened as a working copy while the page holds a secret of the
+// entry's, which no draft may have
+test('each input says which draft the page had when it was typed in', t => {
+  const main = form('main')
+  const draft = { value: 'entry' }
+  main.elements.namedItem = name => (name === '__entry_draft' ? draft : null)
+  const e = editor(t, { main })
+  const [code, title] = ['code', 'title'].map(name => input(main, `page[${name}]`))
+  const of = () => Object.fromEntries(e.sent.findLast(({ event }) => event === 'unstored').inputs.map(({ name, draft }) => [name, draft]))
+  e.type(code, 'Secret')
+  const number = Number(e.push(code).get('__entry_push'))
+  e.tell({ stored: number, keep: [{ name: 'page[code]', rows: [] }] })
 
-  input.beforeUpdate()
-  input.el.value = '2'
-  input.updated()
-  await Promise.resolve()
-  assert.equal(e.pending(), true)
+  draft.value = 'copy'
+  e.type(title, 'In the copy')
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), { 'page[code]': 'entry', 'page[title]': 'copy' })
+
+  // The form had the first one, and this is another
+  e.tell({ stored: e.sent.at(-1).push, keep: [{ name: 'page[code]', rows: [] }] })
+  e.type(code, "The copy's")
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), { 'page[code]': 'copy' })
+})
+
+test("a word for another form on the page changes nothing", t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  const number = Number(e.push(title).get('__entry_push'))
+  e.tell({ id: 'other_form', stored: number })
+  assert.equal(e.unloads(), true)
+})
+
+test("a block's form says which input of the page it brings", t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Intro')
+  const data = e.push(text)
+  assert.equal(data.get('__entry_operation'), 'page:1')
+  assert.ok(Number(data.get('__entry_push')) > 0)
+})
+
+test('a page that is back sends what it typed, before and while it was away', t => {
+  const main = form('main')
+  const block = form('block', 'b1')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'Sent, and never answered')
+  const lost = Number(e.push(title).get('__entry_push'))
+  e.recovery.disconnected()
+  e.type(input(block, 'entry_block[block][description]', 'b1'), 'Offline')
+  e.recovery.reconnected()
+
+  assert.deepEqual(e.again(), [[
+    ['page[title]', 'Sent, and never answered'],
+    ['entry_block[block][description]', 'Offline'],
+  ]])
+
+  // The number of a process that is gone means nothing to the next one
+  e.tell({ stored: lost })
+  assert.equal(e.unloads(), true)
+  e.tell({ stored: e.sent.find(({ event }) => event === 'unstored').push })
+  assert.equal(e.unloads(), false)
+})
+
+test('typing in a block that is taken out of the page before its push went is sent when the page next hears', t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Sent')
+  const number = Number(e.push(text).get('__entry_push'))
+  e.type(text, 'Sent, and not')
+  text.isConnected = false
+  e.tell({ stored: number })
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'Sent, and not']]])
+  assert.equal(e.unloads(), true)
+  e.tell({ stored: e.sent.at(-1).push })
+  assert.equal(e.unloads(), false)
+})
+
+// LiveView drops what an input held back, when its element goes in a patch
+test('typing whose block goes in a patch before its push went is sent, though the server says nothing', async t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Not sent')
+  e.patched()
+  await null
+  assert.deepEqual(e.again(), [], 'its push is still to come')
+  text.isConnected = false
+  e.patched()
+  await null
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'Not sent']]])
+  e.tell({ stored: e.sent.at(-1).push })
+  assert.equal(e.unloads(), false)
+})
+
+test("a page that is back sends typing in a block it hasn't drawn yet with the rest", async t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.recovery.disconnected()
+  const text = input(form('block', 'b1'), 'entry_block[block][description]', 'b1')
+  e.type(text, 'In a block')
+  e.type(input(main, 'page[title]'), 'In a field')
+  text.isConnected = false
+  e.patched()
+  e.recovery.updated()
+  e.recovery.reconnected()
+  await null
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'In a block'], ['page[title]', 'In a field']]])
+})
+
+test('what the server could not keep is sent again after a while, less and less often, until it could', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  e.type(input(main, 'page[uri]'), 'on its way')
+  const pushes = () => e.sent.filter(({ event }) => event === 'unstored')
+  const refuse = () => e.tell({ hold: pushes().at(-1).inputs })
+  const over = () => e.sent.filter(sent => sent.window === 'brando:alert-over')
+  refuse()
+
+  let sent = 1
+  for (const seconds of [30, 60, 120]) {
+    t.mock.timers.tick(seconds * 1000 - 1)
+    assert.equal(pushes().length, sent)
+    t.mock.timers.tick(1)
+    assert.equal(pushes().length, ++sent)
+    const { part, inputs } = pushes().at(-1)
+    assert.deepEqual([part, inputs.map(({ name }) => name)], [true, ['page[title]']])
+    assert.equal(e.recovery.mayClose(), false, 'not before the server has said so')
+    if (seconds < 120) refuse()
+  }
+
+  assert.deepEqual(over(), [])
+  e.tell({ stored: pushes().at(-1).push })
+  assert.deepEqual(over().map(({ id }) => id), ['unstored'])
+  t.mock.timers.tick(3600 * 1000)
+  assert.equal(pushes().length, sent)
+})
+
+test('without a connection it is left for when the page is back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  e.tell({ hold: e.sent.at(-1).inputs })
+  e.recovery.disconnected()
+  t.mock.timers.tick(3600 * 1000)
+  assert.equal(e.again().length, 1)
+  e.recovery.reconnected()
+  assert.equal(e.again().length, 2)
+})
+
+test('a save that closes the editor asks first when the server could not keep what was typed', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const asked = []
+  window.confirm = message => { asked.push(message); return false }
+  e.el.dataset.draftLeaveMessage = 'Leave?'
+  e.type(input(main, 'page[title]'), 'A')
+  assert.equal(e.recovery.mayClose(), true, 'the save takes it')
+  e.recovery.reconnected()
+  e.tell({ hold: e.sent.at(-1).inputs })
+  assert.equal(e.recovery.mayClose(), false)
+  window.confirm = () => true
+  assert.equal(e.recovery.mayClose(), true)
+  assert.deepEqual(asked, ['Leave?'])
+  assert.equal(e.unloads(), true, 'the save can be refused')
+})
+
+test('what the server keeps elsewhere is let go of', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  const [{ key }] = e.sent.at(-1).inputs
+  e.tell({ forget: [key] })
+  assert.equal(e.unloads(), false)
+})
+
+test('what the server could not keep warns on leaving, and is sent when the page is back again', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  const { push, inputs } = e.sent.at(-1)
+  e.tell({ forget: [], hold: inputs })
+  e.tell({ stored: push })
+  assert.equal(e.unloads(), true)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(e.again(), [[['page[title]', 'A']], [['page[title]', 'A']]])
+})
+
+test('a tab that another one takes over from sends what it has, first what its widgets hold back', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.tell({ release: true })
+  assert.deepEqual(e.sent.map(({ flushed, event }) => flushed ?? event), ['brando:flush', 'unstored'])
+  assert.deepEqual(e.again(), [[['page[title]', 'A']]])
+})
+
+test('a tab that another one takes over from sends what was typed after it was asked too', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  e.tell({ release: true })
+  const { inputs: [{ key, stamp }] } = e.sent.at(-1)
+  e.type(title, 'AB')
+  e.tell({ forget: [key], stamps: [stamp] })
+  assert.deepEqual(e.again(), [[['page[title]', 'A']], [['page[title]', 'AB']]])
+  e.tell({ forget: [key], stamps: [e.sent.at(-1).inputs[0].stamp] })
+  assert.equal(e.unloads(), false)
+})
+
+test('a form that LiveView draws from the start sends what the one before it held', t => {
+  const page = 'replaced_form'
+  const first = form('main')
+  const before = editor(t, { page, main: first })
+  before.type(input(first, 'page[title]'), 'A')
+  before.recovery.disconnected()
+  before.recovery.destroy()
+
+  const after = editor(t, { page })
+  assert.deepEqual(after.again(), [[['page[title]', 'A']]])
+  after.leave('redirect')
+  after.recovery.destroy()
+
+  assert.deepEqual(editor(t, { page }).again(), [], 'another visit to the page starts afresh')
+})
+
+// The content language is the account's: another tab can have switched it while
+// this page was away, and each language has an entry of its own
+test('typing on a settings screen that comes back with another entry is sent with the entry it was in', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.recovery.disconnected()
+  e.type(title, 'A, offline')
+  e.el.dataset.entryId = '2'
+  e.recovery.updated()
+  assert.equal(e.unloads(), true)
+  e.recovery.reconnected()
+  const of = () => e.sent.at(-1).inputs.map(({ entry, name, value }) => [entry, name, value])
+  assert.deepEqual(of(), [['1', 'page[title]', 'A, offline']])
+
+  // The same field of the entry that is shown now is another input
+  e.type(title, 'B')
+  const first = e.sent.at(-1)
+  e.tell({ forget: first.inputs.map(({ key }) => key), stamps: first.inputs.map(({ stamp }) => stamp) })
+  assert.equal(e.unloads(), true)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), [[undefined, 'page[title]', 'B']])
+})
+
+test('typing that waits when a settings screen goes on to another entry is sent at once', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.el.dataset.entryId = '2'
+  e.recovery.updated()
+  assert.deepEqual(e.sent.map(({ event, part, inputs }) => [event, part, inputs[0].entry]), [['unstored', true, '1']])
+})
+
+test('a new entry goes on holding what is typed once it is saved, at its new address too', t => {
+  const page = 'created_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  e.type(input(main, 'page[title]'), 'Typed during the save')
+  e.created('7')
+  assert.equal(e.unloads(), true)
+
+  e.recovery.disconnected()
+  e.type(input(main, 'page[uri]'), 'typed-offline')
+  e.recovery.updated()
+  e.recovery.destroy()
+  const typed = [[['page[title]', 'Typed during the save'], ['page[uri]', 'typed-offline']]]
+
+  // Its blocks are loaded again, and the form with them
+  const after = editor(t, { page, id: '7' })
+  assert.deepEqual(after.again(), typed)
+  after.leave('redirect')
+  assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+// "Save and continue" on a new entry, whose answer never came. The page draws a
+// blank form when it is back, so a block of the entry is gone from it.
+test('a page that is led to the entry its lost first save made sends all it holds at once', t => {
+  const main = form('main')
+  const block = form('block', 'b1')
+  const e = editor(t, { main, id: null })
+  e.recovery.disconnected()
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(input(main, 'page[title]'), 'Offline')
+  e.type(input(main, 'page[uri]'), 'offline')
+  e.type(text, 'In the block')
+
+  // LiveView patches the page, tells it what came meanwhile, and that it is back
+  text.isConnected = false
+  e.recovery.updated()
+  e.patched()
+  e.tell({ release: true })
+  e.recovery.reconnected()
+  const all = [['page[title]', 'Offline'], ['page[uri]', 'offline'], ['entry_block[block][description]', 'In the block']]
+  assert.deepEqual(e.again(), [all])
+  assert.equal(e.sent.at(-1).part, undefined)
+})
+
+test('a page that goes on to the entry it made takes along what was typed until it left', t => {
+  const page = 'led_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  const [title, uri] = ['title', 'uri'].map(name => input(main, `page[${name}]`))
+  e.recovery.disconnected()
+  e.type(title, 'Offline')
+  e.type(uri, 'offline')
+  e.recovery.reconnected()
+  const { inputs } = e.sent.at(-1)
+  e.type(title, 'Offline, and on')
+  e.tell({ forget: inputs.map(({ key }) => key), stamps: inputs.map(({ stamp }) => stamp), created: '/admin/pages/update/7' })
+  assert.equal(e.unloads(), true)
+  e.leave('redirect', 'https://example.com/admin/pages/update/7')
+  e.recovery.destroy()
+
+  assert.deepEqual(editor(t, { page, id: '7' }).again(), [[['page[title]', 'Offline, and on']]])
+  assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+// A secret, or markup a rich text refuses: no draft may hold it
+test('what the server could keep nowhere is no longer refused once a form has it', t => {
+  const page = 'secret_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  const code = input(main, 'page[code]')
+  e.recovery.disconnected()
+  e.type(code, 'Secret')
+  e.recovery.reconnected()
+  e.tell({ forget: [], stamps: [], hold: e.sent.at(-1).inputs, created: '/admin/pages/update/7' })
+  e.leave('redirect', 'https://example.com/admin/pages/update/7')
+  e.recovery.destroy()
+
+  const after = editor(t, { page, id: '7' })
+  assert.equal(after.recovery.mayClose(), false)
+  after.tell({ stored: after.sent.at(-1).push, keep: [{ name: 'page[code]', rows: [] }] })
+  assert.equal(after.recovery.mayClose(), true)
+  assert.equal(after.unloads(), true, 'it is held until the entry is saved')
+  after.tell({ saved: true })
+  assert.equal(after.unloads(), false)
+})
+
+test('a form without a session, which would never hear of it, holds nothing', t => {
+  const main = form('main')
+  const e = editor(t, { main, enabled: false })
+  e.type(input(main, 'page[title]'), 'A')
+  assert.equal(e.unloads(), false)
+})
+
+test("a push doesn't name the draft the page has: only the form it is back with does", t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  const data = e.push(title)
+  assert.equal(data.has('__entry_draft'), false)
+  assert.match(data.get('__entry_push'), /^\d+$/)
+})
+
+test('shared text is held by the update that carries it', async t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.type(title, 'A')
+  const number = e.recovery.number()
+  e.recovery.sent(title, number)
+  assert.equal(e.unloads(), true)
+  e.tell({ stored: number })
+  assert.equal(e.unloads(), false)
 })
 
 test('a held patch and the reply unlocking it publish only the final form', async () => {
   const sent = []
   let checked = false
   const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
-  const input = { ...publishInput(), el }
+  const hook = { ...publishInput(), el }
   const patch = value => {
-    input.beforeUpdate()
+    hook.beforeUpdate()
     el.value = value
-    input.updated()
+    hook.updated()
   }
 
   patch('1')
@@ -191,121 +574,4 @@ test('a held patch and the reply unlocking it publish only the final form', asyn
   patch('1')
   await Promise.resolve()
   assert.deepEqual(sent, [['1', true]])
-})
-
-test('successful Save cancels outstanding capture work and ignores its late reply', t => {
-  const e = editor(t)
-  e.input()
-  e.tick(3000)
-  e.submit()
-  e.emit('reset', { clean: true })
-  e.ack()
-  assert.equal(e.pending(), false)
-  e.tick(60000)
-  assert.equal(e.sent.length, 1)
-})
-
-test('a save from the button or ⌘S, without a form submit, also cancels capture work', t => {
-  const e = editor(t)
-  e.input()
-  e.tick(3000)
-  e.save()
-  e.emit('reset', { clean: true })
-  e.ack()
-  assert.equal(e.pending(), false)
-  e.tick(60000)
-  assert.equal(e.sent.length, 1)
-})
-
-test('Save cannot acknowledge newer browser input that has not reached server validation yet', t => {
-  const e = editor(t)
-  e.input()
-  e.tick(3000)
-  e.submit()
-  e.input()
-  e.emit('reset', { clean: true })
-  e.tick(3000)
-  assert.equal(e.sent.length, 2)
-  e.ack(e.sent[0])
-  assert.equal(e.pending(), true)
-  e.ack()
-  assert.equal(e.pending(), false)
-})
-
-test('a reset with newer server changes keeps work pending', t => {
-  const e = editor(t)
-  e.input()
-  e.submit()
-  e.emit('reset', { clean: false })
-  e.tick(3000)
-  assert.equal(e.sent.length, 1)
-  assert.equal(e.pending(), true)
-})
-
-test('offline input stays pending and is captured immediately on reconnect', t => {
-  const e = editor(t)
-  e.disconnect()
-  e.input()
-  e.tick(60000)
-  assert.equal(e.sent.length, 0)
-  assert.equal(e.pending(), true)
-  e.reconnect()
-  assert.equal(e.sent.length, 1)
-  e.ack()
-  assert.equal(e.pending(), false)
-  e.disconnect()
-  e.reconnect()
-  assert.equal(e.sent.length, 1)
-})
-
-test('destroy removes scheduled work and listeners', t => {
-  const e = editor(t)
-  e.input()
-  e.recovery.destroy()
-  e.tick(60000)
-  assert.equal(e.sent.length, 0)
-})
-
-test('edits waiting while recovery was off are captured once it is on', t => {
-  const e = editor(t)
-  e.input()
-  e.disconnect()
-  // reconnected to a heavy entry whose blocks are still loading
-  e.setEnabled(false)
-  e.reconnect()
-  e.tick(60000)
-  assert.equal(e.sent.length, 0)
-  assert.equal(e.pending(), true)
-  // the blocks arrive and recovery starts
-  e.setEnabled(true)
-  assert.equal(e.sent.length, 1)
-  assert.ok(e.sent[0].blocks.abc, 'every block form goes with the first capture after reconnecting')
-  e.ack()
-  assert.equal(e.pending(), false)
-})
-
-test('turning recovery on with nothing waiting captures nothing', t => {
-  const e = editor(t)
-  e.setEnabled(false)
-  e.setEnabled(true)
-  e.tick(60000)
-  assert.equal(e.sent.length, 0)
-})
-
-test('offline storage warning follows unacknowledged edits, not the connection alone', t => {
-  const e = editor(t)
-  e.disconnect()
-  assert.equal(e.classes.has('draft-offline'), true)
-  assert.equal(e.classes.has('draft-pending'), false)
-  e.input()
-  assert.equal(e.classes.has('draft-pending'), true)
-  e.reconnect()
-  e.ack()
-  e.disconnect()
-  assert.equal(e.classes.has('draft-pending'), false)
-  e.reconnect()
-  e.input()
-  e.save()
-  e.emit('reset', { clean: true })
-  assert.equal(e.classes.has('draft-pending'), false)
 })

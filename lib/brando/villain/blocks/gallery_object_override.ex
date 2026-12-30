@@ -223,6 +223,22 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   end
 
   @doc """
+  The params `overrides` with the uids the form gives those that were stored before
+  they had one: those of the gallery's `objects` they are for.
+  """
+  def with_uids(overrides, objects) do
+    for override <- overrides do
+      {type, id} = media_key(override) || {nil, nil}
+      object = Enum.find(objects, %{}, &(to_string(&1["#{type || :image}_id"]) == id))
+      media = if type == :video, do: %{video_id: id}, else: %{image_id: id}
+
+      if uid(override) in [nil, ""],
+        do: Map.put(override, "uid", object_uid(Map.put(media, :id, object["id"]))),
+        else: override
+    end
+  end
+
+  @doc """
   Returns the override's `placement`, given as a struct, a plain map (atom or
   string keys) or a changeset: an integer, or `nil` when it has none.
   """

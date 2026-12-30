@@ -12,6 +12,8 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   alias Ecto.Changeset
 
   # prop row, :form — `SubformHelpers.row_forms/1`
+  # prop place_key, :string — the key of one that is stored without an id
+  #   (`SubformHelpers.place_keys/1`), nil for any other
   # prop subform, :any
   # prop subform_id, :string
   # prop target, :any — the subform, which adds and opens rows
@@ -42,11 +44,13 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
 
   # Each change to the entry makes the form of every row anew. What the row
   # shows is compared instead, as `FieldState` does for an input.
-  defp drawn(%{row: row, subform: subform, listing?: listing?, open_entries: open_entries}) do
+  defp drawn(%{row: row, subform: subform, listing?: listing?, open_entries: open_entries} = assigns) do
     %{
       number: SubformHelpers.row_number(row),
       key: SubformHelpers.row_key(row),
-      name: SubformHelpers.row_name(row),
+      # What the page tells the row by (`SubformHelpers.row_attrs/2`)
+      page_key: SubformHelpers.row_key(row) || assigns[:place_key],
+      name: SubformHelpers.row_name(row) || assigns[:place_key],
       identity: Subform.identity(row),
       open?: not listing? or Subform.entry_open?(row, open_entries),
       summary: listing? && Changeset.apply_changes(row.source),
@@ -70,7 +74,7 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
           over and sent as an extra, empty row (#3157). --%>
     <div
       id={"#{@row.id}-entry"}
-      data-row-key={@drawn.key}
+      data-row-key={@drawn.page_key}
       data-row-name={@drawn.name}
       class={["subform-entry", @table? && "inline", @listing? && "summary-entry"]}
     >

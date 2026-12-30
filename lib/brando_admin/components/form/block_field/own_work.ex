@@ -179,9 +179,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
     list? = own?(marks[[key]], false, mine?)
     held? = if came_with == [], do: list?, else: mine?.(came_with)
 
+    # A new picture has no name but what it shows
+    names = for row <- was, name = Ops.row_key(row, key), name != :none, do: name
+
     rows =
       Enum.flat_map(rows, fn row ->
-        if Enum.any?(was, &Ops.same_row?(&1, row)), do: [row], else: rows([row], key, marks, held?, mine?)
+        had? = Ops.row_key(row, key) in names or Enum.any?(was, &Ops.same_row?(&1, row))
+        if had?, do: [row], else: rows([row], key, marks, held?, mine?)
       end)
 
     cond do
@@ -229,8 +233,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   defp with_kind(own, _value, _key), do: own
 
   defp rows(rows, key, marks, held?, mine?) do
-    Enum.flat_map(rows, fn row ->
-      names = for {[{^key, name} | _], _operations} <- marks, Ops.same_item?(row, name), uniq: true, do: name
+    Enum.flat_map(Enum.with_index(rows), fn {row, index} ->
+      names = for {[{^key, name} | _], _operations} <- marks, Ops.item_index(rows, name) == index, uniq: true, do: name
       marks = Enum.reduce(names, %{}, &Map.merge(&2, under(marks, [{key, &1}])))
       held? = own?(marks[[]], held?, mine?)
       own = params(row, marks, held?, mine?)

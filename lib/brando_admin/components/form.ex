@@ -75,6 +75,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.LooseRows
   alias BrandoAdmin.Components.Form.NotesDrawer
+  alias BrandoAdmin.Components.Form.OldPages
   alias BrandoAdmin.Components.Form.Preview
   alias BrandoAdmin.Components.Form.PreviewChooser
   alias BrandoAdmin.Components.Form.Primitives
@@ -85,6 +86,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.TabNotice
   alias BrandoAdmin.Components.Form.Translation
   alias BrandoAdmin.Components.Form.TranslationFill
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.UnsavedRows
   alias BrandoAdmin.Components.Form.VideoDrawer
   alias BrandoAdmin.Components.Form.Visibility
@@ -143,7 +145,9 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:loose_rows, [])
      |> assign(:take_after_save?, false)
      |> assign(:replaced_values, %{})
-     |> assign(private_session: nil, replaced: nil, working_copy: nil)
+     |> assign(private_session: nil, replaced: nil, working_copy: nil, entering_copy: nil)
+     # The block fields that are without a session
+     |> assign(:closed_fields, [])
      |> assign(:text_session, nil)
      |> assign(:read_only_text, %{})
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
@@ -154,14 +158,19 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:hidden_block_fields, [])
      |> assign(:server_owned_assets, %{})
      |> assign(:draft, nil)
-     |> assign(:draft_enabled?, false)
+     # Whether its page holds what is typed until it hears of it
+     |> assign(:holds_typing?, false)
+     |> assign(:draft_token, nil)
      |> assign(:draft_seed, nil)
      # One tab per user edits the entry (`LiveView.Form.Tabs`)
      |> assign(:tab_access, Tabs.current())
      |> assign(:tab_editing?, Tabs.editing?())
      |> assign(:tab_release, nil)
-     |> assign(:offline_main, nil)
-     |> assign(:offline_blocks, %{})
+     # What a page that is back brings, until the blocks are there
+     |> assign(:returned, nil)
+     |> assign(:page_token, nil)
+     |> assign(:typed_waiting, nil)
+     |> assign(:typed_in_blocks, nil)
      |> assign(:translation, nil)
      |> assign(:translation_fill, nil)
      |> assign(:save_mode, nil)
@@ -295,10 +304,84 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  def update(%{event: "draft_part", capture_id: id, kind: kind, field: field, data: data}, socket),
-    do: {:ok, Drafts.part(socket, id, kind, field, data)}
+  # What the edit session says of its writes (`Drafts.stored/2`)
+  def update(%{event: "edit_text", pid: pid, message: {:recovery, event}}, socket) do
+    if SharedText.joined?(socket, pid), do: {:ok, Drafts.stored(socket, event)}, else: {:ok, socket}
+  end
 
-  def update(%{event: "draft_timeout", capture_id: id}, socket), do: {:ok, Drafts.timeout(socket, id)}
+  # The form of a block in an old page (`OldPages`). TODO: remove in 0.56
+  def update(%{event: "old_page_block", uid: uid, params: params}, socket),
+    do: {:ok, OldPages.recovered_block(socket, uid, params)}
+
+  # The new entry this form is for was saved by another process of its page
+  def update(%{event: "created"}, socket),
+    do: {:ok, socket |> assign(:returned, Drafts.token(socket)) |> take_waiting()}
+
+  # A block field has followed the form into its working copy, or can't
+  def update(
+        %{event: "copy_entered", copy: copy} = message,
+        %{assigns: %{entering_copy: %{copy: copy, fields: fields}}} = socket
+      ) do
+    fields = List.delete(fields, message.field)
+
+    cond do
+      not message.entered? -> {:ok, copy_refused(socket)}
+      fields == [] -> {:ok, socket |> assign(:entering_copy, nil) |> take_waiting()}
+      true -> {:ok, assign(socket, :entering_copy, %{copy: copy, fields: fields})}
+    end
+  end
+
+  def update(%{event: "copy_entered"}, socket), do: {:ok, socket}
+
+  # Another process of this editor's has saved the working copy this form shows. Its
+  # own save, if one is running, leaves the copy itself.
+  def update(%{event: "copy_saved", copy: copy} = message, socket) do
+    cond do
+      SharedText.copy_id(socket) != copy ->
+        {:ok, socket}
+
+      socket.assigns.processing ->
+        send_update_after(socket.assigns.myself, Map.take(message, [:event, :copy]), 500)
+        {:ok, socket}
+
+      true ->
+        {:ok, socket |> leave_copy() |> Drafts.refresh() |> take_waiting()}
+    end
+  end
+
+  # A block or the form itself (`tell_received/2`) has taken a push of the page.
+  # The ops it gave have gone ahead of this, through the block field.
+  def update(%{event: "push_received", number: number} = message, socket) do
+    if message[:field] in socket.assigns.closed_fields,
+      do: {:ok, ask_for_typing(socket)},
+      else: {:ok, Drafts.received(socket, number)}
+  end
+
+  # A block field is without its session, and takes nothing (`BlockField`). The page
+  # sends what it has typed there once more, which is kept in a draft.
+  def update(%{event: "block_session", field: field, closed?: true}, socket),
+    do: {:ok, socket |> update(:closed_fields, &[field | List.delete(&1, field)]) |> ask_for_typing()}
+
+  def update(%{event: "block_session", field: field, closed?: false}, socket),
+    do: {:ok, update(socket, :closed_fields, &List.delete(&1, field))}
+
+  # A block field has made a draft's edits again (`restore_draft_edits/4`)
+  def update(%{event: "edits_restored"} = message, socket) do
+    # Without a session nobody else answers
+    socket = if message.session?, do: socket, else: Drafts.restored(socket, message.source, [])
+    socket = Drafts.unavailable_assets(socket, message.unavailable)
+
+    case socket.assigns.draft do
+      %{} = draft when message.issues != [] ->
+        {:ok, Drafts.put_draft(socket, %{draft | issues: draft.issues ++ message.issues, open?: true})}
+
+      _ ->
+        {:ok, socket}
+    end
+  end
+
+  # A block field has taken the typing of a page that is back
+  def update(%{event: "block_inputs_taken", apart: apart}, socket), do: {:ok, block_inputs_taken(socket, apart)}
 
   ## One tab per user edits
   #
@@ -307,11 +390,12 @@ defmodule BrandoAdmin.Components.Form do
   # session, and change nothing: the form and its block fields
   # are inert, events that would change the entry are ignored
   # (`@read_only_events`), its block fields send no ops, uploads finishing
-  # there are not attached (`LiveView.Form.Hooks`), and it keeps no recovery
-  # copy, except of edits it came back from offline with (`Drafts.offline/3`).
+  # there are not attached (`LiveView.Form.Hooks`), and what its page typed
+  # offline goes to a draft the editing tab offers (`keep_typing_apart/2`).
 
-  # This tab's mode changed. A tab that came to edit takes the copy the other
-  # tab handed over (`handover`), or offers the copies there are (`nil`).
+  # This tab's mode changed. A tab that came to edit takes what the other tab
+  # handed over (`handover`): what its page had typed and not sent, and the
+  # session of a working copy. The rest is in the entry's session already.
   def update(%{event: "tab_access", access: access} = message, socket) do
     editing? = access.mode == :editing
     changed? = editing? != socket.assigns.tab_editing?
@@ -332,32 +416,29 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, tab_access_copies(socket, message, changed?)}
   end
 
-  # Another of the editor's tabs takes over: it has this form's changes from
-  # the edit session, and gets its recovery copy (`Drafts.release/2`).
+  # Another of the editor's tabs takes over. What this form has changed is in
+  # the session. What its page has typed and not sent goes along: the page
+  # sends it once more (`"unstored"`).
   def update(%{event: "tab_release", to: to}, socket) do
     socket = cancel_review(socket)
+    token = make_ref()
+    send_update_after(socket.assigns.myself, [event: "tab_release_timeout", token: token], 3_000)
 
-    # A local validation failure can precede the field operation. Recovery
-    # leaves rejected markup out even when transferring between our tabs.
-    held =
-      socket.assigns.form.source
-      |> refused_fields()
-      |> MapSet.new()
-      |> MapSet.union(uncast_fields(socket))
-      |> Enum.map(&to_string/1)
-
-    {:ok, Drafts.release(socket, to, held)}
+    {:ok,
+     socket
+     |> assign(:tab_release, %{to: to, token: token})
+     |> ask_for_typing()}
   end
 
-  def update(%{event: "tab_release_timeout", token: token}, socket), do: {:ok, Drafts.release_timeout(socket, token)}
+  # A page that is offline answers nothing. It has its typing until it is back.
+  def update(%{event: "tab_release_timeout", token: token}, %{assigns: %{tab_release: %{token: token}}} = socket),
+    do: {:ok, hand_over_tab(socket, [])}
 
-  # Another of the editor's tabs wrote a copy of edits it could not apply.
-  def update(%{event: "refresh_draft_candidates"}, socket), do: {:ok, Drafts.refresh_candidates(socket)}
+  def update(%{event: "tab_release_timeout"}, socket), do: {:ok, socket}
 
-  # A block's form recovered with edits typed offline, in a tab that edits
-  # no more (`Block`): they go in a copy, not in the entry.
-  def update(%{event: "offline_block_form", uid: uid, params: params}, socket),
-    do: {:ok, Drafts.offline(socket, {:block, uid}, params)}
+  # Another of the editor's tabs kept edits it could not make, or a save left
+  # some of a working copy.
+  def update(%{event: "refresh_draft_candidates"}, socket), do: {:ok, Drafts.refresh(socket)}
 
   # A module was saved (`brando:modules`, routed by LiveView.Form.Hooks):
   # the blocks using it take the settings that change their editor, such as
@@ -394,23 +475,31 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, apply_remote(socket, changes, :edit)}
   end
 
-  def update(%{event: "text_session_down"}, socket), do: {:ok, join_text(socket)}
+  def update(%{event: "text_session_down"}, socket) do
+    socket = join_text(socket)
+    {:ok, if(SharedText.joined?(socket), do: socket, else: ask_for_typing(socket))}
+  end
 
   # Another tab saved the entry (`{:entry_saved, …}` in LiveView.Form): the
   # fields this editor has not edited take the saved values.
-  def update(%{event: "take_saved_entry"} = message, socket),
-    do: {:ok, take_saved_entry(socket, Map.take(message, [:confirmed]))}
+  def update(%{event: "take_saved_entry"} = message, socket) do
+    if socket.assigns.tab_editing?, do: SharedText.follow_saves(socket)
+    {:ok, take_saved_entry(socket, Map.take(message, [:confirmed]))}
+  end
 
   # The editor's permissions changed (`BrandoAdmin.Authorization`): the
   # fields draw again, and inputs that keep read decisions decide anew.
   def update(%{event: "recheck_reads"}, socket) do
     {:ok,
-     assign(join_text(socket),
+     socket
+     |> join_text()
+     |> assign(
        read_generation: Brando.Authorization.Boundary.read_generation(),
        impact_review: nil,
        impact_collection: nil,
        revision_collection: nil
-     )}
+     )
+     |> Drafts.refresh()}
   end
 
   def update(%{action: :image_processed, image_id: id}, socket) do
@@ -940,12 +1029,16 @@ defmodule BrandoAdmin.Components.Form do
   # stays on the entry as it is saved now and takes the revision as unsaved
   # changes, its fields here and its blocks in each block field, so Save
   # writes them. Both leave the entry's edit session for one of the copy's own
-  # while it is shown (`SharedText.open_copy/2`).
+  # while it is shown (`enter_copy/3`).
   #
   # Until it is saved, its recovery copies say which revision it is
   # (`:working_copy`), so one restored after a reload is again a working
   # copy of it (`apply_restored_changeset/5`).
   def update(%{action: :load_working_copy, revision_entry: revision_entry} = message, socket) do
+    # From another copy, which hears of no save
+    reread? = SharedText.copy?(socket)
+    socket = if reread?, do: read_entry_again(socket), else: socket
+
     %{schema: schema, entry: entry, current_user: current_user, form_blueprint: blueprint} = socket.assigns
     block_assocs = Enum.map(blueprint.blocks, &:"entry_#{&1.name}")
     params = revision_entry |> Brando.Revisions.restore_params(entry, current_user, blueprint) |> Map.drop(block_assocs)
@@ -954,6 +1047,13 @@ defmodule BrandoAdmin.Components.Form do
       entry
       |> schema.changeset(params, current_user)
       |> Map.put(:action, :validate)
+
+    socket =
+      socket
+      |> assign(:working_copy, Map.get(message, :revision))
+      |> SharedText.open_copy()
+      |> join_text()
+      |> enter_copy(revision_entry, open?: true, reread?: reread?)
 
     for %{name: field} <- blueprint.blocks do
       send_update(BlockField,
@@ -964,11 +1064,11 @@ defmodule BrandoAdmin.Components.Form do
     end
 
     socket
-    |> SharedText.open_copy()
-    |> assign(:working_copy, Map.get(message, :revision))
-    |> join_text()
     |> reset_locked_values()
     |> put_locked_values(changeset)
+    # All that differs from the stored entry is the copy's, also what the form
+    # had already
+    |> put_form(to_form(schema.changeset(entry, %{}, current_user), []))
     |> put_local_form(to_form(changeset, []), :restore)
     |> own_locked_server_assets(Map.keys(changeset.changes))
     |> rebuild_preview_relations()
@@ -976,6 +1076,7 @@ defmodule BrandoAdmin.Components.Form do
     |> reset_block_entries()
     |> clear_blocks_root_changesets()
     |> force_svelte_remounts(:all)
+    |> revised_fields(changeset)
     |> Drafts.dirty()
     |> then(&{:ok, &1})
   end
@@ -998,6 +1099,10 @@ defmodule BrandoAdmin.Components.Form do
     |> force_svelte_remounts(:all)
     |> then(&{:ok, &1})
   end
+
+  # It takes the place of a working copy, in the fields and in the blocks
+  def update(%{action: :update_entry} = message, %{assigns: %{private_session: "copy-" <> _}} = socket),
+    do: update(%{message | action: :update_entry_hard_reset}, socket)
 
   def update(%{action: :update_entry, updated_entry: updated_entry}, socket) do
     %{schema: schema, current_user: current_user} = socket.assigns
@@ -1053,10 +1158,9 @@ defmodule BrandoAdmin.Components.Form do
     {:ok,
      socket
      |> assign(:entry, socket.assigns.entry && Map.put(socket.assigns.entry, assoc, entry_blocks))
-     |> assign(:opened_entry, socket.assigns[:opened_entry] && Map.put(socket.assigns.opened_entry, assoc, entry_blocks))
      |> assign(:block_map, block_map)
      |> put_form(to_form(changeset, []))
-     |> rebase_on_blocks()}
+     |> Drafts.saved_elsewhere()}
   end
 
   def update(%{event: "set_block_map"}, socket) do
@@ -1072,6 +1176,19 @@ defmodule BrandoAdmin.Components.Form do
     do: update(%{message | tag: :save}, socket)
 
   def update(%{tag: {:save, _}}, socket), do: {:ok, socket}
+
+  def update(%{event: "provide_root_blocks", root_changesets: :unavailable, tag: {:impact, _ref}}, socket),
+    do: {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)}
+
+  # The other fields answer too, to a save that is over
+  def update(%{event: "provide_root_blocks", root_changesets: :unavailable}, socket) do
+    if socket.assigns.processing do
+      {:noreply, socket} = refused_save_with_blocks(socket, :no_block_session)
+      {:ok, assign(socket, :save_collecting_since, nil)}
+    else
+      {:ok, socket}
+    end
+  end
 
   def update(%{event: "provide_root_blocks", tag: {:impact, ref}, block_field: field, root_changesets: roots}, socket) do
     rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
@@ -1184,8 +1301,14 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # What a transformer, a picker or a gallery did to the rows of `field`, by
-  # their keys (`EntryRows.edit/3`)
-  def update(%{action: :edit_rows, field: field, ops: ops}, socket), do: {:ok, edit_rows(socket, field, ops)}
+  # their keys (`EntryRows.edit/4`). `typed` is the event of a card its editor
+  # typed in.
+  def update(%{action: :edit_rows, field: field, ops: ops} = params, socket) do
+    typed = params[:typed] || %{}
+    socket = edit_rows(socket, field, ops, SharedText.identity(%{"__entry_operation" => typed["operation"]}))
+    number = SharedText.push_number(typed)
+    {:ok, if(number, do: Drafts.received(socket, number), else: socket)}
+  end
 
   def update(
         %{action: :update_changeset, changeset: updated_changeset, force_validation: true},
@@ -1263,7 +1386,7 @@ defmodule BrandoAdmin.Components.Form do
     # has an edit session and recovery copies of its own.
     moved? = socket.assigns.entry.id != updated_entry.id
     socket = socket |> assign_read_entry(updated_entry) |> assign_refreshed_form()
-    socket = if moved?, do: socket |> assign(:draft, nil) |> Drafts.init(), else: socket
+    socket = if moved?, do: assign(socket, :draft, nil), else: socket
 
     {:ok, socket |> announce_join() |> force_svelte_remounts(:all)}
   end
@@ -1456,18 +1579,17 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # A tab that came to edit takes the copy handed over, or offers the copies
+  # A tab that came to edit goes on with what the other one handed over
   defp tab_access_copies(socket, message, changed?) do
     cond do
       Map.has_key?(message, :handover) ->
-        {socket, copy} = Drafts.adopt(socket, message.handover)
-        take_handed_over(socket, copy, (message.handover || %{})[:fields] || [])
+        socket |> take_handed(message.handover, &take_handed_copy/2) |> Drafts.refresh()
 
       Map.has_key?(message, :late_handover) ->
-        Drafts.refresh_candidates(socket)
+        socket |> take_handed(message.late_handover, fn socket, _handover -> socket end) |> Drafts.refresh()
 
       changed? ->
-        # the recovery state shows or hides the copies on offer
+        # the recovery state shows or hides the drafts on offer
         Drafts.put_draft(socket, socket.assigns.draft)
 
       true ->
@@ -1523,9 +1645,6 @@ defmodule BrandoAdmin.Components.Form do
             )
   defp finish_form_fields(socket) do
     socket
-    # The entry as it was read, before recovery or deliveries change it: the
-    # recovery baseline (`Drafts.init/1`)
-    |> assign_new(:opened_entry, fn -> socket.assigns.entry end)
     |> assign_addon_statuses()
     |> assign_default_params()
     |> extract_tab_names()
@@ -1543,8 +1662,6 @@ defmodule BrandoAdmin.Components.Form do
     socket
     |> maybe_assign_block_map()
     |> maybe_assign_entry_for_blocks()
-    |> FrontendEditor.unless_frontend(&Drafts.init/1)
-    |> then(&Drafts.keep_baseline(&1, &1.assigns[:opened_entry]))
     |> Translation.assign_state()
     |> TranslationFill.refresh()
     |> FrontendEditor.unless_frontend(&schedule_translation_apply/1)
@@ -1774,10 +1891,13 @@ defmodule BrandoAdmin.Components.Form do
                       share_link store_revision review_entry)
 
   # Events a tab that edits no more still takes (`handle_event/3`)
-  @read_only_events ~w(blur noop draft_capture select_tab open_live_preview open_live_preview_standalone
+  @read_only_events ~w(blur noop draft_capture recover_form unstored select_tab open_live_preview open_live_preview_standalone
                        select_preview_target change_preview_target
                        refresh_live_preview recover_live_preview_state recover_drawer_state share_link
                        toggle_revisions_drawer_status)
+
+  @doc "What the page asks when an editor leaves it with typing that isn't stored."
+  def leave_message, do: gettext("Your latest edits have not reached recovery storage. Leave this editor anyway?")
 
   @doc "The most blocks an entry opens with in one step, see `open_entry/1`."
   def light_block_limit, do: @light_block_limit
@@ -2061,12 +2181,12 @@ defmodule BrandoAdmin.Components.Form do
     push_navigate(socket, to: schema.__admin_route__(:list, [schema.__modules__().admin_list_view]))
   end
 
-  defp edit_rows(socket, field, ops) do
+  defp edit_rows(socket, field, ops, identity \\ nil) do
     if EntryRows.locked?(socket, field) do
       socket
     else
       drawn = socket.assigns[:rows]
-      edited = EntryRows.edit(socket, field, ops)
+      edited = EntryRows.edit(socket, field, ops, identity)
       FrontendEditor.field_changed(edited)
       edited |> put_rows_in_form() |> follow_changed_rows(drawn) |> broadcast_dirty_fields() |> Drafts.dirty()
     end
@@ -2512,18 +2632,6 @@ defmodule BrandoAdmin.Components.Form do
     EntryRows.take_event(socket, entry_params, target, SharedText.identity(params))
   end
 
-  # A recovered form gives back this editor's own work in the rows, and what
-  # was changed in them while the browser was offline.
-  defp recover_rows(%{assigns: %{singular: singular}} = socket, params) do
-    offline = for name <- offline_inputs(params), [^singular | path] <- [Drafts.name_path(name)], do: path
-    UnsavedRows.recover(socket, params[singular], params[Rows.marker_param()], offline, SharedText.identity(params))
-  end
-
-  defp take_validated_rows(socket, params, true = _recovery?), do: recover_rows(socket, params)
-
-  defp take_validated_rows(socket, params, false),
-    do: take_row_event(socket, params, row_target(socket, params["_target"]))
-
   defp row_target(%{assigns: %{singular: singular}}, target) do
     case target do
       nil -> nil
@@ -2741,7 +2849,6 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> assign(:entry, take_blocks.(entry))
-    |> assign(:opened_entry, take_blocks.(socket.assigns.opened_entry))
     |> put_form(%{form | source: %{changeset | data: data}, data: data})
   end
 
@@ -2765,9 +2872,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = EntryRows.read_at(socket)
     entry = apply(context, :"get_#{singular}!", [query_params])
 
-    socket
-    |> assign_read_entry(entry)
-    |> Drafts.keep_baseline(entry)
+    assign_read_entry(socket, entry)
   end
 
   # The entry read again, as the form's base: what its relations name may be
@@ -3400,7 +3505,14 @@ defmodule BrandoAdmin.Components.Form do
 
   defp join_text(socket) do
     {socket, changes} = SharedText.join(socket)
-    apply_remote(socket, changes)
+
+    socket
+    |> apply_remote(changes)
+    |> FrontendEditor.unless_frontend(&Drafts.init/1)
+    |> Drafts.joined()
+    |> assign(:draft_token, Drafts.token(socket))
+    |> assign(:holds_typing?, socket.assigns[:holds_typing?] || SharedText.joined?(socket))
+    |> take_waiting()
   end
 
   @doc """
@@ -3541,7 +3653,6 @@ defmodule BrandoAdmin.Components.Form do
   # What `changeset` changes in the entry's rows. A translation's are the
   # form's opening rows already.
   defp take_rows(socket, _, :translation, _), do: socket
-  defp take_rows(socket, _, :restore, %{"own" => _} = work), do: UnsavedRows.restore(socket, work)
   defp take_rows(socket, changeset, :restore, _), do: UnsavedRows.replace(socket, changeset)
   defp take_rows(socket, changeset, _, built_on), do: EntryRows.take_changeset(socket, changeset, :action, built_on)
 
@@ -3624,42 +3735,6 @@ defmodule BrandoAdmin.Components.Form do
         into: MapSet.new(),
         do: field
   end
-
-  # A read-only tab keeps its offline edits in a private copy. A live text
-  # session may also overlay a newer peer value, so keep the original there
-  # too. In either mode the browser can retire the recovered typing on every
-  # rich input, even though LiveView targets only one control for the form.
-  defp recover_offline_inputs(socket, params) do
-    if offline_fields(socket, params) == [] do
-      socket
-    else
-      keep_copy? = not socket.assigns.tab_editing? or SharedText.active?(socket)
-      socket = if keep_copy?, do: Drafts.offline(socket, :main, params), else: socket
-
-      case SharedText.identity(params) do
-        nil -> socket
-        identity -> push_event(socket, "b:entry_recovered", identity)
-      end
-    end
-  end
-
-  # The entry fields typed into while the tab was offline, which the Form
-  # hook lists in the recovered form (`__offline_edits`, input names).
-  defp offline_fields(socket, params) do
-    singular = socket.assigns.singular
-
-    params
-    |> offline_inputs()
-    |> Enum.flat_map(fn name ->
-      case Regex.run(~r/^#{Regex.escape(singular)}\[([^\]]+)\]/, name) do
-        [_, key] -> List.wrap(target_field(socket, singular, [singular, key]))
-        _ -> []
-      end
-    end)
-    |> Enum.uniq()
-  end
-
-  defp offline_inputs(params), do: String.split(params["__offline_edits"] || "", " ", trim: true)
 
   # The entry field `_target` names (`["page", "title"]` or a path into a
   # subform, `["page", "items", "0", "name"]`, which names the relation). A
@@ -4108,6 +4183,7 @@ defmodule BrandoAdmin.Components.Form do
       result || SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
 
     confirmed = if SharedText.copy?(socket), do: settle_replaced(socket, entry), else: confirmed
+    SharedText.copy_saved(socket)
 
     if save.mutation_type == :update do
       Phoenix.PubSub.broadcast(
@@ -4314,7 +4390,7 @@ defmodule BrandoAdmin.Components.Form do
     |> send_remote_fields_to_blocks(changeset, changed)
     |> preview_changed_fields(changed)
     |> then(&apply_remote(&1, SharedText.after_save(&1)))
-    |> Drafts.rebase(entry)
+    |> Drafts.saved_elsewhere()
     |> broadcast_dirty_fields()
   end
 
@@ -4369,20 +4445,6 @@ defmodule BrandoAdmin.Components.Form do
     do: socket |> assign(:take_after_save?, false) |> take_saved_entry(%{})
 
   defp take_after_save(socket), do: socket
-
-  # A block field read the rows another editor's save wrote
-  # (`entry_blocks_reloaded`): recovery compares with them, as with the rest
-  # of the save (`take_saved_entry/1` reads the entry back without its
-  # blocks). Not while this form saves (its save sets the baseline) or
-  # shows a revision's working copy.
-  defp rebase_on_blocks(%{assigns: %{processing: true}} = socket), do: socket
-  defp rebase_on_blocks(%{assigns: %{working_copy: revision}} = socket) when not is_nil(revision), do: socket
-
-  defp rebase_on_blocks(%{assigns: %{draft: %{initialized?: true}, entry: %{id: id} = entry}} = socket)
-       when not is_nil(id),
-       do: Drafts.rebase(socket, entry)
-
-  defp rebase_on_blocks(socket), do: socket
 
   # The block associations the form holds, as `put_loaded_blocks/2` puts
   # them: not loaded yet while a heavy entry's blocks load.
@@ -4814,16 +4876,19 @@ defmodule BrandoAdmin.Components.Form do
         data-collection-unavailable={@text_session && gettext("Could not collect the shared text. Please try again.")}
         data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
-        data-entry-id={@entry_id}
-        data-draft-enabled={@draft_enabled? && "true"}
+        data-entry-id={@entry.id}
+        data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
-        data-draft-leave-message={gettext("Your latest edits have not reached recovery storage. Leave this editor anyway?")}
+        data-draft-leave-message={leave_message()}
+        data-save-closes={@layout == :entry}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}
       >
-        <%!-- Recovery captures are pushed from this empty element, see `draftRecovery.js` --%>
+        <%!-- Typing that isn't stored is sent again from this empty element, see `draftRecovery.js` --%>
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
         <%!-- Saves are pushed from this one, see `saveForm.js` --%>
         <span id={"#{@id}-save-source"} data-save-source phx-target={@myself} hidden></span>
+        <%!-- Pushes that would lock the blocks go from this one, see `PushSource` --%>
+        <span id={"#{@id}-push-source"} data-push-source phx-hook="Brando.PushSource" hidden></span>
         <.follow_frame id={@id} />
         <div class={["form-content", @live_preview_active? && "with-live-preview"]}>
           <EntryHeader.header
@@ -5129,12 +5194,14 @@ defmodule BrandoAdmin.Components.Form do
             phx-target={@myself}
             phx-submit="save"
             data-save-event="save_form"
+            data-entry={@fields_seed.form.name}
             phx-change="validate"
             phx-auto-recover="recover_form"
             inert={!@blocks_ready? or !@tab_editing?}
           >
             <input type="hidden" name={"#{@fields_seed.form.name}[#{:__force_change}]"} phx-debounce="0" />
             <input :if={@creation_token} type="hidden" name="__entry_creation" value={@creation_token} />
+            <input :if={@draft_token} type="hidden" name="__entry_draft" value={@draft_token} />
             <input type="hidden" name="__entry_operation" id={"#{@id}-operation"} phx-update="ignore" />
             <div :for={{id, messages} <- @undrawn_errors} id={"#{id}-error"} class="field-errors" hidden>
               <span :for={message <- messages} class="field-error">{message}</span>
@@ -5653,28 +5720,43 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # A tab that edits no more (`## One tab per user edits`) takes what reads
-  # the entry: the live preview, sections, the recovery capture (which keeps
-  # what it came back from offline with). The rest would change the entry.
-  # LiveView's recovery of the form after a reconnect is not applied: what
-  # was typed offline goes in a recovery copy (`Drafts.offline/3`).
-  # The form counts as recovered all the same: a live preview recovered
-  # with it waits for that (`maybe_finish_live_preview_recovery/1`).
-  def handle_event("recover_form", params, %{assigns: %{tab_editing?: false}} = socket) do
-    socket = recover_offline_inputs(socket, params)
-    {:noreply, socket |> assign(:form_recovered?, true) |> maybe_finish_live_preview_recovery()}
-  end
-
+  # the entry: the live preview, sections, and what its page has typed, which
+  # goes to the editing tab or to a draft it offers. The rest would change the
+  # entry.
   def handle_event(event, _params, %{assigns: %{tab_editing?: false}} = socket) when event not in @read_only_events,
     do: {:noreply, socket}
 
-  def handle_event("draft_capture", params, socket), do: {:noreply, Drafts.capture(socket, params)}
+  # What the page has typed that it hasn't heard is stored: it is back after a
+  # lost connection, or another of the editor's tabs takes over. `part`, when it
+  # holds more than this.
+  def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
+    # By the draft its form named when that was typed, or when the page was back
+    inputs =
+      for input <- inputs,
+          %{page: page} = typed <- TypedInput.read(input, socket.assigns.singular, socket.assigns.page_token) do
+        replaced = Drafts.content_of(socket, page)
+        %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
+      end
+
+    # The session of the entry it was typed in can have it since
+    others = for %{of: {:entry, _}, page: page} <- inputs, uniq: true, do: page
+    socket = if others == [], do: socket, else: assign(socket, :stored_streams, Drafts.streams(socket, others))
+
+    typed = %{inputs: inputs, number: number, part?: params["part"] == true}
+
+    if socket.assigns.tab_release && not typed.part?,
+      do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
+      else: {:noreply, socket |> add_typed(:typed_waiting, typed) |> take_waiting()}
+  end
+
+  # An old page (`OldPages`) collects its forms, and holds its text nowhere
+  # else. TODO: remove in 0.56
+  def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
 
   def handle_event("draft_open", _, socket) do
-    draft = socket.assigns.draft
-
-    case List.first(draft.candidates) do
-      nil -> {:noreply, socket}
-      copy -> {:noreply, Drafts.review(socket, copy.id)}
+    case socket.assigns.draft.offers do
+      [offer | _] -> {:noreply, Drafts.review(socket, offer.id)}
+      [] -> {:noreply, socket}
     end
   end
 
@@ -5704,22 +5786,22 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event(event, %{"id" => id}, socket) when event in ["draft_restore", "draft_restore_compatible"] do
     opts = if event == "draft_restore_compatible", do: [accept_conflict: true, compatible_only: true], else: []
 
-    case Drafts.prepare_restore(socket, id, opts) do
-      {:error, socket} ->
-        {:noreply, socket}
+    case Drafts.restore(socket, id, opts) do
+      {:draft, socket, draft} ->
+        {:noreply, restore_draft(socket, draft, [])}
 
-      {:ok, socket, changeset, unavailable} ->
-        draft = %{socket.assigns.draft | open?: socket.assigns.draft.issues != [], status: :ready}
+      {:copy, socket, changeset, unavailable} ->
+        payload = socket.assigns.draft.restored.payload
+        socket = if payload["working_copy"], do: socket, else: leave_copy(socket)
 
-        # The copy is restored onto the entry `prepare_restore` read again
+        # The copy is restored onto the entry that was read again for it
         {:noreply,
          socket
          |> assign_read_entry(socket.assigns.entry)
-         |> Drafts.put_draft(draft)
-         |> apply_restored_changeset(changeset, :recovery_copy, draft.selected.payload["working_copy"],
-           unavailable: unavailable,
-           rows: draft.selected.payload["rows"]
-         )}
+         |> apply_restored_changeset(changeset, :recovery_copy, payload["working_copy"], unavailable: unavailable)}
+
+      {:error, socket} ->
+        {:noreply, socket}
     end
   end
 
@@ -5793,15 +5875,23 @@ defmodule BrandoAdmin.Components.Form do
       when is_binary(form) and is_list(target),
       do: handle_event("validate", Map.put(Plug.Conn.Query.decode(form), "_target", target), socket)
 
-  def handle_event("shared_text", params, socket), do: {:reply, SharedText.event(socket, params), socket}
+  def handle_event("shared_text", params, socket) do
+    reply = SharedText.event(socket, params)
+    tell_received(socket, params)
+    {:reply, reply, socket}
+  end
 
-  def handle_event("validate", params, socket), do: validate(params, socket, false)
+  def handle_event("validate", params, socket) do
+    result = validate(params, socket)
+    tell_received(socket, params)
+    result
+  end
 
   # LiveView's form recovery after a reconnect (`phx-auto-recover` on the main
-  # form): the browser's form as it was, which is not an edit. It rebuilds
-  # the entry like `validate`, but takes only the fields typed into while
-  # offline as edits (`offline_fields/2`). A value received from other editors
-  # stays.
+  # form). The browser's form is not an edit: the session has what was typed, or
+  # the draft the page names. What had not arrived comes by itself
+  # (`"unstored"`). Of the form this takes that name, the new entry it is for, and
+  # the ticks of a translation's review.
   def handle_event("recover_form", params, socket) do
     socket =
       case SharedText.recover_creation(socket, params) do
@@ -5809,10 +5899,16 @@ defmodule BrandoAdmin.Components.Form do
         :unchanged -> socket
       end
 
-    socket = recover_offline_inputs(socket, params)
     # A rich text takes what this leaves in its input, drawn again or not
     # (`reconnected` in assets/src/hooks/TipTap)
-    validate(params, push_event(socket, "b:form_recovered", %{form: "#{socket.assigns.id}_form"}), true)
+    socket = push_event(socket, "b:form_recovered", %{form: "#{socket.assigns.id}_form"})
+    token = params["__entry_draft"]
+    socket = socket |> assign(returned: token, page_token: token) |> take_waiting()
+
+    socket =
+      socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params) |> OldPages.recovered(params)
+
+    {:noreply, maybe_finish_live_preview_recovery(socket)}
   end
 
   def handle_event("open_block_upload_folder_browser", params, socket) do
@@ -6000,15 +6096,13 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("save", params, %{assigns: %{draft_save_checked?: false}} = socket) do
-    socket = Drafts.before_save(socket)
-
     case Drafts.check_save(socket) do
       {:error, socket} ->
         {:noreply, discard_submit(socket, true)}
 
       :ok ->
         {:noreply, result} = handle_event("save", params, assign(socket, :draft_save_checked?, true))
-        {:noreply, result |> assign(:draft_save_checked?, false) |> Drafts.save_result() |> take_after_save()}
+        {:noreply, result |> assign(:draft_save_checked?, false) |> take_after_save()}
     end
   end
 
@@ -7212,8 +7306,11 @@ defmodule BrandoAdmin.Components.Form do
   defp stored_with_blocks({:error, {:source_controlled, paths}}, socket, _save),
     do: source_controlled_save_with_blocks(socket, paths)
 
-  defp stored_with_blocks({:error, reason}, socket, _save) when reason in [:forbidden, :try_again, :text_unavailable],
-    do: refused_save_with_blocks(socket, reason)
+  defp stored_with_blocks({:error, reason}, socket, _save)
+       when reason in [:forbidden, :try_again, :text_unavailable, :content_replaced],
+       do: refused_save_with_blocks(socket, reason)
+
+  defp stored_with_blocks({:error, {:already_saved, id}}, socket, _save), do: open_saved_entry(socket, id)
 
   defp stored_with_blocks({:error, {:module_in_trash, _} = reason}, socket, _save),
     do: refused_save_with_blocks(socket, reason)
@@ -7311,7 +7408,7 @@ defmodule BrandoAdmin.Components.Form do
     # others' sessions keep this save's new blocks as unsaved, and their next
     # save inserts them again.
     if save.save_redirect_target in [:listing, :new] and not SharedText.copy?(socket),
-      do: EditSession.saved(entry, left_in_session(save))
+      do: EditSession.saved(entry, left_in_session(save), SharedText.session_ref(socket.assigns))
 
     maybe_redirected_socket =
       case save.save_redirect_target do
@@ -7430,6 +7527,15 @@ defmodule BrandoAdmin.Components.Form do
   defp refused_save_text(:try_again),
     do: gettext("Another change to the same content was saved at the same moment, and nothing was saved. Save again.")
 
+  defp refused_save_text(:content_replaced),
+    do:
+      gettext(
+        "This environment's content was replaced while you were editing, and nothing was saved. Open the entry again: your changes are on offer there."
+      )
+
+  defp refused_save_text(:no_block_session),
+    do: gettext("The blocks can't be saved right now, and nothing was saved. Try again in a moment, or reload the page.")
+
   defp refused_save_text({:module_in_trash, refusal}), do: Brando.Content.module_in_trash_message(refusal)
 
   # The errors only: the changes hold what was typed, passwords and email addresses too.
@@ -7514,7 +7620,10 @@ defmodule BrandoAdmin.Components.Form do
       # The context refused the account: a role or grant that may not write
       # this entry, or Postgres cancelled the save. The form stays open with
       # what was typed.
-      {:error, reason} when reason in [:forbidden, :try_again, :text_unavailable] ->
+      {:error, {:already_saved, id}} ->
+        open_saved_entry(socket, id)
+
+      {:error, reason} when reason in [:forbidden, :try_again, :text_unavailable, :content_replaced] ->
         {:noreply,
          socket
          |> assign(:processing, false)
@@ -7540,7 +7649,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp finish_save(socket, entry, baseline, save, continue) do
-    socket = socket |> assign(:take_after_save?, false) |> Drafts.saved(baseline, Map.put(save, :written, entry))
+    socket = socket |> assign(:take_after_save?, false) |> Drafts.saved(baseline)
 
     # A callback can delete the row or move it out of this form's scope.
     # Keep its recovery copy and avoid refreshing a row we could not read.
@@ -7991,7 +8100,6 @@ defmodule BrandoAdmin.Components.Form do
       socket
       |> assign(processing: false, all_blocks_received?: false, save_collecting_since: nil)
       |> clear_blocks_root_changesets()
-      |> Drafts.save_result()
       |> take_after_save()
     else
       socket
@@ -7999,6 +8107,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp collect_for_save(socket) do
+    # Rows can be written by others than a form too, which nobody is told of. The
+    # block fields hear of it before they are asked for theirs.
+    socket = if SharedText.joined?(socket), do: SharedText.follow_saves(socket), else: join_text(socket)
     socket = collect_review_guard(socket)
     tell_transformers(socket, event: "saving")
     socket = EntryRows.use_rows(socket, for({name, _, _} <- socket.assigns.form_blueprint.transformers, do: name))
@@ -8008,6 +8119,8 @@ defmodule BrandoAdmin.Components.Form do
       socket
       |> assign(:processing, true)
       |> assign(:save_collecting_since, System.monotonic_time(:millisecond))
+      # A field can have answered a save that another one refused
+      |> clear_blocks_root_changesets()
 
     cond do
       socket.assigns.form_blueprint.transformers != [] and
@@ -8139,7 +8252,8 @@ defmodule BrandoAdmin.Components.Form do
 
         # The entry is saved: the edit session moves onto it now, not when
         # the prompt is answered, which may be never.
-        unless SharedText.copy?(socket), do: EditSession.saved(saved, left_in_session(save))
+        unless SharedText.copy?(socket),
+          do: EditSession.saved(saved, left_in_session(save), SharedText.session_ref(socket.assigns))
 
         socket
         |> assign(:processing, false)
@@ -8192,91 +8306,588 @@ defmodule BrandoAdmin.Components.Form do
     socket
   end
 
-  # This tab took over from another of the editor's tabs, with its recovery
-  # copy (`Drafts.adopt/2`). The fields and blocks it edited came already,
-  # from the edit session. What the session may not hold comes from the copy:
-  # values it typed that didn't cast or that the rich-text check refused
-  # (`fields`), and what was typed in its rows and not sent yet. They are
-  # checked by this form's rich-text check, as a `validate` is: a refused value
-  # shows its error and stays this form's alone.
+  ## Unsaved work that comes back
   #
-  # A revision's working copy is in an edit session of the other tab's own: the
-  # recovery copy holds its blocks and entry fields, and this tab takes it as a
-  # whole, into a session of its own.
-  defp take_handed_over(socket, nil, _fields), do: socket
+  # The edit session stores it (`Form.Drafts`). It comes back in two ways, and
+  # both make ordinary edits of this editor's in the live session:
+  #
+  #   * a draft its editor chose to restore, or that the page names when it is
+  #     back (`restore_draft/3`). Its edits then belong to this session's own
+  #     draft; one with no place any more stays where it was;
+  #   * what the page had typed and not heard is stored (`take_typing/3`).
 
-  defp take_handed_over(socket, %{payload: %{"working_copy" => working_copy}} = copy, _fields) do
-    %{schema: schema, entry: entry, current_user: user} = socket.assigns
+  # `unasked`: the editor hasn't been asked, so what somebody has changed or
+  # saved since stays as it is, and the rest is offered
+  defp restore_draft(socket, draft, opts) do
+    source = draft.id
+    draft = if opts[:unasked], do: Drafts.unasked(socket, draft), else: draft
 
-    case Brando.Drafts.Restore.prepare_copy(copy, entry, schema, user, accept_conflict: true, compatible_only: true) do
-      {:ok, changeset, _issues, unavailable} ->
-        changeset =
-          changeset
-          |> check_rich_text(socket, &Brando.RichText.validate_form/2)
-          |> Map.put(:action, :validate)
+    case Drafts.given(socket, draft) do
+      {:ok, given} ->
+        payload = draft.payload || %{}
+        {socket, revision} = open_restored_copy(socket, payload["working_copy"])
+        Drafts.hand_to_session(socket, draft)
+        {fields, unavailable} = available_fields(socket, given.fields)
+        {addresses, changes} = SharedText.make_again(socket, fields, List.wrap(payload["actions"]))
+        {socket, rows, row_changes} = restore_rows(socket, given.rows)
+        parts = restore_blocks(socket, draft, given.blocks, revision, opts)
+        revised = for %{address: ["working_copy" | _] = address} <- draft.edits, do: address
+        SharedText.restored(socket, source, addresses ++ rows ++ revised)
 
-        opts = [unavailable: unavailable, rows: copy.payload["rows"]]
-        apply_restored_changeset(socket, changeset, :recovery_copy, working_copy, opts)
+        # Drawn in this event: a rich text of a page that is back takes what the
+        # answer to its recovery puts in its input (`reconnected` in
+        # assets/src/hooks/TipTap), and keeps its cursor if that is what it shows
+        socket
+        |> apply_remote(changes ++ row_changes)
+        |> Drafts.taken(source, 1 + parts)
+        |> Drafts.unavailable_assets(unavailable)
+        |> Drafts.dirty()
 
-      _ ->
-        Drafts.refresh_candidates(socket)
+      :error ->
+        Drafts.refresh(socket)
     end
   end
 
-  defp take_handed_over(socket, copy, fields) do
-    unsent = UnsavedRows.unsent_media(socket, copy.payload)
-    socket = take_unsent_rows(socket, copy.payload["rows"])
-    %{schema: schema, entry: entry, current_user: user} = socket.assigns
-    main = copy.payload["main"] || %{}
-    own = Drafts.main_params(socket, socket.assigns.form.source)
-    uncast = Enum.filter(fields, &(Map.has_key?(main, &1) and main[&1] != own[&1]))
+  # Each block field makes its own again. Returns how many do.
+  defp restore_blocks(socket, %{id: source, payload: payload}, blocks, revision, opts) do
+    blocks = Map.take(blocks, Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name)))
 
-    if uncast == [] do
-      Drafts.unavailable_assets(socket, unsent)
-    else
-      {handed, unavailable} = Brando.Drafts.Media.filter(entry, Map.take(main, uncast), [])
-      params = own |> Map.merge(handed) |> Map.drop(["id", "creator_id", "deleted_at"])
-      {params, rows} = EntryRows.put_params(socket, params, :cast)
+    for {field, edits} <- blocks do
+      send_update(BlockField,
+        id: "#{socket.assigns.id}-blocks-#{field}",
+        event: "restore_edits",
+        source: source,
+        edits: edits,
+        modules: (payload || %{})["modules"] || %{},
+        # A working copy goes on as it was (`Drafts.unasked/2`)
+        unasked: opts[:unasked] == true and is_nil(revision)
+      )
+    end
 
-      form =
-        entry
-        |> EntryRows.base_entry(rows)
-        |> schema.changeset(params, user)
-        |> EntryRows.dress(rows)
-        |> check_rich_text(socket, &Brando.RichText.validate_form/2)
-        |> Map.put(:action, :validate)
-        |> to_form([])
+    map_size(blocks)
+  end
 
-      # as they were in the other tab: errors of this editor's, not changes
-      uncast =
-        for key <- uncast,
-            field = String.to_existing_atom(key),
-            Keyword.has_key?(form.source.errors, field),
-            not Brando.RichText.refused?(form.source, field),
-            do: field
+  defp restore_rows(socket, %{"own" => []}), do: {socket, [], []}
+
+  defp restore_rows(socket, rows) do
+    drawn = socket.assigns[:rows]
+    {socket, unavailable} = UnsavedRows.restore(socket, rows)
+    fields = EntryRows.fields(socket)
+    addresses = Enum.map(rows["own"], & &1["address"])
+    socket = socket |> follow_changed_rows(drawn) |> Drafts.unavailable_assets(unavailable)
+    {socket, Enum.uniq(addresses), SharedText.row_changes(socket, fields)}
+  end
+
+  # A picked asset can be in the trash, or gone, since. The field keeps what it
+  # has, and the editor is told.
+  defp available_fields(%{assigns: %{schema: schema}}, fields) do
+    assets = Map.new(build_asset_fk_map(schema), fn {key, asset} -> {to_string(key), asset} end)
+
+    Enum.reduce(fields, {[], []}, fn {_address, field, _language, value} = edit, {kept, unavailable} ->
+      {name, asset} = assets[field] || {nil, nil}
+
+      if is_nil(asset) or available_asset?(asset, value),
+        do: {[edit | kept], unavailable},
+        else: {kept, [name | unavailable]}
+    end)
+  end
+
+  # What was edited in a revision's working copy goes into one again, in a
+  # session of its own: on the entry as it is stored, without what others are
+  # doing to it
+  defp open_restored_copy(socket, nil), do: {leave_copy(socket), nil}
+
+  defp open_restored_copy(socket, working_copy) do
+    revision = working_copy_revision(socket, working_copy)
+    reread? = SharedText.copy?(socket)
+
+    socket =
+      if(reread?, do: read_entry_again(socket), else: socket)
+      |> assign(:working_copy, working_copy["revision"])
+      |> SharedText.open_copy(working_copy)
+      |> join_text()
+      |> enter_copy(revision, open?: true, reread?: reread?)
+      |> show_revision(revision)
+      |> revised_fields(revised_changeset(socket, revision))
+
+    {socket, revision || %{}}
+  end
+
+  # What `show_revision/2` gives back without an edit of its own
+  defp revised_fields(socket, nil), do: socket
+
+  defp revised_fields(socket, changeset) do
+    locked = locked_keys(socket)
+    SharedText.revised(socket, for({key, _value} <- changeset.changes, key in locked, do: key))
+  end
+
+  # What of a working copy isn't its editor's work, nor in its session: the
+  # fields that are locked, as the revision has them
+  defp show_revision(%{assigns: %{schema: schema, entry: entry, current_user: user}} = socket, revision) do
+    revised = revised_changeset(socket, revision)
+    socket = put_revision_locked_values(socket, revised)
+    stored = schema.changeset(entry, %{}, user)
+    {changeset, assets} = put_revision_locked_fields(socket, stored, revised, :recovery_copy)
+
+    socket
+    |> put_form(to_form(stored, []))
+    |> put_local_form(to_form(changeset, []), :restore)
+    |> own_locked_server_assets(assets)
+  end
+
+  # The form has gone into a working copy, and its block fields go after it: all of
+  # them, also those the copy has nothing of its own in, or what is typed there goes
+  # to the entry. Each says when it has (`"copy_entered"`), and what a page has typed
+  # waits for that (`take_waiting/1`). If one can't, the form leaves the copy too:
+  # they show the same, or a save would write half of each.
+  #
+  # `open?` for a copy that is opened now, `reread?` when the form comes from
+  # another.
+  defp enter_copy(%{assigns: assigns} = socket, revision, opts) do
+    copy = SharedText.copy_id(socket)
+    fields = drawn_block_fields(assigns)
+
+    for field <- fields do
+      send_update(BlockField,
+        id: "#{assigns.id}-blocks-#{field}",
+        event: "enter_copy",
+        copy: copy,
+        open?: opts[:open?] == true,
+        reread?: opts[:reread?] == true,
+        revision_blocks: Map.get(revision || %{}, :"entry_#{field}") || []
+      )
+    end
+
+    cond do
+      # Its block fields are being drawn again, or its own session is gone
+      not SharedText.joined?(socket) or (fields == [] and block_fields?(assigns)) ->
+        send_update(socket.assigns.myself, event: "copy_entered", copy: copy, field: nil, entered?: false)
+        assign(socket, :entering_copy, %{copy: copy, fields: [nil]})
+
+      fields == [] ->
+        assign(socket, :entering_copy, nil)
+
+      true ->
+        assign(socket, :entering_copy, %{copy: copy, fields: fields})
+    end
+  end
+
+  defp block_fields?(%{has_blocks?: has_blocks?, form_blueprint: %{blocks: blocks}}), do: has_blocks? and blocks != []
+
+  defp drawn_block_fields(%{blocks_ready?: false}), do: []
+  defp drawn_block_fields(%{block_map: block_map}), do: for({field, _module, _rows, _opts} <- block_map, do: field)
+
+  defp copy_refused(socket) do
+    socket
+    |> Drafts.not_restored()
+    |> leave_copy()
+    |> push_event("b:alert", %{
+      title: gettext("The revision could not be opened"),
+      message: gettext("The form shows the entry as it is saved. Try again, or reload the page."),
+      type: "error"
+    })
+    |> Drafts.refresh()
+    |> take_waiting()
+  end
+
+  # The form shows the entry again, as it is saved now. What was done in the
+  # working copy stays in a draft of its own.
+  defp leave_copy(socket) do
+    if SharedText.copy?(socket) do
+      for %{name: field} <- socket.assigns.form_blueprint.blocks,
+          do: send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "leave_copy")
 
       socket
-      |> put_local_form(form)
-      |> disown_locked_assets(uncast)
-      |> assign(:uncast_fields, MapSet.union(uncast_fields(socket), MapSet.new(uncast)))
-      |> rebuild_preview_relations()
+      |> SharedText.store_copy()
+      |> read_entry_again()
+      |> SharedText.show_entry()
+      |> assign_refreshed_form()
+      |> join_text()
       |> assign_entry_for_blocks()
-      |> Drafts.unavailable_assets(unsent ++ unavailable)
-      |> Drafts.dirty()
-    end
-  rescue
-    error ->
-      Logger.warning("==> Form: could not take the fields another tab handed over: #{inspect(error.__struct__)}")
+      |> reset_block_entries()
+      |> clear_blocks_root_changesets()
+      |> force_svelte_remounts(:all)
+    else
       socket
+    end
   end
 
-  # What was typed in the rows and had not left the other tab. The
-  # rest of its work in them came through the edit session.
-  defp take_unsent_rows(socket, rows) do
-    case UnsavedRows.take_unsent(socket, rows) do
-      ^socket -> socket
-      socket -> socket |> put_rows_in_form() |> Drafts.dirty()
+  # A form in a working copy hears of no save (`take_saved_entry/2`)
+  defp read_entry_again(socket) do
+    socket = EntryRows.read_at(socket)
+
+    case fetch_entry(entry_source(socket), skip_blocks: true) do
+      {:ok, entry} -> assign_read_entry(socket, with_form_blocks(entry, socket.assigns.entry))
+      :not_found -> socket
     end
+  end
+
+  # What another tab of this editor's hands over, unless it is of content that has
+  # been replaced since that one was opened
+  defp take_handed(socket, handover, take_copy) do
+    inputs = (handover || %{})[:inputs] || []
+
+    case Drafts.content_of(socket, (handover || %{})[:draft]) do
+      nil -> socket |> take_copy.(handover) |> take_typed(%{inputs: inputs, number: nil, part?: false})
+      replaced -> take_typing(socket, Enum.map(inputs, &%{&1 | of: Drafts.typed_in(socket, replaced, &1.of)}), nil)
+    end
+  end
+
+  # Another tab of this editor's hands over the working copy it shows, or the page
+  # showed one that its old process still has: this form goes on in the copy's
+  # session
+  defp take_handed_copy(socket, %{copy: copy}) when is_binary(copy) do
+    case SharedText.take_copy(socket, copy) do
+      {:ok, socket} ->
+        revision = working_copy_revision(socket, %{"revision" => socket.assigns.working_copy})
+
+        socket
+        |> show_revision(revision)
+        |> join_text()
+        |> enter_copy(revision, open?: false)
+        |> force_svelte_remounts(:all)
+
+      :gone ->
+        socket
+    end
+  end
+
+  defp take_handed_copy(socket, _handover), do: socket
+
+  defp hand_over_tab(%{assigns: %{tab_release: %{to: to}}} = socket, inputs) do
+    Tabs.hand_over(to, %{inputs: inputs, copy: SharedText.copy_id(socket), draft: Drafts.token(socket)})
+    assign(socket, :tab_release, nil)
+  end
+
+  # A page that is back names its draft in the recovered form, and sends its
+  # typing after it. Both wait for a heavy entry's blocks.
+  defp take_waiting(%{assigns: %{blocks_ready?: false}} = socket), do: socket
+  defp take_waiting(%{assigns: %{entering_copy: %{}}} = socket), do: socket
+
+  defp take_waiting(%{assigns: assigns} = socket) do
+    token = assigns[:returned]
+    typed = assigns[:typed_waiting]
+    if token || typed, do: take_waiting(socket, Drafts.returned(socket, token), typed), else: socket
+  end
+
+  # The new entry it was for is saved, and the reply was lost. What the page
+  # holds goes with it: it is asked for that first, and leaves when all of it has
+  # come. What is typed from then on it takes along to the entry, and what no draft
+  # may hold.
+  defp take_waiting(socket, %{created: id}, nil) when not is_nil(id), do: ask_for_typing(socket)
+
+  defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id, streams: streams}, typed)
+       when not is_nil(id) do
+    inputs = Enum.map(typed.inputs, &%{&1 | of: &1.of || {:entry, id}})
+    {stored, apart} = socket |> apart(inputs) |> Enum.split_with(fn {_input, edits} -> stored?(edits, streams) end)
+    {kept, refused, failed} = Drafts.keep_apart(socket, apart)
+    kept = Enum.map(stored, &elem(&1, 0)) ++ kept
+    socket = assign(socket, :typed_waiting, nil)
+
+    cond do
+      # The database can be back while this page is here
+      failed != [] ->
+        tell_kept(socket, kept, refused ++ failed)
+
+      typed.part? ->
+        socket |> forget_typing(kept, refused) |> ask_for_typing()
+
+      true ->
+        path = schema.__admin_route__(:update, [id])
+        socket |> forget_typing(kept, refused, %{created: path}) |> push_navigate(to: path)
+    end
+  end
+
+  defp take_waiting(socket, returned, typed) do
+    streams = if returned, do: returned.streams, else: socket.assigns[:stored_streams] || %{}
+    socket = assign(socket, returned: nil, typed_waiting: nil, stored_streams: streams)
+
+    socket = if socket.assigns.tab_editing?, do: go_on(socket, returned), else: socket
+    if typed, do: take_typed(socket, typed), else: socket
+  end
+
+  # Not before the block fields are in the working copy the form shows
+  defp take_typed(%{assigns: %{entering_copy: %{}}} = socket, typed), do: add_typed(socket, :typed_waiting, typed)
+  defp take_typed(socket, typed), do: take_typing(socket, typed.inputs, typed.number)
+
+  # The working copy the page showed, when its old process does so still, or what of
+  # its draft no session works on
+  defp go_on(socket, %{copy: copy} = returned) when is_binary(copy) do
+    socket = take_handed_copy(socket, returned)
+    if SharedText.copy?(socket), do: Drafts.refresh(socket), else: go_on(socket, %{returned | copy: nil})
+  end
+
+  defp go_on(socket, %{draft: %{} = draft}) do
+    case Drafts.take(draft) do
+      {:ok, draft} -> restore_draft(socket, draft, unasked: true)
+      _ -> socket
+    end
+  end
+
+  defp go_on(socket, _returned), do: socket
+
+  # The page sends all that it holds, and what its widgets hold back
+  defp ask_for_typing(socket), do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
+
+  # The inputs one by one, as the events that would have brought them. `number`
+  # is the page's for the push they came in, nil when another tab sent them.
+  defp take_typing(%{assigns: %{tab_editing?: false}} = socket, inputs, _number),
+    do: keep_typing_apart(socket, apart(socket, inputs))
+
+  defp take_typing(socket, inputs, number) do
+    inputs = apart_from_copies(socket, inputs)
+
+    # Nothing goes from the form of an editor who may not write it any more, nor from
+    # one without a session
+    member = SharedText.member(socket)
+
+    if member && SharedText.may_edit?(member),
+      do: take_into_form(socket, inputs, number),
+      else: keep_typing_apart(socket, apart(socket, inputs))
+  end
+
+  # What was typed in a working copy goes in nothing but that, and what was typed in
+  # the entry in no copy. It is one of the entry's inputs then, as that is saved.
+  defp apart_from_copies(%{assigns: %{entry: %{id: id}}} = socket, inputs) do
+    shown = for page <- inputs |> Enum.map(& &1.page) |> Enum.uniq(), Drafts.shows?(socket, page), do: page
+    Enum.map(inputs, &if(&1.of || &1.page in shown, do: &1, else: %{&1 | of: {:entry, id}}))
+  end
+
+  defp take_into_form(socket, inputs, number) do
+    streams = socket.assigns[:stored_streams] || %{}
+    # An environment copy has replaced the content the page was opened on, or a
+    # settings screen shows another entry. What is there by the same names now is
+    # something else, so nothing is put in it.
+    {others, inputs} = Enum.split_with(inputs, & &1.of)
+
+    others =
+      for {_input, edits} = typed <- apart(socket, others), not stored?(edits, streams), do: typed
+
+    {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
+
+    {socket, apart} =
+      socket |> in_lists(main) |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
+
+    fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
+    {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
+    by_field = Enum.group_by(known, & &1.field)
+
+    for {field, inputs} <- by_field do
+      inputs = Enum.map(inputs, &Map.merge(&1, %{uid: &1.form, taken: Map.get(streams, ["blocks", field, &1.form], %{})}))
+      send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "take_inputs", inputs: inputs)
+    end
+
+    typed = %{fields: map_size(by_field), number: number, apart: apart ++ apart(socket, gone)}
+    socket |> add_typed(:typed_in_blocks, typed) |> typing_taken()
+  end
+
+  defp stored?([], _streams), do: false
+
+  defp stored?(edits, streams) do
+    Enum.all?(edits, fn {address, _value, stamps} ->
+      Enum.all?(stamps, fn {stream, sequence} -> (streams[address][stream] || 0) >= sequence end)
+    end)
+  end
+
+  # The page can send more before this has come through the block fields
+  defp add_typed(%{assigns: assigns} = socket, key, typed) do
+    earlier = assigns[key] || %{}
+
+    assign(
+      socket,
+      key,
+      Map.merge(earlier, typed, fn
+        :number, earlier, number -> [earlier, number] |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+        :fields, earlier, fields -> earlier + fields
+        :part?, earlier, part? -> earlier and part?
+        _inputs_or_apart, earlier, more -> earlier ++ more
+      end)
+    )
+  end
+
+  # The entry's own fields one by one, and after them the rows, with what was typed
+  # in one list together: the form is cast and drawn once for all of that. A page
+  # can come back with typing in a hundred rows.
+  defp in_lists(socket, inputs) do
+    lists = Enum.map(EntryRows.fields(socket), &to_string/1)
+
+    {rows, fields} =
+      inputs
+      |> TypedInput.in_order(EntryRows.lists(socket))
+      |> Enum.split_with(&(is_nil(&1.list) and hd(&1.path) in lists))
+
+    {changes, fields} = Enum.split_with(fields, & &1.list)
+
+    Enum.map(fields, &[&1]) ++
+      Enum.chunk_by(Enum.sort_by(rows ++ changes, & &1.stamp.sequence), &if(&1.list, do: &1.key, else: hd(&1.path)))
+  end
+
+  defp take_inputs(inputs, {socket, apart}, streams) do
+    drawn = socket.assigns[:rows]
+    {socket, apart, taken} = Enum.reduce(inputs, {socket, apart, []}, &take_input(&1, &2, streams))
+
+    case taken do
+      [] ->
+        {socket, apart}
+
+      [{_input, _placed, event} | _] ->
+        {:noreply, socket} = event |> with_shown(socket) |> validate(socket, drawn)
+        # The last input that is a part of a value has the others' parts too
+        lasts = Enum.uniq_by(taken, fn {_input, placed, _event} -> placed.address end)
+        lost = for {_input, placed, _event} <- lasts, not typed_in?(socket, placed), do: placed.address
+        lost = for {input, placed, _event} <- Enum.reverse(taken), placed.address in lost, do: input
+        {socket, apart ++ apart(socket, lost)}
+    end
+  end
+
+  defp take_input(input, {socket, apart, taken}, streams) do
+    placed = placed(socket, input)
+    had = get_in(streams, [Access.key(placed.address, %{}), input.stamp.stream]) || 0
+
+    cond do
+      had >= input.stamp.sequence ->
+        {socket, apart, taken}
+
+      # Which row it is in can't be told
+      not placed.named? ->
+        {socket, apart ++ apart(socket, [input]), taken}
+
+      input.list ->
+        {change_rows(socket, placed), apart, taken}
+
+      true ->
+        event = TypedInput.event(placed, socket.assigns.singular)
+        {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, placed, event} | taken]}
+    end
+  end
+
+  # A list's order, or a row taken out of it
+  defp change_rows(socket, input) do
+    drawn = socket.assigns[:rows]
+    socket = UnsavedRows.change(socket, TypedInput.edits(input), Map.take(input.stamp, [:stream, :sequence]))
+    changes = SharedText.row_changes(socket, EntryRows.fields(socket))
+    socket |> follow_changed_rows(drawn) |> apply_remote(changes) |> Drafts.dirty()
+  end
+
+  defp placed(socket, input), do: TypedInput.place(input, EntryRows.context(socket), socket.assigns.form.source)
+
+  # The same in the entry an input is of, as it is saved, when that isn't the form's
+  defp placed(socket, %{of: of} = input, entries) when of != nil do
+    case entries[of] do
+      nil -> placed(socket, input)
+      entry -> TypedInput.place(input, EntryRows.saved_context(socket, entry), Changeset.change(entry))
+    end
+  end
+
+  defp placed(socket, input, _entries), do: placed(socket, input)
+
+  # The page's own event would have the form's other inputs too, as they are
+  defp with_shown(event, %{assigns: %{schema: schema, singular: singular} = assigns} = socket) do
+    lists = Enum.map(EntryRows.fields(socket), &to_string/1)
+    shown = schema |> Drafts.main_params(assigns.form_blueprint, assigns.form.source) |> Map.drop(lists)
+
+    Map.update!(event, singular, fn typed ->
+      Map.merge(shown, typed, fn
+        # the languages of a field
+        _field, %{} = shown, %{} = typed -> Map.merge(shown, typed)
+        _field, _shown, typed -> typed
+      end)
+    end)
+  end
+
+  # A text that others may be typing in, in a document this page's is no part
+  # of, keeps what it has
+  defp typed_in?(socket, %{changed: [_labels, _values] = options}),
+    do: Enum.all?(options, fn {address, value} -> EntryRows.holds?(socket, address, value) end)
+
+  defp typed_in?(_socket, %{column?: false}), do: true
+  defp typed_in?(socket, %{address: ["rows" | _] = address, value: value}), do: EntryRows.holds?(socket, address, value)
+  defp typed_in?(socket, %{address: address, value: value}), do: SharedText.holds?(socket, address, value)
+
+  # Inputs that can't go into the form, as the page sent them, each with its edits
+  # as a draft has them
+  defp apart(socket, inputs) do
+    inputs = TypedInput.in_order(inputs, EntryRows.lists(socket))
+
+    entries =
+      for %{form: :main, of: of} when of != nil <- Enum.uniq_by(inputs, &{&1.form, &1.of}),
+          id = elem(of, tuple_size(of) - 1),
+          id != nil,
+          {:ok, entry} <- [Drafts.read_entry(socket, id)],
+          into: %{},
+          do: {of, entry}
+
+    Enum.map(inputs, &with_edits(socket, &1, entries))
+  end
+
+  defp with_edits(socket, %{form: :main, stamp: stamp} = input, entries) do
+    input = placed(socket, input, entries)
+    {input, for({address, value} <- TypedInput.edits(input), do: {address, value, %{stamp.stream => stamp.sequence}})}
+  end
+
+  defp with_edits(_socket, input, _entries), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
+
+  defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
+    do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()
+
+  defp block_inputs_taken(socket, _apart), do: socket
+
+  defp typing_taken(%{assigns: %{typed_in_blocks: %{fields: 0, number: number, apart: apart}}} = socket) do
+    socket = keep_typing_apart(socket, apart)
+    tell_received(socket, %{"push" => number})
+    socket = assign(socket, :typed_in_blocks, nil)
+    if apart == [], do: socket, else: Drafts.refresh(socket)
+  end
+
+  defp typing_taken(socket), do: socket
+
+  # The number of a push whose changes the session has by now. The changes of a
+  # push before it, to a block, can still be on their way there through the block
+  # field, so this goes after them, the way a block's own number does
+  # (`Block.Events`).
+  defp tell_received(socket, params) do
+    if number = SharedText.push_number(params),
+      do: send_update(__MODULE__, id: socket.assigns.id, event: "push_received", number: number)
+  end
+
+  # What can't go into the form goes to a draft that its editor is offered. The
+  # page lets go of what is stored there, and of nothing else: the rest is its
+  # to hold, also what another tab typed, and the editor is told.
+  defp keep_typing_apart(socket, []), do: socket
+
+  defp keep_typing_apart(socket, apart) do
+    {kept, refused, failed} = Drafts.keep_apart(socket, apart)
+    tell_kept(socket, kept, refused ++ failed)
+  end
+
+  defp tell_kept(socket, kept, left) do
+    if kept != [], do: Tabs.offer_copy()
+    socket = forget_typing(socket, kept, left)
+
+    if left == [],
+      do: socket,
+      # The page sends it again, and takes the alert away once it is stored
+      else:
+        push_event(socket, "b:alert", %{
+          id: "unstored",
+          title: gettext("Not saved"),
+          message: gettext("Recovery copy could not be saved — keep this editor open"),
+          type: "error"
+        })
+  end
+
+  # The page lets go of what is kept elsewhere, as it sent it, and holds `left`.
+  # `more` is what it has to know by then.
+  defp forget_typing(socket, inputs, left \\ [], more \\ %{}) do
+    sent = Enum.flat_map(inputs, & &1.sent)
+
+    forget = %{
+      forget: Enum.map(sent, & &1["key"]),
+      stamps: Enum.map(sent, & &1["stamp"]),
+      hold: Enum.flat_map(left, & &1.sent)
+    }
+
+    push_event(socket, "b:recovery", forget |> Map.put(:id, socket.assigns.id) |> Map.merge(more))
   end
 
   defp keep_omitted(socket, changeset, source, working_copy) when working_copy in [nil, false] do
@@ -8299,8 +8910,6 @@ defmodule BrandoAdmin.Components.Form do
     form = to_form(changeset)
     block_fields = if Keyword.get(opts, :blocks, true), do: socket.assigns.form_blueprint.blocks, else: []
 
-    restore_block_fields(socket, block_fields, changeset, source, working_copy, revision_entry)
-
     socket =
       if working_copy,
         do:
@@ -8308,13 +8917,16 @@ defmodule BrandoAdmin.Components.Form do
           |> SharedText.open_copy(working_copy)
           |> assign(:working_copy, working_copy["revision"])
           |> join_text()
+          |> enter_copy(revision_entry, open?: true, reread?: true)
           |> put_revision_locked_values(revised),
         else: socket |> leave_working_copy_locked_values(source) |> assign(:working_copy, nil)
 
+    # The block fields are in the session the copy goes to by then
+    restore_block_fields(socket, block_fields, changeset, source, working_copy, revision_entry)
     tell_transformers(socket, event: "drop_uploads")
 
     socket
-    |> put_local_form(form, if(source == :translation, do: :translation, else: :restore), opts[:rows])
+    |> put_local_form(form, if(source == :translation, do: :translation, else: :restore))
     |> put_assets_on_entry(changeset, assets)
     |> rebuild_preview_relations()
     |> disown_locked_assets()
@@ -8489,8 +9101,6 @@ defmodule BrandoAdmin.Components.Form do
               mutation: :mutation_type
             )
   defp save_entry(socket, context, mutation_type, singular, changeset, snapshot) do
-    user = socket.assigns.current_user
-
     case check_save(socket, changeset, snapshot) do
       {:ok, changeset} ->
         # Without a snapshot the browser may still have an earlier value.
@@ -8499,7 +9109,7 @@ defmodule BrandoAdmin.Components.Form do
           not SharedText.may_save?(socket, snapshot) -> {:error, :forbidden}
           snapshot[:unavailable?] -> {:error, :text_unavailable}
           not SharedText.holds_turn?(snapshot) -> {:error, :try_again}
-          true -> apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)])
+          true -> write_entry(socket, context, mutation_type, singular, changeset, snapshot)
         end
 
       error ->
@@ -8513,6 +9123,23 @@ defmodule BrandoAdmin.Components.Form do
       if error.postgres[:code] in [:deadlock_detected, :serialization_failure],
         do: {:error, :try_again},
         else: reraise(error, __STACKTRACE__)
+  end
+
+  defp write_entry(socket, context, mutation_type, singular, changeset, snapshot) do
+    user = socket.assigns.current_user
+    changeset = Drafts.collect(socket, changeset, mutation_type, Map.keys(snapshot[:versions] || %{}))
+
+    case apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)]) do
+      {:error, %Changeset{} = refused} -> {:error, Drafts.refusal(refused, mutation_type)}
+      result -> result
+    end
+  end
+
+  # This page's first save went through, and its reply was lost, or another
+  # one was quicker. What has been typed since is on offer in the entry.
+  defp open_saved_entry(%{assigns: %{schema: schema}} = socket, id) do
+    if session = EditSession.whereis(SharedText.session_ref(socket.assigns)), do: EditSession.flush(session)
+    {:noreply, push_navigate(socket, to: schema.__admin_route__(:update, [id]))}
   end
 
   defp check_save(_, _, %{refusal: reason}), do: {:error, reason}
@@ -11100,25 +11727,25 @@ defmodule BrandoAdmin.Components.Form do
 
   defp send_target_to_blocks(socket, _entry_params, _rest), do: socket
 
-  defp validate(params, socket, recovery?) do
-    # This is also the recovery event for the main form, and it is what
-    # rebuilds the entry from the recovered params — see
-    # `maybe_finish_live_preview_recovery/1`.
+  defp validate(params, socket) do
+    drawn = socket.assigns[:rows]
+    validate(params, take_row_event(socket, params, row_target(socket, params["_target"])), drawn)
+  end
+
+  # What `params` changes in the rows has been taken, since they were as `drawn`
+  defp validate(params, socket, drawn) do
     socket = socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params)
     schema = socket.assigns.schema
     entry = socket.assigns.entry
     singular = socket.assigns.singular
 
-    drawn = socket.assigns[:rows]
-    socket = take_validated_rows(socket, params, recovery?)
     previous = socket.assigns.form.source
     target = target_field(socket, singular, params["_target"])
     entry_params = Map.get(params, singular)
     entry_or_default = entry || struct(schema)
 
-    offline = if recovery?, do: offline_inputs(params)
     identity = SharedText.identity(params)
-    purpose = {:validate, params, offline, identity}
+    purpose = {:validate, params, identity}
 
     {changeset, echoed, snapshot} =
       cast_entry_edit(socket, entry_or_default, entry_params, target, superuser?(socket), purpose)
@@ -11134,22 +11761,15 @@ defmodule BrandoAdmin.Components.Form do
       identity: identity
     }
 
-    socket = if recovery?, do: socket, else: take_local_edit(socket, previous, changeset, echoed, target, entry_params)
+    socket = take_local_edit(socket, previous, changeset, echoed, target, entry_params)
     revealed = SharedText.accept(snapshot, changeset, edit)
 
     changeset =
       if revealed == [], do: changeset, else: cast_remote(socket, changeset, revealed, build_asset_fk_map(schema))
 
-    # The recomputed form is assigned before the `_target` branch, and that
-    # placement is load-bearing. Form *recovery* pushes this same event with a
-    # `_target` naming the first non-hidden input in the form — which here is
-    # the `image_editor_upload` file input a few lines into the markup, not an
-    # entry field (LiveView's `pushFormRecovery` in `view.ts`, and
-    # `decode_merge_target/1` in `channel.ex`). Assigning inside the
-    # `[^singular | rest]` branch meant every recovered value was recomputed and
-    # then dropped, so a reconnect silently restored nothing.
+    # Whatever the target: one can be an input that is no field of the entry
     row_control? = row_control?(socket, params["_target"])
-    delivery = validation_delivery(target, recovery?, row_control?)
+    delivery = validation_delivery(target, row_control?)
     socket = socket |> put_form(to_form(changeset, []), delivery) |> broadcast_dirty_fields() |> Drafts.dirty()
     socket = follow_changed_rows(socket, drawn)
 
@@ -11169,9 +11789,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # A language change refreshes selects from the form they just took.
-  # Recovery and row controls need the new DOM with the response too.
-  defp validation_delivery(target, recovery?, row_control?) do
-    if recovery? or row_control? or target == :language, do: :now, else: :edit
+  # Row controls need the new DOM with the response too.
+  defp validation_delivery(target, row_control?) do
+    if row_control? or target == :language, do: :now, else: :edit
   end
 
   defp row_list_target?(socket, [name | _]), do: Enum.any?(EntryRows.fields(socket), &(Atom.to_string(&1) == name))

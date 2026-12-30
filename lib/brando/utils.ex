@@ -342,6 +342,34 @@ defmodule Brando.Utils do
   # of any map members
   def stringify_keys([head | rest]), do: [stringify_keys(head) | stringify_keys(rest)]
   def stringify_keys(not_a_map), do: not_a_map
+
+  @doc """
+  `value`, the params of an event, without the null characters in its texts:
+  PostgreSQL has no place for them.
+
+  ## Examples
+
+      iex> without_null_characters(%{"page" => %{"title" => "Pas\0ted", "tags" => ["a\0", "b"]}})
+      %{"page" => %{"title" => "Pasted", "tags" => ["a", "b"]}}
+
+  """
+  def without_null_characters(value), do: if(null_character?(value), do: drop_null_characters(value), else: value)
+
+  defp null_character?(value) when is_binary(value), do: String.contains?(value, <<0>>)
+  defp null_character?(value) when is_list(value), do: Enum.any?(value, &null_character?/1)
+
+  defp null_character?(value) when is_map(value) and not is_struct(value),
+    do: Enum.any?(value, fn {_key, value} -> null_character?(value) end)
+
+  defp null_character?(_value), do: false
+
+  defp drop_null_characters(value) when is_binary(value), do: String.replace(value, <<0>>, "")
+  defp drop_null_characters(value) when is_list(value), do: Enum.map(value, &drop_null_characters/1)
+
+  defp drop_null_characters(value) when is_map(value) and not is_struct(value),
+    do: Map.new(value, fn {key, value} -> {key, drop_null_characters(value)} end)
+
+  defp drop_null_characters(value), do: value
   defp stringify_key(key) when is_atom(key), do: Atom.to_string(key)
   defp stringify_key(key), do: key
 

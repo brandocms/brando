@@ -105,6 +105,212 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
     assert service.option_labels["option_1"] == "Website"
   end
 
+  test "typing in a field while offline is in that field, wherever it is by then", %{conn: conn, form: form} do
+    {view, html} = open(conn, form.id)
+    kill_live(view)
+    typed = for {index, label} <- [{0, "Name"}, {2, "Your message"}], do: {"form[fields][#{index}][label]", label}
+    form.fields |> hd() |> Repo.delete!()
+
+    {view, _html} = open(conn, form.id)
+    page_returns(view, html, "form_form", for({name, value} <- typed, do: typed_in_form(html, name, value)))
+    labels = fn -> view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields"]) end
+
+    assert Map.new(labels.(), fn {_, field} -> {field["key"], field["label"]} end) == %{
+             "email" => "Email",
+             "message" => "Your message"
+           }
+  end
+
+  # An option has nothing in the page to tell it by but the value it had
+  describe "typing in the options of a field while offline" do
+    setup %{conn: conn, form: form, current_user: user} do
+      rows = for {value, label} <- [{"web", "Website"}, {"app", "App"}], do: %{"value" => value, "label" => label}
+      {:ok, _} = with_options(form, rows, user)
+      {view, html} = open(conn, form.id)
+      kill_live(view)
+      {:ok, html: html}
+    end
+
+    defp with_options(form, rows, user) do
+      options = Map.new(Enum.with_index(rows), fn {row, index} -> {to_string(index), row} end)
+      select = %{"key" => "service", "type" => "select", "label" => "Service"}
+      id = Enum.find_value(load(form.id).fields, &(&1.key == "service" && &1.id))
+      select = if id, do: Map.put(select, "id", id), else: select
+      field = Map.merge(select, %{"option_rows_present" => "1", "option_rows" => options})
+      Forms.update_form(form.id, %{"fields" => [field]}, user)
+    end
+
+    defp typed_in_option(html, index, name, value),
+      do: typed_in_form(html, "form[fields][0][option_rows][#{index}][#{name}]", value)
+
+    defp options(form), do: form.id |> load() |> Map.get(:fields) |> hd() |> Map.take([:option_values, :option_labels])
+
+    test "is in them, in whatever order they are by then", c do
+      colleagues = for value <- ~w(app print web), do: %{"value" => value, "label" => String.upcase(value)}
+      {:ok, _} = with_options(c.form, colleagues, c.current_user)
+      {view, _html} = open(c.conn, c.form.id)
+
+      typed = [
+        typed_in_option(c.html, 0, "value", "site"),
+        typed_in_option(c.html, 0, "label", "Site, offline"),
+        typed_in_option(c.html, 1, "label", "App, offline")
+      ]
+
+      page_returns(view, c.html, "form_form", typed)
+      refute_push_event(view, "b:alert", %{}, 0)
+      save(view)
+
+      assert options(c.form) == %{
+               option_values: ["app", "print", "site"],
+               option_labels: %{"app" => "App, offline", "print" => "PRINT", "site" => "Site, offline"}
+             }
+    end
+
+    test "is in the option it was in as its value is typed letter by letter", c do
+      {view, _html} = open(c.conn, c.form.id)
+
+      names = fn ->
+        view |> render() |> Floki.parse_document!() |> Floki.attribute("[data-option]", "data-option-name")
+      end
+
+      assert names.() == ["web", "app"]
+
+      for value <- ["s", "si", "app-2"] do
+        path = ["form", "fields", "0", "option_rows", "0", "value"]
+        params = view |> render() |> form_params("#form_form_form") |> put_in(path, value) |> Map.put("_target", path)
+        view |> element("#form_form_form") |> render_change(params)
+        assert view |> render() |> form_params("#form_form_form") |> get_in(path) == value
+        assert names.() == ["web", "app"]
+      end
+    end
+
+    # As a page from before the options told which they were
+    test "stays with the page when it doesn't say which option it is in", c do
+      {view, _html} = open(c.conn, c.form.id)
+
+      typed =
+        for {name, value} <- [{"value", "site"}, {"label", "Site, offline"}],
+            do: Map.put(typed_in_option(c.html, 0, name, value), "rows", nil)
+
+      page_returns(view, c.html, "form_form", typed)
+      assert_push_event(view, "b:recovery", %{forget: [], hold: ^typed})
+      shown = view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows", "0"])
+      assert shown == %{"value" => "web", "label" => "Website"}
+    end
+
+    test "is offered when its option is gone", c do
+      {:ok, _} = with_options(c.form, [%{"value" => "app", "label" => "App"}], c.current_user)
+      {view, _html} = open(c.conn, c.form.id)
+
+      typed =
+        for {name, value} <- [{"value", "site"}, {"label", "Site, offline"}], do: typed_in_option(c.html, 0, name, value)
+
+      page_returns(view, c.html, "form_form", typed)
+      keys = Enum.map(typed, & &1["key"])
+      assert_push_event(view, "b:recovery", %{forget: ^keys, hold: []})
+      shown = view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+      assert shown == %{"0" => %{"value" => "app", "label" => "App"}}
+
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert view |> element("[data-testid=draft-panel]") |> render() =~ "Site, offline"
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      settle(view)
+      save(view)
+
+      assert options(c.form) == %{
+               option_values: ["app", "site"],
+               option_labels: %{"app" => "App", "site" => "Site, offline"}
+             }
+    end
+
+    test "is taken once, when the page is back again before it has heard so", c do
+      typed = [typed_in_option(c.html, 0, "label", "Site, offline"), typed_in_option(c.html, 0, "value", "site")]
+
+      Enum.reduce(1..2, c.html, fn _, page ->
+        {view, _html} = open(c.conn, c.form.id)
+        page_returns(view, page, "form_form", typed)
+        assert_push_event(view, "b:recovery", %{stored: _})
+        refute has_element?(view, "[data-testid=draft-notice]")
+        page = render(view)
+        shown = page |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+
+        assert shown == %{
+                 "0" => %{"value" => "site", "label" => "Site, offline"},
+                 "1" => %{"value" => "app", "label" => "App"}
+               }
+
+        kill_live(view)
+        page
+      end)
+    end
+
+    # Two options can't have one value
+    test "is offered beside the options when the value it was given is another one's", c do
+      typed =
+        for {name, value} <- [{"label", "Web app, offline"}, {"value", " app"}],
+            do: typed_in_option(c.html, 0, name, value)
+
+      for colleagues <- [~w(web app), ~w(app)] do
+        rows = for value <- colleagues, do: %{"value" => value, "label" => String.upcase(value)}
+        {:ok, _} = with_options(c.form, rows, c.current_user)
+        before = options(c.form)
+        view = back_and_restored(c, typed, "Web app, offline")
+        assert view |> element(".loose-rows") |> render() =~ "Web app, offline"
+        save(view)
+        assert options(c.form) == before
+      end
+    end
+
+    test "is offered with its label when its value was cleared", c do
+      before = options(c.form)
+
+      typed =
+        for {name, value} <- [{"value", ""}, {"label", "Site, offline"}], do: typed_in_option(c.html, 0, name, value)
+
+      view = back_and_restored(c, typed, "Site, offline")
+      assert view |> element(".loose-rows") |> render() =~ "Site, offline"
+      save(view)
+      assert options(c.form) == before
+    end
+
+    test "is offered when all it has is the value of another one", c do
+      before = options(c.form)
+      view = back_and_restored(c, [typed_in_option(c.html, 0, "value", "app")], "Typed in rows that are gone")
+      assert view |> element(".loose-rows") |> render() =~ "app"
+      save(view)
+      assert options(c.form) == before
+    end
+
+    test "is offered as an option taken out when it was cleared", c do
+      typed = for name <- ["value", "label"], do: typed_in_option(c.html, 0, name, "")
+      c |> back_and_restored(typed, "app") |> save()
+      assert options(c.form) == %{option_values: ["app"], option_labels: %{"app" => "App"}}
+    end
+
+    # The page lets go of what is on offer, and the options are as they were
+    # until its editor restores it
+    defp back_and_restored(c, typed, offered) do
+      {view, _html} = open(c.conn, c.form.id)
+
+      shown = fn ->
+        view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+      end
+
+      before = shown.()
+      page_returns(view, c.html, "form_form", typed)
+      keys = typed |> Enum.map(& &1["key"]) |> Enum.sort()
+      assert_push_event(view, "b:recovery", %{forget: [_ | _] = forgotten, hold: []})
+      assert Enum.sort(forgotten) == keys
+      assert shown.() == before
+
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert view |> element("[data-testid=draft-panel]") |> render() =~ offered
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      settle(view)
+      view
+    end
+  end
+
   # The options are inputs of the row's changeset, which makes two columns of
   # them. An emptied list is what a field without options starts with.
   test "a field whose only option is blanked has none", %{conn: conn, form: form, current_user: user} do

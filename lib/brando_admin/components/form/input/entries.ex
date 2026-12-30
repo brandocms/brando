@@ -671,6 +671,8 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
       id={"#{@assoc_identifier.id}-entry"}
       data-id={@identifier && @identifier.id}
       data-key={SubformHelpers.row_key(@assoc_identifier)}
+      data-row-key={SubformHelpers.row_key(@assoc_identifier)}
+      data-row-name={SubformHelpers.row_name(@assoc_identifier)}
       data-label={if @identifier, do: Brando.Content.Identifier.title_text(@identifier), else: IdentifierRow.masked_label()}
       class={[
         "draggable",

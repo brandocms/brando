@@ -165,12 +165,15 @@ defmodule E2eProject.Projects.Client do
       tab gettext("Content") do
         fieldset do
           input :name, :text, label: t("Name")
+          # A card has one too
+          input :slug, :text, label: "Address"
 
           inputs_for :inline_rows do
             cardinality :many
             style {:transformer, :cover}
 
             input :title, :text, label: t("Title")
+            input :slug, :text, label: "Card address"
             input :label, :i18n_text
             input :description, :i18n_textarea
             input :notes, :code, debounce: "blur"
@@ -182,6 +185,28 @@ defmodule E2eProject.Projects.Client do
             input :featured, :checkbox
             input :size, :radios, options: &__MODULE__.size_options/2
             input :kind, :select, options: &__MODULE__.kind_options/2
+          end
+        end
+      end
+    end
+
+    # A new client with cards
+    form :transformer_create do
+      default_params %{"status" => "draft"}
+
+      tab gettext("Content") do
+        fieldset do
+          input :status, :status
+          input :name, :text, label: t("Name")
+          input :slug, :text, label: "Address"
+
+          inputs_for :inline_rows do
+            cardinality :many
+            style {:transformer, :cover}
+            default %{status: :draft}
+
+            input :title, :text, label: t("Title")
+            input :slug, :text, label: "Card address"
           end
         end
       end

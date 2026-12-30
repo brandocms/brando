@@ -82,28 +82,37 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   def authorize(member, form, access) do
     schema = member.entry.__struct__
     locked = LockedFields.keys(schema, member.form, access.superuser?)
-
-    offered =
-      for {key, input} <- member.fields.inputs,
-          key not in locked,
-          offered?(member.frontend, input),
-          not Visibility.hidden?(input.opts, form),
-          permitted?(key, access),
-          into: %{},
-          do: {key, input}
-
-    visible =
-      for {key, input} <- offered,
-          input.type != :password,
-          key not in access.protected,
-          not Sensitive.field?(schema, key),
-          leaf <- leaves(key, input, schema.__schema__(:type, key)),
-          into: %{},
-          do: {leaf, input}
-
+    member = Map.merge(member, %{access: access, locked: locked})
+    granted = granted(member)
+    offered = Map.reject(granted, fn {_key, input} -> Visibility.hidden?(input.opts, form) end)
     grants = rows(member, locked, access.superuser?)
-    Map.merge(member, %{access: access, locked: locked, visible: visible, offered: Map.keys(offered), rows: grants})
+    Map.merge(member, %{visible: shared(schema, offered, access), offered: Map.keys(offered), rows: grants})
   end
+
+  # The inputs this editor may write in, whether or not a condition hides them
+  defp granted(%{access: access} = member) do
+    for {key, input} <- member.fields.inputs,
+        key not in member.locked,
+        offered?(member.frontend, input),
+        permitted?(key, access),
+        into: %{},
+        do: {key, input}
+  end
+
+  # Without the ones whose value stays in the form it was typed in
+  defp shared(schema, inputs, access) do
+    for {key, input} <- inputs,
+        input.type != :password,
+        key not in access.protected,
+        not Sensitive.field?(schema, key),
+        leaf <- leaves(key, input, schema.__schema__(:type, key)),
+        into: %{},
+        do: {leaf, input}
+  end
+
+  @doc "`member` as if no condition hid an input: what the editor can have typed in before one did."
+  def without_conditions(%{entry: %schema{}, access: access} = member),
+    do: %{member | visible: shared(schema, granted(member), access)}
 
   # Embedded rows have grants of their own, by the same rules: the list has
   # to be on the form and open, and so does each input in it.
@@ -175,6 +184,14 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
       permitted?(key, member.access)
   end
 
+  @doc "Whether the editor may set the field `name`, which this form has no input for, through a control beside it."
+  def settable?(member, name, value) do
+    case Enum.find(member.fields.scalar, &(to_string(&1) == name)) do
+      nil -> false
+      key -> action?(member, key) and shareable?(member, key, value)
+    end
+  end
+
   def omitted(member) do
     fields = if member.frontend, do: member.fields.scalar, else: member.fields.declared
     fields -- member.offered
@@ -201,19 +218,8 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
     end
   end
 
-  # LiveView names the first input as a recovery target regardless of
-  # where the editor typed. Only the hook knows the actual input names.
-  def targets(member, params, _target, _path, offline) when is_list(offline) do
-    inputs =
-      for key <- Map.keys(member.visible),
-          Map.has_key?(params, to_string(Entry.parent(key))),
-          offline?(member, key, offline),
-          do: key
-
-    with_slugs(member, params, inputs, inputs)
-  end
-
-  def targets(member, params, target, path, nil) do
+  @doc "Which of a page's `params` its editor changed: `target`, and what a control changed without naming it."
+  def targets(member, params, target, path) do
     inputs =
       for key <- Map.keys(member.visible),
           field = Entry.parent(key),
@@ -224,8 +230,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
     with_slugs(member, params, inputs, List.wrap(target))
   end
 
-  # A generated slug has no input event of its own. A slug explicitly
-  # edited offline is a manual input even when its source changed too.
+  # A generated slug has no input event of its own.
   defp with_slugs(member, params, inputs, sources) do
     for {key, %{type: :slug} = input} <- member.visible,
         key not in inputs,
@@ -233,17 +238,6 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         Enum.any?(sources, &derived?(input, &1, member, key)),
         into: Map.new(inputs, &{&1, :input}),
         do: {key, :derived}
-  end
-
-  # Recovery names the actual input. A translated column has one
-  # input per language, and a multi-select posts repeated field[] values.
-  def offline?(_, _, []), do: false
-
-  def offline?(member, key, names) do
-    name = member.entry.__struct__.__naming__().singular <> Enum.map_join(Entry.path(key), &"[#{&1}]")
-
-    name in names or
-      (is_atom(key) and (name <> "[]") in names and match?({:array, _}, member.entry.__struct__.__schema__(:type, key)))
   end
 
   # A custom control may send the whole form without a target. It

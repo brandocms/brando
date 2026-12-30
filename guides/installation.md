@@ -683,9 +683,10 @@ The two sizes bound incoming frames and messages split over several frames
 before inflation. Keep **each size × the ratio at or below 200,000,000**
 bytes. Clients that do not negotiate compression send the full message
 under the same size limits. Allow room for the frame header and test the
-site's largest forms and initial recovery copies in both modes. An oversized
-recovery message can disconnect an editor repeatedly as the browser
-reconnects and tries to restore the form.
+site's largest forms in both modes. A reconnecting page sends the entry's form,
+without its blocks, and what was typed since the connection dropped. If that
+message is too large, the editor is disconnected again each time the browser
+tries.
 
 Before enabling compression, test local LiveView uploads in real browsers,
 including those on the site's public pages. Try both the largest and the

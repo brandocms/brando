@@ -3988,25 +3988,7 @@ defmodule E2EFixtureController do
     user = get_admin_user()
     Brando.Authorization.Boundary.put_scope(Brando.Authorization.Scope.current(user))
     identity = Drafts.identity(schema, entry_id, user.id)
-    drafts = Drafts.list(identity)
-
-    import Ecto.Query, only: [from: 2]
-
-    storage =
-      identity
-      |> Enum.reduce(Drafts.EntryDraft, fn
-        {key, nil}, query -> from d in query, where: is_nil(field(d, ^key))
-        {key, value}, query -> from d in query, where: field(d, ^key) == ^value
-      end)
-      |> Repo.all()
-      |> Enum.map(
-        &%{
-          id: &1.id,
-          generation: &1.generation,
-          empty: &1.payload == %{},
-          resolved: !!&1.resolved_at
-        }
-      )
+    %{drafts: drafts, copies: copies} = Drafts.offers(identity)
 
     counts =
       Map.new(
@@ -4021,9 +4003,13 @@ defmodule E2EFixtureController do
 
     json(conn, %{
       entry: entry,
-      drafts: Enum.map(drafts, & &1.payload),
-      counts: counts,
-      storage: storage
+      drafts:
+        for draft <- drafts do
+          edits = for edit <- draft.edits, do: %{address: edit.address, value: edit.value}
+          %{id: draft.id, edits: edits}
+        end,
+      copies: length(copies),
+      counts: counts
     })
   end
 
@@ -4034,27 +4020,7 @@ defmodule E2EFixtureController do
     user = get_admin_user()
     Brando.Authorization.Boundary.put_scope(Brando.Authorization.Scope.current(user))
     {:ok, entry} = Brando.Blueprint.EntryQuery.get(Pages.Page, String.to_integer(id))
-    blueprint = Pages.Page.__form__(:default)
-
-    socket = %Phoenix.LiveView.Socket{
-      assigns: %{schema: Pages.Page, form_blueprint: blueprint}
-    }
-
-    blocks = %{"blocks" => Drafts.Params.snapshot(entry.entry_blocks)}
-
-    payload = %{
-      "main" =>
-        BrandoAdmin.Components.Form.Drafts.main_params(
-          socket,
-          Pages.Page.changeset(entry, %{}, user)
-        ),
-      "blocks" => blocks,
-      "transformers" => %{},
-      "modules" => Drafts.Modules.manifest(blocks)
-    }
-
-    identity = Drafts.identity(Pages.Page, entry.id, user.id)
-    version = Brando.Blueprint.Snapshot.get_current_version(Pages.Page)
+    payload = whole_copy(entry, %{}, user)
 
     # Reproduce the legacy data from A-Form: mounting fills owners, positional
     # sequences and default gallery overrides, without an editorial change.
@@ -4069,64 +4035,74 @@ defmodule E2EFixtureController do
       ref |> Ecto.Changeset.change(data: data) |> Repo.update!()
     end
 
-    for _ <- 1..14 do
-      {:ok, _} =
-        Drafts.write(
-          identity,
-          Ecto.UUID.generate(),
-          1,
-          payload,
-          Drafts.fingerprint(entry),
-          version
-        )
+    for _ <- 1..14, do: write_copy(entry, payload, user)
+
+    json(conn, %{ok: true})
+  end
+
+  # Whole copies of a new page, a minute apart, as an earlier release wrote them
+  def drafts(conn, %{"action" => "history"}) do
+    [beam | _] = Conn.get_req_header(conn, "user-agent")
+    Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
+    user = get_admin_user()
+    Brando.Authorization.Boundary.put_scope(Brando.Authorization.Scope.current(user))
+
+    for index <- 1..10 do
+      params = %{"title" => "Autumn campaign #{index}", "uri" => "autumn-campaign"}
+      copy = write_copy(%Pages.Page{}, whole_copy(%Pages.Page{}, params, user), user)
+      at = DateTime.add(copy.updated_at, -index * 60, :second)
+      copy |> Ecto.Changeset.change(updated_at: at) |> Repo.update!()
     end
 
     json(conn, %{ok: true})
   end
 
-  def drafts(conn, %{"action" => action}) do
+  # A saved page of `count` headings, each with its number
+  def drafts(conn, %{"action" => "long-page", "count" => count}) do
     [beam | _] = Conn.get_req_header(conn, "user-agent")
     Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
     user = get_admin_user()
     Brando.Authorization.Boundary.put_scope(Brando.Authorization.Scope.current(user))
-    identity = Drafts.identity(Pages.Page, nil, user.id)
-    [draft | _] = Drafts.list(identity)
+    header = Enum.find(Repo.all(Brando.Content.Module), &(&1.name["en"] == "Styled Header"))
 
-    case action do
-      "duplicates" ->
-        for _ <- 1..3 do
-          {:ok, _} =
-            Drafts.write(
-              identity,
-              Ecto.UUID.generate(),
-              1,
-              draft.payload,
-              draft.base_fingerprint,
-              draft.schema_version
-            )
-        end
+    {:ok, page} =
+      Pages.create_page(
+        %{title: "Long page", uri: "long-page", language: "en", status: "draft"},
+        user
+      )
 
-      "history" ->
-        Enum.each(1..10, fn index ->
-          payload = put_in(draft.payload, ["main", "title"], "Autumn campaign #{index}")
+    blocks =
+      for n <- 1..count,
+          do: Brando.Content.Seed.block(header, user, refs: %{"h1" => %{text: "Heading #{n}"}})
 
-          {:ok, copy} =
-            Drafts.write(
-              identity,
-              Ecto.UUID.generate(),
-              1,
-              payload,
-              draft.base_fingerprint,
-              draft.schema_version
-            )
+    {:ok, page} = Brando.Content.Seed.add_blocks(page, blocks, user)
+    json(conn, %{id: page.id})
+  end
 
-          copy
-          |> Ecto.Changeset.change(updated_at: DateTime.add(draft.updated_at, -index * 60, :second))
-          |> Repo.update!()
-        end)
-    end
+  # What a release before 0.55 kept of a page's form
+  defp whole_copy(page, params, user) do
+    blueprint = Pages.Page.__form__(:default)
+    blocks = if page.id, do: Drafts.Params.snapshot(page.entry_blocks), else: []
+    changeset = Pages.Page.changeset(page, params, user)
 
-    json(conn, %{ok: true})
+    %{
+      "main" =>
+        BrandoAdmin.Components.Form.Drafts.main_params(Pages.Page, blueprint, changeset),
+      "blocks" => %{"blocks" => blocks},
+      "transformers" => %{},
+      "modules" => Drafts.Modules.manifest(%{"blocks" => blocks})
+    }
+  end
+
+  defp write_copy(page, payload, user) do
+    identity = Drafts.identity(Pages.Page, page.id, user.id)
+    version = Brando.Blueprint.Snapshot.get_current_version(Pages.Page)
+    fingerprint = Drafts.fingerprint(page)
+
+    {:ok, copy} =
+      Drafts.write(identity, Ecto.UUID.generate(), 1, payload, fingerprint, version)
+
+    copy
   end
 
   def login_user(conn, user) do

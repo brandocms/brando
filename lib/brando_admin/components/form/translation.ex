@@ -460,7 +460,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       format_version: 1,
       schema_version: Brando.Blueprint.Snapshot.get_current_version(schema),
       base_fingerprint: Brando.Drafts.fingerprint(entry),
-      payload: Drafts.payload(blueprint, Drafts.main_params(socket, Ecto.Changeset.change(payload)), blocks)
+      payload: Drafts.payload(blueprint, Drafts.main_params(schema, blueprint, Ecto.Changeset.change(payload)), blocks)
     }
 
     # A block whose module no longer fits it (a leftover var or ref, a

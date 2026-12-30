@@ -1,7 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
 import { seededMedia } from '../../test-support/seededMedia'
-import { getPreviewFrame, syncLV, waitForPreviewReady } from '../../utils'
+import { entrySaved, getPreviewFrame, syncLV, waitForPreviewReady } from '../../utils'
 
 test.beforeEach(async ({ page }) => {
   expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
@@ -128,12 +128,11 @@ test('leaving after a clean save gives no unsaved changes warning', async ({ pag
   await name.fill('Clean save edited')
   await name.blur()
   await syncLV(page)
-  await page.evaluate(() => {
-    window.addEventListener('phx:b:draft-reset', event => { window.cleanSave = event.detail.clean }, { once: true })
-  })
+  const saved = entrySaved(page)
   await page.keyboard.press('ControlOrMeta+s')
-  await page.waitForFunction(() => window.cleanSave)
+  await saved
   await syncLV(page)
+  await expect(page.locator('.draft-pending')).toHaveCount(0)
 
   const dialogs = []
   page.on('dialog', dialog => { dialogs.push(dialog.type()); return dialog.accept() })

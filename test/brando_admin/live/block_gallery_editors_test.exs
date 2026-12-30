@@ -63,6 +63,18 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
         ends_with(c, a, a: "Mine", b: "Theirs")
       end
     end
+
+    # Nothing in the copy has the names the form gives them
+    @tag album: "ab", named: false
+    test "texts of a copy of a block stored without names are both kept", c do
+      {a, b} = editors(c)
+      hook_block(a, c, "duplicate_block", %{})
+      copy = %{c | uid: hd(blocks(a) -- [c.uid])}
+      await_selector(b, "#block-#{copy.uid} .gallery-object")
+      at_once(copy, [fn -> change(a, copy, {:title, 0, "Mine"}) end, fn -> change(b, copy, {:title, 1, "Theirs"}) end])
+      for view <- [a, b], do: await(fn -> shown(view, copy) == [a: "Mine", b: "Theirs"] end)
+      ends_with(copy, a, a: "Mine", b: "Theirs")
+    end
   end
 
   # What a page posts was drawn before it heard of the colleague's change

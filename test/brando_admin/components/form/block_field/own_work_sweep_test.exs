@@ -11,7 +11,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #     has: after another change to that, the list is as it is saved;
   #   * it holds nothing somebody else did, whatever kind of value it is, except
   #     what says which row or block something is in and what kind that is;
-  #   * the copies together have everything;
+  #   * the copies together have everything, and so have the drafts the session
+  #     stores of them, whoever puts theirs back first. What was in a block, or
+  #     in a row of one, when somebody took it out is in the others' drafts, as if
+  #     it were there, and comes back with it or is refused;
+  #   * a new block that was saved since is made as its draft has it, or refused;
   #   * what a save leaves is all of it, less what was stored, also when that is
   #     some of the blocks, or a working copy with changes of its own.
   #
@@ -36,6 +40,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.OwnWork
+  alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Ecto.Changeset
 
@@ -97,14 +102,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       was: was,
       saved: was,
       owners: %{},
+      touched: %{},
       last: %{},
       moves: [],
       binned: %{},
+      rows_lost: [],
+      twice: %{},
+      half: base,
       log: [],
       accounts: accounts
     }
 
-    Enum.reduce(1..@changes, start, &change(c, &1, &2))
+    Enum.reduce(1..@changes, start, fn n, state ->
+      state = change(c, n, state)
+      if n == div(@changes, 2), do: %{state | half: state.ops}, else: state
+    end)
   end
 
   defp change(c, n, state) do
@@ -114,13 +126,106 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     by = Authors.operation(who, :default, "#{who}:#{n}")
 
     with true <- op != nil, {:ok, ops} <- Ops.apply_op(state.ops, op, if(both?, do: {:merged, by}, else: by)) do
+      lost = rows_lost(c, state, ops, who, n)
+
       state
       |> Map.merge(%{log: [{who, op} | state.log], moves: moved(op, state.ops, ops) ++ state.moves})
+      |> Map.put(:rows_lost, lost ++ state.rows_lost)
       |> changed(leaves(c, ops), ops, {who, n}, op, both?)
     else
       _ -> state
     end
   end
+
+  # What the others had in the rows `who` took out, and don't have any more
+  defp rows_lost(c, state, ops, who, n) do
+    [before, now] = for ops <- [state.ops, ops], do: work(c, state, ops)
+
+    for other <- state.accounts -- [who],
+        has = before |> stored(other) |> draft_leaves(),
+        left = now |> stored(other) |> draft_leaves() |> by_ref_name(ops),
+        there = Map.reject(has, fn {part, _value} -> part in taken_parts(before, other) end),
+        newest = by_ref_name(there, state.ops),
+        {{uid, address} = part, value} <- has,
+        Ops.known?(ops, uid),
+        part in taken_parts(before, other) or row_gone?(address, block_diff(state.ops, uid), block_diff(ops, uid)),
+        [named] <- [Map.keys(by_ref_name(%{part => value}, state.ops))],
+        # What was typed in a ref is let go when more is typed in the next one of its name
+        value == Map.get(newest, named, value),
+        Map.fetch(left, named) != {:ok, value} and not no_data?(address, value) and not name?(address),
+        do: "#{who}'s change #{n} takes #{inspect(part)} from #{other}: #{inspect(value)}, not #{inspect(left[named])}"
+  end
+
+  # A ref is another one each time it is reset, and is told by its name
+  defp by_ref_name(leaves, ops) do
+    names =
+      for diff <- Map.values(ops.diffs) ++ for({_uid, bins} <- ops.row_bins, {_key, bin} <- bins, do: bin.diff),
+          %{"name" => name} = ref <- List.wrap((diff["block"] || diff)["refs"]),
+          name != nil,
+          into: %{},
+          do: {Ops.row_key(ref, "refs"), name}
+
+    Map.new(leaves, fn
+      {{uid, [{"refs", ref} | below]}, value} when is_map_key(names, ref) ->
+        {{uid, [{"refs", names[ref]} | below]}, value}
+
+      leaf ->
+        leaf
+    end)
+  end
+
+  # A ref without data has none, or says that it is empty
+  defp no_data?(address, value), do: value == nil and match?([{"refs", _ref}, "data", "data"], address)
+
+  # What a picture shows names it for whoever has changed something else in it
+  defp name?(address), do: match?([{_list, {field, _value}}, field], Enum.take(address, -2))
+
+  # What is kept of rows that were taken out, which nothing others do changes
+  defp taken_parts(work, who) do
+    for {uid, value} <- stored(work, who),
+        field <- value["fields"] || [],
+        field["taken"],
+        {part, _value} <- draft_leaves(%{uid => %{"fields" => [field]}}),
+        do: part
+  end
+
+  defp row_gone?(address, was, now) do
+    Enum.any?(rows_of(address), &(Ops.fetch_part(was, &1) != :error and Ops.fetch_part(now, &1) == :error))
+  end
+
+  defp block_diff(ops, uid), do: if(uid in ops.order, do: ops.diffs[uid]["block"] || %{}, else: ops.diffs[uid] || %{})
+
+  # The values of a draft by address. The order of a list is not one
+  defp draft_leaves(values) do
+    for {uid, value} <- values,
+        new = if(value["inserted"], do: [{[], value["inserted"]}], else: []),
+        fields = Enum.reject(value["fields"] || [], &is_map_key(&1, "was")),
+        {at, value} <- new ++ Enum.map(fields, &{loaded(&1["at"]), &1["value"]}),
+        {address, value} <- if(is_map(value), do: leaves_in(value, at, nil), else: [{at, value}]),
+        not match?([%{} | _], value) and is_binary(List.last(address)),
+        # Without a row of theirs in it, a list in a new block says nothing
+        value not in [nil, []] or address not in [["refs"], ["vars"], ["table_rows"]],
+        {address, value} = meta(address, value),
+        into: %{},
+        do: {{uid, Enum.map(address, &named/1)}, plain(value)}
+  end
+
+  # How a draft says what became of a selection's metas is not where they are
+  defp meta(["identifier_metas" | rest], value) do
+    value = if List.last(rest) != "removed", do: value
+    {["identifier_metas" | rest -- ~w(set merge replace value removed)], value}
+  end
+
+  defp meta(address, value), do: {address, value}
+
+  defp named({key, {name, value}}), do: {key, {name, to_string(value)}}
+  defp named(key), do: key
+
+  defp plain(value) when value in ["", [], %{}], do: nil
+  defp plain(value) when is_atom(value) and not is_boolean(value) and value != nil, do: to_string(value)
+  defp plain(value), do: value
+
+  defp loaded(at), do: Enum.map(at, &with([key, name, value] <- &1, do: {key, {name, value}}))
 
   defp moved(op, was, now) when elem(op, 0) == :move,
     do: [{elem(op, 1), Ops.neighbours(was.order, elem(op, 1)), Ops.neighbours(now.order, elem(op, 1))}]
@@ -128,14 +233,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp moved(_op, _was, _now), do: []
 
   defp changed(state, now, ops, {who, n}, op, both?) do
-    parts = for {part, _} <- Map.merge(state.was, now), state.was[part] != now[part], not hidden?(op, part), do: part
-
-    owners =
-      Enum.reduce(parts, state.owners, fn part, owners ->
-        before = if both? and state.was[part] != nil, do: Map.get(owners, part, MapSet.new()), else: MapSet.new()
-        Map.put(owners, part, MapSet.put(before, who))
-      end)
-
+    parts = changed_parts(state, now, op)
+    owners = state |> owners(parts, who, both?) |> Map.merge(came_apart(state, now))
     whole = set_whole(op, Enum.uniq(Map.keys(now) ++ Map.keys(state.owners)))
     owners = for part <- whole, into: owners, do: {part, MapSet.new([who])}
     # What a block that is gone held is changed no more, nor when it comes back
@@ -149,7 +248,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       end
 
     {owners, binned} = binned(op, state, owners)
-    %{state | ops: ops, was: now, owners: owners, last: last, binned: binned}
+    touched = for part <- parts, into: state.touched, do: {part, MapSet.put(state.touched[part] || MapSet.new(), who)}
+    twice = for {{_uid, address} = part, rows} <- now, pictures?(address), into: state.twice, do: {part, used_twice(rows)}
+    %{state | ops: ops, was: now, owners: owners, touched: touched, last: last, binned: binned, twice: twice}
+  end
+
+  defp owners(state, parts, who, both?) do
+    Enum.reduce(parts, state.owners, fn part, owners ->
+      before = if both? and state.was[part] != nil, do: Map.get(owners, part, MapSet.new()), else: MapSet.new()
+      Map.put(owners, part, MapSet.put(before, who))
+    end)
+  end
+
+  defp changed_parts(state, now, op) do
+    for {part, _} <- Map.merge(state.was, now),
+        state.was[part] != now[part],
+        not hidden?(op, part),
+        # What is in the pictures is as it was when only the list has another shape
+        not other_shape?(part, state.was, now) or List.last(elem(part, 1)) in [:rows, "gallery_objects"],
+        part <- [part | same_list(part)],
+        uniq: true,
+        do: part
   end
 
   # A block that comes back has the authors it had
@@ -167,6 +286,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp hidden?(op, {_uid, address}) do
     is_list(address) and List.last(address) == "identifier_id" and
       Enum.any?(values_set(op), fn {_uid, path, _value} -> List.last(path) == "link_type" end)
+  end
+
+  # The pictures that were one value are whose that was once they are rows
+  defp came_apart(state, now) do
+    for {{uid, [_ | _] = address} = part, _} <- now,
+        other_shape?(part, state.was, now),
+        {above, [{"gallery_objects", _} | _]} <- [Enum.split_while(address, &(not match?({"gallery_objects", _}, &1)))],
+        owners = state.owners[{uid, above ++ ["gallery_objects"]}],
+        into: %{},
+        do: {part, owners}
   end
 
   # What is set as one: variables without ids that share a key, and the data of
@@ -245,12 +374,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp sent(%{ops: ops}, %{uid: uid} = before, now) do
     wrap = if uid in ops.order, do: &%Page.Blocks{block: &1}, else: & &1
+    now = with_named_captions(now, before)
 
     case Ops.field_op(Changeset.change(wrap.(before)), Changeset.change(wrap.(now)), uid) do
       {:ok, op} -> op
       :error -> flunk("could not compare #{inspect(before)} and #{inspect(now)}")
     end
   end
+
+  # The form names captions that were stored without a name by their pictures, when
+  # one of them changes
+  defp with_named_captions(%{refs: [_ | _] = refs} = now, before) do
+    was = for %{data: %{data: %{gallery_object_overrides: captions}}} <- before.refs, do: captions
+    %{now | refs: Enum.map(refs, &name_captions(&1, was))}
+  end
+
+  defp with_named_captions(now, _before), do: now
+
+  defp name_captions(%{data: %{type: "gallery", data: %{gallery_object_overrides: [_ | _] = captions}}} = ref, was) do
+    name = fn caption ->
+      picture = Enum.find(rows(ref.gallery || %{}, :gallery_objects), &(to_string(&1.image_id) == caption.object_id))
+      %{caption | uid: caption.uid || GalleryObjectOverride.object_uid(picture || %{image_id: caption.object_id})}
+    end
+
+    if captions in was, do: ref, else: put_in(ref.data.data.gallery_object_overrides, Enum.map(captions, name))
+  end
+
+  defp name_captions(ref, _was), do: ref
 
   defp insert(c, state, parent) do
     params = block_params(c, c.content.())
@@ -322,7 +472,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     for(field <- fields, do: [field]) ++
       if type == "gallery",
-        do: each(data, :gallery_object_overrides, fn _ -> [[:title], [:alt], [:use_default_title]] end),
+        do: each(data, :gallery_object_overrides, fn _ -> [[:title], [:alt]] end),
         else: []
   end
 
@@ -339,6 +489,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp update(value, [], change), do: change.(value)
+
+  # An empty caption is the picture's own, which the editor's form says with it
+  defp update(%GalleryObjectOverride{} = caption, [last], change) when last in [:title, :alt] do
+    text = change.(caption, last, Map.get(caption, last))
+    Map.merge(caption, %{last => text, :"use_default_#{last}" => is_nil(text)})
+  end
 
   defp update(%{} = map, [last], change) when is_function(change, 3),
     do: Map.put(map, last, change.(map, last, Map.get(map, last)))
@@ -376,8 +532,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # The lists of a block, each with something to do to its rows
   defp lists(c, block, tag) do
-    List.flatten([table_rows(block, tag), identifiers(c, block), metas(block, tag), refs(c, block, tag)])
+    List.flatten([
+      variables(block),
+      table_rows(block, tag),
+      identifiers(c, block),
+      metas(block, tag),
+      refs(c, block, tag)
+    ])
   end
+
+  # An editor can delete one from a block, and fetch it from the module again. Of
+  # two with one key the other would have its name here.
+  defp variables(%{vars: [_ | _] = vars}),
+    do: if(vars == Enum.uniq_by(vars, & &1.key), do: [{[:vars], &List.delete_at(&1, 0)}], else: [])
+
+  defp variables(_block), do: []
 
   defp table_rows(%{table_rows: [row | _]}, tag) do
     cells = for var <- row.vars, do: %{var | id: nil, value: tag, table_row_id: nil}
@@ -386,8 +555,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp table_rows(_block, _tag), do: []
 
-  defp identifiers(c, %{block_identifiers: [_ | _]}),
-    do: [reordered([:block_identifiers], fn -> %BlockIdentifier{identifier_id: Enum.random(c.identifiers)} end)]
+  # The picker has an entry once
+  defp identifiers(c, %{block_identifiers: [_ | _] = picked}) do
+    case c.identifiers -- Enum.map(picked, & &1.identifier_id) do
+      [] -> [{[:block_identifiers], &Enum.reverse/1}, {[:block_identifiers], &tl/1}]
+      left -> [reordered([:block_identifiers], fn -> %BlockIdentifier{identifier_id: Enum.random(left)} end)]
+    end
+  end
 
   defp identifiers(_c, _block), do: []
 
@@ -404,7 +578,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
       [
         if(match?(%Gallery{}, ref.gallery), do: pictures(c, at), else: []),
-        if(type == "gallery", do: captions(c, at, ref, tag), else: []),
+        if(type == "gallery" and ref.data.data != nil, do: captions(c, at, ref, tag), else: []),
         if(c.kind == :media and ref.name == "it", do: media(at, type), else: []),
         {[:refs], &reset/1}
       ]
@@ -445,7 +619,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     change =
       Enum.random([
         &List.insert_at(&1 || [], :rand.uniform(length(&1 || []) + 1) - 1, row),
-        &List.delete_at(&1 || [], 0),
+        &List.delete_at(&1 || [], :rand.uniform(max(length(&1 || []), 1)) - 1),
         &Enum.reverse(&1 || [])
       ])
 
@@ -457,8 +631,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp caption(c, tag) do
     id = to_string(Enum.random(c.images))
-    uid = if c.kind != :old_captions, do: uid()
-    %GalleryObjectOverride{uid: uid, object_id: id, object_type: :image, title: tag, use_default_title: false}
+    %GalleryObjectOverride{uid: uid(), object_id: id, object_type: :image, title: tag, use_default_title: false}
   end
 
   ## What has to hold
@@ -477,12 +650,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       differ("the session's work made again", leaves(c, again), state.was),
       for({who, copy} <- copies, do: copy_problems(c, state, who, copy)),
       together_problems(c, state, again, Enum.map(copies, &elem(&1, 1))),
+      draft_problems(c, state),
+      taken_out_problems(c, state),
+      state.rows_lost,
+      rows_again_problems(c, state),
+      rows_out_problems(c, state),
+      two_added_problems(c, state),
       if(rem(run, 4) == 0, do: save_problems(c, state), else: []),
-      if(rem(run, 4) == 2, do: replaced_problems(c, state), else: [])
+      if(rem(run, 4) == 2, do: replaced_problems(c, state), else: []),
+      if(length(state.accounts) == 1, do: saved_early_problems(c, state), else: [])
     ]
 
     changes = state.log |> Enum.reverse() |> Enum.map(&inspect(&1, limit: 12, printable_limit: 200))
-    for problem <- List.flatten(found), do: {problem, changes}
+    for problem <- List.flatten(found), problem != nil, do: {problem, changes}
   end
 
   defp copy_problems(c, state, who, copied) do
@@ -492,10 +672,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     lacks =
       for {part, _owners} <- state.owners,
           own?.(part),
+          not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
+          not slot?(state.was, part),
           expected?(part, state, own?),
-          now <- [expected(part, state.was[part], state, own?)],
-          copy[part] != now and not entry_of_url?(part, copy),
-          do: "#{who} changed #{inspect(part)} to #{inspect(now)}, not #{inspect(copy[part])}"
+          [now, there] =
+            for(rows <- [expected(part, state.was[part], state, own?), copy[part]], do: told_apart(state, part, rows)),
+          there != now and not entry_of_url?(part, copy),
+          do: "#{who} changed #{inspect(part)} to #{inspect(now)}, not #{inspect(there)}"
 
     gone =
       for {{uid, :parent}, _} <- state.saved, there?(state.was, uid), not there?(copy, uid), do: "#{who} loses #{uid}"
@@ -508,6 +691,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [lacks, leaks(c, state, who, copied), gone, alone, lost]
   end
 
+  # A gallery with an image twice is one value here, and more than one account has
+  # changed it. Saved, its pictures have ids, and each copy has the texts its own
+  # account gave them (BlockField.OwnWorkTest).
+  defp shared_pictures?(state, {_uid, address} = part), do: pictures?(address) and touched_by(state, part) > 1
+
+  # When one of two that showed the same is gone again, nothing here says which: the
+  # names of the pictures without that image
+  defp told_apart(state, {uid, address} = part, names) do
+    alike = if listed?(part), do: state.twice[{uid, Enum.drop(address, -1)}]
+    if alike && names, do: filled(names -- alike), else: names
+  end
+
+  defp used_twice(rows) do
+    names = pictures(rows)
+    Enum.uniq(names -- Enum.uniq(names))
+  end
+
+  defp touched_by(state, {uid, address}) do
+    above = Enum.drop(address, -1)
+    by = for {{^uid, part}, by} <- state.touched, part == address or in_pictures?(part, above), who <- by, do: who
+    by |> Enum.uniq() |> length()
+  end
+
+  # What is in a slot that is empty again is the module's to say
+  defp slot?(leaves, {uid, [{"refs", _} = ref, "data", "data" | _]}), do: leaves[{uid, [ref, "data", "type"]}] == "media"
+  defp slot?(_leaves, _part), do: false
+
   # A link to an address has no entry. Whoever picked one, for a link somebody
   # else has just made one to an entry, has it as it was.
   defp entry_of_url?({uid, address}, copy) when is_list(address) do
@@ -519,14 +729,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # What is not the account's own is as it is saved or, in a block or a row that
   # isn't, as it is when nobody has given it a value
-  defp leaks(c, state, who, copied) do
+  defp leaks(c, state, who, copied, came_along? \\ fn _part, _value -> false end) do
     own? = fn part -> who in Map.get(state.owners, part, []) end
-    [saved, bare] = for ops <- [Ops.from_entry_blocks(c.rows), bare(copied)], do: leaves(c, ops)
+    [copy, saved, bare] = for ops <- [copied, Ops.from_entry_blocks(c.rows), bare(copied)], do: leaves(c, ops)
 
-    for {part, value} <- leaves(c, copied),
-        not own?.(part) and not own?.(told_by(part)) and not shape?(part),
-        value not in [saved[part], bare[part]],
-        do: "#{who} gets #{inspect(part)}: #{inspect(value)}"
+    leaked =
+      for {part, value} <- copy,
+          not own?.(part) and not own?.(told_by(part)) and not shape?(part),
+          not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
+          value not in [saved[part], bare[part]] and not came_along?.(part, value),
+          do: "#{who} gets #{inspect(part)}: #{inspect(value)}"
+
+    # In a gallery that is one value, a text says who typed it
+    texts =
+      for {part, [%{} | _] = rows} <- copy,
+          shared_pictures?(state, part),
+          text <- Enum.flat_map(rows, &Map.values/1),
+          other <- state.accounts -- [who],
+          is_binary(text) and String.starts_with?(text, "#{other}! "),
+          do: "#{who} gets #{inspect(part)}: #{inspect(text)}"
+
+    leaked ++ texts
   end
 
   # Whether a picture has its own title, or its default one, is told by the title
@@ -561,9 +784,309 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     for copies <- [copies, Enum.reverse(copies)],
         both = Enum.reduce(copies, %{}, &Map.merge(&2, changes(c, &1))),
-        {{uid, _address} = part, value} <- whole,
-        there?(state.was, uid) and not listed?(part) and both[part] != value,
+        {{uid, address} = part, value} <- whole,
+        there?(state.was, uid) and not listed?(part) and not pictures?(address) and both[part] != value,
         do: "together: #{inspect(part)} is #{inspect(both[part])}, not #{inspect(value)}"
+  end
+
+  # What each account has stored, put back on the saved rows by one after the
+  # other. What waits for a colleague's block is put back when that is there.
+  # One editor's blocks stand where they stood. Two who moved blocks about can
+  # have them in another order.
+  defp draft_problems(c, state) do
+    work = work(c, state, %{state.ops | row_bins: %{}})
+    drafts = for who <- state.accounts, do: {who, stored(work, who, &(not Map.get(&1, :gone?, false)))}
+
+    for drafts <- Enum.uniq([drafts, Enum.reverse(drafts)]) do
+      what = "the drafts of #{Enum.map_join(drafts, ", then ", &elem(&1, 0))}"
+      # As when their pages are back, and then what is left when they ask for it
+      {back, refused, lost} = put_back(c, drafts, c.rows, state.base, unasked: true)
+      moved? = length(drafts) == 1 and places(back) != places(state.ops)
+
+      [
+        differ(what, leaves(c, back), state.was),
+        for(uid <- refused, do: "#{what} have no place for #{inspect(uid)}"),
+        for(lost <- lost, do: "of #{what}, #{lost}"),
+        if(moved?, do: "#{what} give #{inspect(places(back))}", else: [])
+      ]
+    end
+  end
+
+  # Each block that was taken out, against the same with that undone
+  defp taken_out_problems(c, state) do
+    gone = work(c, state, state.ops)
+
+    for {_uid, %{by: by, uids: uids} = bin} <- state.ops.bins,
+        {:ok, undone} <- [Ops.apply_op(state.ops, {:restore, bin})],
+        there = work(c, state, undone),
+        who <- state.accounts -- [by],
+        {uid, value} <- stored(there, who),
+        uid in uids,
+        without_place(value) != without_place(stored(gone, who)[uid]),
+        do: "what #{who} had in #{uid}, which #{by} took out, is not all in their draft"
+  end
+
+  # Somebody takes out a picture or a variable, picks or fetches it again under the
+  # name it had, and takes that out too: the others' drafts have what they had
+  defp rows_again_problems(c, %{ops: ops} = state) do
+    for {uid, _marks} <- ops.authors,
+        Ops.known?(ops, uid),
+        {path, [%{} = row | left] = rows} <- lists_of(block_diff(ops, uid)),
+        rows == Enum.uniq_by(rows, &Ops.lasting_name(&1, List.last(path))),
+        who <- state.accounts do
+      again = left ++ [Map.drop(row, ["value", "value_boolean", "config" | if(row["key"], do: ["id"], else: [])])]
+      path = if uid in ops.order, do: ["block" | path], else: path
+
+      [{:list, rows, left}, {:list, left, again}, {:list, again, left}]
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(state, fn {list, n}, state ->
+        {:ok, now} = Ops.apply_op(state.ops, {:set_field, uid, path, list, nil}, by(who, "again#{n}"))
+        {rows_lost(c, state, now, who, "again #{n}"), %{state | ops: now}}
+      end)
+      |> elem(0)
+    end
+  end
+
+  defp lists_of(params) do
+    galleries =
+      for %{"gallery" => %{"gallery_objects" => objects}} = ref <- List.wrap(params["refs"]),
+          do: {[{:at, "refs", Ops.row_key(ref, "refs"), []}, "gallery", "gallery_objects"], objects}
+
+    [{["vars"], params["vars"]} | galleries]
+  end
+
+  defp by(who, n), do: Authors.operation(who, :default, "#{who}:#{n}")
+
+  # Each draft put back by itself, with what was in rows somebody took out
+  defp rows_out_problems(c, %{ops: ops} = state) do
+    work = work(c, state, ops)
+
+    for who <- state.accounts,
+        ops.row_bins != %{},
+        {_back, _refused, lost} = put_back(c, [{who, stored(work, who)}], c.rows, state.base),
+        lost <- lost,
+        do: "alone, #{lost}"
+  end
+
+  # Somebody puts two rows in a list, and somebody else takes one out, whose list it
+  # is then. A variable is the module's, and there is one of each
+  # (BlockField.RecoveryTest)
+  defp two_added_problems(c, %{ops: ops} = state) do
+    lists =
+      for {uid, block} <- shown_blocks(c, ops),
+          {path, [_ | _] = rows, new} <- lists_of(c, block),
+          do: {uid, path, rows, new}
+
+    with {uid, path, rows, new} <- random(lists) do
+      author = random(state.accounts)
+      remover = random([:dan | state.accounts] -- [author])
+      [one, two] = for n <- 1..2, do: new.(n)
+      path = if uid in ops.order, do: ["block" | path], else: path
+      set = &{:set_field, uid, path, {:list, &1, &2}, nil}
+      {:ok, ops} = Ops.apply_op(ops, set.(rows, rows ++ [one, two]), by(author, "added"))
+      {:ok, ops} = Ops.apply_op(ops, set.(rows ++ [one, two], rows ++ [two]), by(remover, "taken"))
+      rows_out_problems(c, %{state | ops: ops})
+    end
+  end
+
+  defp lists_of(c, block) do
+    copy = fn row, n, new ->
+      row |> Map.merge(%{"id" => nil}) |> Map.merge(Map.new(new, fn {key, name} -> {key, "#{name}-#{n}"} end))
+    end
+
+    refs = block["refs"] || []
+
+    in_gallery =
+      for %{"data" => %{"type" => "gallery", "data" => %{}}, "gallery" => %{"gallery_objects" => pictures}} = ref <- refs do
+        at = {:at, "refs", Ops.row_key(ref, "refs"), []}
+        images = c.images -- Enum.map(pictures, & &1["image_id"])
+        captions = ref["data"]["data"]["gallery_object_overrides"]
+
+        [
+          if(length(images) > 1,
+            do:
+              {[at, {:map, "gallery", ref["gallery"]}, "gallery_objects"], pictures,
+               &%{"image_id" => Enum.at(images, &1 - 1), "config" => %{"alt" => "new"}}}
+          ),
+          {[at, {:map, "data", ref["data"]}, "data", "gallery_object_overrides"], captions,
+           &copy.(hd(captions), &1, %{"uid" => "new", "title" => "new"})}
+        ]
+      end
+
+    rows = block["table_rows"] || []
+
+    cells =
+      for row <- Enum.take(rows, 1),
+          var <- row["vars"],
+          do: Map.merge(var, %{"id" => nil, "table_row_id" => nil, "value" => "new"})
+
+    [
+      {["table_rows"], rows, &copy.(%{"vars" => cells}, &1, %{"sync_uid" => "new"})},
+      {["refs"], refs, &copy.(Map.drop(hd(refs), ["gallery", "gallery_id"]), &1, %{"uid" => "new", "name" => "new"})}
+      | in_gallery |> List.flatten() |> Enum.reject(&is_nil/1)
+    ]
+  end
+
+  # After a restore, all of a draft is in the field or still on offer (`left`)
+  defp vanished(c, who, values, left, back) do
+    blocks = shown_blocks(c, back)
+    offered = draft_leaves(left)
+    names = saved_names(c.rows)
+
+    values_lost =
+      for {{uid, address} = part, value} <- draft_leaves(values),
+          not is_map_key(offered, part) and not typed_since?(address, values[uid], blocks[uid]),
+          address = in_shown(address, values[uid], blocks[uid]),
+          there = value_at(blocks[uid], address, names),
+          there != {:ok, value} and {there, value} != {:error, nil} and not no_data?(address, value),
+          not cell_of_two?(c, there, address) and not gallery_there?(blocks[uid], address),
+          do: "#{who}'s #{inspect(part)} is #{inspect(there)}, and #{inspect(value)} is not on offer"
+
+    structure_lost =
+      for {uid, value} <- values,
+          left[uid] == nil or Map.drop(left[uid], ["module", "fields"]) == %{},
+          lost <- structure_lost(value, uid, back),
+          do: "#{who}'s #{uid} #{lost}, and that is not on offer"
+
+    values_lost ++ structure_lost
+  end
+
+  defp structure_lost(%{"inserted" => _} = value, uid, back), do: moved_from(value, uid, back)
+  defp structure_lost(%{"removed" => true}, uid, back), do: if(Ops.known?(back, uid), do: ["is there"], else: [])
+  defp structure_lost(%{"place" => place}, uid, back), do: moved_from(place, uid, back)
+  defp structure_lost(_value, _uid, _back), do: []
+
+  defp moved_from(%{"parent" => parent}, uid, back) do
+    there? = Ops.known?(back, uid) and back.parents[uid] == parent
+    if there?, do: [], else: ["is not in #{inspect(parent)}"]
+  end
+
+  defp shown_blocks(c, ops) do
+    for block <- ops |> Settlement.snapshot(c.rows, Page.Blocks, :system) |> Enum.map(& &1["block"]),
+        block <- shown_tree(block),
+        into: %{},
+        do: {block["uid"], Map.replace_lazy(block, "refs", &Enum.map(&1 || [], fn ref -> named_captions(ref) end))}
+  end
+
+  defp named_captions(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
+    objects = (ref["gallery"] || %{})["gallery_objects"] || []
+    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, objects))
+  end
+
+  defp named_captions(ref), do: ref
+
+  defp shown_tree(block), do: [block | Enum.flat_map(block["children"] || [], &shown_tree/1)]
+
+  # Of two with one key it is not known which is which once their block has moved
+  defp cell_of_two?(c, there, address),
+    do: c.kind in [:same_cells, :same_key] and there != :error and Enum.any?(address, &match?({"vars", {"id", _}}, &1))
+
+  # The id of a gallery that is there itself says nothing
+  defp gallery_there?(block, address) do
+    {field, ref} = List.pop_at(address, -1)
+    field == "gallery_id" and match?({:ok, %{}}, value_at(block, ref ++ ["gallery"], %{}))
+  end
+
+  # What was typed in a saved ref, and again in one that took its place
+  defp typed_since?([{"refs", {"id", _}} | below] = address, %{"fields" => fields}, %{} = block) do
+    Enum.any?(fields, fn %{"at" => at} = field ->
+      match?([{"refs", {"uid", _}}], loaded(at)) and Enum.any?(field["typed"], &(loaded(&1) == below)) and
+        in_shown(loaded(at) ++ below, %{"fields" => [field]}, block) == address
+    end)
+  end
+
+  defp typed_since?(_address, _value, _block), do: false
+
+  # In a block that has moved a row is there without its id
+  defp value_at(nil, _address, _names), do: :error
+
+  defp value_at(block, address, names) do
+    Enum.find_value([address, Enum.map(address, &Map.get(names, &1, &1))], :error, fn address ->
+      case Enum.split_while(address, &(not match?({"gallery_object_overrides", _}, &1))) do
+        {_address, []} -> found(Ops.fetch_part(block, address))
+        {above, [{key, name} | below]} -> found(in_caption(Ops.fetch_part(block, above ++ [key]), name, below))
+      end
+    end)
+  end
+
+  defp found({:ok, value}), do: {:ok, plain(value)}
+  defp found(:error), do: nil
+
+  # A caption is named by its uid, or by its image as in the leaves (`names/3`)
+  defp in_caption({:ok, [_ | _] = captions}, name, below) do
+    named? = &({"uid", &1["uid"]} == name or names([&1], "gallery_object_overrides", nil) == [name])
+    with(%{} = caption <- Enum.find(captions, :error, named?), do: Ops.fetch_part(caption, below))
+  end
+
+  defp in_caption(_captions, _name, _below), do: :error
+
+  defp saved_names(rows) do
+    for {_uid, block} <- BlockIdentity.index(rows),
+        {key, field, list} <- [
+          {"refs", :uid, rows(block, :refs)},
+          {"vars", :key, rows(block, :vars) ++ Enum.flat_map(rows(block, :table_rows), & &1.vars)},
+          {"table_rows", :sync_uid, rows(block, :table_rows)},
+          {"gallery_objects", :image_id,
+           for(%{gallery: %Gallery{} = gallery} <- rows(block, :refs), do: gallery.gallery_objects)}
+        ],
+        row <- List.flatten(list),
+        into: %{},
+        do: {{key, {"id", to_string(row.id)}}, {key, {to_string(field), Map.get(row, field)}}}
+  end
+
+  # A ref that isn't there while another of its name is: what was typed in it is in
+  # that, and the rest as the module has it
+  defp in_shown([{"refs", _id} = ref | below] = address, value, %{"refs" => refs} = block) do
+    field = Enum.find(value["fields"] || [], &(loaded(&1["at"]) == [ref]))
+    twin = field && Enum.find(refs || [], &(&1["name"] == field["value"]["name"]))
+
+    cond do
+      Ops.fetch_part(block, [ref]) != :error or twin == nil -> address
+      Enum.any?(field["typed"], &List.starts_with?(below, loaded(&1))) -> [{"refs", Ops.row_key(twin, "refs")} | below]
+      true -> nil
+    end
+  end
+
+  defp in_shown(address, _value, _block), do: address
+
+  defp without_place(value), do: with(%{} <- value, do: Map.drop(value, ~w(after at place)))
+
+  defp work(c, state, ops) do
+    authors =
+      for {_state, gone, _by} <- Ops.taken_out(ops) ++ Enum.map(Ops.rows_out(ops), &Tuple.delete_at(&1, 3)),
+          reduce: ops.authors,
+          do: (all -> Map.merge(gone, all, fn _uid, a, b -> Map.merge(a, b) end))
+
+    Recovery.work(:blocks, ops, state.base, Recovery.saved_parts(c.rows, authors))
+  end
+
+  defp places(ops), do: {ops.order, Map.reject(ops.child_order, fn {_uid, children} -> children == [] end)}
+
+  defp stored(work, who, which? \\ fn _edit -> true end) do
+    for {["blocks", "blocks", uid], %{read: read} = edit} <- Map.get(work, {who, "default"}, %{}),
+        which?.(edit),
+        into: %{} do
+      {value, nil, nil} = read.()
+      {uid, value |> Jason.encode!() |> Jason.decode!()}
+    end
+  end
+
+  defp put_back(c, drafts, rows, ops, opts \\ []) do
+    {left, {ops, lost}} =
+      Enum.map_reduce(drafts, {ops, []}, fn {who, values}, {ops, lost} ->
+        {made, left} = Recovery.restore_parts(values, rows, ops, [account: {who, "default"}] ++ opts)
+        by = Authors.operation(who, :default, "#{who}:again")
+        ops = Enum.reduce(made, ops, fn {_uid, op}, ops -> elem(Ops.apply_op(ops, op, by), 1) end)
+        {{who, left}, {ops, lost ++ vanished(%{c | rows: rows}, who, values, left, ops)}}
+      end)
+
+    refused = for {who, values} <- left, uid <- Map.keys(values), do: {who, uid}
+
+    if refused == [] or (left == drafts and opts == []) do
+      {ops, refused, lost}
+    else
+      with {ops, refused, more} <- put_back(c, left, rows, ops), do: {ops, refused, lost ++ more}
+    end
   end
 
   # What a state has otherwise than the saved rows, by address
@@ -593,9 +1116,50 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       again = leaves(%{c | rows: stored}, Settlement.state(stored, left))
       [again, was] = for leaves <- [again, state.was], do: Map.drop(leaves, not_told_apart(c, stored, leaves))
       left = if what == :all, do: Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}"), else: []
-      left ++ differ("what is left when #{what} is stored", again, was)
+
+      left ++
+        differ("what is left when #{what} is stored", again, was) ++
+        if(what == :all, do: more(c, state, stored), else: [])
     end
   end
+
+  # A draft that is offered after all of it was saved gives nothing more, but for
+  # what was in rows that were taken out
+  defp more(c, state, stored) do
+    work = work(c, state, %{state.ops | row_bins: %{}})
+
+    for who <- state.accounts,
+        {uid, %{"inserted" => _} = value} <- stored(work, who, &(not Map.get(&1, :gone?, false))),
+        {ops, refused} = Recovery.restore(%{uid => value}, stored, Ops.from_entry_blocks(stored)),
+        {ops, refused} != {[], []},
+        do: "saved, #{who}'s new #{uid} still gives #{inspect({ops, refused}, limit: 30)}"
+  end
+
+  # A new block that was saved after half of the changes, by a save nobody heard
+  # of, is made as it was left, or its draft is refused
+  defp saved_early_problems(c, %{accounts: [who]} = state) do
+    rows = with(:invalid <- store(c, state.half), do: [])
+    there = Ops.from_entry_blocks(rows)
+
+    for {uid, %{"inserted" => _} = value} <- stored(work(c, state, state.ops), who),
+        Ops.known?(there, uid),
+        {back, [], _lost} <- [put_back(c, [{who, %{uid => value}}], rows, there)],
+        leaves = leaves(%{c | rows: rows}, back),
+        [again, was] = for(leaves <- [leaves, state.was], do: leaves |> of_block(uid) |> refs_by_name()),
+        do: differ("saved early, the new #{uid} is made again", again, was)
+  end
+
+  # A ref that was taken from the module again is in the one there was of its name
+  defp refs_by_name(leaves) do
+    for {{uid, address}, value} <- leaves, address != ["refs", :rows], into: %{} do
+      case address do
+        [{"refs", {_field, _id}} = ref | below] -> {{uid, [{"refs", leaves[{uid, [ref, "name"]}]} | below]}, value}
+        _ -> {{uid, address}, value}
+      end
+    end
+  end
+
+  defp of_block(leaves, uid), do: Map.filter(leaves, fn {{at, address}, _value} -> at == uid and address != :parent end)
 
   defp some_of(ops) do
     for({uid, diff} <- ops.diffs, diff != %{}, :rand.uniform(2) == 1, do: uid)
@@ -618,20 +1182,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp replaced_problems(c, state, rows, opened) do
     replaced = for who <- state.accounts, n <- 1..opened, do: "#{who}:#{n}"
     left = Settlement.after_copy(state.ops, replaced, state.base, rows)
-    own = for who <- state.accounts, do: {who, Settlement.state(rows, OwnWork.of(left, rows, who))}
     there = %{c | rows: rows}
     [stored, now] = for ops <- [Ops.from_entry_blocks(rows), Settlement.state(rows, left)], do: leaves(there, ops)
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
     changes =
-      for part <- parts -- not_told_apart(c, rows, state.was),
+      for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
           comparable?(c, state, stored, part),
           expected <- [if(Map.get(state.last, part, 0) > opened, do: state.was[part], else: stored[part])],
-          now[part] != expected and not entry_of_url?(part, now),
+          now[part] != expected and not entry_of_url?(part, now) and not started_since?(state, opened, part, now[part]),
           do: "on a copy's rows: #{inspect(part)} is #{inspect(now[part])}, not #{inspect(expected)}"
 
-    changes ++ for({who, copied} <- own, leak <- leaks(there, state, who, copied), do: "on a copy's rows: #{leak}")
+    came_along? = &(started_since?(state, opened, &1, &2) or came_back?(state, stored, &1, &2))
+    changes ++ Enum.flat_map(state.accounts, &replaced_leaks(there, state, left, &1, came_along?))
   end
+
+  defp replaced_leaks(there, state, left, who, came_along?) do
+    copied = Settlement.state(there.rows, OwnWork.of(left, there.rows, who))
+    for leak <- leaks(there, state, who, copied, came_along?), do: "on a copy's rows: #{leak}"
+  end
+
+  # A gallery that was started since came with what it is for, which is as it was
+  defp started_since?(state, opened, {uid, address} = part, value) when is_list(address) do
+    {field, above} = List.pop_at(address, -1)
+
+    field == "config_target" and value == state.was[part] and value == state.saved[part] and
+      Map.get(state.last, {uid, above ++ ["gallery_objects", :rows]}, 0) > opened
+  end
+
+  defp started_since?(_state, _opened, _part, _value), do: false
+
+  # The list of a gallery that somebody has changed since is as they had it, with
+  # a caption that the copy took out (`Settlement.known_rows/3`)
+  defp came_back?(state, stored, {uid, address} = part, value) when is_list(address) do
+    out? = &(is_map_key(state.saved, {uid, &1}) and not is_map_key(stored, {uid, &1}))
+    value == state.saved[part] and Enum.any?(rows_of(address), out?)
+  end
+
+  defp came_back?(_state, _stored, _part, _value), do: false
 
   # A value of a block and rows that are there in all three. In a slot, a change
   # brings along the kind of data it was made in. A block that was put in one the
@@ -643,14 +1231,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       (c.kind != :media or "data" not in address) and (parent == :root or there?(stored, parent))
   end
 
-  # A stored move gives a block new rows. Which of two with one key was changed
-  # is not known in them, and the change is not made again.
+  # A stored move gives a block new rows, and a change to one of two cells with
+  # one key gives their row new cells. Which of two with one key was changed is
+  # not known in them, and the change is not made again.
   defp not_told_apart(%{kind: kind} = c, rows, leaves) when kind in [:same_key, :same_cells] do
     moved = Ops.rewritten(Ops.from_entry_blocks(c.rows), Ops.from_entry_blocks(rows))
-    for {{uid, _address} = part, _value} <- leaves, uid in moved, do: part
+    kept = cells(rows)
+    new = for {row, cells} <- cells(c.rows), Map.get(kept, row, cells) != cells, do: row
+
+    for {{uid, address} = part, _value} <- leaves,
+        uid in moved or cell_of?(new, uid, address),
+        do: part
   end
 
   defp not_told_apart(_c, _rows, _leaves), do: []
+
+  defp cell_of?(rows, uid, [{"table_rows", row} | _]), do: {uid, row} in rows
+  defp cell_of?(_rows, _uid, _address), do: false
+
+  defp cells(rows) do
+    for {uid, block} <- BlockIdentity.index(rows), row <- rows(block, :table_rows), into: %{} do
+      {{uid, {"sync_uid", row.sync_uid}}, Enum.map(row.vars, & &1.id)}
+    end
+  end
 
   # Whether the block and the rows a value is in are among `leaves`
   defp has_rows?(leaves, {uid, address} = part) when is_list(address) do
@@ -691,25 +1294,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   # What is in a block that is gone went with it, and what is in a row that is
-  # gone is told by the list. Where a new block is comes with the block.
-  defp expected?({uid, :parent}, state, own?), do: there?(state.saved, uid) or own?.({uid, ["type"]})
+  # gone is told by the list. Where a new block is comes with the block. One that
+  # was put in a block that used to be in it has no place without the work of the
+  # colleague who took that out of it.
+  defp expected?({uid, :parent}, state, own?) do
+    out = uids_to(state.saved, state.was[{uid, :parent}], uid)
+    (there?(state.saved, uid) or own?.({uid, ["type"]})) and (out == [] or Enum.any?(out, &own?.({&1, :parent})))
+  end
 
   defp expected?({uid, address}, state, _own?) do
     there?(state.was, uid) and Enum.all?(rows_of(address), &is_map_key(state.was, {uid, &1}))
+  end
+
+  # The blocks from `from` up to the one it is in, `uid`, or none
+  defp uids_to(leaves, from, uid) do
+    up = from |> Stream.iterate(&leaves[{&1, :parent}]) |> Enum.take_while(&(&1 not in [nil, :root, uid]))
+    if up != [] and leaves[{List.last(up), :parent}] == uid, do: up, else: []
   end
 
   # A list has the rows somebody else added left out
   defp expected({uid, address} = part, [{_, _} | _] = names, state, own?) when is_list(address) do
     if listed?(part) do
       {key, above} = address |> Enum.drop(-1) |> List.pop_at(-1)
-      saved = Map.get(state.saved, part, [])
-      names |> Enum.filter(&(&1 in saved or in_row?(state, {uid, above ++ [{key, &1}]}, own?))) |> filled()
+      saved = Map.get(state.saved, part, []) ++ pictures(state.saved[{uid, above ++ [key]}])
+      own? = &in_row?(state, {uid, above ++ [{key, &1}]}, own?)
+      names |> Enum.filter(&(&1 in saved or own?.(&1))) |> filled()
     else
       names
     end
   end
 
   defp expected(_part, now, _state, _own?), do: now
+
+  # The names of pictures that are one value
+  defp pictures([%{} | _] = rows), do: for(%{["image_id"] => id} <- rows, do: {"image_id", id})
+  defp pictures(_value), do: []
 
   defp in_row?(state, {uid, row}, own?) do
     Enum.any?(state.owners, fn {{at, address} = part, _} ->
@@ -720,10 +1339,85 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp filled(names), do: if(names != [], do: names)
 
   defp differ(what, one, other) do
-    for {part, _} <- Map.merge(one, other), one[part] != other[part] do
+    twice = for {{uid, address}, _} <- Map.merge(one, other), pictures?(address), do: {uid, address}
+    one? = &is_map_key(&1, &2)
+    twice = Enum.filter(twice, &(one?.(one, &1) != one?.(other, &1)))
+    [one, other] = for leaves <- [one, other], do: twice |> Enum.reduce(leaves, &as_one(&2, &1)) |> without_places()
+
+    started? = started?(other)
+
+    for {part, _} <- Map.merge(one, other), one[part] != other[part], not started?.(part) do
       "#{what}: #{inspect(part)} is #{inspect(one[part])}, not #{inspect(other[part])}"
     end
   end
+
+  # Whether a part is what media of a kind starts with, in a slot it was picked for
+  # without anything: that has no data, or this
+  defp started?(leaves) do
+    {kind, _count} = Process.get(:uids)
+    leaves = if kind == :media, do: leaves, else: %{}
+    data = for {{uid, [ref, "data", "data" | _]}, _value} <- leaves, uniq: true, do: {uid, ref}
+    typed = for {{uid, [ref, "data", "type"]}, _value} <- leaves, do: {uid, ref}
+    empty = typed -- data
+
+    fn
+      {uid, [ref, "data", "data" | _]} -> {uid, ref} in empty
+      _part -> false
+    end
+  end
+
+  # A gallery is one value while it has an image twice, and rows when it hasn't
+  defp pictures?(address), do: is_list(address) and List.last(address) == "gallery_objects"
+
+  defp as_one(leaves, {uid, address} = part) do
+    above = Enum.drop(address, -1)
+
+    rows =
+      for {_field, _id} = name <- leaves[{uid, address ++ [:rows]}] || [] do
+        row = above ++ [{"gallery_objects", name}]
+
+        for {{^uid, at}, value} <- leaves,
+            at != row and in_row_at?(at, row),
+            into: %{},
+            do: {Enum.drop(at, length(row)), value}
+      end
+
+    in_list? = fn {at, below} -> at == uid and (below == address ++ [:rows] or in_pictures?(below, above)) end
+    if rows == [], do: leaves, else: leaves |> Map.reject(&in_list?.(elem(&1, 0))) |> Map.put(part, rows)
+  end
+
+  # Nothing says which of two uses of an image another picture was put after
+  defp without_places(leaves) do
+    Map.new(leaves, fn
+      {{uid, address}, [%{} | _] = rows} -> {{uid, address}, if(pictures?(address), do: Enum.sort(rows), else: rows)}
+      leaf -> leaf
+    end)
+  end
+
+  defp in_row_at?(address, row), do: is_list(address) and List.starts_with?(address, row)
+
+  defp in_pictures?(address, above),
+    do:
+      is_list(address) and List.starts_with?(address, above) and
+        match?([{"gallery_objects", _} | _], Enum.drop(address, length(above)))
+
+  # A list of pictures as the other of the two
+  defp same_list({uid, address}) do
+    cond do
+      pictures?(address) -> [{uid, address ++ [:rows]}]
+      is_list(address) and Enum.take(address, -2) == ["gallery_objects", :rows] -> [{uid, Enum.drop(address, -1)}]
+      true -> []
+    end
+  end
+
+  # Whether one of them has the pictures a part is about as rows, and the other as one
+  defp other_shape?({uid, address}, one, other) when is_list(address) do
+    index = Enum.find_index(address, &(&1 == "gallery_objects" or match?({"gallery_objects", _}, &1)))
+    part = index && {uid, Enum.take(address, index) ++ ["gallery_objects"]}
+    part != nil and is_map_key(one, part) != is_map_key(other, part)
+  end
+
+  defp other_shape?(_part, _one, _other), do: false
 
   defp listed?({_uid, address}), do: is_list(address) and List.last(address) == :rows
   defp there?(leaves, uid), do: is_map_key(leaves, {uid, :parent})
@@ -750,8 +1444,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp leaves_in(params, above, galleries) do
     params = if galleries, do: with_gallery(params, galleries), else: params
 
+    # A header has an id of its own, and a map its source
     params
-    |> Map.drop(@not_values)
+    |> Map.drop(if(List.last(above) == "data", do: [], else: @not_values))
     |> Enum.flat_map(fn
       # In changes (without `galleries`) an empty value is one
       {key, value} when value in [nil, "", [], %{}] -> if galleries, do: [], else: [{above ++ [key], nil}]
@@ -779,9 +1474,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     else
       above = Enum.drop(address, -1)
       in_rows = Enum.zip_with(rows, names, &[{[{key, &2}], true} | leaves_in(&1, [{key, &2}], galleries)])
-      # Refs are read in the order of their module, whatever order they are in
-      listed = if key == "refs", do: Enum.sort(names), else: names
+      # Refs are read in the order of their module, whatever order they are in,
+      # and a caption by the picture it is for
+      listed = if key in ["refs", "gallery_object_overrides"], do: Enum.sort(names), else: names
       [{address ++ [:rows], listed} | for({below, value} <- Enum.concat(in_rows), do: {above ++ below, value})]
+    end
+  end
+
+  # The form names a caption that was stored without a name by its picture, which has
+  # an id where it is saved. Here it is the image in both.
+  defp names(rows, "gallery_object_overrides", _galleries) do
+    for row <- rows do
+      unnamed? = row["uid"] == nil or (row["object_id"] != nil and row["uid"] =~ ~r/^g\d+$/)
+      {"uid", if(unnamed?, do: "image-#{row["object_id"]}", else: row["uid"])}
     end
   end
 
