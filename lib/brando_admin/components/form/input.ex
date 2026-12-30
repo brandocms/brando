@@ -199,9 +199,9 @@ defmodule BrandoAdmin.Components.Form.Input do
 
   defp stored?(%{data: %{__meta__: %{state: state}}}), do: state != :built
   defp stored?(%{data: %{id: id}}), do: not is_nil(id)
-  # A row without a key is new each time it is cast, but then a stored one has
-  # been posted
-  defp stored?(%{source: %Ecto.Changeset{action: action}}), do: action != :insert
+  # A row without a key says nowhere whether it is stored: one that holds anything
+  # is. Each cast makes it a new one of what was posted, which a stored one has been.
+  defp stored?(%{data: %schema{} = data}), do: data != struct(schema)
   defp stored?(_form), do: false
 
   defp posted?(%{source: %Ecto.Changeset{}, params: %{} = params}, name), do: is_map_key(params, to_string(name))

@@ -230,6 +230,27 @@ defmodule Brando.RowsTest.Brochure do
       end
     end
 
+    # Rows without an id, one of which a new brochure starts with
+    form :chapters do
+      default_params %{"chapters" => [%{"heading" => "Contents"}]}
+      redirect_on_save fn _socket, _entry, _type -> "/admin" end
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :chapters do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :heading, :text
+            input :color, :color, default: "#00ff00"
+          end
+        end
+      end
+    end
+
     # Rows without an id, inside rows with and without one
     form :nested do
       redirect_on_save fn _socket, _entry, _type -> "/admin" end
@@ -317,6 +338,7 @@ defmodule Brando.RowsTest.Chapter do
 
   attributes do
     attribute :heading, :string
+    attribute :color, :string
   end
 
   relations do

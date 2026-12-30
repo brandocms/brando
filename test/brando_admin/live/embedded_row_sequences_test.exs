@@ -1381,6 +1381,52 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # Nothing in a row without an id says whether it is stored
+  describe "a colour with a default, in a row without an id" do
+    @describetag chapters: [%{heading: "One"}, %{heading: "Two", color: "#112233"}]
+
+    defp chapter_colors(view), do: Enum.map(posted(view, "chapters"), & &1["color"])
+    defp add_chapter(view), do: view |> element("#brochure_chapters-table .add-entry-button") |> render_click()
+
+    test "has it in a new row, until someone clears it, and a stored one is as it is", c do
+      {a, b} = editors(c, "chapters")
+      shown = fn colors -> for view <- [a, b], do: await(fn -> chapter_colors(view) == colors end) end
+      shown.(["", "#112233"])
+      add_chapter(a)
+      shown.(["", "#112233", "#00ff00"])
+      change(b, ["chapters", "2", "heading"], "Three")
+      change(b, ["chapters", "1", "color"], "")
+      shown.(["", "", "#00ff00"])
+      add_chapter(b)
+      shown.(["", "", "#00ff00", "#00ff00"])
+      change(a, ["chapters", "3", "color"], "")
+      change(a, ["chapters", "3", "heading"], "Four")
+      shown.(["", "", "#00ff00", ""])
+      save(b)
+
+      stored = fn -> Enum.map(Repo.reload!(c.entry).chapters, & &1.color) end
+      assert stored.() == [nil, nil, "#00ff00", nil]
+      shown.(["", "", "#00ff00", ""])
+      third = open(c.conns.third, c.entry, "chapters")
+      assert chapter_colors(third) == ["", "", "#00ff00", ""]
+      save(third)
+      assert stored.() == [nil, nil, "#00ff00", nil]
+    end
+
+    test "has it in the row a new entry starts with, and in the first one added", c do
+      {view, _} = live_form(c.conns.a, "/admin/brochures/create/chapters", "brochure_form")
+      assert chapter_colors(view) == ["#00ff00"]
+      add_chapter(view)
+      assert chapter_colors(view) == ["#00ff00", "#00ff00"]
+      change(view, ["chapters", "1", "color"], "")
+      assert chapter_colors(view) == ["#00ff00", ""]
+      change(view, ["title"], "Coloured")
+      assert chapter_colors(view) == ["#00ff00", ""]
+      view |> element(@form) |> render_submit(params(view))
+      assert %{chapters: [%{color: "#00ff00"}, %{color: nil}]} = Repo.get_by!(Brochure, title: "Coloured")
+    end
+  end
+
   # As in the entry's own inputs: what the form doesn't show isn't saved
   test "what was typed in an input the row then hides waits until it is shown again", c do
     {a, b} = editors(c)
