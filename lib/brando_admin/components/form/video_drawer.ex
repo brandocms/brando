@@ -36,7 +36,6 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
   # prop myself, :any, required: true
   # prop schema, :atom, required: true
   # prop edit_video, :map, required: true
-  # prop video_context, :any, required: true
   #
   # `myself` is the *parent* form's CID, not this module's — this is a function
   # component, so it has none. Every event the drawer emits is routed back to
@@ -315,7 +314,7 @@ defmodule BrandoAdmin.Components.Form.VideoDrawer do
             </div>
           </section>
 
-          <section :if={@video_context == :asset} class="video-detail-section">
+          <section class="video-detail-section">
             <div class="video-detail-section-heading">
               <h3>{gettext("Playback defaults")}</h3>
               <p>

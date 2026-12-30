@@ -212,7 +212,6 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             myself={@myself}
             schema={@schema}
             edit_video={@edit_video}
-            video_context={@video_context}
           />
 
           <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} target={@myself} />

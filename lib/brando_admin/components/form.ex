@@ -178,7 +178,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:editing_image?, false)
      |> assign(:editing_file?, false)
      |> assign(:editing_video?, false)
-     |> assign(:video_context, :asset)
      |> assign(:presences, %{})
      |> assign(:notes_open_count, 0)
      |> assign(:has_meta?, false)
@@ -525,37 +524,12 @@ defmodule BrandoAdmin.Components.Form do
      })}
   end
 
-  # Open video drawer with context awareness
-  def update(
-        %{action: :open_video_drawer, video_context: context, edit_video: edit_video},
-        socket
-      ) do
-    video_changeset =
-      if edit_video.video do
-        # Apply defaults if this is a new video for :asset context
-        video_with_defaults =
-          if context == :asset && edit_video.defaults && edit_video.defaults != %{} &&
-               is_nil(edit_video.video.id) do
-            Map.merge(edit_video.video, edit_video.defaults)
-          else
-            edit_video.video
-          end
+  # A new video starts with the field's defaults
+  def update(%{action: :open_video_drawer, edit_video: edit_video}, socket) do
+    video = edit_video.video || %Brando.Videos.Video{}
+    video = if is_nil(video.id), do: Map.merge(video, edit_video.defaults), else: video
 
-        change(video_with_defaults)
-      else
-        # Create new video with defaults if provided
-        new_video =
-          if context == :asset && edit_video.defaults && edit_video.defaults != %{} do
-            struct(%Brando.Videos.Video{}, edit_video.defaults)
-          else
-            %Brando.Videos.Video{}
-          end
-
-        change(new_video)
-      end
-
-    edit_video = in_its_row(socket, edit_video)
-    {:ok, socket |> assign(:video_context, context) |> open_drawer(:video, edit_video, video_changeset)}
+    {:ok, open_drawer(socket, :video, in_its_row(socket, edit_video), change(video))}
   end
 
   # Video upload actions - generic, works with any upload strategy
@@ -1388,7 +1362,6 @@ defmodule BrandoAdmin.Components.Form do
       |> assign_settings_save_target()
       |> assign_header()
       |> assign_new(:instructions, fn -> [] end)
-      |> assign_new(:video_context, fn -> :asset end)
       |> assign_new(:frontend_edit, fn -> nil end)
       |> assign_new(:frontend_status, fn -> %{} end)
       |> FrontendEditor.init()
@@ -4994,7 +4967,6 @@ defmodule BrandoAdmin.Components.Form do
             myself={@myself}
             schema={@schema}
             edit_video={@edit_video}
-            video_context={@video_context}
           />
 
           <.form
