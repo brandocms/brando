@@ -459,18 +459,29 @@ defmodule Brando.EditSession.Flush do
     written = for {account, :stored, _} <- outcomes, do: account
     session = cover(session, covers, &(&1 not in unwritten), written)
 
-    for {account, :refused, {:error, reason}} <- outcomes, do: tell(session, account, %{status: :refused, reason: reason})
-    for account <- failed, do: tell(session, account, %{status: :failed})
-
-    for {account, _, {:error, reason}} when reason in [:closed, :taken] <- outcomes,
-        do: tell(session, account, %{status: :another, draft: state.drafts[account].id})
-
+    for outcome <- outcomes, do: tell_outcome(session, outcome)
     session = Enum.reduce(failed, session, &delay(&2, &1))
 
     # Some of it is to be written otherwise: into another draft, or without a part
     if Enum.any?(outcomes, &match?({_, :retry, {:error, reason}} when reason != :failed, &1)),
       do: start(session),
       else: settled(session)
+  end
+
+  defp tell_outcome(session, {account, outcome, result}) do
+    case {outcome, result} do
+      {:refused, {:error, reason}} ->
+        tell(session, account, %{status: :refused, reason: reason})
+
+      {_, {:error, :failed}} ->
+        tell(session, account, %{status: :failed})
+
+      {_, {:error, reason}} when reason in [:closed, :taken] ->
+        tell(session, account, %{status: :another, draft: session.recovery.state.drafts[account].id})
+
+      _ ->
+        :ok
+    end
   end
 
   # What came while it was written is written next
