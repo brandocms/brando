@@ -37,7 +37,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   @doc """
   One input as the page sent it, in a list: empty when it is none. `singular`
-  is the name of the entry's form. One with another name is not the entry's.
+  is the name of the entry's form. One with another name is not the entry's. An input
+  says what its page called its draft (`"draft"`), or it is `page`.
   """
   def read(%{"form" => form, "name" => name, "value" => value, "key" => key} = input, singular, page)
       when is_binary(form) and is_binary(name) and is_binary(key) and (is_binary(value) or is_list(value)) do
@@ -47,13 +48,25 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       form = if form == "main", do: :main, else: form
       stamp = Map.put(stamp, :again, true)
       typed = %{form: form, field: input["field"], path: path, rows: input["rows"], value: value, stamp: stamp, key: key}
-      [Map.merge(typed, %{follows: follows(input["follows"]), list: list(input), of: nil, page: page, sent: [input]})]
+
+      [
+        Map.merge(typed, %{
+          follows: follows(input["follows"]),
+          list: list(input),
+          of: nil,
+          page: page(input, page),
+          sent: [input]
+        })
+      ]
     else
       _ -> []
     end
   end
 
   def read(_input, _singular, _page), do: []
+
+  defp page(%{"draft" => page}, _page), do: page
+  defp page(_input, page), do: page
 
   defp list(%{"list" => field, "drawn" => keys}) when is_binary(field) and is_list(keys), do: {field, keys}
   defp list(%{"list" => field, "taken" => row}) when is_binary(field), do: {field, row}

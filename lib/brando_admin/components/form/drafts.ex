@@ -228,13 +228,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     draft = SharedText.draft(socket)
-    copy = copy(socket)
+    copy = if id = SharedText.copy_id(socket), do: {id, assigns.working_copy}
 
     if draft || copy,
       do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
   end
-
-  defp copy(%{assigns: assigns} = socket), do: if(SharedText.copy?(socket), do: assigns.private_session)
 
   defp content(socket), do: SharedText.header(socket)[:content_id]
 
@@ -268,12 +266,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   the same working copy, which can go on in another session by now.
   """
   def shows?(socket, token) do
-    copy = copy(socket)
+    copy = SharedText.copy_id(socket)
 
     case named(socket, token) do
       nil -> is_nil(copy)
-      {_id, _content, ^copy} -> true
-      {id, _content, was} -> id != nil and copy != nil and was != nil and goes_on?(socket, id)
+      {_id, _content, nil} -> is_nil(copy)
+      {_id, _content, {^copy, _revision}} -> true
+      {id, _content, _another} -> id != nil and copy != nil and goes_on?(socket, id)
     end
   end
 
@@ -282,6 +281,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
          %{} = draft <- Drafts.follow(identity(socket), id),
          do: draft.id == held.id or draft.writer == held.writer,
          else: (_ -> false)
+  end
+
+  defp not_shown(_socket, nil), do: nil
+  defp not_shown(socket, {copy, _revision}), do: if(copy != SharedText.copy_id(socket), do: copy)
+
+  # The revision a page had open as a working copy
+  defp revision(socket, token) do
+    case named(socket, token) do
+      {_id, _content, {_copy, revision}} -> revision
+      _ -> nil
+    end
   end
 
   @doc """
@@ -305,12 +315,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def typed_in(_socket, _replaced, {:replaced, _content, _id} = of), do: of
   def typed_in(%{assigns: %{entry: %{id: id}}}, {:replaced, content}, nil), do: {:replaced, content, id}
 
-  @doc "What of the page's typing the draft it names has (`Brando.Drafts.Store.streams/2`)."
-  def streams(socket, token) do
-    case named(socket, token) do
-      {id, _content, _copy} when id != nil -> Drafts.streams(identity(socket), id)
-      _ -> %{}
-    end
+  @doc "What of a page's typing the drafts it names have (`Brando.Drafts.Store.streams/2`)."
+  def streams(socket, tokens) do
+    latest = fn _address, one, other -> Map.merge(one, other, fn _stream, a, b -> max(a, b) end) end
+    ids = for token <- tokens, {id, _content, _copy} when id != nil <- [named(socket, token)], do: id
+    Enum.reduce(ids, %{}, &Map.merge(&2, Drafts.streams(identity(socket), &1), latest))
   end
 
   defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),
@@ -324,7 +333,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       gets it back (`unasked/2`). What this form's own session goes on holding
       for its editor stays on offer;
     * `:copy` — the working copy the page showed, when its old process does so
-      still (`SharedText.open_elsewhere/2`): the form goes on in it;
+      still: the form goes on in it (`SharedText.take_copy/2`);
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
@@ -337,8 +346,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
       left? = open? && not SharedText.writes?(socket, draft)
-      copy = if copy != copy(socket), do: SharedText.open_elsewhere(socket, copy)
-      %{draft: if(left?, do: draft), copy: copy, created: created, streams: Drafts.streams(identity(socket), id)}
+      streams = Drafts.streams(identity(socket), id)
+      %{draft: if(left?, do: draft), copy: not_shown(socket, copy), created: created, streams: streams}
     else
       _ -> nil
     end
@@ -683,9 +692,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp store_apart(socket, {allowed, refused}, actions) do
     {kept, failed} =
       allowed
-      |> Enum.group_by(fn {input, _edits} -> input.of end)
-      |> Enum.split_with(fn {of, typed} ->
-        store_draft(socket, Enum.flat_map(typed, &elem(&1, 1)), of, actions) == :ok
+      |> Enum.group_by(fn {input, _edits} -> {input.of, revision(socket, input.page)} end)
+      |> Enum.split_with(fn {{of, revision}, typed} ->
+        # Not as a `"working_copy"`: that one can't be gone on in
+        payload = if revision, do: %{"actions" => actions, "typed_in" => revision}, else: %{"actions" => actions}
+        store_draft(socket, Enum.flat_map(typed, &elem(&1, 1)), of, payload) == :ok
       end)
 
     inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
@@ -725,9 +736,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  defp store_draft(_socket, [], _of, _actions), do: :ok
+  defp store_draft(_socket, [], _of, _payload), do: :ok
 
-  defp store_draft(socket, edits, of, actions) do
+  defp store_draft(socket, edits, of, payload) do
     if header = SharedText.header(socket) do
       header =
         case of do
@@ -743,8 +754,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       edits =
         for {{address, value, streams}, operation} <- edits |> by_address() |> Enum.with_index(1),
             do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
-
-      payload = %{"actions" => actions}
 
       header =
         Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: payload})
@@ -831,6 +840,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def saved(socket, entry),
     do: socket |> push_event("b:recovery", %{id: socket.assigns.id, saved: true}) |> close_restored(entry)
+
+  @doc "What was restored of an old copy didn't get into the form: the copy stays, whatever is saved."
+  def not_restored(%{assigns: %{draft: %{restored: %{}} = draft}} = socket),
+    do: put_draft(socket, %{draft | restored: nil, issues: [], unavailable: [], selected: nil})
+
+  def not_restored(socket), do: socket
 
   defp close_restored(%{assigns: %{draft: %{restored: %{} = restored} = draft}} = socket, entry) do
     if draft.issues == [],

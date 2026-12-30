@@ -214,7 +214,7 @@ export default function unstored(main, number = counter()) {
     const push = number()
     const inputs = held.map(([key, entry]) => {
       entry.sent = push
-      const { input, sent, refused, ...typed } = entry
+      const { input, sent, refused, inForm, ...typed } = entry
       return { key, ...typed }
     })
     return { number: push, inputs }
@@ -227,17 +227,22 @@ export default function unstored(main, number = counter()) {
     get refused() { return [...entries.values()].some(({ refused }) => refused) },
 
     // `stamp`: which input of this page it is (`stream:sequence`), so that one
-    // that did arrive is not taken twice
-    typed(input, stamp) {
+    // that did arrive is not taken twice. `draft`: what the form names its draft,
+    // which says what the page shows. Until a form has the input it is of what it
+    // was typed in first, whatever is drawn around it since.
+    typed(input, stamp, draft) {
       const at = placeOf(input)
       if (!at) return
       const { form, field, rows, key, name, list, change, drawn } = at
       // A row is taken out by a button or a checkbox of its own
       const takesOut = input.type !== 'checkbox' || input.checked
       const value = change !== 'drop' ? valueOf(input) : takesOut ? [input.value] : []
-      const rowsOfList = change && (form === 'main' ? told(at, entries.get(key), takesOut) : { drawn })
+      const was = entries.get(key)
+      const rowsOfList = change && (form === 'main' ? told(at, was, takesOut) : { drawn })
+      if (was && !was.inForm) draft = was.draft
       entries.delete(key)
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...(list && { list, ...rowsOfList }), sent: null })
+      const rest = { ...(draft !== undefined && { draft }), ...(list && { list, ...rowsOfList }) }
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -268,9 +273,9 @@ export default function unstored(main, number = counter()) {
       last = push ?? last
       const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
         name === entry.name.replace(/\[\d+\]/g, '[]') && String(rows) === String(entry.rows ?? []))
-      const taken = entry => entry.sent !== null && entry.sent <= last
-      drop(entry => taken(entry) && !kept(entry))
-      for (const entry of entries.values()) if (taken(entry)) entry.refused = false
+      const had = entry => entry.sent !== null && entry.sent <= last
+      drop(entry => had(entry) && !kept(entry))
+      for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
     },
 
     // Everything typed, for a page that is back: the numbers so far were a

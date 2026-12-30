@@ -767,9 +767,17 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   Form `:load_working_copy`) is unsaved CHANGES on top of the current rows — never the
   form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
   saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
-  `restore_draft/4` (blocks the entry lost come back with fresh uids). The Form and its
-  BlockFields leave the entry's session for the copy's (`SharedText.open_copy/2`,
-  `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
+  `restore_draft/4` (blocks the entry lost come back with fresh uids). A copy's diffs hold only what
+  the revision has otherwise than the rows (`only_changes/3`): a whole block would put the rest
+  back over what a colleague saves there. The Form takes ALL its BlockFields along when it leaves
+  the entry's session for the copy's (`enter_copy/3` → `"enter_copy"`, answered with
+  `"copy_entered"`), and leaves the copy when one can't follow. `open_copy/1` starts the copy's
+  session, and only a copy that is opened may: one that is open already is joined by
+  `join_session/2` as any session is, on the rows there are, and a session that begins with the
+  join has no copy in it. Who saves the entry tells its session of it, and no copy's. A copy's Form
+  passes it on (`SharedText.follow_saves/1` → `EditSession.saved_elsewhere/2`, a carry), when it
+  hears of a save and before its own. A saved copy is over for every form that shows it
+  (`EditSession.copy_saved/1`). What the copy replaced in the entry's session is kept with the copy, as
   the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
   same boundary. A server restart does not for the blocks: a colleague's page sends its
@@ -798,7 +806,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   state (`Data.join/6` → `{:merged, conflicts}`) — never resend only pending ops. Table
   rows are whole in a diff after a list op, so there the replica's confirmed rows go
   under the session's and its pending changes to them are made again
-  (`Ops.carry/4`, `:unconfirmed`). The session keeps the row names of the blocks a
+  (`Ops.carry/4`, `:unconfirmed`). A field that can't join (`edit_session: :failed`) applies no op,
+  is inert and stops a save. `open_again/1` joins with what it holds when something is to go in it
+  or it is to be saved. The session keeps the row names of the blocks a
   joiner can still name as they were, for events made before the join: those its first
   save wrote (`:wrote`), and those it had loaded with other rows than the session's. The
   session tracks the last op seq it handled per client and returns it with every

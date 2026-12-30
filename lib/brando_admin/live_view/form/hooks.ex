@@ -1476,6 +1476,19 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
+  # Another of this editor's processes saved the working copy it is edited in
+  defp handle_hooks_block_sync_info({:edit_session_copy_saved, id}, socket) do
+    if schema = socket.assigns[:schema] do
+      send_update(BrandoAdmin.Components.Form,
+        id: "#{schema.__naming__().singular}_form",
+        event: "copy_saved",
+        copy: id
+      )
+    end
+
+    {:halt, socket}
+  end
+
   # The session a BlockField replicates died (BlockField put the monitor).
   # The BlockField joins a new one; then the Form tells it the pending
   # version it holds.

@@ -72,6 +72,9 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         id: original.id,
         original: original,
         dismissed_at: original.dismissed_at,
+        # The revision that was open as a working copy, for work that can't go in
+        # that any more (`Drafts.keep_apart/2`)
+        typed_in: (Map.get(original, :payload) || %{})["typed_in"],
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         saved_since: [],
