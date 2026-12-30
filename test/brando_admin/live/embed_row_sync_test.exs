@@ -155,6 +155,32 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
     await(fn -> Enum.at(quotes(b), 1) == "<p>Rettet</p>" end)
   end
 
+  # Each form numbers its rows itself: the one moved first here is 2 in this
+  # form, and 0 in one that opens it once that is saved
+  test "a field an editor is in is marked in the same row for one who opened the entry later", c do
+    a = open(c.conn, c.article, "rich_quotes")
+    reorder(a, [2, 0, 1])
+    push_save(a, "article_form", %{"stay" => true})
+    assert_push_event(a, "b:submit", %{token: token})
+    push_save(a, "article_form", %{"token" => token})
+    b = open(c.other_conn, c.article, "rich_quotes")
+    assert Enum.at(quotes(b), 0) == "<p>Tredje</p>"
+
+    focus = fn view, number ->
+      view |> form() |> render_hook("focus", %{"field" => "article[quotes][#{number}][text]"})
+    end
+
+    for {from, number, to, there} <- [{a, 2, b, 0}, {b, 1, a, 0}] do
+      focus.(from, number)
+
+      [row] =
+        to |> render() |> Floki.parse_document!() |> Floki.attribute("#article_quotes_#{there}-entry", "data-row-name")
+
+      field = "article[quotes][#{row}][text]"
+      assert_push_event(to, "b:set_active_field", %{field: ^field})
+    end
+  end
+
   # The editor is in a row while the list changes above and below it
   for op <- [:add, :insert, :remove, :move] do
     @tag op: op

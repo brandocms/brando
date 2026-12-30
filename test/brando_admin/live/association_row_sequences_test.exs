@@ -192,7 +192,8 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp stop_session(entry) do
     if pid = session(entry) do
       ref = Process.monitor(pid)
-      GenServer.stop(pid)
+      # It can be ending by itself, now that its last editor has left
+      Process.exit(pid, :kill)
       assert_receive {:DOWN, ^ref, _, _, _}
     end
   end

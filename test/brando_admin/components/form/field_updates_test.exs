@@ -4,12 +4,14 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
 
   alias Brando.Blueprint.Forms.Fieldset
   alias Brando.Blueprint.Forms.Input
+  alias Brando.Blueprint.Forms.Subform, as: SubformSpec
   alias Brando.Blueprint.Forms.Tab
   alias Brando.Pages.Page
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Fields
   alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Input.Select
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
   alias Phoenix.LiveView.Diff
@@ -31,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     use Ecto.Schema
 
     embedded_schema do
+      field :title, :string
       embeds_many :rows, Row
     end
   end
@@ -296,5 +299,80 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     {:ok, socket} = Fields.update(%{seed: %{ref: make_ref(), form: page(title: "Old")}}, socket)
     {:ok, socket} = Fields.update(edit, socket)
     assert socket.assigns.form[:title].value == "Old"
+  end
+
+  describe "an edit in a subform's row" do
+    defp list, do: %SubformSpec{name: :rows, cardinality: :many, sub_fields: [input(:title)]}
+
+    defp document(titles, attrs \\ []) do
+      rows = for title <- titles, do: %Row{title: title}
+      %Document{} |> Changeset.change([rows: rows] ++ attrs) |> to_form(as: :document)
+    end
+
+    defp titles(form), do: for(row <- SubformHelpers.row_forms(form[:rows]), do: row[:title].value)
+    defp drawn(form, number), do: %{form | options: [drawn: number]}
+
+    # What `fun` sends to components: `{component, id, what it says}`
+    defp updates(fun) do
+      fun.()
+      collect_updates()
+    end
+
+    defp collect_updates do
+      receive do
+        {:phoenix, :send_update, {{module, id}, assigns}} -> [{module, id, assigns} | collect_updates()]
+      after
+        0 -> []
+      end
+    end
+
+    test "draws the fields around the list only when something in them shows it" do
+      for {title, edited, drawn?} <- [
+            {input(:title), document(["New"]), false},
+            {input(:title), document(["New"], title: "Changed too"), true},
+            {input(:title, &site_input/1), document(["New"]), true}
+          ] do
+        ref = make_ref()
+        tabs = [%Tab{name: "Main", fields: [%Fieldset{fields: [title, list()]}]}]
+        parent = %{seed: %{ref: ref, form: document(["Old"])}, body_tabs: tabs}
+        {:ok, socket} = Fields.update(parent, %Socket{})
+        {:ok, socket} = Fields.update(%{ref: ref, form: edited}, Phoenix.LiveView.Utils.clear_changed(socket))
+        assert changed?(socket, :form) == drawn?
+
+        # The next draw has the edit whichever it was
+        {:ok, socket} = Fields.update(parent, socket)
+        assert titles(socket.assigns.form) == ["New"]
+      end
+    end
+
+    test "is sent to that row alone, and to the list when the rows are others" do
+      before = document(["One", "Two", "Three"])
+      send_edit = fn titles -> updates(fn -> Subform.send_edit("rows", before[:rows], document(titles)[:rows]) end) end
+
+      assert [{Subform, "rows", %{same_rows?: true}}, {Subform.Row, "rows-row-1", %{row: row}}] =
+               send_edit.(["One", "Changed", "Three"])
+
+      assert row[:title].value == "Changed"
+      assert [{Subform, "rows", %{same_rows?: false}}] = send_edit.(["One", "Two", "Three", "Four"])
+    end
+
+    test "doesn't undo a save or a replacement it was queued before" do
+      row = fn title, number ->
+        [title] |> document() |> drawn(number) |> then(&hd(SubformHelpers.row_forms(&1[:rows])))
+      end
+
+      {:ok, socket} = Subform.Row.update(%{subform: list(), open_entries: %{}, row: row.("Replaced", 2)}, %Socket{})
+      {:ok, socket} = Subform.Row.update(%{row: row.("Old", 1)}, socket)
+      assert socket.assigns.row[:title].value == "Replaced"
+      {:ok, socket} = Subform.Row.update(%{row: row.("Typed", 2)}, socket)
+      assert socket.assigns.row[:title].value == "Typed"
+
+      field = fn titles, number -> drawn(document(titles), number)[:rows] end
+      socket = assign(%Socket{}, field: field.(["Replaced"], 2))
+      {:ok, socket} = Subform.update(%{edited: field.(["Old", "Old"], 1), same_rows?: false}, socket)
+      assert titles(socket.assigns.field.form) == ["Replaced"]
+      {:ok, socket} = Subform.update(%{edited: field.(["Replaced", "Added"], 2), same_rows?: false}, socket)
+      assert length(socket.assigns.rows) == 2
+    end
   end
 end
