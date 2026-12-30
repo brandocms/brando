@@ -230,7 +230,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
       values = stored(rows, state(rows, [{list([@one, @two], [@one, @new, @two]), by(@ann)}]), @ann)
       now = [entry_block("a", 1, table_rows: [row(@one), row(@two), row({3, "r3", "Three"})])]
-      {state, ["a"]} = again(values, now, [], account: @ann, unasked: true)
+      {state, []} = again(values, now, [], account: @ann, unasked: true)
       assert cells(state) == [{1, nil}, {"new", "New"}, {2, nil}, {3, nil}]
     end
 

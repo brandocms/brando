@@ -1819,7 +1819,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc "What identifies a row of the list `key`, without the rest of it."
   @spec identity_only(params(), String.t()) :: params()
   def identity_only(row, key) do
-    {name, _value} = identity(row, key)
+    {name, _value} = with(:none <- identity(row, key), do: lasting_name(row, key))
     Map.take(row, Enum.uniq([name | @row_identities]))
   end
 
@@ -2422,6 +2422,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec same_row?(params(), term()) :: boolean()
   def same_row?(row, other),
     do: Enum.any?(@row_identities, &(row[&1] not in [nil, ""] and same_item?(other, {&1, row[&1]})))
+
+  @doc """
+  The same for rows of the list `key`, where a new one can have the name of what it
+  shows (`identity/2`), and an entry that was picked has another id in a block that moved.
+  """
+  @spec same_row?(params(), params(), String.t()) :: boolean()
+  def same_row?(row, other, key) do
+    name = if key == "block_identifiers", do: &lasting_name/2, else: &row_key/2
+    same_row?(row, other) or (name.(row, key) != :none and name.(row, key) == name.(other, key))
+  end
 
   defp identity_map({key, value}), do: %{key => value}
 
@@ -3632,24 +3642,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def same_item?(_item, _identity), do: false
 
   @doc """
-  Where in `rows` the one with the `identity/2` is, nil when it isn't there. A
-  picture is named by what it shows until it is saved. A saved one beside it can
-  show the same, and is not the one that is named.
+  The rows an `identity/2` names: one, unless two can't be told apart. A picture is
+  named by what it shows until it is saved. Saved ones beside it can show the same,
+  and are not the one that is named. `beside` has the ids of the ones that were
+  there before it, which it is not when it isn't there itself.
   """
-  @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil
-  def item_index(_rows, :none), do: nil
+  @spec named([term()], {String.t(), term()} | :none, [String.t()]) :: [term()]
+  def named(rows, identity, beside \\ [])
+  def named(_rows, :none, _beside), do: []
 
-  def item_index(rows, {field, _value} = identity) do
-    unsaved =
-      if field in ~w(image_id video_id),
-        do: Enum.find_index(rows, &(same_item?(&1, identity) and not saved_row?(&1)))
-
-    unsaved || Enum.find_index(rows, &same_item?(&1, identity))
+  def named(rows, identity, beside) do
+    named = Enum.filter(rows, &(same_item?(&1, identity) and to_string(&1["id"]) not in beside))
+    unsaved = Enum.reject(named, &saved_row?/1)
+    if unsaved == [], do: named, else: unsaved
   end
 
-  @doc "The one `item_index/2` finds."
+  @doc "The first of the rows `named/3`, nil when there is none."
   @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
-  def find_item(rows, identity), do: with(index when index != nil <- item_index(rows, identity), do: Enum.at(rows, index))
+  def find_item(rows, identity), do: rows |> named(identity) |> List.first()
+
+  @doc "Where in `rows` that is."
+  @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil
+  def item_index(rows, identity),
+    do: with(row when row != nil <- find_item(rows, identity), do: Enum.find_index(rows, &(&1 === row)))
 
   ## State plumbing
 
