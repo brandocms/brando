@@ -50,13 +50,15 @@ defmodule Brando.EditSession.Recovery do
   One edit as it is now. `mark` changes with it. `read` gives its value, the
   stored value it was made over and its label, and is asked only for an edit
   that is to be written. `gone?` when it is in something somebody else took out:
-  no save has it. `module` is the one a block follows.
+  no save has it. `left?` when the entry has been written without that since.
+  `module` is the one a block follows.
   """
   @type edit :: %{
           required(:mark) => term(),
           required(:streams) => map(),
           required(:read) => (-> {map(), String.t() | nil, String.t() | nil}),
           optional(:gone?) => boolean(),
+          optional(:left?) => boolean(),
           optional(:module) => map()
         }
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
@@ -117,6 +119,7 @@ defmodule Brando.EditSession.Recovery do
           operation: next,
           mark: mark,
           module: edit[:module],
+          left?: edit[:left?] == true,
           written: written,
           refused?: false,
           unread: nil,
@@ -450,7 +453,7 @@ defmodule Brando.EditSession.Recovery do
 
   @doc """
   Whether an account's work goes to the draft `id` now. One with nothing in it but
-  what is kept (`keep/3`) is for its author to look at.
+  what is kept (`held?/2`) is for its author to look at.
   """
   @spec writes?(t(), Ecto.UUID.t()) :: boolean()
   def writes?(%__MODULE__{drafts: drafts} = recovery, id),
@@ -478,11 +481,11 @@ defmodule Brando.EditSession.Recovery do
     end
   end
 
-  @doc "Whether `account` has unsaved work, stored or not, beside what is kept for it (`keep/3`)."
+  @doc "Whether `account` has unsaved work, stored or not, beside what is kept for it (`keep/3`, `left?`)."
   @spec held?(t(), account()) :: boolean()
   def held?(%__MODULE__{drafts: drafts}, account) do
     case drafts do
-      %{^account => %{held: held}} -> Enum.any?(held, fn {_address, held} -> held.kept == nil end)
+      %{^account => %{held: held}} -> Enum.any?(held, fn {_, held} -> held.kept == nil and not held.left? end)
       _ -> false
     end
   end
