@@ -1009,6 +1009,12 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       {box, album, _images} = album!(c, "var")
       view = open(c)
       click(view, album, "copy_block")
+      # Every user any test writes is announced on this topic, and the page of an
+      # account that has less by then than when it opened would end.
+      for %{pid: pid} <- [view | live_children(view)] do
+        :sys.replace_state(pid, &tap(&1, fn _ -> Phoenix.PubSub.unsubscribe(Brando.pubsub(), "brando:authorization") end))
+      end
+
       c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
       count = galleries()
 
