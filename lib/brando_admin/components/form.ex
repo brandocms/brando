@@ -8245,7 +8245,8 @@ defmodule BrandoAdmin.Components.Form do
         source: source,
         edits: edits,
         modules: (payload || %{})["modules"] || %{},
-        unasked: opts[:unasked],
+        # A working copy goes on as it was (`Drafts.unasked/2`)
+        unasked: opts[:unasked] == true and is_nil(revision),
         working_copy: revision && (Map.get(revision, :"entry_#{field}") || [])
       )
     end

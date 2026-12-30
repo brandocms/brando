@@ -210,3 +210,35 @@ test("typing in two cards while offline is in each, and the entry's field with t
   await expect(own).toHaveValue('own-offline')
   await expect.poll(() => values(cards)).toEqual(['a-offline', 'b-again', 'c-online'])
 })
+
+test("typing in a card after a first save whose answer never came is on offer with the entry's own fields", async ({ page }) => {
+  test.setTimeout(90000)
+  const socket = await routeLiveSocket(page)
+  await page.goto('/admin/projects/clients/create/transformer')
+  await syncLV(page)
+  const name = page.locator('[name="client[name]"]')
+  const cards = page.locator('[name="transformer_item[title]"]')
+  await name.fill('Lost client')
+  await page.locator('[name="client[slug]"]').fill('lost-client')
+  await page.getByRole('button', { name: 'Add entry' }).click()
+  await expect(cards).toHaveCount(1)
+  await cards.fill('Card')
+  await workStored(page)
+
+  const written = socket.deafenAfter('b:submit', '/update/')
+  await page.keyboard.press('ControlOrMeta+s')
+  await written
+  await dropConnection(page)
+  await name.fill('Lost client, offline')
+  await cards.fill('Card, offline')
+  await page.locator('[name="transformer_item[slug]"]').fill('card-offline')
+  await restoreConnection(page)
+
+  await expect(page).toHaveURL(/\/clients\/update\//, { timeout: 30000 })
+  await syncLV(page)
+  await expect(page.locator('.draft-pending')).toHaveCount(0)
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+  for (const text of ['Lost client, offline', 'Card, offline', 'card-offline']) {
+    await expect(page.getByTestId('draft-panel')).toContainText(text)
+  }
+})

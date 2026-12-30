@@ -138,8 +138,20 @@ const routeLiveSocket = async page => {
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
   })
-  // `deafen`: what the server sends no longer reaches the page, which goes on sending
-  return { deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})) }
+  return {
+    // What the server sends no longer reaches the page, which goes on sending
+    deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})),
+    // The same once the server has said `last`. Resolves when it has said `unheard`.
+    deafenAfter: (last, unheard) => new Promise(resolve => live.sockets.forEach(({ ws, server }) => {
+      let deaf = false
+      server.onMessage(message => {
+        const text = String(message)
+        if (!deaf) ws.send(message)
+        else if (text.includes(unheard)) resolve()
+        deaf ||= text.includes(last)
+      })
+    })),
+  }
 }
 
 const dropConnection = async page => {

@@ -295,7 +295,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   `draft` without what its editor has to be asked about: what somebody has
   saved or changed since, or a save may have taken already, and a new block that
   somebody took out.
+
+  A working copy goes on as it was, whatever others have done in the entry: its
+  save replaces that anyway, as it would have if the page had never been away.
   """
+  def unasked(_socket, %RecoveryDraft{payload: %{"working_copy" => %{}}} = draft),
+    do: %{draft | edits: Enum.reject(draft.edits, & &1.possibly_saved)}
+
   def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
     overtaken = UnsavedRows.overtaken(socket, edits, draft.payload)
     gone = for [field, uid] <- List.wrap((draft.payload || %{})["gone"]), do: ["blocks", field, uid]

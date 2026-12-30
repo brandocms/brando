@@ -111,6 +111,47 @@ test.describe('Block recovery', () => {
     await expect(page.locator('.draft-pending')).toHaveCount(0)
   })
 
+  test('all that is typed after a first save whose answer never came is on offer in the entry', async ({ page }) => {
+    const socket = await routeLiveSocket(page)
+    await createUnsavedBlock(page, { name: 'Lost first save', uri: 'lost-first-save', text: 'One' })
+    await addHeader(page, 'Two')
+    await workStored(page)
+
+    // The server writes the entry, and the page hears nothing of it
+    const written = socket.deafenAfter('b:submit', '/update/')
+    await page.keyboard.press('ControlOrMeta+s')
+    await written
+    await dropConnection(page)
+    await title(page).fill('Lost first save, offline')
+    await page.getByLabel('URI').fill('lost-first-save-offline')
+    await headers(page).nth(1).fill('Two, offline')
+    await restoreConnection(page)
+
+    await expect(page).toHaveURL(/\/pages\/update\//, { timeout: 30000 })
+    await syncLV(page)
+    await expect(headers(page)).toHaveCount(2)
+    await expect(title(page)).toHaveValue('Lost first save')
+    await expect(page.locator('.draft-pending')).toHaveCount(0)
+    await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+    const panel = page.getByTestId('draft-panel')
+    for (const text of ['Lost first save, offline', 'lost-first-save-offline', 'Two, offline']) {
+      await expect(panel).toContainText(text)
+    }
+    await panel.getByRole('button', { name: 'Restore recovery copy' }).click()
+
+    const isThere = async () => {
+      await expect(title(page)).toHaveValue('Lost first save, offline')
+      await expect(page.getByLabel('URI')).toHaveValue('lost-first-save-offline')
+      await expect(headers(page).nth(0)).toHaveValue('One')
+      await expect(headers(page).nth(1)).toHaveValue('Two, offline')
+    }
+    await isThere()
+    await syncLV(page)
+    await saveAndContinue(page)
+    await page.reload()
+    await isThere()
+  })
+
   test('a reload opens a new form and offers the block', async ({ page }) => {
     await createUnsavedBlock(page, { name: 'Reloaded', uri: 'reloaded', text: 'Before the reload' })
     await workStored(page)
