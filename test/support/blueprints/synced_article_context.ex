@@ -51,11 +51,18 @@ defmodule Brando.SyncTest do
   end
 
   def update_article(changeset, user) do
-    case Process.delete({__MODULE__, :prepare_update}) do
-      nil -> super(changeset, user)
-      prepare -> super(Ecto.Changeset.prepare_changes(changeset, prepare), user)
-    end
+    updated =
+      case Process.delete({__MODULE__, :prepare_update}) do
+        nil -> super(changeset, user)
+        prepare -> super(Ecto.Changeset.prepare_changes(changeset, prepare), user)
+      end
+
+    # what a site's own function gives back (Brando.TwoArticleEditors)
+    with {:ok, article} <- updated, do: {:ok, Process.delete({__MODULE__, :give_back}) |> give_back(article)}
   end
+
+  defp give_back(nil, article), do: article
+  defp give_back(fun, article), do: fun.(article)
 
   defoverridable duplicate_article: 2, duplicate_article: 3
 

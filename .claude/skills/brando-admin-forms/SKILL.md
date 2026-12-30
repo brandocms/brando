@@ -69,6 +69,13 @@ area in [the section map](form-map.md) and grep for the names it lists.
   explicit change to a hidden sibling. Never publish the whole changeset.
   Invalid dates and clears are edits. Passwords, redacted fields and rich
   text the form refused stay out of both the session and recovery.
+- A new entry and a revision's working copy are in a session of their own
+  (`:private_session`): ask `SharedText.session_ref/1` for the form's session
+  and `SharedText.copy?/1` for whether the others see what it shows, never
+  `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
+  the entry's session it replaced (`:replaced`). Its save settles those there
+  (`settle_replaced/2` in Form) after its own session, from the one write. See
+  `working_copy_session_test.exs` and `creation_session_test.exs`.
 - `EditSession.Entry` orders whole-field edits and accepted Yjs updates
   on the same field. A validation overlays the session's values except
   for its own new inputs. A save takes only currently permitted versions.
