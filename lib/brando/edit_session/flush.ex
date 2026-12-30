@@ -505,6 +505,14 @@ defmodule Brando.EditSession.Flush do
     refused = for {account, :refused, _} <- outcomes, into: session.recovery.refused, do: account
     session = put(session, %{session.recovery | state: state, refused: refused, delays: delays})
 
+    # What was kept in a draft that somebody has closed goes with it
+    data =
+      for {account, _, {:error, reason}} <- outcomes, reason in [:closed, :taken], reduce: session.data do
+        data -> Data.forget_rows_out(data, account)
+      end
+
+    session = %{session | data: data}
+
     # What waits for a try of its own had no flush here
     unwritten = delayed(session) ++ for {account, outcome, _} <- outcomes, outcome != :stored, do: account
     # Nor is all of an account's stored when more has come since

@@ -638,6 +638,22 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert row_names(a) == ["Alice by Ann"]
     end
 
+    test "is gone for good once its author has discarded it, also when they go on in the block", c do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      kill_live(c.a)
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      flush_all()
+
+      a = open(c.conn, c.article)
+      assert offered(a) =~ "Carol by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+      assert drafts(c.ann) == []
+      name_row(a, 0, "Alice by Ann")
+      assert %{"table" => %{"fields" => [%{"value" => "Alice by Ann"}]}} = stored_blocks(c.ann)
+    end
+
     test "isn't put back with a new row unasked", c do
       c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
       await(fn -> length(row_names(c.a)) == 3 end)

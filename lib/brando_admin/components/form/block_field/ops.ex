@@ -2512,6 +2512,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     %{state | row_bins: Map.merge(written, state.row_bins, fn _uid, one, other -> Map.merge(one, other) end)}
   end
 
+  @doc "`state` without what `account` had in rows the entry has been written without: they have discarded it."
+  @spec forget_rows_out(t(), {author_id :: term(), form :: String.t()}) :: t()
+  def forget_rows_out(%__MODULE__{} = state, {author_id, form}) do
+    theirs? = &(&1.author_id == author_id and to_string(&1.form || :default) == form)
+
+    bins =
+      for {uid, rows} <- state.row_bins, into: %{} do
+        {uid, Map.new(rows, fn {at, bin} -> {at, if(bin.written?, do: without(bin, theirs?), else: bin)} end)}
+      end
+
+    %{state | row_bins: bins}
+  end
+
   defp block_there(state, uid) do
     if known?(state, uid),
       do: [nil],
@@ -2531,14 +2544,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     theirs = if root?, do: Authors.from_entry_block(theirs), else: theirs
     state = put_marks(state, uid, state |> marks(uid) |> Map.merge(theirs))
     had = Authors.from_block(had)
+    by? = &(&1.author_id in [nil, by.author_id])
 
     bins =
       for {address, new?} <- taken_rows(was, now), reduce: bins do
         bins ->
           # What an outer row's remover had in this one goes with that
-          bins = Map.new(bins, fn {at, bin} -> {at, if(Authors.under?(at, address), do: without(bin, by), else: bin)} end)
+          bins =
+            Map.new(bins, fn {at, bin} -> {at, if(Authors.under?(at, address), do: without(bin, by?), else: bin)} end)
+
           bin = %{diff: only(was, address), marks: had_in(had, address, new?), written?: false}
-          Map.put(bins, address, without(bin, by))
+          Map.put(bins, address, without(bin, by?))
       end
 
     bins = Map.reject(bins, fn {_address, %{marks: marks}} -> marks == %{} end)
@@ -2579,8 +2595,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     if new?, do: Map.put_new(own, address, Authors.operations(marks, Enum.drop(address, -1))), else: own
   end
 
-  defp without(%{marks: marks} = bin, %{author_id: author_id}) do
-    left = for {part, by} <- marks, by = Enum.reject(by, &(&1.author_id in [nil, author_id])), by != [], do: {part, by}
+  defp without(%{marks: marks} = bin, whose?) do
+    left = for {part, by} <- marks, by = Enum.reject(by, whose?), by != [], do: {part, by}
     %{bin | marks: Map.new(left)}
   end
 
