@@ -972,7 +972,7 @@ defmodule BrandoAdmin.Components.Form do
   # stays on the entry as it is saved now and takes the revision as unsaved
   # changes, its fields here and its blocks in each block field, so Save
   # writes them. Both leave the entry's edit session for one of the copy's own
-  # while it is shown (`SharedText.open_copy/2`).
+  # while it is shown (`SharedText.open_copy/3`).
   #
   # Until it is saved, its recovery copies say which revision it is
   # (`:working_copy`), so one restored after a reload is again a working

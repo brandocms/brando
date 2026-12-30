@@ -62,7 +62,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def recover_creation(_, _), do: :unchanged
 
-  @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/2`)."
+  @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/3`)."
   def copy?(%{assigns: %{private_session: "copy-" <> _}}), do: true
   def copy?(_), do: false
 

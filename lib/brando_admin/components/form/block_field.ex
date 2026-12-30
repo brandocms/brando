@@ -335,7 +335,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A revision loaded as a working copy (the revisions drawer): its blocks,
   # as changes on top of the rows the entry has now, so a save writes them.
   # The field goes to the copy's own edit session first
-  # (`SharedText.open_copy/2`): what it shows now is not what the others edit.
+  # (`SharedText.open_copy/3`): what it shows now is not what the others edit.
   #
   # The save gives the blocks it writes with the revision's content the
   # module version they had in it (`restored_blocks`, read here on the

@@ -770,7 +770,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `restore_draft/4` (blocks the entry lost come back with fresh uids). A block field the
   revision is from before comes as nil, and keeps the entry's rows: an empty list empties it.
   The Form and all of its
-  BlockFields, also one without changes, leave the entry's session for the copy's (`SharedText.open_copy/2`,
+  BlockFields, also one without changes, leave the entry's session for the copy's (`SharedText.open_copy/3`,
   `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
   the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
