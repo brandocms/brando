@@ -159,6 +159,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {named(state, "a", 1), named(state, "a", 2), named(state, "a", 3)} == {"Ann", "Ann", "Ann"}
     end
 
+    test "what a colleague has changed to the same is on offer until it is saved" do
+      rows = [entry_block("a", 1, vars: vars([{"title", "Old"}]))]
+      values = stored(rows, state(rows, [{set_var("a", "title", "Same"), by(@ann)}]), @ann)
+      bobs = [{set_var("a", "title", "Same"), by(@bob)}]
+
+      # A value that is set to what it is stays Bob's, who can take it back
+      for unasked <- [true, false], do: assert({_now, ["a"]} = again(values, rows, bobs, account: @ann, unasked: unasked))
+
+      saved = [entry_block("a", 1, vars: vars([{"title", "Same"}]))]
+      assert {_now, []} = again(values, saved, [], account: @ann, unasked: true)
+    end
+
     test "a block or a variable that is gone is not made again" do
       rows = [entry_block("a", 1, vars: vars([{"title", "Old"}])), entry_block("b", 2)]
       state = state(rows, [{set_var("a", "title", "Ann"), by(@ann)}])

@@ -646,9 +646,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         for({uid, %{"fields" => fields}} <- there, do: {uid, &field_ops(fields, uid, &1, ctx)}) ++
         for {uid, value} <- removed, do: {uid, &removal_ops(value, uid, &1, ctx)}
 
-    {ops, now} = Enum.flat_map_reduce(steps, now, &make/2)
-    left = for {uid, value} <- values, left = missing(value, uid, now, ctx), left != %{}, into: %{}, do: {uid, left}
-    {ops, Map.new(left, fn {uid, left} -> {uid, values[uid] |> Map.take(["module"]) |> Map.merge(left)} end)}
+    by = with {id, form} <- ctx.account, do: Authors.operation(id, form, :restored)
+    {ops, now} = Enum.flat_map_reduce(steps, now, &make(&1, &2, by))
+    {ops, left_of(values, now, ctx)}
+  end
+
+  @doc """
+  What of `values`, the work of `account` by block uid, `now` lacks, the field on its
+  saved `rows`. What somebody else has done to the same is theirs until it is saved.
+  """
+  @spec left_of(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), Recovery.account()) :: %{
+          optional(Ops.uid()) => map()
+        }
+  def left_of(values, rows, %Ops{} = now, account),
+    do: left_of(values, now, %{account: account, saved: Map.new(saved_blocks(rows, Map.keys(values)))})
+
+  defp left_of(values, now, ctx) do
+    for {uid, value} <- values, left = missing(value, uid, now, ctx), left != %{}, into: %{} do
+      {uid, value |> Map.take(["module"]) |> Map.merge(left)}
+    end
+  end
+
+  @doc "The blocks `uids` as `now` has them, on its saved `rows`: their params."
+  @spec shown(Ops.t(), [struct()], [Ops.uid()]) :: %{optional(Ops.uid()) => Ops.params()}
+  def shown(%Ops{} = now, rows, uids) do
+    ctx = %{saved: Map.new(saved_blocks(rows, uids))}
+    for uid <- uids, Ops.known?(now, uid), into: %{}, do: {uid, uid |> there(now, ctx) |> elem(2)}
   end
 
   @doc "The addresses of what `restore_parts/4` made of `values`, for `Brando.EditSession.restored/3`."
@@ -686,9 +709,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  defp make({uid, ops}, now) do
+  defp make({uid, ops}, now, by) do
     Enum.flat_map_reduce(ops.(now), now, fn op, now ->
-      case Ops.apply_op(now, op) do
+      case Ops.apply_op(now, op, by) do
         {:ok, next} -> {[{uid, op}], next}
         {:error, _} -> {[], now}
       end
@@ -1043,9 +1066,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {fields, block} = value |> Map.delete("module") |> Map.pop("fields", [])
     {_saved, _stored, shown} = there(uid, now, ctx)
     placed = placed(fields, shown)
-    fields = if Ops.known?(now, uid), do: Enum.filter(fields, &(&1 in missing_fields(placed, shown))), else: fields
-    block = if block == %{} or block_there?(block, uid, now, shown, set_at(placed)), do: %{}, else: block
+    marks = now |> Ops.marks(uid) |> Authors.from_block()
+    missing = if Ops.known?(now, uid), do: missing_fields(placed, shown, &others_same?(&1, marks, ctx)), else: fields
+    fields = Enum.filter(fields, &(&1 in missing))
+    others? = others_in?(Map.take(marks, if(block["place"], do: [:place], else: [:removed])), ctx)
+
+    block =
+      if block == %{} or (block_there?(block, uid, now, shown, set_at(placed)) and not others?), do: %{}, else: block
+
     if fields == [], do: block, else: Map.put(block, "fields", fields)
+  end
+
+  # Whether what a part has is there by somebody else, who can take it back. Which refs
+  # there are is their module's to say.
+  defp others_same?(%{"at" => ["refs"]}, _marks, _ctx), do: false
+
+  defp others_same?(%{"at" => at, "value" => value}, marks, ctx) do
+    others_in?(
+      Map.filter(marks, fn {address, _operations} ->
+        address == at or (Authors.under?(address, at) and Ops.fetch_part(value, Enum.drop(address, length(at))) != :error)
+      end),
+      ctx
+    )
   end
 
   defp set_at(placed), do: for({_field, parts} <- placed, part <- parts || [], do: part["at"])
@@ -1073,14 +1115,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   # What was typed again since is there instead
-  defp missing_fields(placed, shown) do
+  defp missing_fields(placed, shown, others_same?) do
     set = set_at(placed)
 
     {missing, _since} =
       placed
       |> Enum.reverse()
       |> Enum.reduce({[], []}, fn {field, parts}, {missing, since} ->
-        there? = parts != nil and Enum.all?(parts, &(&1["at"] in since or part_there?(&1, shown, since, set)))
+        there? = &(&1["at"] in since or (part_there?(&1, shown, since, set) and not others_same?.(&1)))
+        there? = parts != nil and Enum.all?(parts, there?)
         {if(there?, do: missing, else: [field | missing]), set_at([{field, parts}]) ++ since}
       end)
 
