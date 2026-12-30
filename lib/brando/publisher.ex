@@ -216,6 +216,11 @@ defmodule Brando.Publisher do
     :ok
   end
 
+  @doc "Whether a job is waiting to publish the revision."
+  @spec revision_job?(module(), term(), integer()) :: boolean()
+  def revision_job?(schema, id, revision_number),
+    do: schema |> waiting_revision_jobs(id, revision_number) |> Repo.repo().exists?()
+
   # Whoever scheduled it
   defp waiting_revision_jobs(schema, id, revision_number) do
     args =

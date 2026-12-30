@@ -180,6 +180,24 @@ defmodule BrandoAdmin.RevisionActivationRightsTest do
       assert title(article) == "Now"
     end
 
+    # Activating a scheduled revision drops its schedule
+    test "scheduling, which only a scheduled revision takes", c do
+      user = member(@keys[Page] -- ["brando.pages.schedule"])
+
+      for status <- ["draft", "published"] do
+        {page, number} = entry!(Page, c.superuser, status)
+        assert {:ok, %{title: "Then"}} = Revisions.set_entry_to_revision(Page, page.id, number, user)
+        {page, number} = entry!(Page, c.superuser, status)
+        ask(drawer(page, user), "activate_revision", %{"value" => number})
+        assert title(page) == "Then"
+
+        {page, number} = entry!(Page, c.superuser, status)
+        assert {:ok, _job} = schedule(page, number, c.superuser)
+        refused!({page, number}, user)
+        assert scheduled?(page, number)
+      end
+    end
+
     test "restoring and scheduling, where the type has them", c do
       refused!(entry!(Page, c.superuser), member(@keys[Page] -- ["brando.pages.restore"]))
       {page, number} = entry!(Page, c.superuser)
