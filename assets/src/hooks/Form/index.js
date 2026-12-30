@@ -79,7 +79,7 @@ export default (app) => ({
       const label = wrapper.querySelector(':scope > .label-wrapper > [data-field-presence]')
       if (!label) return
       this.dirtyFields.decorateField(label)
-      this.notes.decorateField(label)
+      this.notes.decorateField()
     }
     // A block name too long for its header ends in an ellipsis (Block.css);
     // hovering it shows it whole. Set as it is hovered, so a patch that drops

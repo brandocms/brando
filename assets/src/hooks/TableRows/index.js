@@ -77,6 +77,8 @@ export default () => ({
 
   updated() {
     this.syncNames()
+    // A row can be in another place, or have been stored (`Notes`)
+    this.el.dispatchEvent(new CustomEvent('brando:rows-drawn', { bubbles: true }))
   },
 
   // inputs_for keeps a row's DOM id stable but names its inputs by position.

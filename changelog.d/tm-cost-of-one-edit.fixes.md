@@ -1,1 +1,2 @@
 - Adding a redirect from the list of missing pages in the SEO view no longer takes the form down when another redirect was removed there without saving, and puts the cursor in the new one.
+- A note on a field in a list's row stays on that row when rows are added, moved or removed. Notes from before go on by the row's place.

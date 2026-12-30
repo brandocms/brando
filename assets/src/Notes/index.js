@@ -17,6 +17,7 @@
 // label's button (fixed beside its label, offered on hover or field focus) or a
 // text selection, and goes to a note's place when one is clicked.
 import visitBlock, { visitField } from '../hooks/Form/visitBlock'
+import { fieldName, fieldPath } from './fieldPath'
 
 const COUNT = 'data-note-count'
 const LABEL = 'data-note-label'
@@ -28,6 +29,7 @@ export default function notes(hook) {
   let state = { panel: root.dataset.notes || null, enabled: false, blocks: {}, fields: {}, marks: [], labels: {} }
   let decoratedBlocks = new Set()
   let decoratedFields = new Set()
+  let fieldsDrawn = false
   let offeredButton
 
   const style = document.createElement('style')
@@ -35,6 +37,7 @@ export default function notes(hook) {
   document.head.appendChild(style)
 
   const panel = () => (state.panel ? document.getElementById(state.panel) : null)
+  const mainForm = () => root.querySelector('form.main-form')
   const toggleButton = () => root.querySelector('.form-tool-notes')
   const isOpen = () => !!panel()?.classList.contains('is-open')
   const narrow = () => window.matchMedia('(max-width: 768px)').matches
@@ -82,12 +85,6 @@ export default function notes(hook) {
     return text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').replace(/\s*\|\s*$/, '').trim()
   }
 
-  // `page[meta][description]` → `meta.description`
-  function fieldPath(name) {
-    const parts = String(name).match(/[^[\]]+/g) || []
-    return parts.slice(1).join('.') || null
-  }
-
   function innerField(el) {
     const variable = el.closest('.variable[data-id]')
     if (variable?.dataset.id) return `var:${variable.dataset.id}`
@@ -114,7 +111,7 @@ export default function notes(hook) {
     }
 
     const label = wrapper.querySelector(':scope > .label-wrapper [data-field-presence]')
-    const path = label && fieldPath(label.getAttribute('data-field-presence'))
+    const path = label && fieldPath(mainForm(), label.getAttribute('data-field-presence'))
     return path ? { field_path: path, anchor_label: text } : null
   }
 
@@ -152,15 +149,34 @@ export default function notes(hook) {
     if (button) setCount(js, button, state.blocks[uid])
   }
 
-  function fieldLabels() {
-    const form = root.querySelector('form.main-form')
-    if (!form) return new Map()
-    const labels = new Map()
-    form.querySelectorAll('.label-wrapper > [data-field-presence]').forEach(label => {
-      const path = fieldPath(label.getAttribute('data-field-presence'))
-      if (path) labels.set(path, label.parentElement)
+  // The label of the entry field a note is on
+  function fieldLabel(path) {
+    const form = mainForm()
+    const entry = form?.querySelector('input[name$="[__force_change]"]')?.name.split('[')[0]
+    const name = entry && fieldName(form, entry, path)
+    return name ? form.querySelector(`.label-wrapper > [data-field-presence="${CSS.escape(name)}"]`)?.parentElement : null
+  }
+
+  // A row's field can have notes by its key, and older ones by its place
+  const both = (one, other) => {
+    if (!one) return other
+    const count = one.count + other.count
+    return { count, label: other.label.replace(String(other.count), String(count)) }
+  }
+
+  function applyFields() {
+    const paths = Object.entries(state.fields)
+    if (!paths.length && !decoratedFields.size) return
+    const js = hook.js()
+    const counts = new Map()
+    for (const [path, info] of paths) {
+      const label = fieldLabel(path)
+      if (label) counts.set(label, both(counts.get(label), info))
+    }
+    new Set([...decoratedFields, ...counts.keys()]).forEach(label => {
+      if (label.isConnected) setCount(js, label, counts.get(label))
     })
-    return labels
+    decoratedFields = new Set(counts.keys())
   }
 
   function apply() {
@@ -168,16 +184,7 @@ export default function notes(hook) {
     const uids = new Set([...decoratedBlocks, ...Object.keys(state.blocks)])
     uids.forEach(uid => decorateBlockUid(js, uid))
     decoratedBlocks = new Set(Object.keys(state.blocks))
-
-    const paths = Object.keys(state.fields)
-    if (paths.length || decoratedFields.size) {
-      const labels = fieldLabels()
-      new Set([...decoratedFields, ...paths]).forEach(path => {
-        const el = labels.get(path)
-        if (el) setCount(js, el, state.fields[path])
-      })
-      decoratedFields = new Set(paths)
-    }
+    applyFields()
   }
 
   function highlight() {
@@ -261,7 +268,7 @@ export default function notes(hook) {
     if (blockUid) {
       visitBlock(blockUid, block => block && revealIn(block, path, noteId), { inside: !!path, ref: refOf(path) })
     } else if (path) {
-      const wrapper = fieldLabels().get(path)?.closest('.field-wrapper')
+      const wrapper = fieldLabel(path)?.closest('.field-wrapper')
       if (wrapper) visitField(wrapper, () => reveal(wrapper))
     }
   }
@@ -313,6 +320,7 @@ export default function notes(hook) {
   root.addEventListener('brando:notes:close', onClose)
   root.addEventListener('brando:notes:locate', onLocate)
   root.addEventListener('brando:block-mounted', onBlockMounted)
+  root.addEventListener('brando:rows-drawn', applyFields)
   root.addEventListener('click', onClick)
   root.addEventListener('pointerover', onPointerOver)
   root.addEventListener('pointerout', onPointerOut)
@@ -332,9 +340,14 @@ export default function notes(hook) {
   return {
     apply,
 
-    decorateField(label) {
-      const path = fieldPath(label.dataset.fieldPresence)
-      if (path && state.fields[path]) setCount(hook.js(), label.parentElement, state.fields[path])
+    // A field has been drawn. A row's come together.
+    decorateField() {
+      if (fieldsDrawn) return
+      fieldsDrawn = true
+      queueMicrotask(() => {
+        fieldsDrawn = false
+        applyFields()
+      })
     },
 
     // "Add note" for selected text, in block-owned rich text only: block
@@ -353,6 +366,7 @@ export default function notes(hook) {
       root.removeEventListener('brando:notes:close', onClose)
       root.removeEventListener('brando:notes:locate', onLocate)
       root.removeEventListener('brando:block-mounted', onBlockMounted)
+      root.removeEventListener('brando:rows-drawn', applyFields)
       root.removeEventListener('click', onClick)
       root.removeEventListener('pointerover', onPointerOver)
       root.removeEventListener('pointerout', onPointerOut)

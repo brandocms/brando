@@ -7243,7 +7243,7 @@ defmodule BrandoAdmin.Components.Form do
     # The other tabs read the entry back: once all of the save is written.
     {socket, baseline} = announce_save(socket, entry, save)
     save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
-    socket = remember_saved_rows(socket, save)
+    socket = remember_saved_rows(socket, entry, save)
 
     mutation_message =
       Brando.Gettext
@@ -7533,7 +7533,7 @@ defmodule BrandoAdmin.Components.Form do
     {socket, stale?} = after_translation_save(socket, schema, entry)
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     {socket, baseline} = announce_save(socket, entry, save)
-    socket = remember_saved_rows(socket, save)
+    socket = remember_saved_rows(socket, entry, save)
     send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
 
     finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, stale?, save))
@@ -10422,10 +10422,15 @@ defmodule BrandoAdmin.Components.Form do
   # The form keeps them too: an upload that finished while the save ran is
   # already waiting in the LiveView's mailbox, ahead of the message to
   # `Hooks`, and is delivered naming the new key (`saved_row_key/2`).
-  defp remember_saved_rows(socket, %{changeset: changeset}) do
+  #
+  # A note on a field in such a row gets its new key, also one that was written
+  # while the row was being saved.
+  defp remember_saved_rows(socket, entry, %{changeset: changeset, schema: schema}) do
     keys = EntryRows.saved_keys(socket, changeset)
     if keys != %{}, do: send(self(), {:saved_row_keys, keys})
-    assign(socket, :saved_row_keys, Map.merge(socket.assigns[:saved_row_keys] || %{}, keys))
+    known = Map.merge(socket.assigns[:saved_row_keys] || %{}, keys)
+    Brando.Notes.rows_stored(schema, entry.id, known)
+    assign(socket, :saved_row_keys, known)
   end
 
   defp saved_row_key(socket, key), do: Map.get(socket.assigns[:saved_row_keys] || %{}, key, key)

@@ -344,6 +344,29 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     shown.(["Three", "", "Two"])
   end
 
+  # The name a row has until it is stored is known only while somebody has it open
+  test "a note on a field in a new row goes by the stored row once either editor saves", c do
+    {a, b} = editors(c)
+    insert(a, 0)
+    change(a, heading(0), "Zero")
+    await(fn -> headings(b) == ["Zero", "One", "Two", "Three"] end)
+    key = a |> posted() |> hd() |> key()
+    assert key == b |> posted() |> hd() |> key()
+
+    [on_row, by_place] =
+      for path <- ["sections.#{key}.heading", "sections.0.heading"] do
+        {:ok, note, _} =
+          Brando.Notes.create_thread(Brochure, c.entry.id, hd(c.users), %{body: "Shorter?", field_path: path})
+
+        note
+      end
+
+    save(b)
+    assert [%{id: id, heading: "Zero"} | _] = stored(c.entry)
+    assert Repo.reload!(on_row).field_path == "sections.id-#{id}.heading"
+    assert Repo.reload!(by_place).field_path == "sections.0.heading"
+  end
+
   describe "an image for a row" do
     setup c do
       image = Factory.insert(:image, creator_id: hd(c.users).id, status: :processed, path: "images/ferry.jpg")
