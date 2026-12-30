@@ -83,7 +83,7 @@ export default () => ({
       // Capture at the edit, before another field's reply can patch the row.
       // Coalescing by the top-level field keeps sibling translations together.
       const params = fieldParams(this.el, field)
-      ;(this.edited[field] ||= new Set()).add(input.name)
+      ;(this.edited[field] ||= new Set()).add(input)
       const push = () => this.publishField(field, params)
 
       clearTimeout(this.timers[field])
@@ -144,13 +144,16 @@ export default () => ({
     delete this.pending[field]
     // The field goes whole, and `edited` says which of its inputs, a language
     // each, are more than an echo of what the row showed
-    const edited = [...(this.edited[field] || [])]
+    const inputs = [...(this.edited[field] || [])]
+    const edited = [...new Set(inputs.map(input => input.name))]
     delete this.edited[field]
     this.pushEventTo(this.el.dataset.target, 'update_field', {
       dom_id: this.el.dataset.domId,
       field,
       params,
-      edited
+      edited,
+      // The page holds them until this push is stored
+      ...this.el.closest?.('[phx-hook="Brando.Form"]')?.brandoPush?.(inputs)
     })
   },
 

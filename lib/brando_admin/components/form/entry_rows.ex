@@ -206,8 +206,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       made just now, which the form hasn't drawn, goes by `pick_key/1`.
 
   `field` can be `{field, key, nested}`, the list `nested` in the row `key`.
+  `identity` says which input of the page it was (`SharedText.identity/1`).
   """
-  def edit(socket, field, ops) do
+  def edit(socket, field, ops, identity \\ nil) do
     Enum.reduce(ops, socket, fn op, socket ->
       socket = start_row(socket, field, op)
       ctx = context(socket)
@@ -217,7 +218,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
           socket
 
         list ->
-          socket |> use_inputs(ctx, list, op) |> keep_records(op) |> submit(Changes.op(ctx, list, op, source: :action))
+          edits = Changes.op(ctx, list, op, source: :action, identity: identity)
+          socket |> use_inputs(ctx, list, op) |> keep_records(op) |> submit(edits)
       end
     end)
   end

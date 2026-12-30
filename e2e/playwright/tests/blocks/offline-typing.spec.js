@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, entrySaved, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { syncLV, entrySaved, routeLiveSocket, dropConnection, restoreConnection, workStored } from '../../utils'
 
 // A long entry whose connection drops while its editor types. The page sends
 // each input by where it is in the entry, so it makes no difference whether
@@ -106,4 +106,50 @@ test('a row taken out while offline stays out, and typing in another is in that 
   await syncLV(page)
   await open()
   await expect.poll(() => values(titles)).toEqual(['B', 'C, offline'])
+})
+
+test("typing in two cards while offline is in each, and the entry's field with the same name in the entry", async ({ page }) => {
+  test.setTimeout(90000)
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'E2eProject.Projects.Client',
+      attributes: {
+        name: 'Offline cards', slug: 'offline-cards', status: 'draft', language: 'en',
+        inline_rows: ['a', 'b', 'c'].map((slug, sequence) => ({ title: slug, slug, sequence, status: 'draft' })),
+      },
+      creator_id: 1, fields: ['id'],
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await routeLiveSocket(page)
+  await page.goto(`/admin/projects/clients/transformer/${(await response.json()).id}`)
+  await syncLV(page)
+  const own = page.locator('[name="client[slug]"]')
+  const cards = page.locator('[name="transformer_item[slug]"]')
+  await expect.poll(() => values(cards)).toEqual(['a', 'b', 'c'])
+
+  // The page hears when a card's typing is stored, as of any other
+  await cards.last().fill('c-online')
+  await workStored(page)
+
+  await dropConnection(page)
+  await cards.nth(0).fill('a-offline')
+  await cards.nth(1).fill('b-offline')
+  await restoreConnection(page)
+  await expect.poll(() => values(cards), { timeout: 15000 }).toEqual(['a-offline', 'b-offline', 'c-online'])
+  await expect(own).toHaveValue('offline-cards')
+  await workStored(page)
+
+  await dropConnection(page)
+  await own.fill('own-offline')
+  await cards.nth(1).fill('b-again')
+  await restoreConnection(page)
+  await expect(own).toHaveValue('own-offline')
+  await expect.poll(() => values(cards), { timeout: 15000 }).toEqual(['a-offline', 'b-again', 'c-online'])
+  await workStored(page)
+
+  await save(page)
+  await syncLV(page)
+  await expect(own).toHaveValue('own-offline')
+  await expect.poll(() => values(cards)).toEqual(['a-offline', 'b-again', 'c-online'])
 })

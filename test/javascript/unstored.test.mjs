@@ -6,9 +6,10 @@ import unstored, { rowKeys, unstoredOn, forget } from '../../assets/src/Presence
 // (`assets/src/Presence/unstored.js`). The forms are stand-ins with the parts
 // of the DOM the module reads.
 
-function form({ block } = {}) {
+function form({ block, entry = 'page' } = {}) {
   const el = {
     elements: [],
+    dataset: { entry },
     getAttribute: name => ({
       id: block ? `entry_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
     })[name],
@@ -21,7 +22,7 @@ function form({ block } = {}) {
   return el
 }
 
-function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true } = {}) {
+function input(owner, name, value, { type = 'text', rows = [], own = false, checked = true, card = null } = {}) {
   let row = null
   for (const [rowKey, rowName] of rows) {
     const parent = row
@@ -30,7 +31,7 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
   const el = {
     name, value, type, checked, form: owner,
     hasAttribute: attribute => attribute === 'phx-change' && own,
-    closest: selector => (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
+    closest: selector => selector === '[data-list][data-card]' ? card : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
   }
   owner.elements.push(el)
   return el
@@ -128,6 +129,47 @@ test("a block's variable is told by the names its form has for it", () => {
   assert.equal(buffer.again().inputs[0].field, 'blocks')
 })
 
+const card = (list, key) => ({ dataset: { list, card: key } })
+
+test("each card's inputs are held in its row, apart from the entry's own", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const [first, second] = [card('slides', 'row-1'), card('slides', 'row-2')]
+  buffer.typed(input(main, 'page[title]', 'The page'), 's:1')
+  buffer.typed(input(main, 'transformer_item[title]', 'First', { card: first }), 's:2')
+  buffer.typed(input(main, 'transformer_item[title]', 'Second', { card: second }), 's:3')
+  buffer.typed(input(main, 'transformer_item[tags][]', 'red', { card: first }), 's:4')
+  input(main, 'transformer_item[tags][]', 'blue', { card: second })
+
+  assert.deepEqual(again(buffer), [
+    { form: 'main', rows: [], name: 'page[title]', value: 'The page' },
+    { form: 'main', rows: ['row-1'], name: 'page[slides][0][title]', value: 'First' },
+    { form: 'main', rows: ['row-2'], name: 'page[slides][0][title]', value: 'Second' },
+    { form: 'main', rows: ['row-1'], name: 'page[slides][0][tags][]', value: ['red'] },
+  ])
+})
+
+test('an editor that goes on to another card holds the typing in each', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const shown = card('slides', 'row-1')
+  const title = input(main, 'transformer_item[title]', 'First', { card: shown })
+  buffer.typed(title, 's:1')
+  shown.dataset.card = 'row-2'
+  title.value = 'Second'
+  buffer.typed(title, 's:2')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['row-1'], 'First'], [['row-2'], 'Second']])
+})
+
+test("an input that isn't the entry's or a block's own is not held", () => {
+  const main = form()
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => main)
+  for (const name of ['q', 'transformer_item[title]', 'pages[title]']) buffer.typed(input(main, name, 'Typed'), 's:1')
+  for (const name of ['q', 'page[title]']) buffer.typed(input(block, name, 'Typed'), 's:2')
+  assert.equal(buffer.waiting, false)
+})
+
 test('typing in two variables with one key is held for each', () => {
   const block = form({ block: 'b1' })
   const buffer = unstored(() => form())
@@ -215,7 +257,7 @@ test('a list of hidden inputs is held as all of them, also when it is emptied', 
 })
 
 test('what the server stores nowhere stays here until it is saved or corrected', () => {
-  const main = form()
+  const main = form({ entry: 'article' })
   const buffer = unstored(() => main)
   const text = input(main, 'article[quotes][1][text]', '<a onclick>', { rows: [['id-5']] })
   const title = input(main, 'article[title]', 'A')

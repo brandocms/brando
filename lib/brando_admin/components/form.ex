@@ -1237,10 +1237,12 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # What a transformer or a picker did to the rows of `field`, by their keys
-  # (`EntryRows.edit/3`)
-  def update(%{action: :edit_rows, field: field, ops: ops}, socket) do
+  # (`EntryRows.edit/4`). `typed` is the event of a card its editor typed in.
+  def update(%{action: :edit_rows, field: field, ops: ops} = params, socket) do
     drawn = socket.assigns[:rows]
-    edited = EntryRows.edit(socket, field, ops)
+    typed = params[:typed] || %{}
+    edited = EntryRows.edit(socket, field, ops, SharedText.identity(%{"__entry_operation" => typed["operation"]}))
+    if number = SharedText.push_number(typed), do: SharedText.received(edited, number)
     FrontendEditor.field_changed(edited)
     {:ok, edited |> put_rows_in_form() |> follow_changed_rows(drawn) |> broadcast_dirty_fields() |> Drafts.dirty()}
   end
@@ -5771,6 +5773,7 @@ defmodule BrandoAdmin.Components.Form do
             phx-target={@myself}
             phx-submit="save"
             data-save-event="save_form"
+            data-entry={@fields_seed.form.name}
             phx-change="validate"
             phx-auto-recover="recover_form"
             inert={!@blocks_ready? or !@tab_editing?}
@@ -6305,7 +6308,7 @@ defmodule BrandoAdmin.Components.Form do
   # What the page has typed that it hasn't heard is stored: it is back after a
   # lost connection, or another of the editor's tabs takes over.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number}, socket) when is_list(inputs) do
-    inputs = Enum.flat_map(inputs, &TypedInput.read/1)
+    inputs = Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular))
 
     if socket.assigns.tab_release,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},

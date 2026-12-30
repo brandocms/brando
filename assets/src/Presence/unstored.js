@@ -5,6 +5,9 @@
 // element: LiveView can take a block out of the page, or draw the form again
 // after a reconnect, with the typing in it still on its way.
 //
+// What is in the entry is told by the name, which starts with the entry's or
+// the block's. Any other input in those forms, a picker's search, isn't held.
+//
 // Every push gets a number (`number`). An input is carried by the push that
 // sent it, and leaves when the server says that number is stored. Without
 // that word it is sent again when the page is back, whatever is on it then.
@@ -75,6 +78,19 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
   return list && { list, drawn, taken: change === 'drop' ? row.dataset[named.key] : null }
 }
 
+// A transformer's card is in the entry's form, and every one of them gives its
+// inputs the same names (hooks/TransformerFields). Its row is in the list
+// `data-list`: named here as an inline subform would.
+const cardOf = input => input.closest('[data-list][data-card]')
+
+function inCard(input, card, entry) {
+  const [, field] = input.name.match(/^transformer_item(\[.+)$/) || []
+  const { list, card: row } = card.dataset
+  if (!field) return null
+  const name = `${entry}[${list}][0]${field}`
+  return { form: 'main', name, rows: [row], key: ['main', [row], name.replace(/\[\d+\]/g, '[]')] }
+}
+
 const TABLE_ROW = { selector: '[data-table-row-key]', key: 'tableRowKey' }
 
 // The block a form is of. (`data-block-uid` around an input can be its ref's.)
@@ -88,6 +104,10 @@ function place(input, main) {
   if (/(^|\[)_/.test(name) || input.hasAttribute('phx-change')) return null
 
   if (form === main) {
+    const { entry } = main.dataset
+    const card = cardOf(input)
+    if (card) return inCard(input, card, entry)
+    if (!name.startsWith(`${entry}[`)) return null
     const change = listChange(input)
     if (change) {
       const rows = rowKeys(input, undefined, 1)
@@ -98,7 +118,7 @@ function place(input, main) {
   }
 
   const uid = blockOf(form)
-  if (!uid) return null
+  if (!uid || !/^(entry|child)_block\[/.test(name)) return null
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
   const change = listChange(input, TABLE_ROW)
   if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.taken] }
@@ -112,13 +132,15 @@ function place(input, main) {
 // The value as the form sends it
 function valueOf(input) {
   if (input.type === 'select-multiple') return Array.from(input.selectedOptions, option => option.value)
+  const card = cardOf(input)
+  const same = Array.from(input.form.elements).filter(el => el.name === input.name && (!card || cardOf(el) === card))
   if (input.name.endsWith('[]')) {
-    return Array.from(input.form.elements)
-      .filter(el => el.name === input.name && !el.disabled && el.type !== 'button' && (el.type !== 'checkbox' || el.checked))
+    return same
+      .filter(el => !el.disabled && el.type !== 'button' && (el.type !== 'checkbox' || el.checked))
       .map(el => el.value)
   }
   if (input.type !== 'checkbox') return input.value
-  return input.checked ? input.value : control(input.form, input.name)?.type === 'hidden' ? control(input.form, input.name).value : 'false'
+  return input.checked ? input.value : same[0]?.type === 'hidden' ? same[0].value : 'false'
 }
 
 export default function unstored(main) {
@@ -130,11 +152,14 @@ export default function unstored(main) {
   let last = 0
 
   const placeOf = input => {
+    if (!input.name) return null
     const known = places.get(input)
-    if (known && known.name === input.name) return known.place
+    // An editor of cards has the same inputs for one card and the next
+    const row = cardOf(input)?.dataset.card
+    if (known && known.name === input.name && known.row === row) return known.place
     const found = place(input, main())
-    const kept = found && { ...found, key: JSON.stringify(found.key) }
-    places.set(input, { name: input.name, place: kept })
+    const kept = found && { name: input.name, ...found, key: JSON.stringify(found.key) }
+    places.set(input, { name: input.name, row, place: kept })
     return kept
   }
 
@@ -150,11 +175,11 @@ export default function unstored(main) {
     typed(input, stamp) {
       const at = placeOf(input)
       if (!at) return
-      const { form, field, rows, key, list, drawn, taken } = at
+      const { form, field, rows, key, name, list, drawn, taken } = at
       // A row is taken out by a button or a checkbox of its own
       const value = !taken ? valueOf(input) : input.type === 'checkbox' && !input.checked ? [] : [input.value]
       entries.delete(key)
-      entries.set(key, { form, field, rows, list, drawn, name: input.name, value, stamp, sent: null })
+      entries.set(key, { form, field, rows, list, drawn, name, value, stamp, sent: null })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`

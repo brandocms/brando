@@ -165,12 +165,15 @@ defmodule E2eProject.Projects.Client do
       tab gettext("Content") do
         fieldset do
           input :name, :text, label: t("Name")
+          # A card has one too
+          input :slug, :text, label: "Address"
 
           inputs_for :inline_rows do
             cardinality :many
             style {:transformer, :cover}
 
             input :title, :text, label: t("Title")
+            input :slug, :text, label: "Card address"
             input :label, :i18n_text
             input :description, :i18n_textarea
             input :notes, :code, debounce: "blur"

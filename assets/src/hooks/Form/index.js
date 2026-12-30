@@ -61,6 +61,12 @@ export default (app) => ({
     this.$form.brandoFollows = (input, name, value) => this.draftRecovery.follows(input, name, value)
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
+    // A card's push of what was typed in it (hooks/TransformerFields)
+    this.el.brandoPush = inputs => {
+      const push = this.draftRecovery.number()
+      inputs.forEach(input => this.draftRecovery.sent(input, push))
+      return { push, ...(stream && { operation: this.stamp() }) }
+    }
     this.tabs = formTabs(this)
     this.stopLocatingBlock = locateBlock(this)
     // The outline asks here, and the server for a block it has just added,
