@@ -1134,8 +1134,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         do: {{list, row}, "id-#{id}"}
   end
 
-  @doc "The same for every added row this form knows the id of, whoever saves or saved it."
-  def reserved_keys(socket), do: Map.new(context(socket).names.ids, fn {row, id} -> {row, "id-#{id}"} end)
+  @doc """
+  The same for the added rows of the entry's own lists that `entry`, just read,
+  has, whoever saved them. A row that has an id reserved is not always stored.
+  """
+  def stored_keys(socket, entry) do
+    for {{[field], _} = row, id} <- context(socket).names.ids,
+        entry |> Map.get(field) |> List.wrap() |> Enum.any?(&(Map.get(&1, :id) == id)),
+        into: %{},
+        do: {row, "id-#{id}"}
+  end
 
   @doc """
   The key that the row `key` is stored under by now, among `saved`

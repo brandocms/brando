@@ -1302,8 +1302,11 @@ defmodule BrandoAdmin.Components.Form do
   # A note goes by the name its row had when the composer opened. A save can
   # have stored the row since, and named the notes that were there.
   def update(%{action: :name_note_rows}, %{assigns: assigns} = socket) do
-    keys = Map.merge(EntryRows.reserved_keys(socket), assigns[:saved_row_keys] || %{})
-    Brando.Notes.rows_stored(assigns.schema, assigns.entry.id, keys)
+    with {:ok, stored} <- fetch_entry(entry_source(socket), skip_blocks: true) do
+      keys = Map.merge(EntryRows.stored_keys(socket, stored), assigns[:saved_row_keys] || %{})
+      Brando.Notes.rows_stored(assigns.schema, assigns.entry.id, keys)
+    end
+
     {:ok, socket}
   end
 

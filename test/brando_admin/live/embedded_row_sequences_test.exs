@@ -420,6 +420,36 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
+  # A save reserves the row's id before it writes, and can then be refused
+  test "a note begun on a new row whose save was refused goes by the row's name until it is stored", c do
+    {a, b} = editors(c)
+    insert(a, 0)
+    change(a, heading(0), "Zero")
+    await(fn -> headings(b) == ["Zero", "One", "Two", "Three"] end)
+    held = fn -> EditSession.text(session(c.entry), :operations)[{:member, [:sections], hd(posted(a))["_key"], nil}] end
+
+    :sys.replace_state(a.pid, fn state ->
+      Process.put({:rows_test, :prepare_update}, &Ecto.Changeset.add_error(&1, :title, "refused at the write"))
+      state
+    end)
+
+    save(a)
+    assert %{row_id: id} = held.()
+    assert is_binary(id)
+
+    drawer = with_target(b, cid_of(b, "#brochure_form-notes"))
+    path = "sections.#{b |> posted() |> hd() |> key()}.heading"
+    render_hook(drawer, "compose", %{"field_path" => path})
+    render_hook(drawer, "create", %{"note" => %{"body" => "Shorter?"}})
+    settle(b)
+    paths = fn -> Enum.map(Brando.Notes.list_threads(Brochure, c.entry.id), & &1.field_path) end
+    assert paths.() == [path]
+
+    save(b)
+    assert [%{id: ^id, heading: "Zero"} | _] = stored(c.entry)
+    assert paths.() == ["sections.id-#{id}.heading"]
+  end
+
   describe "an image for a row" do
     setup c do
       image = Factory.insert(:image, creator_id: hd(c.users).id, status: :processed, path: "images/ferry.jpg")
