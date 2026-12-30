@@ -13,7 +13,7 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.{Codec, CreateEntry, SetFields, Tools}
   alias Brando.Factory
-  alias Brando.LockedProposalTest.Note
+  alias Brando.LockedProposalTest.{Note, Quote}
   alias Brando.Test.Users
 
   @group ~w(brando.admin.access brando.locked_proposal_test.note.create brando.locked_proposal_test.note.read
@@ -39,15 +39,18 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
     %{superuser: superuser}
   end
 
-  defp note do
+  defp note(quotes \\ []) do
     Repo.insert!(%Note{
       title: "Saved",
       slug: "saved-#{System.unique_integer([:positive])}",
       subtitle: "Stored",
       year: 2020,
-      status: :draft
+      status: :draft,
+      quotes: quotes
     })
   end
+
+  defp quotes(%{id: id}), do: for(quote <- Repo.get!(Note, id).quotes, do: {quote.text, quote.credit, quote.anchor})
 
   defp codes(proposal), do: Enum.map(proposal.problems, & &1.code)
 
@@ -183,6 +186,21 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
 
         saved = Repo.get!(Note, note.id)
         assert {saved.title, saved.subtitle} == {"Proposed", "Stored"}
+      end
+
+      # Neither the input's default nor the slug of the text, which a save gives it
+      test "a row's locked inputs that are empty are not changed by a proposal that says so" do
+        user = editor(unquote(mode))
+        %{quotes: [row]} = note = note([%Quote{text: "Stored"}])
+        rows = [%{id: row.id, text: "Proposed", credit: nil, anchor: ""}]
+
+        assert {:ok, proposal} = Proposals.propose([%SetFields{target: {Note, note.id}, fields: %{quotes: rows}}], user)
+        assert proposal.problems == []
+        assert {:ok, _} = approve_and_apply(proposal, user)
+        assert quotes(note) == [{"Proposed", nil, nil}]
+
+        assert {:ok, _} = Proposals.undo(proposal.id, user)
+        assert quotes(note) == [{"Stored", nil, nil}]
       end
 
       test "a superuser's proposal still writes one", %{superuser: user} do

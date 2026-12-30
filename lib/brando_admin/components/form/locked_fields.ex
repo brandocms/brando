@@ -201,32 +201,40 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   @doc """
-  Whether string-keyed `params` for `entry` give a locked input of its rows, one
-  `hold_rows/4` holds without a form, another value than it does.
+  The locked inputs of `entry`'s rows, those `hold_rows/4` holds without a form,
+  that string-keyed `params` give a value of their own, as `"quotes.credit"`: one
+  a stored row does not have, and that a save by anyone but a superuser would not
+  give the row either.
   """
-  @spec writes_held_rows?(map(), module(), struct()) :: boolean()
-  def writes_held_rows?(params, schema, entry) do
-    Enum.any?(held_subforms(schema, nil), fn %{subform: %{name: name}} = locked ->
-      stored = stored_row(locked, entry)
-
-      params
-      |> Map.get(to_string(name))
-      |> List.wrap()
-      |> Enum.any?(&(is_map(&1) and writes_held?(string_keys(&1), stored, locked, entry)))
-    end)
+  @spec written_rows(map(), module(), struct()) :: [String.t()]
+  def written_rows(params, schema, entry) do
+    for %{subform: %{name: name}} = locked <- held_subforms(schema, nil),
+        stored = stored_row(locked, entry),
+        %{} = row <- param_rows(params[to_string(name)], locked),
+        input <- written_inputs(string_keys(row), stored, locked, entry),
+        uniq: true,
+        do: "#{name}.#{input}"
   end
 
-  defp writes_held?(row, stored, %{locked: inputs, related: related} = locked, entry) do
+  # The rows of a list can come by their index too
+  defp param_rows(%{} = rows, %{kind: :many}), do: Map.values(rows)
+  defp param_rows(rows, _locked), do: List.wrap(rows)
+
+  defp written_inputs(row, stored, %{locked: inputs, related: related} = locked, entry) do
     stored = stored.(row)
     held = lock_param_row(row, stored, locked, entry)
 
-    Enum.any?(inputs, fn %{name: name} ->
-      key = row_key(related, name)
-      param = to_string(key || name)
+    for %{name: name} <- inputs, written?(row, row_key(related, name) || name, {stored, held}, related), do: name
+  end
 
-      kept = Map.get(held, param, stored && key && Map.get(stored, key))
-      is_map_key(row, param) and (key == nil or not same_value?(related.__schema__(:type, key), row[param], kept))
-    end)
+  defp written?(row, key, {stored, held}, related) do
+    param = to_string(key)
+    has = stored && Map.get(stored, key)
+    same? = &same_value?(related.__schema__(:type, key), row[param], &1)
+
+    # A relation or an embed in a row has no value to compare
+    is_map_key(row, param) and
+      (row_key(related, key) == nil or not (same?.(has) or same?.(Map.get(held, param, has))))
   end
 
   defp same_value?(type, one, other), do: Ecto.Type.equal?(type, cast_value(type, one), cast_value(type, other))

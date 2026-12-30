@@ -4498,7 +4498,7 @@ defmodule Brando.Content.Proposals do
 
   defp writes_locked_rows?(%SetFields{target: {schema, id}, fields: fields}, %schema{id: id} = before, user),
     do:
-      LockedFields.writes_held_rows?(EntryFields.params(schema, fields), schema, before) and
+      LockedFields.written_rows(EntryFields.params(schema, fields), schema, before) != [] and
         not Boundary.superuser?(user)
 
   defp writes_locked_rows?(_op, _before, _user), do: false
