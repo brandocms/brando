@@ -344,6 +344,38 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     shown.(["Three", "", "Two"])
   end
 
+  # The page draws the rows an edit changed, and then the list's revision
+  # (`Form.Rows.Page`). It can be read between the two.
+  describe "a save by a page that has drawn a colleague's change, and not its revision," do
+    for {change, [first, then]} <- [
+          typing: [["One", "Two by B", "Three"], ["One", "Two by B, on", "Three"]],
+          new_row: [["One", "Two", "Three", "Four"], ["One", "Two", "Three", "Four, on"]],
+          move: [["Three", "One", "Two"], ["Two", "Three", "One"]]
+        ] do
+      @tag change: change, first: first, then: then
+      test "leaves what the colleague does next: #{change}", c do
+        {a, b} = editors(c)
+        drawn = params(a)["_rows_rev"]
+        if c.change == :new_row, do: add(b)
+        next(b, c.change, c.first)
+        await(fn -> headings(a) == c.first end)
+        between = Map.put(params(a), "_rows_rev", drawn)
+
+        next(b, c.change, c.then)
+        await(fn -> headings(a) == c.then end)
+        a |> target() |> render_hook("save_redirect_target", %{})
+        a |> element(@form) |> render_submit(with_operation(between, a))
+        render(a)
+        assert stored_headings(c.entry) == c.then
+        for view <- [a, b], do: await(fn -> headings(view) == c.then end)
+      end
+    end
+
+    defp next(view, :typing, [_, text, _]), do: change(view, heading(1), text)
+    defp next(view, :new_row, [_, _, _, text]), do: change(view, heading(3), text)
+    defp next(view, :move, _), do: move(view, [2, 0, 1])
+  end
+
   # The name a row has until it is stored is known only while somebody has it open
   test "a note on a field in a new row goes by the stored row once either editor saves", c do
     {a, b} = editors(c)

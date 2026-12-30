@@ -993,6 +993,19 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp shown_at(_, _), do: :unknown
 
+  @doc """
+  What the form has shown in place of something it showed at revision `rev`: a
+  map for each time it has drawn since. A page draws the rows a change is in
+  before it draws the revision (`Rows.Page`), so an event that names `rev` can
+  have any of it.
+  """
+  def shown_since(%Context{state: state, names: names}, rev) do
+    later = Enum.take_while(state.history, fn {at, _} -> at >= rev end)
+    replaced = for {_, replaced} <- later, {key, _} <- replaced, do: key
+    drawn = for {at, replaced} <- later, at > rev, do: replaced
+    Enum.map([Map.take(state.shown, replaced) | drawn], &canonical(&1, names))
+  end
+
   @doc "Forget what no browser event can refer to any more: this one had drawn `rev`."
   def acknowledged(%__MODULE__{} = state, rev) when is_integer(rev),
     do: %{state | history: Enum.take_while(state.history, fn {at, _} -> at >= rev end)}

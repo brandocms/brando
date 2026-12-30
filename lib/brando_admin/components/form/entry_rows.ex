@@ -93,7 +93,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket)
       state = ctx.state
       rev = Rows.event_rev(params) || state.rev
-      opts = [source: :input, identity: identity, shown: Rows.shown(ctx, rev), user_id: user_id(socket)]
+      shown = [shown: Rows.shown(ctx, rev), since: Rows.shown_since(ctx, rev)]
+      opts = [source: :input, identity: identity, user_id: user_id(socket)] ++ shown
 
       edits =
         if target == :other, do: Changes.event(ctx, params, [], opts), else: Changes.event(ctx, params, target, opts)
