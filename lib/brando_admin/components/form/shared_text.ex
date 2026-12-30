@@ -297,18 +297,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc "The working copy goes on over the rows the entry has now (`EditSession.saved_elsewhere/2`)."
-  def follow_saves(%{assigns: %{entry: entry} = assigns} = socket) do
-    if session = copy?(socket) && EditSession.whereis(session_ref(assigns)),
-      do: EditSession.saved_elsewhere(session, entry)
-
+  def follow_saves(%{assigns: %{entry: entry}} = socket) do
+    with session when is_pid(session) <- copy_session(socket), do: EditSession.saved_elsewhere(session, entry)
     socket
   end
 
   @doc "The working copy is saved, and is the entry now."
   def copy_saved(socket) do
-    if session = copy?(socket) && EditSession.whereis(session_ref(socket.assigns)), do: EditSession.copy_saved(session)
+    with session when is_pid(session) <- copy_session(socket), do: EditSession.copy_saved(session)
     socket
   end
+
+  defp copy_session(socket), do: if(copy?(socket), do: EditSession.whereis(session_ref(socket.assigns)))
 
   @doc "The number of the push `params` came in."
   def push_number(%{"__entry_push" => number}) when is_binary(number) do

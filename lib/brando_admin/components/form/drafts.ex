@@ -283,9 +283,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
          else: (_ -> false)
   end
 
+  defp not_shown(_socket, nil), do: nil
+  defp not_shown(socket, {copy, _revision}), do: if(copy != SharedText.copy_id(socket), do: copy)
+
   # The revision a page had open as a working copy
   defp revision(socket, token) do
-    with {_id, _content, {_copy, revision}} <- named(socket, token), do: revision, else: (_ -> nil)
+    case named(socket, token) do
+      {_id, _content, {_copy, revision}} -> revision
+      _ -> nil
+    end
   end
 
   @doc """
@@ -340,8 +346,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
       left? = open? && not SharedText.writes?(socket, draft)
-      copy = with {copy, _revision} <- copy, do: if(copy != SharedText.copy_id(socket), do: copy)
-      %{draft: if(left?, do: draft), copy: copy, created: created, streams: Drafts.streams(identity(socket), id)}
+      streams = Drafts.streams(identity(socket), id)
+      %{draft: if(left?, do: draft), copy: not_shown(socket, copy), created: created, streams: streams}
     else
       _ -> nil
     end

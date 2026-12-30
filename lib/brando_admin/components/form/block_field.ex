@@ -688,13 +688,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The session refuses one it has taken already.
   def update(%{event: "take_inputs", inputs: inputs}, socket) do
     socket = open_again(socket)
-    session = session(socket)
     shown = socket.assigns.block_ops
+    # Without a session it would be in this form alone
+    take = if session(socket), do: &take_input/2, else: fn _socket, _input -> :gone end
 
     {socket, apart} =
       Enum.reduce(inputs, {socket, []}, fn input, {socket, apart} ->
-        # Without a session it would be in this form alone
-        case if(session, do: take_input(socket, input), else: :gone) do
+        case take.(socket, input) do
           {:ok, socket} -> {socket, apart}
           {:apart, edit} -> {socket, [{input, [edit]} | apart]}
           :gone -> {socket, [{input, [Recovery.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
@@ -983,7 +983,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     subscribe_session(ref)
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
     held = Keyword.get(opts, :held, base)
-    running? = opts[:running?] == true
 
     join_opts =
       join_options(socket) ++
@@ -996,52 +995,58 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # the rows `held` was built on, for the copies of removed blocks, and those the
     # forms show
     loaded = opts[:shown] || socket.assigns.entry_blocks
+    {socket, result} = ask_to_join(socket, ref, {base, held}, opts[:rebase] == true, join_opts)
 
-    {socket, result} =
-      case EditSession.join(ref, field, {base, held}, [rebase: Keyword.get(opts, :rebase, false)] ++ join_opts) do
-        {:error, :base_mismatch} ->
-          # The rows this editor loaded are not the ones the session is built
-          # on. Read them again: if they still differ, they are newer, written
-          # outside the session, and the session moves onto them, with what
-          # this editor holds carried over (it was built on the old rows).
-          socket = reload_entry_blocks(socket)
-          new_base = Ops.from_entry_blocks(socket.assigns.entry_blocks)
-
-          {socket, EditSession.join(ref, field, {new_base, held}, [rebase: true, held_base: base] ++ join_opts)}
-
-        result ->
-          {socket, result}
-      end
-
-    case result do
+    case {result, opts[:running?]} do
       # A session that began just now has no working copy in it
-      {:ok, %{seeded?: true, session: session}} when running? ->
+      {{:ok, %{seeded?: true, session: session}}, true} ->
         EditSession.leave(session, field)
         without_session(socket, :gone)
 
-      {:ok, info} ->
-        # Work only this editor held that the session could not take: blocks
-        # another write removed while it was away. It brings them back itself.
-        rescues = Map.get(info, :rescues, [])
-        # A removed block's copy is built over the rows this editor held it
-        # on: the rows read again for the join lack the block.
-        held_rows = assign(socket, :entry_blocks, loaded)
-        payloads = rescue_payloads(held_rows, rescues, info.state, MapSet.new(Ops.edited(socket.assigns.block_ops)))
-
+      {{:ok, info}, _running?} ->
         # The rows an editor's unsaved work was made on, for a session that
         # begins with it
         if held != base,
           do: EditSession.saved_parts(info.session, field, Recovery.saved_parts(loaded || [], info.state.authors))
 
-        socket
-        |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
-        |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
-        |> rescue_own(rescues, payloads)
-        |> announce_join()
+        in_session(socket, ref, info, loaded, opts)
 
-      {:error, reason} ->
+      {{:error, reason}, _running?} ->
         without_session(socket, reason)
     end
+  end
+
+  defp ask_to_join(%{assigns: %{block_field: field}} = socket, ref, {base, held}, rebase?, join_opts) do
+    case EditSession.join(ref, field, {base, held}, [rebase: rebase?] ++ join_opts) do
+      {:error, :base_mismatch} ->
+        # The rows this editor loaded are not the ones the session is built
+        # on. Read them again: if they still differ, they are newer, written
+        # outside the session, and the session moves onto them, with what
+        # this editor holds carried over (it was built on the old rows).
+        socket = reload_entry_blocks(socket)
+        new_base = Ops.from_entry_blocks(socket.assigns.entry_blocks)
+        {socket, EditSession.join(ref, field, {new_base, held}, [rebase: true, held_base: base] ++ join_opts)}
+
+      result ->
+        {socket, result}
+    end
+  end
+
+  # `loaded`: the rows this editor had before the join read them again
+  defp in_session(socket, ref, info, loaded, opts) do
+    # Work only this editor held that the session could not take: blocks
+    # another write removed while it was away. It brings them back itself.
+    rescues = Map.get(info, :rescues, [])
+    # A removed block's copy is built over the rows this editor held it
+    # on: the rows read again for the join lack the block.
+    held_rows = assign(socket, :entry_blocks, loaded)
+    payloads = rescue_payloads(held_rows, rescues, info.state, MapSet.new(Ops.edited(socket.assigns.block_ops)))
+
+    socket
+    |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
+    |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
+    |> rescue_own(rescues, payloads)
+    |> announce_join()
   end
 
   # Without its session a field takes nothing and stores nothing: nobody would hear
@@ -2181,7 +2186,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     ops = if opts[:place?], do: place_as_copied(ops, Enum.map(copied, &elem(&1, 0)), tree, by), else: ops
     saved = saved |> Map.values() |> Enum.reduce(%{}, &params_by_uid(&2, &1["block"]))
     ops = Ops.mark_changes(ops, saved, by)
-    ops = if source == :copy, do: only_changes(ops, saved), else: ops
+    ops = only_changes(ops, saved, source)
     socket = assign(socket, :restored_blocks, %{})
 
     case socket.assigns[:edit_session] do
@@ -2231,7 +2236,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A working copy has whole blocks, and changes in them only where the revision has
   # something else than the entry. The rest is the entry's, also when somebody saves
   # it with another value while the copy is open (`SharedText.follow_saves/1`).
-  defp only_changes(%Ops{} = ops, saved) do
+  defp only_changes(%Ops{} = ops, saved, :copy) do
     diffs =
       Map.new(ops.diffs, fn {uid, diff} ->
         root? = uid in ops.order
@@ -2247,6 +2252,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     %{ops | diffs: diffs}
   end
+
+  defp only_changes(ops, _saved, _source), do: ops
 
   defp differing(%{} = now, %{} = was) do
     for {key, value} <- now, key in Ops.not_input() or Map.fetch(was, key) != {:ok, value}, into: %{} do

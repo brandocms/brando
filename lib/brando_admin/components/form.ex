@@ -8441,9 +8441,9 @@ defmodule BrandoAdmin.Components.Form do
   #
   # `open?` for a copy that is opened now, `reread?` when the form comes from
   # another.
-  defp enter_copy(%{assigns: %{form_blueprint: %{blocks: blocks}} = assigns} = socket, revision, opts) do
+  defp enter_copy(%{assigns: assigns} = socket, revision, opts) do
     copy = SharedText.copy_id(socket)
-    fields = if assigns.blocks_ready?, do: for({field, _module, _rows, _opts} <- assigns.block_map, do: field), else: []
+    fields = drawn_block_fields(assigns)
 
     for field <- fields do
       send_update(BlockField,
@@ -8456,14 +8456,24 @@ defmodule BrandoAdmin.Components.Form do
       )
     end
 
-    # Its block fields are being drawn again, or its own session is gone
-    if not SharedText.joined?(socket) or (assigns.has_blocks? and blocks != [] and fields == []) do
-      send_update(socket.assigns.myself, event: "copy_entered", copy: copy, field: nil, entered?: false)
-      assign(socket, :entering_copy, %{copy: copy, fields: [nil]})
-    else
-      assign(socket, :entering_copy, if(fields != [], do: %{copy: copy, fields: fields}))
+    cond do
+      # Its block fields are being drawn again, or its own session is gone
+      not SharedText.joined?(socket) or (fields == [] and block_fields?(assigns)) ->
+        send_update(socket.assigns.myself, event: "copy_entered", copy: copy, field: nil, entered?: false)
+        assign(socket, :entering_copy, %{copy: copy, fields: [nil]})
+
+      fields == [] ->
+        assign(socket, :entering_copy, nil)
+
+      true ->
+        assign(socket, :entering_copy, %{copy: copy, fields: fields})
     end
   end
+
+  defp block_fields?(%{has_blocks?: has_blocks?, form_blueprint: %{blocks: blocks}}), do: has_blocks? and blocks != []
+
+  defp drawn_block_fields(%{blocks_ready?: false}), do: []
+  defp drawn_block_fields(%{block_map: block_map}), do: for({field, _module, _rows, _opts} <- block_map, do: field)
 
   defp copy_refused(socket) do
     socket
