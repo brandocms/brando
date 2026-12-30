@@ -3661,9 +3661,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def named(rows, identity, beside \\ [])
   def named(_rows, :none, _beside), do: []
 
-  def named(rows, identity, beside) do
+  def named(rows, {field, _value} = identity, beside) do
     named = Enum.filter(rows, &(same_item?(&1, identity) and to_string(&1["id"]) not in beside))
-    unsaved = Enum.reject(named, &saved_row?/1)
+    unsaved = if field in @content_identities["gallery_objects"], do: Enum.reject(named, &saved_row?/1), else: []
     if unsaved == [], do: named, else: unsaved
   end
 

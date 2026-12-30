@@ -198,6 +198,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       # Neither has an ID in a block that isn't saved
       unsaved = %{"vars" => [%{"key" => "photo"}, %{"key" => "photo"}]}
       assert Recovery.input_path(path, [%{"key" => "photo"}], unsaved) == :error
+      # nor one of them, where it is the saved one that would be found
+      one_saved = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"key" => "photo"}]}
+      assert Recovery.input_path(path, [%{"key" => "photo"}], one_saved) == :error
       input = %{path: path, rows: [%{"key" => "photo"}], value: "Ann", stamp: %{stream: "s", sequence: 1}}
       assert {["blocks", "blocks", "a"], value, _streams} = Recovery.apart("blocks", "a", input)
       rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
