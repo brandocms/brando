@@ -115,6 +115,18 @@ defmodule Brando.EditSession.FlushTest do
     assert drafts(alice) == []
   end
 
+  # A push to a component is told of a message later
+  test "a push that is told of after the next one takes nothing back", %{page: page, alice: alice} do
+    {ann, session} = editor(page, alice)
+
+    run(ann, fn ->
+      EditSession.received(session, 6)
+      EditSession.received(session, 5)
+    end)
+
+    assert_receive {:told, ^ann, %{status: :stored, number: 6}}
+  end
+
   test "what is typed while a write is under way is written next, and the page hears of each by its number", ctx do
     %{page: page, ref: ref, alice: alice} = ctx
     {ann, session} = editor(page, alice)

@@ -211,11 +211,17 @@ its changes reach the session as registers or block ops.
    once when an editor leaves, a tab hands over or a save has settled, and
    `terminate` waits for it.
 2. The page holds an input from its first keystroke (`assets/src/Presence/unstored.js`),
-   by its address and never by its element. Each push has a number
-   (`__entry_push`); `b:recovery` says up to which one everything is stored.
-   Say `SharedText.received/2` after a change that a push brought, or the page
-   holds it forever. Passwords and files are never held. A value the server
-   keeps nowhere (refused rich text, a redacted field) is named back in `keep`.
+   by its address and never by its element. The address is the input's name,
+   which has to start with the entry's or the block's; a card's inputs, all
+   named `transformer_item[…]`, go by the list and the row the card is of
+   (`data-list`, `data-card`). Any other input isn't held. Each push has a
+   number (`__entry_push`); `b:recovery` says up to which one everything is
+   stored. Say `SharedText.received/2` after a change that a push brought, or
+   the page holds it forever: a hook that sends typing in an event of its own
+   takes the number from `brandoPush` on the form's element, as
+   `TransformerFields` does. Passwords and files are never held. A value the
+   server keeps nowhere (refused rich text, a redacted field) is named back in
+   `keep`.
 3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
    `"recover_form"`, which takes nothing else from the form but an entry
    gallery and review ticks, and sends what it holds as `"unstored"`. Both wait

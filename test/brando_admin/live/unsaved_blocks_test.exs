@@ -80,12 +80,11 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
                }
       end
 
-      # Typing in all 41 of them is in e2e/playwright/tests/blocks/offline-typing.spec.js
-      test "what was typed offline in an entry of 41 blocks is in each block it was typed in, one a new one in a row",
-           c do
+      # In all of 41 blocks it is in e2e/playwright/tests/blocks/offline-typing.spec.js
+      test "what was typed offline is in each block it was typed in, a new one in a row among them", c do
         # a text, and three projects in a row
         %{work: page, multi_uid: multi, child_uids: [child | _] = saved} = Fixtures.multi_context(Fixtures.context())
-        with_bodies(page, c.body, c.current_user, 36)
+        with_bodies(page, c.body, c.current_user, 4)
         view = open(c.conn, page)
         view |> element("#block-#{child}-dropdown button[phx-click=duplicate_block]") |> render_click()
         await(fn -> length(child_uids(view)) == 4 end)
@@ -94,12 +93,12 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
         roots = uids_in(html)
         children = child_uids_in(html)
-        assert length(roots) + length(children) == 42
+        assert length(roots) + length(children) == 10
         document = Floki.parse_document!(html)
         before = Map.merge(texts(document, roots, text_path()), texts(document, children, @child_text))
 
         typed =
-          for uid <- [List.last(roots), Enum.at(roots, 20), new, List.last(children)], do: {uid, "<p>Offline #{uid}</p>"}
+          for uid <- [List.last(roots), Enum.at(roots, 2), new, List.last(children)], do: {uid, "<p>Offline #{uid}</p>"}
 
         inputs =
           for {uid, text} <- typed do

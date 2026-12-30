@@ -63,6 +63,7 @@ export default (app) => ({
     this.el.brandoSent = input => this.draftRecovery.sent(input)
     // A card's push of what was typed in it (hooks/TransformerFields)
     this.el.brandoPush = inputs => {
+      if (inputs.length === 0) return {}
       const push = this.draftRecovery.number()
       inputs.forEach(input => this.draftRecovery.sent(input, push))
       return { push, ...(stream && { operation: this.stamp() }) }

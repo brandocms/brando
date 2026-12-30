@@ -143,11 +143,15 @@ function valueOf(input) {
   return input.checked ? input.value : same[0]?.type === 'hidden' ? same[0].value : 'false'
 }
 
-export default function unstored(main) {
+const counter = () => {
+  let numbers = 0
+  return () => ++numbers
+}
+
+export default function unstored(main, number = counter()) {
   const entries = new Map()
   // An input keeps its place while it has its name, which has the row's index
   let places = new WeakMap()
-  let numbers = 0
   // The last push the server said is stored
   let last = 0
 
@@ -189,24 +193,24 @@ export default function unstored(main) {
     },
 
     // The number of a push that is going out
-    number: () => ++numbers,
+    number,
 
-    // Push `number` carries `input`, or everything typed in `form`
-    sent(number, { input, form }) {
+    // `push` carries `input`, or everything typed in `form`
+    sent(push, { input, form }) {
       if (input) {
         const entry = entries.get(placeOf(input)?.key)
-        if (entry) entry.sent = number
+        if (entry) entry.sent = push
       } else {
         const uid = form === main() ? 'main' : blockOf(form)
-        for (const entry of entries.values()) if (entry.form === uid) entry.sent = number
+        for (const entry of entries.values()) if (entry.form === uid) entry.sent = push
       }
     },
 
-    // What was sent up to `number` is stored, but for the inputs in `keep`,
+    // What was sent up to `push` is stored, but for the inputs in `keep`,
     // whose value the server stores nowhere: a secret, or markup it refuses.
     // Without a number the entry has been saved, and none is kept.
-    stored(number, keep = []) {
-      last = number ?? last
+    stored(push, keep = []) {
+      last = push ?? last
       const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
         name === entry.name.replace(/\[\d+\]/g, '[]') && String(rows) === String(entry.rows ?? []))
       drop(entry => entry.sent !== null && entry.sent <= last && !kept(entry))
@@ -216,15 +220,15 @@ export default function unstored(main) {
     // process's that is gone
     again() {
       places = new WeakMap()
-      const number = ++numbers
+      const push = number()
       last = 0
       const inputs = []
       for (const [key, entry] of entries) {
-        entry.sent = number
+        entry.sent = push
         const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
         inputs.push({ key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) })
       }
-      return { number, inputs }
+      return { number: push, inputs }
     },
 
     // Without a connection nothing is on its way
@@ -242,8 +246,10 @@ export default function unstored(main) {
 }
 
 // A form that LiveView draws from the start after a reconnect has a new hook,
-// which goes on with what the one before it held.
+// which goes on with what the one before it held. The server has a page's
+// highest number, whichever form it had: they go on too.
 const pages = new Map()
+const nextNumber = counter()
 
 export function unstoredOn(page, main) {
   const held = pages.get(page)
@@ -252,7 +258,7 @@ export function unstoredOn(page, main) {
     return held.buffer
   }
   const entry = { main }
-  entry.buffer = unstored(() => entry.main())
+  entry.buffer = unstored(() => entry.main(), nextNumber)
   pages.set(page, entry)
   return entry.buffer
 }

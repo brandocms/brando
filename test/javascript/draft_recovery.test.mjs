@@ -222,7 +222,7 @@ test("a push doesn't name the draft the page has: only the form it is back with 
   e.type(title, 'A')
   const data = e.push(title)
   assert.equal(data.has('__entry_draft'), false)
-  assert.equal(data.get('__entry_push'), '1')
+  assert.match(data.get('__entry_push'), /^\d+$/)
 })
 
 test('shared text is held by the update that carries it', async t => {

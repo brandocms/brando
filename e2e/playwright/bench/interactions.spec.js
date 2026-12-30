@@ -6,7 +6,7 @@ import path from 'path'
 // The interactions the other bench specs do not cover: mount until the main
 // thread goes idle (block-editor.spec.js stops at "first block visible"),
 // keystrokes with the preview closed and open, collapse, opening a block's
-// config modal, copy, the outline drawer, draft capture, and how many preview
+// config modal, copy, the outline drawer, the time until typing is stored, and how many preview
 // renders a burst of keystrokes produces. Each step reports the server round
 // trip (see `step` for what it excludes), browser main thread (long tasks) and
 // bytes. BENCH_TIMELINE=1 adds every frame of each step to the output.
@@ -96,12 +96,12 @@ const measureEntry = async (page, size) => {
     const slice = frames.slice(m)
     const inbound = slice.filter((f) => f.dir === 'in')
     const outbound = slice.filter((f) => f.dir === 'out')
-    // Presence and recovery traffic (focus/blur, draft capture) rides the same
+    // Presence traffic (focus/blur) rides the same
     // socket and lands inside the settle window; counting it made a 4 ms
     // config open read as 600 ms. The round trip runs from the first triggering
     // frame to the last reply to a triggering frame, extended by pushes (diffs
     // from send_update) that follow within 100 ms of each other.
-    const ignored = (f) => /"(block_focused|block_blurred|draft_capture|toggle_nav)"/.test(f.p)
+    const ignored = (f) => /"(block_focused|block_blurred|toggle_nav)"/.test(f.p)
     const ref = (f) => (/^\[[^,]*,("[^"]*"|null)/.exec(f.p) || [])[1]
     const triggers = outbound.filter((f) => !ignored(f))
     let roundTrip = null
@@ -148,21 +148,15 @@ const measureEntry = async (page, size) => {
   // ---- keystroke, preview closed
   row.keystroke = await step(() => type('B'))
 
-  // ---- draft capture: fires 3 s after the last input. The first one after
-  // load sends every block form; later ones only the forms edited since.
-  const measureCapture = async () => {
+  // ---- until the page hears that a keystroke is stored
+  {
     const mark = frames.length
-    await page.waitForTimeout(4500)
-    const capture = frames.slice(mark).find((f) => f.dir === 'out' && f.p.includes('"draft_capture"'))
-    if (!capture) return null
-    const reply = frames
-      .slice(mark)
-      .find((f) => f.dir === 'in' && f.t >= capture.t && f.p.includes('"phx_reply"'))
-    return { bytesOut: capture.p.length, replyMs: reply ? reply.t - capture.t : null }
+    const typed = Date.now()
+    await type('C')
+    const stored = () => frames.slice(mark).find((f) => f.dir === 'in' && f.p.includes('"b:recovery"'))
+    await expect.poll(() => !!stored(), { timeout: 10000 }).toBe(true)
+    row.stored = { ms: stored().t - typed, bytesIn: stored().p.length }
   }
-  row.draftCapture = await measureCapture()
-  await type('C')
-  row.draftCaptureNext = await measureCapture()
 
   // ---- collapse / expand the first block
   const firstBlock = page.locator('[data-block-uid]').first()

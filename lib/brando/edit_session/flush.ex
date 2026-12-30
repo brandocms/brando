@@ -161,11 +161,16 @@ defmodule Brando.EditSession.Flush do
 
   ## What a client says
 
-  @doc "Push `number` of the page of `pid` has been taken. What it changed came before this."
+  @doc """
+  Push `number` of the page of `pid` has been taken. What it changed came before
+  this. A push to a component of the form is told of by a message of its own, and
+  the next push can overtake that: the highest number stands.
+  """
   def received(session, pid, number) do
     if enabled?(session) and is_map_key(session.clients, pid) do
       {count, last} = Map.get(session.recovery.received, pid, {0, nil})
-      changed(put_in(session.recovery.received[pid], {count + 1, number || last}))
+      last = [number, last] |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+      changed(put_in(session.recovery.received[pid], {count + 1, last}))
     else
       session
     end
