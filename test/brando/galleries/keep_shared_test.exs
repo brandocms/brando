@@ -15,8 +15,8 @@ defmodule Brando.Galleries.KeepSharedTest do
   alias Brando.Test.CommittedRows
   alias Brando.Utils
   alias BrandoIntegration.Repo
-  alias Ecto.Changeset
   alias Ecto.Adapters.SQL.Sandbox
+  alias Ecto.Changeset
 
   setup do
     before = CommittedRows.last_ids()
