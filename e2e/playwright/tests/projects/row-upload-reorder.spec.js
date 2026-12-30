@@ -47,7 +47,16 @@ const imageField = row => row.locator('.media-field[data-asset-type=image]:not([
 test.describe('subform rows', () => {
   const rows = page => page.locator('.subform--table .subform-table-body > .subform-entry')
   const titleOf = row => row.locator('input[name$="[title]"]')
-  const row = (page, title) => rows(page).filter({ has: page.locator(`input[name$="[title]"][value="${title}"]`) })
+
+  // By their places: a typed title has no `value` attribute until its input is
+  // drawn again
+  async function reordered(page) {
+    await drag(page, rows, 0, 1)
+    const [second, first] = [rows(page).nth(0), rows(page).nth(1)]
+    await expect(titleOf(second)).toHaveValue('Second')
+    await expect(titleOf(first)).toHaveValue('First')
+    return { first: imageField(first), second: imageField(second) }
+  }
 
   async function twoRows(page) {
     await page.goto('/admin/projects/clients/create')
@@ -71,14 +80,11 @@ test.describe('subform rows', () => {
     await imageField(rows(page).nth(0)).locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
     await expect.poll(() => uploads.held.length).toBeGreaterThan(0)
 
-    await drag(page, rows, 0, 1)
-    await expect(titleOf(rows(page).nth(0))).toHaveValue('Second')
-
+    const { first, second } = await reordered(page)
     uploads.release()
-    await expect(imageField(row(page, 'First'))).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
+    await expect(first).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
     await syncLV(page)
-    await expect(imageField(row(page, 'Second'))).not.toHaveAttribute('data-asset-id', /./)
-
+    await expect(second).not.toHaveAttribute('data-asset-id', /./)
   })
 
   // The drawer's own upload, finishing after the drawer is closed
@@ -87,15 +93,15 @@ test.describe('subform rows', () => {
     uploads.release()
     await twoRows(page)
 
-    const first = imageField(rows(page).nth(0))
-    await first.locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
-    await expect(first).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
-    const original = await first.getAttribute('data-asset-id')
+    const field = imageField(rows(page).nth(0))
+    await field.locator('input[type=file]').setInputFiles('./fixtures/image.jpg')
+    await expect(field).toHaveAttribute('data-asset-id', /^\d+$/, { timeout: 20000 })
+    const original = await field.getAttribute('data-asset-id')
     await syncLV(page)
 
     uploads.hold()
     // A row's field is one line: its actions are in the Change menu
-    await first.getByRole('button', { name: 'Change', exact: true }).click()
+    await field.getByRole('button', { name: 'Change', exact: true }).click()
     await page.getByRole('button', { name: 'Configure', exact: true }).locator('visible=true').click()
     const details = page.getByRole('dialog', { name: 'Image details', exact: true })
     await expect(details).toBeVisible()
@@ -105,14 +111,12 @@ test.describe('subform rows', () => {
     await page.keyboard.press('Escape')
     await expect(details).toBeHidden()
 
-    await drag(page, rows, 0, 1)
-    await expect(titleOf(rows(page).nth(0))).toHaveValue('Second')
-
+    const { first, second } = await reordered(page)
     uploads.release()
-    await expect(imageField(row(page, 'First'))).not.toHaveAttribute('data-asset-id', original, { timeout: 20000 })
-    await expect(imageField(row(page, 'First'))).toHaveAttribute('data-asset-id', /^\d+$/)
+    await expect(first).not.toHaveAttribute('data-asset-id', original, { timeout: 20000 })
+    await expect(first).toHaveAttribute('data-asset-id', /^\d+$/)
     await syncLV(page)
-    await expect(imageField(row(page, 'Second'))).not.toHaveAttribute('data-asset-id', /./)
+    await expect(second).not.toHaveAttribute('data-asset-id', /./)
   })
 
 })
