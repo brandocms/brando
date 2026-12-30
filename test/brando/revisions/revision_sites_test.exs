@@ -58,37 +58,45 @@ defmodule Brando.Revisions.RevisionSitesTest do
     {result, :counters.get(counter, 1)}
   end
 
-  test "one revision activated in two environments changes each its own", c do
-    in_each = fn fun -> for prefix <- [c.production, c.staging], do: Tenant.with_prefix(prefix, fun) end
-    page = fn -> Repo.get!(Page, c.page.id) end
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "one revision activated in two environments changes each its own, #{mode}", c do
+      if c.mode == :groups do
+        put_test_env(:authorization_mode, :groups)
+        {:ok, _} = Brando.Authorization.Migration.run()
+      end
 
-    # Taken in production, and copied to staging with it
-    revision =
-      Tenant.with_prefix(c.production, fn ->
-        {:ok, revision} = Revisions.create_revision(%{page.() | title: "Then"}, c.user, false)
-        revision
+      in_each = fn fun -> for prefix <- [c.production, c.staging], do: Tenant.with_prefix(prefix, fun) end
+      page = fn -> Repo.get!(Page, c.page.id) end
+
+      # Taken in production, and copied to staging with it
+      revision =
+        Tenant.with_prefix(c.production, fn ->
+          {:ok, revision} = Revisions.create_revision(%{page.() | title: "Then"}, c.user, false)
+          revision
+        end)
+
+      Tenant.with_prefix(c.staging, fn ->
+        row = Map.take(revision, Revision.__schema__(:fields) -- [:id])
+        Repo.insert_all(Revision, [row])
+        Repo.update_all(Brando.Images.Image, set: [path: "staging.jpg"])
       end)
 
-    Tenant.with_prefix(c.staging, fn ->
-      row = Map.take(revision, Revision.__schema__(:fields) -- [:id])
-      Repo.insert_all(Revision, [row])
-      Repo.update_all(Brando.Images.Image, set: [path: "staging.jpg"])
-    end)
+      images =
+        in_each.(fn ->
+          {:ok, {_, {_, entry}}} = Revisions.get_revision(Page, c.page.id, revision.revision)
+          entry.meta_image.path
+        end)
 
-    images =
-      in_each.(fn ->
-        {:ok, {_, {_, entry}}} = Revisions.get_revision(Page, c.page.id, revision.revision)
-        entry.meta_image.path
-      end)
+      assert images == ["stored.jpg", "staging.jpg"]
 
-    assert images == ["stored.jpg", "staging.jpg"]
+      for {prefix, titles} <- [{c.staging, ["Now", "Then"]}, {c.production, ["Then", "Then"]}] do
+        Tenant.with_prefix(prefix, fn ->
+          assert {:ok, %{title: "Then"}} = Revisions.set_entry_to_revision(Page, c.page.id, revision.revision, c.user)
+        end)
 
-    for {prefix, titles} <- [{c.staging, ["Now", "Then"]}, {c.production, ["Then", "Then"]}] do
-      Tenant.with_prefix(prefix, fn ->
-        assert {:ok, %{title: "Then"}} = Revisions.set_entry_to_revision(Page, c.page.id, revision.revision, c.user)
-      end)
-
-      assert in_each.(fn -> page.().title end) == titles
+        assert in_each.(fn -> page.().title end) == titles
+      end
     end
   end
 

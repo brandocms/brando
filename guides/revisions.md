@@ -28,6 +28,8 @@ Revision operations run in the entry's environment and obey the entry's
    changes there were when you opened it, and keeps what others have changed since.
    If the server restarts while the working copy is open, the unsaved block changes
    that other editors' open pages send again are kept as well.
+   A field, a list or a block field the content type got after the revision was stored shows
+   what the entry has now, and **History** names those fields.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.
@@ -157,6 +159,49 @@ form. If loading history fails, the drawer offers **Try again**. Reloading the
 editor discards unsaved editor state. Your edits can be brought back through
 [draft recovery](#draft-recovery), but a recovery copy is not a stored revision. Store a revision when you need a
 reliable, named snapshot.
+
+## The stored format
+
+A revision, a synchronized translation's pending version and what an applied proposal replaced
+are stored versions of an entry. By default Brando writes a revision or a pending version with a
+copy of every record the entry refers to: its modules, images and related entries. It can write
+**documents** instead:
+
+```elixir
+# config/config.exs
+config :brando, store_entry_documents: true
+```
+
+A document holds what the entry itself consists of, and only the IDs of the rest. That gives you:
+
+- **Smaller rows.** A revision of an entry with 40 or 115 blocks takes about half the space.
+- **A checksum and a format version.** A row that has been damaged is reported as damaged, and one a
+  newer Brando release wrote as that release's, instead of either failing as an unknown error.
+
+Editors notice no difference. Rows stored before stay as they are, and are read and restored as before,
+beside the new ones. There is no migration, and turning the setting off again leaves the documents
+readable.
+
+> #### Every release that reads the database first {: .warning}
+>
+> A Brando release from before documents refuses one as unreadable. Leave the setting off until
+> everything that opens your stored versions runs a release that reads them: each web node, each node
+> that only runs Oban jobs, the inactive colour of a blue/green deployment you may switch back to, and
+> an installation that
+> [imports this site](tenancy_and_environments.md#move-a-standalone-site-onto-a-multi-site-installation).
+> Deploy the release first, and the setting in a later deploy.
+
+**Rolling back** to a release that reads documents costs nothing, also with the setting off again. Going
+back further, to one that doesn't:
+
+- Revisions stored since the setting was on can't be opened, compared or activated, and a scheduled one
+  fails. They are intact, and work again once you upgrade. Older revisions work.
+- A pending translation stored since is treated as damaged. Compute them again with
+  `Brando.Translations.queue_syncs()` from a remote console.
+- A proposal applied since can't be undone. A prepared one can still be applied.
+
+To avoid that, go back to a release that reads documents, or restore the database backup from before the
+deploy with the release it belongs to.
 
 ## Draft recovery
 

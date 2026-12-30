@@ -11599,6 +11599,11 @@ msgid_plural "They hold references or variables this module no longer defines, s
 msgstr[0] "Den har referanser eller variabler som denne modulen ikke lenger definerer, så en lagring av modulen kan ikke oppdatere den."
 msgstr[1] "De har referanser eller variabler som denne modulen ikke lenger definerer, så en lagring av modulen kan ikke oppdatere dem."
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "It is from before these fields, which keep what the entry has now: %{fields}."
+msgstr "Den er fra før disse feltene kom, og de beholder det oppføringen har nå: %{fields}."
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "It is kept, but not shown on the page."

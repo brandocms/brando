@@ -11,6 +11,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   import Brando.TwoArticleEditors
 
   alias Brando.EditSession
+  alias Brando.Revisions
   alias Brando.SyncTest.Article
 
   setup :two_editors
@@ -58,6 +59,31 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     save(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the copy</p>", "<p>In the copy too</p>"]
     assert Repo.reload!(c.article).title == "In the copy"
+  end
+
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "stored as a revision, the copy leaves everybody's work as it was, #{mode}", c do
+      opened(c)
+      type(c.a, "two", "<p>In the copy</p>")
+      describe(c.b, "two", "By Bob, meanwhile")
+      before = state(c.article)
+
+      c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("store_revision", %{})
+      await(fn -> match?({:ok, _}, Revisions.get_document(Article, c.article.id, 2)) end)
+      {:ok, {%{active: false}, copy}} = Revisions.get_document(Article, c.article.id, 2)
+
+      assert [_, %{block: %{refs: [%{data: %{data: %{text: "<p>In the copy</p>"}}}], description: nil}}, _] =
+               copy.entry_blocks
+
+      # Neither has saved anything, and Bob has heard of nothing
+      assert state(c.article) == before
+      assert {shown_text(c.b, "two"), description(c.b, "two")} == {"<p>two</p>", "By Bob, meanwhile"}
+      assert hd(stored(c.article)) == {"one", nil, "<p>Moved on</p>"}
+      for view <- [c.a, c.b], do: await(fn -> render(view) =~ ~s(draft-save-state" data-state="dirty") end)
+      assert form_assigns(c.a).working_copy != nil
+      assert unsaved(c.article, "two") == [c.bob.id]
+    end
   end
 
   @tag :capture_log

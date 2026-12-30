@@ -39,7 +39,8 @@ defmodule Brando.EntryDocument do
 
   `store/2` still writes those plain terms, unless `config :brando,
   store_entry_documents: true` is set. Every node, worker and importer has to
-  run a release that reads documents before one of them writes any.
+  run a release that reads documents before one of them writes any: see "The
+  stored format" in the revisions guide.
   """
 
   alias Brando.Blueprint.Sensitive
