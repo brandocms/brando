@@ -169,9 +169,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           do: {state, authors, &(elem(&1, 0) != remover), &Map.put(&1, :gone?, true)}
 
     rows =
-      for {state, authors, remover, %{account: account, written?: written?}} <- Ops.rows_out(state),
+      for {state, authors, remover, %{account: account} = row} <- Ops.rows_out(state),
           elem(account, 0) != remover,
-          do: {state, authors, &(&1 == account), &row_out(&1, written?, diff(state, hd(state.order)))}
+          do: {state, authors, &(&1 == account), &row_out(&1, row, diff(state, hd(state.order)))}
 
     for {state, authors, whose?, as_gone} <- [{state, authors, fn _account -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
@@ -188,11 +188,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   # What was in a row that somebody took out. `block` has the row, and not the ones
-  # it was among
-  defp row_out(edit, written?, block) do
+  # it was among (`before`)
+  defp row_out(edit, %{written?: written?, after: before}, block) do
     read = fn ->
       {%{"fields" => fields} = value, nil, nil} = edit.read.()
-      fields = for field <- in_ref_out(fields, block), do: field |> Map.delete("after") |> Map.put("taken", true)
+
+      fields =
+        for field <- in_ref_out(fields, block),
+            do: field |> Map.replace("after", before) |> Map.put("taken", true)
+
       {%{value | "fields" => fields}, nil, nil}
     end
 
@@ -411,10 +415,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # work of somebody else, who has changed it last. Refs are drawn where their
   # module has them.
   defp rows_before(address, diff) do
-    with {{key, name}, above} when key != "refs" <- List.pop_at(address, -1),
+    with {{key, _name}, above} when key != "refs" <- List.pop_at(address, -1),
          {:ok, rows} <- Ops.fetch_part(diff, above ++ [key]),
          [_ | _] <- row_names(rows, above ++ [key]) do
-      rows |> Enum.take(Ops.item_index(rows, name) || 0) |> Enum.reverse() |> Enum.map(&Ops.identity_only(&1, key))
+      Ops.rows_before(diff, address)
     else
       _ -> nil
     end
@@ -827,10 +831,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   # The lists of `diff` with rows that are added to them, each after the one it was
-  # put after, whoever has changed the list
+  # put after, whoever has changed the list. One that somebody took out was next to it
+  # before those that are after it now.
   defp places(parts, shown, diff) do
     lists = for %{"was" => was, "at" => at} <- parts, into: %{}, do: {at, was}
-    added = for %{"at" => at, "after" => before} <- parts, {step, above} = List.pop_at(at, -1), do: {above, step, before}
+    {out, rest} = Enum.split_with(parts, & &1["taken"])
+
+    added =
+      for %{"at" => at, "after" => before} <- rest ++ out, {step, above} = List.pop_at(at, -1), do: {above, step, before}
 
     for {{above, key}, added} <- Enum.group_by(added, fn {above, {key, _name}, _before} -> {above, key} end),
         list = above ++ [key],
@@ -840,7 +848,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       names = for {_above, {_key, name}, _before} <- added, do: name
       others = for row <- saved_part(diff, list), Ops.row_key(row, key) not in names, do: Ops.identity_only(row, key)
       there = Enum.map(there, &Ops.identity_only(&1, key))
-      rows = Ops.merge_list(lists[list] || [], others, there, key)
+      # Without the list, the rows the draft has something in say nothing of their order
+      rows = if was = lists[list], do: Ops.merge_list(was, others, there, key), else: there
+      rows = Enum.reject(rows, &(Ops.row_key(&1, key) in names))
       %{"at" => list, "was" => there, "value" => Enum.reduce(added, rows, &put_after/2)}
     end
   end
@@ -1070,13 +1080,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       (kind == nil or to_string(saved_part(shown, kind_address(at))) == to_string(kind))
   end
 
+  # Others can have put theirs between
   defp placed_after?(%{"at" => at, "after" => before}, shown) do
     {{key, name}, above} = List.pop_at(at, -1)
     rows = saved_part(shown, above ++ [key])
-    index = Ops.item_index(rows, name)
 
     row_names(rows, above ++ [key]) == nil or
-      after_one(List.delete_at(rows, index), before, 0, &Ops.same_row?(&1, &2, key)) == index
+      after_one(rows, before, 0, &Ops.same_row?(&1, &2, key)) <= Ops.item_index(rows, name)
   end
 
   defp placed_after?(_part, _shown), do: true

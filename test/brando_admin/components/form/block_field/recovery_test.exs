@@ -270,6 +270,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
+    # A draft has the fields by their addresses, the tenth row before the ninth
+    test "one that was added leaves the others in their order, whichever of them its author typed in" do
+      saved = [nine, ten, eleven] = for id <- 9..11, do: {id, "r#{id}", "Saved"}
+      rows = [entry_block("a", 1, table_rows: Enum.map(saved, &row/1))]
+      cell = &["block", {:at, "table_rows", {"id", &1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      added = [nine, ten, @new, eleven]
+
+      for typed <- [[9, 10], [9, 11], [10, 11]], unasked <- [true, false] do
+        ops =
+          for(id <- typed, do: {{:set_field, "a", cell.(id), "Ann's", nil}, by(@ann, id)}) ++
+            [{list(saved, added), by(@ann)}, {list(added, added ++ [{nil, "bobs", "Bob's"}]), by(@bob)}]
+
+        {back, []} = rows |> stored(state(rows, ops), @ann) |> again(rows, [], account: @ann, unasked: unasked)
+        assert Enum.map(cells(back), &elem(&1, 0)) == [9, 10, "new", 11]
+        assert for({id, "Ann's"} <- cells(back), do: id) == typed
+      end
+    end
+
     test "one that was added and that a colleague has removed since is refused where that is known" do
       rows = [entry_block("a", 1, table_rows: [row(@one)])]
       added = {list([@one], [@one, @new]), by(@ann)}
@@ -351,7 +369,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         {back, []} = again(values, rows)
         {:ok, list} = Ops.fetch_part(back.diffs["a"]["block"], Authors.address(path))
 
-        assert for(row <- list, row[name] in [50, 60], do: {row[name], Map.take(row, Map.keys(fields))}) |> Enum.sort() ==
+        assert for(row <- list, row[name] in [50, 60], do: {row[name], Map.take(row, Map.keys(fields))}) ==
                  [{50, fields}, {60, fields}]
       end
     end

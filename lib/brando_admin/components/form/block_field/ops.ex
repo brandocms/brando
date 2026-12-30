@@ -2522,14 +2522,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc """
   The rows somebody took out of a block's list, for the work others had in them:
   for each of them (`account`, and its form) the block with the row and nothing
-  else, whose what is in it was, who has taken out the block since, and whether
-  the entry has been written without the row (`rows_written/2`).
+  else, whose what is in it was, who has taken out the block since, whether the
+  entry has been written without the row (`rows_written/2`), and the rows it came
+  after, the nearest first.
   """
-  @spec rows_out(t()) :: [{t(), authors(), author_id :: term(), %{account: account(), written?: boolean()}}]
+  @spec rows_out(t()) :: [
+          {t(), authors(), author_id :: term(), %{account: account(), written?: boolean(), after: [params()]}}
+        ]
   def rows_out(%__MODULE__{} = state) do
     for {uid, rows} <- state.row_bins, by <- block_there(state, uid), {{_address, account, _operation}, bin} <- rows do
       block = %__MODULE__{order: [uid], statuses: %{uid => :persisted}, diffs: %{uid => %{"block" => bin.diff}}}
-      {block, %{uid => bin.marks}, by, %{account: account, written?: bin.written?}}
+      {block, %{uid => bin.marks}, by, %{account: account, written?: bin.written?, after: bin.after}}
     end
   end
 
@@ -2578,7 +2581,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp bin_row(bins, {address, new?}, was, had, by) do
     marks = had_in(had, address, new?)
     bins = for bin <- bins, kept <- still_kept(bin, address, was, marks, by), into: %{}, do: kept
-    bin = %{diff: only(was, address), marks: marks, written?: false}
+    bin = %{diff: only(was, address), marks: marks, written?: false, after: rows_before(was, address)}
 
     for {_part, operations} <- marks,
         %{author_id: author_id} = operation <- operations,
@@ -2600,6 +2603,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       map_size(own) == length(again) -> []
       true -> [{key, %{bin | marks: Map.drop(bin.marks, again)}}]
     end
+  end
+
+  @doc "The rows before the one at `address` in its list, in `params`, the nearest first: what names each."
+  @spec rows_before(params(), [Authors.step()]) :: [params()]
+  def rows_before(params, address) do
+    {{key, name}, above} = List.pop_at(address, -1)
+    {:ok, rows} = fetch_part(params, above ++ [key])
+    rows |> Enum.take(item_index(rows, name) || 0) |> Enum.reverse() |> Enum.map(&identity_only(&1, key))
   end
 
   # The parts of the row `at` that have been changed again since, in the one at
