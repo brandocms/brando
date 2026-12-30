@@ -607,7 +607,7 @@ defmodule Brando.Revisions do
             changeset: changeset,
             entry: updated_entry,
             identifier_id: identifier_id(identifier_result),
-            replaced: opts[:replaced] && opts[:replaced].(target_entry, restore_params)
+            replaced: replaced(opts[:replaced], target_entry, restore_params)
           }
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -630,6 +630,9 @@ defmodule Brando.Revisions do
         {:error, reason}
     end
   end
+
+  defp replaced(nil, _revision, _params), do: nil
+  defp replaced(replaced, revision, params), do: replaced.(revision, params)
 
   # The page tree before the page, as a save and a delete take them: a restore
   # can put the page back under another. Then the entry, and a scheduled restore
