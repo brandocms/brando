@@ -226,6 +226,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {[_], []} = Recovery.restore(values, rows, state(rows, []), account: @ann)
     end
 
+    test "one that was added to a colleague's new block goes where it was put" do
+      rows = [entry_block("a", 1)]
+      table = &params(for {id, name} <- &1, do: {id, name, name})
+      new = %{"uid" => "n", "type" => "module", "table_rows" => table.([{nil, "r1"}, {nil, "r2"}])}
+      list = {:list, new["table_rows"], table.([{nil, "r1"}, {nil, "mine"}, {nil, "r2"}])}
+      add = {:set_field, "n", ["block", "table_rows"], list, nil}
+      state = state(rows, [{{:insert, "n", 1, %{"block" => new}}, by(@bob)}, {add, by(@ann)}])
+      values = stored(rows, state, @ann)
+      assert {_, ["n"]} = again(values, rows)
+      refute inspect(values) =~ ~s("value" => "r1")
+
+      {again, []} = again(values, rows, [{{:insert, "n", 1, %{"block" => new}}, by(@bob)}])
+      assert Enum.map(again.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
+    end
+
     test "an unsaved one of a colleague's is not in it, nor what they typed in mine" do
       rows = [entry_block("a", 1, table_rows: [row(@one)])]
       cell = ["block", {:at, "table_rows", {"sync_uid", "new"}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
@@ -547,6 +562,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
         assert [{nil, "20", ^text}, {4, _, _}] = shown(state)
       end
+    end
+
+    test "one that is picked a second time comes back whole beside the first", %{rows: rows, gallery: gallery} do
+      op = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 20, "Ann's") | gallery.gallery_objects]})
+      {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
+      assert [{nil, "20", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
+    end
+
+    test "that can't be told apart are one value with what they hold", %{rows: rows} do
+      # In Ann's new block, where hers comes back without the pictures
+      twice =
+        for text <- [nil, nil, "Saved"], do: %{"image_id" => if(text, do: 30, else: 20), "config" => %{"alt" => text}}
+
+      gallery = %{"config_target" => "default", "gallery_objects" => twice}
+      ref = %{"uid" => "r", "name" => "it", "data" => %{"type" => "gallery", "data" => %{}}, "gallery" => gallery}
+      insert = {:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "refs" => [ref]}}}
+      path = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "gallery", gallery}, "gallery_objects"]
+      set = &{:set_field, "n", path, List.replace_at(twice, 2, %{"image_id" => 30, "config" => %{"alt" => &1}}), nil}
+      typed = {:set_field, "n", path ++ [{:at, "gallery_objects", {"image_id", "30"}, []}, "config", "alt"], "Bob's", nil}
+      typed = put_elem(typed, 2, List.delete_at(elem(typed, 2), 3))
+      state = state(rows, [{insert, by(@ann)}, {set.("Bob"), by(@bob)}, {typed, by(@bob, 2)}])
+      {anns, []} = rows |> stored(state, @ann) |> again(rows)
+
+      {made, []} = rows |> stored(state, @bob) |> Recovery.restore(rows, anns, account: @bob)
+      {:ok, both} = Enum.reduce(made, {:ok, anns}, fn {_uid, op}, {:ok, now} -> Ops.apply_op(now, op, by(@bob, 3)) end)
+      %{"gallery" => %{"gallery_objects" => objects}} = hd(both.diffs["n"]["block"]["refs"])
+      assert Enum.map(objects, & &1["config"]["alt"]) == [nil, nil, "Bob's"]
     end
 
     test "in a gallery that is made new are the ones it has", %{rows: rows, gallery: gallery} do

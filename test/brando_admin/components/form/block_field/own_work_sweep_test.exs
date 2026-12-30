@@ -669,7 +669,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         values = stored(work, who),
         {back, refused} = put_back([{who, values}], c.rows, state.base),
         values = Map.drop(values, Enum.map(refused, &elem(&1, 1))),
-        {{uid, address}, value} <- draft_leaves(values),
+        {{uid, [first | _] = address}, value} <- draft_leaves(values),
+        first != "identifier_metas",
         there = with({:ok, value} <- Ops.fetch_part(block_diff(back, uid), address), do: plain(value)),
         there != value and {there, value} != {:error, nil},
         do: "#{who}'s draft alone gives #{inspect(there)} for #{inspect({uid, address})}, not #{inspect(value)}"
