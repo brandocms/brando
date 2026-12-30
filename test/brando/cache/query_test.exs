@@ -7,6 +7,7 @@ defmodule Brando.Cache.QueryTest do
   alias Brando.Pages
   alias Brando.Pages.{Fragment, Page}
   alias Brando.Tenant
+  alias Brando.Test.QueryPause
 
   setup do
     preserve_query_cache([Page, Fragment])
@@ -130,6 +131,123 @@ defmodule Brando.Cache.QueryTest do
 
     for prefix <- others, query <- [by_id, by_uri] do
       assert {:hit, {:page, ^prefix}} = Tenant.with_prefix(prefix, fn -> Query.try_cache(query, true) end)
+    end
+  end
+
+  describe "a read that overlaps a write" do
+    # Reads in a process of its own, stopped once its query has answered
+    defp start_read(read) do
+      id = "overlap-#{System.unique_integer([:positive])}"
+      event = BrandoIntegration.Repo.config()[:telemetry_prefix] ++ [:query]
+      QueryPause.attach(id, event, &if(&1.source == "pages", do: :read))
+      on_exit(fn -> :telemetry.detach(id) end)
+      test = self()
+
+      reader =
+        Task.async(fn ->
+          Process.put(id, {test, :read})
+          read.()
+        end)
+
+      assert_receive {:paused, :read, pid}, 5_000
+      {reader, pid}
+    end
+
+    defp finish({reader, pid}) do
+      send(pid, {:resume, :read})
+      Task.await(reader)
+    end
+
+    defp cached?(key), do: Cachex.exists?(:query, key) == {:ok, true}
+
+    test "does not keep a page as it was before the write" do
+      page = Factory.insert(:page, status: :published, language: "en", uri: "overlap", title: "Original")
+      args = %{matches: %{uri: [page.uri], language: "en"}, status: :published, cache: {:ttl, :infinite}}
+
+      reader = start_read(fn -> Pages.get_page(args) end)
+      assert {:ok, _} = Pages.update_page(page.id, %{title: "Changed"}, :system)
+      assert {:ok, %{title: "Original"}} = finish(reader)
+
+      assert {:ok, %{title: "Changed"}} = Pages.get_page(args)
+      assert cached?(Query.hash_query({:single, "pages", args}))
+    end
+
+    test "does not keep a list as it was before the write" do
+      page = Factory.insert(:page, language: "en", uri: "overlap", title: "Original")
+      args = %{filter: %{uri: page.uri}, cache: {:ttl, :infinite}}
+      titles = fn -> with {:ok, pages} <- Pages.list_pages(args), do: Enum.map(pages, & &1.title) end
+
+      reader = start_read(titles)
+      assert {:ok, _} = Pages.update_page(page.id, %{title: "Changed"}, :system)
+      assert finish(reader) == ["Original"]
+      assert titles.() == ["Changed"]
+      assert cached?(Query.hash_query({:list, "pages", args}))
+    end
+
+    test "is left out when it began inside the write's transaction, before the commit" do
+      key = Query.hash_query({:list, "pages", %{}})
+
+      {:ok, reader} =
+        Brando.Repo.transaction(fn ->
+          Query.evict_schema(Page)
+          test = self()
+
+          read = fn ->
+            send(test, :reading)
+            assert_receive :committed, 5_000
+            [:before]
+          end
+
+          reader = Task.async(fn -> Query.fill(key, :infinite, read) end)
+          assert_receive :reading, 5_000
+          reader
+        end)
+
+      send(reader.pid, :committed)
+      assert Task.await(reader) == [:before]
+      refute cached?(key)
+    end
+
+    test "is left out for every eviction that covers it, and kept through the others" do
+      put_test_env(:tenancy_mode, :multi)
+      here = "tenant_acme_production"
+      other = "tenant_acme_preview"
+      reads = [{{:list, "pages", %{}}, [:page]}, {{:single, "pages", %{matches: %{id: 1}}}, {:ok, %{id: 1}}}]
+
+      covering = [
+        fn -> Query.evict_schema(Page) end,
+        fn -> Query.evict_entry(Page, 1) end,
+        fn -> Query.evict_all(Page) end,
+        fn -> Query.evict({:ok, %Page{id: 1}}) end,
+        fn -> Query.clear() end,
+        fn -> Query.clear_all() end,
+        # What another node wrote or cleared
+        fn -> Query.refresh_node_cache({here, "pages"}) end,
+        fn -> Query.refresh_node_cache({:clear, here}) end,
+        fn -> Query.refresh_node_cache({:clear, :all}) end
+      ]
+
+      others = [
+        fn -> Query.evict_all(Fragment) end,
+        fn -> Query.refresh_node_cache({other, "pages"}) end,
+        fn -> Query.refresh_node_cache({:clear, other}) end,
+        fn -> Tenant.with_prefix(nil, fn -> Query.refresh_node_cache({nil, "pages"}) end) end
+      ]
+
+      for {evictions, kept?} <- [{covering, false}, {others, true}], evict <- evictions, {query, result} <- reads do
+        Tenant.with_prefix(here, fn ->
+          Query.clear()
+          {:miss, key, ttl} = Query.try_cache(query, true)
+
+          read = fn ->
+            evict.()
+            result
+          end
+
+          assert Query.fill(key, ttl, read) == result
+          assert cached?(key) == kept?
+        end)
+      end
     end
   end
 end

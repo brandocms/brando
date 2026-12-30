@@ -134,6 +134,7 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
     await(fn -> session_order(c.identity) == rest and has_element?(view, ".block-bin-undo") end)
 
     %{current_user: user} = :sys.get_state(view.pid).socket.assigns
+    ignore_authority_news(view)
     Repo.update_all(from(u in Brando.Users.User, where: u.id == ^user.id), set: [role: :user])
     watch_toasts(view)
     view |> element(".block-bin-undo") |> render_click()

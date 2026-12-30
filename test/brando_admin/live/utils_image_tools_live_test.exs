@@ -135,6 +135,7 @@ defmodule BrandoAdmin.UtilsImageToolsLiveTest do
       for event <- ~w(recreate_image_sizes recreate_changed_image_sizes recalculate_dominant_colors) do
         Brando.Users.User |> Brando.Repo.get!(user.id) |> Ecto.Changeset.change(role: :superuser) |> Brando.Repo.update!()
         {:ok, view, _} = live(conn, "/admin/config/utils")
+        ignore_authority_news(view)
         Brando.Users.User |> Brando.Repo.get!(user.id) |> Ecto.Changeset.change(role: :user) |> Brando.Repo.update!()
 
         # The view ends, for the client to rejoin at the stored role
