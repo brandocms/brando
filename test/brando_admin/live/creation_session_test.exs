@@ -68,6 +68,17 @@ defmodule BrandoAdmin.CreationSessionTest do
     end)
   end
 
+  defp in_form(view, fun) do
+    cid = cid_of(view, "#page_form-el")
+
+    :sys.replace_state(view.pid, fn state ->
+      update_in(state.components, fn {components, ids, next} ->
+        {module, id, assigns, private, fingerprints} = components[cid]
+        {Map.put(components, cid, {module, id, fun.(assigns), private, fingerprints}), ids, next}
+      end)
+    end)
+  end
+
   # How long the session waits for somebody to come back
   defp grace(pid, ms), do: :sys.replace_state(pid, &%{&1 | grace_ms: ms})
 
@@ -306,6 +317,37 @@ defmodule BrandoAdmin.CreationSessionTest do
     type(c.a, c.one, "One, after")
     assert state(ref).order == [c.one, c.two]
     assert saved(save(c.a)) == [{c.one, "One, after"}, {c.two, "Two"}]
+  end
+
+  test "what is typed during a first save whose callback raises is on offer in the entry it made", c do
+    page = render(c.a)
+    in_form(c.a, &put_in(&1.form_blueprint.after_save, fn _page, _user -> raise "after the save" end))
+    push_save(c.a, "page_form", %{"stay" => true}, &put_in(&1, ["page", "status"], "draft"))
+    assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+    type(c.a, c.two, "Two, during the save")
+    Process.flag(:trap_exit, true)
+    catch_exit(push_save(c.a, "page_form", %{"token" => token}, &put_in(&1, ["page", "status"], "draft")))
+    %{id: id} = saved = Repo.get_by!(Page, uri: "new-page")
+    assert saved(saved) == [{c.one, "One"}, {c.two, "Two"}]
+
+    # The page is back, and is led to the entry
+    b = create(c.conn)
+    form = with_target(b, cid_of(b, "#page_form-el"))
+    render_hook(form, "recover_form", recovery_params(page, "#page_form_form"))
+    hand_typing(b, "page_form", [])
+    path = "/admin/pages/update/#{id}"
+    assert_redirect(b, path)
+
+    {view, _html} = live_form(c.conn, path)
+    assert shown_text(view, c.two) == "Two"
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert view |> element("[data-testid=draft-panel]") |> render() =~ "Two, during the save"
+    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(view, c.two) == "Two, during the save" end)
+    assert uids(view) == [c.one, c.two]
+    await(fn -> flush_all() == :ok and length(drafts(c.current_user)) == 1 end)
+    [draft] = drafts(c.current_user)
+    assert for(["blocks", "blocks", uid] <- draft |> edits() |> Map.keys(), do: uid) == [c.two]
   end
 
   test "what is typed during the first save goes to the entry's session as its author's", c do

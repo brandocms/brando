@@ -668,8 +668,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       again = leaves(%{c | rows: stored}, Settlement.state(stored, left))
       [again, was] = for leaves <- [again, state.was], do: Map.drop(leaves, not_told_apart(c, stored, leaves))
       left = if what == :all, do: Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}"), else: []
-      left ++ differ("what is left when #{what} is stored", again, was)
+
+      left ++
+        differ("what is left when #{what} is stored", again, was) ++
+        if(what == :all, do: more(c, state, stored), else: [])
     end
+  end
+
+  # A draft that is offered after all of it was saved gives nothing more
+  defp more(c, state, stored) do
+    work = work(c, state, state.ops)
+
+    for who <- state.accounts,
+        {uid, %{"inserted" => _} = value} <- stored(work, who, &(not Map.get(&1, :gone?, false))),
+        {ops, refused} = Recovery.restore(%{uid => value}, stored, Ops.from_entry_blocks(stored)),
+        {ops, refused} != {[], []},
+        do: "saved, #{who}'s new #{uid} still gives #{inspect({ops, refused}, limit: 30)}"
   end
 
   defp some_of(ops) do

@@ -6,8 +6,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
   alias Brando.Content.Block
   alias Brando.Content.IdentifierMetas
+  alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Recovery
@@ -389,6 +391,51 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       assert {again, ["n"]} = again(values, rows, [{{:insert, "n", 1, %{"block" => %{"uid" => "n"}}}, by(@bob)}])
       assert again.order == ["p", "n"]
+    end
+  end
+
+  describe "a new block that has been saved since" do
+    setup do
+      body = %{"uid" => "r", "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => "Early"}}}
+      block = %{"uid" => "n", "type" => "module", "module_id" => 5, "description" => "Early", "refs" => [body]}
+      new = Map.put(block, "vars", [%{"key" => "title", "type" => "string", "value" => "Early"}])
+      inserted = {{:insert, "n", 1, %{"block" => new}}, by(@ann)}
+      rows = [entry_block("a", 1)]
+
+      data = %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "Early"}}
+      ref = %Ref{id: 7, uid: "r", name: "body", data: data}
+      stored = entry_block("n", 2, description: "Early", refs: [ref], vars: vars([{"title", "Early"}]))
+      %{rows: rows, inserted: inserted, saved: rows ++ [stored]}
+    end
+
+    test "has nothing more to give when nothing was typed in it", c do
+      values = stored(c.rows, state(c.rows, [c.inserted]), @ann)
+
+      for unasked <- [false, true],
+          do: assert({[], []} = Recovery.restore(values, c.saved, state(c.saved, []), unasked: unasked))
+    end
+
+    test "has what was typed in it after that, which nobody is given unasked", c do
+      ref = {:at, "refs", {"uid", "r"}, []}
+
+      typed =
+        for {path, value} <- [
+              {["block", "description"], "Later"},
+              {["block", ref, "data", "data", "text"], "Later"},
+              {["block", {:at, "vars", {"key", "title"}, []}, "value"], "Later"}
+            ],
+            do: {{:set_field, "n", path, value, nil}, by(@ann, 2)}
+
+      row = {:set_field, "n", ["block", "table_rows"], {:list, [], params([@new])}, nil}
+      values = stored(c.rows, state(c.rows, [c.inserted] ++ typed ++ [{row, by(@ann, 3)}]), @ann)
+      assert {[], ["n"]} = Recovery.restore(values, c.saved, state(c.saved, []), account: @ann, unasked: true)
+
+      {state, []} = again(values, c.saved)
+      assert %{"block" => %{"description" => "Later"}} = state.diffs["n"]
+      assert named(state, "n", 1) == "Later"
+      {:ok, %{"block" => block}} = Ops.materialize_root(state, "n")
+      assert [%{"id" => 7, "data" => %{"type" => "text", "data" => %{"text" => "Later"}}}] = block["refs"]
+      assert [%{"sync_uid" => "new"}] = block["table_rows"]
     end
   end
 
