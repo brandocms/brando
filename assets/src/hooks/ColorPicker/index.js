@@ -105,7 +105,8 @@ export default app => ({
       this.position = positionDropdown(parent, popup, {
         placement: 'bottom-start',
         overlap: true,
-        onHidden: () => picker.closeHandler()
+        // A phone's keyboard can cover the swatch, of a picker being typed in
+        onHidden: () => document.activeElement === picker._domEdit || picker.closeHandler()
       })
     }
 
