@@ -258,6 +258,91 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "one") == [c.bob.id]
   end
 
+  describe "with two variables that share a key," do
+    setup c, do: {:ok, images: two_photos(c)}
+
+    test "one picked in the second during the save stays there", %{images: [first, second]} = c do
+      pick_photo(c.a, "photos", 1, first)
+      push_save(c.a, "article_form", %{"stay" => true})
+      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+      pick_photo(c.a, "photos", 1, second)
+      push_save(c.a, "article_form", %{"token" => token})
+      settle(c.a)
+
+      assert stored_photos(c.article) == [nil, first]
+      assert unsaved(c.article, "photos") == [c.ann.id]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [nil, second] end)
+      save(c.a)
+      assert stored_photos(c.article) == [nil, second]
+      assert state(c.article).authors == %{}
+    end
+
+    test "one the site's code drops from the second stays there", %{images: [first, second]} = c do
+      pick_photo(c.a, "photos", 0, first)
+      pick_photo(c.b, "photos", 1, second)
+      await(fn -> shown_photos(c.a) == [first, second] end)
+
+      without_last = fn vars -> List.update_at(vars, -1, &Changeset.delete_change(&1, :image_id)) end
+      in_context(c.a, &in_block(&1, "photos", fn block -> update_in(block.changes.vars, without_last) end))
+      save(c.a)
+      assert stored_photos(c.article) == [first, nil]
+      assert unsaved(c.article, "photos") == [c.bob.id]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [first, second] end)
+
+      save(c.b)
+      assert stored_photos(c.article) == [first, second]
+      assert state(c.article).authors == %{}
+    end
+
+    # A new block's variables have no ids
+    test "a new block has them each with its own, also after a pick during its first save", %{images: images} = c do
+      [first, second] = images
+      uid = insert_photos(c)
+      pick_photo(c.a, uid, 1, first)
+
+      push_save(c.a, "article_form", %{"stay" => true})
+      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+      pick_photo(c.a, uid, 0, second)
+      push_save(c.a, "article_form", %{"token" => token})
+      settle(c.a)
+
+      assert stored_photos(c.article, uid) == [nil, first]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [second, first] end)
+      save(c.a)
+      assert stored_photos(c.article, uid) == [second, first]
+      assert state(c.article).authors == %{}
+    end
+
+    test "one in a new block that a callback replaces is unsaved again", %{images: [first, second]} = c do
+      uid = insert_photos(c)
+      pick_photo(c.a, uid, 0, first)
+      await(fn -> shown_photos(c.b, uid) == [first, nil] end)
+      pick_photo(c.b, uid, 1, second)
+      await(fn -> shown_photos(c.a, uid) == [first, second] end)
+
+      after_save(c.a, fn _article, _user ->
+        [_, last] = Repo.preload(Repo.get_by!(Block, uid: uid), :vars).vars
+        last |> Changeset.change(image_id: first) |> Repo.update!()
+      end)
+
+      save(c.a)
+      assert stored_photos(c.article, uid) == [first, first]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [first, second] end)
+      save(c.b)
+      assert stored_photos(c.article, uid) == [first, second]
+      assert state(c.article).authors == %{}
+    end
+
+    defp insert_photos(c) do
+      module = Repo.get_by!(Block, uid: "photos").module_id
+      blocks(c.a, event: "insert_block", sequence: 0, module_id: module)
+      await(fn -> length(state(c.article).order) == 5 end)
+      [uid | _] = state(c.article).order
+      for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
+      uid
+    end
+  end
+
   # What is stored of the user's blocks, by uid
   defp stored_blocks(user) do
     assert [draft] = drafts(user)

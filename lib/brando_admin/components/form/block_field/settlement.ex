@@ -34,6 +34,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   require Logger
 
+  # In the process: whether a copy that is being made has all of the work
+  @complete {__MODULE__, :complete}
+
   @type left :: [{Ops.op(), Ops.authors()}]
   @type save :: %{
           required(:before) => [struct()] | term(),
@@ -196,13 +199,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   rescue
     error ->
       Logger.error("[Settlement] #{what} could not be copied: #{inspect(error.__struct__)}")
+      if Process.get(@complete), do: Process.put(@complete, false)
       otherwise
   end
 
   @doc """
+  What `fun` gives, and whether nothing in it failed (`attempt/3`). A copy that
+  lacks some of the work must not be taken for one that has it.
+  """
+  @spec complete((-> value)) :: {value, boolean()} when value: term()
+  def complete(fun) do
+    Process.put(@complete, true)
+    value = fun.()
+    {value, Process.delete(@complete)}
+  end
+
+  @doc """
   The blocks of `state` as a recovery copy holds them (`Brando.Drafts`), on
-  `rows`, as `user_id` may write them. A block they can't be written with is
-  there as it is saved.
+  `rows`, as `user_id` may write them. A block that can't be written with the
+  work in it is there without that work, and as it is saved when it can't be
+  written at all. Of a new one nothing is saved, and it is left out. `complete/1`
+  tells whether that happened.
   """
   @spec snapshot(Ops.t(), [struct()], module(), term()) :: [map()]
   def snapshot(%Ops{} = state, rows, block_module, user_id) do
@@ -219,7 +236,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
 
     for uid <- state.order,
-        copy = attempt("a block", nil, fn -> root.(state, uid) end) || without_failing(state, uid, root),
+        copy =
+          attempt("a block", nil, fn -> root.(state, uid) end) || without_failing(state, uid, root) ||
+            as_saved(saved[uid]),
         do: copy
   end
 
@@ -233,6 +252,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     |> Stream.filter(&Ops.known?(&1, uid))
     |> Enum.find_value(fn state -> attempt("a block", nil, fn -> root.(state, uid) end) end)
   end
+
+  defp as_saved(nil), do: nil
+  defp as_saved(entry_block), do: Brando.Drafts.Params.snapshot(entry_block)
 
   defp without_work(state, uid) do
     if state.statuses[uid] == :inserted,
@@ -460,7 +482,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp leaves(key, [_ | _] = rows) do
     names = Enum.map(rows, &Ops.row_key(&1, key))
 
-    if :none in names,
+    if alike?(names),
       do: [[key]],
       else: for({row, name} <- Enum.zip(rows, names), leaf <- leaves(row), do: [{key, name} | leaf])
   end
@@ -544,7 +566,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     # Rows that can't be told apart, a picture added twice or a text stored
     # before it had a name, were set whole and are again
-    if names != Enum.uniq(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
+    if alike?(names) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
       do: rows,
       else: changed_rows(rows, was, now, key)
   end
@@ -633,7 +655,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for tree <- [trees.before, trees.asked, trees.returned, trees.stored], do: part(tree[uid], address)
 
     meant = if trees.meant, do: part(trees.meant[uid], address), else: asked
-    taken_out?(trees, uid) or (asked == meant and (asked == was or returned != was) and stored == returned)
+
+    taken_out?(trees, uid) or
+      (asked == meant and (asked == was or returned != was) and stored == returned and not renamed?(trees, uid, address))
+  end
+
+  # A block that moved is written with new rows. What was asked for is not found
+  # in one that has no name but its id: a variable that shares its key, or a
+  # picture. Nothing is proven then, and the change is made again if the row is
+  # stored as it was.
+  defp renamed?(trees, uid, address) do
+    Enum.any?(1..length(address), fn n ->
+      row = Enum.take(address, n)
+
+      is_tuple(List.last(row)) and Ops.fetch_part(trees.before[uid], row) != :error and
+        Ops.fetch_part(trees.asked[uid], row) == :error
+    end)
   end
 
   # A block the context had and did not give back is its own removal
@@ -641,7 +678,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     do: is_map_key(trees.before, uid) and not is_map_key(trees.returned, uid) and not is_map_key(trees.stored, uid)
 
   # A list is its rows, in order, by the names they keep through a save. A
-  # row's own fields are parts of their own.
+  # row's own fields are parts of their own, when it has a name to itself.
   defp part(nil, _address), do: nil
 
   defp part(block, address) do
@@ -677,7 +714,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
-  defp names_or(names, rows), do: if(:none in names, do: comparable(rows), else: names)
+  defp names_or(names, rows), do: if(alike?(names), do: comparable(rows), else: names)
+
+  # Rows that can't be told apart are one value, as two new variables with one
+  # key are
+  defp alike?(names), do: :none in names or names != Enum.uniq(names)
 
   # What an editor sees no difference between: how a value was typed or loaded
   defp comparable(value) do

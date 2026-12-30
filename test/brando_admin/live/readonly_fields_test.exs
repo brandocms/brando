@@ -11,6 +11,7 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
   alias Brando.Blueprint.Forms
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.TwoArticleEditors
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.LockedFields
 
@@ -176,6 +177,39 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
 
     saved = Repo.get!(Article, article.id)
     assert {saved.title, saved.subtitle} == {"Revised", "From the revision"}
+  end
+
+  # The form offers no input for them. What they hold is the revision's, not a
+  # colleague's, who has no part in a working copy's session.
+  test "a working copy whose only changes are in locked fields has a recovery copy", %{conn: conn, current_user: user} do
+    {:ok, article} =
+      SyncTest.create_article(
+        %{title: "Locked", slug: "locked", subtitle: "From the revision", language: "en", status: "published"},
+        user
+      )
+
+    number = TwoArticleEditors.revision!(article, user)
+    article = article |> Ecto.Changeset.change(subtitle: "Stored") |> Repo.update!()
+    path = "/admin/articles/update/#{article.id}/locked"
+    {view, _html} = live_form(conn, path, "article_form")
+    assert_locked_copies(view, article, user, [])
+
+    TwoArticleEditors.load_revision(view, number)
+    [copy] = assert_locked_copies(view, article, user, ["From the revision"])
+
+    # and is the revision's again when its page is gone
+    kill_live(view)
+    {view, _html} = live_form(conn, path, "article_form")
+    view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
+    save(view, %{})
+    assert Repo.get!(Article, article.id).subtitle == "From the revision"
+  end
+
+  defp assert_locked_copies(view, article, user, subtitles) do
+    TwoArticleEditors.capture(view)
+    copies = Brando.Drafts.list(Brando.Drafts.identity(Article, article.id, user.id, :locked))
+    assert Enum.map(copies, & &1.payload["main"]["subtitle"]) == subtitles
+    copies
   end
 
   # Another revision loaded after it replaces the first one's values

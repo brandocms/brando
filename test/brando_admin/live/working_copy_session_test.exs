@@ -214,6 +214,20 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
   end
 
+  test "a pick in the second of two variables with one key stays there when the copy is saved", c do
+    [image, _] = two_photos(c)
+    opened(c)
+    pick_photo(c.b, "photos", 1, image)
+    await(fn -> unsaved(c.article, "photos") == [c.bob.id] end)
+    save(c.a)
+
+    assert unsaved(c.article, "photos") == [c.bob.id]
+    for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [nil, image] end)
+    save(c.b)
+    assert stored_photos(c.article) == [nil, image]
+    assert state(c.article).authors == %{}
+  end
+
   test "what is typed in the copy while it is saved is not lost", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
