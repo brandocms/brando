@@ -400,19 +400,43 @@ defmodule BrandoAdmin.SubformRelationTest do
         edit_image: %{id: ctx.image.id, path: [:items, 1], field: :cover, relation_field: nil, image: ctx.image}
       )
 
-      view
-      |> with_target(cid_of(view, "#article_form-el"))
-      |> render_hook("image_editor_save", %{"mode" => "new_copy", "focal_x" => 40, "focal_y" => 60})
-
-      view
-      |> file_input(@form, :image_editor_upload, [%{name: "copy.jpg", content: File.read!(@sample), type: "image/jpeg"}])
-      |> render_upload("copy.jpg")
-
-      copy = Brando.Images.Image |> Ecto.Query.last(:id) |> Repo.one!()
+      start_copy(view)
+      copy = upload_copy(view)
       assert copy.id != ctx.image.id
 
       assert [b, c] = form_rows(view)
       assert {Ecto.Changeset.get_field(b, :cover_id), Ecto.Changeset.get_field(c, :cover_id)} == {nil, copy.id}
+    end
+
+    # As when a revision without the row is opened, and left again
+    test "the image editor's new copy goes on a row that was gone for a moment", ctx do
+      ctx.c |> Ecto.Changeset.change(cover_id: ctx.image.id) |> Repo.update!()
+      view = open(ctx)
+      edit = %{id: ctx.image.id, path: [:items, 2], field: :cover, relation_field: nil, image: ctx.image}
+      send_form(view, action: :update_edit_image, edit_image: Map.put(edit, :row_key, "id-#{ctx.c.id}"))
+      start_copy(view)
+
+      entry = form_assigns(view).entry
+      send_form(view, action: :update_entry, updated_entry: %{entry | items: Enum.take(entry.items, 2)})
+      assert length(FormRows.rows(form_params(render(view), @form)["article"], "items")) == 2
+      send_form(view, action: :update_entry, updated_entry: entry)
+
+      copy = upload_copy(view)
+      assert cover_ids(render(view)) == ["", "", to_string(copy.id)]
+    end
+
+    defp start_copy(view) do
+      view
+      |> with_target(cid_of(view, "#article_form-el"))
+      |> render_hook("image_editor_save", %{"mode" => "new_copy", "focal_x" => 40, "focal_y" => 60})
+    end
+
+    defp upload_copy(view) do
+      view
+      |> file_input(@form, :image_editor_upload, [%{name: "copy.jpg", content: File.read!(@sample), type: "image/jpeg"}])
+      |> render_upload("copy.jpg")
+
+      Brando.Images.Image |> Ecto.Query.last(:id) |> Repo.one!()
     end
 
     # The form right after the delivery, and after the browser's `validate`

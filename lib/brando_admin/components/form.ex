@@ -9455,7 +9455,8 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, push_navigate(socket, to: Images.Image.__admin_route__(:update, [new_image.id]))}
   end
 
-  defp own_or_field_copy(socket, %{field: field, path: path, rows: _} = copy_of, image) when not is_nil(field) do
+  defp own_or_field_copy(socket, %{field: field, rows: _} = copy_of, image) when not is_nil(field) do
+    %{path: path} = copy_of = in_its_row(socket, copy_of)
     changeset = socket.assigns.form.source
     relation_key = relation_field_key(copy_of.relation_field, field)
     rows = path_row_keys(changeset, path)
@@ -10621,7 +10622,8 @@ defmodule BrandoAdmin.Components.Form do
   # and one whose field shows another video by then, picked since.
   defp deliver_uploaded_video(socket, nil, _video), do: video_left_in_library(socket)
 
-  defp deliver_uploaded_video(socket, %{edit_video: %{path: path, field: field} = edit_video} = target, video) do
+  defp deliver_uploaded_video(socket, target, video) do
+    %{path: path, field: field} = edit_video = in_its_row(socket, target.edit_video)
     changeset = socket.assigns.form.source
     relation_key = relation_field_key(edit_video.relation_field, field)
     rows = path_row_keys(changeset, path)
@@ -10708,7 +10710,8 @@ defmodule BrandoAdmin.Components.Form do
 
   defp input_path(_socket, path, _key), do: {:ok, path}
 
-  # What an input opens a drawer for
+  # What an input opens a drawer for, or what was started in one: a row can have
+  # been gone for a moment (a revision without it), and its path with it
   defp in_its_row(socket, %{path: path} = target) do
     case input_path(socket, path, target[:row_key]) do
       {:ok, path} -> %{target | path: path}
