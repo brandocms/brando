@@ -10,7 +10,8 @@ import publishInput from '../../assets/src/hooks/PublishInput/index.js'
 
 let pages = 0
 
-function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled = true } = {}) {
+function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled = true, id = '1' } = {}) {
+  const pathname = id ? `/admin/pages/update/${id}` : '/admin/pages/create'
   const listeners = new Map()
   const handlers = new Map()
   const sent = []
@@ -19,7 +20,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   const previous = { window: globalThis.window, document: globalThis.document }
   t.after(() => Object.assign(globalThis, previous))
   globalThis.window = {
-    location: { pathname: '/admin/pages/update/1', href: 'https://example.com/admin/pages/update/1' },
+    location: { pathname, href: `https://example.com${pathname}` },
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
     confirm: () => false,
@@ -27,7 +28,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   globalThis.document = { dispatchEvent: event => sent.push({ flushed: event.type }), activeElement: null }
   const el = {
     id: page,
-    dataset: { draftEnabled: enabled ? 'true' : undefined, draftFormId: 'page_form', entryId: '1' },
+    dataset: { draftEnabled: enabled ? 'true' : undefined, draftFormId: 'page_form', ...(id && { entryId: id }) },
     querySelector: () => source,
     contains: () => false,
     addEventListener: (name, fn) => listeners.set(name, fn),
@@ -69,6 +70,14 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   return {
     el, sent, classes, recovery, type, push, unloads,
     tell: event => handlers.get('b:recovery')({ id: 'page_form', ...event }),
+    // The first save of a new entry patches the form to it, and then the address
+    created: id => {
+      el.dataset.entryId = id
+      recovery.updated()
+      const href = `/admin/pages/update/${id}`
+      Object.assign(window.location, { pathname: href })
+      listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
+    },
     leave: kind => listeners.get('phx:page-loading-start')({ detail: { kind } }),
     again: () => sent.filter(({ event }) => event === 'unstored').map(({ inputs }) => inputs.map(({ name, value }) => [name, value])),
   }
@@ -186,6 +195,21 @@ test('a page that is back sends what it typed, before and while it was away', t 
   assert.equal(e.unloads(), false)
 })
 
+test('typing in a block that is taken out of the page before its push went is sent when the page next hears', t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Sent')
+  const number = Number(e.push(text).get('__entry_push'))
+  e.type(text, 'Sent, and not')
+  text.isConnected = false
+  e.tell({ stored: number })
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'Sent, and not']]])
+  assert.equal(e.unloads(), true)
+  e.tell({ stored: e.sent.at(-1).push })
+  assert.equal(e.unloads(), false)
+})
+
 test('what the server keeps elsewhere is let go of', t => {
   const main = form('main')
   const e = editor(t, { main })
@@ -194,6 +218,20 @@ test('what the server keeps elsewhere is let go of', t => {
   const [{ key }] = e.sent.at(-1).inputs
   e.tell({ forget: [key] })
   assert.equal(e.unloads(), false)
+})
+
+test('what the server could not keep warns on leaving, and is sent when the page is back again', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  const { push, inputs } = e.sent.at(-1)
+  e.tell({ forget: [], hold: inputs })
+  e.tell({ stored: push })
+  assert.equal(e.unloads(), true)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(e.again(), [[['page[title]', 'A']], [['page[title]', 'A']]])
 })
 
 test('a tab that another one takes over from sends what it has, first what its widgets hold back', t => {
@@ -228,9 +266,37 @@ test('a settings screen that goes on to another entry leaves the typing of the f
   e.el.dataset.entryId = '2'
   e.recovery.updated()
   assert.equal(e.unloads(), false)
+
+  e.type(input(main, 'page[title]'), 'B, offline')
+  e.recovery.disconnected()
+  e.recovery.updated()
+  assert.equal(e.unloads(), true)
+  e.recovery.reconnected()
+  assert.deepEqual(e.again(), [[['page[title]', 'B, offline']]])
 })
 
-test('a form whose work is stored nowhere holds nothing', t => {
+test('a new entry goes on holding what is typed once it is saved, at its new address too', t => {
+  const page = 'created_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  e.type(input(main, 'page[title]'), 'Typed during the save')
+  e.created('7')
+  assert.equal(e.unloads(), true)
+
+  e.recovery.disconnected()
+  e.type(input(main, 'page[uri]'), 'typed-offline')
+  e.recovery.updated()
+  e.recovery.destroy()
+  const typed = [[['page[title]', 'Typed during the save'], ['page[uri]', 'typed-offline']]]
+
+  // Its blocks are loaded again, and the form with them
+  const after = editor(t, { page, id: '7' })
+  assert.deepEqual(after.again(), typed)
+  after.leave('redirect')
+  assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+test('a form without a session, which would never hear of it, holds nothing', t => {
   const main = form('main')
   const e = editor(t, { main, enabled: false })
   e.type(input(main, 'page[title]'), 'A')

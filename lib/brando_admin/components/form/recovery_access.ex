@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
 
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Rows
+  alias Brando.EditSession.Text
   alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.SharedText.Inputs
@@ -59,19 +60,44 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
     row_access(member, list, nil) == :write
   end
 
-  def allowed?(member, ["rows", "leaf" | path], _value, _actions) do
-    {list, [_row, column | _language]} = Enum.split(path, if(rem(length(path), 2) == 1, do: -2, else: -3))
-    row_access(member, list, column) in [:write, :server]
+  def allowed?(member, ["rows", "leaf" | path], value, _actions) do
+    {list, [_row, column | language]} = Enum.split(path, if(rem(length(path), 2) == 1, do: -2, else: -3))
+
+    row_access(member, list, column) in [:write, :server] and
+      safe_in_row?(member, list, column, raw(value, column, language))
   end
 
   def allowed?(member, [name | language], value, actions) do
-    raw = value[name]
-    raw = if language == [], do: raw, else: (raw || %{})[hd(language)]
+    raw = raw(value, name, language)
 
     case Enum.find(Map.keys(member.visible), &(address(&1) == [name | language])) do
       nil -> name in actions and Inputs.settable?(member, name, raw)
       key -> Inputs.shareable?(member, key, raw)
     end
+  end
+
+  @doc """
+  Whether what an editor typed at `address` may be kept for them. An input that a
+  condition hides by now was there, and is offered when it is there again. So is a
+  block they edit on the site, where none are offered.
+  """
+  @spec typed?(t(), [String.t()], map(), [String.t()]) :: boolean()
+  def typed?(member, ["blocks" | _] = address, value, actions) do
+    frontend = if member.frontend[:input], do: member.frontend
+    allowed?(%{member | frontend: frontend}, address, value, actions)
+  end
+
+  def typed?(member, address, value, actions),
+    do: allowed?(Inputs.without_conditions(member), address, value, actions)
+
+  defp raw(value, name, []), do: value[name]
+  defp raw(value, name, [language]), do: (value[name] || %{})[language]
+
+  # Markup a rich text refuses is stored nowhere
+  defp safe_in_row?(member, list, column, value) do
+    list = list_address(member, list)
+    name = known(Grants.spec(member.rows.lists, list).columns, column)
+    Text.safe?(Rows.leaf(list, nil, name), value, member.fields.rich_rows)
   end
 
   defp address({field, language}), do: [to_string(field), language]

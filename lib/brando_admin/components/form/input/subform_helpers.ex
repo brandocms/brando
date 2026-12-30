@@ -128,6 +128,34 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def row_name(row), do: Rows.name(row) || row_key(row)
 
   @doc """
+  The attributes that tell the page which row an input is in, for the element
+  around the inputs of `row`:
+
+      <.inputs_for :let={row} field={@field}>
+        <div {SubformHelpers.row_attrs(row, @field)}>…</div>
+      </.inputs_for>
+
+  The inputs themselves go by their index, which is another row's as soon as a
+  row is added, moved or removed. Text typed while the connection was down goes
+  back into the row it was typed in only when that row is told by these.
+  """
+  def row_attrs(%Phoenix.HTML.Form{} = row, %Phoenix.HTML.FormField{} = field) do
+    key = row_key(row) || place_key(row, field)
+    %{"data-row-key" => key, "data-row-name" => Rows.name(row.source) || key}
+  end
+
+  # A stored row without an id goes by its place, until someone changes the list
+  defp place_key(%{index: index}, %{field: name, form: %{source: %Changeset{changes: changes, data: data}}})
+       when not is_map_key(changes, name) do
+    case data do
+      %{^name => [_ | _] = rows} -> rows |> Registers.digest() |> Registers.position_key(index)
+      _ -> nil
+    end
+  end
+
+  defp place_key(_row, _field), do: nil
+
+  @doc """
   The media record a row's changeset holds under `field`, nil when it isn't
   loaded. A row of an embed is no stored record, so Ecto has no empty value
   for a relation it was not given.

@@ -49,6 +49,8 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
                 id={"#{@field.id}-entry-#{Enum.at(@row_names, var.index)}"}
                 class="subform-entry flex-row"
                 data-id={Enum.at(@row_keys, var.index)}
+                data-row-key={Enum.at(@row_keys, var.index)}
+                data-row-name={Enum.at(@row_names, var.index)}
               >
                 <input
                   :if={SubformHelpers.new_key?(Enum.at(@row_keys, var.index))}

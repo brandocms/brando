@@ -169,8 +169,14 @@ the revision history. Only a normal Save writes recovered content to the entry
 The server stores an edit within about a second. The form says when the last
 copy was stored, says so when storing fails and tries again, and warns before
 you leave with changes that aren't stored. A value the database can't hold is
-left out of the copy, and the form goes on saying so until you change it. What you type while disconnected
-stays in the page, and is sent when the connection is back.
+left out of the copy, and the form goes on saying so until you change it. What
+you type while disconnected stays in the page, and is sent when the connection is
+back. If some of it can go neither in the form nor in a copy, the form says so and
+the page goes on holding it: keep it open.
+
+A copy names its entry by a number, so an entry with `primary_key :uuid` has none.
+A page that is open gets back what was typed while it was disconnected, and
+closing it lets go of the rest.
 
 A copy holds your own changes: the fields, rows and blocks you edited, added,
 moved or removed, values that failed validation included. What a colleague

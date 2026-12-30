@@ -89,9 +89,12 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
   defp download(edit), do: %{"address" => edit.address, "value" => edit.value, "changed_at" => edit.updated_at}
 
-  @doc "The `edits` this editor may have now, by the form as the work would leave it. `:error` when that can't be told."
-  @spec permitted_edits(Phoenix.LiveView.Socket.t(), [struct()], map() | nil) :: {:ok, [struct()]} | :error
-  def permitted_edits(socket, edits, payload) do
+  @doc """
+  The `edits` this editor may have now, by the form as the work would leave it.
+  `:error` when that can't be told. `allowed?` is one of `RecoveryAccess`'s rules.
+  """
+  @spec permitted_edits(Phoenix.LiveView.Socket.t(), [map()], map() | nil, function()) :: {:ok, [map()]} | :error
+  def permitted_edits(socket, edits, payload, allowed? \\ &RecoveryAccess.allowed?/4) do
     params =
       for %{address: [_field | rest], value: value} <- edits,
           length(rest) < 2,
@@ -100,7 +103,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
     with {:ok, access} <- RecoveryAccess.new(socket, params) do
       actions = List.wrap((payload || %{})["actions"])
-      {:ok, Enum.filter(edits, &RecoveryAccess.allowed?(access, &1.address, &1.value, actions))}
+      {:ok, Enum.filter(edits, &allowed?.(access, &1.address, &1.value, actions))}
     end
   end
 

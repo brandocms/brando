@@ -12,18 +12,23 @@ test.describe('Block recovery', () => {
   const headers = page => page.locator('.header-block textarea')
   const title = page => page.getByLabel('Title', { exact: true })
   
+  const addHeader = async (page, text) => {
+    const count = await headers(page).count()
+    await page.getByRole('button', { name: 'Add block' }).last().click()
+    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
+    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
+    await page.getByRole('button', { name: 'Styled Header' }).click()
+    await expect(headers(page)).toHaveCount(count + 1)
+    await syncLV(page)
+    await headers(page).nth(count).fill(text)
+  }
+
   const createUnsavedBlock = async (page, { name, uri, text }) => {
     await page.goto('/admin/pages/create')
     await syncLV(page)
     await title(page).fill(name)
     await page.getByLabel('URI').fill(uri)
-    await page.getByRole('button', { name: 'Add block' }).click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await expect(page.locator('.module-picker-namespace.active')).toContainText('05 LIVE PREVIEW TEST')
-    await page.getByRole('button', { name: 'Styled Header' }).click()
-    await expect(headers(page)).toHaveCount(1)
-    await syncLV(page)
-    await headers(page).fill(text)
+    await addHeader(page, text)
   }
 
   // The first save of a new entry patches the form to it, with the same hooks
@@ -56,6 +61,33 @@ test.describe('Block recovery', () => {
     await page.reload()
     await expect(headers(page)).toHaveValue('Typed offline')
     await expect(title(page)).toHaveValue('Lost connection, on')
+  })
+
+  test('a new entry that is saved and left open keeps what is typed in it while offline', async ({ page }) => {
+    await routeLiveSocket(page)
+    await createUnsavedBlock(page, { name: 'Saved and open', uri: 'saved-and-open', text: 'One' })
+    await addHeader(page, 'Two')
+    await addHeader(page, 'Three')
+    await saveAndContinue(page)
+
+    await dropConnection(page)
+    await title(page).fill('Saved and open, offline')
+    const typed = ['One, offline', 'Two, offline', 'Three, offline']
+    for (const [n, text] of typed.entries()) await headers(page).nth(n).fill(text)
+    await expect(page.locator('.draft-pending')).toHaveCount(1)
+    await restoreConnection(page)
+
+    const isThere = async () => {
+      await expect(title(page)).toHaveValue('Saved and open, offline')
+      await expect(headers(page)).toHaveCount(3)
+      for (const [n, text] of typed.entries()) await expect(headers(page).nth(n)).toHaveValue(text)
+    }
+    await isThere()
+    await expect(page.locator('.draft-pending')).toHaveCount(0)
+    await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+    await saveAndContinue(page)
+    await page.reload()
+    await isThere()
   })
 
   test('typing the server has stored without the page hearing of it is there once', async ({ page }) => {

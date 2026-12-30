@@ -17713,6 +17713,7 @@ msgstr ""
 msgid "Recovery copy"
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Recovery copy could not be saved — keep this editor open"

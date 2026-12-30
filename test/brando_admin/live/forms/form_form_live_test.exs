@@ -105,6 +105,46 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
     assert service.option_labels["option_1"] == "Website"
   end
 
+  test "typing in a field while offline is in that field, wherever it is by then", %{conn: conn, form: form} do
+    {view, html} = open(conn, form.id)
+    kill_live(view)
+    typed = for {index, label} <- [{0, "Name"}, {2, "Your message"}], do: {"form[fields][#{index}][label]", label}
+    form.fields |> hd() |> Repo.delete!()
+
+    {view, _html} = open(conn, form.id)
+    page_returns(view, html, "form_form", for({name, value} <- typed, do: typed_in_form(html, name, value)))
+    labels = fn -> view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields"]) end
+
+    assert Map.new(labels.(), fn {_, field} -> {field["key"], field["label"]} end) == %{
+             "email" => "Email",
+             "message" => "Your message"
+           }
+  end
+
+  # An option has nothing in the page to tell it by, and is no column of the field
+  test "typing in an option while offline changes none of them, and stays with the page", ctx do
+    %{conn: conn, form: form, current_user: user} = ctx
+    options = for n <- 0..1, into: %{}, do: {"#{n}", %{"value" => "v#{n}", "label" => "Option #{n}"}}
+
+    select = %{
+      "key" => "service",
+      "type" => "select",
+      "label" => "Service",
+      "option_rows_present" => "1",
+      "option_rows" => options
+    }
+
+    {:ok, form} = Forms.update_form(form.id, %{"fields" => [select]}, user)
+    {view, html} = open(conn, form.id)
+    kill_live(view)
+
+    {view, _html} = open(conn, form.id)
+    typed = typed_in_form(html, "form[fields][0][option_rows][1][label]", "Offline")
+    page_returns(view, html, "form_form", [typed])
+    assert_push_event(view, "b:recovery", %{hold: [^typed]})
+    assert view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"]) == options
+  end
+
   # The options are inputs of the row's changeset, which makes two columns of
   # them. An emptied list is what a field without options starts with.
   test "a field whose only option is blanked has none", %{conn: conn, form: form, current_user: user} do

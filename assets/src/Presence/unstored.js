@@ -21,8 +21,16 @@ const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 
+// Rows are drawn by position, so an element can be another row's from one patch
+// to the next, under the same name. Whether it is still in the row it was in: a
+// block's row is told by every name it has, and gets more when it is saved.
+const LASTING = ['id', 'uid', 'sync_uid']
+const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
+  NAMES.some(name => a[name] && a[name] === b[name])
+const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
+
 // The keys of the rows an input is in, from the outside in, but for the `own`
-// innermost ones. Null when a list around it has no key.
+// innermost ones. Null when one of them has no key (`data-row-key`).
 export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
   const keys = []
   for (let row = input.closest('[data-row-key]'); row; row = row.parentElement?.closest('[data-row-key]')) {
@@ -55,8 +63,11 @@ function blockItems(input) {
   return items
 }
 
-// The order of a list's rows, and each one taken out, are positions in the
-// list as it was drawn. Which rows those are goes along.
+// A drag, and a row taken out: an input of the row, whose value is the row's
+// index. In an entry's list the rows are named, so that the server needs no index:
+// the ones that were moved and the order they have in the page now, or the one
+// that is taken out. In a block's table the indexes are the places the rows were
+// drawn in, and which rows those are goes along.
 const LIST_CHANGE = /^(.+)\[(sort|drop)_[^\]]+\]\[\]$/
 
 // `named`: how a row says its key, `row` in the entry's form and `tableRow` in
@@ -66,6 +77,7 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
   const row = prefix && input.closest(named.selector)
   if (!row) return null
   const drawn = []
+  const order = new Set()
   let list = null
   for (const el of input.form.elements) {
     if (!el.name?.startsWith(`${prefix}[`)) continue
@@ -74,8 +86,15 @@ function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }
     if (its?.parentElement !== row.parentElement) continue
     list = field
     drawn[Number(index)] = its.dataset[named.key]
+    order.add(its.dataset[named.key])
   }
-  return list && { list, drawn, taken: change === 'drop' ? row.dataset[named.key] : null }
+  return list && { list, change, drawn, order: [...order], row: row.dataset[named.key] }
+}
+
+// The change as it is sent. `earlier` is one of the same list that isn't stored
+function told({ change, order, row }, earlier, takesOut) {
+  if (change === 'drop') return { taken: takesOut ? row : null }
+  return { order, moved: [...new Set([...(earlier?.moved || []), row])] }
 }
 
 // A transformer's card is in the entry's form, and every one of them gives its
@@ -108,25 +127,28 @@ function place(input, main) {
     const card = cardOf(input)
     if (card) return inCard(input, card, entry)
     if (!name.startsWith(`${entry}[`)) return null
-    const change = listChange(input)
-    if (change) {
-      const rows = rowKeys(input, undefined, 1)
-      return { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), change.taken] }
+    if (LIST_CHANGE.test(name)) {
+      // Positions among rows without names say nothing once they are drawn again
+      const change = listChange(input)
+      const rows = change && rowKeys(input, undefined, 1)
+      const taken = change?.change === 'drop' && change.row
+      return rows && { form: 'main', ...change, rows, key: ['main', rows, name.replace(/\[\d+\]/g, '[]'), taken] }
     }
     const names = rowKeys(input, row => row.dataset.rowName ?? row.dataset.rowKey)
-    return { form: 'main', rows: rowKeys(input), key: ['main', names, name.replace(/\[\d+\]/g, '[]')] }
+    // In a row without a name it is held by its index, and never put back by it
+    return { form: 'main', rows: rowKeys(input), key: ['main', names, names ? name.replace(/\[\d+\]/g, '[]') : name] }
   }
 
   const uid = blockOf(form)
   if (!uid || !/^(entry|child)_block\[/.test(name)) return null
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
   const change = listChange(input, TABLE_ROW)
-  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.taken] }
+  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.change === 'drop' && change.row] }
   const rows = blockItems(input)
   // Two variables of a block can have one key
   const at = name.match(/\[\d+\]/g) || []
   const names = rows.map((item, i) => item.uid ?? item.sync_uid ?? item.id ?? `${item.key} ${at[i]}`)
-  return { form: uid, field, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
+  return { form: uid, field, rows, items: rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
 }
 
 // The value as the form sends it
@@ -150,25 +172,34 @@ const counter = () => {
 
 export default function unstored(main, number = counter()) {
   const entries = new Map()
-  // An input keeps its place while it has its name, which has the row's index
-  let places = new WeakMap()
+  // Where each input was when it was last asked for
+  const places = new WeakMap()
   // The last push the server said is stored
   let last = 0
 
   const placeOf = input => {
-    if (!input.name) return null
+    const found = input.name ? place(input, main()) : null
+    if (!found) return null
     const known = places.get(input)
-    // An editor of cards has the same inputs for one card and the next
-    const row = cardOf(input)?.dataset.card
-    if (known && known.name === input.name && known.row === row) return known.place
-    const found = place(input, main())
-    const kept = found && { name: input.name, ...found, key: JSON.stringify(found.key) }
-    places.set(input, { name: input.name, row, place: kept })
-    return kept
+    const same = known?.items && found.items && known.name === input.name && sameItems(known.items, found.items)
+    const at = { name: input.name, ...found, key: same ? known.key : JSON.stringify(found.key) }
+    places.set(input, at)
+    return at
   }
 
   const drop = condition => {
     for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
+  }
+
+  // `held` in a push of its own
+  const carry = held => {
+    const push = number()
+    const inputs = held.map(([key, entry]) => {
+      Object.assign(entry, { sent: push, refused: false })
+      const { input, sent, refused, ...typed } = entry
+      return { key, ...typed }
+    })
+    return { number: push, inputs }
   }
 
   return {
@@ -179,11 +210,13 @@ export default function unstored(main, number = counter()) {
     typed(input, stamp) {
       const at = placeOf(input)
       if (!at) return
-      const { form, field, rows, key, name, list, drawn, taken } = at
+      const { form, field, rows, key, name, list, change, drawn } = at
       // A row is taken out by a button or a checkbox of its own
-      const value = !taken ? valueOf(input) : input.type === 'checkbox' && !input.checked ? [] : [input.value]
+      const takesOut = input.type !== 'checkbox' || input.checked
+      const value = change !== 'drop' ? valueOf(input) : takesOut ? [input.value] : []
+      const rowsOfList = change && (form === 'main' ? told(at, entries.get(key), takesOut) : { drawn })
       entries.delete(key)
-      entries.set(key, { form, field, rows, list, drawn, name, value, stamp, sent: null })
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...(list && { list, ...rowsOfList }), sent: null })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -219,21 +252,31 @@ export default function unstored(main, number = counter()) {
     // Everything typed, for a page that is back: the numbers so far were a
     // process's that is gone
     again() {
-      places = new WeakMap()
-      const push = number()
       last = 0
-      const inputs = []
-      for (const [key, entry] of entries) {
-        entry.sent = push
-        const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
-        inputs.push({ key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) })
-      }
-      return { number: push, inputs }
+      return carry([...entries])
+    },
+
+    // What no push will carry any more: its input was taken out of the page, or
+    // is another row's, before its own went. Null when there is none.
+    left() {
+      const gone = ([key, { input, sent, refused }]) =>
+        sent === null && !refused && (input.isConnected === false || placeOf(input)?.key !== key)
+      const held = [...entries].filter(gone)
+      return held.length ? carry(held) : null
     },
 
     // Without a connection nothing is on its way
     lost() {
       for (const entry of entries.values()) entry.sent = null
+    },
+
+    // These could go nowhere, this page's or what another tab handed over. The
+    // server stores none of it: it is sent again when the page is back.
+    hold(inputs) {
+      for (const sent of inputs) {
+        const held = entries.get(sent.key)
+        if (!held || held.stamp === sent.stamp) entries.set(sent.key, { ...sent, ...held, sent: null, refused: true })
+      }
     },
 
     // The server has these in another place, where the editor is offered them
@@ -261,6 +304,13 @@ export function unstoredOn(page, main) {
   entry.buffer = unstored(() => entry.main(), nextNumber)
   pages.set(page, entry)
   return entry.buffer
+}
+
+// The same form is at another address from here on
+export function moved(from, to) {
+  if (from === to || !pages.has(from)) return
+  pages.set(to, pages.get(from))
+  pages.delete(from)
 }
 
 export function forget(page) { pages.delete(page) }

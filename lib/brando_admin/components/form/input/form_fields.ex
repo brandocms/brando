@@ -298,30 +298,32 @@ defmodule BrandoAdmin.Components.Form.Input.FormFields do
 
       <div class="form-fields-forms">
         <.inputs_for :let={field_form} field={@field} skip_hidden>
-          <% entry = Enum.find(@entries, &(&1.index == field_form.index)) %>
-          <%= if entry do %>
-            <.field_modal
-              entry={entry}
-              field_form={field_form}
-              id={modal_id(@id, entry)}
-              show={entry.uid == @open_uid}
-              locked={@locked}
-              types={@types}
-              widths={@widths}
-              source={Map.get(@source_fields, entry.uid)}
-              source_language={@source_language}
-              target={@myself}
-            />
-          <% end %>
+          <div id={"#{field_form.id}-row"} {SubformHelpers.row_attrs(field_form, @field)}>
+            <% entry = Enum.find(@entries, &(&1.index == field_form.index)) %>
+            <%= if entry do %>
+              <.field_modal
+                entry={entry}
+                field_form={field_form}
+                id={modal_id(@id, entry)}
+                show={entry.uid == @open_uid}
+                locked={@locked}
+                types={@types}
+                widths={@widths}
+                source={Map.get(@source_fields, entry.uid)}
+                source_language={@source_language}
+                target={@myself}
+              />
+            <% end %>
 
-          <%!-- Layout is posted from the changeset, not the field's value: an
-                event that puts a value back to the saved one drops the change,
-                and the field would then fall back to the stale posted param. --%>
-          <input :if={entry} type="hidden" name={field_form[:width].name} value={entry.saved_width} />
-          <input :if={entry} type="hidden" name={field_form[:new_row].name} value={to_string(entry.saved_new_row)} />
-          <Subform.row_inputs row={field_form} />
-          <input type="hidden" name={field_form[:uid].name} value={field_form[:uid].value} />
-          <input type="hidden" name={"#{@field.form.name}[sort_fields_ids][]"} value={field_form.index} />
+            <%!-- Layout is posted from the changeset, not the field's value: an
+                  event that puts a value back to the saved one drops the change,
+                  and the field would then fall back to the stale posted param. --%>
+            <input :if={entry} type="hidden" name={field_form[:width].name} value={entry.saved_width} />
+            <input :if={entry} type="hidden" name={field_form[:new_row].name} value={to_string(entry.saved_new_row)} />
+            <Subform.row_inputs row={field_form} />
+            <input type="hidden" name={field_form[:uid].name} value={field_form[:uid].value} />
+            <input type="hidden" name={"#{@field.form.name}[sort_fields_ids][]"} value={field_form.index} />
+          </div>
         </.inputs_for>
         <input type="hidden" name={"#{@field.form.name}[drop_fields_ids][]"} />
       </div>

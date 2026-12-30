@@ -158,9 +158,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     }
   end
 
-  # The page that had `html` is back, with typing in its rows the server had
-  # not stored: `{index, column, value}` of the sections, or the
-  # positions of `:sort` or `:drop`
+  # The page that had `html` is back, with what it did to its rows that the server
+  # had not stored: `{index, column, value}` of the sections, `{:sort, positions}`,
+  # the first of which was dragged there, or `{:drop, position}`
   defp returns(view, html, typed \\ []) do
     keys =
       for {_, row} <- Enum.sort_by(params(html)["brochure"]["sections"], &String.to_integer(elem(&1, 0))), do: key(row)
@@ -171,8 +171,13 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
           {index, column, value} ->
             typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
 
-          {change, positions} when change in [:sort, :drop] ->
-            typed_input("brochure[#{change}_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", keys})
+          {:sort, [first | _] = positions} ->
+            change = %{order: Enum.map(positions, &Enum.at(keys, &1)), moved: [Enum.at(keys, first)]}
+            typed_input("brochure[sort_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", change})
+
+          {:drop, position} ->
+            change = %{taken: Enum.at(keys, position)}
+            typed_input("brochure[drop_sections_ids][]", [to_string(position)], list: {"sections", change})
         end
       end
 
@@ -977,8 +982,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
-  # A component of the site's own names an unsaved row with LiveView's number alone
-  test "a page of the site's own rows gives back an unsaved one among the stored", c do
+  # A component of the site's own names an unsaved row with LiveView's number
+  # alone. The session has the row by its key, and the page nothing to tell it by.
+  test "a page of the site's own rows gets an unsaved one back, and is offered what it typed offline", c do
     b = open(c.conns.b, c.entry, "custom")
     row = BrandoAdmin.Components.Form.Input.SubformHelpers.new_row(%RowsTest.Section{heading: "New"})
     [one | rest] = Ecto.Changeset.get_embed(form_source(b), :sections)
@@ -990,12 +996,12 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     close([b], c.entry)
 
     b = open(c.conns.b, c.entry, "custom")
-    # Nothing in the page tells the row
-    typed = put_in(typed_input("brochure[sections][1][heading]", "New by B, offline")["rows"], nil)
-    page_returns(b, page, "brochure_form", [typed])
-    assert headings(b) == ["One", "New by B, offline", "Two", "Three"]
+    page_returns(b, page, "brochure_form", [typed_in_form(page, "brochure[sections][1][heading]", "New by B, offline")])
+    assert headings(b) == ["One", "New by B", "Two", "Three"]
+    b |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    assert b |> element("[data-testid=draft-panel]") |> render() =~ "New by B, offline"
     save(b)
-    assert stored_headings(c.entry) == ["One", "New by B, offline", "Two", "Three"]
+    assert stored_headings(c.entry) == ["One", "New by B", "Two", "Three"]
   end
 
   # The page of a form that an earlier release drew names no draft, and sends
@@ -1013,9 +1019,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     Repo.delete_all(Brando.Drafts.RecoveryDraft)
 
     a = open(c.conns.a, c.entry)
+    # LiveView sends the form as the page had it, and then puts in it what is saved
     a |> target() |> render_hook("recover_form", Map.put(page, "_target", ["image_editor_upload"]))
     assert headings(a) == ["One", "Two", "Three"]
-    main = Plug.Conn.Query.encode(page)
+    main = a |> params() |> Plug.Conn.Query.encode()
     a |> target() |> render_hook("draft_capture", %{"main" => main, "generation" => 1, "request_id" => 1})
     assert_push_event(a, "b:draft-saved", %{request_id: 1})
     a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
@@ -1046,8 +1053,18 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       kill_live(b)
       move(a, [2, 0, 1])
       b = open(c.conns.b, c.entry)
-      returns(b, page, drop: [1])
+      returns(b, page, drop: 1)
       ends_with(c, [a, b], ["Three", "One"], b)
+    end
+
+    test "a drag made offline leaves a colleague's in the same list as it is", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      move(a, [1, 2, 0])
+      b = open(c.conns.b, c.entry)
+      returns(b, page, sort: [2, 0, 1])
+      ends_with(c, [a, b], ["Three", "Two", "One"], b)
     end
 
     test "a drag made offline moves the row among those there are now", c do

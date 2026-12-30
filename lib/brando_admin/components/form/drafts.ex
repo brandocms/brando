@@ -86,11 +86,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   render (`:draft_seed`) and from here after that.
   """
   def put_draft(socket, draft) do
-    socket =
-      socket
-      |> assign(:draft, draft)
-      |> assign(:draft_enabled?, not is_nil(draft))
-
+    socket = assign(socket, :draft, draft)
     shown = shown(socket, draft)
 
     socket =
@@ -148,13 +144,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp put_offers(%{assigns: %{draft: draft}} = socket),
     do: put_draft(socket, %{draft | offers: offers(socket), held: held(socket)})
 
+  @doc """
+  The session has what push `number` of the page changed. It says itself when that
+  is stored (`stored/2`). Where nothing can be, for an entry whose key isn't a
+  number or a site without an environment, the page holds it no longer.
+  """
+  def received(socket, number) do
+    SharedText.received(socket, number)
+
+    if SharedText.joined?(socket) and not SharedText.stores?(socket),
+      do: let_go(socket, number),
+      else: socket
+  end
+
+  defp let_go(socket, number),
+    do: push_event(socket, "b:recovery", %{id: socket.assigns.id, stored: number, keep: SharedText.kept_inputs(socket)})
+
   @doc "What the session says of its writes (`Brando.EditSession.Flush`), for the form and its page."
   def stored(socket, %{number: number} = event) when is_integer(number) do
-    kept = SharedText.kept_inputs(socket)
-
-    socket
-    |> push_event("b:recovery", %{id: socket.assigns.id, stored: number, keep: kept})
-    |> stored(%{event | number: nil})
+    socket |> let_go(number) |> stored(%{event | number: nil})
   end
 
   def stored(%{assigns: %{draft: %{} = draft}} = socket, event) do
@@ -549,17 +557,45 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def unavailable_assets(socket, _fields), do: socket
 
   @doc """
-  Edits this form can't make in the live entry, kept as a draft their author is
-  offered: typed offline into a shared text that has moved on, or in a tab
-  that edits no more. `edits` is `[{address, value, streams}]`. `of` is what they
-  are of when it isn't what the form shows: `{:entry, id}`, one that was saved
-  since the page was opened for a new one, or `{:replaced, content_id}`
-  (`content_of/2`), which can be looked at and no more.
-  """
-  def keep_apart(socket, edits, of \\ nil)
-  def keep_apart(_socket, [], _of), do: :ok
+  Inputs of a page whose edits this form can't make in the live entry, kept as
+  drafts their author is offered: typed offline into a shared text that has moved
+  on, or in a tab that edits no more. `typed` has each input (`Form.TypedInput`)
+  with its edits, `[{address, value, streams}]`. Its `:of` says what it is of when
+  that isn't what the form shows: `{:entry, id}`, one that was saved since the page
+  was opened for a new one, or `{:replaced, content_id}` (`content_of/2`), which can
+  be looked at and no more.
 
-  def keep_apart(socket, edits, of) do
+
+  Returns the inputs that are stored, and those that aren't: the write failed, or
+  their editor may not have them stored, by the rules any edit is accepted by. The
+  page goes on holding those.
+  """
+  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()]}
+  def keep_apart(socket, typed) do
+    {allowed, refused} = Enum.split_with(typed, permitted_edits(socket, typed))
+
+    {kept, left} =
+      allowed
+      |> Enum.group_by(fn {input, _edits} -> input.of end)
+      |> Enum.split_with(fn {of, typed} -> store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of) == :ok end)
+
+    inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
+    {inputs.(kept), Enum.map(refused, &elem(&1, 0)) ++ inputs.(left)}
+  end
+
+  # Whether an input may be stored: every edit it has
+  defp permitted_edits(socket, typed) do
+    edits = for {_input, edits} <- typed, {address, value, _streams} <- edits, do: %{address: address, value: value}
+
+    case DraftOffer.permitted_edits(socket, edits, nil, &RecoveryAccess.typed?/4) do
+      {:ok, allowed} -> &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
+      :error -> fn _typed -> false end
+    end
+  end
+
+  defp store_apart(_socket, [], _of), do: :ok
+
+  defp store_apart(socket, edits, of) do
     if header = SharedText.header(socket) do
       header =
         case of do
