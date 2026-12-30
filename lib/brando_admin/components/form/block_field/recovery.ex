@@ -21,7 +21,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       rows. A name two rows of a list have names neither;
     * `"module"` — whose definition the block follows.
 
-  Text the session merged is in the work of everyone who has typed in it.
+  Text the session merged is in the work of everyone who has typed in it. A
+  block somebody took out goes on holding what others had in it (`:gone?` in
+  their edits): that it isn't there says nothing of theirs.
 
   The session has no rows, only their structure. What was saved is read by the
   editor who makes the change (`saved_parts/2`), and by whoever writes the rows
@@ -134,10 +136,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   """
   @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
-    for {uid, marks} <- authors, {author, _form} = account <- accounts(marks), reduce: %{} do
+    gone = for {state, authors, remover} <- Ops.taken_out(state), do: {state, authors, &(&1 != remover), %{gone?: true}}
+
+    for {state, authors, whose?, gone} <- gone ++ [{state, authors, fn _author -> true end, %{}}],
+        {uid, marks} <- authors,
+        {author, _form} = account <- accounts(marks),
+        whose?.(author),
+        reduce: %{} do
       work ->
         edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
-        edit = %{edit | streams: for({{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence})}
+        streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
+        edit = edit |> Map.put(:streams, streams) |> Map.merge(gone)
         address = ["blocks", to_string(field), uid]
         Map.update(work, account, %{address => edit}, &Map.put(&1, address, edit))
     end

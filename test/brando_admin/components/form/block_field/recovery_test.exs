@@ -55,7 +55,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
   # What is stored of the work of `account`, by uid
   defp stored(rows, state, account) do
-    work = Recovery.work(:blocks, state, Ops.from_entry_blocks(rows), Recovery.saved_parts(rows, state.authors))
+    authors =
+      for {_state, gone, _by} <- Ops.taken_out(state),
+          reduce: state.authors,
+          do: (all -> Map.merge(gone, all, fn _uid, a, b -> Map.merge(a, b) end))
+
+    work = Recovery.work(:blocks, state, Ops.from_entry_blocks(rows), Recovery.saved_parts(rows, authors))
 
     for {["blocks", "blocks", uid], %{read: read}} <- Map.get(work, account, %{}), into: %{} do
       {value, nil, nil} = read.()
@@ -384,6 +389,40 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       assert {again, ["n"]} = again(values, rows, [{{:insert, "n", 1, %{"block" => %{"uid" => "n"}}}, by(@bob)}])
       assert again.order == ["p", "n"]
+    end
+  end
+
+  describe "blocks somebody has taken out" do
+    test "go on holding what others had done in them, and not what the one who took them out had" do
+      rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old lead"}])), entry_block("b", 2)]
+      typed = [{set_var("a", "title", "Ann"), by(@ann)}, {set_var("a", "lead", "Bob"), by(@bob)}]
+      before = state(rows, typed)
+      state = apply_all(before, [{{:delete, "a"}, by(@bob, 2)}])
+
+      assert stored(rows, state, @ann) == stored(rows, before, @ann)
+      assert %{"a" => %{"removed" => true}} = stored(rows, state, @bob)
+      assert stored(rows, state, @bob)["a"]["fields"] == nil
+
+      # The block is saved without it: its author looks at what they had
+      assert {_, ["a"]} = rows |> stored(state, @ann) |> again(tl(rows))
+      {state, []} = rows |> stored(state, @ann) |> again(rows)
+      assert named(state, "a", 1) == "Ann"
+    end
+
+    test "go on holding a new block of a colleague's, in its place, also when what it is in goes after it" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      new = %{"uid" => "n", "type" => "module", "vars" => [%{"key" => "title", "value" => "Ann"}]}
+      before = state(rows, [{{:insert_child, "a", "n", 0, new}, by(@ann)}])
+
+      for removals <- [["a"], ["n"], ["n", "a"]] do
+        state = apply_all(before, for({uid, n} <- Enum.with_index(removals, 1), do: {{:delete, uid}, by(@bob, n)}))
+        assert %{"n" => %{"inserted" => %{"uid" => "n"}, "parent" => "a"}} = stored(rows, state, @ann)
+        {state, []} = rows |> stored(state, @ann) |> again(rows)
+        assert state.child_order["a"] == ["n"]
+      end
+
+      state = apply_all(before, [{{:delete, "n"}, by(@ann, 2)}])
+      assert stored(rows, state, @ann) == %{}
     end
   end
 

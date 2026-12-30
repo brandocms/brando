@@ -363,6 +363,54 @@ defmodule Brando.EditSession.RecoveryTest do
     end
   end
 
+  # A block's work, which can go with the block
+  describe "work that is kept" do
+    @block ["blocks", "blocks", "x"]
+    @copy ["blocks", "blocks", "x-kept"]
+
+    defp block_edit(mark, value \\ "Hers"),
+      do: %{mark: mark, streams: %{}, read: fn -> {%{"fields" => [value]}, nil, nil} end}
+
+    defp of_a(edits), do: %{@a => edits}
+    defp plan_work(recovery, work), do: Recovery.plan(recovery, work, @header)
+
+    test "is stored if it wasn't yet, and stays until it is there again and then gone" do
+      edit = block_edit(1)
+      recovery = Recovery.new() |> Recovery.number(of_a(%{@block => edit})) |> Recovery.keep(@a, %{@block => edit})
+      {[flush], recovery} = plan_work(recovery, %{})
+      assert stored([flush]) == [{@a, @block, %{"fields" => ["Hers"]}}]
+      assert {[], recovery} = recovery |> store([flush]) |> plan_work(%{})
+      refute Recovery.held?(recovery, @a)
+
+      # Its removal was undone, and it was saved
+      assert {[], recovery} = plan_work(recovery, of_a(%{@block => edit}))
+      assert Recovery.held?(recovery, @a)
+      {[flush], _} = plan_work(recovery, %{})
+      assert stored([flush]) == [{@a, @block, nil}]
+    end
+
+    test "is let go once a copy of its block has it" do
+      edit = block_edit(1)
+      {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))
+      recovery = recovery |> store([flush]) |> Recovery.keep(@a, %{@block => edit})
+      {[flush], _} = plan_work(recovery, of_a(%{@copy => block_edit(2)}))
+      assert Enum.sort(stored([flush])) == [{@a, @block, nil}, {@a, @copy, %{"fields" => ["Hers"]}}]
+    end
+
+    test "is not taken for what an earlier copy of its block has" do
+      edits = %{@block => block_edit(1), @copy => block_edit(2)}
+      {[flush], recovery} = plan_work(Recovery.new(), of_a(edits))
+      recovery = recovery |> store([flush]) |> Recovery.keep(@a, Map.take(edits, [@block]))
+      assert {[], _} = plan_work(recovery, of_a(Map.take(edits, [@copy])))
+    end
+
+    test "is no part of what a save collects" do
+      work = of_a(%{@block => Map.put(block_edit(1), :gone?, true), @copy => block_edit(2)})
+      {[%{edits: edits}], _} = Recovery.collected(Recovery.new(), work, @header, @a, fn _ -> true end)
+      assert Enum.map(edits, & &1.address) == [@copy]
+    end
+  end
+
   describe "a draft gone on from" do
     test "is emptied by the flush that stores its edits, of what is held alone" do
       source = Ecto.UUID.generate()

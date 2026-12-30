@@ -1131,7 +1131,7 @@ defmodule Brando.EditSession do
   defp do_rebase(session, field, base, mode, origin, reason, exclude, left \\ []) do
     old = Data.state(session.data, field)
     {:ok, data, conflicts} = Data.rebase(session.data, field, base, mode, now(), left)
-    session = Flush.now(Flush.rows_written(%{session | data: data}, field))
+    session = Flush.rows_written(%{session | data: data}, session, field, conflicts)
 
     if conflicts != [] do
       Logger.warning("[EditSession] unsaved work on #{inspect(conflicts)} could not be carried onto the new rows")

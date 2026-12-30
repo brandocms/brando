@@ -25,9 +25,11 @@ defmodule Brando.EditSession.Flush do
 
   alias Brando.Drafts
   alias Brando.Drafts.Modules
+  alias Brando.EditSession.Data
   alias Brando.EditSession.Recovery
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   require Logger
 
@@ -243,9 +245,50 @@ defmodule Brando.EditSession.Flush do
     put_in(session.recovery.saved[field], merged)
   end
 
-  @doc "`field` has other rows: what is said of the ones before them holds no more."
-  def rows_written(session, field),
-    do: put(session, %{session.recovery | saved: Map.delete(session.recovery.saved, field)})
+  @doc """
+  `field` has other rows than it had in the session `before`, and nothing of
+  what was unsaved in the blocks `lost`. What was in them, and in the ones
+  somebody took out before, is no part of a save: it is kept for its authors.
+  """
+  def rows_written(session, before, field, lost) do
+    if enabled?(session),
+      do: session |> keep_lost(before, field, lost) |> forget_saved(field) |> now(),
+      else: session
+  end
+
+  defp keep_lost(session, before, field, lost) do
+    old = Data.state(before.data, field)
+
+    if old == nil or (lost == [] and Ops.taken_out(old) == []) do
+      session
+    else
+      {was, is} = {work(before), work(session)}
+      state = Recovery.number(session.recovery.state, was)
+      lost = MapSet.new(lost ++ Enum.flat_map(lost, &Ops.descendants(old, &1)))
+
+      state =
+        for {account, edits} <- was,
+            gone = Map.filter(edits, &lost?(&1, is[account] || %{}, to_string(field), lost)),
+            gone != %{},
+            reduce: state,
+            do: (state -> Recovery.keep(state, account, gone))
+
+      put(session, %{session.recovery | state: state})
+    end
+  end
+
+  defp lost?({["blocks", field, uid] = address, edit}, now, field, lost),
+    do: not is_map_key(now, address) and (Map.get(edit, :gone?, false) or uid in lost)
+
+  defp lost?(_edit, _now, _field, _lost), do: false
+
+  # What is said of the rows before these holds no more, but for the blocks
+  # that were taken out
+  defp forget_saved(session, field) do
+    gone = for {_state, authors, _by} <- Ops.taken_out(Data.state(session.data, field)), uid <- Map.keys(authors), do: uid
+    saved = Map.update(session.recovery.saved, field, %{}, &Map.take(&1, gone))
+    put(session, %{session.recovery | saved: saved})
+  end
 
   @doc """
   `op` came from the input of a page that `stamp` names. The highest number of

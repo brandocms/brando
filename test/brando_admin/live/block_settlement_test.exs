@@ -8,7 +8,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
-  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
@@ -424,6 +424,35 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> has_element?(view, slot) end)
     view |> with_target(cid_of(view, slot)) |> render_click("select_block", %{"block" => kind})
     await(fn -> not has_element?(view, slot) end)
+  end
+
+  for saved? <- [false, true] do
+    test "what is in a block a colleague removes stays on offer to who wrote it (saved: #{saved?})", c do
+      type(c.a, "two", "<p>Written by Ann</p>")
+      flush_all()
+      kill_live(c.a)
+      blocks(c.b, event: "delete_block", uid: "two")
+      await(fn -> not has_element?(c.b, "#entry_block_form-two") end)
+      if unquote(saved?), do: save(c.b)
+      flush_all()
+      kill_live(c.b)
+      await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+      assert length(stored(c.article)) == if(unquote(saved?), do: 2, else: 3)
+
+      a = open(c.conn, c.article)
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+
+      if unquote(saved?) do
+        # It has no place to go to, and stays
+        await(fn -> has_element?(a, "[data-testid=draft-notice]") or has_element?(a, ".draft-save-history") end)
+        assert [draft] = drafts(c.ann)
+        assert inspect(edits(draft)) =~ "Written by Ann"
+      else
+        await(fn -> shown_text(a, "two") == "<p>Written by Ann</p>" end)
+      end
+    end
   end
 
   test "a removed row and what a colleague moved out of it are each in their own draft", c do
