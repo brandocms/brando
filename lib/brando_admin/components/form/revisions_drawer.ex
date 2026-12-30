@@ -38,9 +38,24 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
      |> assign_new(:activity, fn -> nil end)
      |> assign_new(:comparison, fn -> nil end)
      |> assign_new(:show_publish_at, fn -> nil end)
-     |> assign_new(:preview_revision, fn -> nil end)
-     |> assign_new(:revision_data, fn -> AsyncResult.loading() end)}
+     |> assign_new(:revision_data, fn -> AsyncResult.loading() end)
+     |> assign_copy()}
   end
+
+  # The revision's working copy that the form shows (`:working_copy`, its
+  # number), and the fields the entry got after that was stored. Read once the
+  # drawer is open.
+  defp assign_copy(%{assigns: %{working_copy: number, status: :open}} = socket) when not is_nil(number) do
+    if match?(%{number: ^number}, socket.assigns[:copy]) do
+      socket
+    else
+      document = document(socket, number)
+      older_than = if document, do: older_than(document, socket.assigns.form_blueprint)
+      assign(socket, :copy, %{number: number, older_than: older_than})
+    end
+  end
+
+  defp assign_copy(socket), do: assign(socket, :copy, nil)
 
   def render(assigns) do
     ~H"""
@@ -91,14 +106,11 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           </p>
         </:info>
 
-        <div :if={@status == :open and @preview_revision} class="revision-preview-notice" role="status">
-          {gettext(
-            "Revision %{revision} is loaded as an unsaved working copy.",
-            %{revision: @preview_revision.number}
-          )}
-          <span :if={@preview_revision.older_than}>
+        <div :if={@copy} class="revision-preview-notice" role="status">
+          {gettext("Revision %{revision} is loaded as an unsaved working copy.", revision: @copy.number)}
+          <span :if={@copy.older_than}>
             {gettext("It is from before these fields, which keep what the entry has now: %{fields}.",
-              fields: @preview_revision.older_than
+              fields: @copy.older_than
             )}
           </span>
         </div>
@@ -517,8 +529,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           revision_entry: decoded_entry
         )
 
-        preview = %{number: revision_number, older_than: older_than(decoded_entry, socket.assigns.form_blueprint)}
-        {:noreply, assign(socket, :preview_revision, preview)}
+        {:noreply, socket}
 
       {:error, {:revision, reason}} ->
         {:noreply, alert_error(socket, Brando.Revisions.unreadable_message(reason))}
@@ -548,7 +559,6 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
          socket
          |> warn_cleared_colors(cleared)
          |> warn_not_restored(locked)
-         |> assign(:preview_revision, nil)
          |> load_revisions()
          |> load_activity()}
 

@@ -13,6 +13,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
   alias Brando.Content.Block
   alias Brando.Drafts
+  alias Brando.EditSession
   alias Brando.EntryDocument
   alias Brando.Revisions
   alias Brando.StoredVersions
@@ -301,6 +302,68 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert {:ok, _} = Translations.save_work(Article, target.id, %{texts: %{"title" => "Blokker"}}, c.ann)
     assert [{_uid, nil, "<p>Noted since</p>"}] = stored(target, :notes)
     assert %{title: "Blokker", subtitle: "<p>Since</p>"} = Repo.get!(Article, target.id)
+  end
+
+  defp noticed?(view), do: has_element?(view, "#article_form-revisions-drawer .revision-preview-notice")
+
+  test "the drawer speaks of a copy for as long as the form shows it", c do
+    older!(c)
+    load_revision(c.a, 0)
+    type(c.a, "two", "<p>In the copy</p>")
+    assert notice(c.a) =~ "keep what the entry has now: subtitle and notes."
+    assert [draft] = drafts(c.ann)
+    save(c.a)
+    refute noticed?(c.a)
+
+    load_revision(c.a, 0)
+    assert notice(c.a) =~ "Revision 0 is loaded"
+    drawer(c.a, "activate_revision", %{"value" => 0})
+    settle(c.a)
+    refute noticed?(c.a)
+    assert draft.payload["working_copy"]["revision"]
+  end
+
+  test "and of one that is restored, until other work is", c do
+    older!(c)
+    type(c.a, "three", "<p>In the entry</p>")
+    load_revision(c.a, 0)
+    type(c.a, "two", "<p>In the copy</p>")
+    {[copy], [work]} = c.ann |> drafts() |> Enum.split_with(& &1.payload["working_copy"])
+    for view <- [c.a, c.b], do: kill_live(view)
+    await(fn -> c.article |> EditSession.ref_for() |> EditSession.whereis() == nil end)
+
+    a = open(c.conn, c.article, "/notes")
+    form_event(a, "draft_restore", %{"id" => copy.id})
+    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+    settle(a)
+    assert notice(a) =~ "Revision 0 is loaded"
+    assert notice(a) =~ "keep what the entry has now: subtitle and notes."
+
+    form_event(a, "draft_restore", %{"id" => work.id})
+    await(fn -> shown_text(a, "three") == "<p>In the entry</p>" end)
+    settle(a)
+    refute noticed?(a)
+  end
+
+  # Ann's other tab goes on in the copy. Bob's work from before it was opened is
+  # as safe there
+  test "a copy that moves to another tab leaves the same, and is spoken of there", c do
+    opened_over_bobs_work(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    tab = Phoenix.LiveViewTest.put_connect_params(c.conn, %{"brando_tab" => "tab-b", "brando_tab_seq" => 1})
+    b = open(tab, c.article, "/notes")
+    b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    assert_push_event(c.a, "b:recovery", %{release: true}, 5_000)
+    hand_typing(c.a, "article_form", [])
+    await(fn -> shown_text(b, "two") == "<p>In the copy</p>" end)
+    settle(b)
+    shows_older(b)
+    assert notice(b) =~ "Revision 0 is loaded"
+    assert notice(b) =~ "keep what the entry has now: subtitle and notes."
+
+    save(b)
+    refute noticed?(b)
+    keeps_bobs_work(c, [b, c.b])
   end
 
   # The release before this one opened such a field empty, and its whole copies
