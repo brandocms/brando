@@ -108,6 +108,62 @@ test('a row is told by its key, wherever it has moved, and by its first name onc
   ])
 })
 
+// Rows are drawn by position: LiveView gives an element, and the name on it, to
+// the row that comes to its place
+test('typing in an element that another row has now is held in that row', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const text = input(main, 'page[quotes][0][text]', 'In A', { rows: [['id-1']] })
+  buffer.typed(text, 's:1')
+  buffer.sent(buffer.number(), { input: text })
+  text.closest('[data-row-key]').dataset.rowKey = 'id-2'
+  text.value = 'In B'
+  buffer.typed(text, 's:2')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['id-1'], 'In A'], [['id-2'], 'In B']])
+})
+
+test("the same in the rows of a block's table", () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const row = 'entry_block[block][table_rows][0]'
+  const uid = input(block, `${row}[sync_uid]`, 'row-1', { type: 'hidden' })
+  input(block, `${row}[vars][0][key]`, 'cell', { type: 'hidden' })
+  const cell = input(block, `${row}[vars][0][value]`, 'In A')
+  buffer.typed(cell, 's:1')
+  uid.value = 'row-2'
+  cell.value = 'In B'
+  buffer.typed(cell, 's:2')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows[0].sync_uid, value]), [['row-1', 'In A'], ['row-2', 'In B']])
+})
+
+test('a push of an element that another row has got meanwhile carries nothing of the first', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const text = input(main, 'page[quotes][0][text]', 'In A', { rows: [['id-1']] })
+  buffer.typed(text, 's:1')
+  text.closest('[data-row-key]').dataset.rowKey = 'id-2'
+  const number = buffer.number()
+  buffer.sent(number, { input: text })
+  buffer.stored(number)
+  assert.equal(buffer.waiting, true)
+})
+
+test('an input is in the same row of a block when a save gives the row an ID', () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const row = 'entry_block[block][vars][2]'
+  const id = input(block, `${row}[id]`, '', { type: 'hidden' })
+  input(block, `${row}[key]`, 'heading', { type: 'hidden' })
+  const text = input(block, `${row}[value]`, 'Typed')
+  buffer.typed(text, 's:1')
+  id.value = '7'
+  const number = buffer.number()
+  buffer.sent(number, { input: text })
+  text.value = 'Typed on'
+  buffer.typed(text, 's:2')
+  assert.deepEqual(buffer.again().inputs.map(({ rows, value }) => [rows, value]), [[[{ id: '7', key: 'heading' }], 'Typed on']])
+})
+
 test('a row inside a row, and one without a key', () => {
   const main = form()
   assert.deepEqual(rowKeys(input(main, 'page[a][0][b][1][url]', '', { rows: [['id-1'], ['id-2']] })), ['id-1', 'id-2'])

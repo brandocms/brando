@@ -21,6 +21,14 @@ const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 
+// Rows are drawn by position, so an element can be another row's from one patch
+// to the next, under the same name. Whether it is still in the row it was in: a
+// block's row is told by every name it has, and gets more when it is saved.
+const LASTING = ['id', 'uid', 'sync_uid']
+const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
+  NAMES.some(name => a[name] && a[name] === b[name])
+const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
+
 // The keys of the rows an input is in, from the outside in, but for the `own`
 // innermost ones. Null when a list around it has no key.
 export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
@@ -126,7 +134,7 @@ function place(input, main) {
   // Two variables of a block can have one key
   const at = name.match(/\[\d+\]/g) || []
   const names = rows.map((item, i) => item.uid ?? item.sync_uid ?? item.id ?? `${item.key} ${at[i]}`)
-  return { form: uid, field, rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
+  return { form: uid, field, rows, items: rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
 }
 
 // The value as the form sends it
@@ -150,21 +158,19 @@ const counter = () => {
 
 export default function unstored(main, number = counter()) {
   const entries = new Map()
-  // An input keeps its place while it has its name, which has the row's index
-  let places = new WeakMap()
+  // Where each input was when it was last asked for
+  const places = new WeakMap()
   // The last push the server said is stored
   let last = 0
 
   const placeOf = input => {
-    if (!input.name) return null
+    const found = input.name ? place(input, main()) : null
+    if (!found) return null
     const known = places.get(input)
-    // An editor of cards has the same inputs for one card and the next
-    const row = cardOf(input)?.dataset.card
-    if (known && known.name === input.name && known.row === row) return known.place
-    const found = place(input, main())
-    const kept = found && { name: input.name, ...found, key: JSON.stringify(found.key) }
-    places.set(input, { name: input.name, row, place: kept })
-    return kept
+    const same = known?.items && found.items && known.name === input.name && sameItems(known.items, found.items)
+    const at = { name: input.name, ...found, key: same ? known.key : JSON.stringify(found.key) }
+    places.set(input, at)
+    return at
   }
 
   const drop = condition => {
@@ -219,7 +225,6 @@ export default function unstored(main, number = counter()) {
     // Everything typed, for a page that is back: the numbers so far were a
     // process's that is gone
     again() {
-      places = new WeakMap()
       const push = number()
       last = 0
       const inputs = []
