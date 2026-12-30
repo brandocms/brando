@@ -646,7 +646,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for tree <- [trees.before, trees.asked, trees.returned, trees.stored], do: part(tree[uid], address)
 
     meant = if trees.meant, do: part(trees.meant[uid], address), else: asked
-    taken_out?(trees, uid) or (asked == meant and (asked == was or returned != was) and stored == returned)
+
+    taken_out?(trees, uid) or
+      (asked == meant and (asked == was or returned != was) and stored == returned and not renamed?(trees, uid, address))
+  end
+
+  # A block that moved is written with new rows. What was asked for is not found
+  # in one that has no name but its id: a variable that shares its key, or a
+  # picture. Nothing is proven then, and the change is made again if the row is
+  # stored as it was.
+  defp renamed?(trees, uid, address) do
+    Enum.any?(1..length(address), fn n ->
+      row = Enum.take(address, n)
+
+      is_tuple(List.last(row)) and Ops.fetch_part(trees.before[uid], row) != :error and
+        Ops.fetch_part(trees.asked[uid], row) == :error
+    end)
   end
 
   # A block the context had and did not give back is its own removal
