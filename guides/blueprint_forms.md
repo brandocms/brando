@@ -700,7 +700,8 @@ while it is empty:
   transparency. `default:` sets the color of a new entry or row.
 * `:date` and `:datetime`: date and date-time pickers. `default:` takes a
   value or a zero-arity function, for a new entry or row. One saved with the
-  field empty stays empty.
+  field empty stays empty, but for a row of an embedded schema without a
+  primary key that holds nothing at all: it is taken for a new one.
 
 ### Options
 
