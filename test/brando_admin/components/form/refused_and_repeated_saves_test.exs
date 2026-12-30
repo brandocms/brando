@@ -133,6 +133,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
         |> Component.assign(:form_blueprint, Article.__form__(:default))
         |> Component.assign(:form, Phoenix.Component.to_form(change(article, %{})))
         |> Component.assign(:block_changesets, %{blocks: nil})
+        |> Component.assign(:collections, %{})
 
       {:noreply, socket} = Form.handle_event("store_revision", %{}, socket)
       assert_received {:collect_entry, "article_form", [:blocks], tag}

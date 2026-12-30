@@ -144,7 +144,7 @@ defmodule Brando.LivePreview.TargetsTest do
       live_preview_cache_key: key,
       live_preview_active?: true,
       pending_live_preview_target: nil,
-      preview_collections: %{},
+      collections: %{},
       updated_entry_assocs: %{},
       has_blocks?: false,
       block_map: [],

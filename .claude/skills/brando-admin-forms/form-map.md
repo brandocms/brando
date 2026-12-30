@@ -145,5 +145,5 @@ the form; `EntrySkeleton` draws the loading states), `toolbar_more`, `form_prese
 `handle_event("tiptap_ai_generate"`, `"suggest_alt_text"`, `"suggest_entry_alt_text"`,
 `"run_field_action"`, `field_action_run`, `ai_context_fun`; from blocks and suggestion panels:
 `event: "suggest_ref_alt_text"`, `"accept_field_action"`, `"accept_alt_suggestion"`.
-Block fields a request reads are collected first: `with_ai_blocks`, `receive_ai_blocks`
-(tag `{:ai_context, token}`).
+Block fields a request reads are collected first: `with_ai_blocks`, `collect`
+(tag `{:rows, ref}`, as for a preview or a review).

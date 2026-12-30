@@ -154,8 +154,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:impact_scope, Brando.Impact.Resources.scope())
      |> assign(:impact_review, nil)
      |> assign(:review_guard, nil)
-     |> assign(:impact_collection, nil)
-     |> assign(:revision_collection, nil)
      |> assign(:hidden_block_fields, [])
      |> assign(:server_owned_assets, %{})
      |> assign(:draft, nil)
@@ -192,7 +190,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:live_preview_schema_target, nil)
      |> assign(:pending_live_preview_target, nil)
      |> assign(:sharing_preview?, false)
-     |> assign(:preview_collections, %{})
+     |> assign(:collections, %{})
      |> assign(:live_preview_active?, false)
      |> assign(:live_preview_cache_key, nil)
      |> assign(:preview_update, nil)
@@ -492,12 +490,8 @@ defmodule BrandoAdmin.Components.Form do
     {:ok,
      socket
      |> join_text()
-     |> assign(
-       read_generation: Brando.Authorization.Boundary.read_generation(),
-       impact_review: nil,
-       impact_collection: nil,
-       revision_collection: nil
-     )
+     |> assign(read_generation: Brando.Authorization.Boundary.read_generation(), impact_review: nil)
+     |> drop_collections(&(&1 in [:review, :store_revision]))
      |> Drafts.refresh()}
   end
 
@@ -1067,8 +1061,15 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{tag: {:save, _}}, socket), do: {:ok, socket}
 
-  def update(%{event: "provide_root_blocks", root_changesets: :unavailable, tag: {:impact, _ref}}, socket),
-    do: {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)}
+  def update(%{event: "provide_root_blocks", root_changesets: :unavailable, tag: {:rows, ref}}, socket) do
+    case socket.assigns.collections[ref] do
+      %{key: key} when key in [:review, :store_revision] ->
+        {:ok, socket |> cancel_review() |> refused_save_error(:no_block_session)}
+
+      _ ->
+        {:ok, socket}
+    end
+  end
 
   # The other fields answer too, to a save that is over
   def update(%{event: "provide_root_blocks", root_changesets: :unavailable}, socket) do
@@ -1080,9 +1081,16 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  def update(%{event: "provide_root_blocks", tag: {:impact, ref}, block_field: field, root_changesets: roots}, socket) do
+  def update(%{event: "provide_root_blocks", tag: {:rows, ref}, block_field: field, root_changesets: roots}, socket) do
     rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
-    {:ok, impact_part(socket, ref, {:block, field}, rows)}
+    {:ok, collected(socket, ref, field, rows)}
+  end
+
+  def update(%{event: "rows_unanswered", ref: ref}, socket) do
+    case Map.pop(socket.assigns.collections, ref) do
+      {%{continue: continue}, collections} -> {:ok, socket |> assign(:collections, collections) |> continue.(:unanswered)}
+      {nil, _} -> {:ok, socket}
+    end
   end
 
   def update(
@@ -1108,30 +1116,12 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{action: :accept_review}, socket), do: {:ok, socket}
 
-  def update(
-        %{event: "provide_root_blocks", tag: {:preview, action, ref}, block_field: field, root_changesets: roots},
-        socket
-      ) do
-    {:ok, preview_part(socket, action, ref, field, roots)}
-  end
-
   # got all root changesets for the block field
   def update(
         %{event: "provide_root_blocks", tag: {:preview_update, token}, block_field: field, root_changesets: roots},
         socket
       ) do
     {:ok, Preview.receive_blocks(socket, token, field, roots, &render_preview_update/3)}
-  end
-
-  def update(
-        %{event: "provide_root_blocks", tag: {:ai_context, token}, block_field: field, root_changesets: roots},
-        socket
-      ) do
-    {:ok, receive_ai_blocks(socket, token, field, roots)}
-  end
-
-  def update(%{event: "ai_blocks_unanswered", token: token}, socket) do
-    {:ok, give_up_ai_request(socket, token)}
   end
 
   def update(
@@ -1164,11 +1154,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{action: :collect_entry, tag: :save}, socket), do: {:ok, event_tag_received(socket, :save)}
 
-  def update(%{action: :collect_entry, tag: {:impact, ref}}, socket),
-    do: {:ok, impact_part(socket, ref, nil, [])}
-
-  def update(%{action: :collect_entry, tag: {:preview, action, ref}}, socket),
-    do: {:ok, preview_part(socket, action, ref, nil, [])}
+  def update(%{action: :collect_entry, tag: {:rows, ref}}, socket), do: {:ok, collected(socket, ref, nil, [])}
 
   # A subform's add, insert, remove or reorder, applied to this form's own
   # changeset — always the latest — rather than to the copy the subform last
@@ -4423,41 +4409,42 @@ defmodule BrandoAdmin.Components.Form do
     })
   end
 
-  # An entry can be previewed while a save waits for its token. Give each
-  # action its own replies so it cannot use or clear the save's rows. A
-  # later request for the same action supersedes only that request.
-  defp collect_preview(socket, action) do
+  # Asks the block `fields` for their rows, and goes on with
+  # `continue.(socket, rows)`, by field, once each has answered. An entry can be
+  # previewed while a save waits for its blocks, and read by a Write with AI
+  # request meanwhile, so each has replies of its own. A later one with the same
+  # `key` takes the place of the first. One that waits only so long (`within`,
+  # in ms) goes on with `:unanswered`.
+  defp collect(socket, key, fields, continue, within \\ nil) do
     ref = make_ref()
-    tag = {:preview, action, ref}
-    parts = Map.new(socket.assigns.block_map, fn {field, _, _, _} -> {field, nil} end)
-    pending = Map.put(socket.assigns.preview_collections, action, {ref, parts})
-
-    collect_entry(socket, Map.keys(parts), tag)
-
-    assign(socket, :preview_collections, pending)
+    waiting = %{key: key, parts: Map.new(fields, &{&1, nil}), continue: continue}
+    collect_entry(socket, fields, {:rows, ref})
+    if within, do: send_update_after(__MODULE__, [id: socket.assigns.id, event: "rows_unanswered", ref: ref], within)
+    socket |> drop_collections(&(&1 == key)) |> update(:collections, &Map.put(&1, ref, waiting))
   end
 
-  defp preview_part(socket, action, ref, field, roots) do
-    pending = socket.assigns.preview_collections
-
-    case pending[action] do
-      {^ref, parts} when is_map_key(parts, field) or (is_nil(field) and map_size(parts) == 0) ->
-        rows = for {_, cs} <- roots, cs, do: Brando.Utils.set_action(cs)
+  # The answer of the block field `field`, nil when there was none to ask
+  defp collected(socket, ref, field, rows) do
+    case socket.assigns.collections do
+      %{^ref => %{parts: parts, continue: continue} = waiting} when is_nil(field) or is_map_key(parts, field) ->
         parts = if field, do: Map.put(parts, field, rows), else: parts
 
-        if nil in Map.values(parts) do
-          assign(socket, :preview_collections, Map.put(pending, action, {ref, parts}))
-        else
-          changeset = assoc_all_block_fields(parts, socket.assigns.form.source)
-
-          socket
-          |> assign(:preview_collections, Map.delete(pending, action))
-          |> open_preview(action, changeset)
-        end
+        if nil in Map.values(parts),
+          do: update(socket, :collections, &Map.put(&1, ref, %{waiting | parts: parts})),
+          else: socket |> update(:collections, &Map.delete(&1, ref)) |> continue.(parts)
 
       _ ->
         socket
     end
+  end
+
+  defp drop_collections(socket, drop?),
+    do: update(socket, :collections, &Map.reject(&1, fn {_ref, %{key: key}} -> drop?.(key) end))
+
+  defp collect_preview(socket, action) do
+    collect(socket, {:preview, action}, Enum.map(socket.assigns.block_map, &elem(&1, 0)), fn socket, rows ->
+      open_preview(socket, action, assoc_all_block_fields(rows, socket.assigns.form.source))
+    end)
   end
 
   defp open_preview(socket, :share, changeset) do
@@ -6279,16 +6266,16 @@ defmodule BrandoAdmin.Components.Form do
 
       {:noreply,
        with_ai_blocks(socket, request, config[:from] || [], fn
-         socket, {:ok, blocks} ->
+         socket, :unanswered ->
+           push_event(socket, "b:tiptap:ai:#{params["tiptap_id"]}", %{request_id: params["request_id"], error: true})
+
+         socket, blocks ->
            RichTextAI.start(
              socket,
              params,
              write_with_ai_prompt(socket, config, params, blocks),
              RichTextAI.ai_opts(config)
            )
-
-         socket, :unanswered ->
-           push_event(socket, "b:tiptap:ai:#{params["tiptap_id"]}", %{request_id: params["request_id"], error: true})
        end)}
     else
       _ ->
@@ -6315,13 +6302,13 @@ defmodule BrandoAdmin.Components.Form do
 
       {:noreply,
        with_ai_blocks(socket, {:field_action, panel}, ai_action.from, fn
-         socket, {:ok, blocks} ->
-           send_update(FieldActions, id: panel, run: field_action_run(socket, field_atom, ai_action, type, blocks))
-           socket
-
          socket, :unanswered ->
            run = field_action_run(socket, field_atom, ai_action, type, nil)
            send_update(FieldActions, id: panel, run: %{run | build: fn -> {:error, :blocks_unanswered} end})
+           socket
+
+         socket, blocks ->
+           send_update(FieldActions, id: panel, run: field_action_run(socket, field_atom, ai_action, type, blocks))
            socket
        end)}
     else
@@ -6716,7 +6703,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("close_entry_review", _, socket) do
-    {:noreply, assign(socket, impact_review: nil, impact_collection: nil)}
+    {:noreply, socket |> assign(:impact_review, nil) |> drop_collections(&(&1 == :review))}
   end
 
   def handle_event("review_entry", params, socket) do
@@ -6807,7 +6794,7 @@ defmodule BrandoAdmin.Components.Form do
     |> Preview.cancel()
     |> assign(:live_preview_active?, false)
     |> assign(:pending_live_preview_target, nil)
-    |> assign(:preview_collections, Map.take(socket.assigns.preview_collections, [:share]))
+    |> drop_collections(&match?({:preview, action} when action != :share, &1))
     |> put_live_preview_key(nil)
     |> push_event("js-exec", %{to: "#sidebar", attr: "data-js-show"})
     |> then(&{:noreply, &1})
@@ -7826,7 +7813,7 @@ defmodule BrandoAdmin.Components.Form do
   defp save_tag(_socket), do: :save
 
   defp cancel_review(socket) do
-    socket = assign(socket, impact_review: nil, impact_collection: nil, revision_collection: nil)
+    socket = socket |> assign(:impact_review, nil) |> drop_collections(&(&1 in [:review, :store_revision]))
     if socket.assigns[:review_guard], do: discard_submit(socket), else: socket
   end
 
@@ -9034,58 +9021,27 @@ defmodule BrandoAdmin.Components.Form do
   # A second review supersedes the first even when the last block field
   # has yet to answer. Storing a revision from History uses the same rows
   # but must survive opening or closing a comparison while it collects.
+  # With no rows to collect, the reply still follows a queued gallery edit.
   defp collect_impact(socket, action) do
-    ref = make_ref()
-    blocks = Map.keys(socket.assigns.block_changesets)
+    key = if action == {:store, nil}, do: :store_revision, else: :review
+    generation = Tabs.edit_generation()
 
-    pending = %{
-      ref: ref,
-      assign_key: if(action == {:store, nil}, do: :revision_collection, else: :impact_collection),
-      generation: Tabs.edit_generation(),
-      count: length(blocks),
-      parts: %{},
-      action: action
-    }
-
-    # With no rows to collect, the reply still follows a queued gallery edit.
-    collect_entry(socket, blocks, {:impact, ref})
-    assign(socket, pending.assign_key, pending)
+    collect(socket, key, Map.keys(socket.assigns.block_changesets), fn socket, rows ->
+      # The parent changes editing access before the Form gets tab_access.
+      # A reply already in the mailbox can arrive between those two events.
+      if generation && generation == Tabs.edit_generation(),
+        do: complete_impact(socket, action, rows),
+        else: cancel_review(socket)
+    end)
   end
 
-  defp impact_part(socket, ref, key, rows) do
-    case pending_impact(socket, ref) do
-      nil -> socket
-      pending when is_nil(key) -> finish_impact(socket, pending)
-      pending -> finish_impact(socket, %{pending | parts: Map.put(pending.parts, key, rows)})
-    end
-  end
-
-  defp pending_impact(%{assigns: %{impact_collection: %{ref: ref} = pending}}, ref), do: pending
-  defp pending_impact(%{assigns: %{revision_collection: %{ref: ref} = pending}}, ref), do: pending
-  defp pending_impact(_, _), do: nil
-
-  defp finish_impact(socket, %{parts: parts, count: count} = pending) when map_size(parts) < count,
-    do: assign(socket, pending.assign_key, pending)
-
-  # The parent changes editing access before the Form gets tab_access.
-  # A reply already in the mailbox can arrive between those two events.
-  defp finish_impact(socket, %{generation: generation} = pending) do
-    if generation && generation == Tabs.edit_generation(),
-      do: complete_impact(socket, pending),
-      else: cancel_review(socket)
-  end
-
-  defp complete_impact(socket, %{parts: parts, action: action, assign_key: assign_key}) do
-    assigns = socket.assigns
-    blocks = for {{:block, field}, rows} <- parts, into: %{}, do: {field, rows}
+  defp complete_impact(%{assigns: assigns} = socket, action, blocks) do
     fields = Enum.map(Map.keys(blocks), &:"entry_#{&1}")
 
     changeset =
       blocks
       |> assoc_all_block_fields(without_rows(assigns.form.source, fields))
       |> check_rich_text(socket, &Brando.RichText.recheck_form/2)
-
-    socket = assign(socket, assign_key, nil)
 
     case action do
       {:store, guard} ->
@@ -9978,12 +9934,11 @@ defmodule BrandoAdmin.Components.Form do
 
   # An AI request that reads block fields asks their BlockFields for the
   # editor's blocks first (as save and preview do: the op store, not the
-  # rows the form loaded), and `continue.(socket, {:ok, blocks})` makes the
-  # request once every one has answered (`receive_ai_blocks/4`). Without
-  # blocks to ask for, or before they have loaded, it goes at once with
-  # `blocks` nil. `request` names what asks; asking again for the same thing
-  # replaces the request that is still waiting, also when the new one needs
-  # no blocks.
+  # rows the form loaded), and `continue.(socket, blocks)` makes the request
+  # once every one has answered (`collect/5`). Without blocks to ask for, or
+  # before they have loaded, it goes at once with nil. `request` names what
+  # asks; asking again for the same thing replaces the request that is still
+  # waiting, also when the new one needs no blocks.
   #
   # A block field that has not answered in `@ai_blocks_collect_ms` (its
   # blocks reloaded while asked) is given up on as a save gives up on its
@@ -10010,36 +9965,11 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp with_ai_blocks(socket, request, context_fields, continue) do
-    waiting =
-      socket.assigns
-      |> Map.get(:ai_block_requests, %{})
-      |> Map.reject(fn {_token, waiting} -> same_ai_request?(waiting.request, request) end)
-
-    socket = assign(socket, :ai_block_requests, waiting)
+    socket = drop_collections(socket, &same_ai_request?(&1, request))
 
     case ai_block_fields(socket, context_fields) do
-      [] ->
-        continue.(socket, {:ok, nil})
-
-      fields ->
-        token = make_ref()
-
-        send_update_after(
-          __MODULE__,
-          [id: socket.assigns.id, event: "ai_blocks_unanswered", token: token],
-          ai_blocks_collect_ms()
-        )
-
-        for field <- fields do
-          send_update(BlockField,
-            id: "#{socket.assigns.id}-blocks-#{field}",
-            event: "fetch_root_blocks",
-            tag: {:ai_context, token}
-          )
-        end
-
-        request = %{request: request, parts: Map.new(fields, &{&1, nil}), continue: continue}
-        assign(socket, :ai_block_requests, Map.put(waiting, token, request))
+      [] -> continue.(socket, nil)
+      fields -> collect(socket, {:ai, request}, fields, continue, ai_blocks_collect_ms())
     end
   end
 
@@ -10052,58 +9982,17 @@ defmodule BrandoAdmin.Components.Form do
   defp ai_block_fields(_socket, _context_fields), do: []
 
   # A Write with AI request is one editor's, whichever request id it has.
-  defp same_ai_request?({:tiptap, id, _}, {:tiptap, id, _}), do: true
-  defp same_ai_request?(request, request), do: true
-  defp same_ai_request?(_waiting, _request), do: false
-
-  defp receive_ai_blocks(socket, token, field, roots) do
-    waiting = Map.get(socket.assigns, :ai_block_requests, %{})
-
-    case waiting do
-      %{^token => %{parts: parts} = request} when is_map_key(parts, field) ->
-        parts = Map.put(parts, field, for({_uid, cs} <- roots, not is_nil(cs), do: cs))
-        maybe_continue_ai_request(socket, waiting, token, %{request | parts: parts})
-
-      _ ->
-        socket
-    end
-  end
-
-  defp maybe_continue_ai_request(socket, waiting, token, %{parts: parts, continue: continue} = request) do
-    if Enum.any?(parts, fn {_field, part} -> is_nil(part) end) do
-      assign(socket, :ai_block_requests, Map.put(waiting, token, request))
-    else
-      socket
-      |> assign(:ai_block_requests, Map.delete(waiting, token))
-      |> continue.({:ok, parts})
-    end
-  end
-
-  defp give_up_ai_request(socket, token) do
-    case Map.pop(Map.get(socket.assigns, :ai_block_requests, %{}), token) do
-      {%{continue: continue}, waiting} ->
-        socket
-        |> assign(:ai_block_requests, waiting)
-        |> continue.(:unanswered)
-
-      {nil, _waiting} ->
-        socket
-    end
-  end
+  defp same_ai_request?({:ai, {:tiptap, id, _}}, {:tiptap, id, _}), do: true
+  defp same_ai_request?(key, request), do: key == {:ai, request}
 
   # A Write with AI request cancelled while its blocks were on their way.
   defp cancel_ai_blocks(socket, %{"tiptap_id" => id} = params) do
     expected = params["request_id"]
 
-    waiting =
-      socket.assigns
-      |> Map.get(:ai_block_requests, %{})
-      |> Map.reject(fn
-        {_token, %{request: {:tiptap, ^id, request_id}}} -> is_nil(expected) or request_id == expected
-        _ -> false
-      end)
-
-    assign(socket, :ai_block_requests, waiting)
+    drop_collections(socket, fn
+      {:ai, {:tiptap, ^id, request_id}} -> is_nil(expected) or request_id == expected
+      _ -> false
+    end)
   end
 
   defp cancel_ai_blocks(socket, _params), do: socket

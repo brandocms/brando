@@ -76,6 +76,7 @@ defmodule Brando.Revisions.RevisionsTest do
       assigns: %{
         __changed__: %{},
         block_changesets: Map.new(form_blueprint.blocks, &{&1.name, nil}),
+        collections: %{},
         current_user: user,
         form: Phoenix.Component.to_form(changeset, as: :page),
         form_blueprint: form_blueprint,
