@@ -32,8 +32,8 @@ Revision operations run in the entry's environment and obey the entry's
    what the entry has now, and **History** names those fields. A field that a list's rows, or the blocks,
    got since stays as it is too, without being named, and so do the expiry date and what is locked for you.
    Unsaved changes in all of these, yours and others', aren't discarded: they are back in the editor once
-   the working copy is saved or activated. A row, or a
-   text or variable in a block, that the revision doesn't have is taken out, with what was unsaved in it.
+   the working copy is saved or activated. A row, or a text or variable in a block, that the revision
+   doesn't have is taken out, with what was unsaved in it.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.
