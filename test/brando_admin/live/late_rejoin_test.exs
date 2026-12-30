@@ -6,7 +6,9 @@ defmodule BrandoAdmin.LateRejoinTest do
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
   import Brando.EditSessionRejoin
   import Brando.TwoArticleEditors
+  import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Module
   alias Brando.EditSession
 
   setup :two_editors
@@ -175,6 +177,46 @@ defmodule BrandoAdmin.LateRejoinTest do
   test "a closed field that is the first one back brings what the others had unsaved", c do
     unsaved_by_both(c)
     close_both(c)
+    save(c.a)
+
+    assert %{"one" => "<p>Ann's</p>", "two" => "<p>Bob's first</p>"} = texts(c.article)
+  end
+
+  # A page brings nobody's work when it only follows, or is opened just then. Bob has
+  # left, so his is in Ann's page alone.
+  for first <- [:viewer, :editor] do
+    test "a #{first}'s page that is there first doesn't keep the others' work out", c do
+      unsaved_by_both(c)
+      user = Brando.Test.Users.insert_user(role: unquote(if first == :viewer, do: :user, else: :superuser))
+      conn = log_in_user(Phoenix.ConnTest.build_conn(), user)
+      viewer = if unquote(first) == :viewer, do: open(conn, c.article)
+      GenServer.stop(c.b.pid)
+      hold(c.a)
+      kill_session(c.article)
+      other = viewer || open(conn, c.article)
+      await_joined(other, c.article)
+      assert unsaved(c.article, "two") == []
+
+      release(c.a)
+      await_joined(c.a, c.article)
+
+      for view <- [other, c.a],
+          {uid, text} <- [{"one", "<p>Ann's</p>"}, {"two", "<p>Bob's first</p>"}],
+          do: await(fn -> shown_text(view, uid) == text end)
+
+      assert {unsaved(c.article, "one"), unsaved(c.article, "two")} == {[c.ann.id], [c.bob.id]}
+    end
+  end
+
+  # What a row has beside it, a module or a picture, is no save of the row
+  test "a module that is saved while a field is closed doesn't cost it the others' work", c do
+    # rows as the form reads them back after its own save
+    type(c.a, "three", "<p>Saved</p>")
+    save(c.a)
+    unsaved_by_both(c)
+    close_both(c)
+    GenServer.stop(c.b.pid)
+    {1, _} = Repo.update_all(from(m in Module, where: m.id == ^c.text_module.id), set: [class: "changed"])
     save(c.a)
 
     assert %{"one" => "<p>Ann's</p>", "two" => "<p>Bob's first</p>"} = texts(c.article)

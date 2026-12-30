@@ -104,19 +104,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   @doc """
-  What `author_id` has unsaved in `state`, built on the entry blocks `loaded`,
+  What `authors` have unsaved in `state`, built on the entry blocks `loaded`,
   for a session that went on without it. `rows` are the entry blocks as they are
-  stored now.
+  stored now. `nil` among the authors is nobody: what a pending version changed.
 
   The others' work is left out: they can have changed it since. So is what
   somebody has saved over since, unless it is among the `unconfirmed` operations,
-  by id: whoever saved had any other in front of them. A new block, or an added
+  by id: whoever saved had any other in front of them. Text several typed in
+  together is the work of each. A new block, or an added
   row, is everybody's who has work in it, and is there whole: the session would
   take a hollow one (`OwnWork`) for the block. What is kept of removed blocks and
   rows is not told apart.
   """
-  @spec work_of(Ops.t(), term(), {[struct()], [struct()]}, [term()]) :: Ops.t()
-  def work_of(%Ops{} = state, author_id, {loaded, rows}, unconfirmed) do
+  @spec work_of(Ops.t(), [term()], {[struct()], [struct()]}, [term()]) :: Ops.t()
+  def work_of(%Ops{} = state, authors, {loaded, rows}, unconfirmed) do
     uids = MapSet.new(Map.keys(state.authors))
     before = Ops.from_entry_blocks(loaded)
     {then, now} = {blocks(loaded, uids), blocks(rows, uids)}
@@ -125,7 +126,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     whose = %{
       marks: &(named |> Ops.marks(&1) |> Authors.from_block()),
-      theirs?: &(hd(&1).author_id == author_id),
+      theirs?: fn operations -> Enum.any?(operations, &(&1.author_id in authors)) end,
       unconfirmed: unconfirmed
     }
 
@@ -146,10 +147,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp saved_since?(_whose, _then, nil, _part, _operations), do: false
   defp saved_since?(_whose, _then, _now, part, _operations) when is_atom(part), do: false
 
-  defp saved_since?(whose, then, now, part, [operation | _]) do
+  defp saved_since?(whose, then, now, part, operations) do
     if added_row?(part),
       do: Ops.fetch_part(now, part) != :error,
-      else: operation.id not in whose.unconfirmed and Ops.fetch_part(then || %{}, part) != Ops.fetch_part(now, part)
+      else:
+        not Enum.any?(operations, &(&1.id in whose.unconfirmed)) and
+          Ops.fetch_part(then || %{}, part) != Ops.fetch_part(now, part)
   end
 
   defp added_row?(part), do: is_list(part) and is_tuple(List.last(part))

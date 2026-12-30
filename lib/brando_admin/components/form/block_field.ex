@@ -1034,18 +1034,27 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # A field without a session hears of no save, and what it holds of the others'
-  # is old after one, as are the rows it shows. Before one, a session that begins
-  # with it takes everybody's. One that went on without it takes this editor's
-  # own. `unconfirmed`: the ops no session has taken, and what they are named.
+  # is old after one, as are the rows it shows. Before one, a session in which
+  # nobody has begun on the field takes everybody's. One that went on without it
+  # takes this editor's own, and what nobody has brought of a pending version.
+  # `unconfirmed`: the ops no session has taken, and what they are named.
   defp ask_to_rejoin(%{assigns: assigns} = socket, ref, {base, held, loaded}, {pending, ids}, join_opts) do
     rows = read_entry_blocks(socket) || []
-    own = Settlement.work_of(held, assigns.current_user.id, {loaded, rows}, ids)
-    held = if rows_by_uid(rows) == rows_by_uid(loaded), do: held, else: own
-    join_opts = [rebase: true, held_base: base, own: own, unconfirmed: {own, pending}] ++ join_opts
+
+    [own, with_version] =
+      for authors <- [[assigns.current_user.id], [assigns.current_user.id, nil]],
+          do: Settlement.work_of(held, authors, {loaded, rows}, ids)
+
+    held = if content(rows) == content(loaded), do: held, else: with_version
+    join_opts = [rebase: true, held_base: base, own: {own, with_version}, unconfirmed: {own, pending}] ++ join_opts
     result = EditSession.join(ref, assigns.block_field, {Ops.from_entry_blocks(rows), held}, join_opts)
     # The form hears of the rows from a field that shows them
     {if(match?({:ok, _info}, result), do: put_entry_blocks(socket, rows), else: socket), result}
   end
+
+  # What a save writes of the rows, without the module, the pictures and the entries
+  # they have beside them
+  defp content(entry_blocks), do: Map.new(entry_blocks, &{&1.block.uid, Brando.Drafts.Params.snapshot(&1)})
 
   # `loaded`: the rows this editor had before the join read them again
   defp in_session(socket, ref, info, loaded, opts) do

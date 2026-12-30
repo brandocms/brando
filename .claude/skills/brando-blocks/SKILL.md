@@ -810,11 +810,13 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   write added. A block's lists of rows (refs, vars, table rows) merge by row in such a
   carry, and a field op made before it takes the saved rows as its list, not the names its
   editor saw: either way a row the write added stays. If the session
-  dies, each replica rejoins with what it holds. A session that begins takes all of it.
-  One that has the field already CARRIES the joiner's own work alone onto its state
-  (`Data.join/6` → `{:merged, conflicts}`, `Settlement.work_of/4`): the joiner's values win
-  there, and what it holds of the others' is older than what they have. Never resend only
-  pending ops. Table rows are whole in a diff after a list op, so there the replica's own
+  dies, each replica rejoins with what it holds. The session takes all of it for a field
+  nobody has begun on (`Data.begun?/2`): a page that only follows, or was opened just then,
+  seeds it with the bare rows. Once somebody has, it CARRIES the joiner's own work alone onto
+  its state (`Data.join/6` → `{:merged, conflicts}`, `Settlement.work_of/4`): the joiner's
+  values win there, and what it holds of the others' is older than what they have. A loaded
+  pending version is nobody's work, and comes along until the session has a version. Never
+  resend only pending ops. Table rows are whole in a diff after a list op, so there the replica's own
   rows go under the session's and its pending changes to them are made again
   (`Ops.carry/4`, `:unconfirmed`). A rejoin reads the rows again: a save of a text doesn't
   show in what the join compares. A field that can't join (`edit_session: :failed`) applies no op,

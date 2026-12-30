@@ -657,4 +657,59 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {state.order, state.authors, state.diffs} == {~w(a b), %{}, %{}}
     end
   end
+
+  describe "work_of/4" do
+    defp work_of(ops, who, loaded, rows \\ nil, unconfirmed \\ []),
+      do:
+        loaded
+        |> Ops.from_entry_blocks()
+        |> apply_all(ops)
+        |> Settlement.work_of(who, {loaded, rows || loaded}, unconfirmed)
+
+    defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
+
+    test "is what the authors have changed last, and text they typed in with others" do
+      loaded = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+
+      ops = [
+        {described("a", "Ann"), by(:ann, 1)},
+        {described("a", "Ann and Bob"), {:merged, by(:bob, 1)}},
+        {described("b", "Ann"), by(:ann, 2)},
+        {described("b", "Bob"), by(:bob, 2)},
+        {described("c", "Loaded"), by(nil)}
+      ]
+
+      changed = fn state ->
+        for {uid, %{"block" => %{"description" => text}}} <- state.diffs, into: %{}, do: {uid, text}
+      end
+
+      assert changed.(work_of(ops, [:ann], loaded)) == %{"a" => "Ann and Bob"}
+      assert changed.(work_of(ops, [:bob], loaded)) == %{"a" => "Ann and Bob", "b" => "Bob"}
+      assert changed.(work_of(ops, [:ann, nil], loaded)) == %{"a" => "Ann and Bob", "c" => "Loaded"}
+      assert who(work_of(ops, [:ann], loaded), "a") == [:ann, :bob]
+    end
+
+    test "leaves what somebody has saved over since, unless no session had it" do
+      loaded = [entry_block("a", 1), entry_block("b", 2)]
+      ops = [{described("a", "Ann"), by(:ann, 1)}, {described("b", "Ann"), by(:ann, 2)}]
+      rows = [entry_block("a", 1, description: "Saved"), entry_block("b", 2, description: "Saved")]
+
+      assert Map.keys(work_of(ops, [:ann], loaded, rows).authors) == []
+      assert Map.keys(work_of(ops, [:ann], loaded, rows, ["ann:2"]).authors) == ["b"]
+      # a block that is gone has not been saved over: its work is brought back
+      assert Map.keys(work_of(ops, [:ann], loaded, tl(rows)).authors) == ["a"]
+    end
+
+    test "has the row somebody else added that they worked in, until it is stored" do
+      ops = [
+        {list([@ann], [@ann, @new]), by(:bob, 1)},
+        {cell({"sync_uid", "new"}, "By Ann"), by(:ann, 1)},
+        {cell({"id", 1}, "By Bob"), by(:bob, 2)}
+      ]
+
+      assert rows(work_of(ops, [:ann], table([@ann]))) == [{1, nil}, {"new", "By Ann"}]
+      stored = table([@ann, {3, "new", "By Bob, later"}])
+      assert work_of(ops, [:ann], table([@ann]), stored).authors == %{}
+    end
+  end
 end
