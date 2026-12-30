@@ -158,11 +158,14 @@ for (const [name, options, target] of [
   })
 }
 
-test('the link dialog gets the anchors of the blocks and texts around the editor', async ({ page }) => {
+// An entry's own fields are in one form, and its blocks after it in forms of
+// their own. Both are in the entry's form component.
+test('the link dialog of an entry field gets the anchors of its text and of the blocks', async ({ page }) => {
   await setup(page, { content: '<p><span data-type="jump-anchor" id="getting-here">Arrival</span></p>' })
   await page.evaluate(() => {
-    const form = document.querySelector('.tiptap-text').form
-    form.insertAdjacentHTML('beforeend', '<div data-block-type="module" data-block-anchor="rooms"></div><div data-block-type="module"></div>')
+    const root = document.getElementById('fixture')
+    root.classList.add('brando-form')
+    root.insertAdjacentHTML('beforeend', '<div class="blocks-wrapper"><div data-block-anchor="rooms"></div><div data-block-type="module"></div></div>')
   })
   await command(page, 'selectAll')
   await page.getByRole('button', { name: 'Link', exact: true }).click()
