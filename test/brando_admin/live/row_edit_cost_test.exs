@@ -56,14 +56,23 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   # The bytes of the page both browsers are sent for `edit`, after an earlier
   # one. Something else can come meanwhile, such as who is in the entry, so
-  # this is the least of three.
+  # this is the least of three, each in a list as long as the first.
   defp cost(edit, rows) do
     [a, b] = views = editors(rows)
     edit(:type, a)
     await(fn -> labels(b) == labels(a) end)
-    costs = for _ <- 1..3, do: cost_of_one(edit, views)
+    costs = for _ <- 1..3, do: edit |> cost_of_one(views) |> tap(fn _ -> take_out_again(edit, views) end)
     Enum.zip_with(costs, &Enum.min/1)
   end
+
+  # A row that is inserted is the first
+  defp take_out_again(:insert, [a, b]) do
+    left = tl(labels(a))
+    edit(:remove, a)
+    await(fn -> labels(a) == left and labels(b) == left end)
+  end
+
+  defp take_out_again(_edit, _views), do: :ok
 
   defp cost_of_one(edit, [a, b] = views) do
     for view <- views, do: settle(view)
