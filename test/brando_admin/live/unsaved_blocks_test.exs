@@ -305,6 +305,49 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert uids(view) == [other]
   end
 
+  test "typing that comes back in several blocks of a container draws each of its blocks once", c do
+    %{work: page, multi_uid: multi, child_uids: children} = Fixtures.multi_context(Fixtures.context())
+    view = open(c.conn, page)
+    drawn = count_drawn(view)
+    typed = for uid <- children, do: typed_input("child_block[description]", "Typed", in: {uid, "blocks"})
+    hand_typing(view, "page_form", typed)
+    settle(view)
+    html = render(view)
+
+    for uid <- children,
+        do: assert(html |> form_params("#child_block_form-#{uid}") |> get_in(~w(child_block description)) == "Typed")
+
+    assert length(children) == 3
+    assert drawn.() == Map.new([multi | children], &{&1, 1})
+  end
+
+  # How often each block has been given its form again since
+  defp count_drawn(view) do
+    {id, test, pid} = {make_ref(), self(), view.pid}
+
+    :telemetry.attach(
+      id,
+      [:phoenix, :live_component, :update, :start],
+      fn _event, _measurements, %{assigns_sockets: updates}, _config ->
+        for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
+      end,
+      nil
+    )
+
+    fn ->
+      :telemetry.detach(id)
+      Enum.frequencies(drawn(id))
+    end
+  end
+
+  defp drawn(id) do
+    receive do
+      {^id, uid} -> [uid | drawn(id)]
+    after
+      0 -> []
+    end
+  end
+
   # A page can send what has no input any more while the blocks still have what it
   # sent before
   test "typing sent twice, one right after the other, is all in the form or on offer", c do
