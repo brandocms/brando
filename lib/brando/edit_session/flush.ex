@@ -697,23 +697,14 @@ defmodule Brando.EditSession.Flush do
       %{
         "names" => if(Enum.any?(edits, &match?({["rows" | _], _}, &1)), do: names, else: []),
         "actions" => Map.get(actions, account, []),
-        "modules" => modules(session, edits),
+        "modules" => modules(edits),
         "working_copy" => session.recovery.copy
       }
       |> Map.reject(fn {_key, value} -> value in [nil, []] end)
     end
   end
 
-  defp modules(session, edits) do
-    for({["blocks", field, uid], _edit} <- edits, key = module(session, field, uid), uniq: true, do: key) |> Enum.sort()
-  end
-
-  defp module(session, field, uid) do
-    {field, %{state: state}} = Enum.find(session.data.fields, fn {name, _} -> to_string(name) == field end)
-
-    case get_in(session.recovery.saved, [field, uid]) do
-      %{module: module} -> Modules.key(module)
-      nil -> state |> BlockField.Recovery.module(uid) |> Modules.key()
-    end
+  defp modules(edits) do
+    for({_address, %{} = module} <- edits, key = Modules.key(module), uniq: true, do: key) |> Enum.sort()
   end
 end

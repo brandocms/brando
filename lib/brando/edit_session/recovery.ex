@@ -50,16 +50,18 @@ defmodule Brando.EditSession.Recovery do
   One edit as it is now. `mark` changes with it. `read` gives its value, the
   stored value it was made over and its label, and is asked only for an edit
   that is to be written. `gone?` when it is in something somebody else took out:
-  no save has it.
+  no save has it. `module` is the one a block follows.
   """
   @type edit :: %{
           required(:mark) => term(),
           required(:streams) => map(),
           required(:read) => (-> {map(), String.t() | nil, String.t() | nil}),
-          optional(:gone?) => boolean()
+          optional(:gone?) => boolean(),
+          optional(:module) => map()
         }
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
-  @type payload :: (account(), %{optional(address()) => edit()} -> map())
+  @typedoc "What a draft says beside its edits, given where those are and the module of each block."
+  @type payload :: (account(), %{optional(address()) => map() | nil} -> map())
   @type t :: %__MODULE__{writer: Ecto.UUID.t(), next: pos_integer(), drafts: %{optional(account()) => map()}}
 
   @doc "Nothing is stored yet by the session with the token `writer`."
@@ -100,14 +102,24 @@ defmodule Brando.EditSession.Recovery do
     end)
   end
 
-  defp number_edit({address, %{mark: mark}}, {held, next}) do
+  defp number_edit({address, %{mark: mark} = edit}, {held, next}) do
     case held do
       %{^address => %{mark: ^mark}} ->
         {held, next}
 
       _ ->
         written = get_in(held, [address, :written])
-        now = %{operation: next, mark: mark, written: written, refused?: false, unread: nil, kept: nil}
+
+        now = %{
+          operation: next,
+          mark: mark,
+          module: edit[:module],
+          written: written,
+          refused?: false,
+          unread: nil,
+          kept: nil
+        }
+
         {Map.put(held, address, now), next + 1}
     end
   end
@@ -175,13 +187,18 @@ defmodule Brando.EditSession.Recovery do
       if edits == [] and moves == %{} do
         {[], put_in(recovery.drafts[account], draft)}
       else
-        payload = payload.(account, now)
+        payload = payload.(account, there(draft, now))
         held = Enum.reduce(edits, draft.held, fn edit, held -> put_in(held[edit.address].written, edit.operation) end)
         flush = %{draft: header(header, recovery, account, draft, payload), edits: edits, moved: moves}
         flush = Map.merge(flush, %{account: account, continues: draft.continues, payload: payload})
         {[flush], put_in(recovery.drafts[account], %{draft | held: held})}
       end
     end)
+  end
+
+  # Where a draft has edits, those that are kept too
+  defp there(draft, now) do
+    for {address, held} <- draft.held, held.kept != nil or is_map_key(now, address), into: %{}, do: {address, held.module}
   end
 
   defp header(header, recovery, {owner_id, form_name}, draft, payload) do

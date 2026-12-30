@@ -477,6 +477,47 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert inspect(one) =~ "Since then"
   end
 
+  # One of a module nothing else of hers has
+  defp insert_own(c) do
+    ref = Fixtures.ref("body", %{type: "text", data: %{text: ""}})
+    module = Fixtures.module!(c.user, "Own", "{% ref refs.body %}", refs: [ref])
+    uid = insert_text(c.a, %{c | text_module: module})
+    type(c.a, uid, "<p>Written by Ann</p>")
+    await(fn -> shown_text(c.b, uid) == "<p>Written by Ann</p>" end)
+    flush_all()
+    uid
+  end
+
+  defp remove(view, uid) do
+    blocks(view, event: "delete_block", uid: uid)
+    await(fn -> not has_element?(view, "#entry_block_form-#{uid}") end)
+  end
+
+  defp ended(c, views) do
+    for view <- views, do: kill_live(view)
+    await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+  end
+
+  test "a new block a colleague removes can be restored after its author has gone on in others", c do
+    uid = insert_own(c)
+    remove(c.b, uid)
+    flush_all()
+    type(c.a, "one", "<p>Ann in one</p>")
+    flush_all()
+    describe(c.a, "two", "Ann in two")
+    flush_all()
+    ended(c, [c.a, c.b])
+
+    a = open(c.conn, c.article)
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
+    assert shown_text(a, uid) == "<p>Written by Ann</p>"
+    assert shown_text(a, "one") == "<p>Ann in one</p>"
+    await(fn -> not has_element?(a, "[data-testid=draft-notice]") end)
+    assert [_draft] = drafts(c.ann)
+  end
+
   test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})

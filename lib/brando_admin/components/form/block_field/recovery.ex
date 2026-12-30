@@ -185,12 +185,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     removed =
       if is_map_key(mine, :removed), do: %{"removed" => true, "left" => left_in({state, base}, uid, account)}, else: %{}
 
+    module = saved.module || module(state, uid)
+
     %{
       mark: {parts, placed, removed, Map.take(saved.parts, Map.keys(Authors.from_block(mine)))},
       streams: %{},
+      module: module,
       read: fn ->
         value = whole!(fn -> value(state, uid, marks, mine, placed, account, saved) end)
-        {Map.merge(removed, value), nil, nil}
+        {removed |> Map.merge(value) |> Map.put("module", module), nil, nil}
       end
     }
   end
@@ -234,20 +237,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp value(state, uid, marks, mine, placed, account, saved) do
     diff = diff(state, uid)
 
-    content =
-      cond do
-        is_map_key(mine, :inserted) and Ops.known?(state, uid) ->
-          Map.put(placed, "inserted", whole(diff, uid, marks, account))
+    cond do
+      is_map_key(mine, :inserted) and Ops.known?(state, uid) ->
+        Map.put(placed, "inserted", whole(diff, uid, marks, account))
 
-        Ops.known?(state, uid) ->
-          place = if placed, do: %{"place" => placed}, else: %{}
-          Map.put(place, "fields", fields({diff, uid, marks}, mine, account, saved.parts))
+      Ops.known?(state, uid) ->
+        place = if placed, do: %{"place" => placed}, else: %{}
+        Map.put(place, "fields", fields({diff, uid, marks}, mine, account, saved.parts))
 
-        true ->
-          %{}
-      end
-
-    Map.put(content, "module", saved.module || module(diff))
+      true ->
+        %{}
+    end
   end
 
   defp diff(state, uid) do
