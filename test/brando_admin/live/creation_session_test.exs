@@ -430,7 +430,9 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert_push_event(b, "b:recovery", %{forget: [^key], hold: [^note], created: ^entry})
     refute_push_event(b, "b:alert", %{}, 0)
     assert_redirect(b, entry)
-    assert stored_edits(c.current_user)[["title"]] == %{"title" => "Typed offline"}
+    # beside that of the page the setup leaves open
+    assert [offer] = Enum.filter(drafts(c.current_user), & &1.entry_id)
+    assert edits(offer) == %{["title"] => %{"title" => "Typed offline"}}
   end
 
   # A page that came back before the server had noticed that it was gone: its old
