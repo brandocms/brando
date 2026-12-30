@@ -439,9 +439,9 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{ok: true} = text(view, insert(field, "Discard "), path)
     select_note_revision(view)
     params = form_params(render(view), "#note_form_form")
-    save(view, "note", put_in(params, path, ""), false)
+    type_and_save(view, params, path, "")
     refute has_element?(view, "[data-text-session]")
-    save(view, "note", put_in(params, path, "Revised"), false)
+    type_and_save(view, params, path, "Revised")
     assert Repo.reload!(note).title == "Revised"
     assert has_element?(view, "[data-text-session]")
     rebound = text(view, %{bind: true}, path)
@@ -457,6 +457,13 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn ->
       Repo.get_by(Brando.Revisions.Revision, entry_id: note.id, entry_type: to_string(note.__struct__)) != nil
     end)
+  end
+
+  # What is typed is sent before the save, as `saveForm.js` does
+  defp type_and_save(view, params, path, value) do
+    params = put_in(params, path, value)
+    view |> element("#note_form_form") |> render_change(Map.put(params, "_target", path))
+    save(view, "note", params, false)
   end
 
   defp select_note_revision(view) do
@@ -1549,7 +1556,7 @@ defmodule BrandoAdmin.SharedTextTest do
     assert older.subtitle == "<p>Stored earlier</p>"
 
     select_note_revision(a)
-    save(a, "note", put_in(form_params(render(a), "#note_form_form"), path, restored), false)
+    type_and_save(a, form_params(render(a), "#note_form_form"), path, restored)
     assert Repo.reload!(note).subtitle == restored
     assert %{unsupported: _, value: ^restored} = text(a, %{bind: true}, path)
     assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text) == %{}
@@ -3262,7 +3269,6 @@ defmodule BrandoAdmin.SharedTextTest do
       assigns: %{
         __changed__: %{},
         layout: :entry,
-        blocks_detached?: false,
         current_user: user,
         id: "policy",
         singular: "page",

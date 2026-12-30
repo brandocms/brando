@@ -480,6 +480,9 @@ defmodule Brando.Revisions do
   the restore still stands: a scheduled activation passes whether its job is
   still the revision's schedule. When it answers false the restore changes
   nothing and returns `{:error, :replaced}`.
+
+  `replaced:` is what the working copy its editor has open replaced in the
+  entry's edit session (`Brando.EditSession.sync_saved/2`).
   """
   @decorate span("brando.revisions.restore", schema: :entry_schema, entry_id: :entry_id, revision: :revision_number)
   def set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts \\ []) do
@@ -609,7 +612,7 @@ defmodule Brando.Revisions do
         Content.Blocks.enqueue_entry_for_render(%{schema: to_string(entry_schema), entry_id: entry.id})
         Cache.Query.evict({:ok, entry})
         Brando.MarkdownSources.Publication.entry_saved(entry, user)
-        announce_restored(entry_schema, entry, changeset, user)
+        announce_restored(entry_schema, entry, changeset, user, opts[:replaced])
         {:ok, entry}
 
       {:error, reason} ->
@@ -628,14 +631,14 @@ defmodule Brando.Revisions do
 
   # A caller's transaction can still roll the restore back (undoing a proposal
   # restores several entries in one): nobody hears of it before it commits.
-  defp announce_restored(entry_schema, entry, changeset, user) do
+  defp announce_restored(entry_schema, entry, changeset, user, replaced) do
     Repo.after_commit(
       Brando.Tenant.capture_context(fn ->
         Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
         broadcast_restored(entry_schema, entry)
         # Whoever has the entry open moves onto the restored rows, keeping
         # their unsaved work: the revisions drawer, a scheduled activation.
-        Brando.EditSession.sync_saved(entry)
+        Brando.EditSession.sync_saved(entry, replaced)
       end)
     )
   end

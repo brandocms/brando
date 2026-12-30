@@ -252,6 +252,53 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert stored_pictures(c.entry) == [{quay.id, nil}]
   end
 
+  test "an upload into a one-to-one row that a working copy started lands after the copy's save", c do
+    [quay, _, _] = c.images
+    {a, b} = editors(c)
+    author_name(b, "Replaced by the copy")
+    await(fn -> author_input(a, "name") == "Replaced by the copy" end)
+    working_copy(a, shown_gallery(c.entry))
+    author_name(a, "Ann")
+    save(a)
+    assert %{name: "Ann", portrait_id: nil} = author(c.entry)
+    for view <- [a, b], do: await(fn -> author_input(view, "name") == "Ann" end)
+
+    target = %{"kind" => "entry_field", "field" => "portrait", "path" => ["author"], "row_key" => "new-only"}
+    send(a.pid, {:asset_ready, Map.put(target, "expected_asset_id", "none"), quay})
+    for view <- [a, b], do: await(fn -> author_input(view, "portrait_id") == to_string(quay.id) end)
+    save(b)
+    assert %{name: "Ann", portrait_id: id} = author(c.entry)
+    assert id == quay.id
+  end
+
+  defp author_name(view, name) do
+    path = ~w(article author name)
+    params = view |> render() |> form_params(@form) |> put_in(path, name) |> Map.put("_target", path)
+    view |> form() |> render_hook("validate", with_operation(params, view))
+    settle(view)
+  end
+
+  defp author_input(view, name), do: view |> render() |> form_params(@form) |> get_in(["article", "author", name])
+
+  # Both are "new-only". What the copy replaced stays gone.
+  @tag :empty
+  test "a gallery that a working copy started is the one a colleague has started", c do
+    [quay, ferry, reef] = c.images
+    {a, b} = editors(c)
+    pick(b, reef)
+    await(fn -> pictures(a) == [{reef.id, nil}] end)
+    working_copy(a, nil)
+    assert pictures(a) == []
+    pick(a, quay)
+    pick(b, ferry)
+    save(a)
+    for view <- [a, b], do: await(fn -> pictures(view) == [{quay.id, nil}, {ferry.id, nil}] end)
+    ends_with(c, [b, a], [{quay.id, nil}, {ferry.id, nil}])
+    assert [%Gallery{}] = Repo.all(Gallery)
+  end
+
+  defp author(entry), do: Repo.get_by!(Brando.SyncTest.ArticleAuthor, article_id: entry.id)
+
   test "an upload lands once, and stays out when its picture was taken out", c do
     [_, _, reef] = c.images
     {a, b} = editors(c)
@@ -308,6 +355,18 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     await(fn -> Enum.at(posted(a), 1)["config"] == Map.delete(config, "alt") end)
     ends_with(c, [a, b], [{quay.id, "First"}, {ferry.id, nil}, {quay.id, "Last"}])
     assert Enum.at(stored(c.entry), 1).config == Map.delete(config, "alt")
+  end
+
+  test "settings whose picture a colleague took out are refused, and say so", c do
+    [quay, ferry, _] = c.images
+    {a, b} = editors(c)
+    last = List.last(keys(a))
+    hook(a, "open_config_modal", %{"key" => last})
+    remove(b, last)
+    await(fn -> last not in keys(a) end)
+    hook(a, "save_config", %{"config" => %{"alt" => "Too late"}}, ".gallery-object-config-fields")
+    assert_push_event(a, "b:toast", %{message: "The text was not saved." <> _})
+    ends_with(c, [a, b], [{quay.id, "First"}, {ferry.id, "Second"}])
   end
 
   describe "a picker" do
@@ -449,15 +508,17 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     await(fn -> not has_element?(a, editor) end)
   end
 
-  # Its first save gives a new picture another key
-  for saver <- [:own, :colleague] do
+  # Its first save gives a new picture another key. A revision's working copy
+  # is saved from a session of its own.
+  for saver <- [:own, :colleague, :working_copy] do
     @tag saver: saver
     test "what is open on new pictures stays with them through their first save (#{saver})", c do
       [quay, ferry, reef] = c.images
       copy = image(hd(c.users), "images/copy.jpg")
       {a, b} = editors(c)
+      if c.saver == :working_copy, do: working_copy(a, shown_gallery(c.entry))
       for ref <- ~w(u1 u2 u3), do: deliver(a, ref, reef)
-      await(fn -> length(keys(b)) == 6 end)
+      await(fn -> length(keys(if c.saver == :working_copy, do: a, else: b)) == 6 end)
       new = [captioned, configured, copied] = a |> keys() |> Enum.drop(3)
       hook(a, "open_text_editor", %{"key" => captioned, "kind" => "caption"})
       hook(a, "open_config_modal", %{"key" => configured})
@@ -466,7 +527,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       elements = fn -> a |> render() |> Floki.parse_document!() |> Floki.attribute("#{@photos} figure", "id") end
       drawn = elements.()
 
-      save(if c.saver == :own, do: a, else: b)
+      save(if c.saver == :colleague, do: b, else: a)
       await(fn -> Enum.all?(new, &(&1 not in keys(a))) end)
       assert elements.() == drawn
       popover = a |> render() |> Floki.parse_document!() |> Floki.find("#{@photos} .gallery-text-editor")
@@ -754,6 +815,8 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert Repo.reload!(c.entry).photos_id == nil
     assert Repo.aggregate(Gallery, :count) == 0
   end
+
+  defp shown_gallery(entry), do: Gallery |> Repo.get!(entry.photos_id) |> Repo.preload(gallery_objects: :image)
 
   defp working_copy(view, gallery) do
     entry = Repo.preload(component(view, Form).entry, photos: [gallery_objects: :image])

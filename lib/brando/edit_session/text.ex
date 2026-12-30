@@ -394,7 +394,8 @@ defmodule Brando.EditSession.Text do
           stored = stored(read, key)
           field = moves(key, field, stored)
           value = baseline(key, field, stored)
-          record_saved(acc, id, field, value, decision(mode, key, field, value))
+          decision = decision(mode, key, field, value)
+          record_saved(acc, id, field, replaced(mode, decision, value), decision)
 
         _, acc ->
           acc
@@ -403,6 +404,11 @@ defmodule Brando.EditSession.Text do
     {names, text} = replace(%{text | fields: fields}, reset, :saved)
     {names, text, unloaded}
   end
+
+  # What a saved working copy replaced in a row that isn't stored goes. The copy
+  # can have started a row by the same name: a gallery, or that of a has_one.
+  defp replaced({:working_copy, _}, :take, :unloaded), do: :removed
+  defp replaced(_, _, value), do: value
 
   # A row added while the save ran leaves the order pending, but not the
   # moves the save has stored.

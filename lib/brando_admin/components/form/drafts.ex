@@ -10,6 +10,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias Brando.Drafts.Modules
   alias Brando.Drafts.Params
   alias Brando.Drafts.Restore
+  alias BrandoAdmin.Components.Form.BlockField.OwnWork
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
@@ -334,10 +336,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   # A tab taking over joins the live entry before it restores the copy.
-  # Only edits seen at the original detach may be replaced. Keep opaque
+  # Only edits there were when the copy was first opened may be replaced. Keep opaque
   # identities without any other editor's details.
   defp with_working_copy(payload, %{assigns: %{working_copy: revision} = assigns}) when not is_nil(revision) do
-    replaced = for {_, op} <- assigns.replaced_operations, do: Drafts.checksum(op)
+    %{fields: fields, blocks: blocks} = assigns.replaced
+    replaced = Enum.map(Map.values(fields) ++ Enum.sort(blocks), &Drafts.checksum/1)
     Map.put(payload, "working_copy", %{"revision" => revision, "replaced" => replaced})
   end
 
@@ -608,7 +611,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
     main = main_params(socket, cs)
     rows = UnsavedRows.work(socket, entry: entry)
-    remaining = remaining(socket, cs, main, save, rows)
+    {left, whole?} = Settlement.complete(fn -> blocks_left(socket, save) end)
+    remaining = remaining(socket, cs, main, UnsavedRows.pending?(rows) or left != %{})
     # Settle copies of the PREVIOUS saved content before switching baselines.
     # Merely hiding them would turn them into apparent unsaved work after save.
     {:ok, _} =
@@ -619,7 +623,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         compact: true
       )
 
-    unless remaining, do: resolve_saved_copy(draft, generation)
+    id = next_copy(draft, generation, remaining, whole?)
 
     Drafts.rebind_entry(draft.identity, draft.id, entry.id)
     if draft.selected, do: Drafts.rebind_entry(draft.identity, draft.selected.id, entry.id)
@@ -633,21 +637,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     payload = payload(socket.assigns.form_blueprint, main, blocks)
     checksum = Content.checksum(payload)
 
-    id = if remaining, do: draft.id, else: Ecto.UUID.generate()
-
     current = %{
       draft
       | id: id,
         identity: identity,
         capture: nil,
         save_generation: nil,
-        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id == id)),
+        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id in [id, draft.id])),
         selected: nil,
         issues: [],
         unavailable: [],
         error: nil,
         open?: false,
-        status: :ready,
+        status: if(whole?, do: :ready, else: :error),
         base_fingerprint: Drafts.fingerprint(entry),
         modules: payload["modules"],
         baseline: checksum,
@@ -655,11 +657,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         saved_at: nil
     }
 
-    socket = keep_remaining(socket, current, payload, remaining, {rows, entry})
+    socket = keep_remaining(socket, current, payload, remaining, {rows, entry, left})
 
     push_event(socket, "b:draft-reset", %{
       id: socket.assigns.id,
-      clean: is_nil(remaining) and draft.generation <= generation
+      clean: whole? and is_nil(remaining) and draft.generation <= generation
     })
   rescue
     _ -> fail_capture(socket)
@@ -667,13 +669,45 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def saved(socket, _, _), do: push_event(socket, "b:draft-reset", %{id: socket.assigns.id, clean: true})
 
-  # The rows can have work left when no other field has
-  defp remaining(socket, saved, main, save, rows) do
-    case SharedText.remaining(socket, saved, main, save) do
-      nil -> if UnsavedRows.pending?(rows), do: {main, []}
+  # The rows and the blocks can have work left when no other field has
+  defp remaining(socket, saved, main, more?) do
+    case SharedText.remaining(socket, saved, main) do
+      nil -> if more?, do: {if(SharedText.copy?(socket), do: %{}, else: main), []}
       remaining -> remaining
     end
   end
+
+  # The block fields with work of this editor's that the save did not store, as
+  # the copy holds them. One that can't be copied does not cost the others.
+  defp blocks_left(%{assigns: %{current_user: user, block_map: block_map}}, %{blocks_left: blocks_left}) do
+    for {field, block_module, _entry_blocks, _opts} <- block_map,
+        %{} = blocks <- [blocks_left[field]],
+        left = Settlement.attempt("a block field", nil, fn -> field_left(blocks, block_module, user.id) end),
+        into: %{},
+        do: {to_string(field), left}
+  end
+
+  defp blocks_left(_socket, _save), do: %{}
+
+  defp field_left(%{rows: rows} = blocks, block_module, user_id) do
+    state = own_blocks(blocks, user_id)
+    if state.authors != %{}, do: Settlement.snapshot(state, rows, block_module, user_id)
+  end
+
+  # A working copy is this editor's alone
+  defp own_blocks(%{state: state}, _user_id), do: state
+  defp own_blocks(%{left: left, rows: rows}, user_id), do: Settlement.state(rows, OwnWork.of(left, rows, user_id))
+
+  # The copy the form writes from here on. The one there is stays when the next
+  # lacks some of the work: it can have that.
+  defp next_copy(_draft, _generation, _remaining, false), do: Ecto.UUID.generate()
+
+  defp next_copy(draft, generation, nil, true) do
+    resolve_saved_copy(draft, generation)
+    Ecto.UUID.generate()
+  end
+
+  defp next_copy(draft, _generation, _remaining, true), do: draft.id
 
   defp resolve_saved_copy(draft, generation) do
     Drafts.resolve(draft.identity, draft.id, generation, compact: true)
@@ -687,12 +721,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # A redirect may unmount the browser before it can recapture. Keep
   # this author's pending fields immediately, on the newly saved row.
-  defp keep_remaining(socket, draft, payload, {remaining, actions}, {rows, entry}) do
+  defp keep_remaining(socket, draft, payload, {remaining, actions}, {rows, entry, left}) do
     main = put_rows(socket, remaining, rows, entry)
-
-    payload =
-      socket.assigns.form_blueprint |> payload(main, payload["blocks"]) |> Map.merge(Map.take(payload, ["modules"]))
-
+    payload = payload(socket.assigns.form_blueprint, main, Map.merge(payload["blocks"], left))
     payload = payload |> with_actions(actions) |> with_rows(rows) |> with_working_copy(socket)
     generation = max(draft.generation, draft.persisted) + 1
     {draft, {:ok, _}} = write_capture(socket, draft, generation, payload)
@@ -702,14 +733,14 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       | generation: generation,
         persisted: generation,
         checksum: Content.restore_checksum(payload, draft.baseline),
-        status: :saved,
+        status: if(draft.status == :error, do: :error, else: :saved),
         saved_at: DateTime.utc_now()
     }
 
     # The refreshed editor rejoins the live entry. Its next capture
-    # cannot speak for the detached revision. Offer that copy separately.
+    # cannot speak for the working copy. Offer that copy separately.
     socket = put_draft(socket, saved)
-    if socket.assigns[:working_copy], do: socket |> rotate() |> refresh_candidates(), else: socket
+    if SharedText.copy?(socket), do: socket |> rotate() |> refresh_candidates(), else: socket
   end
 
   @doc """

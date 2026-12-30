@@ -107,10 +107,14 @@ test.describe('Block Recovery', () => {
     expect(snapshot.rootUids).toHaveLength(1)
     expect(Object.keys(snapshot.forms)).toEqual([`entry_block_form-${snapshot.rootUids[0]}`])
 
+    // What is typed meanwhile comes along, in a block left before the reconnect
+    await page.locator('.header-block textarea').fill('Typed offline')
+    await page.getByLabel('Title', { exact: true }).focus()
+
     await restoreConnection(page)
 
     await expect(page.locator('.entry-block')).toHaveCount(1)
-    await expect(page.locator('.header-block textarea')).toHaveValue('Partition Test Header')
+    await expect(page.locator('.header-block textarea')).toHaveValue('Typed offline')
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Block Partition Test Page')
   })
 

@@ -16,6 +16,7 @@ defmodule BrandoAdmin.TranslationFormTest do
   alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
+  alias BrandoAdmin.Components.Form.BlockField.Authors
 
   setup :synchronized_article
 
@@ -1403,6 +1404,28 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
     end
 
+    test "the version is nobody's work, and what is typed over it its editor's", %{conn: conn} = c do
+      version = change_source(c)
+      view = open_version(conn, c.target.id, version)
+      uid = first_block_uid(c)
+
+      authors = fn ->
+        {:ok, %{state: state}} =
+          Article
+          |> Brando.EditSession.ref(c.target.id)
+          |> Brando.EditSession.whereis()
+          |> Brando.EditSession.fetch(:blocks)
+
+        for {uid, marks} <- state.authors, do: {uid, marks |> Authors.accounts() |> Enum.to_list()}
+      end
+
+      assert [_ | _] = authors.()
+      assert Enum.all?(authors.(), fn {_uid, accounts} -> accounts == [] end)
+
+      Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
+      assert List.keyfind(authors.(), uid, 0) == {uid, [c.current_user.id]}
+    end
+
     # The session's version was computed before the translation was written
     # from outside the session (the listing, a proposal). A form that joins
     # keeps that version for its blocks, and shows the entry's fields as they
@@ -2281,6 +2304,18 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       saved = assert_follows_source(c, first)
       assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
+    end
+
+    # The session refuses the change alone: the version stays on the page
+    test "a read-only form keeps the version it shows when a change to a block is refused", c do
+      viewer = open_version(read_only_conn(), c.target.id, change_source(c))
+      await(fn -> block_count(viewer) == 2 end)
+      [_, uid] = Regex.run(~r/<form[^>]*id="entry_block_form-([^"]+)"/, render(viewer))
+      text = Brando.EditSessionEditors.shown_text(viewer, uid)
+
+      Brando.EditSessionEditors.type(viewer, uid, "<p>Refused</p>")
+      await(fn -> Brando.EditSessionEditors.shown_text(viewer, uid) == text end)
+      assert block_count(viewer) == 2
     end
 
     test "a read-only form that opens after the editor keeps the session's version", %{conn: conn} = c do

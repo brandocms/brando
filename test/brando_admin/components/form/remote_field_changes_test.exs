@@ -44,12 +44,11 @@ defmodule BrandoAdmin.Components.Form.RemoteFieldChangesTest do
       entry: entry,
       singular: singular,
       current_user: user,
-      creation_id: Ecto.UUID.generate(),
+      private_session: if(is_nil(entry.id), do: "new-" <> Ecto.UUID.generate()),
       form_blueprint: if(function_exported?(schema, :__form__, 1), do: schema.__form__(:default)),
       form: Component.to_form(Changeset.change(entry), as: singular),
       # The page's picture is in the meta drawer
       has_meta?: true,
-      blocks_detached?: false,
       tiptap_epoch: "mounted-form",
       dirty_fields: [],
       live_preview_active?: false,

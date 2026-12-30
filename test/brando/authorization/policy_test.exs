@@ -26,6 +26,12 @@ defmodule Brando.Authorization.PolicyTest do
     refute Engine.can?(c.scope, :update, Repo.get!(Page, c.foreign.id))
   end
 
+  # Its creator is the first save's to set
+  test "a record policy says nothing about an entry that has no id yet", c do
+    assert Boundary.may_edit?(c.scope, %Page{})
+    refute Boundary.may_edit?(c.scope, Repo.get!(Page, c.foreign.id))
+  end
+
   test "identifier pickers apply only the requested policies before and after a custom sort", c do
     for page <- [c.foreign, c.own, c.hidden_export] do
       Repo.insert!(%Content.Identifier{schema: Page, entry_id: page.id, title: page.title})

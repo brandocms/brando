@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   alias BrandoAdmin.Components.CircleDropdown
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.SharedText
   alias Phoenix.LiveView.AsyncResult
 
   @page_size 50
@@ -552,7 +553,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
       socket.assigns.entry_id,
       revision_number,
       socket.assigns.current_user,
-      form: socket.assigns.form_blueprint
+      form: socket.assigns.form_blueprint,
+      replaced: SharedText.replaced_by(socket.assigns.form_id)
     )
   rescue
     error in Postgrex.Error ->

@@ -4,13 +4,19 @@ defmodule Brando.Galleries.KeepSharedTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Module
+  alias Brando.Content.Ref
+  alias Brando.Content.TableTemplate
+  alias Brando.Content.Var
   alias Brando.Galleries
   alias Brando.Galleries.Gallery
   alias Brando.RowsTest.Tour
   alias Brando.RowsTest.TourStop
   alias Brando.Test.CommittedRows
+  alias Brando.Utils
   alias BrandoIntegration.Repo
   alias Ecto.Adapters.SQL.Sandbox
+  alias Ecto.Changeset
 
   setup do
     before = CommittedRows.last_ids()
@@ -34,7 +40,7 @@ defmodule Brando.Galleries.KeepSharedTest do
       Task.async(fn ->
         committed(fn ->
           Repo.transaction(fn ->
-            Repo.update!(Ecto.Changeset.change(c.two, photos_id: c.gallery.id))
+            Repo.update!(Changeset.change(c.two, photos_id: c.gallery.id))
             send(test, :written)
             assert_receive :commit, 30_000
           end)
@@ -43,17 +49,7 @@ defmodule Brando.Galleries.KeepSharedTest do
 
     assert_receive :written, 30_000
 
-    clearing =
-      Task.async(fn ->
-        committed(fn ->
-          c.one
-          |> Ecto.Changeset.change()
-          |> Ecto.Changeset.put_assoc(:photos, nil)
-          |> Galleries.keep_shared(:photos)
-          |> Repo.update!()
-        end)
-      end)
-
+    clearing = Task.async(fn -> clear_photos(c.one) end)
     await_waiter()
     send(showing.pid, :commit)
     Task.await_many([showing, clearing], 30_000)
@@ -62,6 +58,43 @@ defmodule Brando.Galleries.KeepSharedTest do
       assert Repo.get(Gallery, c.gallery.id)
       shown = from(s in TourStop, where: s.tour_id == ^c.one.tour_id, order_by: s.id, select: s.photos_id)
       assert Repo.all(shown) == [nil, c.gallery.id]
+    end)
+  end
+
+  # A new block copies them
+  test "a gallery stays when a module's or a table template's default shows it, and goes with the last field", c do
+    defaults = [
+      fn id -> %Ref{uid: Utils.generate_uid(), name: "album", module_id: module().id, gallery_id: id} end,
+      fn id -> %Var{type: :gallery, key: "album", module_id: module().id, gallery_id: id} end,
+      fn id -> %Var{type: :gallery, key: "album", table_template_id: template().id, gallery_id: id} end
+    ]
+
+    for default <- defaults do
+      default = committed(fn -> Repo.insert!(default.(c.gallery.id)) end)
+      clear_photos(c.one)
+
+      committed(fn ->
+        assert Repo.reload!(c.one).photos_id == nil
+        assert Repo.get(Gallery, c.gallery.id)
+        Repo.update!(Changeset.change(Repo.reload!(c.one), photos_id: c.gallery.id))
+        Repo.delete!(default)
+      end)
+    end
+
+    clear_photos(c.one)
+    committed(fn -> refute Repo.get(Gallery, c.gallery.id) end)
+  end
+
+  defp module, do: Repo.insert!(%Module{uid: Utils.generate_uid(), name: %{"en" => "Album"}, code: ""})
+  defp template, do: Repo.insert!(%TableTemplate{uid: Utils.generate_uid(), name: "Albums"})
+
+  defp clear_photos(stop) do
+    committed(fn ->
+      stop
+      |> Changeset.change()
+      |> Changeset.put_assoc(:photos, nil)
+      |> Galleries.keep_shared(:photos)
+      |> Repo.update!()
     end)
   end
 
