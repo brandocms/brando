@@ -376,7 +376,9 @@ defmodule Brando.EditSession.Flush do
   defp write(session) do
     later = delayed(session)
     {flushes, state} = plan(session, later)
-    session = session |> put(%{session.recovery | state: state}) |> tell_unread()
+    # One whose time has come and has nothing left to write waits for nothing
+    delays = Map.take(session.recovery.delays, later ++ Enum.map(flushes, & &1.account))
+    session = session |> put(%{session.recovery | state: state, delays: delays}) |> tell_unread()
     covers = session.recovery.received
 
     if flushes == [],

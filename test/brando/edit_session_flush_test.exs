@@ -336,6 +336,35 @@ defmodule Brando.EditSession.FlushTest do
     assert_receive {:told, ^ann, %{status: :stored}}
   end
 
+  test "a session whose account has nothing left to write after a failure rests", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+
+    run(ann, fn ->
+      base = Ops.new([])
+      {:ok, _} = EditSession.join(ref, :blocks, {base, base}, user_id: alice.id, form: :default)
+    end)
+
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    insert = &{:insert, "n", 0, %{"block" => %{"uid" => "n", "type" => "module", "refs" => &1}}}
+    run(ann, fn -> EditSession.submit(session, :blocks, insert.([]), 1) end)
+    writer = QueryPause.await(pause)
+    %{recovery: %{job: %{task: %{ref: write}}}} = :sys.get_state(session)
+    :sys.suspend(session)
+    send(session, {write, :failed})
+    # By the time it is tried again its copy can't be made
+    run(ann, fn ->
+      EditSession.submit(session, :blocks, {:delete, "n"}, 2)
+      EditSession.submit(session, :blocks, insert.([%{"name" => "body"} | "not a row"]), 3)
+    end)
+
+    :sys.resume(session)
+    assert EditSession.flush(session) == :error
+    QueryPause.resume(pause, writer)
+    assert %{recovery: %{timer: nil, delays: delays}} = :sys.get_state(session)
+    assert delays == %{}
+  end
+
   test "work on an entry that is gone is refused for good, and the session stops", %{page: page, alice: alice} do
     {ann, session} = editor(page, alice)
     monitor = Process.monitor(session)
