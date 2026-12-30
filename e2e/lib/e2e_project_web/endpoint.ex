@@ -31,7 +31,12 @@ defmodule E2eProjectWeb.Endpoint do
     # into its own sandbox (e2e.exs turns the periodic flush off), so a test's
     # misses never reach the next test's "Missing redirects" or 404 log.
     # Flushed rows are the test's and roll back with it.
-    plug :clear_query_caches_on_checkout
+    #
+    # An edit session that could not store its editors' last work stays up to
+    # try again. When a test ends in the middle of that, its database is gone
+    # for good, and the next test that opens an entry with the same id would
+    # come into the session and find the first one's blocks.
+    plug :clear_last_test_on_checkout
 
     # The Playwright fixture checks each test's sandbox back in at teardown
     # (test-support/setupAuth.js), so this timeout is only a backstop for a
@@ -100,7 +105,10 @@ defmodule E2eProjectWeb.Endpoint do
     cookie_key: "request_logger"
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {Brando.Plug.RequestLog, :level, []}
+
+  plug Plug.Telemetry,
+    event_prefix: [:phoenix, :endpoint],
+    log: {Brando.Plug.RequestLog, :level, []}
 
   plug BrandoWeb.Plugs.GitHubMarkdownWebhook,
     allow_insecure: Application.compile_env(:e2e_project, :sql_sandbox, false)
@@ -122,17 +130,27 @@ defmodule E2eProjectWeb.Endpoint do
   plug E2eProjectWeb.Router
 
   if Application.compile_env(:e2e_project, :sql_sandbox) do
-    defp clear_query_caches_on_checkout(
+    defp clear_last_test_on_checkout(
            %Plug.Conn{method: "POST", path_info: ["sandbox"]} = conn,
            _opts
          ) do
       Cachex.clear(:query)
       Cachex.clear(:four_oh_four)
       clear_block_clipboards()
+      end_edit_sessions()
       conn
     end
 
-    defp clear_query_caches_on_checkout(conn, _opts), do: conn
+    defp clear_last_test_on_checkout(conn, _opts), do: conn
+
+    defp end_edit_sessions do
+      for {_, pid, _, _} <- DynamicSupervisor.which_children(Brando.EditSession.Supervisor),
+          is_pid(pid) do
+        monitor = Process.monitor(pid)
+        Process.exit(pid, :kill)
+        receive do: ({:DOWN, ^monitor, _, _, _} -> :ok)
+      end
+    end
 
     # Keys as `BrandoAdmin.Components.Form.BlockField` stores them, plain or
     # under a tenant prefix (`Brando.Tenant.cache_key/2`).
