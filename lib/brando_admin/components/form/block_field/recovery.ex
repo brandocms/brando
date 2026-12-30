@@ -1047,8 +1047,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
     there? = &(there?(&1["at"], shown, was) and not beside?(&1, shown))
     {kept, left} = Enum.split_with(fields, &(there?.(&1) and not overtaken?(&1, stored, marks, ctx)))
-    kept = kept ++ places(kept, shown)
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
+    places = places(kept, shown, diff)
+    diff = Enum.reduce(places, diff, &put_part(&2, &1["at"], &1["value"]))
+    kept = kept ++ places
     parts = Map.new(kept, &{&1["at"], []})
     # A row that is added without its list says nothing of the others there
     was = known_rows(kept)
@@ -1062,10 +1064,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {ops, others ++ if(Enum.any?(ops, &Ops.removed_rows?(now, &1)), do: fields, else: left)}
   end
 
-  # The lists with rows that are added to them, each after the one it was put after,
-  # whoever has changed the list
-  defp places(fields, shown) do
-    lists = Map.new(fields, &{&1["at"], &1})
+  # The lists of `diff` with rows that are added to them, each after the one it was
+  # put after, whoever has changed the list
+  defp places(fields, shown, diff) do
+    lists = Map.new(fields, &{&1["at"], &1["was"] || []})
 
     added =
       for %{"at" => at, "after" => before} <- fields,
@@ -1075,15 +1077,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     for {list, added} <- Enum.group_by(added, &elem(&1, 0), &elem(&1, 1)) do
       key = List.last(list)
       there = row_names(saved_part(shown, list), list) || []
-      rows = without_added(lists[list], there, Enum.map(added, &elem(&1, 0)), key)
+      others = for row <- saved_part(diff, list), not List.keymember?(added, Ops.row_key(row, key), 0), do: row
+      others = Enum.map(others, &Ops.identity_only(&1, key))
+      rows = if was = lists[list], do: Ops.merge_list(was, others, there, key), else: there
       %{"at" => list, "was" => there, "value" => Enum.reduce(added, rows, &put_after(&1, &2, key))}
     end
   end
-
-  defp without_added(nil, there, _added, _key), do: there
-
-  defp without_added(%{"value" => rows} = field, there, added, key),
-    do: Ops.merge_list(field["was"] || [], Enum.reject(rows, &(Ops.row_key(&1, key) in added)), there, key)
 
   defp put_after({{field, value}, before}, rows, key) do
     one? = fn row, other -> Ops.same_row?(row, other) or Ops.row_key(row, key) == Ops.row_key(other, key) end

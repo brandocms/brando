@@ -301,6 +301,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
     end
 
+    test "one that a colleague took out is back with what was typed in it, beside one that was added since" do
+      rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
+      cell = ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+
+      ops = [
+        {{:set_field, "a", cell, "Ann", nil}, by(@ann)},
+        {list([@one, @two], [@two]), by(@bob)},
+        {list([@two], [@two, @new]), by(@ann, 2)}
+      ]
+
+      {back, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+      assert [{1, "Ann"}, {2, _}, {"new", "New"}] = back |> cells() |> Enum.sort()
+    end
+
     test "one that was added to a colleague's new block goes in the one that is there with what they typed in it" do
       rows = [entry_block("a", 1)]
       table = &params(for name <- &1, do: {nil, name, name})
