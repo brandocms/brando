@@ -89,14 +89,15 @@ defmodule Brando.EditSession.Entry do
   def takes_back?(%{operation: op} = held, user_id),
     do: op.author_id == user_id or Enum.any?(held[:moved] || %{}, fn {_, id} -> id == user_id end)
 
-  # Whose change to a register an editor's page hasn't shown: `{:by, author_id}`, or nil
+  # Whose change to a register an editor's page hasn't shown, with what there is now,
+  # `{:by, author_id, value}`, or nil
   # when their own is the last, or it still has what the page showed (`shows?`, `was`).
   # A page that doesn't say what it showed is told of what isn't saved.
   def changed_since(held, user_id, was, shows?) do
     op = held[:operation]
     own? = op != nil and (op.author_id == user_id or is_map_key(held[:contributors] || %{}, user_id))
     changed? = if is_nil(was), do: held[:pending?] == true, else: not shows?.(was)
-    if changed? and not own?, do: {:by, op && op.author_id}
+    if changed? and not own?, do: {:by, op && op.author_id, held[:value]}
   end
 
   # No order or authorship is assigned for a redelivered Yjs update.

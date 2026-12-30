@@ -135,6 +135,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.Form.BlockField.TextFill
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TypedInput
+  alias BrandoAdmin.Components.Form.TypedOver
   alias Ecto.Changeset
   alias Phoenix.PubSub
 
@@ -657,6 +658,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     )
 
     {:ok, socket}
+  end
+
+  # What this editor typed where a colleague's change stays, by offer
+  # (`Form.TypedOver`): the form's notice follows what is there
+  def update(%{event: "typed_over", offers: offers}, socket) do
+    offers = Map.reject(offers, fn {_offer, values} -> values == %{} end)
+    # There is something to say of what is asked about, though it is nothing
+    socket = socket |> assign(:typed_over, offers) |> assign(:typed_over_told, %{})
+    {:ok, tell_typed_over(socket)}
   end
 
   # The form goes into the working copy `copy` (`Form.enter_copy/3`), and the field
@@ -2576,8 +2586,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           {:ok, socket}
 
         # What a colleague has typed since the page went away stays there
-        by = changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) ->
-          apart.(Map.put(input, :over, by))
+        over = changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) ->
+          apart.(TypedInput.over(input, over))
 
         shared_text?(socket, uid, path) ->
           apart.(input)
@@ -2598,6 +2608,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     Entry.changed_since(
       %{
+        value: value,
         operation: List.first(operations),
         contributors: Map.new(operations, &{&1.author_id, true}),
         pending?: operations != []
@@ -3418,7 +3429,30 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:root_order, ops_state.order)
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
+    |> tell_typed_over()
   end
+
+  defp tell_typed_over(%{assigns: %{typed_over: offers, typed_over_told: told} = assigns} = socket) when offers != %{} do
+    items =
+      for {offer, values} <- offers, into: %{} do
+        items = TypedOver.in_blocks(values, assigns.entry_blocks || [], assigns.block_ops, assigns.current_user.id)
+        field = to_string(assigns.block_field)
+        {offer, for(item <- items, do: %{item | address: ["blocks", field, item.address]})}
+      end
+
+    if items != told do
+      send_update(BrandoAdmin.Components.Form,
+        id: assigns.form_id,
+        event: "typed_over",
+        field: assigns.block_field,
+        items: items
+      )
+    end
+
+    assign(socket, :typed_over_told, items)
+  end
+
+  defp tell_typed_over(socket), do: socket
 
   # A dropped file waits in the browser for the child made for it to be drawn
   # (`Brando.MediaDrop`). One that is gone never is.

@@ -519,7 +519,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     end
 
     defp offered(view) do
-      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      view |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
       view |> element("[data-testid=draft-panel]") |> render()
     end
 
@@ -533,7 +533,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
         views = offline(c, "title", "Om oss, B", change, was: "Om oss")
         assert_both(views, %{"title" => "Om oss, A"})
         assert offered(views.b) =~ "Om oss, B"
-        refute has_element?(c.a, "[data-testid=draft-notice]")
+        refute has_element?(c.a, "[data-testid=typed-over]")
 
         views.b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
         assert_both(views, %{"title" => "Om oss, B"})
@@ -555,7 +555,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
       # What the page showed first is older than what it had sent
       views = offline(%{c | b: views.b}, "title", "Om oss, B again", fn -> :ok end, was: "Om oss, A")
       assert_both(views, %{"title" => "Om oss, B again"})
-      refute has_element?(views.b, "[data-testid=draft-notice]")
+      refute has_element?(views.b, "[data-testid=typed-over]")
     end
 
     test "is told by a checksum when it is long, and is the same with other line breaks", c do

@@ -669,15 +669,28 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc "Whether the input at `address`, a row's, holds `value` now, unsaved or saved."
   def holds?(socket, address, value) do
     case held(socket, address) do
-      {spec, leaf, held} -> same?(spec, leaf, held, value)
+      {_key, spec, leaf, held} -> same?(spec, leaf, held, value)
       nil -> false
     end
   end
 
-  @doc "`SharedText.changed_since/3` for a row's input."
+  @doc "`SharedText.author/2` for a row's input."
+  def author(socket, address) do
+    case held(socket, address) do
+      {_key, _spec, _leaf, %{operation: %{author_id: id}}} -> id
+      _ -> nil
+    end
+  end
+
+  @doc "The register of the input at `address`, a row's. Nil when it has none."
+  def register(socket, address), do: with({key, _spec, _leaf, _held} <- held(socket, address), do: key)
+
+  @doc "`SharedText.changed_since/3` for a row's input. What was typed in a row that is gone has a place of its own."
   def changed_since(socket, address, was) do
-    with {spec, leaf, held} <- held(socket, address),
-         do: Entry.changed_since(held, user_id(socket), was, &same?(spec, leaf, held, &1))
+    with {{:leaf, list, row, _name}, spec, leaf, held} <- held(socket, address) do
+      if Recovery.shown?(context(socket), list, row),
+        do: Entry.changed_since(held, user_id(socket), was, &same?(spec, leaf, held, &1))
+    end
   end
 
   defp same?(spec, leaf, held, value),
@@ -692,7 +705,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     with {:leaf, address, _, leaf} = key <-
            Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
       held = with nil <- ctx.registers[key], do: %{value: Registers.stored(ctx.read, key)}
-      {Rows.spec(ctx, address), leaf, held}
+      {key, Rows.spec(ctx, address), leaf, held}
     end
   end
 

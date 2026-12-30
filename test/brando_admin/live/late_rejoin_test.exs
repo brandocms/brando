@@ -189,11 +189,11 @@ defmodule BrandoAdmin.LateRejoinTest do
   defp shown(c, fun, value), do: for(view <- [c.a, c.b], do: await(fn -> fun.(view) == value end))
 
   defp offered(view) do
-    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    view |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
     view |> element("[data-testid=draft-panel]") |> render()
   end
 
-  defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+  defp offered?(view), do: has_element?(view, "[data-testid=typed-over]")
 
   describe "what a colleague has done since and not saved" do
     test "in an editor's own text stays, and theirs is on offer", c do
@@ -206,9 +206,9 @@ defmodule BrandoAdmin.LateRejoinTest do
       shown(c, &description(&1, "one"), "Described by Ann")
       assert unsaved(c.article, "one") == Enum.sort([c.ann.id, c.bob.id])
 
-      offer = offered(c.a)
-      assert offer =~ "Ann&#39;s"
-      refute offer =~ "Described by Ann"
+      # The text alone: the description is there
+      assert c.a |> element("[data-testid=typed-over] a") |> render() =~ ">Text › Body<"
+      assert offered(c.a) =~ "Ann&#39;s"
       refute offered?(c.b)
 
       c.a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
@@ -250,8 +250,9 @@ defmodule BrandoAdmin.LateRejoinTest do
       refute offered?(c.a)
       save(c.b)
       flush_all()
-      await(fn -> offered?(c.a) end)
-      assert offered(c.a) =~ "Ann&#39;s"
+      await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+      c.a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert c.a |> element("[data-testid=draft-panel]") |> render() =~ "Ann&#39;s"
     end
 
     test "stays where an editor had typed the last before the session heard of it", c do
@@ -289,8 +290,7 @@ defmodule BrandoAdmin.LateRejoinTest do
           {uid, text} <- [{"one", "By Bob, meanwhile"}, {"two", "Offline"}, {"three", "Offline"}],
           do: await(fn -> description(view, uid) == text end)
 
-      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
-      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
       for view <- [a, c.b], do: await(fn -> description(view, "one") == "Offline" end)
     end
   end

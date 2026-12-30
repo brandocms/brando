@@ -1179,10 +1179,11 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       b = open(c.conns.b, c.entry)
       returns(b, page, [{1, "heading", "Two offline", "Two"}, {0, "heading", "One offline", "One"}])
       for view <- [a, b], do: await(fn -> headings(view) == ["Three", "One offline", "Two by A"] end)
-      b |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+      # Not by the text a colleague has typed there
+      assert b |> element("[data-testid=typed-over] a") |> render() =~ ">Sections, row 3 › Heading<"
+      b |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
       panel = b |> element("[data-testid=draft-panel]") |> render()
-      assert panel =~ "Two offline"
-      refute panel =~ "One offline"
+      for text <- ["Two offline", "Two by A"], do: assert(panel =~ text)
 
       b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
       ends_with(c, [a, b], ["Three", "One offline", "Two offline"], b)

@@ -389,6 +389,9 @@ defmodule BrandoAdmin.Components.Form do
   # (`BlockField.LateWork`)
   def update(%{event: "late_work", edits: edits}, socket), do: {:ok, Drafts.keep_late(socket, edits)}
 
+  def update(%{event: "typed_over", field: field, items: items}, socket),
+    do: {:ok, Drafts.typed_over(socket, field, items)}
+
   ## One tab per user edits
   #
   # Of an editor's tabs on the entry, one edits (`LiveView.Form.Tabs`). The
@@ -478,7 +481,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "edit_text", pid: pid, message: message}, socket) do
     {socket, changes} = SharedText.receive_message(socket, pid, message)
-    {:ok, apply_remote(socket, changes, :edit)}
+    {:ok, socket |> apply_remote(changes, :edit) |> Drafts.look_again()}
   end
 
   def update(%{event: "text_session_down"}, socket) do
@@ -1592,7 +1595,7 @@ defmodule BrandoAdmin.Components.Form do
         {:ok, socket |> SharedText.new_creation() |> assign_entry() |> finish_form_update() |> join_text()}
 
       true ->
-        {:ok, socket |> assign_entry() |> finish_form_update()}
+        {:ok, socket |> assign_entry() |> finish_form_update() |> Drafts.named_again()}
     end
   end
 
@@ -5791,6 +5794,16 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("draft_review", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
+
+  # What this editor typed where a colleague's change stays (`Form.TypedOver`)
+  def handle_event("typed_over_use", _, socket) do
+    ids = for %{over?: true, dismissed_at: nil, id: id} <- socket.assigns.draft.offers, do: id
+    {:noreply, Enum.reduce(ids, Drafts.pick_all(socket), &use_draft(&2, &1))}
+  end
+
+  def handle_event("typed_over_keep", _, socket), do: {:noreply, Drafts.keep_theirs(socket)}
+
+  def handle_event("typed_over_pick", %{"item" => key}, socket), do: {:noreply, Drafts.pick(socket, key)}
   def handle_event("draft_dismiss", _, socket), do: {:noreply, Drafts.dismiss(socket)}
 
   # Text of this editor's whose row is gone (`Form.LooseRows`)
@@ -5815,24 +5828,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event(event, %{"id" => id}, socket) when event in ["draft_restore", "draft_restore_compatible"] do
     opts = if event == "draft_restore_compatible", do: [accept_conflict: true, compatible_only: true], else: []
-
-    case Drafts.restore(socket, id, opts) do
-      {:draft, socket, draft} ->
-        {:noreply, restore_draft(socket, draft, [])}
-
-      {:copy, socket, changeset, unavailable} ->
-        payload = socket.assigns.draft.restored.payload
-        socket = if payload["working_copy"], do: socket, else: leave_copy(socket)
-
-        # The copy is restored onto the entry that was read again for it
-        {:noreply,
-         socket
-         |> assign_read_entry(socket.assigns.entry)
-         |> apply_restored_changeset(changeset, :recovery_copy, payload["working_copy"], unavailable: unavailable)}
-
-      {:error, socket} ->
-        {:noreply, socket}
-    end
+    {:noreply, use_draft(socket, id, opts)}
   end
 
   # The save button and ⌘S push the form's fields rather than submit it, so
@@ -8346,6 +8342,25 @@ defmodule BrandoAdmin.Components.Form do
   #     draft; one with no place any more stays where it was;
   #   * what the page had typed and not heard is stored (`take_typing/3`).
 
+  defp use_draft(socket, id, opts \\ []) do
+    case Drafts.restore(socket, id, opts) do
+      {:draft, socket, draft} ->
+        restore_draft(socket, draft, [])
+
+      {:copy, socket, changeset, unavailable} ->
+        payload = socket.assigns.draft.restored.payload
+        socket = if payload["working_copy"], do: socket, else: leave_copy(socket)
+
+        # The copy is restored onto the entry that was read again for it
+        socket
+        |> assign_read_entry(socket.assigns.entry)
+        |> apply_restored_changeset(changeset, :recovery_copy, payload["working_copy"], unavailable: unavailable)
+
+      {:error, socket} ->
+        socket
+    end
+  end
+
   # `unasked`: the editor hasn't been asked, so what somebody has changed or
   # saved since stays as it is, and the rest is offered
   defp restore_draft(socket, draft, opts) do
@@ -8791,8 +8806,9 @@ defmodule BrandoAdmin.Components.Form do
         {change_rows(socket, placed), apart, taken}
 
       # What a colleague has typed since the page went away stays there
-      by = changed_since(socket, placed) ->
-        {socket, apart ++ apart(socket, [Map.put(input, :over, by)]), taken}
+      over = changed_since(socket, placed) ->
+        shown = TypedInput.over(placed, over).over
+        {socket, apart ++ apart(socket, [Map.put(input, :over, shown)]), taken}
 
       true ->
         event = TypedInput.event(placed, socket.assigns.singular)
@@ -8926,11 +8942,13 @@ defmodule BrandoAdmin.Components.Form do
   # The page lets go of what is kept elsewhere, as it sent it, and holds `left`.
   # `more` is what it has to know by then.
   defp forget_typing(socket, inputs, left \\ [], more \\ %{}) do
-    sent = Enum.flat_map(inputs, & &1.sent)
+    sent = for input <- inputs, sent <- input.sent, do: {sent, input[:over]}
 
     forget = %{
-      forget: Enum.map(sent, & &1["key"]),
-      stamps: Enum.map(sent, & &1["stamp"]),
+      forget: for({%{"key" => key}, _shown} <- sent, do: key),
+      stamps: for({%{"stamp" => stamp}, _shown} <- sent, do: stamp),
+      # What a colleague has there, for an input that still has the focus
+      shows: for({_sent, shown} <- sent, do: shown),
       hold: Enum.flat_map(left, & &1.sent)
     }
 

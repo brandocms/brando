@@ -6,7 +6,7 @@ import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
-import visitBlock, { expectVisit } from './visitBlock'
+import visitBlock, { expectVisit, visitField } from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
@@ -80,6 +80,14 @@ export default (app) => ({
     // moved or put back. Its answer can come after a later move of this editor.
     this.onVisitBlock = ({ detail }) => visitBlock(detail.uid)
     this.el.addEventListener('brando:visit-block', this.onVisitBlock)
+    // An input of the entry's by its name, and the row it is in
+    this.onVisitField = ({ detail: { name, row } }) => {
+      const input = Array.from(this.$form.elements).find(el => el.name?.replace(/\[\d+\]/g, '[]') === name &&
+        (!row || el.closest('[data-row-key]')?.dataset.rowKey === row))
+      const field = input?.closest('.field-wrapper') || input
+      if (field) visitField(field, () => ({ align: 'center' }))
+    }
+    this.el.addEventListener('brando:visit-field', this.onVisitField)
     this.onPush = ({ detail }) => {
       if (NAMES_A_BLOCK.test(detail.event)) this.visitAnswer = expectVisit()
     }
@@ -340,6 +348,7 @@ export default (app) => ({
     this.follow?.destroy()
     this.presence?.destroy()
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
+    this.el.removeEventListener('brando:visit-field', this.onVisitField)
     this.el.removeEventListener('phx:push', this.onPush, true)
     delete this.$form.brandoDecorateField
     this.notes?.destroy()

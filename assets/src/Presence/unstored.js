@@ -348,10 +348,20 @@ export default function unstored(main, number = counter()) {
     },
 
     // The server has these in another place, where the editor is offered them.
-    // `stamps` says what each was then: what is typed in it since stays.
-    release(keys, stamps = []) {
-      const kept = new Map(keys.map((key, i) => [key, stamps[i]]))
-      drop(({ stamp }, key) => kept.has(key) && (kept.get(key) ?? stamp) === stamp)
+    // `stamps` says what each was then: what is typed in it since stays. `shows`, what
+    // a colleague has there instead, for `show(input, value)` to put in it: LiveView
+    // leaves the one with the focus as it is.
+    release(keys, stamps = [], shows = [], show = () => {}) {
+      const kept = new Map(keys.map((key, i) => [key, { stamp: stamps[i], shows: shows[i] }]))
+      drop(({ input, stamp, value }, key) => {
+        const its = kept.get(key)
+        if (!its || (its.stamp ?? stamp) !== stamp) return false
+        if (typeof its.shows === 'string' && input && input.value === value && placeOf(input)?.key === key) {
+          show(input, its.shows)
+          shown.set(input, its.shows)
+        }
+        return true
+      })
     },
 
     // The form shows another entry from here on. What is held is of `entry`, and

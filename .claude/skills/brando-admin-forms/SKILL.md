@@ -331,7 +331,10 @@ its changes reach the session as registers or block ops.
    colleague has changed the field since, theirs stays, and what was typed is kept
    apart: `changed_since/3` in `SharedText`, `EntryRows` and `BlockField` tells
    (`Entry.changed_since/4`). A widget's hidden input says nothing, and then
-   whatever a colleague has unsaved there stays.
+   whatever a colleague has unsaved there stays. Such a draft says `"over"`, as one
+   from `Drafts.keep_late/2` does, and has a notice of its own (`Form.TypedOver`).
+   The form and each block field say of its edits what is there now, so ask
+   `Drafts.look_again/1` after a change to the form.
 4. Restoring makes the edits again as ordinary changes by the editor
    (`restore_draft/3`), never by patching the changeset. The draft is taken for
    the session first (`Brando.Drafts.take/2`), and each edit leaves it when the

@@ -1377,9 +1377,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   @doc """
   Whether somebody else has changed the entry's field at `address` since a page
-  showed `was` there (`TypedInput`): `{:by, author_id}`, with nil when a save leaves
-  no word of whose it was, or nil when nobody has. Without `was` it is so when
-  their change isn't saved.
+  showed `was` there (`TypedInput`): `{:by, author_id, value}`, without the author when
+  a save leaves no word of whose it was, or nil when nobody has. Without `was` it is so
+  when their change isn't saved.
   """
   def changed_since(socket, [field | language], was) do
     with %{} = member <- membership(socket),
@@ -1389,6 +1389,23 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     else
       _ -> nil
     end
+  end
+
+  @doc "What the session has of the block field `field`, or nil."
+  def block_state(socket, field) do
+    with %{pid: pid} <- membership(socket),
+         {:ok, %{state: state}} <- EditSession.fetch(pid, field),
+         do: state,
+         else: (_ -> nil)
+  end
+
+  @doc "Who changed the entry's field at `address` last, as far as the session knows."
+  def author(socket, [field | language]) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)),
+         %{operation: %{author_id: id}} <- member.operations[key],
+         do: id,
+         else: (_ -> nil)
   end
 
   @doc "Whether somebody else has unsaved work in the field at `address`."

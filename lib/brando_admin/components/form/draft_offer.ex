@@ -19,6 +19,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.RecoveryAccess
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   @type t :: map()
@@ -75,6 +76,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # The revision that was open as a working copy, for work that can't go in
         # that any more (`Drafts.keep_apart/2`)
         typed_in: (Map.get(original, :payload) || %{})["typed_in"],
+        # Of what this editor typed where a colleague's change stays (`TypedOver`)
+        over?: (Map.get(original, :payload) || %{})["over"] == true,
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         saved_since: [],
@@ -158,7 +161,10 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
   ## Beside the saved entry
 
-  @doc "The offer beside `entry`, the entry as it is saved now."
+  @doc """
+  The offer beside `entry`, the entry as it is saved now. What was typed where a
+  colleague's change stays is beside that change, as the form has it.
+  """
   @spec review(Phoenix.LiveView.Socket.t(), t(), struct()) :: {:ok, %{offer: t(), preview: list()}} | :error
   def review(%{assigns: assigns}, %{kind: :copy} = offer, entry) do
     %{schema: schema, form_blueprint: blueprint, current_user: user} = assigns
@@ -170,16 +176,16 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
   def review(%{assigns: assigns} = socket, %{kind: :draft, original: draft} = offer, entry) do
     %{schema: schema, form_blueprint: blueprint, current_user: user} = assigns
-    saved = Drafts.saved_payload(schema, blueprint, entry, user)
     given = Recovery.given(offer.edits, draft.payload)
+    {saved, read_at} = beside(socket, offer, entry, Map.keys(given.blocks))
     main = Enum.reduce(given.fields, saved["main"], &put_field/2)
-    rows = UnsavedRows.marked(socket, given.rows, entry: entry)
+    rows = UnsavedRows.marked(socket, given.rows, read_at)
     cast = &Drafts.main_params(schema, blueprint, schema.changeset(entry, &1, user))
-    main = UnsavedRows.put_params(socket, main, rows, cast, entry: entry)
+    main = UnsavedRows.put_params(socket, main, rows, cast, read_at)
 
     {blocks, gone} =
       Enum.reduce(given.blocks, {saved["blocks"], []}, fn {field, edits}, {blocks, gone} ->
-        {snapshot, left} = blocks(schema, entry, field, edits, user)
+        {snapshot, left} = blocks(schema, entry, field, edits, user, block_state(socket, offer, entry, field))
         {Map.put(blocks, field, snapshot), gone ++ left}
       end)
 
@@ -200,6 +206,30 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     _ -> :error
   end
 
+  # What the offer is compared with, and where the rows of that are read
+  defp beside(%{assigns: assigns} = socket, %{over?: true} = offer, entry, fields) do
+    %{schema: schema, form_blueprint: blueprint, current_user: user, form: form} = assigns
+    saved = Drafts.saved_payload(schema, blueprint, entry, user)
+
+    blocks =
+      for field <- fields, into: saved["blocks"] do
+        {rows, module} = block_rows(schema, entry, field)
+        {field, socket |> block_state(offer, entry, field) |> Settlement.snapshot(rows, module, user.id)}
+      end
+
+    {%{saved | "main" => Drafts.main_params(schema, blueprint, form.source), "blocks" => blocks}, []}
+  end
+
+  defp beside(%{assigns: assigns}, _offer, entry, _fields) do
+    %{schema: schema, form_blueprint: blueprint, current_user: user} = assigns
+    {Drafts.saved_payload(schema, blueprint, entry, user), [entry: entry]}
+  end
+
+  defp block_state(socket, offer, %{__struct__: schema} = entry, field) do
+    unsaved = if offer.over?, do: SharedText.block_state(socket, String.to_existing_atom(field))
+    unsaved || schema |> block_rows(entry, field) |> elem(0) |> Ops.from_entry_blocks()
+  end
+
   defp revised(%{edits: edits, original: %{payload: payload}}, schema, blueprint) do
     address = Recovery.revised_address()
     labels = Brando.Translations.Labels.field_labels(schema, blueprint)
@@ -216,12 +246,14 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     Map.put(main, field, Map.put(languages, language, value))
   end
 
-  defp blocks(schema, entry, field, edits, user) do
+  defp block_rows(schema, entry, field) do
     assoc = block_assoc(schema, field)
-    module = schema.__schema__(:association, assoc).queryable
-    rows = Map.get(entry, assoc) || []
+    {Map.get(entry, assoc) || [], schema.__schema__(:association, assoc).queryable}
+  end
+
+  defp blocks(schema, entry, field, edits, user, state) do
+    {rows, module} = block_rows(schema, entry, field)
     values = Map.new(edits, fn {uid, edit} -> {uid, edit.value} end)
-    state = Ops.from_entry_blocks(rows)
 
     {ops, refused} = BlockField.Recovery.restore(values, rows, state)
 

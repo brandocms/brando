@@ -210,7 +210,8 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end
   end
 
-  defp module_name(%{"module_id" => id} = block) when not is_nil(id) do
+  @doc "What the module of a block is called, by its params."
+  def module_name(%{"module_id" => id} = block) when not is_nil(id) do
     origin = if block["module_origin"] == "shared", do: :shared, else: :local
 
     case Brando.Content.fetch_module(id, origin) do
@@ -219,7 +220,12 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end
   end
 
-  defp module_name(_), do: nil
+  def module_name(_), do: nil
+
+  @doc "What a row of a block's list `key` is called: a ref by its name, a variable by its label."
+  def row_name("refs", %{"name" => name}) when is_binary(name), do: label(name)
+  def row_name("vars", %{"key" => key} = var) when is_binary(key), do: var_name(var, key)
+  def row_name(key, _row), do: label(key)
 
   defp var_name(var, key), do: Brando.Type.I18nString.localized(var["label"]) || label(key)
 

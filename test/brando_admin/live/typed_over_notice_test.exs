@@ -1,0 +1,164 @@
+defmodule BrandoAdmin.TypedOverNoticeTest do
+  # What an editor typed offline where a colleague's change stays: the notice above
+  # the form, through real LiveViews. What stays where, and why, is in
+  # `BrandoAdmin.EntryFieldSyncTest`, `BrandoAdmin.LateRejoinTest` and
+  # `BrandoAdmin.EmbeddedRowSequencesTest`.
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionRejoin
+  import Brando.TwoArticleEditors
+
+  setup :two_editors
+
+  @block ["entry_block", "block"]
+
+  # Ann types `typed` offline, while Bob does `fun`
+  defp offline(c, typed, fun) do
+    html = render(c.a)
+    kill_live(c.a)
+    fun.()
+    settle(c.b)
+    a = open(c.conn, c.article)
+
+    page_returns(a, html, "article_form", for({name, value, was} <- typed, do: input(html, name, value, was)))
+    settle(a)
+    a
+  end
+
+  defp input(html, {uid, name}, value, was),
+    do: typed_in_block(html, uid, "blocks", @block ++ [name], value, was: was)
+
+  defp input(_html, name, value, was), do: typed_input("article[#{name}]", value, was: was)
+
+  # With Bob's name as he has it here
+  defp notice(c, view) do
+    settle(view)
+
+    for text <-
+          view
+          |> render()
+          |> Floki.parse_document!()
+          |> Floki.find("[data-testid=typed-over] h2, [data-testid=typed-over] p"),
+        do: text |> Floki.text() |> String.split() |> Enum.join(" ") |> String.replace(c.bob.name, "Bob")
+  end
+
+  defp click(view, action),
+    do: view |> element("[data-testid=typed-over] button[data-action=#{action}]") |> render_click()
+
+  test "names the field and whose version is there, and puts the editor's in with one click", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+
+    assert notice(c, a) == [
+             "Bob changed Title while you were away",
+             "Their version is in the entry now, and yours is kept."
+           ]
+
+    refute has_element?(a, "[data-testid=draft-notice]")
+    assert notice(c, c.b) == []
+
+    click(a, "use")
+    for view <- [a, c.b], do: await(fn -> title(view) == "Ann's" end)
+    assert notice(c, a) == []
+  end
+
+  test "keeps the colleague's with one click, and the editor's among the recovery copies", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    click(a, "keep")
+    assert notice(c, a) == []
+    for view <- [a, c.b], do: assert(title(view) == "Bob's")
+
+    a |> element("#article_form-save-state-component button[phx-click=draft_open], .draft-save-history") |> render_click()
+    assert a |> element("[data-testid=draft-panel]") |> render() =~ "Ann&#39;s"
+  end
+
+  test "goes on naming what is there, and goes away once both have come to the same", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    save(c.b)
+    type_title(c.b, "Bob's, again")
+    await(fn -> title(a) == "Bob's, again" end)
+    assert ["Bob changed Title while you were away" | _] = notice(c, a)
+
+    type_title(c.b, "Ann's")
+    await(fn -> notice(c, a) == [] end)
+    type_title(c.b, "Bob's, last")
+    await(fn -> notice(c, a) != [] end)
+
+    # What she types there herself is over it
+    type_title(a, "Ann's, now")
+    await(fn -> notice(c, a) == [] end)
+  end
+
+  test "names three of several, a block by its module, and is where the editor picks", c do
+    typed = [
+      {"title", "Ann's", "Blocks"},
+      {"year", "1999", ""},
+      {{"one", "description"}, "Ann's one", ""},
+      {{"two", "description"}, "Ann's two", ""}
+    ]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        type_year(c.b, "2001")
+        for uid <- ~w(one two), do: describe(c.b, uid, "Bob's #{uid}")
+      end)
+
+    await(fn -> match?(["Bob changed Title, Year, " <> _ | _], notice(c, a)) end)
+    [heading | _] = notice(c, a)
+    assert heading =~ ~r/^Bob changed Title, Year, .+ and 1 more while you were away$/
+    assert has_element?(a, "[data-testid=typed-over] a", "Title")
+
+    # With what the colleague has there, which isn't saved
+    click(a, "compare")
+    panel = a |> element("[data-testid=draft-panel]") |> render()
+    for text <- ["Bob&#39;s", "Ann&#39;s", "Bob&#39;s one", "Ann&#39;s two", "2001", "1999"], do: assert(panel =~ text)
+    refute panel =~ ">Blocks<"
+
+    picks = "[data-testid=draft-panel] [data-testid=typed-over-picks]"
+    a |> element("#{picks} label", "Year") |> render_click()
+    a |> element("#{picks} label:last-child") |> render_click()
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+
+    for view <- [a, c.b] do
+      await(fn -> title(view) == "Ann's" end)
+      await(fn -> description(view, "one") == "Ann's one" end)
+      assert {year(view), description(view, "two")} == {"2001", "Bob's two"}
+    end
+
+    assert notice(c, a) == []
+  end
+
+  test "doesn't name a colleague who has left, or one of two", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    await(fn -> match?(["Bob changed Title" <> _ | _], notice(c, a)) end)
+    kill_live(c.b)
+    type_year(a, "1999")
+    await(fn -> match?(["Somebody else changed Title while you were away" | _], notice(c, a)) end)
+  end
+
+  defp year(view), do: view |> render() |> form_params("#article_form_form") |> get_in(~w(article year))
+
+  defp type_year(view, year) do
+    params = view |> render() |> form_params("#article_form_form") |> put_in(~w(article year), year)
+    view |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article year)))
+  end
+
+  # The session ended without Ann's page, and Bob went on
+  test "tells of what a page that was only late has too", c do
+    describe(c.a, "one", "Ann's")
+    await(fn -> description(c.b, "one") == "Ann's" end)
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    describe(c.b, "one", "Bob's")
+    release(c.a)
+    await_joined(c.a, c.article)
+
+    # A page hears of who comes and goes from another process, which has no part in the test
+    await(fn -> notice(c, c.a) != [] end)
+    assert hd(notice(c, c.a)) =~ " changed Text › Description while you were away"
+    click(c.a, "use")
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Ann's" end)
+  end
+end

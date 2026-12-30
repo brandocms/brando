@@ -25,6 +25,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       its form went on to another;
     * `:page` — what its page called its draft then, which says whether it showed
       the entry or a working copy (`Drafts.shows?/2`);
+    * `:over` — for one that a colleague's change stays in the place of, what its page
+      shows there from now on (`over/2`);
     * `:sent` — all of it as the page sent it, which is how it gets it back: a list,
       with the value and the label of a form builder's option when both were typed.
   """
@@ -85,6 +87,13 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   end
 
   def shows?(value, was), do: displayed(value) == displayed(was) or (value in [nil, false] and was == "false")
+
+  @doc "`input` where a colleague's change stays, as `SharedText.changed_since/3` and the like have it."
+  def over(input, {:by, _author, value}) do
+    shown = displayed(value)
+    # One that is a part of the value isn't told by all of that
+    Map.put(input, :over, if(is_binary(shown) and not is_map_key(input, :change), do: shown))
+  end
 
   defp displayed(nil), do: ""
   defp displayed(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")

@@ -375,6 +375,24 @@ test('what the server keeps for the editor to look at is let go of here', () => 
   assert.deepEqual(again(buffer).map(({ name }) => name), ['page[uri]'])
 })
 
+test("what a colleague has instead is shown in an input that has nothing newer", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Typed')
+  const uri = input(main, 'page[uri]', 'typed')
+  for (const field of [title, uri]) buffer.typed(field, 's:1')
+  const { inputs } = buffer.again()
+  uri.value = 'typed since'
+  const shown = []
+  const show = (field, value) => { shown.push([field.name, value]); field.value = value }
+  buffer.release(inputs.map(({ key }) => key), ['s:1', 's:1'], ['Theirs', 'theirs'], show)
+  assert.deepEqual(shown, [['page[title]', 'Theirs']])
+
+  title.value = 'Typed over it'
+  buffer.typed(title, 's:3')
+  assert.equal(buffer.again().inputs[0].was, 'Theirs')
+})
+
 test('what is typed since an input was sent stays, when the server keeps what was sent', () => {
   const main = form()
   const buffer = unstored(() => main)

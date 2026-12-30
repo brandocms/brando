@@ -242,7 +242,9 @@ first.
 A copy names its entry by a number, so an entry with `primary_key :uuid` has none.
 A page that is open gets back what was typed while it was disconnected, and
 closing it lets go of the rest. What a colleague has changed in the same place
-meanwhile stays, and yours is offered as a copy.
+meanwhile stays, and yours is kept. A notice above the form says who changed what:
+**Use mine** puts yours in, **Keep theirs** puts it away among the recovery copies,
+and **Compare** shows both, where you can choose field by field.
 
 A copy holds your own changes: the fields, rows and blocks you edited, added,
 moved or removed, values that failed validation included. What a colleague

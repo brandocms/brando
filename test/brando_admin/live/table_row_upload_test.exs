@@ -484,7 +484,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
       await_joined(second, c.page)
 
       for view <- [a, b], do: shows(view, c, unquote(left))
-      if unquote(first) == :remover, do: await(fn -> has_element?(b, "[data-testid=draft-notice]") end)
+      if unquote(first) == :remover, do: await(fn -> has_element?(b, "[data-testid=typed-over]") end)
       save_and_stay(b)
       assert saved_portraits(c) == for(name <- unquote(left), do: {name, nil})
     end

@@ -240,6 +240,13 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
 
   def loose_in(_, _, _), do: []
 
+  @doc "What the input at `address`, a row's, is called: its list, its row and itself."
+  def title(%{assigns: %{schema: schema, form_blueprint: blueprint}} = socket, address) do
+    {:leaf, list, row, name} = EntryRows.register(socket, address)
+    place = socket |> EntryRows.context() |> Recovery.place(list, row, EntryRows.user_id(socket))
+    schema |> describe(Labels.field_labels(schema, blueprint), list, name, place, nil) |> DraftPreview.loose_title()
+  end
+
   defp id({key, held}), do: Brando.Drafts.checksum(inspect({key, held.order}))
 
   defp describe(schema, labels, list, name, place, value) do
