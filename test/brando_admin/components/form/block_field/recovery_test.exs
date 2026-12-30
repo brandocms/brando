@@ -9,6 +9,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
+  alias Brando.Pages.Page
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -495,6 +498,62 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       for unasked <- [false, true],
           do: assert({[], []} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: unasked))
+    end
+  end
+
+  describe "the pictures of a gallery" do
+    setup do
+      objects = for {id, image, text} <- [{3, 20, "Saved"}, {4, 30, nil}], do: object(id, image, text)
+      data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{}}
+      ref = %Ref{id: 1, uid: "ref", name: "it", data: data, gallery_id: 9}
+      gallery = %Gallery{id: 9, config_target: "default", gallery_objects: objects}
+      {:ok, rows: [entry_block("a", 1, refs: [%{ref | gallery: gallery}])], gallery: gallery}
+    end
+
+    defp object(id, image, text), do: %GalleryObject{id: id, image_id: image, config: text && %{"alt" => text}}
+
+    # What an editor's form sends when it shows `now` in the ref where it had `was`
+    defp pictures(rows, was, now) do
+      [before, after_it] =
+        for gallery <- [was, now] do
+          %{block: block} = hd(rows)
+          ref = %{hd(block.refs) | gallery: gallery, gallery_id: gallery && gallery.id}
+          Ecto.Changeset.change(%Page.Blocks{block_id: block.id, block: %{block | refs: [ref]}})
+        end
+
+      {:ok, op} = Ops.field_op(before, after_it, "a")
+      op
+    end
+
+    defp shown(state) do
+      %{"gallery" => %{"gallery_objects" => objects}} = hd(state.diffs["a"]["block"]["refs"])
+      for object <- objects, do: {object["id"], to_string(object["image_id"]), object["config"]["alt"]}
+    end
+
+    test "one that was added comes back whole", %{rows: rows, gallery: %{gallery_objects: saved} = gallery} do
+      op = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 40, "Ann's") | saved]})
+      {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
+      assert [{nil, "40", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
+    end
+
+    test "one that is taken out and picked again is the new one, whole", %{
+      rows: rows,
+      gallery: %{gallery_objects: saved} = gallery
+    } do
+      for text <- ["Ann's", "Saved", nil] do
+        left = %{gallery | gallery_objects: tl(saved)}
+        picked = %{left | gallery_objects: [object(nil, 20, text) | tl(saved)]}
+        ops = [{pictures(rows, gallery, left), by(@ann)}, {pictures(rows, left, picked), by(@ann, 2)}]
+        {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+        assert [{nil, "20", ^text}, {4, _, _}] = shown(state)
+      end
+    end
+
+    test "in a gallery that is made new are the ones it has", %{rows: rows, gallery: gallery} do
+      new = %Gallery{config_target: "default", gallery_objects: [object(nil, 20, "Ann's")]}
+      ops = [{pictures(rows, gallery, nil), by(@ann)}, {pictures(rows, nil, new), by(@ann, 2)}]
+      {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+      assert [{nil, "20", "Ann's"}] = shown(state)
     end
   end
 
