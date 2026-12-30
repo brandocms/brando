@@ -232,6 +232,38 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     end
   end
 
+  test "a push of the entry's form is told of after the block's push before it has reached the session", c do
+    page = page_of(c.current_user, c.body, 1)
+    view = open(c.conn, page)
+    [uid] = uids(view)
+    html = render(view)
+    form = "#entry_block_form-#{uid}"
+    block = html |> form_params(form) |> put_in(text_path(), "<p>In the block</p>")
+    entry = html |> form_params("#page_form_form") |> put_in(~w(page title), "In the entry")
+    session = page |> EditSession.ref_for() |> EditSession.whereis()
+    1 = :erlang.trace(session, true, [:receive])
+
+    pushes = [
+      {form, "validate_block", Map.merge(block, %{"_target" => text_path(), "__entry_push" => "5"})},
+      {"#page_form_form", "validate", Map.merge(entry, %{"_target" => ~w(page title), "__entry_push" => "6"})}
+    ]
+
+    pushes = for {form, event, params} <- pushes, do: {cid_of(view, form), event, Plug.Conn.Query.encode(params)}
+    queue_events(view, fn push -> for {cid, event, params} <- pushes, do: push.(cid, "form", event, params) end)
+
+    assert [:op, 5, 6] = for(_ <- 1..3, do: next_told())
+  end
+
+  # The next change of a block, or number of a push, that a traced session gets
+  defp next_told do
+    receive do
+      {:trace, _session, :receive, {:"$gen_cast", {:op, _view, _field, _op, _seq, _stamp}}} -> :op
+      {:trace, _session, :receive, {:"$gen_cast", {:received, _view, number}}} when is_integer(number) -> number
+    after
+      1_000 -> nil
+    end
+  end
+
   test "typing in two fields of a block that is gone by then is offered, all of it", c do
     page = page_of(c.current_user, c.body, 2)
     view = open(c.conn, page)

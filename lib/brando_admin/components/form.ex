@@ -305,8 +305,8 @@ defmodule BrandoAdmin.Components.Form do
     if SharedText.joined?(socket, pid), do: {:ok, Drafts.stored(socket, event)}, else: {:ok, socket}
   end
 
-  # A block has taken a push of the page. The ops it gave have gone ahead of
-  # this, through the block field.
+  # A block or the form itself (`tell_received/2`) has taken a push of the page.
+  # The ops it gave have gone ahead of this, through the block field.
   def update(%{event: "push_received", number: number}, socket) do
     SharedText.received(socket, number)
     {:ok, socket}
@@ -5746,13 +5746,13 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event("shared_text", params, socket) do
     reply = SharedText.event(socket, params)
-    if number = SharedText.push_number(params), do: SharedText.received(socket, number)
+    tell_received(socket, params)
     {:reply, reply, socket}
   end
 
   def handle_event("validate", params, socket) do
     result = validate(params, socket)
-    if number = SharedText.push_number(params), do: SharedText.received(socket, number)
+    tell_received(socket, params)
     result
   end
 
@@ -8451,12 +8451,21 @@ defmodule BrandoAdmin.Components.Form do
 
   defp typing_taken(%{assigns: %{typed_in_blocks: %{fields: 0, number: number, apart: apart}}} = socket) do
     keep_typing_apart(socket, apart)
-    if number, do: SharedText.received(socket, number)
+    tell_received(socket, %{"push" => number})
     socket = assign(socket, :typed_in_blocks, nil)
     if apart == [], do: socket, else: Drafts.refresh(socket)
   end
 
   defp typing_taken(socket), do: socket
+
+  # The number of a push whose changes the session has by now. The changes of a
+  # push before it, to a block, can still be on their way there through the block
+  # field, so this goes after them, the way a block's own number does
+  # (`Block.Events`).
+  defp tell_received(socket, params) do
+    if number = SharedText.push_number(params),
+      do: send_update(__MODULE__, id: socket.assigns.id, event: "push_received", number: number)
+  end
 
   defp keep_typing_apart(_socket, []), do: :ok
 
