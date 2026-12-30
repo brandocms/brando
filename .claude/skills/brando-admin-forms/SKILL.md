@@ -248,7 +248,8 @@ its changes reach the session as registers or block ops.
    which has to start with the entry's or the block's, and the keys of the rows
    it is in (`SubformHelpers.row_attrs/2` on the element around a row's inputs),
    for which `TypedInput.place/3` finds the registers. A row without a key is
-   told by nothing, so its typing is kept apart; a card's inputs, all
+   told by nothing, so its typing is kept apart, as is that in an item of a list
+   that is one value; a card's inputs, all
    named `transformer_item[…]`, go by the list and the row the card is of
    (`data-list`, `data-card`). Any other input isn't held. Each push has a
    number (`__entry_push`); `b:recovery` says up to which one everything is
@@ -259,8 +260,11 @@ its changes reach the session as registers or block ops.
    `TransformerFields` does. Passwords and files are never held. A value the
    server keeps nowhere (refused rich text, a redacted field) is named back in
    `keep`. Typing that can't go into the form is kept apart in a draft
-   (`Drafts.keep_apart/2`). The page lets go of what that stored (`forget`), and
-   gets the rest back to `hold`: never tell it to let go of anything else.
+   (`Drafts.keep_apart/2`). The page lets go of what that stored (`forget`, with
+   the `stamps` it had, as it can have been typed in since), and gets the rest
+   back to `hold`, which it sends again after a while: never tell it to let go of
+   anything else. A push that isn't all it holds says `part`. Don't lead the page
+   anywhere on one: ask for the rest (`release: true`).
 3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
    `"recover_form"`, which takes nothing else from the form but review
    ticks, and sends what it holds as `"unstored"`. Both wait
@@ -269,7 +273,9 @@ its changes reach the session as registers or block ops.
    fresh visit is asked, but not about a draft a session with somebody in it
    works on (`EditSession.writes?/2`). The name says which content the page was
    opened on. When an environment copy has replaced that, what the page typed is
-   kept for review and applied nowhere (`Drafts.content_of/2`).
+   kept for review and applied nowhere (`Drafts.content_of/2`). An input that was
+   typed in another entry than the form shows, as a settings screen's in another
+   language, says so (`entry`), and is kept for that one.
 4. Restoring makes the edits again as ordinary changes by the editor
    (`restore_draft/3`), never by patching the changeset. The draft is taken for
    the session first (`Brando.Drafts.take/2`), and each edit leaves it when the
