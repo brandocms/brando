@@ -57,6 +57,8 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 | `lib/brando_admin/components/form/block/render.ex` | `Block.Render`: block markup, `block/1` with its `carried_config` |
 | `lib/brando_admin/components/form/block_field/ops.ex` | `BlockField.Ops`: the pure op reducer and materialization |
 | `lib/brando_admin/components/form/block_field/replica.ex` | `BlockField.Replica`: the field's replica of the edit session |
+| `lib/brando_admin/components/form/block_field/settlement.ex` | `BlockField.Settlement`: what a save left unsaved, made again |
+| `lib/brando_admin/components/form/block_field/own_work.ex` | `BlockField.OwnWork`: one account's part of that |
 | `lib/brando/edit_session.ex` | `Brando.EditSession`: one process per open entry, orders and broadcasts ops |
 | `lib/brando_admin/components/form/block_field/module_picker.ex` | Module picker modal |
 
@@ -337,7 +339,7 @@ Form sends: send_update(BlockField, event: "fetch_root_blocks", tag: :save)
     (Ops.materialize_root/2) — no messages to blocks, no collection cascade
   → send_update(form_cid, event: "provide_root_blocks", ...)
 ```
-After the save completes, `reload_all_blocks/2` hands mounted roots a fresh form via
+After the save completes, `reload_all_blocks/3` hands mounted roots a fresh form via
 the `replace_form` cascade, so blocks stop diffing against pre-save nil-id data. It skips
 a root only when `holds_persisted?/2` proves its mounted form already equals the saved row
 (no store diff in its subtree, seeded row and materialized state both snapshot-equal to the
@@ -475,10 +477,11 @@ not recoverable here — and is usually already lost by the next keystroke,
 disconnect or not.
 
 ### JS Hook (`BlockField/index.js`)
-1. **`disconnected()`**: Captures all block form data from DOM (`FormData` → nested params), root UIDs, and `childOrder` (parent uid → ordered child uids, read off the `data-parent_uid` wrappers) to `sessionStorage`, with a `savedAt` stamp
+1. **`disconnected()`**: Captures all block form data from DOM (`FormData` → nested params), root UIDs, and `childOrder` (parent uid → ordered child uids, read off the `data-parent_uid` wrappers) to `sessionStorage`, with a `savedAt` stamp, and again on every edit until it is connected again
 2. **`reconnected()`**: Reads from sessionStorage, compares stored UIDs vs current DOM UIDs, sends `recover_blocks` with the missing roots **and their whole child subtree**. `mounted()` does no recovery — recovery is a reconnect concern, not a mount concern (it only registers the handed-upload listener for `MediaDrop`)
 3. Storage key is `brando:block-recovery:{entry-id}:{element-id}`; snapshots older than the TTL are discarded unread
 4. The snapshot is removed **only** after the server replies, never before the push — it is the sole copy of blocks that exist nowhere else
+5. A new entry's blocks are in its creation's session, which outlives the LiveView by the session's grace. The page's own `validate` names the creation (`__entry_creation`), and the blocks come back with the join, after LiveView has replayed the forms the page had. What was typed while the connection was down is therefore sent again from the snapshot, as `validate_block`, to the blocks that are back (`replayBlockForms`)
 
 ### Server Handler (`block_field.ex: handle_event("recover_blocks")`)
 1. Receives `rootUids`, `missingUids`, `forms` (params keyed by form ID), `childOrder`.
@@ -759,7 +762,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `Block.resolve_ref_association/4` (display-media resolution),
   `Block.push_image_editor_init/3` (image editor from blocks).
 - **Multi-user editing goes through the entry's edit session** (`Brando.EditSession`,
-  one process per open entry, Livebook's model). Each BlockField's store is a replica
+  one process per open entry, Livebook's model). No block is edited outside a session: a
+  new entry and a revision's working copy have one of their own (`:private_session` on the
+  Form, `SharedText.session_ref/1`), whose key names the creation or the copy. Each BlockField's store is a replica
   (`BlockField.Replica`): BlockField's `apply_block_op/3` applies a local op at once, records
   it as pending (`Replica.local/2`) and casts it to the session, which applies it with the SAME reducer, gives it a revision and broadcasts it;
   other editors' ops arrive as `{:edit_session, field, message}` (routed by the form
@@ -770,26 +775,32 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   in (`@local_focus`) is refreshed without re-booting the focused input
   (`remount_js: :skip_focused`) and once more when they leave the field. Save, preview, share and recovery copies
   read `EditSession.fetch/3`; after a save the BlockField hands the saved rows to
-  `EditSession.rebase/4`, which replays only the ops that arrived during the save and moves
-  every replica onto the new rows. A revision loaded as a working copy (revisions drawer,
+  `EditSession.rebase/5`, which replays the ops that arrived during the save, over what the
+  save left (below), and moves every replica onto the new rows. A first save does the same in the
+  creation's session and then joins the entry's with what is left (`reload_state/4`). A revision loaded as a working copy (revisions drawer,
   Form `:load_working_copy`) is unsaved CHANGES on top of the current rows — never the
   form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
   saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
-  `restore_draft/3` (blocks the entry lost come back with fresh uids). The BlockField lets
-  its replica go (no `:DOWN` rejoin) and calls `EditSession.detach/2`, which marks the
-  session's revision; when that editor then writes the entry (activation, or a save, whose
-  rejoin rebases even when the rows' ids did not change), the rebase keeps only ops after
-  the mark instead of carrying the replaced work back. A synchronized translation's pending
+  `restore_draft/4` (blocks the entry lost come back with fresh uids). The Form and its
+  BlockFields leave the entry's session for the copy's (`SharedText.open_copy/2`,
+  `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
+  the ids of those operations (`:replaced`, their checksums in a recovery copy), never with
+  a process or a revision number of the session: a reload or another tab taking over has the
+  same boundary. A server restart does not for the blocks: a colleague's page sends its
+  changes again as new operations, which count as made since. When the copy is saved, or its revision activated,
+  `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
+  others have done since stays, on the rows the copy wrote. Its save settles in both
+  sessions from the one write: what it left goes in a recovery copy of its own. A synchronized translation's pending
   version arrives as `restore_draft` with `source: :translation` and is carried onto the
   field (`{:carry, ...}`) whatever it holds: only the form that took the version for the
   session sends it (`EditSession.take_version/3` → `{:load, id}`); a form joining a session
   that holds a version loads its entry fields alone. Do not bring back a per-field "joined
   with work" skip. Anything that replaces the editor's blocks
-  wholesale must go through the session as ops or detach like this — never leave the
-  session holding work the editor no longer shows. Writes outside the editor (Assistant apply, revision
+  wholesale must go through the session as ops or get a private session like this — never
+  leave the session holding work the editor no longer shows. Writes outside the editor (Assistant apply, revision
   activation in `Revisions.set_entry_to_revision`, content transfer, stale-block upgrades in
   `Brando.Content.StaleBlocks`) call
-  `EditSession.sync_saved/1` (`Ops.carry/3`), which waits for the surrounding
+  `EditSession.sync_saved/2` (`Ops.carry/4`), which waits for the surrounding
   `Brando.Repo.transaction/2` to commit (`Brando.Repo.after_commit/1`) and is dropped on
   rollback — never sync from uncommitted rows. A rebase that reloads the Form's rows while a
   save has collected its blocks but not written them makes the Form collect again
@@ -812,10 +823,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   conflicts explicit, never drop work silently. The session groups the conflicts by the
   top-most block the write removed (`group`) and asks ONE editor per group to bring back
   everything under it as one copy, `<group>-kept` (`rescues` in the rebase message): an
-  editor here who changed them (it keeps each editor's changed uids, `Ops.op_uids/1`, also
-  after they leave), else any editor here (`orphan?`). Excluded: a dead process, a read-only
+  editor here whose work is in them (`Ops.authors`), else any editor here (`orphan?`). The
+  copy keeps everybody's authorship, whoever inserts it. Excluded: a dead process, a read-only
   editor, and the caller whose replica moves on with the reply (a join, the replica's own
-  `EditSession.rebase(..., replica: true)`) — but NOT the process behind `sync_saved/1`,
+  `EditSession.rebase(..., replica: true)`) — but NOT the process behind `sync_saved/2`,
   whose block fields see the broadcast (activating a revision from one's own drawer).
   Every replica computes its payload; the rescuer inserts, then calls
   `EditSession.rescued/3`; the session confirms from its state (the copy is there,
@@ -832,9 +843,40 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   ancestors in between come back as `-kept` shells holding only the path to it, and with no
   surviving ancestor the top shell is a root — a child is never brought back as a root on
   its own. Applying a recovery copy is a `{:carry, carried, base}` op (two `Ops` states) over the
-  session state, not a state replacement. Editors without `:update` on the entry join
-  read-only (the session refuses their ops). Ops must stay pure: the session and every
-  replica must reach the same state from the same ops.
+  session state, not a state replacement. Editors without `:update` on the entry (`:create`
+  on the type while it is new, `Boundary.may_edit?/2`) join read-only: the session refuses
+  their ops, the blocks go back to what it holds, and they are told. Ops must stay pure: the
+  session and every replica must reach the same state from the same ops.
+- **Every change has an author.** `Ops.authors` holds, per block, who last changed each
+  field, its place, its insertion or its removal, and with which operation
+  (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).
+  The reducer writes them with the change (`Ops.apply_op/3`), so nothing beside the store can
+  disagree with it, and delete and undo, moves, renames, a carry onto new rows and a rescue
+  take them along. Pass `by` with every op: `nil` marks nothing, and is for replays that put
+  the authors in themselves. A change nobody made (a pending translation that was loaded) has
+  an operation without an account. Text the session merged names everyone who typed in it. Do
+  not keep a second record of who changed what.
+- **A save settles a change by proof** (`BlockField.Settlement`): the write asked for it, the
+  context returned it, and the rows still have it once the callbacks have run. What a guard
+  put back for this account, a context dropped or a callback replaced stays pending, with its
+  authors, in the session and in the saver's own recovery copy when the form closes. Another
+  value than the one asked for is the context's own, and settles it. Places are told as values
+  are. A context that gives the entry back without its blocks says nothing: what the write asked
+  for stands in for them. What stays pending is made
+  again as the ops an editor sends. A move is stored with new rows, so a moved block's changes are
+  looked for by the names its rows keep (`Ops.with_lasting_names/2`), not by the ids they had.
+  Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
+  (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). Work whose block, or the parent it was put
+  in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).
+- **What goes in a copy of one account's is told leaf by leaf** (`BlockField.OwnWork`), never by
+  the op or the block it is in: nothing else may decide what of the unsaved work somebody gets to
+  see. What is somebody else's comes along only where the account's own needs it: what says which
+  block or row it is in and of what kind, the kind of a ref's data, the new block it was put in,
+  and where a block went that was in one the account removed. New content in a block, or a new
+  change to it, goes in `own_work_sweep_test.exs`, which checks every kind against every change by
+  two accounts. Other tests: `test/brando_admin/live/block_settlement_test.exs`,
+  `unsaved_block_moves_test.exs` and `working_copy_session_test.exs` there;
+  `Brando.TwoArticleEditors` puts a test in the article's context.
 - **An event sends the fields it changed**: `Block.assign_block_form/2` compares the
   block's form before and after (`Ops.field_op/5`) and emits `{:set_field, uid, path,
   value, rev}` for one changed leaf, `{:set_fields, uid, [{path, value}], rev}` for
@@ -887,8 +929,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   two inserts at one place both land there. Saves still write the integer `sequence`
   from list order; there is no key column.
 - **Delete undo is store replay**: local deletes stash `Ops.bin_snapshot/2` (structure +
-  diffs + statuses + db ids + keys + location) BEFORE the delete op; undo replays it as a
-  `{:restore, snapshot}` op — restored roots mount fresh from a re-materialized seed form,
+  diffs + statuses + db ids + keys + location) BEFORE the delete op; the state keeps its own
+  (`Ops.bins`), which wins on a restore, as a save may have given the rows ids in between.
+  Undo replays it as a `{:restore, snapshot}` op — restored roots mount fresh from a re-materialized seed form,
   restored children reach their mounted root via the `replace_form` cascade. The op reaches
   the other editors through the session (a uid left in a remote `deleted` list would kill
   the rows again on that editor's save); the bin clears on save (stashed db ids go stale).

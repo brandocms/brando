@@ -171,8 +171,8 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert Keyword.has_key?(form_assigns(b).form.source.errors, :title)
   end
 
-  # A revision loaded as a working copy left the edit session: its blocks
-  # are in the copy alone, and the tab that takes over restores it whole.
+  # A revision loaded as a working copy is in a session of its own: the tab
+  # that takes over restores it whole, into another.
   test "a revision's working copy goes over as a working copy", c do
     entry = Page |> Brando.Repo.get!(c.page.id) |> Brando.Repo.preload(Brando.Blueprint.preloads_for(Page))
     {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
@@ -185,7 +185,8 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     take_over(b, c.a)
 
     await(fn -> form_assigns(b).working_copy == revision.revision end)
-    assert form_assigns(b).blocks_detached?
+    assert "copy-" <> _ = form_assigns(b).private_session
+    assert form_assigns(b).private_session != form_assigns(c.a).private_session
   end
 
   test "Take editing back goes the other way", c do

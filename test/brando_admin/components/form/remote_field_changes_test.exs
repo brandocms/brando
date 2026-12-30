@@ -49,7 +49,6 @@ defmodule BrandoAdmin.Components.Form.RemoteFieldChangesTest do
       form: Component.to_form(Changeset.change(entry), as: singular),
       # The page's picture is in the meta drawer
       has_meta?: true,
-      blocks_detached?: false,
       tiptap_epoch: "mounted-form",
       dirty_fields: [],
       live_preview_active?: false,

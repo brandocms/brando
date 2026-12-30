@@ -1,0 +1,594 @@
+defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
+  # What a save leaves pending in lists, places and new blocks, from the rows
+  # before it, the ones it asked for, the ones the context returned and the ones
+  # that are stored. test/brando_admin/live/block_settlement_test.exs has the
+  # same through real forms.
+  use ExUnit.Case, async: true
+
+  alias Brando.Content.Block
+  alias Brando.Content.BlockIdentifier
+  alias Brando.Content.BlockIdentity
+  alias Brando.Content.Ref
+  alias Brando.Content.TableRow
+  alias Brando.Content.Var
+  alias Brando.EditSession.Data
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
+  alias Brando.Villain.Blocks.GalleryBlock
+  alias Brando.Villain.Blocks.GalleryObjectOverride
+  alias Brando.Villain.Blocks.TextBlock
+  alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias Ecto.Changeset
+
+  defp entry_block(uid, id, opts \\ []), do: %{id: id, block: block(uid, id * 10, opts)}
+
+  defp block(uid, id, opts) do
+    struct(
+      %Block{uid: uid, id: id, type: :module, children: [], refs: [], vars: [], table_rows: [], block_identifiers: []},
+      opts
+    )
+  end
+
+  # A table row by its id and sync uid, with one cell
+  defp row({id, sync_uid, value}) do
+    var = %Var{id: id && id * 100, key: "name", type: :string, value: value}
+    %TableRow{id: id, sync_uid: sync_uid, vars: [var]}
+  end
+
+  defp table(rows), do: [entry_block("a", 1, table_rows: Enum.map(rows, &row/1))]
+
+  defp by(who, n \\ 1), do: Authors.operation(who, :default, "#{who}:#{n}")
+
+  defp apply_all(state, ops) do
+    Enum.reduce(ops, state, fn {op, by}, state ->
+      {:ok, state} = Ops.apply_op(state, op, by)
+      state
+    end)
+  end
+
+  # The session after a save that asked for `asked`, was given `returned` back
+  # and finds `stored`
+  defp after_save(ops, before, asked, returned, stored) do
+    collected = before |> Ops.from_entry_blocks() |> apply_all(ops)
+    save = %{before: before, changesets: Enum.map(asked, &%Changeset{data: &1, action: :update}), returned: returned}
+    left = Settlement.after_save(collected, save, stored)
+    {left, Settlement.state(stored, left)}
+  end
+
+  defp who(state, uid), do: state |> Ops.marks(uid) |> Authors.accounts() |> Enum.sort()
+
+  # The rows the next save writes: names and cells
+  defp rows(state) do
+    {:ok, params} = Ops.materialize_root(state, "a")
+
+    for row <- get_in(params, ["block", "table_rows"]) || [],
+        do: {row["id"] || row["sync_uid"], row["vars"] && hd(row["vars"])["value"]}
+  end
+
+  defp params(rows), do: Ops.block_params(block("a", 10, table_rows: Enum.map(rows, &row/1)))["table_rows"]
+  defp list(before, now), do: {:set_field, "a", ["block", "table_rows"], {:list, params(before), params(now)}, nil}
+
+  defp cell(name, value) do
+    path = ["block", {:at, "table_rows", name, []}, {:at, "vars", {"key", "name"}, [%{"key" => "name"}]}, "value"]
+    {:set_field, "a", path, value, nil}
+  end
+
+  @ann {1, "r1", "Ann"}
+  @bob {2, "r2", "Bob"}
+  @new {nil, "new", "New"}
+
+  describe "the rows of a list" do
+    test "an added one the context leaves out is added again, beside one another write added" do
+      {left, state} =
+        after_save(
+          [{list([@ann], [@ann, @new]), by(:ann)}],
+          table([@ann]),
+          table([@ann, @new]),
+          table([@ann]),
+          table([@ann, @bob])
+        )
+
+      assert [_] = left
+      assert [{1, _}, {2, _}, {"new", "New"}] = rows(state)
+      assert who(state, "a") == [:ann]
+    end
+
+    test "a removed one the context keeps is removed again" do
+      {_left, state} =
+        after_save(
+          [{list([@ann, @bob], [@bob]), by(:ann)}],
+          table([@ann, @bob]),
+          table([@bob]),
+          table([@ann, @bob]),
+          table([@ann, @bob])
+        )
+
+      assert [{2, _}] = rows(state)
+      assert who(state, "a") == [:ann]
+    end
+
+    test "each cell is told by itself" do
+      ops = [{cell({"id", 1}, "By Ann"), by(:ann)}, {cell({"id", 2}, "By Bob"), by(:bob)}]
+      stored = table([{1, "r1", "By Ann"}, @bob])
+      asked = table([{1, "r1", "By Ann"}, {2, "r2", "By Bob"}])
+      {left, state} = after_save(ops, table([@ann, @bob]), asked, stored, stored)
+
+      assert [_] = left
+      assert List.last(rows(state)) == {2, "By Bob"}
+      assert who(state, "a") == [:bob]
+    end
+
+    test "an added one keeps what somebody else put in it" do
+      ops = [{list([@ann], [@ann, @new]), by(:ann)}, {cell({"sync_uid", "new"}, "By Bob"), by(:bob)}]
+
+      {_left, state} =
+        after_save(ops, table([@ann]), table([@ann, {nil, "new", "By Bob"}]), table([@ann]), table([@ann]))
+
+      assert List.last(rows(state)) == {"new", "By Bob"}
+      assert who(state, "a") == [:ann, :bob]
+    end
+
+    test "one that is stored without its cell has that left alone" do
+      stored = table([@ann, {3, "new", nil}])
+
+      {_left, state} =
+        after_save([{list([@ann], [@ann, @new]), by(:ann)}], table([@ann]), table([@ann, @new]), stored, stored)
+
+      assert List.last(rows(state)) == {3, "New"}
+      assert who(state, "a") == [:ann]
+    end
+
+    test "all of it stored leaves nothing" do
+      stored = table([@bob, @ann, {3, "new", "New"}])
+      ops = [{list([@ann, @bob], [@bob, @ann, @new]), by(:ann)}]
+      assert {[], _state} = after_save(ops, table([@ann, @bob]), table([@bob, @ann, @new]), stored, stored)
+    end
+  end
+
+  describe "where a block is" do
+    defp tree(children), do: [entry_block("a", 1, children: Enum.map(children, &block(&1, 50, [])))]
+
+    test "is still to be saved when the order is the one from before" do
+      {left, state} =
+        after_save(
+          [{{:reorder_children, "a", ~w(y z x)}, by(:ann)}],
+          tree(~w(x y z)),
+          tree(~w(y z x)),
+          tree(~w(x y z)),
+          tree(~w(x y z))
+        )
+
+      assert [_] = left
+      assert state.child_order["a"] == ~w(y z x)
+      assert who(state, "x") == [:ann]
+    end
+
+    test "is the context's to decide when it puts them in an order of its own" do
+      stored = tree(~w(z y x))
+
+      assert {[], _state} =
+               after_save(
+                 [{{:reorder_children, "a", ~w(y z x)}, by(:ann)}],
+                 tree(~w(x y z)),
+                 tree(~w(y z x)),
+                 stored,
+                 stored
+               )
+    end
+
+    test "under another parent goes back there, with its author" do
+      before = two(~w(x y), [])
+      asked = two(~w(y), ~w(x))
+      {left, state} = after_save([{drag(before, "x", "b"), by(:bob)}], before, asked, before, before)
+
+      assert [{{:move_to_parent, "x", "b", :end, %{rel_ids: _, row_order: _}}, _}] = left
+      assert {state.parents["x"], state.child_order["a"]} == {"b", ["y"]}
+      assert who(state, "x") == [:bob]
+    end
+
+    test "is what the context gave back, not what a callback made of it since" do
+      root = &Enum.map(&1, fn uid -> entry_block(uid, String.to_charlist(uid) |> hd()) end)
+      returned = root.(~w(c a b))
+      stored = root.(~w(b a c))
+      {left, state} = after_save([{{:move, "c", 0}, by(:ann)}], root.(~w(a b c)), returned, returned, stored)
+      assert [{{:reorder, ~w(c b a)}, _}] = left
+      assert {state.order, who(state, "c")} == {~w(c b a), [:ann]}
+      # stored as it was given back, it is settled
+      assert {[], _state} = after_save([{{:move, "c", 0}, by(:ann)}], root.(~w(a b c)), returned, returned, returned)
+
+      before = two(~w(x y), []) ++ [entry_block("c", 3)]
+      asked = two(~w(y), ~w(x)) ++ [entry_block("c", 3)]
+      stored = two(~w(y), []) ++ [entry_block("c", 3, children: [block("x", 50, [])])]
+      {_left, state} = after_save([{drag(before, "x", "b"), by(:ann)}], before, asked, asked, stored)
+      assert state.parents["x"] == "b"
+    end
+
+    test "is not proven by the blocks others added beside it" do
+      root = &Enum.map(&1, fn uid -> entry_block(uid, String.to_charlist(uid) |> hd()) end)
+      ops = [{{:move, "b", 0}, by(:ann)}, {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob)}]
+      stored = root.(~w(a b n))
+      {_left, state} = after_save(ops, root.(~w(a b)), root.(~w(b a n)), stored, stored)
+      assert {state.order, who(state, "b")} == {~w(b a n), [:ann]}
+    end
+
+    # A context gives back the entry it wrote with its blocks in the order they
+    # were sent in
+    test "is where the context's own sequence puts it" do
+      in_places = &[entry_block("a", 1, children: for({uid, n} <- &1, do: block(to_string(uid), 50, sequence: n)))]
+      returned = in_places.(y: 1, x: 0)
+      ops = [{{:reorder_children, "a", ~w(y x)}, by(:ann)}]
+      before = in_places.(x: 0, y: 1)
+      assert {[_], _} = after_save(ops, before, in_places.(y: 0, x: 1), returned, before)
+      # its own order, when it is another one than before
+      three = in_places.(x: 0, y: 1, z: 2)
+      own = in_places.(y: 1, z: 0, x: 2)
+      stored = in_places.(z: 0, y: 1, x: 2)
+      ops = [{{:reorder_children, "a", ~w(y z x)}, by(:ann)}]
+      assert {[], _} = after_save(ops, three, in_places.(y: 0, z: 1, x: 2), own, stored)
+    end
+  end
+
+  # The blocks `a` and `b` with these under them
+  defp two(a, b) do
+    for {uid, id, children} <- [{"a", 1, a}, {"b", 2, b}],
+        do: entry_block(uid, id, children: Enum.map(children, &block(&1, 50, [])))
+  end
+
+  # What the editor sends for a saved block dragged to another parent
+  defp drag(rows, uid, parent),
+    do: {:move_to_parent, uid, parent, :end, rows |> BlockIdentity.index() |> Map.fetch!(uid) |> Ops.saved_names()}
+
+  describe "a block dragged to another parent" do
+    defp full(uid, id, text) do
+      data = %TextBlock{type: "text", data: %TextBlock.Data{text: text}}
+      block(uid, id, refs: [%Ref{id: id, uid: uid <> "-ref", name: "body", data: data}])
+    end
+
+    defp text(state, uid) do
+      {:ok, params} = Ops.materialize_child(state, uid)
+      get_in(params, ["refs", Access.at(0), "data", "data", "text"])
+    end
+
+    defp set_text(uid, name, value),
+      do: {:set_field, uid, [{:at, "refs", name, [Map.new([name])]}, "data", "data", "text"], value, nil}
+
+    setup do
+      child = full("child", 60, "Under x")
+      x = %{full("x", 50, "Stored") | children: [child]}
+      rows = [entry_block("a", 1, children: [x]), entry_block("b", 2)]
+      %{rows: rows, drag: drag(rows, "x", "b")}
+    end
+
+    # What it holds is not in the move: whoever writes it has that from its row
+    test "has what was changed in it, whoever did, and not what the copy replaced", %{rows: rows, drag: drag} do
+      ops = [
+        {set_text("x", {"id", 50}, "Replaced"), by(:ann, 1)},
+        {drag, by(:bob, 1)},
+        {set_text("child", {"uid", "child-ref"}, "By Bob"), by(:bob, 2)},
+        {{:set_field, "x", ["anchor"], "by-cat", nil}, by(:cat, 1)}
+      ]
+
+      state = after_copy(ops, ["ann:1"], rows, rows)
+      assert {state.child_order["b"], state.child_order["x"]} == {["x"], ["child"]}
+      assert {text(state, "x"), text(state, "child"), state.diffs["x"]["anchor"]} == {nil, "By Bob", "by-cat"}
+      assert {who(state, "x"), who(state, "child")} == {[:bob, :cat], [:bob]}
+    end
+
+    test "keeps the pictures somebody chose for a gallery in it" do
+      object = &%GalleryObject{id: &1, image_id: &1 * 10, sequence: &2}
+      gallery = %Gallery{id: 9, gallery_objects: [object.(1, 0), object.(2, 1)]}
+      ref = %Ref{id: 50, uid: "x-ref", name: "gallery", gallery_id: 9, gallery: gallery}
+      rows = [entry_block("a", 1, children: [block("x", 50, refs: [ref])]), entry_block("b", 2)]
+      path = [{:at, "refs", {"id", 50}, [%{"id" => 50}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+      [one, two] = for {id, image} <- [{1, 10}, {2, 20}], do: %{"id" => id, "image_id" => image}
+      change = {:set_field, "x", path, {:list, [one, two], [two, %{"image_id" => 30}]}, nil}
+
+      state = after_copy([{drag(rows, "x", "b"), by(:bob)}, {change, by(:ann)}], [], rows, rows)
+      {:ok, %{"refs" => [%{"gallery" => %{"gallery_objects" => objects}}]}} = Ops.materialize_child(state, "x")
+      assert Enum.map(objects, &(&1["id"] || &1["image_id"])) == [2, 30]
+    end
+
+    # Its rows are new ones there, whatever they are called in what is unsaved
+    test "has what a context left out of it, when the move itself is stored", %{rows: rows, drag: drag} do
+      ops = [
+        {set_text("x", {"id", 50}, "By Ann"), by(:ann)},
+        {drag, by(:bob)},
+        {{:set_field, "x", ["anchor"], "by-cat", nil}, by(:cat)}
+      ]
+
+      there = fn text, anchor, id ->
+        [entry_block("a", 1), entry_block("b", 2, children: [%{full("x", id, text) | anchor: anchor, children: []}])]
+      end
+
+      stored = there.("Stored", "by-cat", 70)
+      {left, state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
+      assert [{{:set_field, "x", [{:at, "refs", {"id", 70}, _} | _], "By Ann", nil}, authors}] = left
+      assert {text(state, "x"), who(state, "x")} == {"By Ann", [:ann]}
+
+      # nobody has replaced it since: the session has it by the name it had
+      session = rows |> Ops.from_entry_blocks() |> apply_all(ops)
+      assert Ops.pending?(session, authors, Ops.from_entry_blocks(stored))
+      # and nothing is left when it is stored
+      stored = there.("By Ann", "by-cat", 70)
+      assert {[], _state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
+    end
+
+    test "is not removed with the block it was dragged out of", %{rows: rows, drag: drag} do
+      state = after_copy([{drag, by(:bob, 1)}, {{:delete, "a"}, by(:bob, 2)}], [], rows, rows)
+      assert {state.order, state.deleted, state.child_order["b"]} == {["b"], ["a"], ["x"]}
+      # nor when the copy replaced the drag, and the removal is all that is left
+      state = after_copy([{drag, by(:bob, 1)}, {{:delete, "a"}, by(:bob, 2)}], ["bob:1"], rows, rows)
+      assert {state.order, state.deleted, state.child_order["b"]} == {["b"], ["a"], ["x"]}
+    end
+
+    test "goes into a new block with the block", %{rows: rows} do
+      ops = [
+        {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)},
+        {drag(rows, "x", "n"), by(:bob, 2)},
+        {set_text("x", {"id", 50}, "By Ann"), by(:ann)}
+      ]
+
+      state = after_copy(ops, [], rows, rows)
+      assert {state.child_order["n"], state.child_order["a"], text(state, "x")} == {["x"], [], "By Ann"}
+      # the context left out the new block, and with it the one that was moved
+      # there: that is a new one too now, with all it held
+      stored = [entry_block("a", 1), entry_block("b", 2)]
+      {_left, state} = after_save(ops, rows, stored, stored, stored)
+      assert {state.child_order["n"], text(state, "x"), text(state, "child")} == {["x"], "By Ann", "Under x"}
+      assert {who(state, "x"), who(state, "child"), state.statuses["x"]} == {[:ann, :bob], [], :inserted}
+    end
+  end
+
+  # Work whose block, or the one it was put in, the rows do not have: the
+  # session answers with the blocks it could not make it again for, which their
+  # editors bring back (`Brando.EditSession`)
+  describe "in the session, work with no place in the rows" do
+    defp rebased(ops, replaced, base, rows) do
+      base = Ops.from_entry_blocks(base)
+      {:seeded, data} = Data.join(Data.new(1), :blocks, base, base)
+
+      data =
+        Enum.reduce(ops, data, fn {op, by}, data ->
+          {:ok, data} = Data.apply_op(data, :blocks, op, nil, by)
+          data
+        end)
+
+      left = data |> Data.state(:blocks) |> Settlement.after_copy(replaced, base, rows)
+      data = Data.mark_save(data, :blocks, :saver, 0)
+      {:ok, data, conflicts} = Data.rebase(data, :blocks, Ops.from_entry_blocks(rows), {:client, :saver}, 0, left)
+      {Data.state(data, :blocks), Enum.sort(conflicts)}
+    end
+
+    test "is named: a change in a root" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      change = {:set_field, "a", ["block", "description"], "By Bob", nil}
+      assert {_state, ["a"]} = rebased([{change, by(:bob)}], [], rows, tl(rows))
+      # not one the copy replaced
+      assert {_state, []} = rebased([{change, by(:bob)}], ["bob:1"], rows, tl(rows))
+    end
+
+    test "is named: a new block in one that is gone" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+
+      ops = [
+        {{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)},
+        {{:insert_child, "n", "in-n", :end, %{"uid" => "in-n"}}, by(:bob, 2)},
+        {{:insert_child, "a", "in-a", :end, %{"uid" => "in-a"}}, by(:bob, 3)}
+      ]
+
+      assert {state, ["in-n"]} = rebased(ops, ["bob:1"], rows, rows)
+      assert state.child_order["a"] == ["in-a"]
+      assert {_state, ["in-a", "in-n"]} = rebased(ops, ["bob:1"], rows, tl(rows))
+    end
+
+    test "is named: a block moved into one that is gone, or that is gone itself" do
+      rows = two(~w(x), []) ++ [entry_block("c", 3)]
+      ops = [{drag(rows, "x", "b"), by(:bob)}]
+      assert {%{parents: %{"x" => "a"}}, ["x"]} = rebased(ops, [], rows, two(~w(x), []) |> List.delete_at(1))
+      assert {_state, ["x"]} = rebased(ops, [], rows, two([], []))
+    end
+
+    test "is named: a block that is gone, moved into a new one" do
+      rows = two(~w(x), [])
+      ops = [{{:insert, "n", :end, %{"block" => %{"uid" => "n"}}}, by(:bob, 1)}, {drag(rows, "x", "n"), by(:bob, 2)}]
+      assert {%{order: ~w(a b n), parents: parents}, ["x"]} = rebased(ops, [], rows, two([], []))
+      assert parents == %{}
+    end
+  end
+
+  describe "a context that gives the entry back without its blocks" do
+    @described {:set_field, "a", ["block", "description"], "Y", nil}
+
+    test "proves what is stored as it was asked for" do
+      before = [entry_block("a", 1, description: "X"), entry_block("b", 2)]
+      asked = [entry_block("a", 1, description: "Y"), entry_block("b", 2)]
+
+      for returned <- [%Ecto.Association.NotLoaded{}, Enum.map(asked, &%{&1 | block: %Ecto.Association.NotLoaded{}})] do
+        assert {[], _state} = after_save([{@described, by(:ann)}], before, asked, returned, asked)
+        # a callback's own value is no answer to hers
+        stored = [entry_block("a", 1, description: "Z"), entry_block("b", 2)]
+        {_left, state} = after_save([{@described, by(:ann)}], before, asked, returned, stored)
+        assert {state.diffs["a"]["block"]["description"], who(state, "a")} == {"Y", [:ann]}
+      end
+    end
+
+    test "nor with some of what is in them" do
+      ref = &%Ref{id: 5, uid: "r", name: "body", data: %TextBlock{type: "text", data: %TextBlock.Data{text: &1}}}
+      rows = &[entry_block("a", 1, refs: [ref.(&1)])]
+      path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, "data", "data", "text"]
+      returned = [entry_block("a", 1, refs: %Ecto.Association.NotLoaded{})]
+      change = {:set_field, "a", path, "Y", nil}
+      assert {[], _state} = after_save([{change, by(:ann)}], rows.("X"), rows.("Y"), returned, rows.("Y"))
+    end
+
+    test "proves the place of a block too" do
+      before = tree(~w(x y z))
+      asked = tree(~w(y z x))
+      ops = [{{:reorder_children, "a", ~w(y z x)}, by(:ann)}]
+      assert {[], _state} = after_save(ops, before, asked, nil, asked)
+      assert {[_], _state} = after_save(ops, before, asked, nil, tree(~w(z y x)))
+    end
+  end
+
+  test "a region under its new name is settled, though what allowed it is never stored" do
+    slot = &block("s", 50, type: :slot, slot_kind: :region, slot_name: &1, slot_remap: &2)
+    before = [entry_block("a", 1, children: [slot.("old", nil)])]
+    asked = [entry_block("a", 1, children: [slot.("new", "token")])]
+    stored = [entry_block("a", 1, children: [slot.("new", nil)])]
+    ops = [{{:remap_slot, "s", nil, %{"slot_name" => "new", "slot_remap" => "token"}}, by(:ann)}]
+    assert {[], _state} = after_save(ops, before, asked, asked, stored)
+
+    # left out by the context, it needs it again
+    {_left, state} = after_save(ops, before, asked, before, before)
+    assert state.diffs["s"] == %{"slot_name" => "new", "slot_remap" => "token"}
+  end
+
+  test "a block's refs are the same in any order" do
+    refs = &[entry_block("a", 1, refs: for({id, uid} <- &1, do: %Ref{id: id, uid: uid, name: uid}))]
+    new = [%{"uid" => "s2", "name" => "s2"}, %{"uid" => "s1", "name" => "s1"}]
+    reset = {:set_field, "a", ["block", "refs"], {:list, [%{"id" => 1, "uid" => "r1"}], new}, nil}
+    asked = refs.([{nil, "s2"}, {nil, "s1"}])
+    stored = refs.([{2, "s1"}, {3, "s2"}])
+    assert {[], _state} = after_save([{reset, by(:ann)}], refs.([{1, "r1"}]), asked, asked, stored)
+  end
+
+  test "a removed entry of a selection is removed again after a working copy's save" do
+    rows = [entry_block("a", 1, block_identifiers: for(id <- [1, 2], do: %BlockIdentifier{id: id, identifier_id: id}))]
+    [one, two] = for id <- [1, 2], do: %{"id" => id, "identifier_id" => id}
+
+    for {now, left} <- [{[two], [2]}, {[], []}] do
+      state =
+        after_copy(
+          [{{:set_field, "a", ["block", "block_identifiers"], {:list, [one, two], now}, nil}, by(:ann)}],
+          [],
+          rows,
+          rows
+        )
+
+      assert Enum.map(state.diffs["a"]["block"]["block_identifiers"], & &1["id"]) == left
+    end
+  end
+
+  test "a gallery with a picture added twice has what was changed in the others" do
+    gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
+    rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+    twice = [%{"id" => 1, "image_id" => 10, "config" => %{"alt" => "Alt"}}, %{"image_id" => 20}, %{"image_id" => 20}]
+    state = after_copy([{{:set_field, "a", path, twice, nil}, by(:ann)}], [], rows, rows)
+    assert [%{"gallery" => %{"gallery_objects" => ^twice}}] = state.diffs["a"]["block"]["refs"]
+  end
+
+  # What names a picture that is not saved is what it shows
+  test "a picture taken out of a gallery and added again is another one" do
+    gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}, %GalleryObject{id: 2, image_id: 20}]}
+    rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+    [one, two] = for {id, image} <- [{1, 10}, {2, 20}], do: %{"id" => id, "image_id" => image}
+
+    ops = [
+      {{:set_field, "a", path, {:list, [one, two], [two]}, nil}, by(:ann, 1)},
+      {{:set_field, "a", path, {:list, [two], [two, %{"image_id" => 10}]}, nil}, by(:bob, 1)}
+    ]
+
+    state = after_copy(ops, [], rows, rows)
+    assert [%{"gallery" => %{"gallery_objects" => objects}}] = state.diffs["a"]["block"]["refs"]
+    assert Enum.map(objects, &{&1["id"], &1["image_id"] || 20}) == [{2, 20}, {nil, 10}]
+    assert who(state, "a") == [:bob]
+  end
+
+  # A gallery's texts had no names once
+  test "texts that are stored without names are set whole, by everybody who changed one" do
+    text = &%GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: &3}
+    data = &%GalleryBlock{type: "gallery", data: %GalleryBlock.Data{gallery_object_overrides: &1}}
+    rows = &[entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", data: data.(&1)}])]
+    before = rows.([text.(nil, "1", "One"), text.(nil, "2", "Two")])
+
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "data", %{}}, "data"]
+
+    named =
+      for {uid, id, title} <- [{"g1", "1", "By Ann"}, {"g2", "2", "Two"}],
+          do: %{"uid" => uid, "object_id" => id, "title" => title}
+
+    title = path ++ [{:at, "gallery_object_overrides", {"uid", "g2"}, []}, "title"]
+
+    ops = [
+      {{:set_field, "a", path ++ ["gallery_object_overrides"], named, nil}, by(:ann)},
+      {{:set_field, "a", title, "By Bob", nil}, by(:bob)}
+    ]
+
+    asked = rows.([text.("g1", "1", "By Ann"), text.("g2", "2", "By Bob")])
+    {_left, state} = after_save(ops, before, asked, before, before)
+    [ref] = state.diffs["a"]["block"]["refs"]
+    assert for(row <- ref["data"]["data"]["gallery_object_overrides"], do: row["title"]) == ["By Ann", "By Bob"]
+    assert who(state, "a") == [:ann, :bob]
+  end
+
+  test "a selection's metas set whole are set whole again" do
+    metas = &[entry_block("a", 1, identifier_metas: &1)]
+    asked = %{"1" => %{"label" => "By Ann"}}
+    ops = [{{:update, "a", %{"block" => %{"identifier_metas" => asked}}}, by(:ann)}]
+    {left, state} = after_save(ops, metas.(nil), metas.(asked), metas.(nil), metas.(nil))
+    assert [{{:set_field, "a", ["block", "identifier_metas"], ^asked, nil}, _}] = left
+    assert {state.diffs["a"]["block"]["identifier_metas"], who(state, "a")} == {asked, [:ann]}
+  end
+
+  describe "a block that is gone" do
+    @change {:set_field, "a", ["block", "description"], "By Ann", nil}
+
+    test "because the context took it out is settled with the changes to it" do
+      asked = [entry_block("a", 1, description: "By Ann"), entry_block("b", 2)]
+      stored = [entry_block("b", 2)]
+      before = [entry_block("a", 1), entry_block("b", 2)]
+      assert {[], _state} = after_save([{@change, by(:ann)}], before, asked, stored, stored)
+    end
+
+    # the session has it brought back, as when another editor's save removes it
+    test "since the context returned it is named with the work that is lost" do
+      asked = [entry_block("a", 1, description: "By Ann")]
+
+      assert {[{{:set_fields, "a", [], nil}, authors}], _} =
+               after_save([{@change, by(:ann)}], [entry_block("a", 1)], asked, asked, [])
+
+      assert authors == %{"a" => %{["block", "description"] => [by(:ann)]}}
+    end
+  end
+
+  describe "after_copy/4" do
+    defp after_copy(ops, replaced, base, rows) do
+      base = Ops.from_entry_blocks(base)
+      left = base |> apply_all(ops) |> Settlement.after_copy(replaced, base, rows)
+      Settlement.state(rows, left)
+    end
+
+    defp anchor(uid, value), do: {:set_field, uid, ["block", "anchor"], value, nil}
+
+    test "leaves what was done after the copy was opened, on the rows it wrote" do
+      base = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+
+      ops = [
+        {anchor("a", "before"), by(:ann, 1)},
+        {{:delete, "b"}, by(:ann, 2)},
+        {anchor("c", "after"), by(:bob, 1)},
+        {{:reorder, ~w(c a)}, by(:bob, 2)},
+        {{:insert, "new", :end, %{"block" => %{"uid" => "new"}}}, by(:bob, 3)}
+      ]
+
+      rows = [entry_block("a", 1, anchor: "copy"), entry_block("b", 2), entry_block("c", 3)]
+      state = after_copy(ops, ["ann:1", "ann:2"], base, rows)
+
+      assert {state.order, state.deleted} == {~w(c a b new), []}
+      assert state.diffs["a"] in [nil, %{}]
+      assert state.diffs["c"] == %{"block" => %{"anchor" => "after"}}
+      assert {who(state, "a"), who(state, "c"), who(state, "new")} == {[], [:bob], [:bob]}
+    end
+
+    test "leaves nothing of what the copy replaced" do
+      base = [entry_block("a", 1), entry_block("b", 2)]
+      ops = [{anchor("a", "before"), by(:ann, 1)}, {{:insert, "new", :end, %{"block" => %{}}}, by(:bob)}]
+      state = after_copy(ops, ["ann:1", "bob:1"], base, base)
+      assert {state.order, state.authors, state.diffs} == {~w(a b), %{}, %{}}
+    end
+  end
+end

@@ -272,6 +272,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             block_module={block_module}
             block_field={block_field}
             form_name={@form.name}
+            named_form={@form_blueprint.name}
             opts={field_opts}
             hidden={false}
             focus={focus(@frontend_edit, block_field)}
