@@ -181,6 +181,24 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
     end
   end
 
+  # The rows left are 1 and 2 in the names of their inputs, and the new one is
+  # the third
+  test "a row a view beside the form adds gets the focus, after another was removed", c do
+    a = open(c.conn, c.article, "rich_quotes")
+    remove_row(a, 0)
+
+    Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      event: "append_embed",
+      field: :quotes,
+      attrs: %{text: "<p>Ny</p>"},
+      focus: :text
+    )
+
+    assert_push_event(a, "b:scroll_to", %{selector: selector})
+    assert a |> render() |> Floki.parse_document!() |> Floki.attribute(selector, "value") == ["<p>Ny</p>"]
+  end
+
   # The editor is in a row while the list changes above and below it
   for op <- [:add, :insert, :remove, :move] do
     @tag op: op

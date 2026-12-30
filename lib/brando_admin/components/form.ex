@@ -1215,8 +1215,8 @@ defmodule BrandoAdmin.Components.Form do
       |> Map.put(:action, :insert)
       |> SubformHelpers.new_row()
 
-    rows = Changeset.get_embed(changeset, field) ++ [row]
-    form = to_form(Changeset.put_embed(changeset, field, rows), [])
+    rows = SubformHelpers.current_entries(changeset, field) ++ [row]
+    form = to_form(SubformHelpers.put_entries(changeset, field, rows), [])
     socket = socket |> put_local_form(form) |> Drafts.dirty()
 
     case params[:focus] do
@@ -1230,7 +1230,7 @@ defmodule BrandoAdmin.Components.Form do
             &(&1 == SubformHelpers.row_key(row))
           )
 
-        name = "#{form.name}[#{field}][#{index}][#{focus}]"
+        name = field_name(socket, [field, index, focus])
         {:ok, push_event(socket, "b:scroll_to", %{selector: ~s([name="#{name}"]), focus: true})}
     end
   end

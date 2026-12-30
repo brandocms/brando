@@ -1,0 +1,1 @@
+- Adding a redirect from the list of missing pages in the SEO view no longer takes the form down when another redirect was removed there without saving, and puts the cursor in the new one.
