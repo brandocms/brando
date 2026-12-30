@@ -1080,6 +1080,39 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert Enum.sort(stored_headings(c.entry)) == ["Four", "One", "Three", "Two"]
       assert hd(stored_headings(c.entry)) == "Three"
     end
+
+    @tag sections: for(n <- 1..20, do: %{heading: "Section #{n}"})
+    test "in many rows comes back in one go: the form is cast no more often than for one", c do
+      view = open(c.conns.a, c.entry)
+      page = render(view)
+      kill_live(view)
+
+      [one, many] =
+        for rows <- [1, 20] do
+          view = open(c.conns.a, c.entry)
+          :erlang.trace_pattern({Brochure, :changeset, 3}, true, [:local])
+          1 = :erlang.trace(view.pid, true, [:call])
+          returns(view, page, for(n <- 0..(rows - 1), do: {n, "heading", "Offline #{n}"}))
+          assert Enum.take(headings(view), rows) == for(n <- 0..(rows - 1), do: "Offline #{n}")
+          pid = view.pid
+          delivered = :erlang.trace_delivered(pid)
+          assert_receive {:trace_delivered, ^pid, ^delivered}
+          kill_live(view)
+          casts(pid)
+        end
+
+      assert one > 0
+      assert many == one
+    end
+  end
+
+  # How often a traced form has been cast
+  defp casts(pid) do
+    receive do
+      {:trace, ^pid, :call, {Brochure, :changeset, _args}} -> 1 + casts(pid)
+    after
+      0 -> 0
+    end
   end
 
   # One tab per user edits. What the other one had typed and not heard is

@@ -8443,7 +8443,7 @@ defmodule BrandoAdmin.Components.Form do
     {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
 
     {socket, apart} =
-      main |> TypedInput.in_order() |> Enum.reduce({socket, others}, &take_input(&1, &2, streams))
+      socket |> in_lists(main) |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
@@ -8480,25 +8480,57 @@ defmodule BrandoAdmin.Components.Form do
     )
   end
 
-  defp take_input(input, {socket, apart}, streams) do
+  # The entry's own fields one by one, and after them the rows, with what was typed
+  # in one list together: the form is cast and drawn once for all of that. A page
+  # can come back with typing in a hundred rows.
+  defp in_lists(socket, inputs) do
+    lists = Enum.map(EntryRows.fields(socket), &to_string/1)
+
+    {rows, fields} =
+      inputs |> TypedInput.in_order() |> Enum.split_with(&(is_nil(&1.list) and hd(&1.path) in lists))
+
+    {changes, fields} = Enum.split_with(fields, & &1.list)
+
+    Enum.map(fields, &[&1]) ++
+      Enum.chunk_by(Enum.sort_by(rows ++ changes, & &1.stamp.sequence), &if(&1.list, do: &1.key, else: hd(&1.path)))
+  end
+
+  defp take_inputs(inputs, {socket, apart}, streams) do
+    drawn = socket.assigns[:rows]
+    {socket, apart, taken} = Enum.reduce(inputs, {socket, apart, []}, &take_input(&1, &2, streams))
+
+    case taken do
+      [] ->
+        {socket, apart}
+
+      [{_input, event} | _] ->
+        {:noreply, socket} = event |> with_shown(socket) |> validate(socket, drawn)
+        latest_first = Enum.map(taken, &elem(&1, 0))
+        # The last input that is a part of a value has the others' parts too
+        lasts = Enum.uniq_by(latest_first, & &1.address)
+        lost = for input <- lasts, not typed_in?(socket, input), do: input.address
+        {socket, apart ++ apart(socket, for(input <- Enum.reverse(latest_first), input.address in lost, do: input))}
+    end
+  end
+
+  defp take_input(input, {socket, apart, taken}, streams) do
     input = placed(socket, input)
-    taken = get_in(streams, [Access.key(input.address, %{}), input.stamp.stream]) || 0
+    had = get_in(streams, [Access.key(input.address, %{}), input.stamp.stream]) || 0
 
     cond do
-      taken >= input.stamp.sequence ->
-        {socket, apart}
+      had >= input.stamp.sequence ->
+        {socket, apart, taken}
 
       # Which row it is in can't be told
       not input.named? ->
-        {socket, apart ++ apart(socket, [input])}
+        {socket, apart ++ apart(socket, [input]), taken}
 
       input.list ->
-        {change_rows(socket, input), apart}
+        {change_rows(socket, input), apart, taken}
 
       true ->
         event = TypedInput.event(input, socket.assigns.singular)
-        {:noreply, socket} = event |> with_shown(socket) |> validate(socket)
-        if typed_in?(socket, input), do: {socket, apart}, else: {socket, apart ++ apart(socket, [input])}
+        {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, event} | taken]}
     end
   end
 
@@ -8595,17 +8627,16 @@ defmodule BrandoAdmin.Components.Form do
 
     if left == [],
       do: {:ok, socket},
-      else:
-        {
-          :error,
-          # The page sends it again, and takes the alert away once it is stored
-          push_event(socket, "b:alert", %{
-            id: "unstored",
-            title: gettext("Not saved"),
-            message: gettext("Recovery copy could not be saved — keep this editor open"),
-            type: "error"
-          })
-        }
+      else: {
+        :error,
+        # The page sends it again, and takes the alert away once it is stored
+        push_event(socket, "b:alert", %{
+          id: "unstored",
+          title: gettext("Not saved"),
+          message: gettext("Recovery copy could not be saved — keep this editor open"),
+          type: "error"
+        })
+      }
   end
 
   # The page lets go of what is kept elsewhere, as it sent it, and holds `left`
@@ -11435,13 +11466,17 @@ defmodule BrandoAdmin.Components.Form do
   defp send_target_to_blocks(socket, _entry_params, _rest), do: socket
 
   defp validate(params, socket) do
+    drawn = socket.assigns[:rows]
+    validate(params, take_row_event(socket, params, row_target(socket, params["_target"])), drawn)
+  end
+
+  # What `params` changes in the rows has been taken, since they were as `drawn`
+  defp validate(params, socket, drawn) do
     socket = socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params)
     schema = socket.assigns.schema
     entry = socket.assigns.entry
     singular = socket.assigns.singular
 
-    drawn = socket.assigns[:rows]
-    socket = take_row_event(socket, params, row_target(socket, params["_target"]))
     previous = socket.assigns.form.source
     target = target_field(socket, singular, params["_target"])
     entry_params = Map.get(params, singular)
