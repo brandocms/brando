@@ -1251,32 +1251,12 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{action: :update_changeset, changeset: updated_changeset}, socket),
     do: {:ok, socket |> put_local_form(to_form(updated_changeset, []), :action) |> Drafts.dirty()}
 
-  def update(
-        %{action: :refresh_entry},
-        %{
-          assigns: %{
-            schema: schema,
-            entry_id: entry_id,
-            singular: singular,
-            context: context,
-            form_blueprint: form_blueprint
-          }
-        } = socket
-      ) do
-    query_params =
-      entry_id
-      |> maybe_query(form_blueprint)
-      |> add_preloads(schema, form_blueprint)
-      |> Map.put(:with_deleted, true)
-
-    socket = EntryRows.read_at(socket)
-    updated_entry = apply(context, :"get_#{singular}!", [query_params])
+  def update(%{action: :refresh_entry}, %{assigns: %{entry: shown}} = socket) do
+    socket = socket |> assign_refreshed_entry() |> assign_refreshed_form()
 
     # A settings screen can have moved on to another language's entry, which
     # has an edit session and recovery copies of its own.
-    moved? = socket.assigns.entry.id != updated_entry.id
-    socket = socket |> assign_read_entry(updated_entry) |> assign_refreshed_form()
-    socket = if moved?, do: assign(socket, :draft, nil), else: socket
+    socket = if socket.assigns.entry.id == shown.id, do: socket, else: assign(socket, :draft, nil)
 
     {:ok, socket |> announce_join() |> force_svelte_remounts(:all)}
   end
@@ -2721,26 +2701,10 @@ defmodule BrandoAdmin.Components.Form do
     |> put_form(%{form | source: %{changeset | data: data}, data: data})
   end
 
-  defp assign_refreshed_entry(
-         %{
-           assigns: %{
-             schema: schema,
-             entry_id: entry_id,
-             singular: singular,
-             context: context,
-             form_blueprint: form_blueprint
-           }
-         } = socket
-       ) do
-    query_params =
-      entry_id
-      |> maybe_query(form_blueprint)
-      |> add_preloads(schema, form_blueprint)
-      |> Map.put(:with_deleted, true)
-
+  # The entry is there: it was saved, or shown, just now
+  defp assign_refreshed_entry(socket) do
     socket = EntryRows.read_at(socket)
-    entry = apply(context, :"get_#{singular}!", [query_params])
-
+    {:ok, entry} = fetch_entry(entry_source(socket), [])
     assign_read_entry(socket, entry)
   end
 
@@ -3173,8 +3137,6 @@ defmodule BrandoAdmin.Components.Form do
       }
     )
   end
-
-  defp add_preloads(query_params, schema, form_blueprint, opts \\ [])
 
   defp add_preloads(query_params, schema, %{query: nil}, opts) do
     default_preloads = Map.get(query_params, :preload, [])
