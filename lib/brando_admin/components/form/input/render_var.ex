@@ -26,7 +26,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   # prop render, :atom, values: [:all, :content, :config], default: :all
   # prop edit, :boolean, default: false
   # prop list, :form_field — with `edit` in an entry's form, the list the
-  #   variable is a row of. The module editor takes the event itself (`target`)
+  #   variable is a row of, where "Add option" adds one. Else `target` gets
+  #   the event, or the LiveView
 
   # data should_render?, :boolean
   # data label, :string
@@ -470,6 +471,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     # which finds the row by its key (`Block.Render.table/1`)
     |> assign(:upload_component_id, Map.get(assigns, :upload_component_id) || assigns.id)
     |> assign(:target, Map.get(assigns, :target, nil))
+    |> assign_new(:list, fn -> nil end)
     |> assign(:should_render?, should_render?(Map.get(assigns, :render, :all), placement))
     # Blank, not just nil: after a validate round trip the id comes back as the
     # "" this component's own hidden input submitted. See `Render.carried_var/1`,
@@ -1008,7 +1010,9 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                           <button
                             type="button"
                             class="btn"
-                            phx-click={JS.push("add_select_var_option", value: %{var_key: @key}, target: @target || @myself)}
+                            phx-click={
+                              JS.push("add_select_var_option", value: %{var_key: @key}, target: @target || (@list && @myself))
+                            }
                           >
                             <.icon name="plus" />
                             {gettext("Add option")}
