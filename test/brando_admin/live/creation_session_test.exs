@@ -228,6 +228,19 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert %{"meta_title" => "Since", "title" => ""} = form_params(render(b), "#page_form_form")["page"]
   end
 
+  # Pasted from a PDF. PostgreSQL has no place for it, in a draft or an entry
+  test "a null character in what is typed goes, and the rest is stored and saved", c do
+    c.a |> form("#page_form_form", %{"page" => %{"title" => "Pas\0ted"}}) |> render_change()
+    type(c.a, c.one, "O\0ne")
+    page = render(c.a)
+    hand_typing(c.a, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "T\0wo")])
+    flush_all()
+    assert %{["title"] => %{"title" => "Pasted"}} = stored = stored_edits(c.current_user)
+    assert inspect(stored[["blocks", "blocks", c.two]]) =~ ~s("Two")
+    page = save(c.a)
+    assert {page.title, saved(page)} == {"Pasted", [{c.one, "One"}, {c.two, "Two"}]}
+  end
+
   test "a page that reconnects after the session is gone has its blocks in a new one", c do
     page = render(c.a)
     ref = session(c.a)
