@@ -267,17 +267,17 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   def handle_block_event("fetch_missing_refs", _, socket) do
     refs = config_rows(socket, :refs)
     missing = missing_defaults(module_defaults(socket).refs, refs, :name)
-    put_config_rows(socket, :refs, refs ++ prepare_refs(missing, socket))
+    put_config_rows(socket, :refs, refs ++ prepare_refs(missing))
   end
 
   def handle_block_event("reset_ref", %{"id" => name}, socket) do
     defaults = Enum.filter(module_defaults(socket).refs, &(&1.name == name))
     refs = socket |> config_rows(:refs) |> Enum.reject(&(&1.action == :replace))
-    put_config_rows(socket, :refs, reset_matching(refs, :name, name, prepare_refs(defaults, socket)))
+    put_config_rows(socket, :refs, reset_matching(refs, :name, name, prepare_refs(defaults)))
   end
 
   def handle_block_event("reset_refs", _, socket) do
-    put_config_rows(socket, :refs, prepare_refs(module_defaults(socket).refs, socket))
+    put_config_rows(socket, :refs, prepare_refs(module_defaults(socket).refs))
   end
 
   def handle_block_event("fetch_missing_vars", _, socket) do
@@ -772,7 +772,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   defp reset_matching(rows, field, value, defaults) do
-    # Take the first after preparation: adding ref uids reverses the list.
     replacement = List.first(defaults)
 
     Enum.map(rows, fn row ->
@@ -780,12 +779,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     end)
   end
 
-  defp prepare_refs(refs, socket) do
-    # A shared ref is keyed by its uid. A replacement must own its row
-    # and its text, even when two blocks use the same module default.
-    refs = if SharedText.active?(socket), do: Blocks.new_module_refs(refs), else: refs
-    refs |> Enum.map(&Changeset.change/1) |> Blocks.add_uid_to_ref_changesets()
-  end
+  # A block owns its refs. The module's own rows would be saved with the uids
+  # they have in the module, which are taken.
+  defp prepare_refs(refs), do: refs |> Blocks.new_module_refs() |> Enum.map(&Changeset.change/1)
 
   defp prepare_vars(vars) do
     vars |> Blocks.remove_pk_from_vars() |> Enum.map(&var_struct_to_map/1)

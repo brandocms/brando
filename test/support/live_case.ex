@@ -384,6 +384,34 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Leaves `view` and the views in it without the news that somebody's authority
+  changed, for a test that then takes something from the view's account and
+  sends it an event. Any user or group a test writes is announced to every open
+  page, those of the tests beside it too, and a page whose account has less by
+  then than when it opened ends before the event.
+  """
+  def ignore_authority_news(view) do
+    for %{pid: pid} <- [view | Phoenix.LiveViewTest.live_children(view)],
+        do: :sys.replace_state(pid, &tap(&1, fn _ -> leave_authority_news() end))
+
+    :ok
+  end
+
+  # In the page's process, with what came while it was on its way here
+  defp leave_authority_news do
+    Phoenix.PubSub.unsubscribe(Brando.pubsub(), "brando:authorization")
+    drop_authority_news()
+  end
+
+  defp drop_authority_news do
+    receive do
+      {:authorization_changed, _} -> drop_authority_news()
+    after
+      0 -> :ok
+    end
+  end
+
+  @doc """
   Takes the component of the block `uid` out of `view`, and those of the
   blocks in it, as if they had never been mounted: a `send_update/2` to one
   finds nothing. The rendered page still has its markup. A parent that renders

@@ -39,14 +39,25 @@ old draft can therefore make a currently published entry a draft. Use scheduled
 revision publication when the intended operation is explicitly “restore this
 snapshot and publish it.”
 
+With group authorization, activating a revision takes the permissions a save of the same change does:
+`update`, and `publish` or `schedule` when it changes what is online. A content type with a trash has a
+`restore` permission, which activating takes too. Scheduling a revision takes `publish` and `schedule`,
+or `update` in place of the one the type doesn't have. Activating a scheduled revision drops its
+schedule, which takes `schedule` as well.
+
 An activated revision's blocks are synced to their modules as they are now, so none shows a module's
 old settings while counting as up to date. A block holding a ref or var its module has retired since
 keeps it, and shows as behind its module until it is resolved. A revision that would bring back a
 block of a module in the trash is not activated: the message names the module and the block. Neither
 is one holding a block that is gone, or that belongs to another entry by now.
 
-For anyone but a superuser, a field the form locks keeps its value when a revision is activated or
-loaded as a working copy, whatever the snapshot holds; the rest of the revision restores.
+For anyone but a superuser, a field the form locks, and a locked input in a subform's row, keeps its
+value when a revision is activated or loaded as a working copy, whatever the snapshot holds; the rest of
+the revision restores. A row that has been removed since comes back as a new one: its locked inputs get
+what they do in a row added in the form. When one of them is required and gets nothing, the revision is
+not activated, and a superuser has to do it. A scheduled revision goes by the rights of whoever scheduled
+it, as they are when it is activated. The drawer names what was not restored when the revision is
+activated or loaded, and **Activity** when it is activated, also on a schedule.
 
 Ordinary successful context saves capture revisions synchronously. There is one active revision per entry; storing
 an inactive working copy leaves the active marker where it was.

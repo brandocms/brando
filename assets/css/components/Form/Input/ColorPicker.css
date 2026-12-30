@@ -55,6 +55,19 @@
   }
 }
 
+/* In the top layer, placed by the hook */
+.picker_wrapper[popover] {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  margin: 0;
+  border: 0;
+  /* The handles reach just past the sides */
+  overflow: hidden auto;
+}
+
 .picker_wrapper .picker_palette {
   width: 100%;
   order: 1;

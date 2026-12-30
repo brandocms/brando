@@ -24,6 +24,7 @@ defmodule Brando.Revisions do
   import Ecto.Query
 
   alias Brando.Activity
+  alias Brando.Authorization.Catalog
   alias Brando.Cache
   alias Brando.Content
   alias Brando.Content.BlockIdentity
@@ -299,7 +300,7 @@ defmodule Brando.Revisions do
           r.revision == ^revision_number and r.active == false,
       update: [set: [scheduled: true]]
     )
-    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, :schedule)
+    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, schedule_action(entry_type))
     |> Repo.update_all([])
   end
 
@@ -314,9 +315,11 @@ defmodule Brando.Revisions do
           r.revision == ^revision_number,
       update: [set: [scheduled: ^scheduled]]
     )
-    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, :schedule)
+    |> Brando.Authorization.Boundary.subject_query(entry_type, entry_id, schedule_action(entry_type))
     |> Repo.update_all([])
   end
+
+  defp schedule_action(entry_type), do: Catalog.action_for(:schedule, Catalog.schema(entry_type))
 
   @doc """
   Create an inactive revision by applying params to a historical snapshot. What
@@ -477,6 +480,7 @@ defmodule Brando.Revisions do
   nothing, for an entry in the trash. A restore never moves the entry into or
   out of the trash. For anyone but a superuser, the fields a form locks keep
   their value (`restore_params/4`); pass `form:` for the form restoring it.
+  Activity names those the revision has another value for (`not_restored/3`).
 
   `still_current?:`, a function asked once the entry is locked, says whether
   the restore still stands: a scheduled activation passes whether its job is
@@ -490,7 +494,7 @@ defmodule Brando.Revisions do
   def set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts \\ []) do
     Tracing.set_attributes(%{"brando.publish": Keyword.get(opts, :publish?, false)})
 
-    Brando.Authorization.Boundary.run(user, :restore, entry_schema, fn user ->
+    Brando.Authorization.Boundary.run(user, Catalog.action_for(:restore, entry_schema), entry_schema, fn user ->
       do_set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts)
     end)
   end
@@ -537,7 +541,7 @@ defmodule Brando.Revisions do
   """
   @spec set_entry_to_snapshot(module(), integer(), struct(), user()) :: {:ok, struct()} | {:error, term()}
   def set_entry_to_snapshot(entry_schema, entry_id, snapshot, user) do
-    Brando.Authorization.Boundary.run(user, :restore, entry_schema, fn user ->
+    Brando.Authorization.Boundary.run(user, Catalog.action_for(:restore, entry_schema), entry_schema, fn user ->
       restore_entry(entry_schema, entry_id, user, [], fn -> {snapshot, nil} end)
     end)
   end
@@ -564,17 +568,19 @@ defmodule Brando.Revisions do
         if publish? and Map.get(current_entry, :deleted_at), do: Repo.rollback(:in_trash)
 
         guard_trashed_modules!(target_entry, current_entry)
-        if revision, do: cancel_pending_activation!(entry_schema, entry_id, revision.revision, publish?, user)
+        if revision, do: cancel_pending_activation!(entry_schema, entry_id, revision, publish?, user)
 
         current_entry =
           if restore_missing_block_links!(entry_schema, target_entry),
             do: load_for_restore(entry_schema, entry_id),
             else: current_entry
 
-        restore_params =
+        {restore_params, not_restored} =
           if revision,
-            do: prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
-            else: prepare_snapshot_params(target_entry, current_entry)
+            do:
+              {prepare_restore_params(target_entry, current_entry, publish?, user, opts[:form]),
+               locked_differences(target_entry, current_entry, user, opts[:form])},
+            else: {prepare_snapshot_params(target_entry, current_entry), []}
 
         cast_opts = [cast_blocks: true, restore_revision: true, keep_dates: is_nil(revision)]
 
@@ -593,7 +599,7 @@ defmodule Brando.Revisions do
              {:ok, identifier_result} <- Content.update_identifier(entry_schema, updated_entry),
              {:ok, _} <- Brando.Publisher.schedule_publishing(updated_entry, changeset, user) do
           Content.RenderState.saved(updated_entry, changeset)
-          activate_restored!(updated_entry, revision, changeset, user, publish?)
+          activate_restored!(updated_entry, revision, changeset, user, publish?: publish?, not_restored: not_restored)
 
           %{
             changeset: changeset,
@@ -646,14 +652,14 @@ defmodule Brando.Revisions do
   end
 
   # Makes the restored revision the active one, or a new one of a snapshot
-  defp activate_restored!(%entry_schema{} = entry, revision, changeset, user, publish?) do
+  defp activate_restored!(%entry_schema{} = entry, revision, changeset, user, opts) do
     replaced = active_revision_number(to_string(entry_schema), entry.id)
 
     cond do
       revision ->
         deactivate_all_revisions(to_string(entry_schema), entry.id)
         activate_revision!(revision)
-        Activity.revision_restored(entry, user, revision.revision, replaced, publish?: publish?)
+        Activity.revision_restored(entry, user, revision.revision, replaced, opts)
 
       entry_schema.has_trait(Brando.Trait.Revisioned) ->
         {:ok, created} = create_revision(entry, user)
@@ -665,12 +671,10 @@ defmodule Brando.Revisions do
   end
 
   # As deep as a document: with the rows of its rows, which are cast too
-  defp load_for_restore(entry_schema, entry_id) do
-    entry_schema
-    |> Repo.get!(entry_id)
-    |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema))
-    |> EntryCodec.preload()
-  end
+  defp load_for_restore(entry_schema, entry_id), do: entry_schema |> Repo.get!(entry_id) |> preload_for_restore()
+
+  defp preload_for_restore(%entry_schema{} = entry),
+    do: entry |> Repo.preload(Brando.Blueprint.preloads_for(entry_schema)) |> EntryCodec.preload()
 
   # What a snapshot's restore is authorized for. A save that publishes stamps an
   # entry without a date once it is authorized, so taking the stamp away again is
@@ -847,12 +851,16 @@ defmodule Brando.Revisions do
 
   defp referred(error), do: error
 
-  defp cancel_pending_activation!(_entry_schema, _entry_id, _revision_number, true, _user), do: :ok
+  # Dropping a schedule takes the right to schedule. A revision without one takes
+  # what a save does.
+  defp cancel_pending_activation!(_entry_schema, _entry_id, _revision, true, _user), do: :ok
 
-  defp cancel_pending_activation!(entry_schema, entry_id, revision_number, false, user) do
-    case Brando.Publisher.cancel_scheduled_revision(entry_schema, entry_id, revision_number, user) do
-      :ok -> :ok
-      {:error, reason} -> Repo.rollback(reason)
+  defp cancel_pending_activation!(entry_schema, entry_id, %{revision: number, scheduled: scheduled?}, false, user) do
+    if scheduled? or Brando.Publisher.revision_job?(entry_schema, entry_id, number) do
+      case Brando.Publisher.cancel_scheduled_revision(entry_schema, entry_id, number, user) do
+        :ok -> :ok
+        {:error, reason} -> Repo.rollback(reason)
+      end
     end
   end
 
@@ -864,11 +872,44 @@ defmodule Brando.Revisions do
   `user` who is not a superuser, the fields only a superuser sets
   (`Brando.Authorization.Catalog.superuser_only_fields/1`, a fragment's
   `wrapper`) and those a form locks (`form`, or any of the schema's that none
-  offers unlocked: `LockedFields.held_keys/2`) stay as the entry has them now.
+  offers unlocked: `LockedFields.held_keys/2`) stay as the entry has them now,
+  and a row's are as a save by `user` gives them (`LockedFields.hold_rows/4`).
   """
   @spec restore_params(struct(), struct(), term(), struct() | nil) :: map()
   def restore_params(revision_entry, current_entry, user, form \\ nil),
     do: prepare_restore_params(revision_entry, current_entry, false, user, form)
+
+  @doc """
+  What restoring `revision_entry`, a decoded revision, leaves as the entry has it
+  though the revision has another value, because it is locked for `user`: fields,
+  and inputs in its rows as `"items.link"`. A superuser gets all of them back.
+  """
+  @spec not_restored(struct(), term(), struct() | nil) :: [String.t()]
+  def not_restored(%entry_schema{id: id} = revision_entry, user, form \\ nil) do
+    case not superuser?(user) && Repo.get(entry_schema, id) do
+      %{} = entry -> locked_differences(revision_entry, preload_for_restore(entry), user, form)
+      _ -> []
+    end
+  end
+
+  defp locked_differences(revision_entry, %schema{} = entry, user, form) do
+    if superuser?(user) do
+      []
+    else
+      fields = Enum.uniq(Catalog.superuser_only_fields(schema) ++ LockedFields.held_keys(schema, form))
+      # Its blocks hold nothing that is locked
+      names = [:__struct__, :deleted_at | fields ++ EntryDocument.content(schema)]
+
+      differing =
+        revision_entry
+        |> Map.take(names)
+        |> revised_params(entry)
+        |> differing_params(entry |> Map.take(names) |> Utils.map_from_struct())
+
+      for(field <- fields, is_map_key(differing, field), do: to_string(field)) ++
+        LockedFields.written_rows(differing, schema, form, entry)
+    end
+  end
 
   # As a revision's, except that the caller answers for who may restore a field,
   # and that the entry's expiry comes back, and an attribute named as rendered
@@ -929,18 +970,15 @@ defmodule Brando.Revisions do
   # trash form, and an entry there must not take back the names it freed.
   #
   # A superuser's fields (a fragment's `wrapper`) and those a form locks
-  # (`LockedFields.held_keys/2`, of `form` when one is restoring) restore only
-  # for a superuser: anyone else restores the rest, which they may write.
+  # (`LockedFields.held_keys/2`, of `form` when one is restoring), its rows'
+  # too, restore only for a superuser: anyone else restores the rest, which
+  # they may write.
   defp prepare_restore_params(target_entry, current_entry, publish?, user, form) do
     params =
       target_entry
-      |> EntryDocument.to_params(current_entry)
-      |> Map.reject(fn {key, _value} -> rendered?(key) end)
-      |> Map.drop([:unpublish_at, :deleted_at])
-      |> drop_obfuscated_if_trashed(target_entry)
-      |> drop_obfuscated_if_trashed(current_entry)
+      |> revised_params(current_entry)
       |> drop_superuser_fields(current_entry, user)
-      |> drop_locked_fields(current_entry, user, form)
+      |> hold_locked_fields(current_entry, user, form)
       |> name_collections_by_id(current_entry)
       |> keep_missing_belongs_to(current_entry)
 
@@ -951,6 +989,15 @@ defmodule Brando.Revisions do
     else
       params
     end
+  end
+
+  defp revised_params(target_entry, current_entry) do
+    target_entry
+    |> EntryDocument.to_params(current_entry)
+    |> Map.reject(fn {key, _value} -> rendered?(key) end)
+    |> Map.drop([:unpublish_at, :deleted_at])
+    |> drop_obfuscated_if_trashed(target_entry)
+    |> drop_obfuscated_if_trashed(current_entry)
   end
 
   # A many_to_many is cast from the ids of its records, not from the records
@@ -988,14 +1035,16 @@ defmodule Brando.Revisions do
   end
 
   defp drop_superuser_fields(params, entry, user) do
-    case Brando.Authorization.Catalog.superuser_only_fields(entry) do
+    case Catalog.superuser_only_fields(entry) do
       [] -> params
       fields -> if superuser?(user), do: params, else: Map.drop(params, fields)
     end
   end
 
-  defp drop_locked_fields(params, %schema{}, user, form) do
-    if superuser?(user), do: params, else: Map.drop(params, LockedFields.held_keys(schema, form))
+  defp hold_locked_fields(params, %schema{} = entry, user, form) do
+    if superuser?(user),
+      do: params,
+      else: params |> Map.drop(LockedFields.held_keys(schema, form)) |> LockedFields.hold_rows(schema, form, entry)
   end
 
   defp superuser?(nil), do: false

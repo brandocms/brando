@@ -86,7 +86,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
         shows_older(c.a)
         type(c.a, "two", "<p>In the copy</p>")
         assert notice(c.a) =~ "Revision 0 is loaded"
-        assert notice(c.a) =~ "from before these fields, which keep what the entry has now: Subtitle, Notes."
+        assert notice(c.a) =~ "from before these fields, which keep what the entry has now: subtitle and notes."
 
         form_event(c.a, "store_revision")
         await(fn -> match?({:ok, _}, Revisions.get_document(Article, c.article.id, 2)) end)
