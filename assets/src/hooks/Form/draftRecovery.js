@@ -14,6 +14,11 @@ function showDraftPayload() {
 
 export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
 
+// The first wait before what the server could not keep is sent again, and the
+// longest: each is twice the one before
+const RETRY_MS = 30000
+const MAX_RETRY_MS = 10 * 60000
+
 // The server stores what is typed, about a second after it has it. Until it
 // says so the page holds it (`Presence/unstored.js`): the server answers each
 // push by its number once what it changed is stored. When the page is back
@@ -53,6 +58,28 @@ export default function draftRecovery(hook) {
     shown = buffer.waiting
     hook.js()[shown ? 'addClass' : 'removeClass'](hook.el, 'draft-pending')
   }
+  // The database can be back though the connection never went. The server's alert
+  // about it (`b:alert`) closes when all of it has gone through.
+  let told = buffer.refused
+  let retry = null
+  let wait = RETRY_MS
+  const tryAgain = () => {
+    if (buffer.refused) {
+      told = true
+      retry ??= setTimeout(() => {
+        retry = null
+        wait = Math.min(wait * 2, MAX_RETRY_MS)
+        if (!away) send(buffer.refusedAgain())
+      }, wait)
+      return
+    }
+    clearTimeout(retry)
+    retry = null
+    wait = RETRY_MS
+    if (told) window.dispatchEvent(new CustomEvent('brando:alert-over', { detail: { id: 'unstored' } }))
+    told = false
+  }
+
   const isOurs = form => form === hook.$form || form?.getAttribute?.('phx-change') === 'validate_block'
 
   // LiveView, a save and a rich text's commit all read the form through
@@ -185,6 +212,7 @@ export default function draftRecovery(hook) {
       else sendLeft(asked && event.forget && !created)
     }
     if (event.release || event.forget) asked = !!event.release
+    tryAgain()
     showPending()
   })
   // The form before this one went as LiveView drew the page again, with typing
@@ -226,6 +254,7 @@ export default function draftRecovery(hook) {
       send()
     },
     destroy() {
+      clearTimeout(retry)
       hook.el.removeEventListener('formdata', onFormData)
       hook.el.removeEventListener('phx:push', onPush)
       hook.el.removeEventListener('click', copyContent)

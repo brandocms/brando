@@ -369,13 +369,18 @@ test('what the server could put nowhere stays, whatever else is stored, and is n
   assert.equal(buffer.waiting, false)
 })
 
-test('typing another tab handed over, which has no input here, goes when it is back without one', () => {
-  const buffer = unstored(() => form())
+test('typing another tab handed over, which has no input here, stops nothing', () => {
+  const main = form()
+  const buffer = unstored(() => main)
   const theirs = { key: 'theirs', form: 'b1', name: 'entry_block[block][description]', value: 'From another tab', stamp: 't:1' }
   buffer.hold([theirs])
   buffer.again()
   buffer.lost()
-  assert.deepEqual(buffer.left().inputs.map(({ key }) => key), ['theirs'])
+  const title = input(main, 'page[title]', 'Mine')
+  buffer.typed(title, 's:1')
+  title.isConnected = false
+  assert.deepEqual(buffer.left().inputs.map(({ value }) => value), ['Mine'])
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['From another tab', 'Mine'])
 })
 
 test('passwords, files, internal inputs and those with an event of their own are never held', () => {

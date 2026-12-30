@@ -18,11 +18,11 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   const classes = new Set()
   const source = Object.assign(new EventTarget(), {})
   const previous = { window: globalThis.window, document: globalThis.document }
-  t.after(() => Object.assign(globalThis, previous))
   globalThis.window = {
     location: { pathname, href: `https://example.com${pathname}` },
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
+    dispatchEvent: event => sent.push({ window: event.type, ...event.detail }),
     confirm: () => false,
   }
   globalThis.document = { dispatchEvent: event => sent.push({ flushed: event.type }), activeElement: null }
@@ -47,6 +47,12 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
     }),
   }
   const recovery = draftRecovery(hook)
+  const { window } = globalThis
+  t.after(() => {
+    Object.assign(globalThis, { window })
+    recovery.destroy()
+    Object.assign(globalThis, previous)
+  })
 
   const type = (input, value) => {
     input.value = value
@@ -241,6 +247,51 @@ test("a page that is back sends typing in a block it hasn't drawn yet with the r
   e.recovery.reconnected()
   await null
   assert.deepEqual(e.again(), [[['entry_block[block][description]', 'In a block'], ['page[title]', 'In a field']]])
+})
+
+test('what the server could not keep is sent again after a while, less and less often, until it could', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  e.type(input(main, 'page[uri]'), 'on its way')
+  const pushes = () => e.sent.filter(({ event }) => event === 'unstored')
+  const refuse = () => e.tell({ hold: pushes().at(-1).inputs })
+  const over = () => e.sent.filter(sent => sent.window === 'brando:alert-over')
+  refuse()
+
+  let sent = 1
+  for (const seconds of [30, 60, 120]) {
+    t.mock.timers.tick(seconds * 1000 - 1)
+    assert.equal(pushes().length, sent)
+    t.mock.timers.tick(1)
+    assert.equal(pushes().length, ++sent)
+    const { part, inputs } = pushes().at(-1)
+    assert.deepEqual([part, inputs.map(({ name }) => name)], [true, ['page[title]']])
+    assert.equal(e.recovery.mayClose(), false, 'not before the server has said so')
+    if (seconds < 120) refuse()
+  }
+
+  assert.deepEqual(over(), [])
+  e.tell({ stored: pushes().at(-1).push })
+  assert.deepEqual(over().map(({ id }) => id), ['unstored'])
+  t.mock.timers.tick(3600 * 1000)
+  assert.equal(pushes().length, sent)
+})
+
+test('without a connection it is left for when the page is back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const main = form('main')
+  const e = editor(t, { main })
+  e.type(input(main, 'page[title]'), 'A')
+  e.recovery.reconnected()
+  e.tell({ hold: e.sent.at(-1).inputs })
+  e.recovery.disconnected()
+  t.mock.timers.tick(3600 * 1000)
+  assert.equal(e.again().length, 1)
+  e.recovery.reconnected()
+  assert.equal(e.again().length, 2)
 })
 
 test('a save that closes the editor asks first when the server could not keep what was typed', t => {

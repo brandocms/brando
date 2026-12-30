@@ -205,7 +205,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      Object.assign(entry, { sent: push, refused: false })
+      entry.sent = push
       const { input, sent, refused, ...typed } = entry
       return { key, ...typed }
     })
@@ -279,13 +279,19 @@ export default function unstored(main, number = counter()) {
       return held.length ? { ...carry(held), part: true } : null
     },
 
+    // What the server could not keep, once more
+    refusedAgain() {
+      return { ...carry([...entries].filter(([, { refused }]) => refused)), part: true }
+    },
+
     // Without a connection nothing is on its way
     lost() {
       for (const entry of entries.values()) entry.sent = null
     },
 
     // These could go nowhere, this page's or what another tab handed over. The
-    // server stores none of it: it is sent again when the page is back.
+    // server stores none of it: it is sent again after a while, and when the page
+    // is back.
     hold(inputs) {
       for (const sent of inputs) {
         const held = entries.get(sent.key)

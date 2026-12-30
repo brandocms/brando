@@ -8596,12 +8596,16 @@ defmodule BrandoAdmin.Components.Form do
     if left == [],
       do: {:ok, socket},
       else:
-        {:error,
-         push_event(socket, "b:alert", %{
-           title: gettext("Not saved"),
-           message: gettext("Recovery copy could not be saved — keep this editor open"),
-           type: "error"
-         })}
+        {
+          :error,
+          # The page sends it again, and takes the alert away once it is stored
+          push_event(socket, "b:alert", %{
+            id: "unstored",
+            title: gettext("Not saved"),
+            message: gettext("Recovery copy could not be saved — keep this editor open"),
+            type: "error"
+          })
+        }
   end
 
   # The page lets go of what is kept elsewhere, as it sent it, and holds `left`
