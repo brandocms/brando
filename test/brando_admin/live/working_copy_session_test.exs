@@ -569,6 +569,30 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
   end
 
+  # The second is what the revision has otherwise than the entry as it is by then. The
+  # form that showed the first knew the entry as it was before.
+  test "a revision opened from another one puts back what was saved while that was open", c do
+    number = opened(c)
+    type(c.a, "two", "<p>In the first</p>")
+    type(c.b, "three", "<p>By Bob</p>")
+    params = c.b |> render() |> form_params("#article_form_form") |> put_in(~w(article subtitle), "By Bob")
+    c.b |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article subtitle)))
+    save(c.b)
+    first = form_assigns(c.a).private_session
+
+    load_revision(c.a, number)
+    await(fn -> shown_text(c.a, "two") == "<p>two</p>" end)
+    refute form_assigns(c.a).private_session == first
+    assert shown_text(c.a, "three") == "<p>three</p>"
+    type(c.a, "two", "<p>In the second</p>")
+    assert shown_text(c.b, "two") == "<p>two</p>"
+    save(c.a)
+
+    assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the second</p>", "<p>three</p>"]
+    assert %{title: "Blocks", subtitle: nil} = Repo.reload!(c.article)
+    refute discarded?(c.article)
+  end
+
   # The site's own code can give the form an entry it has written
   test "an entry that is put in the form takes its working copy's place", c do
     opened(c)
