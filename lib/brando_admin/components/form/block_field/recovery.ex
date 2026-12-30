@@ -1016,10 +1016,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp pieces(%{"at" => at, "value" => %{} = value} = part, saved, shown) do
     there = saved_part(shown, at)
-    unsaved? = List.last(at) == "gallery" and value["id"] == nil and there["id"] == nil
-    in_kind? = List.last(at) == "data" and part["kind"] != nil and part["kind"] == kind(shown, at)
 
-    if is_map(there) and (unsaved? or in_kind? or is_tuple(List.last(at))) do
+    if is_map(there) and (is_tuple(List.last(at)) or same?(List.last(at), part, there, shown)) do
       others =
         for {at, other} <- differences(value, there, at), other not in [:only_there, :no_place], do: part(at, other)
 
@@ -1031,6 +1029,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   defp pieces(part, _saved, _shown), do: [part]
+
+  defp same?("gallery", %{"value" => value}, there, _shown), do: value["id"] == nil and there["id"] == nil
+  defp same?("data", %{"at" => at, "kind" => kind}, _there, shown), do: kind != nil and kind == kind(shown, at)
+  defp same?(_last, _part, _there, _shown), do: false
 
   # What is in a row that hasn't changed hasn't either
   defp put_base(%{"at" => at} = piece, %{"at" => row, "base" => base}, saved) do
@@ -1053,9 +1055,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp in_taken_out?([_ | _] = address, %{"at" => list, "was" => was, "value" => rows}) do
     {key, above} = List.pop_at(list, -1)
 
-    with {^above, [{^key, name} | _]} <- Enum.split(address, length(above)),
-         do: Ops.find_item(List.wrap(was), name) != nil and Ops.find_item(List.wrap(rows), name) == nil,
-         else: (_ -> false)
+    case Enum.split(address, length(above)) do
+      {^above, [{^key, name} | _]} ->
+        Ops.find_item(List.wrap(was), name) != nil and Ops.find_item(List.wrap(rows), name) == nil
+
+      _ ->
+        false
+    end
   end
 
   defp in_taken_out?(_address, _part), do: false
