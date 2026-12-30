@@ -303,7 +303,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp needed?(ctx, spec, list, purpose) do
     touched?(ctx, list) or (purpose == :cast and field_offered?(ctx, spec) and by_id?(ctx, spec, list)) or
-      (not named?(ctx, spec, list) and replaceable?(spec)) or renumbered?(ctx, list)
+      (not named?(ctx, spec, list) and replaceable?(spec)) or renumbered?(ctx, list, rows(ctx, list))
   end
 
   # Whether a cast may start a row without an id over at all
@@ -332,11 +332,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
   # LiveView numbers the rows of a list by position until a cast says
   # otherwise, and a row's inputs are its number's. A row that was added goes
   # by that name when it is stored.
-  defp renumbered?(ctx, list) do
+  defp renumbered?(ctx, list, rows) do
     numbers = ctx.state.numbers[list] || %{}
 
-    ctx
-    |> rows(list)
+    rows
     |> Enum.with_index()
     |> Enum.any?(fn {{row, stored}, index} -> Map.get(numbers, row, index) != index or renamed?(row, stored) end)
   end
@@ -590,11 +589,13 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   defp named_rows(ctx, _, list, params) do
-    rows =
-      for {{key, %{} = stored}, index} <- ctx |> rows(list) |> Enum.with_index(),
+    rows = rows(ctx, list)
+
+    named =
+      for {{key, %{} = stored}, index} <- Enum.with_index(rows),
           do: named_row(stored, params[Integer.to_string(index)], ctx, list, key)
 
-    if renumbered?(ctx, list) or Enum.any?(rows, &(&1.changes != %{})), do: rows
+    if renumbered?(ctx, list, rows) or Enum.any?(named, &(&1.changes != %{})), do: named
   end
 
   defp named_row(stored, params, ctx, list, key),
