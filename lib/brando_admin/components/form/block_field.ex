@@ -940,13 +940,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A revived field's blocks own the forms they had; they take the new rows'.
   defp reseed_revived(socket, false), do: socket
 
-  defp reseed_revived(socket, true) do
-    for {uid, form} <- socket.assigns.seed_forms do
-      send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
-    end
-
-    assign(socket, :remount_pending?, false)
-  end
+  defp reseed_revived(socket, true),
+    do: socket |> reseed(Map.values(socket.assigns.seed_forms)) |> assign(:remount_pending?, false)
 
   ## Edit session
   #
@@ -2060,7 +2055,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # took the old values: show the root from the store again. Only a keystroke
   # that arrives within a round trip of the refresh can have crossed it, or
   # one that still holds a table row removed here (`shown`: the store before). The
-  # same goes for the row a block gets after a save (`reseed/2`).
+  # same goes for any form a block gets anew: after a save, an undo (`reseed/3`).
   defp recheck_after_race(socket, op, shown) when elem(op, 0) in [:set_field, :set_fields, :update] do
     uid = elem(op, 1)
     ops = socket.assigns.block_ops
@@ -3560,11 +3555,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # A keystroke can be on its way from one of them. It gets here before the form gets
   # there, and the block would show the row without it (`recheck_after_race/3`).
-  defp reseed(socket, forms) do
+  defp reseed(socket, forms, opts \\ []) do
     uids = Enum.map(forms, &get_form_block_uid/1)
 
     for {uid, form} <- Enum.zip(uids, forms),
-        do: send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
+        do: send_update(Block, [id: "block-#{uid}", event: "replace_form", form: form] ++ opts)
 
     refreshed_at = Map.new(uids, &{&1, System.monotonic_time(:millisecond)})
     assign(socket, :refreshed_at, Map.merge(socket.assigns[:refreshed_at] || %{}, refreshed_at))
@@ -3773,10 +3768,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp reverted(socket, {:reorder_children, parent_uid, _target, _expected}) do
     updated_ops = socket.assigns.block_ops
     root_uid = Ops.root_of(updated_ops, parent_uid)
-    new_form = materialized_form(socket, updated_ops, root_uid)
-    send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: new_form, remount_js: true)
 
     socket
+    |> reseed([materialized_form(socket, updated_ops, root_uid)], remount_js: true)
     |> refresh_live_preview()
     |> maybe_rebuild_outline()
     |> push_event("b:visit_block", %{uid: parent_uid})
@@ -3856,13 +3850,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> put_seed_form(root_uid, new_form)
         |> apply_block_op({:restore, snapshot}, :replay)
 
-      case location do
-        {:root, _at} ->
-          :ok
-
-        {:child, _parent_uid, _at} ->
-          send_update(Block, id: "block-#{root_uid}", event: "replace_form", form: new_form, remount_js: true)
-      end
+      socket =
+        case location do
+          {:root, _at} -> socket
+          {:child, _parent_uid, _at} -> reseed(socket, [new_form], remount_js: true)
+        end
 
       {:ok, refresh_live_preview(socket)}
     end

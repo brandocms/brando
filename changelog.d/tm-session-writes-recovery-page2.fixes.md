@@ -25,3 +25,5 @@
 - Dragging an entry in a row that another one is just leaving no longer takes the page down.
 
 - An editor whose blocks were closed for a while, or whose page was slow to come back after a lost edit session, no longer puts colleagues' older text back over what they have written since.
+
+- What you type right before you undo a move or a deletion of an entry stays on the screen, as does what you type while the blocks are drawn again after a revision is activated.
