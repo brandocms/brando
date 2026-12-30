@@ -1489,6 +1489,52 @@ defmodule Brando.Blueprint.VerifierTest do
     end
   end
 
+  # `BrandoAdmin.FormRowIdsTest` has those of the entry itself
+  test "reports rows without an id in a subform's row, and not embedded ones" do
+    parent =
+      compile_blueprint(
+        quote do
+          relations do
+            relation :lines, :has_many, module: Brando.RowsTest.LedgerLine, cast: true
+            relation :colors, :embeds_many, module: Brando.RowsTest.Color, on_replace: :delete
+          end
+        end
+      )
+
+    blueprint = fn field, input ->
+      quote do
+        relations do
+          relation :colors, :embeds_many, module: Brando.RowsTest.Color, on_replace: :delete
+          relation :parents, :has_many, module: unquote(parent)
+        end
+
+        forms do
+          form do
+            tab "Content" do
+              fieldset do
+                inputs_for :colors do
+                  cardinality :many
+                  input :name, :text
+                end
+
+                inputs_for :parents do
+                  cardinality :many
+                  input unquote(field), unquote(input), options: [], relation_key: :module_id, relation: :module
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    error = assert_form_error(blueprint.(:lines, :multi_select), ~r/draws the rows of Brando.RowsTest.LedgerLine/)
+    assert error.path == [:forms, :default, :parents, :lines]
+
+    module = compile_blueprint(blueprint.(:colors, :hidden))
+    refute match?({:error, _}, Brando.Blueprint.Forms.Verifier.verify(module.spark_dsl_config()))
+  end
+
   describe "entries sources" do
     defp entries_blueprint(sources) do
       quote do

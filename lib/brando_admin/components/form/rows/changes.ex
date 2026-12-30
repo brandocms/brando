@@ -25,7 +25,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   The changes of a browser event with the entry's `params`. `target` is what
   `_target` names below the entry, nil for an event that names nothing (a
   custom control, a save). Such an event is compared with what its browser
-  had drawn, and only what differs is a change.
+  had drawn (`:shown`), and only what differs is a change. What the form has
+  shown since (`:since`) can be on the page already, ahead of its revision.
 
     * an input: that input alone, and a slug the browser wrote for it. Every
       other posted value is an echo;
@@ -284,10 +285,12 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     keys = Enum.map(rows, &elem(&1, 0))
 
     # A new row is put after one that has to be in its place by then
-    if spec.cardinality == :many,
+    if spec.cardinality == :many and keys not in orders_since(list, opts),
       do: taken_out(ctx, list, drawn -- keys, opts) ++ resorted(ctx, list, spec, params, drawn, opts) ++ compared,
       else: compared
   end
+
+  defp orders_since(list, opts), do: Enum.map(opts[:since] || [], & &1[Registers.order(list)])
 
   defp taken_out(ctx, list, rows, opts), do: for(row <- rows, do: remove(ctx, list, row, opts))
 
@@ -300,7 +303,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   # A record is linked or it isn't
   defp compare_row(ctx, list, %{kind: :links}, {row, above}, _, shown, opts) do
-    if row in (shown[Registers.order(list)] || []), do: [], else: insert(ctx, list, row, above, opts)
+    drawn = [shown[Registers.order(list)] | orders_since(list, opts)]
+    if Enum.any?(drawn, &(row in (&1 || []))), do: [], else: insert(ctx, list, row, above, opts)
   end
 
   # A row the browser hadn't drawn from here can only be one a component of
@@ -322,7 +326,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp changed_leaves(ctx, list, spec, row, posted, shown, opts) do
     for {name, value} <- posted,
-        not same?(spec, name, value, shown[Registers.leaf(list, row, name)]),
+        key = Registers.leaf(list, row, name),
+        not same?(spec, name, value, shown[key]),
+        not Enum.any?(opts[:since] || [], &(is_map_key(&1, key) and same?(spec, name, value, &1[key]))),
         edit <- leaf(ctx, list, row, name, nested_value(name, value), opts),
         do: edit
   end

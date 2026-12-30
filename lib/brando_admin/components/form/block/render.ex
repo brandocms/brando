@@ -597,6 +597,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       assign_derived(assigns, [:form, :belongs_to],
         uid: Changeset.get_field(block_cs, :uid),
         type: Changeset.get_field(block_cs, :type),
+        anchor: Changeset.get_field(block_cs, :anchor),
         fragment_id: fragment_id,
         active: Changeset.get_field(block_cs, :active),
         collapsed: Changeset.get_field(block_cs, :collapsed),
@@ -628,6 +629,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         id={"block-#{@uid}"}
         data-block-uid={@uid}
         data-block-type={@type}
+        data-block-anchor={@anchor}
         data-fragment-id={@fragment_id}
         class={["block"]}
         phx-hook="Brando.Block"
@@ -730,6 +732,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       assign_derived(assigns, [:form, :belongs_to],
         uid: Changeset.get_field(block_cs, :uid),
         type: Changeset.get_field(block_cs, :type),
+        anchor: Changeset.get_field(block_cs, :anchor),
         container_id: Changeset.get_field(block_cs, :container_id),
         description: Changeset.get_field(block_cs, :description),
         active: Changeset.get_field(block_cs, :active),
@@ -763,6 +766,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         id={"block-#{@uid}"}
         data-block-uid={@uid}
         data-block-type={@type}
+        data-block-anchor={@anchor}
         data-container-id={@container_id}
         class="block"
         phx-hook="Brando.Block"
@@ -900,6 +904,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       |> assign_derived([:form, :belongs_to],
         uid: Changeset.get_field(block_cs, :uid),
         type: Changeset.get_field(block_cs, :type),
+        anchor: Changeset.get_field(block_cs, :anchor),
         module_id: Changeset.get_field(block_cs, :module_id),
         description: Changeset.get_field(block_cs, :description),
         active: Changeset.get_field(block_cs, :active),
@@ -933,6 +938,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         id={"block-#{@uid}"}
         data-block-uid={@uid}
         data-block-type={@type}
+        data-block-anchor={@anchor}
         data-module-id={@module_id}
         data-color={@module_color}
         class="block"

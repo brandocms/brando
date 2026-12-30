@@ -458,9 +458,10 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   # LiveView's persistent form key follows the row through reordering. DOM IDs
   # still come from the nested form, including for entries without a database ID.
+  # An embedded schema can be without an `:id` field.
   def entry_open?(form, open_entries) do
     key = to_string(form[:_persistent_id].value)
     has_errors? = form.source.action not in [nil, :ignore] && !form.source.valid?
-    has_errors? || Map.get(open_entries, key, is_nil(form.data.id))
+    has_errors? || Map.get(open_entries, key, is_nil(Map.get(form.data, :id)))
   end
 end

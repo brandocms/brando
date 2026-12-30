@@ -148,7 +148,7 @@ export default app => ({
       this._linkRange = captureRange(editor)
       this._linkRequest = crypto.randomUUID()
       const attrs = editor.getAttributes('link')
-      const scope = this.el.closest('.blocks-wrapper') || this._input.form || this.el
+      const scope = this.el.closest('.brando-form') || this._input.form || this.el
       const anchors = [...scope.querySelectorAll('[data-type="jump-anchor"][id], [data-block-anchor]')].map(el => el.id || el.dataset.blockAnchor).filter(Boolean)
       this.pushEditorEvent('tiptap_link_dialog', {
         current_href: attrs.href || '', current_target: attrs.target ?? null, current_rel: attrs.rel || '', current_class: attrs.class || '',

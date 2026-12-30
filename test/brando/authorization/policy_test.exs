@@ -26,6 +26,14 @@ defmodule Brando.Authorization.PolicyTest do
     refute Engine.can?(c.scope, :update, Repo.get!(Page, c.foreign.id))
   end
 
+  # A row of a table without an id is `{schema, nil}` (`Brando.Content.Usage`), and
+  # asked about by its schema. The policy can refuse any one of them.
+  test "a row that can't be told from others is forbidden when its schema has a record policy", c do
+    assert Engine.can?(c.scope, :update, Page)
+    asked = [Page, Repo.get!(Page, c.own.id), Brando.Pages.Page]
+    assert Boundary.forbidden_entries(asked, c.scope, :update) == [Page]
+  end
+
   # Its creator is the first save's to set
   test "a record policy says nothing about an entry that has no id yet", c do
     assert Boundary.may_edit?(c.scope, %Page{})

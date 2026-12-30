@@ -1532,13 +1532,27 @@ defmodule BrandoAdmin.OrderedEntryTest do
       token = collect(b, form)
       ignore_authority_news(b.view)
 
-      if c.mode == :groups,
-        do: Repo.delete!(Repo.get_by!(Membership, group_id: group.id, user_id: reviewer.id)),
-        else: reviewer |> Changeset.change(role: :user) |> Repo.update!()
+      submit = %{"form" => Plug.Conn.Query.encode(form), "token" => token}
+
+      if c.mode == :groups do
+        # B's view sends B away with the first message it gets from then on, which
+        # can be another than the submit
+        Process.flag(:trap_exit, true)
+        gone = Process.monitor(b.view.pid)
+        cid = cid_of(b.view, "#article_form-el")
+
+        queue_last_events(b.view, fn push ->
+          Repo.delete!(Repo.get_by!(Membership, group_id: group.id, user_id: reviewer.id))
+          push.(cid, "hook", "save_form", submit)
+        end)
+
+        assert_receive {:DOWN, ^gone, _, _, {:shutdown, {:redirect, _}}}, 5_000
+      else
+        reviewer |> Changeset.change(role: :user) |> Repo.update!()
+        render_hook(b.target, "save_form", submit)
+      end
 
       refute Brando.Authorization.can?(reviewer, :update, entry)
-      # A revoked group grant also redirects the reviewer out of the view.
-      render_hook(b.target, "save_form", %{"form" => Plug.Conn.Query.encode(form), "token" => token})
       assert %{title: "Original", subtitle: "Stored"} = Repo.reload!(entry)
       assert operations(entry).subtitle.pending?
       save(a)

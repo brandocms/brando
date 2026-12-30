@@ -308,6 +308,61 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
     end
   end
 
+  # The upload manager asks once the file has landed, and delivers the image the
+  # library had where the upload went ("Use existing")
+  describe "an image the library has already, dropped" do
+    setup c do
+      [upload, existing, other] = for _ <- 1..3, do: Factory.insert(:image, status: :processed)
+      %{a: open(c.a_conn, c.article, "a"), upload: upload, existing: existing, other: other}
+    end
+
+    defp asset_ready(form, ref, image, target) do
+      target = Map.merge(%{"kind" => "transformer_image", "component_id" => transformer(form).id, "ref" => ref}, target)
+      send(form.view.pid, {:asset_ready, target, image})
+      settle(form.view)
+    end
+
+    defp use_existing(c, ref, target \\ %{}),
+      do: asset_ready(c.a, ref, c.existing, Map.put(target, "expected_asset_id", to_string(c.upload.id)))
+
+    for saved? <- [false, true] do
+      @tag saved?: saved?
+      test "beside the cards, is the new card's#{if saved?, do: ", saved meanwhile"}", c do
+        hook(c.a, "register_batch", %{"files" => [file("tf-new", "image")]})
+        asset_ready(c.a, "tf-new", c.upload, %{})
+        assert List.last(shown(c.a)) == {nil, c.upload.id, nil}
+        if c.saved?, do: save(c.a)
+        use_existing(c, "tf-new")
+        ends_with(c, [c.a], [{"A", nil, c.old.id}, {"B", nil, nil}, {nil, c.existing.id, nil}])
+      end
+    end
+
+    test "on a card, is that card's", c do
+      key = replace(c.a, "B", "tf-b", "image")
+      asset_ready(c.a, "tf-b", c.upload, %{"row_key" => key})
+      use_existing(c, "tf-b", %{"row_key" => key})
+      ends_with(c, [c.a], [{"A", nil, c.old.id}, {"B", c.existing.id, nil}])
+    end
+
+    test "leaves a card that shows another image by then", c do
+      key = replace(c.a, "B", "tf-b", "image")
+      asset_ready(c.a, "tf-b", c.upload, %{"row_key" => key})
+      hook(c.a, "pick_asset", %{"dom_id" => card(c.a, "B").dom_id, "kind" => "image"})
+      hook(c.a, "select_image", %{"id" => c.other.id})
+      await(fn -> List.last(shown(c.a)) == {"B", c.other.id, nil} end)
+      use_existing(c, "tf-b", %{"row_key" => key})
+      ends_with(c, [c.a], [{"A", nil, c.old.id}, {"B", c.other.id, nil}])
+    end
+
+    test "adds no card for one that is removed by then", c do
+      hook(c.a, "register_batch", %{"files" => [file("tf-new", "image")]})
+      asset_ready(c.a, "tf-new", c.upload, %{})
+      hook(c.a, "remove_entry", %{"dom_id" => List.last(transformer(c.a).items).dom_id})
+      use_existing(c, "tf-new")
+      ends_with(c, [c.a], [{"A", nil, c.old.id}, {"B", nil, nil}])
+    end
+  end
+
   # The create stays on the form, which then shows the stored entry
   test "a file on its way to a new entry's card is the card's after the first save", c do
     tab = %{"brando_tab" => "reel", "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}

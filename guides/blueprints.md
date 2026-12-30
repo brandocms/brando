@@ -186,7 +186,8 @@ content_icon "newspaper"
   identifier.
 * `primary_key`: `:id` (the default, an integer), `:uuid` (`binary_id`), or
   `false` for no generated key, as on join schemas whose foreign keys form
-  the key. A `{:id, type, options}` tuple may add a physical `source:`. Other
+  the key. A form cannot draw the rows of such a schema: a list in a form, or a
+  `:multi_select` over one, needs an `id`. A `{:id, type, options}` tuple may add a physical `source:`. Other
   names and layouts are rejected, because generated relations and migrations
   rely on them.
 * `factory`: a map merged into the attributes passed to `__factory__/1`,
