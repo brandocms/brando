@@ -7,8 +7,9 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
 
+  import BrandoAdmin.Components.Form.Input.Gallery.Media, only: [edit: 2]
+
   alias BrandoAdmin.Components.Assets.MediaField
-  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Gallery.Media
   alias BrandoAdmin.Components.Form.Input.Gallery.Thumb
@@ -22,21 +23,14 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     do: {:ok, edit(socket, [{:upload, delivery[:ref], Media.picture(asset, socket.assigns.current_user)}])}
 
   # An image or a video in the gallery finished processing (`ProcessingWatch`)
-  def update(%{event: event} = params, socket) when event in ["image_processed", "video_processed"] do
-    send_update(Form, id: form_id(socket), event: "gallery_media_processed", media: params[:image] || params[:video])
-    {:ok, socket}
-  end
+  def update(%{event: event} = params, socket) when event in ["image_processed", "video_processed"],
+    do: {:ok, Media.processed(socket, params[:image] || params[:video])}
 
   def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
-    do: {:ok, click(socket, :video, id, %{"pick" => true})}
+    do: {:ok, Media.click(socket, :video, id, %{"pick" => true})}
 
   # A video uploaded in the picker
-  def update(%{event: "select_video", id: id}, socket) do
-    case Media.uploaded_video(id, socket.assigns.current_user) do
-      {:ok, op} -> {:ok, edit(socket, [op])}
-      _ -> {:ok, socket}
-    end
-  end
+  def update(%{event: "select_video", id: id}, socket), do: {:ok, Media.put_uploaded(socket, id)}
 
   def update(assigns, socket) do
     gallery = assigns.field.form.source
@@ -162,8 +156,6 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     {:noreply, socket}
   end
 
-  def handle_event("select_image", %{"id" => id} = params, socket), do: {:noreply, click(socket, :image, id, params)}
-
   def handle_event("open_video_picker", _, socket) do
     send_update(VideoPicker,
       id: "video-picker",
@@ -176,21 +168,6 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryObjects do
     {:noreply, socket}
   end
 
-  def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
-
-  defp click(socket, type, id, params) do
-    case Media.row(type, id, socket.assigns.current_user) do
-      {:ok, row} -> edit(socket, [{:click, row, params}])
-      _ -> socket
-    end
-  end
-
-  # What was done to the pictures, for the form that has them
-  # (`Form.EntryRows.edit/3`)
-  defp edit(socket, ops) do
-    send_update(Form, id: form_id(socket), action: :edit_rows, field: socket.assigns.field.field, ops: ops)
-    socket
-  end
-
-  defp form_id(%{assigns: %{field: %{form: form}}}), do: "#{form.name |> String.split("[", parts: 2) |> hd()}_form"
+  def handle_event("select_image", %{"id" => id} = click, socket), do: {:noreply, Media.click(socket, :image, id, click)}
+  def handle_event("select_video", %{"id" => id} = click, socket), do: {:noreply, Media.click(socket, :video, id, click)}
 end

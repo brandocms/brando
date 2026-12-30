@@ -1,12 +1,13 @@
 defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
   @moduledoc """
   The pictures of a gallery, images and videos, as the two gallery inputs draw
-  them: `Input.Gallery` (a gallery field) and `Input.GalleryObjects` (the
-  gallery's own form).
+  and change them: `Input.Gallery` (a gallery field) and `Input.GalleryObjects`
+  (the gallery's own form).
   """
   import Phoenix.LiveView, only: [send_update: 2]
 
   alias Brando.Galleries.GalleryObject
+  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.ImagePicker
   alias BrandoAdmin.Components.VideoPicker
@@ -38,19 +39,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
   # An entry read by a query of the site's own can come without them
   defp load_missing(objects), do: Brando.Repo.preload(objects, [:image, video: :thumbnail])
 
-  @doc "A picture to put in: the image or video `id`, as `user`'s."
-  def row(type, id, user) do
-    with {:ok, media} <- fetch(type, id), do: {:ok, media |> picture(user) |> SubformHelpers.new_row()}
-  end
-
-  @doc """
-  What puts in the video `id`, uploaded in the picker. The browser can say more
-  than once that it is done: it is in once, and stays out when it was taken out.
-  """
-  def uploaded_video(id, user) do
-    with {:ok, video} <- fetch(:video, id), do: {:ok, {:upload, "video-#{id}", picture(video, user)}}
-  end
-
   @doc "`media`, an image or a video, as a picture of `user`'s."
   def picture(%Brando.Images.Image{id: id} = image, user),
     do: %GalleryObject{image_id: id, image: image, creator_id: user.id}
@@ -66,6 +54,53 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
 
   @doc "The image's id, or the video's."
   def media_id(object), do: object.image_id || object.video_id
+
+  @doc """
+  Puts in the video `id`, uploaded in the picker. The browser can say more than
+  once that it is done: it is in once, and stays out when it was taken out.
+  """
+  def put_uploaded(socket, id) do
+    case fetch(:video, id) do
+      {:ok, video} -> edit(socket, [{:upload, "video-#{id}", picture(video, socket.assigns.current_user)}])
+      _ -> socket
+    end
+  end
+
+  @doc "Tells the form that `media`, one of the pictures, has been processed."
+  def processed(socket, media) do
+    send_update(Form, id: form_id(socket), event: "gallery_media_processed", media: media)
+    socket
+  end
+
+  @doc "A click on the image or video `id` in the picker, which sent `params`."
+  def click(socket, type, id, params) do
+    case fetch(type, id) do
+      {:ok, media} ->
+        row = media |> picture(socket.assigns.current_user) |> SubformHelpers.new_row()
+        edit(socket, [{:click, row, params}])
+
+      _ ->
+        socket
+    end
+  end
+
+  @doc """
+  What was done to the pictures, for the form that has them
+  (`Form.EntryRows.edit/3`). `:owner` is the row the gallery is in, if any.
+  """
+  def edit(%{assigns: %{field: %{field: field}} = assigns} = socket, ops) do
+    gallery = with {fields, key} <- assigns[:owner], do: {fields, key, field}
+    send_update(Form, id: form_id(socket), action: :edit_rows, field: gallery || field, ops: ops)
+    socket
+  end
+
+  @doc """
+  The entry's form. A gallery drawn by a component of the site's own can come
+  without it: the root of the form's name ("page[items][0]") is the entry's.
+  """
+  def form_id(%{assigns: %{form_id: form_id}}) when is_binary(form_id), do: form_id
+  def form_id(%{assigns: %{parent_form_id: form_id}}) when is_binary(form_id), do: form_id
+  def form_id(%{assigns: %{field: %{form: form}}}), do: "#{form.name |> String.split("[", parts: 2) |> hd()}_form"
 
   @doc """
   A picker opened from this input shows what the gallery holds now, a
