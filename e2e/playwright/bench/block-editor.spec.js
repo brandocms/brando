@@ -153,20 +153,20 @@ const measureEntry = async (page, label, entryId, expectedBlocks) => {
 // others as the editor gets near them, so it stops growing with the entry
 // there (`bench/window.spec.js` has the way down).
 //
-// Measured 2026-12-29:
+// Measured 2026-12-30, with 0.4 KB in each keystroke that says it is stored:
 //
 //   entry     mount     edit    save
-//   flat-5    417 KB    8.0 KB  41 KB
-//   flat-20   870 KB    8.0 KB  42 KB
-//   flat-40   881 KB    7.9 KB  42 KB
-//   flat-115  907 KB    8.0 KB  43 KB
-//   nested    526 KB    3.3 KB  46 KB
+//   flat-5    416 KB    8.4 KB  42 KB
+//   flat-20   870 KB    8.4 KB  42 KB
+//   flat-40   881 KB    8.4 KB  43 KB
+//   flat-115  907 KB    8.4 KB  44 KB
+//   nested    525 KB    3.8 KB  47 KB
 const BUDGETS = {
   'flat-5': { mount: 460_000, edit: 9_000, save: 46_000 },
   'flat-20': { mount: 960_000, edit: 9_000, save: 46_000 },
   'flat-40': { mount: 970_000, edit: 9_000, save: 46_000 },
   'flat-115': { mount: 1_000_000, edit: 9_000, save: 47_000 },
-  nested: { mount: 580_000, edit: 3_700, save: 51_000 },
+  nested: { mount: 580_000, edit: 4_200, save: 51_000 },
 }
 
 const assertBudget = (row) => {
