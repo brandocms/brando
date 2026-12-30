@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.SharedText.Inputs
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
@@ -1367,10 +1368,26 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
       held = with nil <- member.operations[key], do: %{value: Text.stored(member.entry, key)}
 
-      Recovery.checksum(held[:value]) == Recovery.checksum(value) or
-        Inputs.matches?(socket.assigns.form.source, key, value)
+      Recovery.checksum(held[:value]) == Recovery.checksum(value) or TypedInput.shows?(held[:value], value) or
+        (not is_map(value) and Inputs.matches?(socket.assigns.form.source, key, value))
     else
       _ -> false
+    end
+  end
+
+  @doc """
+  Whether somebody else has changed the entry's field at `address` since a page
+  showed `was` there (`TypedInput`): `{:by, author_id}`, with nil when a save leaves
+  no word of whose it was, or nil when nobody has. Without `was` it is so when
+  their change isn't saved.
+  """
+  def changed_since(socket, [field | language], was) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
+      held = with nil <- member.operations[key], do: %{value: Text.stored(member.entry, key)}
+      Entry.changed_since(held, member.user.id, was, &holds?(socket, [field | language], &1))
+    else
+      _ -> nil
     end
   end
 

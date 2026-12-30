@@ -183,6 +183,18 @@ function valueOf(input) {
   return input.checked ? input.value : same[0]?.type === 'hidden' ? same[0].value : 'false'
 }
 
+// What an input showed before the typing in it, as the server can tell it again:
+// a long text by its size and a checksum of its bytes (FNV-1a)
+const SHORT = 1000
+
+export function print(value) {
+  if (typeof value !== 'string' || value.length <= SHORT) return value
+  const bytes = new TextEncoder().encode(value)
+  let sum = 0x811c9dc5
+  for (const byte of bytes) sum = Math.imul(sum ^ byte, 0x01000193) >>> 0
+  return { size: bytes.length, sum }
+}
+
 const counter = () => {
   let numbers = 0
   return () => ++numbers
@@ -192,6 +204,8 @@ export default function unstored(main, number = counter()) {
   const entries = new Map()
   // Where each input was when it was last asked for
   const places = new WeakMap()
+  // What each showed as its editor came to it, or typed in it last
+  const shown = new WeakMap()
   // The last push the server said is stored
   let last = 0
 
@@ -220,8 +234,21 @@ export default function unstored(main, number = counter()) {
     return { number: push, inputs }
   }
 
+  // A browser can give a checkbox a click without its focus
+  const before = input => {
+    if (shown.has(input)) return shown.get(input)
+    if (input.type !== 'checkbox' || input.name.endsWith('[]')) return undefined
+    return input.checked ? 'false' : input.value
+  }
+
   return {
     get waiting() { return entries.size > 0 },
+
+    // An editor comes to an input. What they change is what it shows them now,
+    // also when a colleague has put something else there by the time it arrives.
+    shows(input) {
+      if (placeOf(input)) shown.set(input, valueOf(input))
+    },
 
     // The server could not keep some of it
     get refused() { return [...entries.values()].some(({ refused }) => refused) },
@@ -240,8 +267,13 @@ export default function unstored(main, number = counter()) {
       const was = entries.get(key)
       const rowsOfList = change && (form === 'main' ? told(at, was, takesOut) : { drawn })
       if (was && !was.inForm) draft = was.draft
+      const showed = was ? was.was : print(before(input))
+      shown.set(input, value)
       entries.delete(key)
-      const rest = { ...(draft !== undefined && { draft }), ...(list && { list, ...rowsOfList }) }
+      const rest = {
+        ...(draft !== undefined && { draft }),
+        ...(list ? { list, ...rowsOfList } : showed !== undefined && { was: showed }),
+      }
       entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null })
     },
 

@@ -117,6 +117,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
   alias Brando.Content.Ref
   alias Brando.EditSession
+  alias Brando.EditSession.Entry
   alias Brando.Galleries
   alias Brando.Tracing
   alias BrandoAdmin.Components.AIAction
@@ -705,7 +706,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       Enum.reduce(inputs, {socket, []}, fn input, {socket, apart} ->
         case take.(socket, input) do
           {:ok, socket} -> {socket, apart}
-          {:apart, edit} -> {socket, [{input, [edit]} | apart]}
+          {:apart, input, edit} -> {socket, [{input, [edit]} | apart]}
           :gone -> {socket, [{input, [PageInput.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
         end
       end)
@@ -2565,6 +2566,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp take_input(socket, %{uid: uid} = input) do
     with {:ok, params} <- block_params(socket, uid),
          {:ok, address, path} <- PageInput.input_path(input.path, input.rows, params) do
+      apart = &{:apart, &1, PageInput.apart(socket.assigns.block_field, uid, address, input, params)}
+
       cond do
         Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
           {:ok, socket}
@@ -2572,8 +2575,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         Ops.fetch_part(params, address) == {:ok, input.value} ->
           {:ok, socket}
 
+        # What a colleague has typed since the page went away stays there
+        by = changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) ->
+          apart.(Map.put(input, :over, by))
+
         shared_text?(socket, uid, path) ->
-          {:apart, PageInput.apart(socket.assigns.block_field, uid, address, input, params)}
+          apart.(input)
 
         true ->
           {:ok, put_input(socket, uid, path, input.value, input)}
@@ -2581,6 +2588,24 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     else
       _ -> :gone
     end
+  end
+
+  # `SharedText.changed_since/3` for a block's input
+  defp changed_since(%{assigns: %{block_ops: ops, current_user: user}}, uid, path, there, was) do
+    value = if match?({:ok, _value}, there), do: elem(there, 1)
+    path = if uid in ops.order, do: ["block" | path], else: path
+    operations = Ops.marks(ops, uid)[Authors.address(path)] || []
+
+    Entry.changed_since(
+      %{
+        operation: List.first(operations),
+        contributors: Map.new(operations, &{&1.author_id, true}),
+        pending?: operations != []
+      },
+      user.id,
+      was,
+      &TypedInput.shows?(value, &1)
+    )
   end
 
   # The draft the page had says what of its typing was stored

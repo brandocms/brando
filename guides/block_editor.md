@@ -690,7 +690,8 @@ on Brando itself):
   save cannot clobber another editor's shipped changes.
 - An entry's edit session stores each editor's unsaved blocks about a second
   after a change ([Draft recovery](revisions.md#draft-recovery)). A page that
-  reconnects gets them back from there, and sends what it had typed since.
+  reconnects gets them back from there, and sends what it had typed since. Where a
+  colleague has changed the same meanwhile, theirs stays, and the page's is offered.
 
 Practical implications:
 

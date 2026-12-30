@@ -8,6 +8,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:rows` — the rows it is in, from the outside in: their keys in the
       entry's form, and in a block every name the page has for each;
     * `:value` — as the form would send it;
+    * `:was` — what the page showed there before that (`shows?/2`), or nil when it
+      doesn't say, as for the hidden input of a picker;
     * `:list` — for a list's order or the rows taken out of it. In the entry's
       form `{field, moves}`, each row that was moved with the one it is after now
       (`[row, after]`), or `{field, row}`, the one that is taken out. In a block
@@ -26,6 +28,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:sent` — all of it as the page sent it, which is how it gets it back: a list,
       with the value and the label of a form builder's option when both were typed.
   """
+
+  import Bitwise, only: [bxor: 2]
 
   alias Brando.Drafts.Params
   alias Brando.EditSession.Rows, as: Registers
@@ -55,6 +59,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
           list: list(input),
           of: nil,
           page: page(input, page),
+          was: was(input["was"]),
           sent: [input]
         })
       ]
@@ -64,6 +69,32 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   end
 
   def read(_input, _singular, _page), do: []
+
+  defp was(%{"size" => size, "sum" => sum}) when is_integer(size) and is_integer(sum), do: %{size: size, sum: sum}
+  defp was(value) when is_binary(value) or is_list(value), do: value
+  defp was(_none), do: nil
+
+  @doc """
+  Whether an input that has `value` shows what the page says it did (`:was`): a long
+  text by its size and checksum (`print` in `assets/src/Presence/unstored.js`).
+  """
+  @spec shows?(term(), String.t() | list() | %{size: integer(), sum: integer()}) :: boolean()
+  def shows?(value, %{size: size, sum: sum}) do
+    text = displayed(value)
+    is_binary(text) and byte_size(text) == size and checksum(text) == sum
+  end
+
+  def shows?(value, was), do: displayed(value) == displayed(was) or (value in [nil, false] and was == "false")
+
+  defp displayed(nil), do: ""
+  defp displayed(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")
+  defp displayed(value) when is_atom(value) or is_number(value), do: to_string(value)
+  defp displayed(values) when is_list(values), do: Enum.map(values, &displayed/1)
+  defp displayed(value), do: value
+
+  # FNV-1a, of 32 bits
+  defp checksum(text),
+    do: for(<<byte <- text>>, reduce: 0x811C9DC5, do: (sum -> rem(bxor(sum, byte) * 0x01000193, 0x100000000)))
 
   defp page(%{"draft" => page}, _page), do: page
   defp page(_input, page), do: page
@@ -246,7 +277,10 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     # An index in a value says nothing more of an item than its place either
     named? = input.named? and not Enum.any?(part, &index?/1)
 
-    put_change(%{input | path: path, named?: named?}, [{address, value}], fn [value] ->
+    # The value as the page had it, when only this part of it is another now
+    was = if is_binary(input.was) or is_list(input.was), do: put_part(value, part, input.was)
+
+    put_change(%{input | path: path, named?: named?, was: was}, [{address, value}], fn [value] ->
       [{address, put_part(value, part, typed)}]
     end)
   end
@@ -259,7 +293,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     values = column.(:option_values) || []
     named? = was in values and new_value(typed, was) not in ["" | values -- [was]]
     held = [{row ++ ["option_labels"], column.(:option_labels) || %{}}, {row ++ ["option_values"], values}]
-    input = put_change(input, held, &options(&1, row, was, typed))
+    input = put_change(%{input | was: nil}, held, &options(&1, row, was, typed))
 
     rows =
       for [{_, labels}, {_, values}] <- [input.changed],

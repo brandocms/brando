@@ -131,6 +131,8 @@ blocks, and on settings screens. The latest edit to a field wins. A required tit
 an invalid date also reaches the other editor, who can correct it.
 Each language of a translated field has its own edit. If you type in
 Norwegian while offline, reconnecting keeps a colleague's English edit.
+If a colleague has changed the field you typed in while you were offline, their
+change stays, and yours is offered as a [recovery copy](revisions.md#draft-recovery).
 An array of tags selected with `:multi_select` counts as one field.
 
 Passwords, redacted fields and rejected rich text stay out of the session
@@ -943,8 +945,8 @@ with AI) the same way. A value it refuses stays in that editor's form: the
 other editors of the entry see the field marked as being edited, and keep the
 last value it sent them until the editor corrects it. The value goes along,
 with its error, when the editor's other tab takes over. After a reconnect, a
-value typed while offline stays; one typed before the connection dropped
-gives way to an edit another editor made meanwhile.
+value typed while offline stays, unless another editor has changed the field
+meanwhile; one typed before the connection dropped gives way to such an edit.
 
 A template prints a top-level field as rich text when the default form draws
 it as a `:rich_text` input, or when only named forms draw it, each as a

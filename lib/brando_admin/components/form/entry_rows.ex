@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.Rows.Recovery
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.Visibility
   alias Ecto.Changeset
 
@@ -666,19 +667,32 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   @doc "Whether the input at `address`, a row's, holds `value` now, unsaved or saved."
-  def holds?(socket, ["rows", "leaf" | path], value) do
+  def holds?(socket, address, value) do
+    case held(socket, address) do
+      {spec, leaf, held} -> same?(spec, leaf, held, value)
+      nil -> false
+    end
+  end
+
+  @doc "`SharedText.changed_since/3` for a row's input."
+  def changed_since(socket, address, was) do
+    with {spec, leaf, held} <- held(socket, address),
+         do: Entry.changed_since(held, user_id(socket), was, &same?(spec, leaf, held, &1))
+  end
+
+  defp same?(spec, leaf, held, value),
+    do: TypedInput.shows?(held[:value], value) or (not is_map(value) and Changes.same?(spec, leaf, held[:value], value))
+
+  # What an input has, with the list it is in and its name there
+  defp held(socket, ["rows", "leaf" | path]) do
     ctx = context(socket)
     {list, [row, column | language]} = Enum.split(path, if(rem(length(path), 2) == 1, do: -2, else: -3))
     name = if language == [], do: column, else: [column | language]
 
-    case Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
-      nil ->
-        false
-
-      key ->
-        held = with nil <- ctx.registers[key], do: %{value: Registers.stored(ctx.read, key)}
-        {:leaf, address, _, leaf} = key
-        Changes.same?(Rows.spec(ctx, address), leaf, held[:value], value)
+    with {:leaf, address, _, leaf} = key <-
+           Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
+      held = with nil <- ctx.registers[key], do: %{value: Registers.stored(ctx.read, key)}
+      {Rows.spec(ctx, address), leaf, held}
     end
   end
 

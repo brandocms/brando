@@ -160,6 +160,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
           {index, column, value} ->
             typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
 
+          {index, column, value, was} ->
+            typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)], was: was)
+
           {:sort, [first | _] = positions} ->
             change = %{order: Enum.map(positions, &Enum.at(keys, &1)), moved: [Enum.at(keys, first)]}
             typed_input("brochure[sort_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", change})
@@ -1165,6 +1168,24 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       b = open(c.conns.b, c.entry)
       returns(b, page, [{1, "heading", "Two offline"}])
       ends_with(c, [a, b], ["Zero", "Three", "One", "Two offline"], b)
+    end
+
+    test "over what a colleague has typed there since is offered, and in a row they haven't goes in", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      move(a, [2, 0, 1])
+      change(a, heading(2), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{1, "heading", "Two offline", "Two"}, {0, "heading", "One offline", "One"}])
+      for view <- [a, b], do: await(fn -> headings(view) == ["Three", "One offline", "Two by A"] end)
+      b |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+      panel = b |> element("[data-testid=draft-panel]") |> render()
+      assert panel =~ "Two offline"
+      refute panel =~ "One offline"
+
+      b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      ends_with(c, [a, b], ["Three", "One offline", "Two offline"], b)
     end
 
     test "a row taken out offline goes, wherever it is by now", c do

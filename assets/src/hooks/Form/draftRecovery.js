@@ -228,6 +228,7 @@ export default function draftRecovery(hook) {
       buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },
+    shows: buffer.shows,
     follows: buffer.follows,
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),

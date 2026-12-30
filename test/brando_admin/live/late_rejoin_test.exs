@@ -269,6 +269,32 @@ defmodule BrandoAdmin.LateRejoinTest do
     end
   end
 
+  # A page that lost its connection, whose own process is gone
+  for saved? <- [false, true] do
+    test "what is typed offline in a block leaves what a colleague typed there meanwhile, saved #{saved?}", c do
+      describe(c.b, "two", "Described by Bob")
+      await(fn -> description(c.a, "two") == "Described by Bob" end)
+      html = render(c.a)
+      kill_live(c.a)
+      describe(c.b, "one", "By Bob, meanwhile")
+      if unquote(saved?), do: save(c.b)
+      settle(c.b)
+
+      a = open(c.conn, c.article)
+      typed = &typed_in_block(html, &1, "blocks", ["entry_block", "block", "description"], "Offline", was: &2)
+      page_returns(a, html, "article_form", [typed.("one", ""), typed.("two", "Described by Bob"), typed.("three", "")])
+      settle(a)
+
+      for view <- [a, c.b],
+          {uid, text} <- [{"one", "By Bob, meanwhile"}, {"two", "Offline"}, {"three", "Offline"}],
+          do: await(fn -> description(view, uid) == text end)
+
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      for view <- [a, c.b], do: await(fn -> description(view, "one") == "Offline" end)
+    end
+  end
+
   test "a closed field that is the first one back brings what the others had unsaved", c do
     unsaved_by_both(c)
     close_both(c)

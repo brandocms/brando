@@ -1,3 +1,5 @@
-- When your connection comes back late, text you had typed and not saved no longer goes over what a colleague has typed in the same place since. Theirs stays, and yours is offered to you to recover. The same goes for images, variables, table rows, lists and the order of the blocks.
+- When your connection comes back late, what you had typed and not saved no longer replaces what a colleague has changed in the same place since. Theirs stays, and yours is offered to you. The same goes for images, variables, table rows, lists and the order of the blocks.
+
+- What you type in a field while you are offline no longer replaces what a colleague has typed there meanwhile. Theirs stays, and yours is offered to you.
 
 - What you typed in a new block just before the connection was lost goes in that block, and no longer in a copy next to it.

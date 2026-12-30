@@ -326,7 +326,12 @@ its changes reach the session as registers or block ops.
    copy goes in nothing else, and an entry's in no copy: ask `Drafts.shows?/2`
    before you put any in, as `take_typing/3` does. An input that was
    typed in another entry than the form shows, as a settings screen's in another
-   language, says so (`entry`), and is kept for that one.
+   language, says so (`entry`), and is kept for that one. Each input says what
+   it showed as its editor began (`was`, a long text by size and checksum). When a
+   colleague has changed the field since, theirs stays, and what was typed is kept
+   apart: `changed_since/3` in `SharedText`, `EntryRows` and `BlockField` tells
+   (`Entry.changed_since/4`). A widget's hidden input says nothing, and then
+   whatever a colleague has unsaved there stays.
 4. Restoring makes the edits again as ordinary changes by the editor
    (`restore_draft/3`), never by patching the changeset. The draft is taken for
    the session first (`Brando.Drafts.take/2`), and each edit leaves it when the

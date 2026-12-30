@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import unstored, { rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
+import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
 // (`assets/src/Presence/unstored.js`). The forms are stand-ins with the parts
@@ -66,6 +66,52 @@ test('an input is held from its first keystroke until the push that carried it i
   assert.equal(buffer.waiting, true)
   buffer.stored(second)
   assert.equal(buffer.waiting, false)
+})
+
+test('an input says what it showed before the typing in it that is held', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  const uri = input(main, 'page[uri]', 'uri', { type: 'hidden' })
+  const was = () => Object.fromEntries(buffer.again().inputs.map(({ name, was }) => [name, was]))
+  const type = value => { title.value = value; buffer.typed(title, 's:1') }
+
+  buffer.shows(title)
+  type('Drawn, t')
+  type('Drawn, typed')
+  // A widget puts its value in an input nobody comes to
+  buffer.typed(uri, 's:2')
+  assert.deepEqual(was(), { 'page[title]': 'Drawn', 'page[uri]': undefined })
+
+  // It is stored, and typed in again without being left
+  const push = buffer.number()
+  buffer.sent(push, { form: main })
+  buffer.stored(push)
+  type('Drawn, typed, more')
+  assert.deepEqual(was(), { 'page[title]': 'Drawn, typed' })
+
+  // The page is drawn with a colleague's before the editor comes to it again
+  buffer.clear()
+  title.value = 'By a colleague'
+  buffer.shows(title)
+  type('Over that')
+  assert.deepEqual(was(), { 'page[title]': 'By a colleague' })
+})
+
+test('a checkbox shows the other of its values without the focus', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const on = input(main, 'page[on]', 'true', { type: 'checkbox' })
+  const off = input(main, 'page[off]', 'true', { type: 'checkbox', checked: false })
+  for (const box of [on, off]) buffer.typed(box, 's:1')
+  assert.deepEqual(buffer.again().inputs.map(({ was }) => was), ['false', 'true'])
+})
+
+// `TypedInput.shows?/2` makes the same of what the field has
+test('a long text says what it showed by its size and a checksum', () => {
+  assert.equal(print('a'.repeat(1000)), 'a'.repeat(1000))
+  assert.deepEqual(print('Lang tekst, æøå. '.repeat(100)), { size: 2000, sum: 4096505517 })
+  assert.deepEqual(print(['a', 'b']), ['a', 'b'])
 })
 
 test('a push of one input does not carry another that still waits', () => {

@@ -8790,10 +8790,22 @@ defmodule BrandoAdmin.Components.Form do
       input.list ->
         {change_rows(socket, placed), apart, taken}
 
+      # What a colleague has typed since the page went away stays there
+      by = changed_since(socket, placed) ->
+        {socket, apart ++ apart(socket, [Map.put(input, :over, by)]), taken}
+
       true ->
         event = TypedInput.event(placed, socket.assigns.singular)
         {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, placed, event} | taken]}
     end
+  end
+
+  # Unless both have come to the same
+  defp changed_since(_socket, %{column?: false}), do: nil
+
+  defp changed_since(socket, %{address: address, value: value, was: was} = placed) do
+    module = if hd(address) == "rows", do: EntryRows, else: SharedText
+    if not typed_in?(socket, %{placed | value: value}), do: module.changed_since(socket, address, was)
   end
 
   # A list's order, or a row taken out of it

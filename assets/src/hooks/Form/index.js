@@ -54,6 +54,8 @@ export default (app) => ({
     }
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
+    this.trackFocus = ({ target }) => target.form && this.draftRecovery.shows(target)
+    this.el.addEventListener('focusin', this.trackFocus)
     this.stopTrimming = sendOneInput(this.el, this.$form)
     this.textSession()
     this.$input = this.$form.querySelector('input')
@@ -332,6 +334,7 @@ export default (app) => ({
     this.$form.removeEventListener('submit', this.beforeCollection, true)
     this.el.removeEventListener('input', this.trackInput, true)
     this.el.removeEventListener('change', this.trackInput, true)
+    this.el.removeEventListener('focusin', this.trackFocus)
     this.stopTrimming()
     this.tabs?.destroy()
     this.follow?.destroy()
