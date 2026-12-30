@@ -6234,12 +6234,9 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:image_editor_copy_of, copy_destination(socket, image_editor_target(socket)))}
   end
 
-  # A locked field keeps its video; the drawer closes.
-  def handle_event("reset_video_field", _, %{assigns: %{edit_video: edit_video}} = socket) do
-    if edit_asset_locked?(socket, edit_video),
-      do: {:noreply, socket |> assign(:editing_video?, false) |> assign_drawer_recovery_state()},
-      else: reset_video_field(socket)
-  end
+  def handle_event("reset_image_field", _, socket), do: reset_drawer_field(socket, :image)
+  def handle_event("reset_file_field", _, socket), do: reset_drawer_field(socket, :file)
+  def handle_event("reset_video_field", _, socket), do: reset_drawer_field(socket, :video)
 
   def handle_event("browse_video_thumbnail", _, socket) do
     video = socket.assigns.edit_video.video
@@ -6325,20 +6322,6 @@ defmodule BrandoAdmin.Components.Form do
       _ ->
         {:noreply, socket}
     end
-  end
-
-  # A locked field keeps its file; the drawer closes.
-  def handle_event("reset_file_field", _, %{assigns: %{edit_file: edit_file}} = socket) do
-    if edit_asset_locked?(socket, edit_file),
-      do: {:noreply, socket |> assign(:editing_file?, false) |> assign_drawer_recovery_state()},
-      else: reset_file_field(socket)
-  end
-
-  # A locked field keeps its image; the drawer closes.
-  def handle_event("reset_image_field", _, %{assigns: %{edit_image: edit_image}} = socket) do
-    if edit_asset_locked?(socket, edit_image),
-      do: {:noreply, socket |> assign(:editing_image?, false) |> assign_drawer_recovery_state()},
-      else: reset_image_field(socket)
   end
 
   def handle_event("validate_file", %{"file" => file_params}, socket) do
@@ -6781,14 +6764,8 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event("recover_drawer_state", %{"drawer" => drawer_params}, socket) do
     case drawer_params do
-      %{"type" => "image", "resource_id" => id} when id != "" ->
-        with_drawer_target(socket, drawer_params, &restore_image_drawer/3)
-
-      %{"type" => "video", "resource_id" => id} when id != "" ->
-        with_drawer_target(socket, drawer_params, &restore_video_drawer/3)
-
-      %{"type" => "file", "resource_id" => id} when id != "" ->
-        with_drawer_target(socket, drawer_params, &restore_file_drawer/3)
+      %{"type" => type, "resource_id" => id} when type in ~w(image video file) and id != "" ->
+        restore_drawer(socket, drawer_params)
 
       # A drawer was open but carried no resource id — recovery cannot rebuild
       # it, and any edits inside it are gone. Rare, so log it; the clause below
@@ -7664,100 +7641,35 @@ defmodule BrandoAdmin.Components.Form do
   defp field_name(%{assigns: %{singular: singular}} = socket, path),
     do: singular <> Enum.map_join(EntryRows.input_path(socket, path), &"[#{&1}]")
 
-  defp reset_video_field(%{assigns: %{form: form, edit_video: edit_video, entry: entry, schema: schema}} = socket) do
-    relation_key = relation_field_key(edit_video.relation_field, edit_video.field)
+  # The drawer closes with its asset (`toggle_drawer`), so its flag comes down:
+  # left up, no save would go through for a drawer that isn't there. A locked
+  # field keeps its asset.
+  defp reset_drawer_field(%{assigns: %{form: form, entry: entry, schema: schema}} = socket, type) do
+    key = :"edit_#{type}"
+    %{path: path, field: field} = target = socket.assigns[key]
+    socket = assign(socket, :"editing_#{type}?", false)
 
-    changeset =
-      form.source
-      |> put_key_at(edit_video.path, relation_key, nil)
-      |> put_asset_in_data(edit_video.path, edit_video.field, nil)
+    if edit_asset_locked?(socket, target) do
+      {:noreply, assign_drawer_recovery_state(socket)}
+    else
+      relation_key = relation_field_key(target.relation_field, field)
 
-    {:noreply,
-     socket
-     |> assign(
-       :entry,
-       entry_with_relation(entry || struct(schema), changeset, edit_video.path ++ [edit_video.field], fn _ -> nil end)
-     )
-     |> relation_changed(edit_video.path, edit_video.field, nil)
-     |> assign(:video_changeset, nil)
-     |> assign(:editing_video?, false)
-     |> assign(:edit_video, %{edit_video | video: nil})
-     |> put_local_form(to_form(changeset, []))
-     |> own_asset(edit_video.path, relation_key, :id)
-     |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{target: field_name(socket, edit_video.path ++ [relation_key]), value: ""})}
-  end
+      changeset =
+        form.source
+        |> put_key_at(path, relation_key, nil)
+        |> put_asset_in_data(path, field, nil)
 
-  defp reset_file_field(%{assigns: %{form: form, edit_file: edit_file, entry: entry, schema: schema}} = socket) do
-    changeset = form.source
-    relation_key = relation_field_key(edit_file.relation_field, edit_file.field)
-
-    updated_changeset =
-      changeset
-      |> put_key_at(edit_file.path, relation_key, nil)
-      |> put_asset_in_data(edit_file.path, edit_file.field, nil)
-
-    updated_edit_file = Map.put(edit_file, :file, nil)
-
-    {:noreply,
-     socket
-     |> assign(
-       :entry,
-       entry_with_relation(entry || struct(schema), updated_changeset, edit_file.path ++ [edit_file.field], fn _ ->
-         nil
-       end)
-     )
-     |> relation_changed(edit_file.path, edit_file.field, nil)
-     |> assign(:file_changeset, nil)
-     # `reset_file_field/2` closes the drawer (`toggle_drawer`), so the flag has
-     # to come down with it — leaving it set stranded the main save behind
-     # "close the file drawer before saving" with no drawer to close.
-     |> assign(:editing_file?, false)
-     |> assign(:edit_file, updated_edit_file)
-     |> put_local_form(to_form(updated_changeset, []))
-     |> own_asset(edit_file.path, relation_key, :id)
-     |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{
-       target: field_name(socket, edit_file.path ++ [relation_key]),
-       value: ""
-     })}
-  end
-
-  defp reset_image_field(
-         %{assigns: %{form: form, edit_image: edit_image, entry: entry, schema: schema}} =
-           socket
-       ) do
-    changeset = form.source
-    relation_key = relation_field_key(edit_image.relation_field, edit_image.field)
-
-    updated_changeset =
-      changeset
-      |> put_key_at(edit_image.path, relation_key, nil)
-      |> put_asset_in_data(edit_image.path, edit_image.field, nil)
-
-    updated_edit_image = Map.put(edit_image, :image, nil)
-
-    {:noreply,
-     socket
-     |> assign(
-       :entry,
-       entry_with_relation(entry || struct(schema), updated_changeset, edit_image.path ++ [edit_image.field], fn _ ->
-         nil
-       end)
-     )
-     |> relation_changed(edit_image.path, edit_image.field, nil)
-     |> assign(:image_changeset, nil)
-     # Same as reset_file_field above — this closes the image drawer, so the
-     # guard flag must come down or the entry can never be saved again.
-     |> assign(:editing_image?, false)
-     |> assign(:edit_image, updated_edit_image)
-     |> put_local_form(to_form(updated_changeset, []))
-     |> own_asset(edit_image.path, relation_key, :id)
-     |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{
-       target: field_name(socket, edit_image.path ++ [relation_key]),
-       value: ""
-     })}
+      {:noreply,
+       socket
+       |> assign(:entry, entry_with_relation(entry || struct(schema), changeset, path ++ [field], fn _ -> nil end))
+       |> relation_changed(path, field, nil)
+       |> assign(:"#{type}_changeset", nil)
+       |> assign(key, Map.put(target, type, nil))
+       |> put_local_form(to_form(changeset, []))
+       |> own_asset(path, relation_key, :id)
+       |> assign_drawer_recovery_state()
+       |> push_event("b:validate", %{target: field_name(socket, path ++ [relation_key]), value: ""})}
+    end
   end
 
   # The picker's editor in a locked field's drawer: the drawer keeps the
@@ -11169,7 +11081,7 @@ defmodule BrandoAdmin.Components.Form do
       get_field(socket.assigns.form.source, relation_field_key(nil, field)) != resource_id
   end
 
-  defp with_drawer_target(socket, params, restore) do
+  defp restore_drawer(socket, params) do
     with id when is_binary(id) <- params["resource_id"],
          {resource_id, ""} when resource_id in 1..@max_id//1 <- Integer.parse(id),
          schema when is_binary(schema) <- params["schema"],
@@ -11188,7 +11100,15 @@ defmodule BrandoAdmin.Components.Form do
         form_id: params["form_id"]
       }
 
-      restore.(socket, target, params)
+      case drawer_asset(type, resource_id) do
+        {:ok, asset} ->
+          changeset = replay_drawer_changes(asset, params, drawer_fields(params["type"]))
+          socket = open_drawer(socket, type, Map.put(target, type, asset), changeset)
+          {:noreply, push_event(socket, "b:show_drawer", %{drawer_id: "#{type}-drawer"})}
+
+        {:error, _} ->
+          {:noreply, socket}
+      end
     else
       _ ->
         Logger.debug("Form (#{socket.assigns.id}) ignored drawer recovery params it could not read: #{inspect(params)}")
@@ -11196,59 +11116,9 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp restore_image_drawer(socket, target, params) do
-    case Images.get_image(target.id) do
-      {:ok, image} ->
-        edit_image = Map.put(target, :image, image)
-
-        {:noreply,
-         socket
-         |> assign(:edit_image, edit_image)
-         |> assign(:editing_image?, true)
-         |> assign(:image_changeset, replay_drawer_changes(image, params, @image_drawer_fields))
-         |> assign_drawer_recovery_state()
-         |> push_event("b:show_drawer", %{drawer_id: "image-drawer"})}
-
-      {:error, _} ->
-        {:noreply, socket}
-    end
-  end
-
-  defp restore_video_drawer(socket, target, params) do
-    case Brando.Videos.get_video(%{matches: %{id: target.id}, preload: [:thumbnail, :file]}) do
-      {:ok, video} ->
-        edit_video = Map.put(target, :video, video)
-
-        {:noreply,
-         socket
-         |> assign(:edit_video, edit_video)
-         |> assign(:editing_video?, true)
-         |> assign(:video_changeset, replay_drawer_changes(video, params, @video_drawer_fields))
-         |> assign_drawer_recovery_state()
-         |> push_event("b:show_drawer", %{drawer_id: "video-drawer"})}
-
-      {:error, _} ->
-        {:noreply, socket}
-    end
-  end
-
-  defp restore_file_drawer(socket, target, params) do
-    case Brando.Files.get_file(target.id) do
-      {:ok, file} ->
-        edit_file = Map.put(target, :file, file)
-
-        {:noreply,
-         socket
-         |> assign(:edit_file, edit_file)
-         |> assign(:editing_file?, true)
-         |> assign(:file_changeset, replay_drawer_changes(file, params, @file_drawer_fields))
-         |> assign_drawer_recovery_state()
-         |> push_event("b:show_drawer", %{drawer_id: "file-drawer"})}
-
-      {:error, _} ->
-        {:noreply, socket}
-    end
-  end
+  defp drawer_asset(:image, id), do: Images.get_image(id)
+  defp drawer_asset(:file, id), do: Brando.Files.get_file(id)
+  defp drawer_asset(:video, id), do: Brando.Videos.get_video(%{matches: %{id: id}, preload: [:thumbnail, :file]})
 
   defp drawer_fields("image"), do: @image_drawer_fields
   defp drawer_fields("video"), do: @video_drawer_fields
