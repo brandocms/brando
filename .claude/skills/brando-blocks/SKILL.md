@@ -112,12 +112,14 @@ ref type posts with its config closed and open; add new ref types there.
 | `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event; holds the dropped order until it is answered |
 | `assets/src/hooks/PushSource/index.js` | The form's empty element that pushes go from when the hook's own element has blocks in it |
 
-**Never push from an element with blocks in it.** A hook's push (and `execJS` with a `JS.push`)
+**Don't push from an element with blocks in it.** A hook's push (and `execJS` with a `JS.push`)
 locks its element until the reply, and LiveView patches a copy of it meanwhile. A block that
 moves to another row in that time is drawn without its fields: the live components in it
 (`RenderVar`, a ref's) keep their ids and so their CIDs, and LiveView skips what it thinks
-is still on the page. Push with `beside(hook).pushEvent(…)` instead. The guard is "nothing the
-page sends locks an element with blocks in it" in `block-remount-work.spec.js`.
+is still on the page. Push with `beside(hook).pushEvent(…)` instead. One push locks blocks on
+purpose: a visit asks a collection to open from its own drawer (`BlockSlot`), whose lock keeps a
+late answer from opening it. The guard is `test-support/blockLocks.js`, used in
+`block-remount-work.spec.js`, `block-region-preview.spec.js` and `frontend-edit.spec.js`.
 
 ### Tests
 | File | Description |

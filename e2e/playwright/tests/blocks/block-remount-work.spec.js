@@ -1,6 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, awaitBlockShip } from '../../utils'
 import { replies } from '../../test-support/latency'
+import { blockLocks } from '../../test-support/blockLocks'
 
 // An entry moved to another row mounts again under its new parent. What the
 // editor had typed into it a moment before goes with it: moved by this
@@ -302,20 +303,12 @@ test.describe('Block editor: work in a block that mounts again', () => {
     await drawn(first, ['Dan', 'Alice'])
   })
 
-  // The cause of the above, for the pushes they don't make too
+  // The cause of the above, for the pushes they don't make too. A collection's drawer
+  // is in block-region-preview.spec.js, and the website's editor in frontend-edit.spec.js.
   test('nothing the page sends locks an element with blocks in it', async ({ page }) => {
     await createPage(page, 'Remount locks')
     await saveAndContinue(page)
-    await page.evaluate(() => {
-      window.sent = []
-      window.lockedBlocks = []
-      document.addEventListener('phx:push', ({ detail }) => {
-        window.sent.push(detail.event)
-        for (const el of document.querySelectorAll('[data-phx-ref-lock]')) {
-          if (el.querySelector('.block[data-block-uid]:not(.ref_block)')) window.lockedBlocks.push(`${detail.event}: #${el.id}`)
-        }
-      })
-    })
+    const locks = await blockLocks(page)
 
     const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
     await nameField(entries(first).nth(1)).fill('Bobby')
@@ -336,8 +329,8 @@ test.describe('Block editor: work in a block that mounts again', () => {
     await page.locator('.entry-block [data-block-note]').first().click()
     await expect(page.locator('.notes-panel .note-composer')).toBeVisible()
 
-    const sent = await page.evaluate(() => window.sent)
+    const { sent, around } = await locks()
     expect(sent).toEqual(expect.arrayContaining(['block_focused', 'block_blurred', 'reposition', 'undo_structure', 'compose']))
-    expect(await page.evaluate(() => window.lockedBlocks)).toEqual([])
+    expect(around).toEqual([])
   })
 })

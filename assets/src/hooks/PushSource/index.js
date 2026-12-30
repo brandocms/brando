@@ -16,9 +16,10 @@ export default () => ({
   },
 })
 
-// The form's empty element, for something in it. An editor outside an entry
-// form has none.
-export const besideBlocks = el => el.closest('[phx-hook="Brando.Form"]')?.querySelector(':scope > [data-push-source]')
+// The form's empty element, for something in the form or around it. An editor
+// outside an entry form has none.
+const FORM = '[phx-hook="Brando.Form"]'
+export const besideBlocks = el => (el.closest(FORM) || el.querySelector(FORM))?.querySelector(':scope > [data-push-source]')
 
 // The hook to push from in place of `hook`
 export const beside = hook => besideBlocks(hook.el)?.brandoHook || hook
