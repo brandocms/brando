@@ -1133,6 +1133,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         do: {{list, row}, "id-#{id}"}
   end
 
+  @doc "The same for every added row this form knows the id of, whoever saves or saved it."
+  def reserved_keys(socket), do: Map.new(context(socket).names.ids, fn {row, id} -> {row, "id-#{id}"} end)
+
   @doc """
   The key that the row `key` is stored under by now, among `saved`
   (`saved_keys/2`). `fields`, atoms or names, lead to its list.

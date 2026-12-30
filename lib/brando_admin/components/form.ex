@@ -1299,6 +1299,14 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, put_local_form(socket, updated_form)}
   end
 
+  # A note goes by the name its row had when the composer opened. A save can
+  # have stored the row since, and named the notes that were there.
+  def update(%{action: :name_note_rows}, %{assigns: assigns} = socket) do
+    keys = Map.merge(EntryRows.reserved_keys(socket), assigns[:saved_row_keys] || %{})
+    Brando.Notes.rows_stored(assigns.schema, assigns.entry.id, keys)
+    {:ok, socket}
+  end
+
   def update(%{action: :notes_count, count: count}, socket) do
     {:ok, assign(socket, :notes_open_count, count)}
   end

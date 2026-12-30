@@ -367,6 +367,27 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert Repo.reload!(by_place).field_path == "sections.0.heading"
   end
 
+  # The composer keeps the name the row had when it opened
+  for saver <- [:a, :b] do
+    @tag saver: saver
+    test "a note begun on a new row that #{saver} has saved since goes by the stored row", c do
+      {a, b} = editors(c)
+      insert(a, 0)
+      change(a, heading(0), "Zero")
+      await(fn -> headings(b) == ["Zero", "One", "Two", "Three"] end)
+      drawer = with_target(b, cid_of(b, "#brochure_form-notes"))
+      path = "sections.#{b |> posted() |> hd() |> key()}.heading"
+      render_hook(drawer, "compose", %{"field_path" => path})
+
+      save(%{a: a, b: b}[c.saver])
+      assert [%{id: id, heading: "Zero"} | _] = stored(c.entry)
+      render_hook(drawer, "create", %{"note" => %{"body" => "Shorter?"}})
+      path = "sections.id-#{id}.heading"
+      await(fn -> Enum.map(Brando.Notes.list_threads(Brochure, c.entry.id), & &1.field_path) == [path] end)
+      assert_push_event(b, "b:notes", %{fields: %{^path => %{count: 1}}})
+    end
+  end
+
   describe "an image for a row" do
     setup c do
       image = Factory.insert(:image, creator_id: hd(c.users).id, status: :processed, path: "images/ferry.jpg")
