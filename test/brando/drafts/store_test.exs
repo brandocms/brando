@@ -325,6 +325,16 @@ defmodule Brando.Drafts.StoreTest do
       assert id == two.id
     end
 
+    test "a dismissed draft that is written on is asked about again, one that is saved is not", %{draft: draft} do
+      store(draft, [edit("title", "A", 1), edit("subtitle", "B", 2)])
+      [offer] = Drafts.Store.offers(identity(draft))
+      :ok = Drafts.dismiss(offer)
+      assert {:ok, :open} = store(draft, [settled("subtitle", 2)])
+      assert [%{dismissed_at: %DateTime{}}] = Drafts.Store.offers(identity(draft))
+      assert {:ok, :open} = store(draft, [edit("title", "AB", 3)])
+      assert [%{dismissed_at: nil}] = Drafts.Store.offers(identity(draft))
+    end
+
     test "a dismissed draft stays on offer", %{draft: draft} do
       store(draft, [edit("title", "A", 1)])
       [offer] = Drafts.Store.offers(identity(draft))

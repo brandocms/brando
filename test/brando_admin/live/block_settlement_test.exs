@@ -546,6 +546,29 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
+  for answer <- ~w(draft_dismiss draft_restore) do
+    test "an editor is asked about what they went on writing after #{answer}", c do
+      type(c.a, "two", "<p>Written by Ann</p>")
+      flush_all()
+      kill_live(c.a)
+      remove(c.b, "two")
+      save(c.b)
+      flush_all()
+
+      a = open(c.conn, c.article)
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=#{unquote(answer)}]") |> render_click()
+      settle(a)
+      type(a, "one", "<p>Since then</p>")
+      flush_all()
+      ended(c, [a, c.b])
+
+      again = open(c.conn, c.article)
+      again |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert again |> element("[data-testid=draft-panel]") |> render() =~ "Since then"
+    end
+  end
+
   test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})
