@@ -4,8 +4,10 @@ defmodule BrandoAdmin.PageVarsTest do
   # page-vars-labels.spec.js.
   use Brando.LiveCase, async: true
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Identifier
   alias Brando.Content.Var
 
   setup %{current_user: user} do
@@ -124,6 +126,59 @@ defmodule BrandoAdmin.PageVarsTest do
 
     save(view)
     assert [%Var{key: "hero_image", image_id: nil}] = saved_vars(c.page)
+  end
+
+  describe "a link variable's entry" do
+    @link ["page", "vars", "0", "identifier_id"]
+
+    setup c do
+      attrs = %{schema: Brando.Pages.Page, title: "Pier", language: :en, status: :published, url: "/pier"}
+      entry = Factory.insert(:page, creator: c.current_user, title: "Pier", uri: "pier")
+      pier = Repo.insert!(struct!(Identifier, Map.put(attrs, :entry_id, entry.id)))
+      label = %{"en" => "Link"}
+      Repo.insert!(%Var{page_id: c.page.id, type: :link, key: "link", label: label, link_type: :identifier, sequence: 0})
+
+      other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      b_conn = log_in_user(Phoenix.ConnTest.build_conn(), other)
+      [a, b] = for conn <- [c.conn, b_conn], do: conn |> live_form(c.path) |> elem(0)
+      %{a: a, b: b, pier: pier, option: "#page_vars_0-identifier-select-identifier-options [data-id='#{pier.id}']"}
+    end
+
+    defp linked(view), do: view |> render() |> form_params("#page_form_form") |> get_in(@link)
+
+    # The variable puts its entry in its input, and the browser sends the form
+    defp put_in_browser(%{proxy: {ref, _, _}} = view) do
+      receive do
+        {^ref, {:push_event, "b:validate", %{target: "page[vars][0][identifier_id]", value: value}}} ->
+          params = view |> render() |> form_params("#page_form_form") |> put_in(@link, to_string(value))
+          view |> element("#page_form_form") |> render_change(Map.put(params, "_target", @link))
+      after
+        0 -> :ok
+      end
+    end
+
+    # The click was made on what the browser showed. By the time it arrives the
+    # other editor's choice is in the form.
+    test "chosen or taken back by one editor just before the other does the same", c do
+      for expected <- [to_string(c.pier.id), ""] do
+        [click] = c.b |> element(c.option) |> render() |> Floki.parse_fragment!() |> Floki.attribute("phx-click")
+        [["push", push]] = Jason.decode!(click)
+        c.a |> element(c.option) |> render_click()
+        put_in_browser(c.a)
+        await(fn -> linked(c.b) == expected end)
+        queue_events(c.b, & &1.(push["target"], "click", push["event"], push["value"]))
+        put_in_browser(c.b)
+        for view <- [c.a, c.b], do: assert(linked(settled(view)) == expected)
+      end
+
+      c.a |> element(c.option) |> render_click()
+      put_in_browser(c.a)
+      save(c.a)
+      assert [%Var{identifier_id: id}] = saved_vars(c.page)
+      assert id == c.pier.id
+    end
+
+    defp settled(view), do: settle(view) && view
   end
 
   test "deleting a variable keeps the label of the one after it", %{conn: conn} = c do

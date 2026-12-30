@@ -871,9 +871,10 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     c = Brando.ProposalFixtures.multi_context(c)
     b = open(c.other_conn, c.work)
 
-    Phoenix.LiveView.send_update(b.pid, BrandoAdmin.Components.Form.Block,
-      id: "block-#{c.multi_uid}",
+    Phoenix.LiveView.send_update(b.pid, BrandoAdmin.Components.Form.BlockField,
+      id: "page_form-blocks-blocks",
       event: "insert_block",
+      parent_uid: c.multi_uid,
       sequence: 3,
       module_id: c.project_module.id,
       type: :module_entry

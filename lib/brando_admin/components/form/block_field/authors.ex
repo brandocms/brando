@@ -74,18 +74,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Authors do
   # One author's latest operation says all of theirs
   defp join(operations, operation), do: [operation | Enum.reject(operations, &(&1.author_id == operation.author_id))]
 
-  @doc "The operations of a part, newest first: its own, or those of the added row or new block it came with."
+  @doc "The operations of a part, newest first: its own, or those of the value, added row or new block it came with."
   @spec operations(marks(), part()) :: [operation()]
   def operations(marks, part) when is_atom(part), do: Map.get(marks, part, [])
 
-  def operations(marks, address), do: marks[address] || came_with(marks, address) || Map.get(marks, :inserted, [])
-
-  defp came_with(_marks, []), do: nil
-
-  defp came_with(marks, address) do
-    {step, above} = List.pop_at(address, -1)
-    (is_tuple(step) && marks[address]) || came_with(marks, above)
-  end
+  def operations(marks, []), do: Map.get(marks, :inserted, [])
+  def operations(marks, address), do: marks[address] || operations(marks, Enum.drop(address, -1))
 
   @doc "`marks` with fields named from the block: a root's diff has it in its entry block's."
   @spec from_block(marks()) :: marks()

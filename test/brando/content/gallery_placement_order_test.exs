@@ -147,6 +147,21 @@ defmodule Brando.Content.GalleryPlacementOrderTest do
       assert settled(objects, [legacy, %{"uid" => "g9", "object_id" => "7"}, %{"uid" => "g8", "title" => "x"}]) ==
                [legacy]
     end
+
+    # A reorder that reached the session after one of the copies was removed.
+    # The uids are those of the gallery this one was copied from.
+    test "closes the gap a removed copy left in a copied gallery's placements" do
+      override = &%{"uid" => "copied-#{&1}", "object_id" => "5", "object_type" => "image", "placement" => &2}
+      placements = fn overrides -> Enum.map(overrides, &{&1["uid"], GalleryObjectOverride.placement(&1)}) end
+      objects = for id <- 1..3, do: %{"id" => id, "image_id" => "5"}
+
+      assert objects |> Enum.take(2) |> settled([override.(1, 2), override.(2, 0)]) |> placements.() ==
+               [{"copied-1", 1}, {"copied-2", 0}]
+
+      assert objects |> Enum.take(1) |> settled([override.(1, 1)]) |> placements.() == [{"copied-1", nil}]
+      # Whose the second one is can't be told
+      assert objects |> settled([override.(1, 3), override.(2, 0)]) |> placements.() == [{"copied-1", 3}, {"copied-2", 0}]
+    end
   end
 
   describe "replace_media/4" do

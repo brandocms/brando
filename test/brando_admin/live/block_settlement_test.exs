@@ -115,8 +115,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> length(state(c.article).order) == 4 end)
     [_, _, _, uid] = state(c.article).order
     await(fn -> has_element?(c.a, "#entry_block_form-#{uid}") end)
-    message = [event: "insert_block", module_id: item.id, type: :module_entry, sequence: 0]
-    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form.Block, [{:id, "block-#{uid}"} | message])
+    blocks(c.a, event: "insert_block", parent_uid: uid, module_id: item.id, type: :module_entry, sequence: 0)
     await(fn -> match?([_], state(c.article).child_order[uid]) end)
     uid
   end
@@ -241,10 +240,13 @@ defmodule BrandoAdmin.BlockSettlementTest do
     describe(c.a, "one", "First")
     test = self()
 
-    in_context(c.a, fn blocks ->
+    in_context(c.a, &without(&1, "one", [:description]))
+
+    # The transaction is done by then: while it runs, no other page can read
+    giving_back(c.a, fn article ->
       describe(c.b, "two", "By Bob meanwhile")
       send(test, :written)
-      without(blocks, "one", [:description])
+      article
     end)
 
     save(c.a)
@@ -297,6 +299,61 @@ defmodule BrandoAdmin.BlockSettlementTest do
     # everybody's is still in the session
     assert unsaved(c.article, anns) == Enum.sort([c.ann.id, c.bob.id])
     await(fn -> shown_text(c.b, bobs) == "<p>Ann in Bob's</p>" and shown_text(c.b, anns) == "<p>Bob in Ann's</p>" end)
+  end
+
+  # What a slot takes in is of the kind that was picked for it, by whoever
+  test "the saver's draft has what was put in a slot for media, with their other fields", c do
+    data = %{available_blocks: ["picture", "gallery"], template_picture: %{}, template_gallery: %{}}
+    slot = Fixtures.ref("it", %{type: "media", data: data})
+    module = Fixtures.module!(c.user, "Slot", "{% ref refs.it %}", refs: [slot])
+    kept = %{"available_blocks" => ["picture", "gallery"], "template_picture" => %{}, "template_gallery" => %{}}
+    ref = %{"name" => "it", "data" => %{"type" => "media", "data" => kept}}
+
+    for uid <- ~w(hers his) do
+      refs = [Map.put(ref, "uid", uid <> "-ref")]
+      add_root!(c, %{"uid" => uid, "type" => "module", "module_id" => module.id, "refs" => refs})
+    end
+
+    pick(c.a, "hers", "gallery")
+    pick(c.b, "his", "picture")
+    alt = ~w(entry_block block refs 0 data data alt)
+    await(fn -> c.a |> render() |> form_params("#entry_block_form-his") |> get_in(alt) != nil end)
+    set(c.a, "his", alt, "Ann in his")
+    type_title(c.a, "By Ann")
+
+    in_update(c.a, &%{&1 | changes: %{}})
+    save(c.a, false)
+    assert_redirect(c.a)
+    assert [draft] = drafts(c.ann)
+    assert %{["title"] => %{"title" => "By Ann"}} = edits(draft)
+    assert %{"hers" => %{"fields" => [hers]}, "his" => %{"fields" => [his]}} = stored_blocks(c.ann)
+
+    assert %{"at" => [_ref, "data", "data", "allowed_types"], "kind" => "gallery", "value" => ["image", "video"]} = hers
+    assert %{"at" => [_ref, "data", "data", "alt"], "kind" => "picture", "value" => "Ann in his"} = his
+  end
+
+  defp pick(view, uid, kind) do
+    slot = "#block-#{uid}-ref-media-wrapper"
+    await(fn -> has_element?(view, slot) end)
+    view |> with_target(cid_of(view, slot)) |> render_click("select_block", %{"block" => kind})
+    await(fn -> not has_element?(view, slot) end)
+  end
+
+  test "a removed row and what a colleague moved out of it are each in their own draft", c do
+    c = two_rows(c)
+    drag(c.b, "x", {"left", 0}, {"right", 1})
+    await(fn -> Enum.map(shown_row(c.a, "right"), &elem(&1, 0)) == ~w(z x) end)
+    blocks(c.a, event: "delete_block", uid: "left")
+    await(fn -> state(c.article).order == ~w(one two three right) end)
+
+    in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+    save(c.a, false)
+    assert_redirect(c.a)
+
+    assert %{"left" => %{"removed" => true}, "y" => %{"removed" => true}} = anns = stored_blocks(c.ann)
+    assert map_size(anns) == 2
+    assert %{"x" => %{"place" => %{"parent" => "right", "after" => ["z"]}}} = bobs = stored_blocks(c.bob)
+    assert map_size(bobs) == 1
   end
 
   describe "a context that gives the entry back without its blocks" do

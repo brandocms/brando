@@ -69,6 +69,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
       assert Ops.marks(state, "a") == %{@anchor => [by(:ann, 2), by(:bob)]}
       # and to one alone once the text is replaced
       assert state |> apply_all([{set("a", @anchor, "C"), by(:cat)}]) |> who("a", @anchor) == [:cat]
+
+      # to whoever set the value it is in, too: what a slot was filled with
+      ref = ["block", {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}]
+      picked = %{"type" => "picture", "data" => %{"alt" => "A"}}
+      alt = ref ++ ["data", "data", "alt"]
+
+      state =
+        apply_all(rows(), [{set("a", ref ++ ["data"], picked), by(:ann)}, {set("a", alt, "AB"), merged.(:bob, 1)}])
+
+      assert who(state, "a", Authors.address(alt)) == [:bob, :ann]
     end
 
     test "an op leaves as it is keeps its author" do
@@ -200,52 +210,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
       assert state.deleted == []
     end
 
-    test "moved to another parent keeps its authors, by the names its rows have there" do
+    test "moved to another parent keeps its authors, and its place is the one's who moved it last" do
       ref = {:at, "refs", {"id", 12}, [%{"id" => 12}]}
-      new = {:insert_child, "a", "n", :end, %{}}
-      saved = %{"a1" => %{refs: [%{id: 12, uid: "a1-ref"}]}}
 
       state =
         apply_all(rows(), [
           {set("a1", [ref, "name"], "ann"), by(:ann)},
           {set("a1", ["anchor"], "bob"), by(:bob)},
-          {new, by(:bob, 2)}
+          {{:insert_child, "a1", "in-a1", :end, %{}}, by(:ann, 2)},
+          {{:insert_child, "a1", "other", 0, %{}}, by(:ann, 3)},
+          {{:reorder_children, "a1", ["in-a1", "other"]}, by(:ann, 4)},
+          {move("a1", "b"), by(:bob, 2)}
         ])
 
-      params = %{"uid" => "a1", "anchor" => "bob", "refs" => [%{"uid" => "a1-ref", "name" => "ann"}]}
-      authors = Ops.moved_authors(state, "a1", params, &saved[&1])
-      state = apply_all(state, [{{:insert_child, "n", "a1", :end, params, authors}, by(:cat)}])
+      moved = apply_all(state, [{move("a1", "a2"), by(:cat)}])
 
-      assert Ops.marks(state, "a1") == %{
-               [{"refs", {"uid", "a1-ref"}}, "name"] => [by(:ann)],
+      assert Ops.marks(moved, "a1") == %{
+               [{"refs", {"id", "12"}}, "name"] => [by(:ann)],
                ["anchor"] => [by(:bob)],
                :place => [by(:cat)]
              }
-    end
 
-    test "moved again is placed by whoever moved it last, and the blocks under it by whoever did" do
-      state =
-        apply_all(rows(), [
-          {{:insert_child, "a1", "in-a1", :end, %{}}, by(:ann)},
-          {{:insert_child, "b", "a1", :end, %{"uid" => "a1"}}, by(:bob)},
-          {{:insert_child, "a1", "other", 0, %{}}, by(:ann, 2)},
-          {{:reorder_children, "a1", ["in-a1", "other"]}, by(:ann, 3)}
-        ])
-
-      params = %{"uid" => "a1", "children" => [%{"uid" => "in-a1"}, %{"uid" => "other"}]}
-      authors = Ops.moved_authors(state, "a1", params, fn _uid -> nil end)
-      moved = apply_all(state, [{{:insert_child, "a2", "a1", :end, params, authors}, by(:cat)}])
-
-      assert who(moved, "a1", :place) == [:cat]
       for uid <- ["in-a1", "other"], do: assert(Ops.marks(moved, uid) == Ops.marks(state, uid))
     end
 
-    test "that comes back as a copy is the work of those who worked in it" do
-      state = apply_all(rows(), [{set("a1", ["anchor"], "ann"), by(:ann)}, {set("a2", ["anchor"], "bob"), by(:bob)}])
-      params = %{"uid" => "a", "children" => [%{"uid" => "a1", "anchor" => "ann"}, %{"uid" => "a2", "anchor" => "bob"}]}
-      authors = Ops.copied_authors(state, "a", params, fn _uid -> nil end)
+    defp move(uid, parent), do: {:move_to_parent, uid, parent, :end, %{rel_ids: %{}, row_order: %{}}}
 
-      assert authors["a1"] == %{:inserted => [by(:ann)], ["anchor"] => [by(:ann)]}
+    test "that comes back as a copy is the work of those who worked in it, by the names its rows have there" do
+      ref = {:at, "refs", {"id", 12}, [%{"id" => 12}]}
+
+      state =
+        apply_all(rows(), [{set("a1", [ref, "name"], "ann"), by(:ann)}, {set("a2", ["anchor"], "bob"), by(:bob)}])
+
+      ref = %{"uid" => "a1-ref", "name" => "ann"}
+      params = %{"uid" => "a", "children" => [%{"uid" => "a1", "refs" => [ref]}, %{"uid" => "a2", "anchor" => "bob"}]}
+      saved = %{"a1" => %{uid: "a1", refs: [%{id: 12, uid: "a1-ref"}]}}
+      authors = Ops.copied_authors(state, "a", params, &saved[&1])
+
+      assert authors["a1"] == %{:inserted => [by(:ann)], [{"refs", {"uid", "a1-ref"}}, "name"] => [by(:ann)]}
       assert MapSet.new(authors["a"].inserted) == MapSet.new([by(:ann), by(:bob)])
     end
   end

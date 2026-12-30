@@ -128,7 +128,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <.live_component
               module={Block}
               id={"#{@id}-child-#{child_block_form[:uid].value}"}
-              dom_id={"child-#{child_block_form[:uid].value}"}
               list_index={list_index}
               list_count={@list_count}
               multi={child_block_form[:multi].value}
@@ -316,7 +315,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <.live_component
               module={Block}
               id={"#{@id}-child-#{child_block_form[:uid].value}"}
-              dom_id={"child-#{child_block_form[:uid].value}"}
               list_index={list_index}
               block_module={@block_module}
               block_field={@block_field}
@@ -481,7 +479,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       <.live_component
         module={Block}
         id={"#{@id}-child-#{child_uid}"}
-        dom_id={"child-#{child_uid}"}
         list_index={list_index}
         block_module={@block_module}
         block_field={@block_field}
@@ -1647,15 +1644,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   trick `ref/1` relies on for persisted refs, and the ref-side counterpart of
   `carried_var/1`.
 
-  > #### Known gap {: .warning}
-  >
-  > An UNSAVED ref inside a stripped region is still dropped. Identity-only
-  > carrying cannot save it — with no primary key to match on, Ecto rebuilds the
-  > record from the params alone and blanks every field, which is exactly why
-  > `module_config/1` refuses the same shortcut for unsaved vars. Carrying it in
-  > full is not possible either: `data` is a polymorphic embed whose shape is the
-  > whole nested block editor. Reachable by adding a module ref inside `{% if %}`
-  > and running "fetch missing refs" on an already-saved block.
+  An unsaved ref has no primary key to match on: Ecto rebuilds the record from
+  the params alone, so identity-only inputs would blank every field, and its
+  `data` is a polymorphic embed whose shape is the whole nested block editor.
+  It is not posted at all. The server puts it back from the block's form before
+  the cast (`Events.restore_unposted_refs/2`), as it does what `ref/1` does not
+  post of the others.
   """
   def carried_refs(assigns) do
     rendered_names =

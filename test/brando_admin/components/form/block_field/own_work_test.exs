@@ -5,9 +5,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Pages.Page
+  alias Brando.Villain.Blocks.GalleryBlock
+  alias Brando.Villain.Blocks.GalleryObjectOverride
+  alias Brando.Villain.Blocks.MediaBlock
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -36,17 +41,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
   end
 
   # The unsaved work after `ops`, `{account, op}`, none of it stored
-  defp left(ops) do
-    base = Ops.from_entry_blocks(rows())
+  defp left(ops, rows \\ rows()),
+    do: ops |> state(rows) |> Settlement.after_copy([], Ops.from_entry_blocks(rows), rows)
 
-    ops
-    |> Enum.with_index()
-    |> Enum.reduce(base, fn {{who, op}, n}, state ->
-      by = if match?({:both, _}, who), do: {:merged, by(elem(who, 1), n)}, else: by(who, n)
-      {:ok, state} = Ops.apply_op(state, op, by)
-      state
-    end)
-    |> Settlement.after_copy([], base, rows())
+  defp state(ops, rows) do
+    for {{who, op}, n} <- Enum.with_index(ops), reduce: Ops.from_entry_blocks(rows) do
+      state ->
+        by = if match?({:both, _}, who), do: {:merged, by(elem(who, 1), n)}, else: by(who, n)
+        {:ok, state} = Ops.apply_op(state, op, by)
+        state
+    end
   end
 
   defp by(who, n), do: Authors.operation(who, :default, "#{who}:#{n}")
@@ -84,6 +88,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     )
   end
 
+  defp drag(uid, parent), do: {:move_to_parent, uid, parent, :end, Ops.saved_names(BlockIdentity.index(rows())[uid])}
   defp insert(uid), do: {:insert, uid, :end, %{"block" => new_block(uid)}}
   defp ref_text(uid), do: ["block", {:at, "refs", {"uid", uid <> "-ref"}, []}, "data", "data", "text"]
   defp set(uid, path, value), do: {:set_field, uid, path, value, nil}
@@ -173,24 +178,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     end
 
     test "holds a saved block that was dragged into it, for the one who dragged it" do
-      dragged = %{"uid" => "x", "type" => :module, "module_id" => 7, "description" => "saved"}
-
-      ops = [
-        {:ann, insert("n")},
-        {:bob, {:insert_child, "n", "x", :end, dragged}},
-        {:ann, set("x", ["anchor"], "SECRET")}
-      ]
-
+      ops = [{:ann, insert("n")}, {:bob, drag("x", "n")}, {:ann, set("x", ["anchor"], "SECRET")}]
+      x = block("x", 11, description: "saved")
+      saved = [%{id: 1, block: block("a", 1, children: [x])}]
       # the save took it along when it left out the new block
-      base = Ops.from_entry_blocks(rows())
-      stored = Enum.map(rows(), &%{&1 | block: %{&1.block | children: []}})
-
-      state =
-        for {{who, op}, n} <- Enum.with_index(ops), reduce: base do
-          state -> state |> Ops.apply_op(op, by(who, n)) |> elem(1)
-        end
-
-      left = Settlement.after_copy(state, [], base, stored)
+      stored = [%{id: 1, block: block("a", 1)}]
+      save = %{before: saved, changesets: [], returned: stored}
+      left = ops |> state(saved) |> Settlement.after_save(save, stored)
       own = &Settlement.state(stored, OwnWork.of(left, stored, &1))
       assert [%{"uid" => "x", "description" => "saved"} = x] = root(own.(:bob), "n")["children"]
       refute is_map_key(x, "anchor")
@@ -269,14 +263,140 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     end
   end
 
+  # The block `m`, with a slot for media and a gallery whose picture has a text
+  describe "in a ref's data" do
+    @data ["block", {:at, "refs", {"id", 8}, [%{"id" => 8}, %{"id" => 9}]}, {:map, "data", %{}}]
+    @overrides ["block", {:at, "refs", {"id", 9}, [%{"id" => 8}, %{"id" => 9}]}, {:map, "data", %{}}, "data"] ++
+                 ["gallery_object_overrides"]
+
+    defp media_rows do
+      text = &%GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: "saved"}
+      data = %GalleryBlock.Data{gallery_object_overrides: [text.("one", "1")]}
+
+      refs = [
+        %Ref{id: 8, uid: "slot", name: "slot", data: %MediaBlock{type: "media", data: %MediaBlock.Data{}}},
+        %Ref{id: 9, uid: "album", name: "album", data: %GalleryBlock{type: "gallery", data: data}}
+      ]
+
+      [%{id: 4, block: block("m", 4, refs: refs)}]
+    end
+
+    defp refs(ops, who) do
+      own = Settlement.state(media_rows(), OwnWork.of(left(ops, media_rows()), media_rows(), who))
+      for ref <- root(own, "m")["refs"] || [], into: %{}, do: {ref["id"], ref["data"]}
+    end
+
+    test "a list of plain values is one value" do
+      types = set("m", @data ++ ["data", "allowed_types"], [:image, :video])
+      formats = set("m", @data ++ ["data", "formats"], [:jpg])
+
+      assert %{8 => %{"data" => %{"allowed_types" => [:image, :video]} = data}} =
+               refs([{:ann, types}, {:bob, formats}], :ann)
+
+      refute is_map_key(data, "formats")
+    end
+
+    test "what one writes is of the kind the other picked" do
+      ops = [{:bob, set("m", @data ++ ["type"], "picture")}, {:ann, set("m", @data ++ ["data", "alt"], "ann")}]
+
+      for ops <- [ops, Enum.reverse(ops)] do
+        assert %{8 => %{"type" => "picture", "data" => %{"alt" => "ann"}}} = refs(ops, :ann)
+        assert %{8 => %{"type" => "picture", "data" => data}} = refs(ops, :bob)
+        refute is_map_key(data, "alt")
+      end
+    end
+
+    test "of a new block, too" do
+      media = %{"uid" => "n-ref", "name" => "slot", "data" => %{"type" => "media", "data" => %{}}}
+      data = ["block", {:at, "refs", {"uid", "n-ref"}, []}, {:map, "data", %{}}]
+      insert = {:insert, "n", :end, %{"block" => new_block("n", %{"refs" => [media]})}}
+
+      ops = [
+        {:ann, insert},
+        {:bob, set("n", data ++ ["type"], "picture")},
+        {:bob, set("n", data ++ ["data", "alt"], "bob")}
+      ]
+
+      assert [%{"name" => "slot", "data" => anns}] = root(own(ops, :ann), "n")["refs"]
+      assert anns == %{"type" => "picture", "data" => %{}}
+      assert [%{"name" => "slot", "data" => bobs}] = root(own(ops, :bob), "n")["refs"]
+      assert bobs == %{"type" => "picture", "data" => %{"alt" => "bob"}}
+      # what somebody wrote beside it, in the ref itself
+      described = {:cat, set("n", ["block", {:at, "refs", {"uid", "n-ref"}, []}, "description"], "cat")}
+      assert [%{"description" => "cat", "data" => ^anns}] = root(own(ops ++ [described], :cat), "n")["refs"]
+    end
+
+    test "a text for a colleague's new picture says which one it is for" do
+      added = %{"uid" => "two", "object_id" => "2", "object_type" => :image, "placement" => 1, "title" => "bob"}
+      was = [%{"uid" => "one", "object_id" => "1"}]
+
+      title =
+        @overrides |> List.replace_at(-1, {:at, "gallery_object_overrides", {"uid", "two"}, []}) |> Kernel.++(["alt"])
+
+      ops = [{:bob, set("m", @overrides, {:list, was, was ++ [added]})}, {:ann, set("m", title, "ann")}]
+      assert %{9 => %{"data" => %{"gallery_object_overrides" => [_saved, anns]}}} = refs(ops, :ann)
+      assert anns == added |> Map.delete("title") |> Map.put("alt", "ann")
+      assert %{9 => %{"data" => %{"gallery_object_overrides" => [_saved, ^added]}}} = refs(ops, :bob)
+    end
+
+    test "a row nobody has changed since a list was set whole is theirs who set it" do
+      rows = [%{"uid" => "one", "object_id" => "1"}, %{"uid" => "two", "object_id" => "2", "title" => "ann"}]
+
+      copied = refs([{:ann, set("m", @overrides, rows)}], :ann)
+      assert %{9 => %{"data" => %{"gallery_object_overrides" => [_saved, %{"title" => "ann"}]}}} = copied
+
+      # of a gallery picked whole, the pictures in it are, whoever adds one
+      gallery = ["block", {:at, "refs", {"id", 9}, [%{"id" => 8}, %{"id" => 9}]}, "gallery"]
+      picked = %{"gallery_objects" => [%{"image_id" => 1}]}
+      two = [%{"image_id" => 1}, %{"image_id" => 2}]
+
+      ops = [
+        {:ann, set("m", gallery, picked)},
+        {:bob, set("m", gallery ++ ["gallery_objects"], {:list, picked["gallery_objects"], two})}
+      ]
+
+      images = fn who ->
+        own = Settlement.state(media_rows(), OwnWork.of(left(ops, media_rows()), media_rows(), who))
+
+        for %{"id" => 9} = ref <- root(own, "m")["refs"],
+            object <- ref["gallery"]["gallery_objects"],
+            do: object["image_id"]
+      end
+
+      assert {images.(:ann), images.(:bob)} == {[1], [2]}
+    end
+
+    # Pictures there are two of have no names, so the one who takes one out sets
+    # the list. The rest have names then.
+    test "a list somebody set whole in a colleague's new block is theirs with its rows" do
+      pictures = &for(image <- &1, do: %{"image_id" => image})
+      gallery = %{"config_target" => "default", "gallery_objects" => pictures.([1, 1, 2])}
+      ref = %{"uid" => "n-ref", "name" => "album", "gallery" => gallery, "data" => %{"type" => "gallery", "data" => %{}}}
+      path = ["block", {:at, "refs", {"uid", "n-ref"}, []}, {:map, "gallery", %{}}, "gallery_objects"]
+      insert = {:insert, "n", :end, %{"block" => new_block("n", %{"refs" => [ref]})}}
+      ops = [{:ann, insert}, {:bob, set("n", path, pictures.([1, 2]))}]
+
+      [anns, bobs] = for who <- [:ann, :bob], [ref] = root(own(ops, who), "n")["refs"], do: ref["gallery"]
+      assert anns == %{"config_target" => "default"}
+      assert bobs == %{"gallery_objects" => pictures.([1, 2])}
+
+      # one Ann adds then is hers, and the rest still his
+      added = pictures.([1, 2, 3])
+      ops = ops ++ [{:ann, set("n", path, {:list, pictures.([1, 2]), added})}]
+
+      [anns, bobs] =
+        for who <- [:ann, :bob], [ref] = root(own(ops, who), "n")["refs"], do: ref["gallery"]["gallery_objects"]
+
+      assert {anns, bobs} == {pictures.([3]), pictures.([1, 2])}
+    end
+  end
+
   describe "where blocks are" do
     test "each has the moves and the removals they made" do
-      dragged = %{"uid" => "x", "type" => :module, "module_id" => 7}
-
       ops = [
         {:ann, {:move, "c", 0}},
         {:bob, {:move, "b", 0}},
-        {:ann, {:insert_child, "b", "x", :end, dragged}},
+        {:ann, drag("x", "b")},
         {:bob, {:delete, "y"}}
       ]
 
@@ -292,6 +412,78 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
       assert {%{order: ~w(a b c)} = ann, bob} = {own(ops, :ann), own(ops, :bob)}
       assert {ann.child_order["a"], ann.deleted} == {["y"], ["x"]}
       assert bob.order == ~w(b c)
+    end
+
+    test "a block that is elsewhere now is not removed with the one it was in" do
+      ops = [{:bob, drag("x", "b")}, {:ann, {:delete, "a"}}]
+      ann = own(ops, :ann)
+      assert {ann.order, ann.child_order["b"], Enum.sort(ann.deleted)} == {~w(b c), ["x"], ~w(a y)}
+      bob = own(ops, :bob)
+      assert {bob.order, bob.child_order["a"], bob.child_order["b"], bob.deleted} == {~w(a b c), ["y"], ["x"], []}
+    end
+
+    # In a new block of somebody else's, which comes along as no more than that
+    test "a block that went into a colleague's new one is there, with or without the one it was in" do
+      box = %{"uid" => "n", "type" => :container, "description" => "SECRET"}
+
+      ops = [
+        {:ann, {:insert, "n", :end, %{"block" => box}}},
+        {:bob, drag("x", "n")}
+      ]
+
+      for {ops, order} <- [{ops, ~w(a b c n)}, {ops ++ [{:bob, {:delete, "a"}}], ~w(b c n)}] do
+        state = own(ops, :bob)
+        refute inspect(state) =~ "SECRET"
+        assert {state.order, state.child_order["n"]} == {order, ["x"]}
+        assert %{"type" => :container, "children" => [%{"uid" => "x"}]} = root(state, "n")
+        refute "x" in state.deleted
+      end
+
+      # and for whoever removed the one it was in
+      state = own(ops ++ [{:cat, {:delete, "a"}}], :cat)
+      refute inspect(state) =~ "SECRET"
+      assert {state.order, state.child_order["n"], Enum.sort(state.deleted)} == {~w(b c n), ["x"], ~w(a y)}
+    end
+  end
+
+  # None is known to be left. What one would cost is told here.
+  describe "a block that can't be copied" do
+    import ExUnit.CaptureLog
+
+    # A ref whose data is of a kind there is not can't be cast
+    @broken {:set_field, "a", ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, "data"], %{"type" => "SECRET"}, nil}
+
+    defp copied(ops) do
+      rows = for %{id: id, block: block} <- rows(), do: %Page.Blocks{id: id, block: block}
+      state = state(ops, rows)
+      for %{"block" => block} <- Settlement.snapshot(state, rows, Page.Blocks, :system), do: block
+    end
+
+    test "is there as it is saved, without the others' work or its value in the log" do
+      ops = [{:ann, @broken}, {:ann, set("x", ["anchor"], "ann")}, {:ann, set("b", ["block", "anchor"], "ann")}]
+
+      log =
+        capture_log(fn ->
+          assert [%{"uid" => "a", "refs" => [ref]} = a, %{"uid" => "b", "anchor" => "ann"}, %{"uid" => "c"}] = copied(ops)
+          assert %{"type" => "text", "data" => %{"text" => "saved"}} = ref["data"]
+          # the one below it has its own work
+          assert %{"uid" => "x", "anchor" => "ann"} = hd(a["children"])
+        end)
+
+      assert log =~ "could not be copied"
+      refute log =~ "SECRET"
+    end
+
+    test "does not cost the parts of an op that can be" do
+      log =
+        capture_log(fn ->
+          left = [{{:set_field, "a", :no_path, "SECRET", nil}, %{"a" => %{["block", "anchor"] => [by(:ann, 1)]}}}]
+          left = left ++ left([{:ann, set("b", ["block", "anchor"], "ann")}])
+          assert %{diffs: %{"b" => _}} = Settlement.state(rows(), OwnWork.of(left, rows(), :ann))
+        end)
+
+      assert log =~ "could not be copied"
+      refute log =~ "SECRET"
     end
   end
 end

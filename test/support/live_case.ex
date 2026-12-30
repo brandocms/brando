@@ -382,6 +382,52 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Takes the component of the block `uid` out of `view`, and those of the
+  blocks in it, as if they had never been mounted: a `send_update/2` to one
+  finds nothing. The rendered page still has its markup. A parent that renders
+  it again mounts it anew.
+  """
+  def unmount_block(view, uid), do: unmount(view, &(block_uid(&1) == uid or String.contains?(&1, "-#{uid}-child-")))
+
+  @doc "`unmount_block/2` for each block in the block `uid`, which stays."
+  def unmount_children(view, uid), do: unmount(view, &String.contains?(&1, "-#{uid}-child-"))
+
+  defp unmount(view, unmount?) do
+    :sys.replace_state(view.pid, fn %{components: {cids, ids, uuids}} = state ->
+      {gone, kept} = Map.split_with(ids[BrandoAdmin.Components.Form.Block], fn {id, _cid} -> unmount?.(id) end)
+      ExUnit.Assertions.assert(gone != %{}, "no such block is mounted")
+      ids = Map.put(ids, BrandoAdmin.Components.Form.Block, kept)
+      %{state | components: {Map.drop(cids, Map.values(gone)), ids, uuids}}
+    end)
+
+    :ok
+  end
+
+  @doc "The assigns of the mounted block `uid`."
+  def block_assigns(view, uid) do
+    {_cid, {_module, _id, assigns, _private, _prints}} = mounted_block(:sys.get_state(view.pid), uid)
+    assigns
+  end
+
+  @doc "Changes the assigns of the mounted block `uid` with `fun`, behind its back."
+  def update_block(view, uid, fun) do
+    :sys.replace_state(view.pid, fn state ->
+      {cid, component} = mounted_block(state, uid)
+      {cids, ids, uuids} = state.components
+      %{state | components: {Map.put(cids, cid, put_elem(component, 2, fun.(elem(component, 2)))), ids, uuids}}
+    end)
+
+    :ok
+  end
+
+  defp mounted_block(%{components: {cids, _ids, _uuids}}, uid) do
+    Enum.find(cids, &match?({_cid, {BrandoAdmin.Components.Form.Block, _, %{uid: ^uid}, _, _}}, &1))
+  end
+
+  # A root's component is `block-<uid>`, a child's ends in `-child-<uid>`
+  defp block_uid(id), do: id |> String.split("-child-") |> List.last() |> String.replace_prefix("block-", "")
+
+  @doc """
   Opens the entry form's preview, Blocks or the `choice:` named, and
   subscribes to its renders: returns the preview's cache key. The cache is
   removed when the test exits, unless `cleanup: false`.

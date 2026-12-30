@@ -131,6 +131,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           String.t() | {:at, String.t(), term(), [map()]} | {:map, String.t(), map()} | {:merge, String.t()}
         ]
 
+  @typedoc "What names the saved rows of a block, and of the blocks in it (`saved_names/1`)."
+  @type saved_names :: %{rel_ids: map(), row_order: map()}
+
   @typedoc "The blocks before and after a place in the root order, `nil` at either end."
   @type neighbours :: {uid() | nil, uid() | nil}
 
@@ -154,6 +157,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           | {:reorder_children, parent :: uid(), [uid()]}
           | {:reorder_children, parent :: uid(), [uid()], expected :: [uid()]}
           | {:move_to_parent, uid(), new_parent :: uid(), position()}
+          | {:move_to_parent, uid(), new_parent :: uid(), position(), saved_names()}
           | {:remap_slot, uid(), uid() | nil, params()}
           | {:delete, uid()}
           | {:restore, map()}
@@ -336,6 +340,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     for {uid, rows} <- new.row_order, is_map_key(old.row_order, uid), old.row_order[uid] != rows, do: uid
   end
 
+  @doc """
+  What names the saved rows of `block`, and of the blocks in it, without their
+  ids: a move of it sends them (`apply_op/2`).
+  """
+  @spec saved_names(struct()) :: saved_names()
+  def saved_names(%{uid: _} = block) do
+    %__MODULE__{rel_ids: put_rel_ids(%{}, block), row_order: put_row_order(%{}, block)}
+    |> register_persisted_children(block)
+    |> Map.take([:rel_ids, :row_order])
+  end
+
   defp fill_rel_ids(block_params, nil), do: block_params
 
   defp fill_rel_ids(block_params, ids) do
@@ -421,10 +436,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  # A known uid arriving as insert_child is a reparent (the outline's
-  # cross-parent extract→insert lands here with the extracted block's uid) —
-  # move it and refresh its diff instead of erroring. Its content is as it was,
-  # and stays its authors' (`moved_authors/4`).
   def apply_op(%__MODULE__{} = state, {:insert_child, parent_uid, uid, at, params}, by) when is_map(params) do
     cond do
       not known?(state, parent_uid) ->
@@ -434,9 +445,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         {:error, {:bad_position, at}}
 
       known?(state, uid) ->
-        with {:ok, state} <- apply_op(state, {:move_to_parent, uid, parent_uid, at}, by) do
-          {:ok, register_params(state, uid, params, :block)}
-        end
+        {:error, {:duplicate_uid, uid}}
 
       true ->
         {:ok, attach_child(state, parent_uid, uid, at, params, by)}
@@ -557,6 +566,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  # An editor's move. It says where the block goes and nothing about what is in
+  # it, so what others change there stays, whichever comes first. The block's
+  # diff stays one against its saved row, and whoever casts it fills it from
+  # that row (`BlockField.fill_moved/3`).
+  #
+  # Under the new parent it is shown as new rows, which an edit names without
+  # their ids, while an edit made before the move names them by id. With the
+  # names both are one row. Rows saved since have others: the state's win. The
+  # diffs say the blocks have unsaved work, so the names are kept
+  # (`keep_rel_ids/3`).
+  def apply_op(
+        %__MODULE__{} = state,
+        {:move_to_parent, uid, parent_uid, at, %{rel_ids: rel_ids, row_order: row_order}},
+        by
+      ) do
+    with {:ok, state} <- apply_op(state, {:move_to_parent, uid, parent_uid, at}, by) do
+      moved = Enum.filter([uid | descendants(state, uid)], &(state.statuses[&1] == :persisted))
+
+      diffs =
+        Enum.reduce(moved, state.diffs, fn uid, diffs ->
+          Map.update(diffs, uid, %{"uid" => uid}, &Map.put_new(&1, "uid", uid))
+        end)
+
+      rel_ids = Map.merge(rel_ids, state.rel_ids)
+      {:ok, %{state | rel_ids: rel_ids, row_order: Map.merge(row_order, state.row_order), diffs: diffs}}
+    end
+  end
+
   # One operation replaces an empty destination and updates the retained slot.
   # Its children never move, keeping their IDs, edits and snapshot ownership.
   def apply_op(%__MODULE__{} = state, {:remap_slot, uid, destination_uid, params}, by) do
@@ -673,6 +710,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def op_uids({:insert_child, parent, uid, _at, _params}), do: [parent, uid]
   def op_uids({:insert_child, parent, uid, _at, _params, _authors}), do: [parent, uid]
   def op_uids({:move_to_parent, uid, parent, _at}), do: [uid, parent]
+  def op_uids({:move_to_parent, uid, parent, _at, _names}), do: [uid, parent]
   def op_uids({:remap_slot, uid, _destination, _params}), do: [uid]
   def op_uids({:reorder_children, parent, _uids}), do: [parent]
   def op_uids({:move, uid, _to, _from}), do: [uid]
@@ -836,7 +874,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   `"block" -> "children"` is rebuilt recursively from `child_order` (any
   `"children"`/`"sequence"` keys inside stored diffs are discarded), db ids
   are re-attached so `cast_assoc` matches existing rows. Untouched persisted
-  blocks materialize as id+sequence-only params — empty updates, no SQL.
+  blocks materialize as id+sequence-only params — empty updates, no SQL. So
+  does one moved from another parent, whose row the cast does not find:
+  `BlockField.fill_moved/3` makes it whole.
 
   Returns `{:error, {:unknown_uid, uid}}` for uids outside `order`.
   """
@@ -869,12 +909,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc """
   Materialize block-shaped params for one CHILD uid, subtree included.
 
-  The child equivalent of `materialize_root/2`. Used by the outline's
-  cross-parent move, which has to rebuild the moved child under its new
-  parent: the store is the only place that holds the child's *current*
-  content, since the source parent only ever keeps a mount-time seed form
-  (`@children_forms`) and the child's own live_component is destroyed by the
-  move (its id embeds the parent's id, so a new parent means a new CID).
+  The child equivalent of `materialize_root/2`. Used by a move to another
+  parent, which has to show the child there: the store is the only place that
+  holds the child's *current* content, since the source parent only ever keeps
+  a mount-time seed form (`@children_forms`) and the child's own
+  live_component is destroyed by the move (its id embeds the parent's id, so a
+  new parent means a new CID).
 
   Returns `{:error, {:unknown_uid, uid}}` for uids the store doesn't know,
   and for roots — those go through `materialize_root/2`.
@@ -1010,19 +1050,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     |> update_rows("children", &moved_params(&1, changed_galleries))
   end
 
-  # A var's gallery is one picked from the library: it goes by its id.
-  defp moved_var(var) do
-    var =
-      case var do
-        %{"gallery" => %{"id" => id}} when id not in [nil, ""] ->
-          var |> Map.delete("gallery") |> Map.put("gallery_id", id)
-
-        _ ->
-          var
-      end
-
-    Map.drop(var, ["id", "block_id", "table_row_id"])
-  end
+  defp moved_var(var), do: Map.drop(var, ["id", "block_id", "table_row_id"])
 
   defp update_rows(params, key, fun) do
     case params do
@@ -1039,6 +1067,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       ref |> Map.delete("gallery") |> Map.put("gallery_id", id)
     end
   end
+
+  # Taken away since it was saved: the ref's id for it goes with it
+  defp keep_gallery(%{"gallery_id" => id} = ref, changed) when id not in [nil, ""],
+    do: if(MapSet.member?(changed, ref["uid"]), do: %{ref | "gallery_id" => nil}, else: ref)
 
   defp keep_gallery(ref, _changed), do: ref
 
@@ -1067,6 +1099,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A persisted block was unaffected: `changes_to_params/1` ships changes, and
   # `:gallery` is one. `:gallery_objects` rides along for the same reason —
   # without it the gallery would save as an empty one.
+  #
+  # A variable's gallery is written when it is picked, and the variable's cast
+  # takes its id alone (`Brando.Content.Block.var_changeset/4`).
   @snapshot_assocs [
     :block,
     :children,
@@ -1094,7 +1129,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         else: field_params
 
     mod.__schema__(:associations)
-    |> Enum.filter(&(&1 in @snapshot_assocs))
+    |> Enum.filter(&(&1 in @snapshot_assocs and not (mod == Brando.Content.Var and &1 == :gallery)))
     |> Enum.reduce(field_params, fn assoc, acc ->
       case Map.get(struct, assoc) do
         %Ecto.Association.NotLoaded{} ->
@@ -1118,8 +1153,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       else: params |> drop_owner_key(mod, assoc) |> Map.put(to_string(assoc), change_value(value))
   end
 
-  # A belongs_to still loaded from the row while its FK was changed (a
-  # gallery picked or cleared on a saved var): the FK says what it is now.
+  # A belongs_to still loaded from the row while its FK was changed (another
+  # gallery picked for a saved ref): the FK says what it is now.
   defp stale_owner?(struct, mod, assoc, %{id: id}) when not is_nil(id) do
     case mod.__schema__(:association, assoc) do
       %Ecto.Association.BelongsTo{owner_key: owner_key} -> Map.get(struct, owner_key) != id
@@ -1342,16 +1377,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       uid in state.order ->
         {:ok, params} = materialize_root(state, uid)
-        {carry_apply(acc, {:insert, uid, :end, Map.delete(params, "sequence")}), conflicts}
+        params = params |> Map.delete("sequence") |> Map.update!("block", &without_moved(&1, state))
+        {carry_apply(acc, {:insert, uid, :end, params}), conflicts}
 
       known?(acc, state.parents[uid]) ->
         {:ok, params} = materialize_child(state, uid)
+        params = without_moved(params, state)
         at = state.child_order |> Map.get(state.parents[uid], []) |> Enum.find_index(&(&1 == uid))
         {carry_apply(acc, {:insert_child, state.parents[uid], uid, at || :end, params}), conflicts}
 
       true ->
         {acc, [uid | conflicts]}
     end
+  end
+
+  # A saved block moved into a new one is there already: its changes are
+  # carried as any saved block's, and then its move (`carry_move/3`).
+  defp without_moved(params, state) do
+    Map.update(params, "children", [], fn children ->
+      children |> Enum.reject(&(state.statuses[&1["uid"]] == :persisted)) |> Enum.map(&without_moved(&1, state))
+    end)
   end
 
   defp carry_update({uid, diff}, {acc, conflicts}, state, {lists, old_base, rows, unconfirmed}) do
@@ -2028,7 +2073,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def text_value(state, uid, stable, target) do
     if known?(state, uid) do
       diff = Map.get(state.diffs, uid, %{})
-      read_leaf(Map.get(diff, "block", diff), stable, Map.new(for {key, id} <- target, do: {key, id}))
+      # The diff can name a row by its id, and the target by the name it had
+      # without one
+      steps = Enum.map(target, &with({key, identity} <- &1, do: {:at, key, identity, []}))
+      steps = resolve_ids(steps, uid in state.order, Map.get(state.rel_ids, uid, %{}))
+      read_leaf(Map.get(diff, "block", diff), stable, Map.new(for {:at, key, identity, _} <- steps, do: {key, identity}))
     else
       :removed
     end
@@ -2293,105 +2342,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp repeated?(identities), do: length(Enum.uniq(identities)) != length(identities)
 
-  @doc """
-  Name a moved block's rows in `op` as the store holds them.
+  @doc "Whether `op` changes a row of the block it names by the row's id."
+  @spec names_saved_row?(op()) :: boolean()
+  def names_saved_row?({:set_field, _uid, path, _value, _rev}), do: Enum.any?(path, &match?({:at, _, {"id", _}, _}, &1))
 
-  A child moved to another parent is held as new rows (`moved_params/2`),
-  named by uid, key or sync uid. An edit made in the component it had
-  before the move, which can arrive after it, names them by their saved
-  ids, which the store no longer has: such an edit would be a row of its
-  own, saved without the rest of the row. `saved` gives the block as it is
-  saved, read only when an op names a row the store does not have.
+  def names_saved_row?({:set_fields, uid, changes, rev}),
+    do: Enum.any?(changes, fn {path, value} -> names_saved_row?({:set_field, uid, path, value, rev}) end)
 
-      iex> alias BrandoAdmin.Components.Form.BlockField.Ops
-      iex> state = %Ops{parents: %{"b" => "p"}, diffs: %{"b" => %{"refs" => [%{"uid" => "r", "name" => "body"}]}}}
-      iex> saved = fn -> %{refs: [%{id: 7, uid: "r"}]} end
-      iex> Ops.name_moved_rows(state, {:set_field, "b", [{:at, "refs", {"id", 7}, []}, "video_id"], 1, nil}, saved)
-      {:set_field, "b", [{:at, "refs", {"uid", "r"}, []}, "video_id"], 1, nil}
-
-  """
-  @spec name_moved_rows(t(), op(), (-> map() | nil)) :: op()
-  def name_moved_rows(%__MODULE__{} = state, {:set_field, uid, path, value, rev}, saved) do
-    {path, value} = name_moved(Map.get(state.diffs, uid, %{}), {path, value}, saved)
-    {:set_field, uid, path, value, rev}
-  end
-
-  def name_moved_rows(%__MODULE__{} = state, {:set_fields, uid, changes, rev}, saved) do
-    diff = Map.get(state.diffs, uid, %{})
-    {:set_fields, uid, Enum.map(changes, &name_moved(diff, &1, saved)), rev}
-  end
-
-  def name_moved_rows(_state, op, _saved), do: op
-
-  defp name_moved(diff, {path, value}, saved) do
-    path = name_moved_path(diff, path, saved)
-    {path, name_moved_list(diff, path, value)}
-  end
-
-  # The names in a list's new order are its rows'
-  defp name_moved_list(diff, [{:at, key, identity, _} | rest], {:list, _, _} = value) do
-    case Map.get(as_map(diff), key) do
-      rows when is_list(rows) -> rows |> Enum.find(&same_item?(&1, identity)) |> name_moved_list(rest, value)
-      _ -> value
-    end
-  end
-
-  defp name_moved_list(diff, [key], {:list, was, now} = value) when is_binary(key) do
-    with {^key, field} <- List.keyfind(@rel_identities, key, 0),
-         rows when is_list(rows) <- Map.get(as_map(diff), key) do
-      field = to_string(field)
-      moved = for %{^field => name} = row when name not in [nil, ""] <- rows, Map.get(row, "id") in [nil, ""], do: name
-      name = &if(&1[field] in moved, do: Map.delete(&1, "id"), else: &1)
-      {:list, Enum.map(was, name), Enum.map(now, name)}
-    else
-      _ -> value
-    end
-  end
-
-  defp name_moved_list(_diff, _path, value), do: value
-
-  # Each row along the path (a table row, then its var), with `saved`
-  # giving the saved row its rows are in.
-  defp name_moved_path(diff, [{:at, key, identity, skeleton} | rest] = path, saved) do
-    with {^key, field} <- List.keyfind(@rel_identities, key, 0),
-         rows when is_list(rows) <- Map.get(as_map(diff), key) do
-      saved_row = fn -> saved_row(saved.(), key, identity) end
-      identity = moved_identity(rows, field, identity, saved_row)
-      row = Enum.find(rows, &same_item?(&1, identity))
-      [{:at, key, identity, skeleton} | name_moved_path(row, rest, saved_row)]
-    else
-      _ -> path
-    end
-  end
-
-  defp name_moved_path(_diff, path, _saved), do: path
-
-  defp moved_identity(rows, field, {"id", _} = identity, saved_row) do
-    with false <- Enum.any?(rows, &same_item?(&1, identity)),
-         true <- Enum.any?(rows, &(Map.get(&1, "id") in [nil, ""])),
-         %{} = row <- saved_row.(),
-         name when name not in [nil, ""] <- Map.get(row, field),
-         named = {to_string(field), name},
-         true <- Enum.any?(rows, &(same_item?(&1, named) and Map.get(&1, "id") in [nil, ""])) do
-      named
-    else
-      _ -> identity
-    end
-  end
-
-  defp moved_identity(_rows, _field, identity, _saved_row), do: identity
-
-  defp saved_row(%{} = parent, key, {name, value}) do
-    case Map.get(parent, String.to_existing_atom(key)) do
-      rows when is_list(rows) ->
-        Enum.find(rows, &(to_string(Map.get(&1, String.to_existing_atom(name))) == to_string(value)))
-
-      _ ->
-        nil
-    end
-  end
-
-  defp saved_row(_parent, _key, _identity), do: nil
+  def names_saved_row?(_op), do: false
 
   defp set_fields(state, uid, changes, by) do
     if known?(state, uid) do
@@ -2494,7 +2452,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec pending?(t(), authors(), t()) :: boolean()
   def pending?(%__MODULE__{} = state, authors, %__MODULE__{} = rows) do
     Enum.any?(authors, fn {uid, marks} ->
-      here = state |> marks(uid) |> name_by_ids(Map.get(rows.rel_ids, uid, %{}))
+      # the rows of a block that was moved are new ones there
+      lasting = state.rel_ids |> Map.get(uid, %{}) |> lasting_names()
+      here = state |> marks(uid) |> name_by(lasting) |> name_by_ids(Map.get(rows.rel_ids, uid, %{}))
       Enum.any?(marks, fn {part, [%{id: id} | _]} -> Enum.any?(Authors.operations(here, part), &(&1.id == id)) end)
     end)
   end
@@ -2507,7 +2467,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     do: marks |> mark_list(path, value, by) |> only_held(diff)
 
   defp mark_field(marks, path, _value, was, _diff, {:merged, _} = by), do: mark_merged(marks, path, was, by)
-  defp mark_field(marks, path, _value, _was, _diff, by), do: Authors.put(marks, Authors.address(path), by)
+
+  defp mark_field(marks, path, value, _was, _diff, by) do
+    address = Authors.address(path)
+    marks |> Authors.put(address, by) |> mark_rows_set(address, value, by)
+  end
+
+  # A list set whole has its new rows from whoever set it, also when it is
+  # changed row by row from then on
+  defp mark_rows_set(marks, address, [%{} | _] = rows, by) do
+    {key, above} = List.pop_at(address, -1)
+    names = Enum.map(rows, &row_key(&1, key))
+
+    if :none in names or repeated?(names),
+      do: marks,
+      else:
+        for(
+          {row, name} <- Enum.zip(rows, names),
+          not saved_row?(row),
+          reduce: marks,
+          do: (marks -> Authors.put(marks, above ++ [{key, name}], by))
+        )
+  end
+
+  defp mark_rows_set(marks, _address, _value, _by), do: marks
 
   # Text the session merged is everyone's who wrote some of it: whoever added
   # the block or the row too, unless its text was empty.
@@ -2605,7 +2588,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     was = if is_list(was), do: was
 
     if :none in Enum.map(rows ++ (was || []), &row_key(&1, key)),
-      do: Authors.put(marks, above ++ [key], by),
+      do: marks |> Authors.put(above ++ [key], by) |> mark_rows_set(above ++ [key], rows, by),
       else: mark_rows(marks, key, was, rows, at)
   end
 
@@ -2654,6 +2637,78 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def fetch_part(%{} = map, [key | rest]) when is_map_key(map, key) and not is_struct(map), do: fetch_part(map[key], rest)
   def fetch_part(_value, _address), do: :error
 
+  @doc """
+  `state` with the saved rows its changes are in named by what they keep when
+  the block they are in moves, and they are written as new ones: a uid, a key
+  or a sync uid. `rows` has the ids they are saved under.
+  """
+  @spec with_lasting_names(t(), t()) :: t()
+  def with_lasting_names(%__MODULE__{} = state, %__MODULE__{} = rows) do
+    state.diffs
+    |> Map.keys()
+    |> Enum.concat(Map.keys(state.authors))
+    |> Enum.uniq()
+    |> Enum.reduce(state, fn uid, state ->
+      ids = Map.merge(Map.get(rows.rel_ids, uid, %{}), Map.get(state.rel_ids, uid, %{}))
+      names = lasting_names(ids)
+      diff = Map.get(state.diffs, uid, %{})
+
+      diff =
+        if uid in state.order and is_map(diff["block"]),
+          do: %{diff | "block" => put_names(diff["block"], names)},
+          else: put_names(diff, names)
+
+      put_marks(%{state | diffs: Map.put(state.diffs, uid, diff)}, uid, state |> marks(uid) |> name_by(names))
+    end)
+  end
+
+  # The names of `rel_ids` by the ids they are for
+  defp lasting_names(ids) do
+    for {{key, name}, id} <- ids, into: %{} do
+      case String.split(key, ".") do
+        [key] -> {{key, to_string(id)}, {lasting_field(key), name}}
+        # a cell's is its row's id and its own key (`cell_name/2`)
+        [_rows, key] -> {{key, to_string(id)}, {lasting_field(key), name |> String.split("/", parts: 2) |> List.last()}}
+      end
+    end
+  end
+
+  defp lasting_field(key) do
+    {_key, field} = List.keyfind(@rel_identities, key, 0)
+    to_string(field)
+  end
+
+  defp put_names(params, names) when names == %{}, do: params
+
+  defp put_names(params, names) do
+    Enum.reduce(@rel_identities, params, fn {key, _field}, params ->
+      case params do
+        %{^key => rows} when is_list(rows) -> Map.put(params, key, Enum.map(rows, &put_name(&1, key, names)))
+        _ -> params
+      end
+    end)
+  end
+
+  defp put_name(%{} = row, key, names) do
+    row = if key == "table_rows", do: put_names(row, names), else: row
+
+    case names[{key, to_string(row["id"])}] do
+      {field, name} -> Map.put_new(row, field, name)
+      nil -> row
+    end
+  end
+
+  defp put_name(row, _key, _names), do: row
+
+  defp name_by(marks, names) when names == %{} or marks == %{}, do: marks
+
+  defp name_by(marks, names) do
+    Authors.rename(marks, fn
+      _above, key, {"id", id} = identity -> Map.get(names, {key, id}, identity)
+      _above, _key, identity -> identity
+    end)
+  end
+
   # Rows named by the ids a save gave them, as an op's are (`resolve_ids/3`)
   defp name_by_ids(marks, ids) when ids == %{} or marks == %{}, do: marks
 
@@ -2675,18 +2730,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   sync uid. `params` is the block as it goes there and `saved` gives one as it
   is saved. A change to a row that has no name there counts for the list the
   row is in. A field is named from the block, not from a root's entry block.
-  Whoever put the block where it was has no part in where it goes.
   """
   @spec moved_authors(t(), uid(), params(), (uid() -> map() | nil)) :: authors()
-  def moved_authors(%__MODULE__{} = state, uid, params, saved),
-    do: state |> held_authors(uid, params, saved) |> Map.update!(uid, &Map.delete(&1, :place))
-
-  defp held_authors(state, uid, params, saved) do
+  def moved_authors(%__MODULE__{} = state, uid, params, saved) do
     marks = state |> marks(uid) |> Authors.from_block() |> name_without_ids(saved.(uid)) |> nearest_held(params)
 
     for %{"uid" => child} = child_params <- List.wrap(params["children"]),
         reduce: %{uid => marks} do
-      authors -> Map.merge(authors, held_authors(state, child, child_params, saved))
+      authors -> Map.merge(authors, moved_authors(state, child, child_params, saved))
     end
   end
 
@@ -2719,20 +2770,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp name_without_ids(marks, nil), do: marks
 
-  defp name_without_ids(marks, block) do
-    names =
-      for {key, field} <- @rel_identities ++ [{@cells, :key}],
-          %{id: id} = row when not is_nil(id) <- saved_rows(block, key),
-          name = Map.get(row, field),
-          name not in [nil, ""],
-          into: %{},
-          do: {{key |> String.split(".") |> List.last(), to_string(id)}, {to_string(field), to_string(name)}}
-
-    Authors.rename(marks, fn
-      _above, key, {"id", id} = identity -> Map.get(names, {key, id}, identity)
-      _above, _key, identity -> identity
-    end)
-  end
+  defp name_without_ids(marks, block),
+    do: name_by(marks, %{} |> put_rel_ids(block) |> Map.get(block.uid, %{}) |> lasting_names())
 
   defp nearest_held(marks, params) do
     Enum.reduce(marks, %{}, fn
@@ -2758,15 +2797,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       end
     else
       address
-    end
-  end
-
-  defp saved_rows(block, @cells), do: block |> saved_rows("table_rows") |> Enum.flat_map(&saved_rows(&1, "vars"))
-
-  defp saved_rows(block, key) do
-    case Map.get(block, String.to_existing_atom(key)) do
-      rows when is_list(rows) -> rows
-      _ -> []
     end
   end
 
@@ -3054,7 +3084,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Items are the same row when their first identity (of `id`, `uid`, `key`
   and `sync_uid`, in that order) is the same. In a list under `key`
   `"options"` (a select var's) an item without those is named by its
-  `value`, and under `"gallery_objects"` by its `image_id` or `video_id`.
+  `value`, and under `"gallery_objects"` by its `image_id` or `video_id`. A
+  gallery object with an id in one of the lists and without one in another is
+  the same object when both are the nth use of an image or video. Its
+  `"sequence"` is its place, so an object that only moved is not changed.
 
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
@@ -3072,10 +3105,66 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
+    {before, after_list} = name_as_held(before, after_list, current, key)
+
     if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
       do: merge_list_alike(before, after_list, current, key),
       else: merge_list_keyed(before, after_list, current, key)
   end
+
+  # The form of a moved block has the objects of a saved gallery without their
+  # ids (`moved_params/2`). When the gallery is changed on both sides of the
+  # move, by one editor or by two, the op and the list as it is now can name one
+  # object differently: by its id, and by its image or video. The op's objects
+  # are named as the list has them, the nth use of an image as the nth there.
+  defp name_as_held(before, after_list, current, "gallery_objects" = key) do
+    held = Map.new(with_uses(current), fn {object, use} -> {use, object} end)
+    ids = {row_ids(current), row_ids(before ++ after_list)}
+    renamed = for {object, use} <- with_uses(before), do: name_object(object, held[use], ids)
+    names = before |> Enum.map(&row_key(&1, key)) |> Enum.zip(renamed) |> Map.new()
+
+    after_list =
+      for {object, use} <- with_uses(after_list) do
+        case names[row_key(object, key)] do
+          nil -> name_object(object, held[use], ids)
+          known -> put_id_of(object, known)
+        end
+      end
+
+    {renamed, after_list}
+  end
+
+  defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
+
+  # `same` is what the current list has for the object's use of its image
+  defp name_object(object, nil, _ids), do: object
+
+  defp name_object(object, same, {in_current, in_op}) do
+    case {row_id(object), row_id(same)} do
+      {nil, id} when not is_nil(id) -> if id in in_op, do: object, else: put_id_of(object, same)
+      {id, nil} when not is_nil(id) -> if id in in_current, do: object, else: put_id_of(object, same)
+      _ -> object
+    end
+  end
+
+  defp put_id_of(object, %{"id" => id}), do: Map.put(object, "id", id)
+  defp put_id_of(object, _without), do: Map.delete(object, "id")
+
+  # Each gallery object with the image or video it shows, and which use of it in
+  # the list it is.
+  defp with_uses(objects) do
+    {objects, _seen} =
+      Enum.map_reduce(objects, %{}, fn object, seen ->
+        media = for name <- @content_identities["gallery_objects"], id = object[name], id != "", do: {name, to_string(id)}
+        {{object, {media, seen[media]}}, Map.update(seen, media, 1, &(&1 + 1))}
+      end)
+
+    objects
+  end
+
+  defp row_ids(rows), do: rows |> Enum.map(&row_id/1) |> MapSet.new()
+  defp row_id(%{"id" => id}) when id not in [nil, ""], do: to_string(id)
+  defp row_id(_row), do: nil
 
   # Identities once per item: a list of 200 rows is 40,000 comparisons
   # otherwise, in the session and again in every editor.
@@ -3106,6 +3195,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp kept_version(item, nil, _now, _key), do: [item]
   defp kept_version(_item, _was, nil, "table_rows"), do: []
   defp kept_version(item, was, now, "table_rows"), do: [changed_row(now, was, item)]
+
+  defp kept_version(item, was, now, "gallery_objects"),
+    do: if(Map.delete(item, "sequence") == Map.delete(was, "sequence"), do: List.wrap(now), else: [item])
+
   defp kept_version(item, was, _now, _key) when was != item, do: [item]
   defp kept_version(_item, _was, nil, _key), do: []
   defp kept_version(_item, _was, now, _key), do: [now]
@@ -3254,6 +3347,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       when at == :end or is_integer(at),
       do: {:insert_child, parent_uid, uid, child_key_at(state, parent_uid, at), params, authors}
 
+  def keyed(%__MODULE__{} = state, {:move_to_parent, uid, parent_uid, at, names}) when at == :end or is_integer(at),
+    do: {:move_to_parent, uid, parent_uid, child_key_at(state, parent_uid, at), names}
+
   def keyed(%__MODULE__{} = state, {:move, uid, to}) when is_integer(to),
     do: {:move, uid, key_at(List.delete(state.order, uid), state.keys, to)}
 
@@ -3348,7 +3444,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # (duplicate/paste/recovery inserts carry whole subtrees) into per-uid
   # diffs + registered structure. The stored diff keeps its "children" key
   # only as dead weight for :update ops — materialization ignores it.
-  defp register_params(state, uid, params, shape, by \\ nil, opts \\ []) do
+  defp register_params(state, uid, params, shape, by, opts \\ []) do
     {block_params, put_back} =
       case shape do
         :entry_block -> {Map.get(params, "block", %{}), &Map.put(params, "block", &1)}

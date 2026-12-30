@@ -617,8 +617,6 @@ defmodule Brando.Content.Block do
       # All four media FKs, matching what the picker/drawer commits through
       # `update_ref_data`. `:gallery_id` was missing, so a gallery picked on a
       # ref was dropped by the cast — the same omission as the var list above.
-      # Casting the FK alongside `cast_assoc(:gallery, ...)` is safe: params
-      # carry one or the other, and the relation is `on_replace: :nilify`.
       :image_id,
       :video_id,
       :file_id,
@@ -629,5 +627,18 @@ defmodule Brando.Content.Block do
     |> PolymorphicEmbed.cast_polymorphic_embed(:data)
     |> Brando.MarkdownSources.validate_placement(user)
     |> cast_assoc(:gallery, with: &Brando.Galleries.Gallery.changeset(&1, &2, user))
+    |> own_gallery()
   end
+
+  # The form of a ref in a moved block still posts the id of its saved gallery
+  # once the gallery was changed, which makes it one of the ref's own. A recovery
+  # copy has both, and Ecto refuses to write them together.
+  defp own_gallery(%{changes: %{gallery: %{data: %{id: nil}}, gallery_id: _}} = changeset),
+    do: Ecto.Changeset.delete_change(changeset, :gallery_id)
+
+  # Its gallery was emptied: the id it still has is that of the one it had
+  defp own_gallery(%{data: %{id: nil}, params: %{"gallery" => nil}} = changeset),
+    do: Ecto.Changeset.delete_change(changeset, :gallery_id)
+
+  defp own_gallery(changeset), do: changeset
 end

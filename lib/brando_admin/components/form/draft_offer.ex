@@ -197,8 +197,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     values = Map.new(edits, fn {uid, edit} -> {uid, edit.value} end)
     state = Ops.from_entry_blocks(rows)
 
-    {ops, refused} =
-      BlockField.Recovery.restore(values, rows, state, moved: &BlockField.moved_child(&1, &2, rows, user.id))
+    {ops, refused} = BlockField.Recovery.restore(values, rows, state)
 
     state =
       Enum.reduce(ops, state, fn {_uid, op}, state ->

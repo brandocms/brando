@@ -23733,6 +23733,12 @@ msgstr ""
 msgid "The upload finished in a tab that is no longer editing. It is in the library, not in the entry."
 msgstr ""
 
+#: lib/brando_admin/components/form/transformer.ex
+#, elixir-autogen, elixir-format
+msgid "The upload is in the library. Its card was changed while it uploaded, so it was not added to the form."
+msgstr ""
+
+#: lib/brando_admin/components/form/transformer.ex
 #: lib/brando_admin/toast.ex
 #, elixir-autogen, elixir-format
 msgid "The upload is in the library. Its row was removed while it uploaded, so it was not added to the form."
@@ -24333,7 +24339,7 @@ msgstr ""
 msgid "This footnote could not be found in this field."
 msgstr ""
 
-#: lib/brando_admin/components/form/block.ex
+#: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This footnote could not be found. Its marker may have been pasted without its content."
 msgstr ""
@@ -24461,7 +24467,7 @@ msgstr ""
 msgid "This module is also a file"
 msgstr ""
 
-#: lib/brando_admin/components/form/block.ex
+#: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "This module is not available in this collection."
 msgstr ""

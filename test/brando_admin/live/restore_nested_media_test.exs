@@ -412,7 +412,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       |> update_in(["table_rows"], &Enum.reverse/1)
       |> put_in(["table_rows", Access.all(), "vars", Access.at(0), "image_id"], c.picked.id)
 
-    {:ok, ops} = Ops.apply_op(Ops.from_entry_blocks(roots), {:insert_child, destination, saved.uid, 0, moved})
+    ops = moved_ops(roots, saved, destination, moved)
     copied = snapshot(c.current_user, roots, ops)
     view = restore(c, %{}, %{"blocks" => copied})
     assert has_element?(view, @notice, "Table row 1")
@@ -453,7 +453,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
       |> BlockField.moved_child_changeset(c.current_user.id)
       |> Ops.block_diff_params()
 
-    {:ok, ops} = Ops.apply_op(Ops.from_entry_blocks(roots), {:insert_child, destination, saved.uid, 0, moved})
+    ops = moved_ops(roots, saved, destination, moved)
     copied = snapshot(c.current_user, roots, ops)
     [copy] = Enum.flat_map(copied, & &1["block"]["children"])
     [ref] = copy["refs"]
@@ -466,6 +466,14 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
     assert has_element?(view, @notice, "Collection")
     [child] = Enum.flat_map(validate_and_save(view, c.article).entry_blocks, & &1.block.children)
     assert hd(child.refs).gallery_id == nil
+  end
+
+  # The store after a move and a change of everything the block holds
+  defp moved_ops(roots, child, destination, params) do
+    move = {:move_to_parent, child.uid, destination, 0, Ops.saved_names(child)}
+    {:ok, ops} = roots |> Ops.from_entry_blocks() |> Ops.apply_op(move)
+    {:ok, ops} = Ops.apply_op(ops, {:update, child.uid, params})
+    ops
   end
 
   @tag state: :trashed

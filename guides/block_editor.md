@@ -677,6 +677,10 @@ on Brando itself):
   store** (`BrandoAdmin.Components.Form.BlockField.Ops` — a pure reducer).
   Blocks emit small named ops at every commit point; forms never travel
   between components.
+- What an editor does with a block (insert, duplicate, copy, paste, move in the
+  outline, delete, collapse) goes to `BlockField` by uid. It reads the block
+  and its place from the store, changes the store, and then tells the blocks on
+  the page what to show.
 - Save, live preview and share all **materialize** entry changesets from the
   diff store in one pass. Sequence always derives from list order; untouched
   blocks produce empty updates (no SQL).

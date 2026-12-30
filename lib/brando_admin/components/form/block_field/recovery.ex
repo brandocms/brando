@@ -12,8 +12,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     * `"removed"` — they took a saved block out;
     * `"place"` — they moved it: `"parent"`, `"after"` and `"at"`;
     * `"fields"` — what they changed in it: each with its address (`"at"`),
-      the `"value"`, the checksum of the saved value they changed (`"base"`)
-      and, for a list, the names of the rows it had (`"was"`). Rows are named by
+      the `"value"`, the checksum of the saved value they changed (`"base"`),
+      for a list the names of the rows it had (`"was"`), and in a ref's data its
+      type (`"kind"`): as any other the value would be lost. Rows are named by
       identity, never by index;
     * `"module"` — whose definition the block follows.
 
@@ -222,9 +223,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         {:ok, value} <- [Ops.fetch_part(diff, address)],
         part = Map.get(saved, address, %{base: nil, was: nil}),
         own <- own({uid, address}, value, part.was, marks, account) do
-      field = %{"at" => dump_address(address), "value" => dump(address, own), "base" => part.base}
-      if part.was, do: Map.put(field, "was", part.was), else: field
+      %{"at" => dump_address(address), "value" => dump(address, own), "base" => part.base}
+      |> put_known("was", part.was)
+      |> put_known("kind", kind(diff, address))
     end
+  end
+
+  defp put_known(field, _key, nil), do: field
+  defp put_known(field, key, value), do: Map.put(field, key, value)
+
+  # The type of the ref's data an address is in, from the block's params
+  defp kind(params, address) do
+    with [_ | _] = at <- kind_address(address),
+         {:ok, kind} <- Ops.fetch_part(params, at),
+         do: kind,
+         else: (_ -> nil)
+  end
+
+  defp kind_address(address) do
+    index = Enum.find_index(address, &(&1 == "data"))
+    if index && index + 1 < length(address), do: Enum.take(address, index + 1) ++ ["type"]
   end
 
   # A list is told by its rows. One that will be there only if its author's work
@@ -367,11 +385,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   @doc "The same input as an edit of a draft, for a value that can't go into the live block: `{address, value, streams}`."
   def apart(field, uid, address, input, params) do
-    part = %{
-      "at" => dump_address(address),
-      "value" => input.value,
-      "base" => checksum(address, saved_part(params, address))
-    }
+    part =
+      put_known(
+        %{
+          "at" => dump_address(address),
+          "value" => input.value,
+          "base" => checksum(address, saved_part(params, address))
+        },
+        "kind",
+        kind(params, address)
+      )
 
     value = %{"fields" => [part], "module" => module(params)}
     {["blocks", to_string(field), uid], value, %{stream(input.stamp.stream, address) => input.stamp.sequence}}
@@ -461,8 +484,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   author to look at: a block that is gone is not made again, nor put anywhere
   else.
 
-  `:moved` gives what a child goes to another parent as
-  (`BlockField.moved_child/4`). With `unasked: true`, for an editor who hasn't been asked, what somebody has
+  With `unasked: true`, for an editor who hasn't been asked, what somebody has
   changed or saved since is left as it is too.
   """
   @spec restore(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
@@ -470,7 +492,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def restore(values, rows, %Ops{} = now, opts \\ []) do
     ctx = %{
       saved: Map.new(saved_blocks(rows, Map.keys(values))),
-      moved: opts[:moved],
       account: opts[:account],
       unasked?: opts[:unasked] == true
     }
@@ -484,7 +505,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp restore_block({uid, value}, {ops, refused, now}, ctx) do
     case ops(value, uid, now, ctx) do
       {:ok, more, complete?} ->
-        {now, applied} = apply_ops(now, more, ctx.saved[uid])
+        {now, applied} = apply_ops(now, more)
         refused = if complete? and length(applied) == length(more), do: refused, else: [uid | refused]
         {ops ++ Enum.map(applied, &{uid, &1}), refused, now}
 
@@ -493,12 +514,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  defp apply_ops(now, ops, saved) do
+  defp apply_ops(now, ops) do
     {applied, now} =
       Enum.flat_map_reduce(ops, now, fn op, now ->
-        # In a block that has just moved the rows are new ones
-        op = Ops.name_moved_rows(now, op, fn -> saved end)
-
         case Ops.apply_op(now, op) do
           {:ok, next} -> {[op], next}
           {:error, _} -> {[], now}
@@ -539,7 +557,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp ops(value, uid, now, ctx) do
     if Ops.known?(now, uid) do
       {placed, placed?} = placement(value["place"], uid, now, ctx)
-      ctx = Map.put(ctx, :moved?, placed != [] and value["place"]["parent"] != now.parents[uid])
       {fields, fields?} = field_ops(value["fields"] || [], uid, now, ctx)
       {:ok, placed ++ fields, placed? and fields?}
     else
@@ -569,16 +586,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     cond do
       parent && not Ops.known?(now, parent) -> {[], false}
       parent != now.parents[uid] and is_nil(parent) -> {[], false}
-      parent != now.parents[uid] -> {move(current, uid, parent, position(now, place), ctx), true}
+      parent != now.parents[uid] -> {move(uid, parent, position(now, place), ctx), true}
       parent -> {[{:reorder_children, parent, List.insert_at(now.child_order[parent], position(now, place), uid)}], true}
       true -> {[{:move, uid, position(now, place)}], true}
     end
   end
 
-  # Under another parent it is a new row, with all it holds
-  defp move(now, uid, parent, at, ctx) do
-    {:ok, _changeset, params, authors} = ctx.moved.(now, uid)
-    [{:insert_child, parent, uid, at, params, authors}]
+  # What it holds goes along. A block that isn't saved has no names to bring.
+  defp move(uid, parent, at, ctx) do
+    names = if block = ctx.saved[uid], do: Ops.saved_names(block), else: %{rel_ids: %{}, row_order: %{}}
+    [{:move_to_parent, uid, parent, at, names}]
   end
 
   defp without(now, uid) do
@@ -594,10 +611,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     # A colleague's block that isn't saved is told by what the session has
     stored = if block = ctx.saved[uid], do: Ops.block_params(block), else: diff(now, uid)
     fields = Enum.map(fields, &Map.update!(&1, "at", fn address -> load_address(address) end))
-    fields = if ctx.moved?, do: Enum.flat_map(fields, &in_saved_row(&1, stored)), else: fields
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     {kept, left} = Enum.split_with(fields, &(there?(&1["at"], stored) and not overtaken?(&1, stored, marks, ctx)))
-    diff = Enum.reduce(kept, %{}, &put_part(&2, &1["at"], load(&1)))
+    diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     was = for %{"was" => was, "at" => at} <- kept, into: %{}, do: {at, was}
     parts = Map.new(kept, &{&1["at"], []})
 
@@ -609,42 +625,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {ops, left == []}
   end
 
-  # Under another parent a block's rows are new ones, also those that are saved
-  # where it was: what differs from them is what was changed
-  defp in_saved_row(%{"at" => address, "value" => row} = field, stored) do
-    with true <- is_tuple(List.last(address)),
-         {:ok, saved} <- Ops.fetch_part(stored, address) do
-      saved = Params.snapshot(saved)
-
-      for {key, value} <- Map.drop(row, Ops.not_input()),
-          value != saved[key],
-          field <- in_saved_column(address ++ [key], value, saved[key], stored),
-          do: field
-    else
-      _ -> [field]
-    end
-  end
-
-  defp in_saved_column(address, value, saved, stored) do
-    in_row = %{"at" => address, "value" => value, "base" => checksum(address, saved)}
-
-    case row_names(value, address) do
-      nil ->
-        [in_row]
-
-      names ->
-        order = Map.merge(in_row, %{"value" => names, "was" => row_names(saved, address) || []})
-        [order | rows_in(in_row, names, stored)]
-    end
-  end
-
-  defp rows_in(%{"at" => address, "value" => rows}, names, stored) do
-    {key, above} = List.pop_at(address, -1)
-
-    for {row, _name} <- Enum.zip(rows, names),
-        field <- in_saved_row(%{"at" => above ++ [{key, Ops.row_key(row, key)}], "value" => row, "base" => nil}, stored),
-        do: field
-  end
+  defp put_kind(diff, %{"kind" => kind, "at" => address}), do: put_part(diff, kind_address(address), kind)
+  defp put_kind(diff, _field), do: diff
 
   # The rows it is in are there, and one that was added isn't yet: a row with
   # its name has been saved since, or is somebody else's
