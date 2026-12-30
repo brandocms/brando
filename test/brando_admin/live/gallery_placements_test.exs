@@ -254,27 +254,40 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   test "an upload into a one-to-one row that a working copy started lands after the copy's save", c do
     [quay, _, _] = c.images
     {a, b} = editors(c)
+    author_name(b, "Replaced by the copy")
+    await(fn -> author_input(a, "name") == "Replaced by the copy" end)
     working_copy(a, shown_gallery(c.entry))
-    path = ~w(article author name)
-    params = a |> render() |> form_params(@form) |> put_in(path, "Ann") |> Map.put("_target", path)
-    a |> form() |> render_hook("validate", with_operation(params, a))
+    author_name(a, "Ann")
     save(a)
     assert %{name: "Ann", portrait_id: nil} = author(c.entry)
+    for view <- [a, b], do: await(fn -> author_input(view, "name") == "Ann" end)
 
     target = %{"kind" => "entry_field", "field" => "portrait", "path" => ["author"], "row_key" => "new-only"}
     send(a.pid, {:asset_ready, Map.put(target, "expected_asset_id", "none"), quay})
-    portrait = fn view -> view |> render() |> form_params(@form) |> get_in(~w(article author portrait_id)) end
-    for view <- [a, b], do: await(fn -> portrait.(view) == to_string(quay.id) end)
+    for view <- [a, b], do: await(fn -> author_input(view, "portrait_id") == to_string(quay.id) end)
     save(b)
     assert %{name: "Ann", portrait_id: id} = author(c.entry)
     assert id == quay.id
   end
 
+  defp author_name(view, name) do
+    path = ~w(article author name)
+    params = view |> render() |> form_params(@form) |> put_in(path, name) |> Map.put("_target", path)
+    view |> form() |> render_hook("validate", with_operation(params, view))
+    settle(view)
+  end
+
+  defp author_input(view, name), do: view |> render() |> form_params(@form) |> get_in(["article", "author", name])
+
+  # Both are "new-only". What the copy replaced stays gone.
   @tag :empty
   test "a gallery that a working copy started is the one a colleague has started", c do
-    [quay, ferry, _] = c.images
+    [quay, ferry, reef] = c.images
     {a, b} = editors(c)
+    pick(b, reef)
+    await(fn -> pictures(a) == [{reef.id, nil}] end)
     working_copy(a, nil)
+    assert pictures(a) == []
     pick(a, quay)
     pick(b, ferry)
     save(a)
