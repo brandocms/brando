@@ -569,6 +569,30 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
   end
 
+  # The second is what the revision has otherwise than the entry as it is by then. The
+  # form that showed the first knew the entry as it was before.
+  test "a revision opened from another one puts back what was saved while that was open", c do
+    number = opened(c)
+    type(c.a, "two", "<p>In the first</p>")
+    type(c.b, "three", "<p>By Bob</p>")
+    params = c.b |> render() |> form_params("#article_form_form") |> put_in(~w(article subtitle), "By Bob")
+    c.b |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article subtitle)))
+    save(c.b)
+    first = form_assigns(c.a).private_session
+
+    load_revision(c.a, number)
+    await(fn -> shown_text(c.a, "two") == "<p>two</p>" end)
+    refute form_assigns(c.a).private_session == first
+    assert shown_text(c.a, "three") == "<p>three</p>"
+    type(c.a, "two", "<p>In the second</p>")
+    assert shown_text(c.b, "two") == "<p>two</p>"
+    save(c.a)
+
+    assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the second</p>", "<p>three</p>"]
+    assert %{title: "Blocks", subtitle: nil} = Repo.reload!(c.article)
+    refute discarded?(c.article)
+  end
+
   # The site's own code can give the form an entry it has written
   test "an entry that is put in the form takes its working copy's place", c do
     opened(c)
@@ -691,25 +715,39 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   test "a keystroke that waits behind the copy's save goes along to the entry's session", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
-    form = "#entry_block_form-three"
-    path = text_path()
-    params = c.a |> render() |> form_params(form) |> put_in(path, "<p>Behind the save</p>") |> Map.put("_target", path)
-    value = Plug.Conn.Query.encode(params)
-    payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(c.a, form)}
-    keystroke = %Phoenix.Socket.Message{topic: "lv:" <> c.a.id, event: "event", ref: nil, payload: payload}
-
-    in_update(c.a, fn changeset ->
-      send(self(), keystroke)
-      changeset
-    end)
-
-    save(c.a)
+    save_before(c.a, "three", "<p>Behind the save</p>")
     assert List.last(stored(c.article)) == {"three", nil, "<p>three</p>"}
     assert unsaved(c.article, "three") == [c.ann.id]
     for view <- [c.a, c.b], do: await(fn -> shown_text(view, "three") == "<p>Behind the save</p>" end)
 
     save(c.b)
     assert List.last(stored(c.article)) == {"three", nil, "<p>Behind the save</p>"}
+  end
+
+  # The block that is saved gets its saved row then, and the keystroke has gone by
+  test "a keystroke that waits behind a save stays in its block, which the save has written", c do
+    for text <- ["<p>Behind the save</p>", "<p>Behind the next</p>"] do
+      type(c.a, "three", "<p>Saved</p>")
+      save_before(c.a, "three", text)
+      assert List.last(stored(c.article)) == {"three", nil, "<p>Saved</p>"}
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, "three") == text end)
+    end
+  end
+
+  defp save_before(view, uid, text) do
+    form = "#entry_block_form-#{uid}"
+    path = text_path()
+    params = view |> render() |> form_params(form) |> put_in(path, text) |> Map.put("_target", path)
+    value = Plug.Conn.Query.encode(params)
+    payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(view, form)}
+    keystroke = %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", ref: nil, payload: payload}
+
+    in_update(view, fn changeset ->
+      send(self(), keystroke)
+      changeset
+    end)
+
+    save(view)
   end
 
   defp form_assigns(view) do
