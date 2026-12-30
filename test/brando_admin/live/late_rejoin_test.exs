@@ -28,6 +28,15 @@ defmodule BrandoAdmin.LateRejoinTest do
     let_in(refusing)
   end
 
+  # Bob goes, and the session with him: by itself, unless Ann's form is in it
+  defp leave_alone(c) do
+    session = EditSession.whereis(EditSession.ref_for(c.article))
+    monitor = Process.monitor(session)
+    GenServer.stop(c.b.pid)
+    Process.exit(session, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+  end
+
   # A save that finds the field closed, and can't get it in either
   defp try_in_vain(c) do
     kept_out = keep_out(EditSession.ref_for(c.article))
@@ -74,8 +83,7 @@ defmodule BrandoAdmin.LateRejoinTest do
     save(c.b)
     type(c.b, "two", "<p>Bob's second</p>")
     save(c.b)
-    GenServer.stop(c.b.pid)
-    kill_session(c.article)
+    leave_alone(c)
 
     save(c.a)
 
@@ -103,8 +111,7 @@ defmodule BrandoAdmin.LateRejoinTest do
     save(c.b)
     type(c.b, "two", "<p>Bob's second</p>")
     save(c.b)
-    GenServer.stop(c.b.pid)
-    kill_session(c.article)
+    leave_alone(c)
 
     try_in_vain(c)
     save(c.a)
@@ -348,8 +355,7 @@ defmodule BrandoAdmin.LateRejoinTest do
   # A session that begins has nothing: the first one back brings everybody's
   test "the first one back brings what the others had unsaved", c do
     unsaved_by_both(c)
-    GenServer.stop(c.b.pid)
-    kill_session(c.article)
+    leave_alone(c)
     await_joined(c.a, c.article)
 
     assert shown_text(c.a, "two") == "<p>Bob's first</p>"
