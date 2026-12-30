@@ -1003,7 +1003,11 @@ defmodule BrandoAdmin.Components.VideoPicker do
         </.live_component>
       </Content.drawer>
 
-      <Content.modal title={gettext("Video Preview")} id="video-player-modal">
+      <Content.modal
+        title={gettext("Video Preview")}
+        id="video-player-modal"
+        close={JS.push("close_video_player", target: @myself) |> hide_modal("#video-player-modal")}
+      >
         <div
           class="video-player-container"
           style={"padding-bottom: #{if @playing_video, do: get_aspect_ratio(@playing_video), else: "56.25%"}"}
