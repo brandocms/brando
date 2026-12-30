@@ -11,6 +11,7 @@ defmodule BrandoAdmin.RowEditCostTest do
   alias Brando.RowsTest.TourStop
   alias Brando.Test.FormRows
   alias Brando.Test.Users
+  alias BrandoAdmin.Components.Form.DraftRecoveryComponent
 
   @form "#tour_form_form"
   @stops ["tour", "stops"]
@@ -72,15 +73,22 @@ defmodule BrandoAdmin.RowEditCostTest do
     await(fn -> labels(a) != before and labels(b) == labels(a) end)
     for view <- views, do: settle(view)
     for view <- views, do: :erlang.trace(browser(view), false, [:receive])
-    for view <- views, do: view |> browser() |> received(0)
+    for view <- views, do: view |> browser() |> received(status(view), 0)
+  end
+
+  # What says that an edit is being stored, and has been. It is the same for any
+  # list, and comes when it does, one edit's in the next one's time too.
+  defp status(view) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    for %{module: DraftRecoveryComponent, cid: cid} <- components, do: cid
   end
 
   # The process that is a view's browser here
   defp browser(%{proxy: {_, _, pid}}), do: pid
 
-  defp received(pid, bytes) do
+  defp received(pid, status, bytes) do
     receive do
-      {:trace, ^pid, :receive, message} -> received(pid, bytes + size(message))
+      {:trace, ^pid, :receive, message} -> received(pid, status, bytes + size(message, status))
     after
       0 -> bytes
     end
@@ -123,9 +131,14 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   defp cids(diff), do: diff |> Map.get(:c, %{}) |> Map.keys()
 
-  defp size(%Phoenix.Socket.Message{event: "diff", payload: diff}), do: diff |> Jason.encode!() |> byte_size()
-  defp size(%Phoenix.Socket.Reply{payload: %{diff: diff}}), do: diff |> Jason.encode!() |> byte_size()
-  defp size(_), do: 0
+  defp size(%Phoenix.Socket.Message{event: "diff", payload: diff}, status), do: bytes(diff, status)
+  defp size(%Phoenix.Socket.Reply{payload: %{diff: diff}}, status), do: bytes(diff, status)
+  defp size(_, _), do: 0
+
+  defp bytes(diff, status) do
+    diff = if is_map_key(diff, :c), do: Map.update!(diff, :c, &Map.drop(&1, status)), else: diff
+    if diff == %{c: %{}}, do: 0, else: diff |> Jason.encode!() |> byte_size()
+  end
 
   for {edit, a_row} <- [type: 0, insert: 30, move: 30, remove: 30] do
     test "an edit costs the same in a long list: #{edit}" do
