@@ -77,8 +77,9 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   end
 
   @doc """
-  Whether what an editor typed at `address` may be kept for them. In a block
-  that includes the one they edit on the site, where none are offered.
+  Whether what an editor typed at `address` may be kept for them. An input that a
+  condition hides by now was there, and is offered when it is there again. So is a
+  block they edit on the site, where none are offered.
   """
   @spec typed?(t(), [String.t()], map(), [String.t()]) :: boolean()
   def typed?(member, ["blocks" | _] = address, value, actions) do
@@ -86,7 +87,8 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
     allowed?(%{member | frontend: frontend}, address, value, actions)
   end
 
-  def typed?(member, address, value, actions), do: allowed?(member, address, value, actions)
+  def typed?(member, address, value, actions),
+    do: allowed?(Inputs.without_conditions(member), address, value, actions)
 
   defp raw(value, name, []), do: value[name]
   defp raw(value, name, [language]), do: (value[name] || %{})[language]

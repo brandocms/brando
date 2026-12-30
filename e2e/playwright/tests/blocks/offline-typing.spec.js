@@ -32,6 +32,8 @@ const addBlock = async (page, namespace, module) => {
 
 // By its handle, to just above another
 const dragRow = async (page, row, above) => {
+  // A wide table can be scrolled past them
+  await row.locator('.subform-handle').scrollIntoViewIfNeeded()
   const from = await row.locator('.subform-handle').boundingBox()
   const to = await above.locator('.subform-handle').boundingBox()
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)

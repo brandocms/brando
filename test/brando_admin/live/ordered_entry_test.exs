@@ -1778,7 +1778,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert %{title: %{value: "My own"}, subtitle: %{value: "Not mine"}} = operations(entry)
     # The editor is offered it, for the day the field is there again
     refute Map.has_key?(unsaved(a), ["title"])
-    assert [%{} = apart, %{} = own] = Enum.sort_by(drafts(reviewer), &map_size(edits(&1)))
+    # The form and the session store one each, in either order
+    assert {[apart], [own]} = Enum.split_with(drafts(reviewer), &is_map_key(edits(&1), ["subtitle"]))
     assert edits(apart) == Map.new([field("subtitle", "Mine")])
     assert edits(own)[["title"]] == %{"title" => "My own"}
   end
