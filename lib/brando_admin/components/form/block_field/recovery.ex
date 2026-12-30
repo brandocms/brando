@@ -581,20 +581,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end)
   end
 
-  defp in_block(%{"inserted" => %{} = params} = value, _saved, filter) do
+  defp in_block(%{"inserted" => %{} = params} = value, saved, filter) do
     {params, missing} = filter.(nil, params)
-    {%{value | "inserted" => params}, missing}
+    {value, in_fields} = in_fields(%{value | "inserted" => params}, saved, filter)
+    {value, missing ++ in_fields}
   end
 
-  defp in_block(%{"fields" => [_ | _] = fields} = value, %{} = saved, filter) do
-    stored = Ops.block_params(saved)
+  defp in_block(value, saved, filter), do: in_fields(value, saved, filter)
+
+  defp in_fields(%{"fields" => [_ | _] = fields} = value, saved, filter) do
+    stored = if saved, do: Ops.block_params(saved), else: %{}
     diff = Enum.reduce(fields, %{}, &put_part(&2, address(&1, stored), load(&1)))
     {filtered, missing} = filter.(saved, diff)
     fields = if missing == [], do: fields, else: Enum.flat_map(fields, &left(&1, diff, filtered, stored))
     {%{value | "fields" => fields}, missing}
   end
 
-  defp in_block(value, _saved, _filter), do: {value, []}
+  defp in_fields(value, _saved, _filter), do: {value, []}
 
   defp left(field, before, now, stored) do
     address = address(field, stored)

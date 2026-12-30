@@ -670,6 +670,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
+    test "come back without media that is gone since, in a new block too" do
+      picture = %{"at" => [["refs", "uid", "r"], "image_id"], "value" => 40, "base" => nil, "taken" => true}
+      new = %{"uid" => "n", "refs" => []}
+
+      filter = fn nil, params ->
+        if(params["refs"] in [nil, []], do: {params, []}, else: {%{params | "refs" => []}, [:gone]})
+      end
+
+      for value <- [%{"inserted" => new, "fields" => [picture]}, %{"fields" => [picture]}] do
+        assert {%{"n" => %{"fields" => []} = left}, [{"n", :gone}]} =
+                 Recovery.without_missing_media(%{"n" => value}, [], filter)
+
+        assert left["inserted"] == value["inserted"]
+      end
+    end
+
     test "are gone from their author's work when they took them out themselves", %{rows: rows} do
       for {typed, taken, _list} <- typed_and_taken(rows) do
         state = state(rows, [{typed, by(@ann)}, {taken, by(@ann, 2)}])
