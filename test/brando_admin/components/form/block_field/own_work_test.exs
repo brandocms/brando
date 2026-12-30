@@ -474,12 +474,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
       refute log =~ "SECRET"
     end
 
+    defmodule Unwritable do
+      @moduledoc false
+      def changeset(%{block: %{uid: "b"}}, _params, _user, _recursive?), do: raise("no copy")
+      def changeset(row, params, user, recursive?), do: Page.Blocks.changeset(row, params, user, recursive?)
+    end
+
+    # Left out, a restored copy would take the block out of the entry
+    @tag :capture_log
+    test "is there as it is saved when it can't be written without the work either" do
+      rows = for %{id: id, block: block} <- rows(), do: %Page.Blocks{id: id, block: block}
+      state = state([{:ann, set("b", ["block", "anchor"], "ann")}, {:ann, set("c", ["block", "anchor"], "ann")}], rows)
+      copy = fn module -> Settlement.complete(fn -> Settlement.snapshot(state, rows, module, :system) end) end
+      anchors = &for(%{"block" => block} <- &1, do: {block["uid"], block["id"], block["anchor"]})
+
+      assert {copied, true} = copy.(Page.Blocks)
+      assert anchors.(copied) == [{"a", 1, nil}, {"b", 2, "ann"}, {"c", 3, "ann"}]
+      assert {copied, false} = copy.(Unwritable)
+      assert anchors.(copied) == [{"a", 1, nil}, {"b", 2, nil}, {"c", 3, "ann"}]
+    end
+
     test "does not cost the parts of an op that can be" do
       log =
         capture_log(fn ->
           left = [{{:set_field, "a", :no_path, "SECRET", nil}, %{"a" => %{["block", "anchor"] => [by(:ann, 1)]}}}]
           left = left ++ left([{:ann, set("b", ["block", "anchor"], "ann")}])
-          assert %{diffs: %{"b" => _}} = Settlement.state(rows(), OwnWork.of(left, rows(), :ann))
+          own = fn -> Settlement.state(rows(), OwnWork.of(left, rows(), :ann)) end
+          assert {%{diffs: %{"b" => _}}, false} = Settlement.complete(own)
         end)
 
       assert log =~ "could not be copied"

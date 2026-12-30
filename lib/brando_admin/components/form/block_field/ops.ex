@@ -269,30 +269,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     Map.put(row_order, uid, ids)
   end
 
+  # Rows that share a name, as two variables of a module can share a key, are
+  # not named by it: they go by their ids alone.
   defp put_rel_ids(rel_ids, %{uid: uid} = block) do
     ids =
       for {key, field} <- @rel_identities,
           rows = Map.get(block, String.to_existing_atom(key)),
           is_list(rows),
-          %{id: id} = row when not is_nil(id) <- rows,
-          identity = Map.get(row, field),
-          identity not in [nil, ""],
+          {name, id} <- ids_by_name(rows, field),
           into: %{},
-          do: {{key, to_string(identity)}, id}
+          do: {{key, name}, id}
 
     ids = block |> Map.get(:table_rows) |> cell_ids() |> Map.merge(ids)
     if ids == %{}, do: rel_ids, else: Map.put(rel_ids, uid, ids)
   end
 
-  # Cells that share a key are not named by it.
   defp cell_ids(rows) when is_list(rows) do
     for %{id: row_id, vars: vars} when not is_nil(row_id) and is_list(vars) <- rows,
-        {key, [%{id: id}]} when not is_nil(id) <- Enum.group_by(vars, &Map.get(&1, :key)),
+        {key, id} <- ids_by_name(vars, :key),
         into: %{},
         do: {{@cells, cell_name(row_id, key)}, id}
   end
 
   defp cell_ids(_not_loaded), do: %{}
+
+  defp ids_by_name(rows, field) do
+    for {name, [%{id: id}]} when name not in [nil, ""] and not is_nil(id) <- Enum.group_by(rows, &Map.get(&1, field)),
+        do: {to_string(name), id}
+  end
 
   defp cell_name(row_id, key), do: "#{row_id}/#{key}"
 

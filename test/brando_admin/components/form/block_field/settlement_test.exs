@@ -315,6 +315,37 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {[], _state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
     end
 
+    # They have no other name than their ids, which the move gives them new ones of
+    test "has what a context left out of two variables with one key, and of a gallery's pictures" do
+      vars = for id <- [1, 2], do: %Var{id: id, key: "photo", type: :image}
+      gallery = %Gallery{id: 9, gallery_objects: for(id <- [1, 2], do: %GalleryObject{id: id, image_id: id * 10})}
+      ref = %Ref{id: 5, uid: "x-ref", name: "gallery", gallery_id: 9, gallery: gallery}
+      rows = [entry_block("a", 1, children: [block("x", 50, vars: vars, refs: [ref])]), entry_block("b", 2)]
+
+      object = [
+        {:map, "gallery", %{"id" => 9}},
+        {:at, "gallery_objects", {"id", 2}, [%{"id" => 1}, %{"id" => 2}]},
+        "config"
+      ]
+
+      ops = [
+        {{:set_field, "x", [{:at, "vars", {"id", 2}, [%{"id" => 1}, %{"id" => 2}]}, "image_id"], 7, nil}, by(:ann, 1)},
+        {{:set_field, "x", [{:at, "refs", {"id", 5}, [%{"id" => 5}]} | object], %{"alt" => "Ann"}, nil}, by(:ann, 2)},
+        {drag(rows, "x", "b"), by(:bob)}
+      ]
+
+      picked = [%Var{key: "photo", type: :image}, %Var{key: "photo", type: :image, image_id: 7}]
+      objects = [%GalleryObject{image_id: 10}, %GalleryObject{image_id: 20, config: %{"alt" => "Ann"}}]
+      changed = %{ref | id: nil, gallery_id: nil, gallery: %Gallery{gallery_objects: objects}}
+      asked = [entry_block("a", 1), entry_block("b", 2, children: [block("x", nil, vars: picked, refs: [changed])])]
+
+      {_left, state} = after_save(ops, rows, asked, rows, rows)
+      assert %{"vars" => vars, "refs" => [%{"gallery" => %{"gallery_objects" => objects}}]} = state.diffs["x"]
+      assert for(var <- vars, do: {var["id"], var["image_id"]}) == [{1, nil}, {2, 7}]
+      assert for(object <- objects, do: {object["id"], object["config"]}) == [{1, %{}}, {2, %{"alt" => "Ann"}}]
+      assert {state.parents["x"], who(state, "x")} == {"b", [:ann, :bob]}
+    end
+
     test "is not removed with the block it was dragged out of", %{rows: rows, drag: drag} do
       state = after_copy([{drag, by(:bob, 1)}, {{:delete, "a"}, by(:bob, 2)}], [], rows, rows)
       assert {state.order, state.deleted, state.child_order["b"]} == {["b"], ["a"], ["x"]}

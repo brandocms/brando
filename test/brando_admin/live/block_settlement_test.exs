@@ -16,7 +16,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.Drafts
   alias Ecto.Changeset
+  alias Phoenix.LiveView.Socket
 
   setup c do
     put_test_env(:collaborative_text, c[:shared] || false)
@@ -263,6 +265,91 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "one") == [c.bob.id]
   end
 
+  describe "with two variables that share a key," do
+    setup c, do: {:ok, images: two_photos(c)}
+
+    test "one picked in the second during the save stays there", %{images: [first, second]} = c do
+      pick_photo(c.a, "photos", 1, first)
+      push_save(c.a, "article_form", %{"stay" => true})
+      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+      pick_photo(c.a, "photos", 1, second)
+      push_save(c.a, "article_form", %{"token" => token})
+      settle(c.a)
+
+      assert stored_photos(c.article) == [nil, first]
+      assert unsaved(c.article, "photos") == [c.ann.id]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [nil, second] end)
+      save(c.a)
+      assert stored_photos(c.article) == [nil, second]
+      assert state(c.article).authors == %{}
+    end
+
+    test "one the site's code drops from the second stays there", %{images: [first, second]} = c do
+      pick_photo(c.a, "photos", 0, first)
+      pick_photo(c.b, "photos", 1, second)
+      await(fn -> shown_photos(c.a) == [first, second] end)
+
+      without_last = fn vars -> List.update_at(vars, -1, &Changeset.delete_change(&1, :image_id)) end
+      in_context(c.a, &in_block(&1, "photos", fn block -> update_in(block.changes.vars, without_last) end))
+      save(c.a)
+      assert stored_photos(c.article) == [first, nil]
+      assert unsaved(c.article, "photos") == [c.bob.id]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [first, second] end)
+
+      save(c.b)
+      assert stored_photos(c.article) == [first, second]
+      assert state(c.article).authors == %{}
+    end
+
+    # A new block's variables have no ids
+    test "a new block has them each with its own, also after a pick during its first save", %{images: images} = c do
+      [first, second] = images
+      uid = insert_photos(c)
+      pick_photo(c.a, uid, 1, first)
+
+      push_save(c.a, "article_form", %{"stay" => true})
+      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
+      pick_photo(c.a, uid, 0, second)
+      push_save(c.a, "article_form", %{"token" => token})
+      settle(c.a)
+
+      assert stored_photos(c.article, uid) == [nil, first]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [second, first] end)
+      save(c.a)
+      assert stored_photos(c.article, uid) == [second, first]
+      assert state(c.article).authors == %{}
+    end
+
+    test "one in a new block that a callback replaces is unsaved again", %{images: [first, second]} = c do
+      uid = insert_photos(c)
+      pick_photo(c.a, uid, 0, first)
+      await(fn -> shown_photos(c.b, uid) == [first, nil] end)
+      pick_photo(c.b, uid, 1, second)
+      await(fn -> shown_photos(c.a, uid) == [first, second] end)
+
+      after_save(c.a, fn _article, _user ->
+        [_, last] = Repo.preload(Repo.get_by!(Block, uid: uid), :vars).vars
+        last |> Changeset.change(image_id: first) |> Repo.update!()
+      end)
+
+      save(c.a)
+      assert stored_photos(c.article, uid) == [first, first]
+      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [first, second] end)
+      save(c.b)
+      assert stored_photos(c.article, uid) == [first, second]
+      assert state(c.article).authors == %{}
+    end
+
+    defp insert_photos(c) do
+      module = Repo.get_by!(Block, uid: "photos").module_id
+      blocks(c.a, event: "insert_block", sequence: 0, module_id: module)
+      await(fn -> length(state(c.article).order) == 5 end)
+      [uid | _] = state(c.article).order
+      for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
+      uid
+    end
+  end
+
   # The saver's own copy, written as the form closes
   defp copied_blocks(c, user) do
     assert [copy] = copies(c.article, user)
@@ -363,6 +450,64 @@ defmodule BrandoAdmin.BlockSettlementTest do
       for %{"block" => block} <- copied_blocks(c, c.ann), do: {block["uid"], Enum.map(block["children"], & &1["uid"])}
 
     assert [{"one", []}, {"two", []}, {"three", []}, {"right", ~w(z x)}] = copied
+  end
+
+  # No content is known that can be saved and not copied. This is what one would cost.
+  defmodule Unwritable do
+    @moduledoc false
+    def changeset(%{block: %{uid: "one"}}, %{"block" => %{"description" => _}}, _user, _recursive?), do: raise("no copy")
+    def changeset(row, params, user, recursive?), do: Article.Blocks.changeset(row, params, user, recursive?)
+  end
+
+  describe "when a block can't be put in the saver's recovery copy," do
+    setup c do
+      describe(c.a, "one", "Can't be copied")
+      :ok
+    end
+
+    @tag :capture_log
+    test "the earlier copy stays, and the rest is in another one", c do
+      describe(c.a, "two", "Can be copied")
+      capture(c.a)
+      assert [earlier] = copies(c.article, c.ann)
+
+      # The form's save takes the names alone of its block fields. The copy it
+      # makes afterwards is written with their modules.
+      in_form(c.a, fn assigns ->
+        update_in(assigns.block_map, &Enum.map(&1, fn {name, _module, rows, opts} -> {name, Unwritable, rows, opts} end))
+      end)
+
+      in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+      save(c.a)
+      # the page is told to stay, and has the work in it
+      assert_push_event(c.a, "b:draft-reset", %{clean: false})
+      assert has_element?(c.a, ~s(.draft-save-state[data-state="error"]))
+      assert description(c.a, "one") == "Can't be copied"
+
+      assert {[%{payload: payload}], [rest]} = c.article |> copies(c.ann) |> Enum.split_with(&(&1.id == earlier.id))
+      assert payload == earlier.payload
+      descriptions = &for(%{"block" => block} <- &1["blocks"]["blocks"], do: block["description"])
+      assert descriptions.(payload) == ["Can't be copied", "Can be copied", nil]
+      assert descriptions.(rest.payload) == [nil, "Can be copied", nil]
+    end
+
+    @tag :capture_log
+    test "the earlier copy stays when nothing else is left, and the browser goes on", c do
+      capture(c.a)
+      assert [earlier] = copies(c.article, c.ann)
+      assigns = Brando.TransformerForms.form_assigns(c.a, "article_form")
+      authors = %{"one" => Ops.marks(state(c.article), "one")}
+      rows = EditSession.saved_rows(Article, c.article.id).blocks
+      left = %{rows: rows, left: [{{:set_field, "one", :no_path, "Can't be copied", nil}, authors}]}
+      socket = Drafts.saved(%Socket{assigns: assigns}, Repo.reload!(c.article), %{blocks_left: %{blocks: left}})
+
+      assert %{status: :error, id: id} = socket.assigns.draft
+      assert [["b:draft-reset", %{clean: false}]] = Phoenix.LiveView.Utils.get_push_events(socket)
+      assert [%{payload: payload}] = copies(c.article, c.ann)
+      assert payload == earlier.payload
+      # which the next one doesn't go over
+      assert id != earlier.id
+    end
   end
 
   describe "a context that gives the entry back without its blocks" do
