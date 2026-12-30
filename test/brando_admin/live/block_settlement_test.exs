@@ -477,6 +477,98 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert inspect(one) =~ "Since then"
   end
 
+  # One of a module nothing else of hers has
+  defp insert_own(c) do
+    ref = Fixtures.ref("body", %{type: "text", data: %{text: ""}})
+    module = Fixtures.module!(c.user, "Own", "{% ref refs.body %}", refs: [ref])
+    uid = insert_text(c.a, %{c | text_module: module})
+    type(c.a, uid, "<p>Written by Ann</p>")
+    await(fn -> shown_text(c.b, uid) == "<p>Written by Ann</p>" end)
+    flush_all()
+    uid
+  end
+
+  defp remove(view, uid) do
+    blocks(view, event: "delete_block", uid: uid)
+    await(fn -> not has_element?(view, "#entry_block_form-#{uid}") end)
+  end
+
+  defp ended(c, views) do
+    for view <- views, do: kill_live(view)
+    await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+  end
+
+  test "a new block a colleague removes can be restored after its author has gone on in others", c do
+    uid = insert_own(c)
+    remove(c.b, uid)
+    flush_all()
+    type(c.a, "one", "<p>Ann in one</p>")
+    flush_all()
+    describe(c.a, "two", "Ann in two")
+    flush_all()
+    ended(c, [c.a, c.b])
+
+    a = open(c.conn, c.article)
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
+    assert shown_text(a, uid) == "<p>Written by Ann</p>"
+    assert shown_text(a, "one") == "<p>Ann in one</p>"
+    await(fn -> not has_element?(a, "[data-testid=draft-notice]") end)
+    assert [_draft] = drafts(c.ann)
+  end
+
+  for ended? <- [false, true] do
+    test "a page that is back doesn't bring back a new block a colleague removed (session ended: #{ended?})", c do
+      uid = insert_own(c)
+      if unquote(ended?), do: describe(c.a, "one", "Ann in one")
+      page = render(c.a)
+      flush_all()
+      remove(c.b, uid)
+      if unquote(ended?), do: kill_live(c.b), else: save(c.b)
+      flush_all()
+      kill_live(c.a)
+      if unquote(ended?), do: await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      if unquote(ended?), do: await(fn -> description(a, "one") == "Ann in one" end)
+      flush_all()
+      settle(a)
+      assert state(c.article).order == ~w(one two three)
+      refute has_element?(a, "#entry_block_form-#{uid}")
+
+      # It is there when she asks for it
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
+      assert shown_text(a, uid) == "<p>Written by Ann</p>"
+    end
+  end
+
+  for answer <- ~w(draft_dismiss draft_restore) do
+    test "an editor is asked about what they went on writing after #{answer}", c do
+      type(c.a, "two", "<p>Written by Ann</p>")
+      flush_all()
+      kill_live(c.a)
+      remove(c.b, "two")
+      save(c.b)
+      flush_all()
+
+      a = open(c.conn, c.article)
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-panel] button[phx-click=#{unquote(answer)}]") |> render_click()
+      settle(a)
+      type(a, "one", "<p>Since then</p>")
+      flush_all()
+      ended(c, [a, c.b])
+
+      again = open(c.conn, c.article)
+      again |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert again |> element("[data-testid=draft-panel]") |> render() =~ "Since then"
+    end
+  end
+
   test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})

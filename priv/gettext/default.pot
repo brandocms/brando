@@ -12648,6 +12648,11 @@ msgstr ""
 msgid "Locked until %{time}"
 msgstr ""
 
+#: lib/brando_admin/components/activity.ex
+#, elixir-autogen, elixir-format
+msgid "Locked, and not restored: %{fields}"
+msgstr ""
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Log"
@@ -14913,6 +14918,11 @@ msgstr ""
 msgid "Not duplicated: %{block} uses the module “%{module}”, which is in the trash. Restore the module from the trash, or remove the block, first."
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything was restored"
+msgstr ""
+
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
 msgid "Not filled in: AI changed the template placeholders"
@@ -15772,6 +15782,11 @@ msgstr ""
 #: lib/brando_admin/live/users/user_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only a superuser can reset two-factor authentication for another user."
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Only a superuser can restore what is locked for you: %{fields}."
 msgstr ""
 
 #: lib/brando/tenant/registry.ex
@@ -23326,6 +23341,11 @@ msgstr ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated. %{reasons}. Load it, correct this and save it."
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "The revision could not be activated. %{reasons}. This is locked for you: a superuser can activate the revision."
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex

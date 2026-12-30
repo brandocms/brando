@@ -33,29 +33,29 @@ defmodule Brando.Villain.RenderSourceQuery do
   The key shares the list eviction namespace, so module changes and schema
   eviction invalidate these projections alongside the existing list cache.
   Cold projections reuse the library cache to avoid one preload query batch
-  per distinct module. Tenant shared/local resolution remains owned by
-  SharedLibrary.
+  per distinct module, and are not cached from a list older than the last
+  eviction. Tenant shared/local resolution remains owned by SharedLibrary.
   """
   def get_module(nil, _opts), do: nil
 
   def get_module(id, opts) do
-    RenderScope.fetch({__MODULE__, :module, id, opts}, fn ->
-      query_key = {:list, @module_schema.__schema__(:source), Map.put(opts, :render_module_id, id)}
+    RenderScope.fetch({__MODULE__, :module, id, opts}, fn -> fetch_module(id, opts) end)
+  end
 
-      case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
-        {:miss, cache_key, ttl} ->
-          {:ok, modules} = list_modules(opts)
-          entry = Enum.find(modules, &(&1.id == id))
-          QueryCache.put(cache_key, entry, ttl)
-          entry
+  defp fetch_module(id, opts) do
+    query_key = {:list, @module_schema.__schema__(:source), Map.put(opts, :render_module_id, id)}
 
-        {:hit, entry} ->
-          entry
+    case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
+      {:miss, cache_key, ttl} ->
+        {modules, generation} = fetch_list(@module_schema, opts)
+        QueryCache.fill(cache_key, ttl, fn -> Enum.find(modules, &(&1.id == id)) end, generation)
 
-        :no_cache ->
-          load_module(id, opts)
-      end
-    end)
+      {:hit, entry} ->
+        entry
+
+      :no_cache ->
+        load_module(id, opts)
+    end
   end
 
   defp load_module(id, opts) do
@@ -80,14 +80,18 @@ defmodule Brando.Villain.RenderSourceQuery do
   def list_palettes(opts \\ %{}), do: list(@palette_schema, opts)
 
   defp list(schema, opts) when is_map(opts) do
-    RenderScope.fetch({__MODULE__, schema, opts}, fn -> do_list(schema, opts) end)
+    {entries, _generation} = fetch_list(schema, opts)
+    {:ok, entries}
   end
+
+  defp fetch_list(schema, opts), do: RenderScope.fetch({__MODULE__, schema, opts}, fn -> do_list(schema, opts) end)
 
   defp do_list(schema, opts) do
     kind = tenant_library_kind(schema)
 
+    # Holds shared entries, which this site's evictions don't tell of
     if kind && Brando.Tenant.enabled?() do
-      {:ok, Brando.Content.SharedLibrary.list_for_current_tenant(kind)}
+      {Brando.Content.SharedLibrary.list_for_current_tenant(kind), nil}
     else
       list_from_current_prefix(schema, opts)
     end
@@ -99,20 +103,8 @@ defmodule Brando.Villain.RenderSourceQuery do
         where: is_nil(entry.deleted_at)
 
     query = maybe_preload(query, Map.get(opts, :preload))
-    query_key = {:list, schema.__schema__(:source), opts}
 
-    case QueryCache.try_cache(query_key, Map.get(opts, :cache)) do
-      {:miss, cache_key, ttl} ->
-        entries = Repo.all(query)
-        QueryCache.put(cache_key, entries, ttl)
-        {:ok, entries}
-
-      {:hit, entries} ->
-        {:ok, entries}
-
-      :no_cache ->
-        {:ok, Repo.all(query)}
-    end
+    QueryCache.fetch_list({:list, schema.__schema__(:source), opts}, Map.get(opts, :cache), fn -> Repo.all(query) end)
   end
 
   defp tenant_library_kind(@module_schema), do: :module

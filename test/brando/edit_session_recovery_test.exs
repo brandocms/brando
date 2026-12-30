@@ -404,6 +404,22 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[], _} = plan_work(recovery, of_a(Map.take(edits, [@copy])))
     end
 
+    test "is told to be gone by itself, once, and no longer when it is there again" do
+      payload = fn @a, edits ->
+        for {@block, %{gone?: true}} <- edits, into: %{"actions" => []}, do: {"gone", [["blocks", "x"]]}
+      end
+
+      plan = &Recovery.plan(&1, of_a(%{@block => &2}), @header, payload)
+      gone = Map.put(block_edit(1), :gone?, true)
+      {[first], recovery} = plan.(Recovery.new(), block_edit(1))
+      assert {[flush], recovery} = recovery |> store([first]) |> plan.(gone)
+      assert %{edits: [], draft: %{payload: %{"gone" => [["blocks", "x"]]}} = later} = flush
+      assert later.payload_operation > first.draft.payload_operation
+      assert {[], recovery} = recovery |> Recovery.done(flush, {:ok, :open}) |> elem(1) |> plan.(gone)
+      assert {[%{edits: [], draft: %{payload: payload}}], _} = plan.(recovery, block_edit(1))
+      assert payload == %{"actions" => []}
+    end
+
     test "is no part of what a save collects" do
       work = of_a(%{@block => Map.put(block_edit(1), :gone?, true), @copy => block_edit(2)})
       {[%{edits: edits}], _} = Recovery.collected(Recovery.new(), work, @header, @a, fn _ -> true end)

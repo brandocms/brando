@@ -1,6 +1,7 @@
 import { Dom } from '@brandocms/jupiter'
 import Picker from 'vanilla-picker/csp'
 import pendingChange, { FLUSH_EVENT } from '../Form/pendingChange'
+import { positionDropdown } from '../../floatingDropdowns'
 
 export default app => ({
   mounted() {
@@ -38,12 +39,14 @@ export default app => ({
   destroyed() {
     document.removeEventListener(FLUSH_EVENT, this.onFlush)
     this.change?.cancel()
+    this.position?.stop()
     this.picker?.destroy()
   },
 
   initialize() {
     if (this.picker) {
       this.change?.flush()
+      this.position?.stop()
       this.picker.destroy()
       this.picker = null
     }
@@ -93,6 +96,20 @@ export default app => ({
     // remote patch can keep its starting value. Only delay the event.
     this.change = pendingChange(isGlobal ? notify : pick, 100)
 
+    // Painted in the browser's top layer, where no table's frame or scrolling
+    // panel can cut it off
+    const float = picker => {
+      const popup = picker.domElement
+      popup.popover = 'manual'
+      popup.showPopover()
+      this.position = positionDropdown(parent, popup, {
+        placement: 'bottom-start',
+        overlap: true,
+        // A phone's keyboard can cover the swatch, of a picker being typed in
+        onHidden: () => document.activeElement === picker._domEdit || picker.closeHandler()
+      })
+    }
+
     this.picker = new Picker({
       parent: parent,
       popup: 'bottom',
@@ -118,11 +135,16 @@ export default app => ({
           splotch.style.backgroundColor = c.hslaString
           this._domPalette.appendChild(splotch)
         }
+        float(this)
+      },
+
+      onClose: () => {
+        this.position?.stop()
+        this.picker.domElement.hidePopover()
       },
 
       template: `
       <div class="picker_wrapper" tabindex="-1">
-        <div class="picker_arrow"></div>
         <div class="picker_hue picker_slider">
           <div class="picker_selector"></div>
         </div>

@@ -248,6 +248,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     type(a, "title", "Reviewed")
     posted = params(a)
     token = collect(a, posted)
+    ignore_authority_news(a.view)
     writer |> Changeset.change(role: :editor) |> Repo.update!()
     commit(a, posted, token)
     assert %{title: "Reviewed", cover_id: nil} = Repo.reload!(entry)
@@ -1529,6 +1530,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       type(b, "title", "Reviewed")
       form = params(b)
       token = collect(b, form)
+      ignore_authority_news(b.view)
 
       if c.mode == :groups,
         do: Repo.delete!(Repo.get_by!(Membership, group_id: group.id, user_id: reviewer.id)),
@@ -2200,6 +2202,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
     b = open(c.current_user, entry, "no-blocks")
     type(a, "subtitle", "Allowed")
     shows(b, "subtitle", "Allowed")
+    ignore_authority_news(a.view)
     owner |> Changeset.change(role: :editor) |> Repo.update!()
     type(a, "subtitle", "Denied")
     type(b, "title", "Reviewed")
@@ -2220,6 +2223,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       shows(b, "title", "Edited")
       posted = params(b)
       token = collect(b, posted)
+      ignore_authority_news(b.view)
       writer |> Changeset.change(role: :editor) |> Repo.update!()
       commit(b, posted, token)
       assert %{title: "Edited", subtitle: "Stored"} = Repo.reload!(entry)

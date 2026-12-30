@@ -7,6 +7,7 @@ defmodule Brando.Publisher do
   require Logger
 
   alias Brando.Authorization.Boundary
+  alias Brando.Authorization.Catalog
   alias Brando.Blueprint.Identifier
   alias Brando.Repo
   alias Brando.Revisions
@@ -106,22 +107,22 @@ defmodule Brando.Publisher do
 
   @doc "Schedule a historical revision for restoration and publication."
   def schedule_revision(schema, id, revision_number, publish_at, user) do
-    with :ok <- Boundary.authorize(user, :schedule, schema_module(schema)),
-         :ok <- Boundary.authorize(user, :publish, schema_module(schema)),
+    schema = schema_module(schema)
+
+    with :ok <- Boundary.authorize(user, Catalog.action_for(:schedule, schema), schema),
+         :ok <- Boundary.authorize(user, Catalog.action_for(:publish, schema), schema),
          {:ok, id} <- cast_entry_id(id),
          {:ok, revision_number} <- cast_revision_number(revision_number),
          {:ok, publish_at} <- parse_future_datetime(publish_at) do
-      schema = schema_module(schema)
-
-      Boundary.run(user, :schedule, schema, fn user ->
+      Boundary.run(user, Catalog.action_for(:schedule, schema), schema, fn user ->
         schedule_authorized_revision(schema, id, revision_number, publish_at, user)
       end)
     end
   end
 
   defp schedule_authorized_revision(schema, id, revision_number, publish_at, user) do
-    with :ok <- Boundary.authorize_record(user, :publish, schema, id),
-         :ok <- Boundary.authorize_record(user, :schedule, schema, id),
+    with :ok <- Boundary.authorize_record(user, Catalog.action_for(:publish, schema), schema, id),
+         :ok <- Boundary.authorize_record(user, Catalog.action_for(:schedule, schema), schema, id),
          do: schedule_valid_revision(schema, id, revision_number, publish_at, user)
   end
 
@@ -176,8 +177,9 @@ defmodule Brando.Publisher do
   def cancel_scheduled_revision(schema, id, revision_number, actor) do
     with {:ok, id} <- cast_entry_id(id),
          {:ok, revision_number} <- cast_revision_number(revision_number),
-         :ok <- Boundary.authorize_record(actor, :schedule, schema_module(schema), id) do
-      cancel_valid_scheduled_revision(schema_module(schema), id, revision_number)
+         schema = schema_module(schema),
+         :ok <- Boundary.authorize_record(actor, Catalog.action_for(:schedule, schema), schema, id) do
+      cancel_valid_scheduled_revision(schema, id, revision_number)
     end
   end
 
@@ -214,6 +216,11 @@ defmodule Brando.Publisher do
     :ok
   end
 
+  @doc "Whether a job is waiting to publish the revision."
+  @spec revision_job?(module(), term(), integer()) :: boolean()
+  def revision_job?(schema, id, revision_number),
+    do: schema |> waiting_revision_jobs(id, revision_number) |> Repo.repo().exists?()
+
   # Whoever scheduled it
   defp waiting_revision_jobs(schema, id, revision_number) do
     args =
@@ -240,7 +247,7 @@ defmodule Brando.Publisher do
   end
 
   defp schema_module(schema) when is_atom(schema), do: schema
-  defp schema_module(schema) when is_binary(schema), do: Brando.Authorization.Catalog.schema(schema)
+  defp schema_module(schema) when is_binary(schema), do: Catalog.schema(schema)
 
   defp maybe_add_revision_description(nil, _revision), do: nil
   defp maybe_add_revision_description(identifier, %{description: nil}), do: identifier
@@ -712,8 +719,10 @@ defmodule Brando.Publisher do
   # Whether `user` may cancel the job. A legacy admin view has no scope for
   # `job_authorized?/2`, so this asks about the user.
   defp job_for_actor?(%Oban.Job{worker: worker, args: %{"schema" => schema, "id" => id}}, user) do
+    schema = schema_module(schema)
+
     if worker == inspect(Worker.EntryPublisher),
-      do: Boundary.authorize_record(user, :schedule, schema_module(schema), id),
+      do: Boundary.authorize_record(user, Catalog.action_for(:schedule, schema), schema, id),
       else: {:error, :forbidden}
   end
 

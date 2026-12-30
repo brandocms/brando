@@ -155,7 +155,7 @@ defmodule Brando.Drafts.Store do
     writable!(header, draft)
     # Its new entry was saved, and is gone
     unless header.entry_id in [nil, draft.entry_id], do: Repo.rollback(:entry_deleted)
-    update_header!(header, draft)
+    update_header!(header, draft, flush.edits)
     write_flush(draft, flush, headers)
   end
 
@@ -314,7 +314,7 @@ defmodule Brando.Drafts.Store do
     )
   end
 
-  defp update_header!(header, draft) do
+  defp update_header!(header, draft, edits) do
     entry =
       if is_nil(header.entry_id) and draft.entry_id, do: [entry_id: draft.entry_id, creation_id: nil], else: []
 
@@ -323,7 +323,9 @@ defmodule Brando.Drafts.Store do
         do: [payload: draft.payload, payload_operation: draft.payload_operation],
         else: []
 
-    update_header(header.id, entry ++ payload)
+    # Its editor put away what was in it then, and has written on
+    asked = if header.dismissed_at && Enum.any?(edits, &(not empty?(&1))), do: [dismissed_at: nil], else: []
+    update_header(header.id, entry ++ payload ++ asked)
   end
 
   defp update_header(_id, []), do: :ok
@@ -630,7 +632,7 @@ defmodule Brando.Drafts.Store do
 
   defp operations(draft), do: Map.new(draft.edits, &{&1.address, &1.operation})
 
-  @doc "Keeps an offered draft, without asking about it again."
+  @doc "Keeps an offered draft, without asking about it again until something more is written in it."
   @spec dismiss(RecoveryDraft.t()) :: :ok | {:error, refusal() | :forbidden}
   def dismiss(%RecoveryDraft{} = offered) do
     change_offer("Dismissing a recovery draft", offered, fn ->

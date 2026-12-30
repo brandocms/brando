@@ -853,6 +853,7 @@ defmodule Brando.Content.Proposals do
 
         true ->
           Enum.uniq(protected_fields(op.fields, op.schema) ++ locked_fields(op.fields, op.schema, actor)) ++
+            locked_rows(op.fields, op.schema, struct(op.schema), actor) ++
             asset_fields(op.fields, op.schema, actor) ++
             list_fields(op.fields, op.schema, actor) ++ draft_dependencies(op.fields, proposal)
       end
@@ -904,6 +905,7 @@ defmodule Brando.Content.Proposals do
     {status, fields} = Map.split(op.fields, ["status"])
 
     Enum.uniq(protected_fields(fields, schema) ++ locked_fields(op.fields, schema, actor)) ++
+      locked_rows(fields, schema, proposal.targets[op.target], actor) ++
       text_fields(fields) ++
       status_problems(status, schema, proposal.targets[op.target], actor) ++
       asset_fields(op.fields, schema, actor) ++
@@ -2214,6 +2216,20 @@ defmodule Brando.Content.Proposals do
       locked ->
         if Boundary.superuser?(actor), do: [], else: Enum.map(locked, &protected_field/1)
     end
+  end
+
+  # As above, the locked inputs in the rows of `entry` (`LockedFields.written_rows/4`).
+  # A list that is none of the entry's is refused as such (`list_fields/3`).
+  defp locked_rows(fields, schema, entry, actor) do
+    rows = Map.take(fields, LockedFields.held_relations(schema))
+
+    if rows == %{} or Boundary.superuser?(actor) or EntryFields.problems(schema, rows, actor) != [],
+      do: [],
+      else:
+        schema
+        |> EntryFields.params(rows)
+        |> LockedFields.written_rows(schema, nil, entry)
+        |> Enum.map(&protected_field/1)
   end
 
   # Templates output entry fields as they are, so each text in a field — a
@@ -4454,6 +4470,8 @@ defmodule Brando.Content.Proposals do
         {key, Baseline.source(undo, receipt, key, entry, operations)}
       end
 
+    refuse_locked_rows!(operations, entries, sources, user)
+
     if Enum.any?(sources, &match?({_key, {:error, {:newer_format, _}}}, &1)),
       do:
         Error.fail!(
@@ -4485,6 +4503,21 @@ defmodule Brando.Content.Proposals do
     do: Enum.any?(answered_keys(op), &locked_unit?(schema, &1, user))
 
   defp writes_locked?(_op, _user), do: false
+
+  # As above, for the locked inputs in the entries' rows. `sources` say what each had before.
+  defp refuse_locked_rows!(operations, entries, sources, user) do
+    befores = for {key, {:ok, source}} <- sources, do: Map.merge(entries[key], source)
+
+    if Enum.any?(operations, fn op -> Enum.any?(befores, &writes_locked_rows?(op, &1, user)) end),
+      do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
+  end
+
+  defp writes_locked_rows?(%SetFields{target: {schema, id}, fields: fields}, %schema{id: id} = before, user),
+    do:
+      LockedFields.written_rows(EntryFields.params(schema, fields), schema, nil, before) != [] and
+        not Boundary.superuser?(user)
+
+  defp writes_locked_rows?(_op, _before, _user), do: false
 
   defp undo_entry!({"new:" <> ref, schema, entry_id}, _entries, _sources, receipt, user) do
     case receipt.mappings["translations"][ref] do
@@ -5602,7 +5635,7 @@ defmodule Brando.Content.Proposals do
   @doc """
   Load the proposal's existing entries as they are now. Raises if one differs
   from the baseline `prepare/2` captured, or a module a block is built from
-  has a new version.
+  has a new version or is in the trash, which is named.
   """
   @spec current!(Proposal.t(), term()) :: %{Proposal.target() => struct()}
   def current!(proposal, actor, action \\ :update) do
@@ -5614,12 +5647,69 @@ defmodule Brando.Content.Proposals do
                dgettext("content_proposals", "Content changed after this proposal was prepared. Review it again.")
              )
 
-    unless module_versions(proposal.operations) == proposal.module_versions,
-      do:
-        Error.fail!(dgettext("content_proposals", "A module changed after this proposal was prepared. Review it again."))
+    unless module_versions(proposal.operations) == proposal.module_versions do
+      refuse_trashed_module!(proposal)
+      Error.fail!(dgettext("content_proposals", "A module changed after this proposal was prepared. Review it again."))
+    end
 
     entries
   end
+
+  # As a save that adds the block names it (`Blocks.guard_added_modules/1`). The
+  # proposal doesn't get that far: its block isn't built without the module.
+  defp refuse_trashed_module!(proposal) do
+    inserts =
+      for %InsertBlock{module: reference} = op <- proposal.operations,
+          {:local, id} <- [Content.SharedLibrary.reference(reference)],
+          do: {id, op}
+
+    ids = Enum.map(inserts, &elem(&1, 0))
+
+    trashed =
+      Repo.all(from(m in Content.Module, where: m.id in ^ids and not is_nil(m.deleted_at), select: {m.id, m.name}))
+
+    names = Map.new(trashed)
+
+    for {id, op} <- inserts, is_map_key(names, id), place = inserted_place(op, proposal) do
+      Error.fail!(Content.module_in_trash_message(%{module: names[id], block: place}))
+    end
+  end
+
+  # Where the block is once the operations on its field are made, or nil when they
+  # don't get it there (a proposal with problems)
+  defp inserted_place(%InsertBlock{target: target, field: field, uid: uid}, proposal) do
+    proposal.operations
+    |> Enum.reduce(saved_tree(target, field, proposal), &place_block(&1, &2, {target, field}, proposal))
+    |> BlockTree.place(uid)
+  end
+
+  defp place_block(%InsertBlock{target: target, field: field} = op, tree, {target, field}, _proposal),
+    do: BlockTree.put(tree, %{uid: op.uid, parent: nil}, op.parent, op.placement)
+
+  defp place_block(%DeleteBlock{target: target, field: field} = op, tree, {target, field}, _proposal),
+    do: if(BlockTree.fetch(tree, op.block_uid), do: BlockTree.delete(tree, op.block_uid), else: tree)
+
+  defp place_block(%MoveBlock{target: target, field: field} = op, tree, {target, field}, _proposal) do
+    with %{} = node <- BlockTree.fetch(tree, op.block_uid),
+         {:ok, parent} <- destination(op.placement, node, tree, :move),
+         do: BlockTree.move(tree, op.block_uid, parent, op.placement),
+         else: (_ -> tree)
+  end
+
+  defp place_block(%CopyBlock{} = op, tree, at, proposal) do
+    from = {op.target, op.field}
+    to = if op.to_target, do: {op.to_target, op.to_field}, else: from
+    source = if to == from, do: tree, else: saved_tree(op.target, op.field, proposal)
+
+    with ^at <- to,
+         %{} = node <- BlockTree.fetch(source, op.block_uid),
+         node = if(to == from, do: node, else: %{node | parent: nil}),
+         {:ok, parent} <- destination(op.placement, node, tree, :copy),
+         do: BlockTree.copy_from(source, tree, op.block_uid, op.uid, parent, op.placement),
+         else: (_ -> tree)
+  end
+
+  defp place_block(_op, tree, _at, _proposal), do: tree
 
   defp load!({schema, id}, actor, opts \\ []),
     do: Catalog.load!(schema, id, actor, Keyword.get(opts, :action, :update), Keyword.delete(opts, :action))

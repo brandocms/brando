@@ -110,6 +110,7 @@ defmodule BrandoAdmin.VideoListFetchDetailsTest do
 
     Oban.Testing.with_testing_mode(:manual, fn ->
       {:ok, view, _html} = live(conn, "/admin/assets/videos")
+      ignore_authority_news(view)
       Brando.Repo.update_all(Ecto.Query.from(u in Brando.Users.User, where: u.id == ^editor.id), set: [role: :user])
 
       # The view ends, for the client to rejoin at the stored role
