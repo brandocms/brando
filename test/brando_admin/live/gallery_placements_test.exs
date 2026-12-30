@@ -885,6 +885,51 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       assert Enum.map(stops(c.tour), &{&1.label, &1.photos_id}) == [{"Two", nil}]
     end
 
+    # As a revision from before the stop had photos
+    test "leaves its pictures in another field that shows them", c do
+      [quay, ferry, _] = c.images
+      %{id: id} = gallery(hd(c.users), [{quay, "First"}, {ferry, "Second"}])
+      [one | _] = stops(c.tour)
+      Repo.update!(Ecto.Changeset.change(one, photos_id: id, plans_id: id))
+      a = open_tour(c.conns.a, c.tour)
+      clear_photos(a)
+      save_tour(a)
+      assert %{photos_id: nil, plans_id: ^id} = Repo.reload!(one)
+      assert length(objects(id)) == 2
+    end
+
+    test "leaves its pictures with an entry that began to show them while it was saved", c do
+      [quay, _, _] = c.images
+      %{id: id} = gallery(hd(c.users), [{quay, "First"}])
+      [one | _] = stops(c.tour)
+      Repo.update!(Ecto.Changeset.change(one, photos_id: id))
+      a = open_tour(c.conns.a, c.tour)
+      clear_photos(a)
+
+      begin = fn changeset ->
+        Repo.update!(Ecto.Changeset.change(c.entry, photos_id: id))
+        changeset
+      end
+
+      :sys.replace_state(a.pid, fn state ->
+        Process.put({:rows_test, :prepare_update}, begin)
+        state
+      end)
+
+      save_tour(a)
+      assert Repo.reload!(one).photos_id == nil
+      assert stored_pictures(c.entry) == [{quay.id, "First"}]
+    end
+
+    defp clear_photos(view) do
+      entry = component(view, Form).entry
+      revision = %{entry | stops: Enum.map(entry.stops, &%{&1 | photos: nil, photos_id: nil})}
+      load = [id: "tour_form", action: :load_working_copy, revision: 1, revision_entry: revision]
+      Phoenix.LiveView.send_update(view.pid, Form, load)
+      settle(view)
+      assert at(view, 0) == []
+    end
+
     test "locked, takes nothing and is saved as it was", c do
       [quay, _, reef] = c.images
       [one | _] = stops(c.tour)

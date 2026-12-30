@@ -174,6 +174,8 @@ defmodule Brando.RowsTest.TourStop do
   assets do
     asset :cover, :image, cfg: :default
     asset :photos, :gallery, cfg: :default
+    # In no form. It can show the gallery `photos` has.
+    asset :plans, :gallery, cfg: :default
   end
 
   relations do

@@ -32,10 +32,9 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   alias Brando.Blueprint.Relations
   alias Brando.Blueprint.Sensitive
-  alias Brando.Content.Usage
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows
-  alias Brando.Galleries.Gallery
+  alias Brando.Galleries
   alias Brando.Videos.Video
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Rows.Grants
@@ -640,26 +639,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defp keep_creator(row), do: row
 
-  # Ecto deletes the gallery a field no longer points to. Something else can
-  # show the same one (a translation saved outside the form, a copy made before
-  # copies got a gallery of their own). Then the field alone lets go of it.
-  defp keep_shared(%Changeset{data: %schema{} = data} = owner, %{kind: :gallery, field: field}) do
-    with %Gallery{id: id} <- Map.get(data, field),
-         {:ok, row} <- Map.fetch(owner.changes, field),
-         false <- match?(%Changeset{action: :update}, row),
-         true <- Enum.any?(Usage.owners(:gallery, [id], include_deleted: true)[id] || [], &(&1 != {schema, data.id})) do
-      owner = %{owner | data: Map.put(data, field, nil)}
-
-      if match?(%Changeset{action: :insert}, row),
-        do: owner,
-        else:
-          owner
-          |> Changeset.delete_change(field)
-          |> Changeset.put_change(schema.__schema__(:association, field).owner_key, nil)
-    else
-      _ -> owner
-    end
-  end
+  # Something else can show the gallery a field no longer points to: a
+  # translation saved outside the form, a copy made before copies got a gallery
+  # of their own, another field.
+  defp keep_shared(owner, %{kind: :gallery, field: field}), do: Galleries.keep_shared(owner, field)
 
   defp keep_shared(owner, spec) do
     update_rows(owner, spec.field, fn row ->
