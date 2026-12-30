@@ -786,7 +786,7 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "entry_field_upload_complete", asset_type: type, field: field} = params, socket)
       when type in [:gallery, :gallery_video] do
     path = params[:path] || []
-    key = params[:row_key] || with({key, _} <- List.last(path_row_keys(socket.assigns.form.source, path)), do: key)
+    key = params[:row_key] || List.last(path_row_keys(socket.assigns.form.source, path))
     gallery = if path == [], do: field, else: {Enum.filter(path, &is_atom/1), saved_row_key(socket, path, key), field}
 
     if EntryRows.list?(socket, gallery) do
@@ -2985,10 +2985,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp follow_uploads(%{assigns: %{video_uploads: uploads}} = socket, before) when uploads != %{} do
     uploads =
-      Map.new(uploads, fn {ref, %{edit_video: edit_video, rows: rows} = target} ->
-        followed = follow_row(socket, Map.put(edit_video, :rows, rows), before)
-        {ref, %{target | edit_video: %{edit_video | path: followed.path}, rows: followed.rows}}
-      end)
+      Map.new(uploads, fn {ref, target} -> {ref, update_in(target.edit_video, &follow_row(socket, &1, before))} end)
 
     assign(socket, :video_uploads, uploads)
   end
@@ -2997,19 +2994,11 @@ defmodule BrandoAdmin.Components.Form do
 
   defp follow_row(socket, %{path: [field | _] = path} = target, before) do
     if EntryRows.field?(socket, field) and is_nil(Map.get(target, :block_target)),
-      do: name_target_rows(socket, %{target | path: EntryRows.follow(socket, before, path)}),
+      do: %{target | path: EntryRows.follow(socket, before, path)},
       else: target
   end
 
   defp follow_row(_, target, _), do: target
-
-  # A copy or an upload checks that its rows are still there (`same_rows?/2`)
-  defp name_target_rows(socket, %{path: path, rows: _} = target) do
-    rows = path_row_keys(socket.assigns.form.source, path)
-    if :gone in rows, do: target, else: %{target | rows: rows}
-  end
-
-  defp name_target_rows(_, target), do: target
 
   # A save, recovery or row/asset operation needs its new DOM in the
   # same response as the event that uses it (scroll to an error, focus a
@@ -9462,7 +9451,7 @@ defmodule BrandoAdmin.Components.Form do
     rows = path_row_keys(changeset, path)
     shown = shown_asset(changeset, path, rows, relation_key)
 
-    if edit_asset_locked?(socket, copy_of) or not same_rows?(copy_of.rows, rows) or
+    if edit_asset_locked?(socket, copy_of) or not same_rows?(socket, path, copy_of.rows, rows) or
          not Brando.Uploads.AssetIntent.current_selection?(copy_of.shown, shown) do
       copy_left_in_library(
         socket,
@@ -10620,20 +10609,7 @@ defmodule BrandoAdmin.Components.Form do
   # or whose row is gone (removed, or moved under a removed one) stays in
   # the library, and the editor is told. So does one for a locked field,
   # and one whose field shows another video by then, picked since.
-  # A drawer in a row names the row by its key too (`row_key`): the video
-  # goes to the row where it is now, as an upload manager's delivery does.
   defp deliver_uploaded_video(socket, nil, _video), do: video_left_in_library(socket)
-
-  defp deliver_uploaded_video(socket, %{edit_video: %{row_key: row_key, path: path} = edit_video} = target, video)
-       when is_binary(row_key) do
-    case keyed_row_path(socket, path, row_key) do
-      {:ok, path} ->
-        deliver_uploaded_video(socket, %{target | edit_video: %{edit_video | row_key: nil, path: path}}, video)
-
-      :gone ->
-        video_left_in_library(socket)
-    end
-  end
 
   defp deliver_uploaded_video(socket, %{edit_video: %{path: path, field: field} = edit_video} = target, video) do
     changeset = socket.assigns.form.source
@@ -10645,7 +10621,7 @@ defmodule BrandoAdmin.Components.Form do
       edit_asset_locked?(socket, edit_video) ->
         socket
 
-      not same_rows?(target.rows, rows) ->
+      not same_rows?(socket, path, target.rows, rows) ->
         video_left_in_library(socket)
 
       not (Brando.Uploads.AssetIntent.current_selection?(target.shown, shown) or to_string(shown) == to_string(video.id)) ->
@@ -10714,9 +10690,11 @@ defmodule BrandoAdmin.Components.Form do
 
   # Where the field of an input is in the form. An input in a subform's row
   # knows the row's number (`SubformHelpers.row_forms/1`), not its place, and
-  # an upload the place it had, so both say which row it is.
-  defp input_path(socket, path, key) when is_binary(key),
-    do: keyed_row_path(socket, path, saved_row_key(socket, path, key))
+  # an upload the place it had, so both say which row it is. `:gone` when the
+  # form has no such row. A field in no list is where it says.
+  defp input_path(socket, path, key) when is_binary(key) do
+    with :other <- EntryRows.row_path(socket, path, saved_row_key(socket, path, key)), do: {:ok, path}
+  end
 
   defp input_path(_socket, path, _key), do: {:ok, path}
 
@@ -10728,72 +10706,18 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # `path` with the index the row `key` names has now in its list, counted
-  # as the form shows the rows (`SubformHelpers.row_key/1`); the rows above
-  # it in the path are taken by index. :gone when the form shows no such
-  # row, or shows it marked for deletion: every row is given a key when it
-  # is added (`SubformHelpers.new_row/1`), so a row without one is another
-  # row. A path through no list is as it is.
-  # An embedded row is found by any of its names, also one a colleague's
-  # save gave it.
-  defp keyed_row_path(socket, path, key) do
-    with :other <- EntryRows.row_path(socket, path, key) do
-      if Enum.any?(path, &is_integer/1), do: keyed_path(socket.assigns.form.source, path, key), else: {:ok, path}
-    end
-  end
-
-  defp keyed_path(data, [field, index | rest], key) when is_atom(field) and is_integer(index) do
-    rows = path_child(data, field)
-
-    cond do
-      not is_list(rows) ->
-        :gone
-
-      Enum.any?(rest, &is_integer/1) ->
-        with row when not is_nil(row) <- form_row_at(rows, index),
-             {:ok, rest} <- keyed_path(row, rest, key),
-             do: {:ok, [field, index | rest]},
-             else: (_ -> :gone)
-
-      true ->
-        case keyed_index(rows, key) do
-          nil -> :gone
-          index -> {:ok, [field, index | rest]}
-        end
-    end
-  end
-
-  defp keyed_path(data, [field | rest], key) when is_atom(field) do
-    case path_child(data, field) do
-      %{} = row when not is_struct(row, Ecto.Association.NotLoaded) ->
-        with {:ok, rest} <- keyed_path(row, rest, key), do: {:ok, [field | rest]}
-
-      _ ->
-        :gone
-    end
-  end
-
-  defp keyed_path(_data, path, _key), do: {:ok, path}
-
-  defp keyed_index(rows, key) do
-    shown = rows |> shown_rows() |> Enum.map(&elem(&1, 0))
-    index = Enum.find_index(shown, &(SubformHelpers.row_key(&1) == key))
-    if index && not marked_for_deletion?(Enum.at(shown, index)), do: index
-  end
-
   # The asset id a field shows, unless its row is gone
   defp shown_asset(changeset, path, rows, relation_key),
     do: if(:gone in rows, do: nil, else: get_shown(changeset, path ++ [relation_key]))
 
-  # The subform rows a form path runs through, a one-to-one's included, as
-  # `{key, rows in its list}` (`SubformHelpers.row_key/1`, rows counted as
-  # the form shows them); `:gone` for a row the form doesn't show, or one
-  # marked for deletion.
+  # The keys of the subform rows a form path runs through, a one-to-one's
+  # included (`SubformHelpers.row_key/1`); `:gone` for a row the form doesn't
+  # show, or one marked for deletion.
   defp path_row_keys(data, [key, index | rest]) when is_atom(key) and is_integer(index) do
     with rows when is_list(rows) <- path_child(data, key),
          row when not is_nil(row) <- form_row_at(rows, index),
          false <- marked_for_deletion?(row) do
-      [{SubformHelpers.row_key(row), length(shown_rows(rows))} | path_row_keys(row, rest)]
+      [SubformHelpers.row_key(row) | path_row_keys(row, rest)]
     else
       _ -> [:gone]
     end
@@ -10805,7 +10729,7 @@ defmodule BrandoAdmin.Components.Form do
         [:gone]
 
       %{} = row when not is_struct(row, Ecto.Association.NotLoaded) ->
-        [{SubformHelpers.row_key(row), 1} | path_row_keys(row, rest)]
+        [SubformHelpers.row_key(row) | path_row_keys(row, rest)]
 
       _ ->
         [:gone]
@@ -10817,20 +10741,12 @@ defmodule BrandoAdmin.Components.Form do
   defp marked_for_deletion?(%Changeset{action: action}), do: action in [:delete, :ignore]
   defp marked_for_deletion?(_row), do: false
 
-  # Whether a path runs through the rows it did (`path_row_keys/2`). A saved
-  # row keeps its key. A new row's (`_key`) is gone once the form is rebuilt
-  # from its changeset (`apply_changes/1`), so a new row is the one at its
-  # index while its list has as many rows.
-  defp same_rows?([recorded | recorded_rest], [current | current_rest]),
-    do: same_row?({recorded, current}) and same_rows?(recorded_rest, current_rest)
-
-  defp same_rows?([], []), do: true
-  defp same_rows?(_recorded, _current), do: false
-
-  defp same_row?({{"id-" <> _ = key, _}, {key, _}}), do: true
-  defp same_row?({{"id-" <> _, _}, _current}), do: false
-  defp same_row?({{key, count}, {current, count}}), do: current in [key, nil]
-  defp same_row?(_rows), do: false
+  # Whether a target's path runs through the rows it did when they were
+  # `recorded` (`path_row_keys/2`). It has followed its row (`follow_rows/2`), so
+  # that is there or gone. A `belongs_to` subform is no list of rows, and
+  # nothing follows it: its record has to be the one it was.
+  defp same_rows?(socket, path, recorded, now),
+    do: :gone not in now and (recorded == now or EntryRows.field?(socket, hd(path)))
 
   defp path_child(%Changeset{changes: changes, data: data}, key), do: Map.get(changes, key, Map.get(data, key))
   defp path_child(%{} = data, key), do: Map.get(data, key)
