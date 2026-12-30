@@ -269,7 +269,9 @@ its changes reach the session as registers or block ops.
    it is in (`SubformHelpers.row_attrs/2` on the element around a row's inputs),
    for which `TypedInput.place/3` finds the registers. A row without a key is
    told by nothing, so its typing is kept apart, as is that in an item of a list
-   that is one value; a card's inputs, all
+   that is one value. An option of a form builder's field is told by the value it
+   had, so its value and label go as one input (`TypedInput.in_order/2`). A card's
+   inputs, all
    named `transformer_item[…]`, go by the list and the row the card is of
    (`data-list`, `data-card`). Any other input isn't held. Each push has a
    number (`__entry_push`); `b:recovery` says up to which one everything is
@@ -293,7 +295,11 @@ its changes reach the session as registers or block ops.
    fresh visit is asked, but not about a draft a session with somebody in it
    works on (`EditSession.writes?/2`). The name says which content the page was
    opened on. When an environment copy has replaced that, what the page typed is
-   kept for review and applied nowhere (`Drafts.content_of/2`). An input that was
+   kept for review and applied nowhere (`Drafts.content_of/2`). It says which
+   working copy the page showed, too. The form goes on in that one, also while the
+   page's old process still shows it (`SharedText.open_elsewhere/2`). Typing from a
+   copy goes in nothing else, and an entry's in no copy: ask `Drafts.shows?/2`
+   before you put any in, as `take_typing/3` does. An input that was
    typed in another entry than the form shows, as a settings screen's in another
    language, says so (`entry`), and is kept for that one.
 4. Restoring makes the edits again as ordinary changes by the editor
