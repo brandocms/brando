@@ -109,7 +109,15 @@ ref type posts with its config closed and open; add new ref types there.
 | `assets/src/hooks/BlockField/index.js` | Reports settled uploads of dropped files; renumbers footnotes on update |
 | `assets/src/hooks/Block/index.js` | Autosize textareas via `autosize` library; block-level field presence; `brando:block-mounted` |
 | `assets/src/hooks/Form/visitBlock.js` | The one way to a block: opens what hides it, scrolls, moves the focus |
-| `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event |
+| `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event; holds the dropped order until it is answered |
+| `assets/src/hooks/PushSource/index.js` | The form's empty element that pushes go from when the hook's own element has blocks in it |
+
+**Never push from an element with blocks in it.** A hook's push (and `execJS` with a `JS.push`)
+locks its element until the reply, and LiveView patches a copy of it meanwhile. A block that
+moves to another row in that time is drawn without its fields: the live components in it
+(`RenderVar`, a ref's) keep their ids and so their CIDs, and LiveView skips what it thinks
+is still on the page. Push with `beside(hook).pushEvent(…)` instead. The guard is "nothing the
+page sends locks an element with blocks in it" in `block-remount-work.spec.js`.
 
 ### Tests
 | File | Description |

@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, awaitBlockShip } from '../../utils'
+import { replies } from '../../test-support/latency'
 
 // An entry moved to another row mounts again under its new parent. What the
 // editor had typed into it a moment before goes with it: moved by this
@@ -14,11 +15,11 @@ test.describe('Block editor: work in a block that mounts again', () => {
   const rows = page => page.locator('[data-module-multi="true"]')
   const entries = row => row.locator('.block-children > [data-uid]')
   const nameField = entry => entry.locator('.block-vars').getByLabel('Name')
-  const names = async row => {
-    const values = []
-    for (const entry of await entries(row).all()) values.push(await nameField(entry).inputValue())
-    return values
-  }
+  // Read in one step: an entry can leave the row between two. The first
+  // variable is the name; one drawn without its fields has none.
+  const names = row => entries(row).evaluateAll(els =>
+    els.map(el => el.querySelector('.block-vars input[name$="[value]"]')?.value ?? null)
+  )
 
   const addRow = async (page, group, module) => {
     await page.getByRole('button', { name: 'Add block' }).last().click()
@@ -84,15 +85,14 @@ test.describe('Block editor: work in a block that mounts again', () => {
   // Picking the entry up takes the focus from the field, which sends what
   // was typed before the move: the server has it, and the moved entry is
   // drawn with it. Nothing is left to carry to the new block (that is the
-  // next test). Settled before the drop: a moved entry whose last change is
-  // still being answered can be drawn without its fields (seen on main too).
+  // next test).
   test('text typed just before the editor drags the entry to another row is sent on pick-up and saved where it went', async ({ page }) => {
     const title = 'Remount typed own move'
     await createPage(page, title)
     const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
 
     await nameField(entries(first).nth(1)).fill('Bobby')
-    await pickUpAndHold(page, entries(first).nth(1), second, { settle: true })
+    await pickUpAndHold(page, entries(first).nth(1), second)
     await page.mouse.up()
     await syncLV(page)
 
@@ -165,5 +165,179 @@ test.describe('Block editor: work in a block that mounts again', () => {
     await expect(page).toHaveURL(/\/admin\/pages$/, { timeout: 30000 })
     await reopen(page, title)
     await expect.poll(() => names(rows(page).nth(1))).toEqual(['Carol', 'Bobby'])
+  })
+
+  // The components in a moved entry (its variables) are the ones it had in its
+  // first row. LiveView draws them again only once it has taken that row's off
+  // the page, and it takes nothing off an element that is locked: one a push
+  // went from, until the answer. So nothing is pushed from an element with
+  // blocks in it (`PushSource`), and here the page has something on its way to
+  // the server each time the move is drawn.
+  const drawn = async (row, expected) => {
+    await expect.poll(() => names(row)).toEqual(expected)
+    // What LiveView thinks is on the page already, and isn't
+    await expect(row.page().locator('[data-phx-skip]')).toHaveCount(0)
+  }
+
+  // The first of two rows picked up and held below the other
+  const holdFirstRowLast = async page => {
+    const blocks = page.locator('.entry-block')
+    const handle = await blocks.nth(0).locator('.sort-handle').first().boundingBox()
+    const target = await blocks.nth(1).boundingBox()
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height - 8, { steps: 20 })
+    await expect(blocks.nth(1)).toHaveClass(/is-sorting/)
+  }
+
+  // The answer that draws entry `uid` in a row
+  const drawing = uid => message => message.includes(`data-uid=\\"${uid}\\"`) && message.includes('data-parent_uid=')
+
+  test('an entry keeps its fields when the editor goes on to another one while the drop is answered', async ({ page }) => {
+    const server = await replies(page)
+    await createPage(page, 'Remount on to another')
+    const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
+    const uid = await entries(first).nth(1).getAttribute('data-uid')
+    await pickUpAndHold(page, entries(first).nth(1), second, { settle: true })
+
+    server.hold()
+    const moved = server.received(drawing(uid))
+    await page.mouse.up()
+    await moved
+    const told = server.sent(message => message.includes('"block_focused"'))
+    await nameField(entries(first).nth(0)).click()
+    await told
+    server.release()
+
+    await drawn(second, ['Carol', 'Bob'])
+    await drawn(first, ['Alice'])
+    await expect(nameField(entries(first).nth(0))).toBeFocused()
+  })
+
+  test('an entry keeps its fields when another editor moves it out of the row this one goes on in', async ({ page, secondUserPage }) => {
+    const server = await replies(page)
+    await createPage(page, 'Remount moved by another')
+    await saveAndContinue(page)
+    const other = secondUserPage
+    await other.goto(page.url())
+    await syncLV(other)
+    const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
+    const uid = await entries(first).nth(1).getAttribute('data-uid')
+
+    await pickUpAndHold(other, entries(rows(other).nth(0)).nth(1), rows(other).nth(1), { settle: true })
+    server.hold()
+    const moved = server.received(drawing(uid))
+    await other.mouse.up()
+    await moved
+    const told = server.sent(message => message.includes('"block_focused"'))
+    await nameField(entries(first).nth(0)).click()
+    await told
+    server.release()
+
+    await drawn(second, ['Carol', 'Bob'])
+    await drawn(first, ['Alice'])
+  })
+
+  test.describe('with shared text', () => {
+    const flag = async (page, action) => expect((await page.request.post('/e2e/collaborative-text/' + action)).ok()).toBe(true)
+    test.beforeEach(async ({ page }) => flag(page, 'on'))
+    test.afterEach(async ({ page }) => flag(page, 'off'))
+
+    test('an entry keeps its fields when another editor saves and moves it while this one types in the title', async ({ page, secondUserPage }) => {
+      const server = await replies(page)
+      await createPage(page, 'Remount and a title')
+      await saveAndContinue(page)
+      const other = secondUserPage
+      await other.goto(page.url())
+      await syncLV(other)
+      const title = page.getByLabel('Title', { exact: true })
+      await title.click()
+      await expect.poll(() => title.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+      const uid = await entries(rows(page).nth(0)).nth(1).getAttribute('data-uid')
+
+      // The save draws the form again, and then the entry is moved
+      server.hold()
+      await saveAndContinue(other)
+      await pickUpAndHold(other, entries(rows(other).nth(0)).nth(1), rows(other).nth(1), { settle: true })
+      const moved = server.received(drawing(uid))
+      await other.mouse.up()
+      await moved
+      const typed = server.sent(message => message.includes('"shared_text"'))
+      await page.keyboard.type('!')
+      await typed
+      server.release()
+
+      await drawn(rows(page).nth(1), ['Carol', 'Bob'])
+      await drawn(rows(page).nth(0), ['Alice'])
+    })
+  })
+
+  test('an entry keeps its fields when one it left is dragged while its own move is answered', async ({ page }) => {
+    const server = await replies(page)
+    await createPage(page, 'Remount and a neighbour')
+    const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
+    await addEntry(page, first, 'Dan')
+    await awaitBlockShip(page)
+    const uid = await entries(first).nth(1).getAttribute('data-uid')
+    await pickUpAndHold(page, entries(first).nth(1), second, { settle: true })
+
+    server.hold()
+    const moved = server.received(drawing(uid))
+    await page.mouse.up()
+    await moved
+    // Bob is still in the row on the page
+    await pickUpAndHold(page, entries(first).nth(0), first)
+    await expect(entries(first).nth(2)).toHaveClass(/is-sorting/)
+    const answered = server.received(server.replyTo('reposition'))
+    await page.mouse.up()
+    await answered
+    // What draws the entry where it went has its old row as it was before
+    // this drop, which stands
+    server.releaseThrough(drawing(uid))
+    await drawn(second, ['Carol', 'Bob'])
+    await drawn(first, ['Dan', 'Alice'])
+    server.release()
+    await syncLV(page)
+    await drawn(second, ['Carol', 'Bob'])
+    await drawn(first, ['Dan', 'Alice'])
+  })
+
+  // The cause of the above, for the pushes they don't make too
+  test('nothing the page sends locks an element with blocks in it', async ({ page }) => {
+    await createPage(page, 'Remount locks')
+    await saveAndContinue(page)
+    await page.evaluate(() => {
+      window.sent = []
+      window.lockedBlocks = []
+      document.addEventListener('phx:push', ({ detail }) => {
+        window.sent.push(detail.event)
+        for (const el of document.querySelectorAll('[data-phx-ref-lock]')) {
+          if (el.querySelector('.block[data-block-uid]:not(.ref_block)')) window.lockedBlocks.push(`${detail.event}: #${el.id}`)
+        }
+      })
+    })
+
+    const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
+    await nameField(entries(first).nth(1)).fill('Bobby')
+    await nameField(entries(second).nth(0)).click()
+    await awaitBlockShip(page)
+    await pickUpAndHold(page, entries(first).nth(0), first, { settle: true })
+    await page.mouse.up()
+    await expect.poll(() => names(first)).toEqual(['Bobby', 'Alice'])
+    await pickUpAndHold(page, entries(first).nth(1), second, { settle: true })
+    await page.mouse.up()
+    await drawn(second, ['Carol', 'Alice'])
+    await holdFirstRowLast(page)
+    await page.mouse.up()
+    await drawn(rows(page).nth(0), ['Carol', 'Alice'])
+    await page.evaluate(() => document.activeElement?.blur())
+    await page.keyboard.press('ControlOrMeta+z')
+    await drawn(rows(page).nth(0), ['Bobby'])
+    await page.locator('.entry-block [data-block-note]').first().click()
+    await expect(page.locator('.notes-panel .note-composer')).toBeVisible()
+
+    const sent = await page.evaluate(() => window.sent)
+    expect(sent).toEqual(expect.arrayContaining(['block_focused', 'block_blurred', 'reposition', 'undo_structure', 'compose']))
+    expect(await page.evaluate(() => window.lockedBlocks)).toEqual([])
   })
 })

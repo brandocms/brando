@@ -17,6 +17,7 @@
 // label's button (fixed beside its label, offered on hover or field focus) or a
 // text selection, and goes to a note's place when one is clicked.
 import visitBlock, { visitField } from '../hooks/Form/visitBlock'
+import { beside } from '../hooks/PushSource'
 import { fieldName, fieldPath } from './fieldPath'
 
 const COUNT = 'data-note-count'
@@ -71,7 +72,7 @@ export default function notes(hook) {
   function compose(anchor) {
     if (!state.enabled || !panel()) return
     open()
-    hook.pushEventTo(`#${CSS.escape(state.panel)}`, 'compose', anchor)
+    beside(hook).pushEventTo(`#${CSS.escape(state.panel)}`, 'compose', anchor)
   }
 
   // --- Anchors

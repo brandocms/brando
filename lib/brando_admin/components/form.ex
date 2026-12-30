@@ -4887,6 +4887,8 @@ defmodule BrandoAdmin.Components.Form do
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
         <%!-- Saves are pushed from this one, see `saveForm.js` --%>
         <span id={"#{@id}-save-source"} data-save-source phx-target={@myself} hidden></span>
+        <%!-- Pushes that would lock the blocks go from this one, see `PushSource` --%>
+        <span id={"#{@id}-push-source"} data-push-source phx-hook="Brando.PushSource" hidden></span>
         <.follow_frame id={@id} />
         <div class={["form-content", @live_preview_active? && "with-live-preview"]}>
           <EntryHeader.header
