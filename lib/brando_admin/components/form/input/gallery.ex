@@ -1,10 +1,19 @@
 defmodule BrandoAdmin.Components.Form.Input.Gallery do
-  @moduledoc false
+  @moduledoc """
+  The input of a gallery field, on an entry, in a subform's row or on a
+  transformer's card.
+
+  It draws the pictures the form has (`Form.EntryRows`) and keeps none of its
+  own. What an editor does to one goes to the form by the picture's key, so a
+  reply that comes late finds it where it is by then, or not at all. A
+  picture's first save gives it another key, whoever saves, so what is open or
+  waits for an answer goes by its name, which stays
+  (`SubformHelpers.row_name/1`). One image can be in a gallery twice.
+  """
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
 
   import Brando.Utils, only: [loaded_assoc?: 2]
-  import Ecto.Changeset
 
   alias Brando.Images.Focal
   alias Brando.Uploads
@@ -16,8 +25,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.Gallery.Media
   alias BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig
-  alias BrandoAdmin.Components.Form.Input.Gallery.Thumb
   alias BrandoAdmin.Components.Form.Input.Gallery.Tile
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.ImagePicker
   alias BrandoAdmin.Components.VideoPicker
@@ -37,112 +46,55 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   # data debounce, :integer
   # data compact, :boolean
 
-  # data gallery, :any
+  # prop row, :any — `{fields, key}`, the row the field is in when its form
+  #   isn't the entry's (a transformer's card)
+
+  # data owner, :any — the same for any row, nil on the entry itself
+  # data only_row, :string — its key, when it is the row of a one-to-one field
+  # data placements, :list — the pictures (`Media.placements/1`)
   # data preview_layout, :atom — the view the admin shows, :grid or :list. Starts
   #   at the blueprint's `layout:` and follows the view switch; never saved.
-  # data text_editor, :map — the open caption/alt popover, `%{index, kind}`
-  # data selected_images, :list
+  # data text_editor, :map — the open caption/alt popover, `%{key, kind}` with the picture's name
+  # data config_modal, :map — the picture whose settings are open, as they were then
 
-  def update(%{event: "update_object_config", gallery_object_index: index, config: config}, socket) do
-    {:ok, put_object_config(socket, index, config)}
-  end
-
-  def update(%{event: "close_config_modal"}, socket) do
+  def update(%{event: "update_object_config", key: key, config: config}, socket) do
+    socket = if find(socket, key), do: put_config(socket, key, config), else: BrandoAdmin.Toast.picture_gone(socket)
     {:ok, assign(socket, :config_modal, nil)}
   end
 
-  # Upload delivery writes this list directly AND updates the entry changeset,
-  # which reaches this component again through `assign_value/1` — two writers,
-  # one event, no guaranteed ordering. Appending unconditionally duplicated the
-  # object whenever this clause ran second.
-  def update(
-        %{new_image: new_image, selected_images: selected_images},
-        %{assigns: %{gallery_objects: gallery_objects}} = socket
-      ) do
-    {:ok,
-     socket
-     |> assign(:gallery_objects, Brando.Galleries.append_unique_media(gallery_objects, new_image))
-     |> assign(:selected_images, selected_images)}
-  end
+  def update(%{event: "close_config_modal"}, socket), do: {:ok, assign(socket, :config_modal, nil)}
 
-  def update(
-        %{action: :update_image, updated_image: updated_image, force_validation: true},
-        %{assigns: %{gallery_objects: gallery_objects}} = socket
-      ) do
-    updated_image_id = updated_image.id
-
-    updated_gallery_objects =
-      Enum.map(gallery_objects, fn
-        %{image_id: ^updated_image_id} = obj -> Map.put(obj, :image, updated_image)
-        other -> other
-      end)
-
-    {:ok, assign(socket, :gallery_objects, updated_gallery_objects)}
-  end
-
-  # An image another editor uploaded finished processing (`ProcessingWatch`).
-  # The form takes it into the gallery in its changeset and entry, for the
-  # live preview.
-  def update(%{event: "image_processed", image: image}, socket) do
-    if Enum.any?(socket.assigns.gallery_objects, &(&1.image_id == image.id)) and socket.assigns[:field] do
-      send_update(BrandoAdmin.Components.Form,
-        id: entry_form_id(socket),
-        event: "entry_gallery_image_processed",
-        field: socket.assigns.field.field,
-        path: socket.assigns.path,
-        image: image
-      )
-    end
-
-    {:ok, socket} = update(%{action: :update_image, updated_image: image, force_validation: true}, socket)
-    {:ok, watch_processing(socket)}
+  # An image or a video in the gallery finished processing, whoever put it in
+  # (`ProcessingWatch`)
+  def update(%{event: event} = params, socket) when event in ["image_processed", "video_processed"] do
+    send_update(Form, id: form_id(socket), event: "gallery_media_processed", media: params[:image] || params[:video])
+    {:ok, socket}
   end
 
   # "Save as new copy" in the image editor (`Form.image_editor_copy_created/2`):
-  # the copy takes the edited object's place, which keeps its position, caption
-  # and alt text. When no object holds the image any more (removed while the
-  # copy uploaded), the gallery stays as it is and the copy stays in the library.
-  def update(%{event: "image_editor_new_copy", new_image: new_image, old_image_id: old_image_id}, socket) do
-    gallery_objects = socket.assigns.gallery_objects
-
-    if old_image_id && Enum.any?(gallery_objects, &(&1.image_id == old_image_id)) do
-      updated =
-        Enum.map(gallery_objects, fn
-          %{image_id: ^old_image_id} = object -> Map.merge(object, %{image_id: new_image.id, image: new_image})
-          object -> object
-        end)
-
-      selected_ids = Media.selected_ids(updated, :image_id)
-      {:ok, commit_gallery(socket, updated, :image, selected_ids, keep_text_editor: true)}
-    else
-      {:ok, socket}
+  # the copy takes the place of the picture the editor was opened from, which
+  # keeps its caption and alt text. If that is gone, or shows another image by
+  # now, the copy stays in the library.
+  def update(%{event: "image_editor_new_copy", new_image: new_image, old_image_id: old} = params, socket) do
+    case find(socket, params[:gallery_object]) do
+      %{key: key, object: %{image_id: ^old}} -> {:ok, edit(socket, [{:put, key, %{image_id: new_image.id}}])}
+      _ -> {:ok, socket}
     end
   end
 
-  def update(%{event: "video_created_from_url", video_data: %{id: video_id}}, socket) do
-    # Skip notify_picker since the VideoPicker already knows about this video
-    {:ok, add_gallery_media(socket, :video, to_string(video_id), notify_picker: false)}
-  end
+  def update(%{event: "video_created_from_url", video_data: %{id: id}}, socket),
+    do: {:ok, click(socket, :video, id, %{"pick" => true})}
 
-  # A video uploaded in the picker. Added, never toggled: it is new. The
-  # picker, which may be open for another field by now, marks it itself.
-  def update(%{event: "select_video", id: video_id}, socket) do
-    {:ok, add_gallery_media(socket, :video, to_string(video_id), notify_picker: false)}
-  end
-
-  def update(
-        %{new_video: new_video, selected_videos: selected_videos},
-        %{assigns: %{gallery_objects: gallery_objects}} = socket
-      ) do
-    {:ok,
-     socket
-     |> assign(:gallery_objects, Brando.Galleries.append_unique_media(gallery_objects, new_video))
-     |> assign(:selected_videos, selected_videos)}
+  # A video uploaded in the picker
+  def update(%{event: "select_video", id: id}, socket) do
+    case Media.uploaded_video(id, socket.assigns.current_user) do
+      {:ok, op} -> {:ok, edit(socket, [op])}
+      _ -> {:ok, socket}
+    end
   end
 
   def update(assigns, socket) do
     schema = assigns.field.form.data.__struct__
-    path = Brando.Utils.get_path_from_field_name(assigns.field.form.name)
     config_target = Brando.Assets.ConfigTarget.serialize({"gallery", schema, assigns.field.field})
     {image_config, _resolved_target} = Uploads.resolve_image_config(config_target)
     {video_config, _resolved_target} = Uploads.resolve_video_config(config_target)
@@ -154,53 +106,52 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
      |> assign_new(:preview_layout, fn -> initial_layout(assigns.opts[:layout]) end)
      |> assign_new(:text_editor, fn -> nil end)
      |> assign_new(:current_user, fn -> nil end)
-     |> assign(:schema, schema)
-     |> assign(:path, path)
      |> assign(:config_target, config_target)
      |> assign(:image_upload_limit, MediaField.upload_limit(image_config))
      |> assign(:video_upload_limit, MediaField.upload_limit(video_config))
      |> assign_new(:config_modal, fn -> nil end)
      |> assign(:video_upload_enabled?, Uploads.video_upload_available?(video_config))
-     |> assign_value()
+     |> assign_owner()
+     |> assign_placements()
      |> watch_processing()}
   end
 
-  defp watch_processing(socket) do
-    images = Enum.map(socket.assigns.gallery_objects, &Map.get(&1, :image))
-    ProcessingWatch.watch(socket, __MODULE__, :image, images)
+  # The row the gallery is in: the fields that lead to it, and its key
+  defp assign_owner(%{assigns: %{row: {_, _} = row}} = socket), do: assign(socket, owner: row, only_row: nil)
+
+  # The rows of a list say their keys in the page. The one of a one-to-one field
+  # doesn't, and can be another by the time an upload lands.
+  defp assign_owner(%{assigns: %{field: %{form: form}}} = socket) do
+    path = Utils.get_path_from_field_name(form.name)
+    fields = Enum.filter(path, &is_atom/1)
+    key = SubformHelpers.path_row_key(form, path)
+    assign(socket, owner: if(fields != [], do: {fields, key}), only_row: if(fields == path, do: key))
+  end
+
+  # The open caption or alt text stays with its picture, wherever that is now
+  defp assign_placements(%{assigns: %{field: field, text_editor: editor}} = socket) do
+    placements = field.form.source |> SubformHelpers.current_entries(field.field) |> Media.placements()
+
+    socket
+    |> Media.tell_pickers(placements)
+    |> assign(:placements, placements)
+    |> assign(:text_editor, if(editor && Enum.any?(placements, &(&1.name == editor.key)), do: editor))
+  end
+
+  defp watch_processing(%{assigns: %{placements: placements}} = socket) do
+    socket
+    |> ProcessingWatch.watch(__MODULE__, :image, Enum.map(placements, &Map.get(&1.object, :image)))
+    |> ProcessingWatch.watch(__MODULE__, :video, Enum.map(placements, &Map.get(&1.object, :video)))
   end
 
   defp initial_layout(:list), do: :list
   defp initial_layout(_layout), do: :grid
 
-  defp get_gallery_objects(%{gallery_objects: nil}), do: []
-  defp get_gallery_objects(%{gallery_objects: []}), do: []
-  defp get_gallery_objects(%{gallery_objects: %Ecto.Association.NotLoaded{}}), do: []
-  defp get_gallery_objects(%{gallery_objects: gallery_objects}), do: gallery_objects
-  defp get_gallery_objects(_), do: []
-
-  defp assign_value(%{assigns: %{field: field}} = socket) do
-    changeset = field.form.source
-    gallery = Ecto.Changeset.get_field(changeset, field.field)
-
-    gallery_objects =
-      gallery
-      |> get_gallery_objects()
-      |> Brando.Galleries.merge_loaded_media(socket.assigns[:gallery_objects] || [])
-      |> Media.load_missing()
-
-    socket
-    |> assign(:gallery, gallery)
-    |> assign(:gallery_objects, gallery_objects)
-    |> assign(:selected_images, Media.selected_ids(gallery_objects, :image_id))
-    |> assign(:selected_videos, Media.selected_ids(gallery_objects, :video_id))
-  end
-
   def render(assigns) do
     assigns =
       assigns
-      |> assign(:sheet_counts, sheet_counts(assigns.gallery_objects))
-      |> assign(:media_index, Thumb.index(assigns.gallery_objects))
+      |> assign(:sheet_counts, sheet_counts(assigns.placements))
+      |> assign(:by_key, Map.new(assigns.placements, &{&1.key, &1}))
 
     ~H"""
     <div>
@@ -213,14 +164,14 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
         locked={@locked}
       >
         <:value>
-          {ngettext("%{count} item", "%{count} items", length(@gallery_objects), count: length(@gallery_objects))}
+          {ngettext("%{count} item", "%{count} items", length(@placements), count: length(@placements))}
         </:value>
         <div class="gallery-input">
           <div
             id={"#{@field.id}-gallery-upload-trigger"}
             class={[
               "gallery-upload-wrapper media-gallery media-gallery--field",
-              @gallery_objects == [] && "media-gallery--empty"
+              @placements == [] && "media-gallery--empty"
             ]}
             phx-hook="Brando.UploadTrigger"
             data-kind="entry_field_gallery"
@@ -228,7 +179,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
             data-component-id={@id}
             data-asset-type="image"
             data-field={@field.field}
-            data-path={Jason.encode!(@path)}
+            data-path={Jason.encode!(if @owner, do: elem(@owner, 0), else: [])}
+            data-row-key={@only_row}
             data-config-target={@config_target}
             data-folder-browser="true"
             data-click-mode="trigger"
@@ -238,7 +190,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           >
             <input type="file" class="file-input" multiple />
 
-            <%= if @gallery_objects == [] do %>
+            <%= if @placements == [] do %>
               <div class="media-field-preview" aria-hidden="true">
                 <.icon name="layers" />
               </div>
@@ -256,7 +208,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                 </span>
               </div>
             <% end %>
-            <%= if @gallery_objects == [] do %>
+            <%= if @placements == [] do %>
               <.gallery_actions myself={@myself} />
             <% else %>
               <div class="gallery-toolbar-row">
@@ -270,7 +222,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
               </div>
             <% end %>
 
-            <%= if @gallery_objects != [] do %>
+            <%= if @placements != [] do %>
               <div
                 id={"#{@field.id}-sortable-gallery-objects"}
                 phx-hook="Brando.SortableAssocs"
@@ -279,7 +231,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                 data-sortable-handle=".sort-handle"
                 data-sortable-selector=".gallery-object"
                 data-sortable-push-event="true"
-                data-sortable-order-key="index"
+                data-sortable-order-key="key"
                 class={[
                   "gallery-objects gallery-objects--#{@preview_layout}",
                   @preview_layout == :grid && "gallery-sheet"
@@ -296,12 +248,9 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                           id: @id,
                           myself: @myself,
                           preview_layout: @preview_layout,
-                          gallery_object: Thumb.find(@media_index, row),
-                          media_id: Thumb.media_id(row),
-                          parent_name: gallery_form.name,
+                          placement: @by_key[SubformHelpers.row_key(row)],
                           index: row.index,
-                          row_id: row.id,
-                          editing: editing(@text_editor, row.index)
+                          editing: editing(@text_editor, SubformHelpers.row_name(row))
                         }
                       }
                     />
@@ -342,7 +291,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
             <.live_component
               :if={@config_modal}
               module={ObjectConfig}
-              id={"#{@id}-#{@config_modal.type}-config-#{@config_modal.index}"}
+              id={"#{@id}-#{@config_modal.type}-config-#{@config_modal.key}"}
               object={@config_modal}
               gallery_id={@id}
               current_user={@current_user}
@@ -381,44 +330,48 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     """
   end
 
-  defp editing(%{index: index, kind: kind}, index), do: kind
-  defp editing(_editor, _index), do: nil
+  defp editing(%{key: name, kind: kind}, name), do: kind
+  defp editing(_editor, _name), do: nil
 
   # Keep inputs_for in charge of row order, persistent ids and hidden keys.
   # Its :let variables are untracked, so bind the one preview and the hidden
-  # inputs in comprehensions that LiveView can compare across patches.
+  # inputs in comprehensions that LiveView can compare across patches. A
+  # picture keeps its element wherever it moves, with an open popover in it.
   defp gallery_row(assigns) do
     ~H"""
     <figure
-      :for={preview <- [@preview]}
+      :for={%{placement: %{}} = preview <- [@preview]}
+      id={"#{preview.id}-picture-#{preview.placement.name}"}
       class="gallery-object sort-handle draggable"
-      data-id={preview.media_id}
+      data-key={preview.placement.key}
+      data-id={Media.media_id(preview.placement.object)}
       data-index={preview.index}
     >
-      <.gallery_object :if={preview.gallery_object} {preview} />
-      <input type="hidden" name={"#{preview.parent_name}[sort_gallery_object_ids][]"} value={preview.index} />
+      <.gallery_object {preview} />
     </figure>
     <input :for={{id, name, value} <- hidden_fields(@form)} type="hidden" name={name} id={id} value={value} />
     """
   end
 
-  # A validation changes the form's action even when these values stay put.
+  # What a recovered page gives back. A validation changes the form's action
+  # even when these values stay put.
   defp hidden_fields(form) do
     ids =
-      for key <- [:image_id, :video_id, :gallery_id] do
+      for key <- [:image_id, :video_id] do
         field = form[key]
         {field.id, field.name, field.value}
       end
 
+    key = for key <- List.wrap(SubformHelpers.new_row_key(form)), do: {nil, "#{form.name}[_key]", key}
     config = form[:config]
-    ids ++ for {key, value} <- config.value || %{}, do: {nil, "#{config.name}[#{key}]", to_string(value)}
+    ids ++ key ++ for {key, value} <- config.value || %{}, do: {nil, "#{config.name}[#{key}]", to_string(value)}
   end
 
   def gallery_object(%{preview_layout: :list} = assigns) do
     assigns =
       assigns
-      |> assign_list_object_data(assigns.gallery_object)
-      |> assign(:menu_id, "#{assigns.row_id}-menu")
+      |> assign_list_object_data(assigns.placement.object)
+      |> assign(:menu_id, "#{assigns.id}-#{assigns.placement.name}-menu")
 
     ~H"""
     <div class="gallery-object-list-row">
@@ -470,7 +423,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                 type="button"
                 class="menu-item"
                 phx-click={
-                  JS.push("open_image_editor", target: @myself, value: %{image_id: @gallery_object.image_id})
+                  JS.push("open_image_editor", target: @myself, value: %{key: @placement.key})
                   |> hide_dropdown("##{@menu_id}")
                   |> open_image_editor_drawer()
                 }
@@ -484,10 +437,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                 type="button"
                 class="menu-item"
                 phx-click={
-                  JS.push("open_config_modal",
-                    target: @myself,
-                    value: %{index: @index}
-                  )
+                  JS.push("open_config_modal", target: @myself, value: %{key: @placement.key})
                   |> hide_dropdown("##{@menu_id}")
                   |> show_modal("##{@id}-object-config-modal")
                 }
@@ -500,7 +450,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
               <button
                 type="button"
                 class="menu-item menu-item--danger"
-                phx-click={remove_object(@gallery_object, @myself) |> hide_dropdown("##{@menu_id}")}
+                phx-click={remove_object(@placement, @myself) |> hide_dropdown("##{@menu_id}")}
               >
                 <.icon name="trash" />
                 {gettext("Remove from gallery")}
@@ -517,9 +467,9 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   def gallery_object(assigns) do
     assigns =
       assigns
-      |> assign(:tile_id, "#{assigns.id}-tile-#{assigns.index}")
-      |> assign(:remove, remove_object(assigns.gallery_object, assigns.myself))
-      |> assign(:tile, tile_data(assigns.gallery_object))
+      |> assign(:tile_id, "#{assigns.id}-tile-#{assigns.placement.name}")
+      |> assign(:remove, remove_object(assigns.placement, assigns.myself))
+      |> assign(:tile, tile_data(assigns.placement.object))
 
     ~H"""
     <Tile.tile
@@ -531,8 +481,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
       caption={@tile.caption}
       alt={@tile.alt}
       editing={@editing}
-      open_caption={open_text_editor(@index, :caption, @myself)}
-      open_alt={open_text_editor(@index, :alt, @myself)}
+      open_caption={open_text_editor(@placement.key, :caption, @myself)}
+      open_alt={open_text_editor(@placement.key, :alt, @myself)}
     >
       <:actions>
         <button
@@ -542,7 +492,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           aria-label={gettext("Edit image")}
           data-tooltip={gettext("Edit image")}
           phx-click={
-            JS.push("open_image_editor", target: @myself, value: %{image_id: @gallery_object.image_id})
+            JS.push("open_image_editor", target: @myself, value: %{key: @placement.key})
             |> open_image_editor_drawer()
           }
         >
@@ -554,7 +504,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           aria-label={gettext("Configure")}
           data-tooltip={gettext("Configure")}
           phx-click={
-            JS.push("open_config_modal", target: @myself, value: %{index: @index})
+            JS.push("open_config_modal", target: @myself, value: %{key: @placement.key})
             |> show_modal("##{@id}-object-config-modal")
           }
         >
@@ -580,15 +530,15 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           target={@myself}
           save_event="save_object_text"
           close_event="close_text_editor"
-          params={%{index: @index, kind: @editing}}
+          params={%{key: @placement.name, kind: @editing}}
         />
       </:editor>
     </Tile.tile>
     """
   end
 
-  defp open_text_editor(index, kind, myself),
-    do: JS.push("open_text_editor", target: myself, value: %{index: index, kind: kind})
+  defp open_text_editor(key, kind, myself),
+    do: JS.push("open_text_editor", target: myself, value: %{key: key, kind: kind})
 
   # Per-object overrides live in the object's `config`: an image's caption is
   # `"title"`, a video's is `"caption"` (its `"title"` names the player), and
@@ -658,9 +608,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   # Images and how many of them have no alt text, neither for this gallery nor
   # in the library. Videos have no alt text and are not counted.
-  defp sheet_counts(gallery_objects) do
-    images =
-      Enum.filter(gallery_objects, &(Map.get(&1, :image_id) && loaded_assoc?(&1, :image)))
+  defp sheet_counts(placements) do
+    images = for %{object: %{image_id: id} = object} <- placements, id && loaded_assoc?(object, :image), do: object
 
     missing =
       Enum.count(images, fn object ->
@@ -670,19 +619,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     %{images: length(images), missing_alt: missing}
   end
 
-  # Removal is a server event rather than the gallery's drop param: the entry
-  # form owns the gallery once it has written it, and never reads it back from
-  # params. The object is named by its media, which is unique within a gallery,
-  # so a render that has not reached the browser yet cannot remove the wrong one.
-  defp remove_object(gallery_object, myself) do
-    {type, id} =
-      case Map.get(gallery_object, :image_id) do
-        nil -> {"video", gallery_object.video_id}
-        image_id -> {"image", image_id}
-      end
-
-    JS.push("remove_object", target: myself, value: %{type: type, id: id})
-  end
+  # A server event rather than the gallery's drop param, which names a place
+  defp remove_object(%{key: key}, myself), do: JS.push("remove_object", target: myself, value: %{key: key})
 
   defp assign_list_object_data(assigns, obj) when is_map_key(obj, :image_id) and not is_nil(obj.image_id) do
     if loaded_assoc?(obj, :image) do
@@ -775,21 +713,22 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   defp truncate_text(text, _max_length), do: text
 
-  defp config_modal(obj, index) do
+  defp config_modal(%{name: name, object: object}) do
+    settings = %{key: name, config: object_config(object)}
+
     cond do
-      is_nil(obj) ->
-        nil
+      Map.get(object, :image_id) && loaded_assoc?(object, :image) ->
+        Map.merge(settings, %{type: :image, media: object.image})
 
-      Map.get(obj, :image_id) && loaded_assoc?(obj, :image) ->
-        %{type: :image, media: obj.image, config: Map.get(obj, :config) || %{}, index: index}
-
-      Map.get(obj, :video_id) && loaded_assoc?(obj, :video) ->
-        %{type: :video, media: obj.video, config: Map.get(obj, :config) || %{}, index: index}
+      Map.get(object, :video_id) && loaded_assoc?(object, :video) ->
+        Map.merge(settings, %{type: :video, media: object.video})
 
       true ->
         nil
     end
   end
+
+  defp config_modal(nil), do: nil
 
   defp build_crop_groups_for(image) do
     case Brando.Images.get_config_for(image) do
@@ -798,12 +737,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     end
   end
 
-  def handle_event("open_config_modal", %{"index" => index}, socket) do
-    gallery_objects = socket.assigns.gallery_objects
-    obj = Enum.at(gallery_objects, index)
-
-    {:noreply, assign(socket, :config_modal, config_modal(obj, index))}
-  end
+  def handle_event("open_config_modal", params, socket),
+    do: {:noreply, assign(socket, :config_modal, socket |> find(params) |> config_modal())}
 
   def handle_event("close_config_modal", _, socket) do
     {:noreply, assign(socket, :config_modal, nil)}
@@ -816,15 +751,15 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     end
   end
 
-  def handle_event("open_text_editor", %{"index" => index, "kind" => kind}, socket) when kind in ["caption", "alt"] do
-    index = parse_index(index)
-    object = index && Enum.at(socket.assigns.gallery_objects, index)
-    kind = String.to_existing_atom(kind)
+  def handle_event("open_text_editor", %{"kind" => kind} = params, socket) when kind in ["caption", "alt"] do
+    case find(socket, params) do
+      %{name: name, object: object} ->
+        if text_config_key(object, kind),
+          do: {:noreply, assign(socket, :text_editor, %{key: name, kind: String.to_existing_atom(kind)})},
+          else: {:noreply, socket}
 
-    cond do
-      is_nil(object) -> {:noreply, socket}
-      kind == :alt and is_nil(Map.get(object, :image_id)) -> {:noreply, socket}
-      true -> {:noreply, assign(socket, :text_editor, %{index: index, kind: kind})}
+      nil ->
+        {:noreply, socket}
     end
   end
 
@@ -834,25 +769,19 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   # Writes the same `config` the image/video configuration modal writes, so
   # the two stay in step. The caption is rich text; alt text stays plain.
-  def handle_event("save_object_text", %{"index" => index, "kind" => kind, "value" => value}, socket)
+  def handle_event("save_object_text", %{"kind" => kind, "value" => value} = params, socket)
       when kind in ["caption", "alt"] and is_binary(value) do
-    index = parse_index(index)
-    object = index && Enum.at(socket.assigns.gallery_objects, index)
+    socket =
+      case find(socket, params) do
+        %{key: key, object: object} ->
+          text = if kind == "caption", do: Brando.Captions.normalize(value), else: plain_text(value)
+          if name = text_config_key(object, kind), do: put_config(socket, key, %{name => text}), else: socket
 
-    case object && text_config_key(object, kind) do
-      nil ->
-        {:noreply, assign(socket, :text_editor, nil)}
+        nil ->
+          BrandoAdmin.Toast.picture_gone(socket)
+      end
 
-      key ->
-        text = if kind == "caption", do: Brando.Captions.normalize(value), else: plain_text(value)
-
-        config =
-          if text,
-            do: Map.put(object_config(object), key, text),
-            else: Map.delete(object_config(object), key)
-
-        {:noreply, socket |> put_object_config(index, config) |> assign(:text_editor, nil)}
-    end
+    {:noreply, assign(socket, :text_editor, nil)}
   end
 
   # The caption editor's rich text pushes these to its target.
@@ -868,15 +797,70 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     {:noreply, socket}
   end
 
-  def handle_event("open_image_editor", %{"image_id" => image_id}, socket) do
+  def handle_event("open_image_editor", params, socket) do
+    case find(socket, params) do
+      %{name: name, object: %{image_id: id}} when not is_nil(id) -> open_image_editor(socket, name, id)
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # The pictures named, in their new order. One that isn't named was put in
+  # since, and stays where it is.
+  def handle_event("reposition", %{"order" => order}, socket) when is_list(order) do
+    keys = for name <- order, %{key: key} <- [find(socket, name)], do: key
+    {:noreply, edit(socket, [{:reorder, keys}])}
+  end
+
+  def handle_event("reposition", _, socket), do: {:noreply, socket}
+
+  def handle_event("remove_object", params, socket) do
+    case find(socket, params) do
+      %{key: key} -> {:noreply, edit(socket, [{:remove, key}])}
+      nil -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("set_target", _, socket) do
+    send_update(ImagePicker,
+      id: "image-picker",
+      config_target: socket.assigns.config_target,
+      event_target: socket.assigns.myself,
+      multi: true,
+      selected_images: Media.selected_ids(socket.assigns.placements, :image_id)
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("select_image", %{"id" => id} = params, socket), do: {:noreply, click(socket, :image, id, params)}
+
+  def handle_event("open_video_picker", _, socket) do
+    {_video_config, video_config_target} = Uploads.resolve_video_config(socket.assigns.config_target)
+
+    send_update(VideoPicker,
+      id: "video-picker",
+      config_target: video_config_target,
+      event_target: socket.assigns.myself,
+      multi: true,
+      selected_videos: Media.selected_ids(socket.assigns.placements, :video_id)
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
+  def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
+
+  defp open_image_editor(socket, name, image_id) do
     {:ok, image} = Brando.Images.get_image(image_id)
 
-    send_update(BrandoAdmin.Components.Form,
-      id: entry_form_id(socket),
+    send_update(Form,
+      id: form_id(socket),
       action: :set_edit_image_from_block,
       image: image,
       block_target: {__MODULE__, socket.assigns.id},
-      old_image_id: image.id
+      old_image_id: image.id,
+      gallery_object: name
     )
 
     crop_groups = build_crop_groups_for(image)
@@ -900,97 +884,6 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
      })}
   end
 
-  # The order is committed to the entry form like any other gallery edit, so
-  # the form owns the gallery from here on and never re-reads it from params.
-  def handle_event("reposition", %{"order" => order}, socket) when is_list(order) do
-    %{field: field, gallery_objects: gallery_objects} = socket.assigns
-    indices = Enum.map(order, &parse_index/1)
-    current_order = Enum.to_list(0..(length(gallery_objects) - 1)//1)
-
-    if indices != current_order and Enum.sort(indices) == current_order do
-      reordered = Enum.map(indices, &Enum.at(gallery_objects, &1))
-      gallery = Ecto.Changeset.get_field(field.form.source, field.field)
-
-      update_form_changeset(socket, %{
-        config_target: gallery.config_target,
-        gallery_objects: Media.slim(reordered)
-      })
-
-      {:noreply, assign(socket, gallery_objects: reordered, text_editor: nil)}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("reposition", _, socket) do
-    {:noreply, socket}
-  end
-
-  def handle_event("remove_object", %{"type" => type, "id" => id}, socket) when type in ["image", "video"] do
-    media_type = String.to_existing_atom(type)
-    media_id = parse_index(id)
-    selected = Media.selected_ids(socket.assigns.gallery_objects, Media.id_field(media_type))
-
-    if media_id in selected do
-      {:noreply, remove_gallery_media(socket, media_type, media_id)}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("set_target", _, socket) do
-    myself = socket.assigns.myself
-    selected_images = socket.assigns.selected_images
-    schema = socket.assigns.schema
-    field = socket.assigns.field
-    field_name = field.field
-
-    send_update(ImagePicker,
-      id: "image-picker",
-      config_target: Brando.Assets.ConfigTarget.serialize({"gallery", schema, field_name}),
-      event_target: myself,
-      multi: true,
-      selected_images: selected_images
-    )
-
-    {:noreply, socket}
-  end
-
-  def handle_event("select_image", %{"id" => id}, socket) do
-    if Media.selected?(socket.assigns.selected_images, id) do
-      {:noreply, remove_gallery_media(socket, :image, id)}
-    else
-      {:noreply, add_gallery_media(socket, :image, id)}
-    end
-  end
-
-  def handle_event("open_video_picker", _, socket) do
-    {_video_config, video_config_target} =
-      Uploads.resolve_video_config(socket.assigns.config_target)
-
-    send_update(VideoPicker,
-      id: "video-picker",
-      config_target: video_config_target,
-      event_target: socket.assigns.myself,
-      multi: true,
-      selected_videos: socket.assigns.selected_videos
-    )
-
-    {:noreply, socket}
-  end
-
-  def handle_event("select_video", %{"id" => id}, socket) do
-    if Media.selected?(socket.assigns.selected_videos, id) do
-      {:noreply, remove_gallery_media(socket, :video, id)}
-    else
-      {:noreply, add_gallery_media(socket, :video, id)}
-    end
-  end
-
-  def handle_event("edit_image", %{"id" => _id}, socket) do
-    {:noreply, socket}
-  end
-
   defp content_language(%{assigns: %{current_user: %{config: %{content_language: language}}}}), do: language
   defp content_language(_socket), do: Brando.Languages.default_language()
 
@@ -1011,117 +904,50 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     end
   end
 
-  defp put_object_config(socket, index, config) do
-    %{field: field, gallery_objects: gallery_objects} = socket.assigns
-
-    gallery = get_field(field.form.source, field.field)
-
-    slimmed_objects =
-      gallery.gallery_objects
-      |> Enum.with_index()
-      |> Enum.map(fn {obj, i} ->
-        obj_map = Brando.Galleries.slim_gallery_object(obj)
-        if i == index, do: Map.put(obj_map, :config, config), else: obj_map
-      end)
-
-    update_form_changeset(socket, %{config_target: gallery.config_target, gallery_objects: slimmed_objects})
-
-    updated_gallery_objects =
-      gallery_objects
-      |> Enum.with_index()
-      |> Enum.map(fn {obj, i} ->
-        if i == index, do: Map.put(obj, :config, config), else: obj
-      end)
-
-    socket
-    |> assign(:gallery_objects, updated_gallery_objects)
-    |> assign(:config_modal, nil)
-  end
-
-  defp add_gallery_media(socket, media_type, media_id, opts \\ []) do
-    %{gallery_objects: gallery_objects, current_user: current_user} = socket.assigns
-
-    {updated, selected_ids} = Media.add(gallery_objects, media_type, media_id, current_user)
-
-    if Keyword.get(opts, :notify_picker, true), do: Media.notify_picker(media_type, selected_ids)
-
-    commit_gallery(socket, updated, media_type, selected_ids)
-  end
-
-  defp remove_gallery_media(socket, media_type, media_id) do
-    %{gallery_objects: gallery_objects} = socket.assigns
-
-    {updated, selected_ids} = Media.remove(gallery_objects, media_type, media_id)
-    Media.notify_picker(media_type, selected_ids)
-
-    commit_gallery(socket, updated, media_type, selected_ids)
-  end
-
-  # The gallery may not exist yet — the first pick creates it, which is why the
-  # config target is derived from the owning schema rather than read off it.
-  # An add or a removal moves objects, so an open caption popover, which
-  # names its object by index, closes; `keep_text_editor: true` keeps it for
-  # a change that moves none.
-  defp commit_gallery(socket, gallery_objects, media_type, selected_ids, opts \\ []) do
-    %{field: field} = socket.assigns
-    gallery = Ecto.Changeset.get_field(field.form.source, field.field)
-
-    update_form_changeset(socket, %{
-      config_target:
-        (gallery && gallery.config_target) ||
-          Brando.Assets.ConfigTarget.serialize({"gallery", field.form.data.__struct__, field.field}),
-      gallery_objects: Media.slim(gallery_objects)
-    })
-
-    text_editor = if Keyword.get(opts, :keep_text_editor, false), do: socket.assigns[:text_editor]
-
-    assign(socket, [
-      {:gallery_objects, gallery_objects},
-      {:text_editor, text_editor},
-      {Media.selection_key(media_type), selected_ids}
-    ])
-  end
-
-  # `changeset` here belongs to whatever schema OWNS the gallery field, which
-  # for a nested gallery is a subform record, not the entry — so neither the
-  # entry form's id nor a replacement entry changeset can be derived from it.
-  # Ship the gallery and its path instead and let the entry form write it in
-  # (`Form.update(%{action: :put_gallery, ...})`), exactly as uploads do.
-  defp update_form_changeset(socket, new_gallery) do
-    %{field: field, path: path} = socket.assigns
-
-    send_update(BrandoAdmin.Components.Form,
-      id: entry_form_id(socket),
-      action: :put_gallery,
-      path: path,
-      key: field.field,
-      gallery: new_gallery
-    )
-  end
-
-  defp parse_index(value) when is_integer(value), do: value
-
-  defp parse_index(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {index, ""} -> index
-      _ -> nil
+  # `settings` by name, nil for one that goes back to the library's. Only those
+  # that change: a colleague can have changed another since.
+  defp put_config(socket, key, settings) do
+    with %{key: key, object: object} <- find(socket, key),
+         held = object_config(object),
+         changed when changed != %{} <- Map.reject(settings, fn {name, value} -> held[name] == value end) do
+      edit(socket, [{:put, key, %{config: changed}}])
+    else
+      _ -> socket
     end
   end
 
-  defp parse_index(_), do: nil
-
-  # `Primitives.input/1` threads the entry form component's own id down as `@form_id`
-  # (`form.ex`, `form_id={@id}`), so it is authoritative — no derivation needed.
-  #
-  # The fallback covers a gallery rendered outside that pipeline. It reads the
-  # ROOT segment of the form name ("page[items][0]" -> "page"), which is the
-  # entry's, and never the owning schema's — deriving from
-  # `changeset.data.__struct__` named `"<subrecord singular>_form"`, a component
-  # that is not mounted, which is how nested picker selections vanished.
-  defp entry_form_id(%{assigns: %{form_id: form_id}}) when is_binary(form_id), do: form_id
-
-  defp entry_form_id(%{assigns: %{field: field}}) do
-    root = field.form.name |> String.split("[", parts: 2) |> hd()
-    "#{root}_form"
+  defp click(socket, type, id, params) do
+    case Media.row(type, id, socket.assigns.current_user) do
+      {:ok, row} -> edit(socket, [{:click, row, params}])
+      _ -> socket
+    end
   end
+
+  # What was done to the pictures, for the form that has them
+  # (`Form.EntryRows.edit/3`)
+  defp edit(%{assigns: %{field: field, owner: owner}} = socket, ops) do
+    gallery = with {fields, key} <- owner, do: {fields, key, field.field}
+    send_update(Form, id: form_id(socket), action: :edit_rows, field: gallery || field.field, ops: ops)
+    socket
+  end
+
+  # A picture by its key or its name, or by its place among those drawn
+  defp find(socket, %{"key" => key}), do: find(socket, key)
+  defp find(socket, %{"index" => index}), do: find(socket, index)
+  defp find(%{assigns: %{placements: placements}}, index) when is_integer(index), do: Enum.at(placements, index)
+
+  defp find(%{assigns: %{placements: placements}} = socket, key) when is_binary(key) do
+    case Integer.parse(key) do
+      {index, ""} -> find(socket, index)
+      _ -> Enum.find(placements, &(key in [&1.key, &1.name]))
+    end
+  end
+
+  defp find(_, _), do: nil
+
+  # The entry's form. A gallery drawn by a component of the site's own can come
+  # without it: the root of the form's name ("page[items][0]") is the entry's.
+  defp form_id(%{assigns: %{form_id: form_id}}) when is_binary(form_id), do: form_id
+  defp form_id(%{assigns: %{parent_form_id: form_id}}) when is_binary(form_id), do: form_id
+  defp form_id(%{assigns: %{field: %{form: form}}}), do: "#{form.name |> String.split("[", parts: 2) |> hd()}_form"
 end

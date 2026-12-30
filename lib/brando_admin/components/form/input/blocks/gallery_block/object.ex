@@ -132,7 +132,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
         _ -> empty_tile(assigns.image_id)
       end
 
-    assigns = assign(assigns, tile: tile, editor_value: if(assigns.editing == :caption, do: caption, else: alt))
+    assigns =
+      assign(assigns,
+        tile: tile,
+        editor_value: if(assigns.editing == :caption, do: caption, else: alt),
+        text_uid: GalleryObjectOverride.uid(assigns.override)
+      )
 
     ~H"""
     <Tile.tile
@@ -144,8 +149,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       caption={@tile.caption}
       alt={@tile.alt}
       editing={@editing}
-      open_caption={open_text_editor(@placement_key, :caption, @myself)}
-      open_alt={open_text_editor(@placement_key, :alt, @myself)}
+      open_caption={open_text_editor(@text_uid, :caption, @myself)}
+      open_alt={open_text_editor(@text_uid, :alt, @myself)}
     >
       <:actions>
         <.object_actions
@@ -166,7 +171,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
           target={@myself}
           save_event="save_object_text"
           close_event="close_text_editor"
-          params={editor_params(@placement_key, @editing)}
+          params={%{uid: @text_uid, kind: @editing}}
         />
       </:editor>
     </Tile.tile>
@@ -217,11 +222,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
 
   defp open_text_editor(nil, _kind, _myself), do: nil
 
-  defp open_text_editor(key, kind, myself),
-    do: JS.push("open_text_editor", target: myself, value: editor_params(key, kind))
-
-  defp editor_params({type, id, placement}, kind),
-    do: %{type: type, id: id, placement: placement, kind: kind}
+  defp open_text_editor(uid, kind, myself),
+    do: JS.push("open_text_editor", target: myself, value: %{uid: uid, kind: kind})
 
   defp text_editor_kind(%{type: type, id: id, placement: placement, kind: kind}, {type, id, placement}), do: kind
   defp text_editor_kind(_text_editor, _placement_key), do: nil

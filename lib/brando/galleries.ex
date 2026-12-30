@@ -9,8 +9,10 @@ defmodule Brando.Galleries do
   import Ecto.Query
 
   alias Brando.Authorization.Boundary
+  alias Brando.Content.Usage
   alias Brando.Galleries.Gallery
   alias Brando.Users.User
+  alias Ecto.Changeset
 
   @type id :: binary | integer
   @type changeset :: changeset
@@ -121,6 +123,39 @@ defmodule Brando.Galleries do
   defp used_by?(schema, gallery_id, _except),
     do: Brando.Repo.one(from(s in schema, where: s.gallery_id == ^gallery_id, select: 1, limit: 1)) == 1
 
+  @doc """
+  `owner`, a changeset that clears its gallery `field` or puts another
+  gallery there. Ecto deletes the one it had, unless something else shows
+  that too (`Brando.Content.Usage.used_elsewhere?/3`): then the field alone
+  lets go of it.
+
+  This is decided in the write, with the gallery locked. So an entry that has
+  begun to show it since `owner` was made counts, and one that is about to
+  waits.
+  """
+  def keep_shared(%Changeset{data: data, changes: changes} = owner, field) do
+    case {Map.get(data, field), changes} do
+      {_, %{^field => %Changeset{action: :update}}} -> owner
+      {%Gallery{id: id}, %{^field => _}} -> Changeset.prepare_changes(owner, &let_go(&1, field, id))
+      _ -> owner
+    end
+  end
+
+  defp let_go(%Changeset{data: %schema{} = data} = owner, field, id) do
+    key = schema.__schema__(:association, field).owner_key
+    Brando.Repo.one(from(g in Gallery, where: g.id == ^id, select: g.id, lock: "FOR UPDATE"))
+
+    if Usage.used_elsewhere?(:gallery, id, {schema, key, data.id}) do
+      owner = %{owner | data: Map.put(data, field, nil)}
+
+      if match?(%{^field => %Changeset{action: :insert}}, owner.changes),
+        do: owner,
+        else: owner |> Changeset.delete_change(field) |> Changeset.put_change(key, nil)
+    else
+      owner
+    end
+  end
+
   @gallery_preloads [gallery_objects: [:image, video: [:thumbnail]]]
 
   @doc """
@@ -212,110 +247,6 @@ defmodule Brando.Galleries do
   silently dropped by a hand-rolled `Map.take` that forgot a field.
   """
   def slim_gallery_object(object), do: Map.take(object, @gallery_object_fields)
-
-  @doc """
-  Reconcile a gallery's objects as the changeset now holds them with the
-  previously-loaded media the editor already had.
-
-  The changeset is the source of truth for *which* objects a gallery holds, so
-  the gallery components must re-derive from it on every update — caching the
-  list in `assign_new` meant an external mutation (an upload delivered to the
-  entry form, a revision restore, a picker on a sibling component) never
-  reached the UI.
-
-  But re-deriving alone would blank every thumbnail: the objects only carry a
-  preloaded `:image` / `:video` while they come straight from the DB, and
-  `slim_gallery_object/1` strips the associations the moment anything writes
-  the list back through `put_assoc`. So an object that arrives without its
-  media borrows it from the previous list by media id, instead of costing a
-  query per render.
-
-  The changeset decides *which* objects the gallery holds. It does not
-  necessarily hold the freshest copy of the media itself — the editor refreshes
-  an image in place when Oban finishes processing it, and that refresh only
-  reaches the previously-loaded list. So the two copies are compared by
-  `updated_at` rather than by "which side happens to be loaded": picking the
-  loaded one would let a stale-but-loaded changeset copy silently revert a
-  just-processed image.
-
-  A tie keeps the *previously-loaded* copy, and that direction is load-bearing:
-  `updated_at` is `Ecto.Schema.timestamps()`' default `:naive_datetime`, i.e.
-  second precision. Upload → process → refresh routinely completes inside one
-  second, so the refreshed image and the changeset's snapshot of it compare
-  equal. Requiring a strict `:gt` there discarded the refresh and left the
-  thumbnail stuck on its spinner (`e2e tests/projects/projects.spec.js`, two
-  gallery uploads in the same second: the first object reverted to
-  `status: :unprocessed` the moment the second was delivered). A tie is no
-  evidence the changeset snapshot is newer, and the previously-loaded copy is
-  the only side that receives in-place refreshes.
-  """
-  def merge_loaded_media(objects, previous) when is_list(objects) and is_list(previous) do
-    Enum.map(objects, fn object ->
-      case Enum.find(previous, &same_media?(&1, object)) do
-        nil -> object
-        cached -> keep_fresher_media(object, cached)
-      end
-    end)
-  end
-
-  @doc """
-  Append a gallery object unless one for the same media is already present.
-
-  The upload-delivery path writes this list directly *and* updates the entry
-  changeset, which reaches the same component again through
-  `merge_loaded_media/2` — two writers, one event, no guaranteed ordering
-  between them. A plain `++` duplicates the object whenever the direct write
-  lands second.
-  """
-  def append_unique_media(gallery_objects, object) do
-    if Enum.any?(gallery_objects, &same_media?(&1, object)) do
-      gallery_objects
-    else
-      gallery_objects ++ [object]
-    end
-  end
-
-  defp keep_fresher_media(object, cached) do
-    object
-    |> keep_fresher_media(cached, :image)
-    |> keep_fresher_media(cached, :video)
-  end
-
-  defp keep_fresher_media(object, cached, key) do
-    if Brando.Utils.loaded_assoc?(cached, key) and
-         fresher?(Map.get(cached, key), Map.get(object, key)) do
-      Map.put(object, key, Map.get(cached, key))
-    else
-      object
-    end
-  end
-
-  # An absent or unloaded current side is always older. Equal timestamps keep
-  # the *candidate* (the previously-loaded copy) — see the second-precision note
-  # on `merge_loaded_media/2`. A tie writes back an equal term, so it still
-  # cannot churn the assign.
-  defp fresher?(_candidate, %Ecto.Association.NotLoaded{}), do: true
-  defp fresher?(_candidate, nil), do: true
-  defp fresher?(%{updated_at: nil}, _current), do: false
-  defp fresher?(_candidate, %{updated_at: nil}), do: true
-
-  defp fresher?(%{updated_at: candidate}, %{updated_at: current}),
-    do: NaiveDateTime.compare(candidate, current) != :lt
-
-  defp fresher?(_candidate, _current), do: false
-
-  defp same_media?(left, right) do
-    matches?(left, right, :image_id) or matches?(left, right, :video_id)
-  end
-
-  defp matches?(left, right, key) do
-    case {Map.get(left, key), Map.get(right, key)} do
-      {nil, _} -> false
-      {_, nil} -> false
-      {same, same} -> true
-      _ -> false
-    end
-  end
 
   @doc """
   Get gallery.

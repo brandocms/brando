@@ -85,7 +85,7 @@ export default (app) => {
     const label = select.querySelector(':scope > div > .select-label[data-select-preview="true"]')
     // The server uses the same escaping for this label. Custom slots opt out.
     if (label && option.dataset.selectLabel !== undefined) label.innerHTML = option.dataset.selectLabel
-    // Use the ordinary form change path, including field sync and LiveView's
+    // Use the ordinary form change path, including the edit session and LiveView's
     // pending-input protection. Respect inputs that opted out of publishing.
     for (const field of [origin, input]) {
       if (field?.getAttribute('phx-hook') === 'Brando.PublishInput') {

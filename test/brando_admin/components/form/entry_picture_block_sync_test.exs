@@ -9,7 +9,6 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
 
   import Phoenix.Component, only: [to_form: 1]
 
-  alias Brando.Blueprint.Forms, as: BlueprintForms
   alias Brando.Factory
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Block
@@ -322,28 +321,6 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
 
     defp row(form, id), do: Enum.find(form.assigns.form.source.changes.vars, &(&1.data.id == id))
 
-    test "a gallery put in a row after a removed row goes on the row shown", %{page: page, user: user} do
-      [removed, shown] = links = for id <- [2, 1], do: %Brando.SyncTest.ArticleAuthorLink{id: id, label: "Link #{id}"}
-      article = %Brando.SyncTest.Article{id: 1, author: %Brando.SyncTest.ArticleAuthor{id: 1, links: links}}
-
-      socket =
-        page
-        |> drawer_socket(user, :image, [], :cover, nil)
-        |> Component.assign(schema: Brando.SyncTest.Article, entry: article, singular: "article")
-        |> Component.assign(:form, to_form(Changeset.change(article)))
-
-      ops = [{:remove, "id-#{removed.id}"}]
-      {:ok, socket} = Form.update(%{action: :edit_rows, field: {:author, "id-1", :links}, ops: ops}, socket)
-      gallery = %Brando.Galleries.Gallery{config_target: "default", gallery_objects: []}
-
-      {:ok, form} =
-        Form.update(%{action: :put_gallery, path: [:author, :links, 0], key: :gallery, gallery: gallery}, socket)
-
-      rows = form.assigns.form.source.changes.author.changes.links
-      assert %Changeset{action: :replace} = Enum.find(rows, &(&1.data.id == removed.id))
-      assert %Changeset{} = Enum.find(rows, &(&1.data.id == shown.id)).changes.gallery
-    end
-
     # A path older than the rows (one removed since) names no row the form shows.
     test "clearing an image at a row the form no longer shows changes nothing", %{
       page: page,
@@ -546,149 +523,7 @@ defmodule BrandoAdmin.Components.Form.EntryPictureBlockSyncTest do
     end
   end
 
-  # The next `validate` casts onto the entry, so a remote image has to be on
-  # it too, or the form and the preview go back to the old one.
-  test "another editor's pick goes on the entry this editor's next change casts onto", ctx do
-    %{page: page, user: user, second: second} = ctx
-    socket = page |> form_socket(user, nil) |> Component.assign(sync_assigns())
-    changes = [%{field: :meta_image_id, value: second.id, assoc?: false, clock: {1, "remote"}}]
-
-    {:ok, form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-
-    assert form.assigns.entry.meta_image.id == second.id
-  end
-
-  defmodule UriLink do
-    use Ecto.Schema
-
-    schema "example_links" do
-      belongs_to :page, Brando.Pages.Page, foreign_key: :page_uri, references: :uri, type: :string
-    end
-  end
-
-  # A relation that references a column other than the primary key is
-  # loaded by that column.
-  test "another editor's pick of a relation by another column loads it by that column", ctx do
-    %{page: page, user: user} = ctx
-    link = %UriLink{id: 1, page_uri: page.uri, page: page}
-
-    socket =
-      page
-      |> form_socket(user, nil)
-      |> Component.assign(sync_assigns())
-      |> Component.assign(schema: UriLink, entry: link, singular: "uri_link")
-      |> Component.assign(:form, to_form(Changeset.change(link)))
-
-    target = Factory.insert(:page, creator: user, title: "Example Hotel")
-    changes = [%{field: :page_uri, value: target.uri, assoc?: false, clock: {1, "remote"}}]
-
-    {:ok, form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-
-    assert form.assigns.updated_entry_assocs.page.id == target.id
-  end
-
-  # The preview merges a relation this editor picked (a select with
-  # `update_relation`) over the entry, and otherwise preloads only a relation
-  # not loaded yet; another editor's pick replaces both.
-  for {held, page_parent} <- [{"one this editor picked", :not_loaded}, {"a loaded one", :loaded}] do
-    test "another editor's pick replaces #{held}", ctx do
-      %{page: page, user: user} = ctx
-      parent = Factory.insert(:page, creator: user, title: "Example Hotel")
-
-      {page, assocs} =
-        if unquote(page_parent) == :loaded, do: {%{page | parent: nil}, %{}}, else: {page, %{parent: nil}}
-
-      socket =
-        page
-        |> form_socket(user, nil)
-        |> Component.assign(sync_assigns())
-        |> Component.assign(:updated_entry_assocs, assocs)
-
-      changes = [%{field: :parent_id, value: parent.id, assoc?: false, clock: {1, "remote"}}]
-
-      {:ok, form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-
-      assert form.assigns.updated_entry_assocs.parent.id == parent.id
-    end
-  end
-
-  # A select with `update_relation` puts what its fetcher returns on the
-  # relation (preloads included); another editor's pick is fetched the same way.
-  test "another editor's pick of a relation a select sets is fetched by that select's fetcher", ctx do
-    %{page: page, user: user} = ctx
-    parent = Factory.insert(:page, creator: user, title: "Example Hotel")
-    test_pid = self()
-
-    fetcher = fn id ->
-      send(test_pid, {:fetched, id})
-      {:ok, %{Repo.get!(Brando.Pages.Page, id) | title: "Example Hotel, as fetched"}}
-    end
-
-    input = %BlueprintForms.Input{name: :parent_id, type: :select, opts: [update_relation: {:parent, fetcher}]}
-    blueprint = %BlueprintForms.Form{tabs: [%BlueprintForms.Tab{fields: [%BlueprintForms.Fieldset{fields: [input]}]}]}
-
-    socket =
-      page
-      |> form_socket(user, nil)
-      |> Component.assign(sync_assigns())
-      |> Component.assign(form_blueprint: blueprint, updated_entry_assocs: %{parent: nil})
-
-    changes = [%{field: :parent_id, value: parent.id, assoc?: false, clock: {1, "remote"}}]
-
-    {:ok, form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-
-    parent_id = to_string(parent.id)
-    assert_received {:fetched, ^parent_id}
-    assert form.assigns.updated_entry_assocs.parent.title == "Example Hotel, as fetched"
-  end
-
-  test "another editor's pick of a relation its fetcher cannot find leaves the relation empty", ctx do
-    %{page: page, user: user} = ctx
-    fetcher = &Brando.Pages.get_page!/1
-    input = %BlueprintForms.Input{name: :parent_id, type: :select, opts: [update_relation: {:parent, fetcher}]}
-    blueprint = %BlueprintForms.Form{tabs: [%BlueprintForms.Tab{fields: [%BlueprintForms.Fieldset{fields: [input]}]}]}
-
-    socket =
-      page
-      |> form_socket(user, nil)
-      |> Component.assign(sync_assigns())
-      |> Component.assign(form_blueprint: blueprint, updated_entry_assocs: %{parent: page})
-
-    changes = [%{field: :parent_id, value: page.id + 1_000_000, assoc?: false, clock: {1, "remote"}}]
-
-    {:ok, form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-
-    assert form.assigns.updated_entry_assocs.parent == nil
-  end
-
-  defp sync_assigns do
-    [
-      tiptap_epoch: "mounted-form",
-      dirty_fields: [],
-      synced_values: %{},
-      unshipped_fields: MapSet.new(),
-      replaced_values: %{},
-      held_remote: %{},
-      field_clocks: %{},
-      live_preview_active?: false,
-      # Stand in for the collections the transport carries
-      collection_fields: [:meta_image_id, :parent_id, :page_uri]
-    ]
-  end
-
-  # Another editor's pick arrives as the image's id (`apply_remote/2`); the
-  # block reads the relation, so that is what it gets.
-  test "another editor's pick moves the block's preview to it", ctx do
-    %{page: page, user: user, second: second} = ctx
-    block = block_socket(page)
-    socket = page |> form_socket(user, nil) |> Component.assign(sync_assigns())
-
-    changes = [%{field: :meta_image_id, value: second.id, assoc?: false, clock: {1, "remote"}}]
-
-    {:ok, _form} = Form.update(%{event: "apply_remote_field_changes", changes: changes}, socket)
-
-    assert block |> deliver_to_block() |> preview_src() =~ "second.jpg"
-  end
+  defp sync_assigns, do: [tiptap_epoch: "mounted-form", dirty_fields: [], live_preview_active?: false]
 
   test "removing the image clears the block's preview", ctx do
     %{page: page, user: user} = ctx

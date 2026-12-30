@@ -5,7 +5,7 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   An editor with the entry open in two of their own tabs would edit it in
   both: the stale tab misses what the other saved, and its save or recovery
   copy can put old values back. Other editors' tabs are not concerned: they
-  sync as editors do (`Brando.EditSession`, the form's field sync).
+  sync as editors do (`Brando.EditSession`).
 
   ## Claims
 
@@ -375,8 +375,8 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   def handle_event("brando_tab_claim", _params, socket), do: {:halt, claim(socket)}
   def handle_event(_event, _params, socket), do: {:cont, socket}
 
-  # Another tab claimed: the form stops editing, ships what it changed and
-  # hands its recovery copy to `to` (`Form`, `event: "tab_release"`).
+  # Another tab claimed: the form stops editing and hands its recovery copy
+  # to `to` (`Form`, `event: "tab_release"`).
   defp release(socket, to) do
     send_update(BrandoAdmin.Components.Form, id: form_id(socket), event: "tab_release", to: to)
     socket

@@ -437,7 +437,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc """
   Another of the editor's tabs takes over. This tab captures once more,
   what the browser has included, and hands the copy to that tab (`to`),
-  naming the `fields` it changed that the field sync doesn't carry (typed
+  naming the `fields` it changed that the edit session doesn't hold (typed
   values that didn't cast);
   without recovery, or when the capture does not come back within
   three seconds, it hands over the copy as it is (`release_timeout/2`).

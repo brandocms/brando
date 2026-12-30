@@ -62,18 +62,6 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
     await(fn -> Ecto.Changeset.get_field(form_source(view), :subtitle) == html end)
   end
 
-  test "a legacy scalar shipment cannot inject a value into the document", %{conn: conn, note: note} do
-    view = open(conn, note, nil)
-    other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-    change = %{field: :subtitle, value: @unsafe, assoc?: false, clock: {System.os_time(:millisecond), "other"}}
-
-    send(view.pid, {:fields_shipped, %{changes: [change], clocks: nil, user_id: other.id, tab: "other", to: nil}})
-    settle(view)
-    assert Ecto.Changeset.get_field(form_source(view), :subtitle) == "Stored"
-    pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(note))
-    refute Map.has_key?(Brando.EditSession.text(pid, :values), :subtitle)
-  end
-
   defp form_source(view) do
     {components, _, _} = :sys.get_state(view.pid).components
 
