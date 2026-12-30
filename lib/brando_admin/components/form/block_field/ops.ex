@@ -2484,14 +2484,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # ones it had. Rows it took out take what was changed in them along.
   defp mark_field(marks, _path, _value, _was, _diff, nil), do: marks
 
-  defp mark_field(marks, path, {:list, _before, _after_list} = value, _was, diff, by),
-    do: marks |> mark_list(path, value, by) |> only_held(diff)
+  defp mark_field(marks, path, {:list, _before, _after_list} = value, was, diff, by),
+    do: marks |> mark_started(path, was, by) |> mark_list(path, value, by) |> only_held(diff)
 
   defp mark_field(marks, path, _value, was, _diff, {:merged, _} = by), do: mark_merged(marks, path, was, by)
 
   defp mark_field(marks, path, value, _was, _diff, by) do
     address = Authors.address(path)
     marks |> Authors.put(address, by) |> mark_rows_set(address, value, by)
+  end
+
+  # The gallery that a ref's first picture starts (`key_changes/6`) is there by
+  # whoever put that in
+  defp mark_started(marks, path, was, by) do
+    with {above, [{:map, "gallery", %{"id" => nil}}, "gallery_objects"]} <- Enum.split(path, -2),
+         address = Authors.address(above) ++ ["gallery"],
+         false <- match?({:ok, %{}}, fetch_part(was, address)) do
+      Authors.put(marks, address, by)
+    else
+      _ -> marks
+    end
   end
 
   # A list set whole has its new rows from whoever set it, also when it is
