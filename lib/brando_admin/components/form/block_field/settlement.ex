@@ -111,8 +111,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   The others' work is left out: they can have changed it since. So is what
   somebody has saved over since, unless it is among the `unconfirmed` operations,
   by id: whoever saved had any other in front of them. A new block, or an added
-  row, is everybody's who has work in it. What is kept of removed blocks and rows
-  is not told apart.
+  row, is everybody's who has work in it, and is there whole: the session would
+  take a hollow one (`OwnWork`) for the block. What is kept of removed blocks and
+  rows is not told apart.
   """
   @spec work_of(Ops.t(), term(), {[struct()], [struct()]}, [term()]) :: Ops.t()
   def work_of(%Ops{} = state, author_id, {loaded, rows}, unconfirmed) do

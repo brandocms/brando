@@ -810,12 +810,15 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   write added. A block's lists of rows (refs, vars, table rows) merge by row in such a
   carry, and a field op made before it takes the saved rows as its list, not the names its
   editor saw: either way a row the write added stays. If the session
-  dies, each replica rejoins with what it holds and the session CARRIES that onto its
-  state (`Data.join/6` → `{:merged, conflicts}`) — never resend only pending ops. Table
-  rows are whole in a diff after a list op, so there the replica's confirmed rows go
-  under the session's and its pending changes to them are made again
-  (`Ops.carry/4`, `:unconfirmed`). A field that can't join (`edit_session: :failed`) applies no op,
-  is inert and stops a save. `open_again/1` joins with what it holds when something is to go in it
+  dies, each replica rejoins with what it holds. A session that begins takes all of it.
+  One that has the field already CARRIES the joiner's own work alone onto its state
+  (`Data.join/6` → `{:merged, conflicts}`, `Settlement.work_of/4`): the joiner's values win
+  there, and what it holds of the others' is older than what they have. Never resend only
+  pending ops. Table rows are whole in a diff after a list op, so there the replica's own
+  rows go under the session's and its pending changes to them are made again
+  (`Ops.carry/4`, `:unconfirmed`). A rejoin reads the rows again: a save of a text doesn't
+  show in what the join compares. A field that can't join (`edit_session: :failed`) applies no op,
+  is inert and stops a save. `open_again/1` tries the same rejoin when something is to go in it
   or it is to be saved. The session keeps the row names of the blocks a
   joiner can still name as they were, for events made before the join: those its first
   save wrote (`:wrote`), and those it had loaded with other rows than the session's. The

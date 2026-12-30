@@ -1960,14 +1960,8 @@ defmodule Brando.EditSession do
 
   defp do_join(session, pid, field, base, held, opts) do
     rebase? = opts[:rebase] == true
-    # Someone who may not change the entry brings nothing into the session,
-    # not even through a rejoin with work it holds.
-    {held, held_base} = if opts[:read_only], do: {base, base}, else: {held, opts[:held_base] || base}
-
     before = Data.state(session.data, field)
-    # Everybody's work is for a session that begins with it. One that went on
-    # without the joiner can have newer from the others.
-    held = if before && opts[:own] && !opts[:read_only], do: opts[:own], else: held
+    {held, held_base} = brought(held, base, before, opts)
 
     case Data.join(session.data, field, base, held, held_base, opts) do
       {result, data} when result in [:seeded, :joined] ->
@@ -1992,6 +1986,18 @@ defmodule Brando.EditSession do
 
       {:mismatch, data} ->
         {{:error, :base_mismatch}, %{session | data: data}}
+    end
+  end
+
+  # Someone who may not change the entry brings nothing into the session,
+  # not even through a rejoin with work it holds. Everybody's work is for a
+  # session that begins with it: one that went on without the joiner can have
+  # newer from the others.
+  defp brought(held, base, before, opts) do
+    cond do
+      opts[:read_only] -> {base, base}
+      before && opts[:own] -> {opts[:own], opts[:held_base] || base}
+      true -> {held, opts[:held_base] || base}
     end
   end
 
