@@ -862,7 +862,8 @@ defmodule Brando.Revisions do
   `user` who is not a superuser, the fields only a superuser sets
   (`Brando.Authorization.Catalog.superuser_only_fields/1`, a fragment's
   `wrapper`) and those a form locks (`form`, or any of the schema's that none
-  offers unlocked: `LockedFields.held_keys/2`) stay as the entry has them now.
+  offers unlocked: `LockedFields.held_keys/2`) stay as the entry has them now,
+  and a row's are as a save by `user` gives them (`LockedFields.hold_rows/4`).
   """
   @spec restore_params(struct(), struct(), term(), struct() | nil) :: map()
   def restore_params(revision_entry, current_entry, user, form \\ nil),
@@ -927,8 +928,9 @@ defmodule Brando.Revisions do
   # trash form, and an entry there must not take back the names it freed.
   #
   # A superuser's fields (a fragment's `wrapper`) and those a form locks
-  # (`LockedFields.held_keys/2`, of `form` when one is restoring) restore only
-  # for a superuser: anyone else restores the rest, which they may write.
+  # (`LockedFields.held_keys/2`, of `form` when one is restoring), its rows'
+  # too, restore only for a superuser: anyone else restores the rest, which
+  # they may write.
   defp prepare_restore_params(target_entry, current_entry, publish?, user, form) do
     params =
       target_entry
@@ -938,7 +940,7 @@ defmodule Brando.Revisions do
       |> drop_obfuscated_if_trashed(target_entry)
       |> drop_obfuscated_if_trashed(current_entry)
       |> drop_superuser_fields(current_entry, user)
-      |> drop_locked_fields(current_entry, user, form)
+      |> hold_locked_fields(current_entry, user, form)
       |> name_collections_by_id(current_entry)
       |> keep_missing_belongs_to(current_entry)
 
@@ -992,8 +994,10 @@ defmodule Brando.Revisions do
     end
   end
 
-  defp drop_locked_fields(params, %schema{}, user, form) do
-    if superuser?(user), do: params, else: Map.drop(params, LockedFields.held_keys(schema, form))
+  defp hold_locked_fields(params, %schema{} = entry, user, form) do
+    if superuser?(user),
+      do: params,
+      else: params |> Map.drop(LockedFields.held_keys(schema, form)) |> LockedFields.hold_rows(schema, form, entry)
   end
 
   defp superuser?(nil), do: false

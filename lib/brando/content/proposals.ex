@@ -4454,6 +4454,11 @@ defmodule Brando.Content.Proposals do
         {key, Baseline.source(undo, receipt, key, entry, operations)}
       end
 
+    befores = for {key, {:ok, source}} <- sources, do: Map.merge(entries[key], source)
+
+    if Enum.any?(operations, fn op -> Enum.any?(befores, &writes_locked_rows?(op, &1, user)) end),
+      do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
+
     if Enum.any?(sources, &match?({_key, {:error, {:newer_format, _}}}, &1)),
       do:
         Error.fail!(
@@ -4485,6 +4490,14 @@ defmodule Brando.Content.Proposals do
     do: Enum.any?(answered_keys(op), &locked_unit?(schema, &1, user))
 
   defp writes_locked?(_op, _user), do: false
+
+  # A locked input in the entry's rows, which `before` has as they were
+  defp writes_locked_rows?(%SetFields{target: {schema, id}, fields: fields}, %schema{id: id} = before, user),
+    do:
+      LockedFields.writes_held_rows?(EntryFields.params(schema, fields), schema, before) and
+        not Boundary.superuser?(user)
+
+  defp writes_locked_rows?(_op, _before, _user), do: false
 
   defp undo_entry!({"new:" <> ref, schema, entry_id}, _entries, _sources, receipt, user) do
     case receipt.mappings["translations"][ref] do

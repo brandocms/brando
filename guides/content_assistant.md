@@ -651,9 +651,10 @@ Undo puts back every entry or none, and nothing is changed when it is refused:
 
 Only the person who applied a proposal can undo it, with the permissions to
 change and restore its entries. If it set or translated a field the forms lock,
-undoing it takes the role that may change that field. What is kept for undo is
-never shown. It is deleted when the proposal is undone, when an entry it
-changed is deleted for good, and with its site or environment.
+or set a locked input in a subform's row, undoing it takes the role that may
+change that field. What is kept for undo is never shown. It is deleted when the
+proposal is undone, when an entry it changed is deleted for good, and with its
+site or environment.
 
 ## Limits
 

@@ -24,7 +24,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   date, date-time or color input's.
 
   A writer past the form (a transfer bundle, a stored revision) holds the same
-  fields for anyone but a superuser (`held_keys/2`, `hold/3`).
+  fields for anyone but a superuser (`held_keys/2`, `hold/3`). A stored revision
+  holds the locked inputs of the entry's rows too (`hold_rows/4`).
 
   A locked `:slug` input whose value is empty is filled in from its source
   on the server (`derive_slugs/5`), as the browser's Slug hook fills in an
@@ -187,6 +188,88 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   @doc """
+  Atom-keyed `params` for `entry`, a stored version's, with the locked inputs of
+  its rows as a save by anyone but a superuser gives them (`lock_row_params/5`).
+  Which those are goes by `form` as in `held_keys/2`. A row changed here has
+  string keys.
+  """
+  @spec hold_rows(map(), module(), struct() | nil, struct()) :: map()
+  def hold_rows(params, schema, form, entry) do
+    for %{subform: %{name: name}} = locked <- held_subforms(schema, form), is_map_key(params, name), reduce: params do
+      params -> Map.update!(params, name, &(&1 |> string_keys() |> lock_params(locked, entry)))
+    end
+  end
+
+  @doc """
+  Whether string-keyed `params` for `entry` give a locked input of its rows, one
+  `hold_rows/4` holds without a form, another value than it does.
+  """
+  @spec writes_held_rows?(map(), module(), struct()) :: boolean()
+  def writes_held_rows?(params, schema, entry) do
+    Enum.any?(held_subforms(schema, nil), fn %{subform: %{name: name}} = locked ->
+      stored = stored_row(locked, entry)
+
+      params
+      |> Map.get(to_string(name))
+      |> List.wrap()
+      |> Enum.any?(&(is_map(&1) and writes_held?(string_keys(&1), stored, locked, entry)))
+    end)
+  end
+
+  defp writes_held?(row, stored, %{locked: inputs, related: related} = locked, entry) do
+    stored = stored.(row)
+    held = lock_param_row(row, stored, locked, entry)
+
+    Enum.any?(inputs, fn %{name: name} ->
+      key = row_key(related, name)
+      param = to_string(key || name)
+
+      is_map_key(row, param) and
+        (key == nil or
+           cast_value(related, key, row[param]) !=
+             cast_value(related, key, Map.get(held, param, stored && Map.get(stored, key))))
+    end)
+  end
+
+  defp cast_value(_related, _key, value) when value in [nil, ""], do: nil
+
+  defp cast_value(related, key, value),
+    do: with({:ok, value} <- Ecto.Type.cast(related.__schema__(:type, key), value), do: value)
+
+  defp string_keys(rows) when is_list(rows), do: Enum.map(rows, &string_keys/1)
+  defp string_keys(%{} = row), do: Map.new(row, fn {key, value} -> {to_string(key), value} end)
+  defp string_keys(value), do: value
+
+  # The locked inputs in rows that some form locks and none offers unlocked, and
+  # those `form` locks, as `form` or else the first form to lock one gives it
+  defp held_subforms(schema, form) do
+    forms = forms(schema)
+
+    offered =
+      for form <- forms,
+          %{name: name, sub_fields: inputs, superuser_fieldset: false} <- inputs(form),
+          input <- inputs,
+          not locked_input?(input, false),
+          do: {name, input.name}
+
+    own = if form, do: locked_subforms(schema, form, false), else: []
+
+    held =
+      for form <- forms,
+          %{subform: %{name: name}, locked: inputs} = locked <- locked_subforms(schema, form, false),
+          do: %{locked | locked: Enum.reject(inputs, &({name, &1.name} in offered))}
+
+    Enum.reduce(own ++ held, [], fn %{subform: %{name: name}, locked: inputs} = locked, held ->
+      taken = for %{subform: %{name: ^name}, locked: inputs} <- held, input <- inputs, do: input.name
+
+      case Enum.reject(inputs, &(&1.name in taken)) do
+        [] -> held
+        inputs -> [%{locked | locked: inputs} | held]
+      end
+    end)
+  end
+
+  @doc """
   `params` (after `hold/3`) with a slug for each locked `:slug` input of
   `schema`'s forms that `changeset`, cast from them, leaves empty
   (`derive_slugs/5`). Cast again when it differs.
@@ -281,28 +364,36 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  # The row the cast will update, as `lock_subform/3` reads it
-  defp lock_params(row, %{kind: :one, related: related} = locked, entry) when is_map(row) do
-    stored = Map.get(entry, locked.subform.name)
+  defp lock_params(rows, locked, entry) when is_map(rows) or is_list(rows) do
+    stored = stored_row(locked, entry)
+    lock = fn row -> if is_map(row), do: lock_param_row(row, stored.(row), locked, entry), else: row end
 
-    if is_struct(stored, related) and
-         (locked.on_replace == :update or related.__schema__(:primary_key) == [] or
-            Enum.map(row_id(stored, related), &to_param/1) == param_id(row, related)),
-       do: lock_param_row(row, stored, locked, entry),
-       else: lock_param_row(row, nil, locked, entry)
-  end
-
-  defp lock_params(rows, %{kind: :many} = locked, entry) when is_map(rows) or is_list(rows) do
-    stored = for {id, {:saved, row}} <- stored_rows(entry, locked), into: %{}, do: {Enum.map(id, &to_param/1), row}
-
-    lock = fn row ->
-      if is_map(row), do: lock_param_row(row, Map.get(stored, param_id(row, locked.related)), locked, entry), else: row
+    cond do
+      locked.kind == :one -> lock.(rows)
+      is_list(rows) -> Enum.map(rows, lock)
+      true -> Map.new(rows, fn {index, row} -> {index, lock.(row)} end)
     end
-
-    if is_list(rows), do: Enum.map(rows, lock), else: Map.new(rows, fn {index, row} -> {index, lock.(row)} end)
   end
 
   defp lock_params(rows, _locked, _entry), do: rows
+
+  # Finds the row of `entry` the cast will update from a row's params, as
+  # `lock_subform/3` reads it
+  defp stored_row(%{kind: :one, related: related} = locked, entry) do
+    stored = Map.get(entry, locked.subform.name)
+
+    fn row ->
+      if is_struct(stored, related) and
+           (locked.on_replace == :update or related.__schema__(:primary_key) == [] or
+              Enum.map(row_id(stored, related), &to_param/1) == param_id(row, related)),
+         do: stored
+    end
+  end
+
+  defp stored_row(%{kind: :many, related: related} = locked, entry) do
+    stored = for {id, {:saved, row}} <- stored_rows(entry, locked), into: %{}, do: {Enum.map(id, &to_param/1), row}
+    &Map.get(stored, param_id(&1, related))
+  end
 
   defp param_id(row, related),
     do: Enum.map(related.__schema__(:primary_key), &(row |> Map.get(to_string(&1)) |> to_param()))

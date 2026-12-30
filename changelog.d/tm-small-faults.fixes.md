@@ -7,3 +7,5 @@
 - A `:color`, `:date` or `:datetime` input with a `default:` stays empty once its value is cleared, also when the entry is opened anew. The default is for a new entry or row, and no longer shown in, and stored by, one that was saved without a value.
 
 - The color picker shows whole in a short inline table, where the table's frame cut it off, and stays within the screen.
+
+- Activating a revision, by hand or on a schedule, or undoing a proposal no longer lets anyone but a superuser change an input that is locked (`readonly:` or `disabled:`) in a subform's rows.

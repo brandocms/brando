@@ -43,8 +43,11 @@ keeps it, and shows as behind its module until it is resolved. A revision that w
 block of a module in the trash is not activated: the message names the module and the block. Neither
 is one holding a block that is gone, or that belongs to another entry by now.
 
-For anyone but a superuser, a field the form locks keeps its value when a revision is activated or
-loaded as a working copy, whatever the snapshot holds; the rest of the revision restores.
+For anyone but a superuser, a field the form locks, and a locked input in a subform's row, keeps its
+value when a revision is activated or loaded as a working copy, whatever the snapshot holds; the rest of
+the revision restores. A row that has been removed since comes back as a new one: its locked inputs get
+what they do in a row added in the form. A scheduled revision goes by the rights of whoever scheduled
+it, as they are when it is activated.
 
 Ordinary successful context saves capture revisions synchronously. There is one active revision per entry; storing
 an inactive working copy leaves the active marker where it was.
