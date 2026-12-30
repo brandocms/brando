@@ -207,6 +207,20 @@ defmodule Brando.Authorization.Boundary do
   end
 
   @doc """
+  Whether `actor`, as stored now, may change what a form open on `entry` holds:
+  update the entry or, while it has no id, create one. A new entry has no
+  creator yet, so a record policy can say nothing about it: the content type is
+  asked for, as `editor_access/2` does.
+  """
+  def may_edit?(actor, %schema{id: nil}) do
+    authorize(actor, :create, schema) == :ok
+  rescue
+    _ -> false
+  end
+
+  def may_edit?(actor, entry), do: may_update?(actor, entry)
+
+  @doc """
   Current permissions for one editor operation. All the field decisions
   use the same read of the account. Record policies see the scoped row
   as it is now, including changes made since the editor was opened.
