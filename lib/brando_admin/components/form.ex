@@ -8825,7 +8825,7 @@ defmodule BrandoAdmin.Components.Form do
     {input, for({address, value} <- TypedInput.edits(input), do: {address, value, %{stamp.stream => stamp.sequence}})}
   end
 
-  defp with_edits(_socket, input, _entries), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
+  defp with_edits(_socket, input, _entries), do: {input, [BlockField.PageInput.apart(input.field, input.form, input)]}
 
   defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
     do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()

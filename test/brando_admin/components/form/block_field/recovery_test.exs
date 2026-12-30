@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.PageInput
   alias BrandoAdmin.Components.Form.BlockField.Recovery
 
   @ann {1, "default"}
@@ -193,16 +194,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     test "typing in one of two variables with one key is never put in the other" do
       params = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]}
       path = ~w(block vars 1 value)
-      assert {:ok, [{"vars", {"id", "2"}}, "value"], _path} = Recovery.input_path(path, [%{"id" => "2"}], params)
+      assert {:ok, [{"vars", {"id", "2"}}, "value"], _path} = PageInput.input_path(path, [%{"id" => "2"}], params)
 
       # Neither has an ID in a block that isn't saved
       unsaved = %{"vars" => [%{"key" => "photo"}, %{"key" => "photo"}]}
-      assert Recovery.input_path(path, [%{"key" => "photo"}], unsaved) == :error
+      assert PageInput.input_path(path, [%{"key" => "photo"}], unsaved) == :error
       # nor one of them, where it is the saved one that would be found
       one_saved = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"key" => "photo"}]}
-      assert Recovery.input_path(path, [%{"key" => "photo"}], one_saved) == :error
+      assert PageInput.input_path(path, [%{"key" => "photo"}], one_saved) == :error
       input = %{path: path, rows: [%{"key" => "photo"}], value: "Ann", stamp: %{stream: "s", sequence: 1}}
-      assert {["blocks", "blocks", "a"], value, _streams} = Recovery.apart("blocks", "a", input)
+      assert {["blocks", "blocks", "a"], value, _streams} = PageInput.apart("blocks", "a", input)
       rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
       assert {_state, ["a"]} = again(%{"a" => value}, rows)
     end

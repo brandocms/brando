@@ -773,7 +773,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp by_address(edits) do
     for {address, same} <- Enum.group_by(edits, &elem(&1, 0)) do
       Enum.reduce(same, fn {_address, value, streams}, {_same, held, known} ->
-        {address, BlockField.Recovery.join(held, value), Map.merge(known, streams)}
+        {address, BlockField.PageInput.join(held, value), Map.merge(known, streams)}
       end)
     end
   end

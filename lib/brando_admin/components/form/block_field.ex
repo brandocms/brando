@@ -126,6 +126,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Outline
+  alias BrandoAdmin.Components.Form.BlockField.PageInput
   alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
@@ -698,7 +699,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         case take.(socket, input) do
           {:ok, socket} -> {socket, apart}
           {:apart, edit} -> {socket, [{input, [edit]} | apart]}
-          :gone -> {socket, [{input, [Recovery.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
+          :gone -> {socket, [{input, [PageInput.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
         end
       end)
 
@@ -2543,8 +2544,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp take_input(socket, %{uid: uid, list: {list, _drawn}} = input) do
     with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
          {:ok, params} <- block_params(socket, uid) do
-      change = input |> TypedInput.rows_left() |> Recovery.rows_left(params)
-      {:ok, put_input(socket, uid, [list], Recovery.rows_change(change, params), input)}
+      change = input |> TypedInput.rows_left() |> PageInput.rows_left(params)
+      {:ok, put_input(socket, uid, [list], PageInput.rows_change(change, params), input)}
     else
       true -> {:ok, socket}
       _ -> :gone
@@ -2554,7 +2555,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # An input of a page that is back: the field it names, and its value there
   defp take_input(socket, %{uid: uid} = input) do
     with {:ok, params} <- block_params(socket, uid),
-         {:ok, address, path} <- Recovery.input_path(input.path, input.rows, params) do
+         {:ok, address, path} <- PageInput.input_path(input.path, input.rows, params) do
       cond do
         Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
           {:ok, socket}
@@ -2563,7 +2564,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           {:ok, socket}
 
         shared_text?(socket, uid, path) ->
-          {:apart, Recovery.apart(socket.assigns.block_field, uid, address, input, params)}
+          {:apart, PageInput.apart(socket.assigns.block_field, uid, address, input, params)}
 
         true ->
           {:ok, put_input(socket, uid, path, input.value, input)}
