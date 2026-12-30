@@ -7,6 +7,7 @@ defmodule Brando.Content.Transfer.EntryCodec do
   alias Brando.Content.Transfer.{Catalog, Dependencies, Error, Portable}
   alias Brando.Drafts.Params
   alias Brando.Repo
+  alias Ecto.Association.NotLoaded
 
   @system ~w(id uid creator_id updated_by_id inserted_at updated_at edited_at content_modified_at deleted_at marked_as_deleted password password_confirmation password_hash)a
   @media %{
@@ -46,45 +47,113 @@ defmodule Brando.Content.Transfer.EntryCodec do
     preload(entry)
   end
 
-  def preload(entry, depth \\ 0)
+  @doc """
+  `entry` with everything it owns, as deep as that goes: its blocks, its galleries
+  and its rows, and the records of a many-to-many. A relation is read once for all
+  the rows of a level that have it, however many they are.
 
-  def preload(_, depth) when depth > 20,
+  What is loaded stays as it is. A stored version can lack a relation its schema has
+  got since (`Brando.EntryDocument`): that has nothing to load. Takes a list of
+  entries of one schema too.
+  """
+  def preload(entries) when is_list(entries), do: preload_rows(entries, 0)
+  def preload(entry), do: [entry] |> preload_rows(0) |> hd()
+
+  defp preload_rows([], _depth), do: []
+
+  defp preload_rows(_rows, depth) when depth > 20,
     do: Error.fail!(dgettext("content_transfer", "Owned entry content exceeds 20 nested levels."))
 
-  # A stored version can lack a relation its schema has got since
-  # (`Brando.EntryDocument`): that has nothing to load
-  def preload(entry, depth) do
-    schema = entry.__struct__
-
-    blocks =
-      if function_exported?(schema, :__blocks_fields__, 0),
-        do: Enum.filter(Brando.Content.BlockPreloads.for_schema(schema), fn {name, _} -> is_map_key(entry, name) end),
-        else: []
-
-    entry = Repo.preload(entry, blocks)
+  defp preload_rows([%schema{} | _] = rows, depth) do
+    associations = schema.__schema__(:associations)
+    owned = for {name, _related, _owner_key} <- owned(schema), do: name
+    collections = for {name, _, _, :many} <- references(schema), do: name
 
     galleries =
-      for name <- schema.__schema__(:associations),
-          is_map_key(entry, name),
-          Map.get(schema.__schema__(:association, name), :related) == Brando.Galleries.Gallery,
-          do: {name, :gallery_objects}
+      Enum.filter(associations, &(Map.get(schema.__schema__(:association, &1), :related) == Brando.Galleries.Gallery))
 
-    entry = Repo.preload(entry, galleries)
-    collections = for {name, _, _, :many} <- references(schema), is_map_key(entry, name), do: name
-    entry = Repo.preload(entry, collections)
+    blocks =
+      if function_exported?(schema, :__blocks_fields__, 0), do: Brando.Content.BlockPreloads.for_schema(schema), else: []
 
-    for {name, _related, _owner_key} <- owned(schema), is_map_key(entry, name), reduce: entry do
-      acc ->
-        acc = if name in schema.__schema__(:associations), do: Repo.preload(acc, name), else: acc
+    relations = blocks ++ galleries ++ collections ++ Enum.filter(owned, &(&1 in associations))
+    rows = Enum.reduce(relations, rows, &load(&2, &1))
+    rows = Enum.reduce(galleries, rows, &map_rows(&2, &1, fn galleries -> load(galleries, :gallery_objects) end))
+    Enum.reduce(owned, rows, &map_rows(&2, &1, fn rows -> preload_rows(rows, depth + 1) end))
+  end
 
-        value =
-          case Map.get(acc, name) do
-            nil -> nil
-            values when is_list(values) -> Enum.map(values, &preload(&1, depth + 1))
-            value -> preload(value, depth + 1)
-          end
+  defp load([], _preload), do: []
 
-        Map.put(acc, name, value)
+  # Only for the rows that don't have it: in a list, Ecto gives what one row has
+  # loaded to the others with the same key, and to all without one, which new rows
+  # are. It reads all of them from where the first one is, so each site's go by
+  # themselves.
+  defp load(rows, preload) do
+    name = with {name, _query} <- preload, do: name
+    preload = with name when is_atom(name) <- preload, do: in_order(hd(rows), name)
+
+    loaded =
+      rows
+      |> Enum.filter(&match?(%{^name => %NotLoaded{}}, &1))
+      |> Enum.chunk_by(&prefix/1)
+      |> Enum.flat_map(&Repo.preload(&1, [preload]))
+
+    {rows, []} =
+      Enum.map_reduce(rows, loaded, fn
+        %{^name => %NotLoaded{}}, [row | loaded] -> {row, loaded}
+        row, loaded -> {row, loaded}
+      end)
+
+    rows
+  end
+
+  defp prefix(%{__meta__: %{prefix: prefix}}), do: prefix
+  defp prefix(_embed), do: nil
+
+  # One query reads the rows of many records, and gives those of each in any order
+  # where the relation names none (as `EntryDocument.complete/1` sorts them)
+  defp in_order(%schema{}, name) do
+    case schema.__schema__(:association, name) do
+      %{cardinality: :many, preload_order: order, queryable: queryable, related: related}
+      when order in [[], [asc: :sequence]] ->
+        order = Enum.filter([:sequence], &(&1 in related.__schema__(:fields))) ++ related.__schema__(:primary_key)
+        {name, from(row in queryable, order_by: ^order)}
+
+      _ ->
+        name
+    end
+  end
+
+  @doc """
+  `records` with what `fun` makes of all the rows they have in `name`, given to it
+  as one list. Records without the key, or that don't have it loaded, stay.
+  """
+  @spec map_rows([struct()], atom(), ([struct()] -> [struct()])) :: [struct()]
+  def map_rows(records, name, fun) do
+    rows = records |> Enum.flat_map(&List.wrap(rows(&1, name))) |> fun.()
+
+    {records, []} =
+      Enum.map_reduce(records, rows, fn record, rows ->
+        case rows(record, name) do
+          nil ->
+            {record, rows}
+
+          held when is_list(held) ->
+            {held, rows} = Enum.split(rows, length(held))
+            {Map.put(record, name, held), rows}
+
+          _row ->
+            {Map.put(record, name, hd(rows)), tl(rows)}
+        end
+      end)
+
+    records
+  end
+
+  defp rows(record, name) do
+    case record do
+      %{^name => %NotLoaded{}} -> nil
+      %{^name => rows} -> rows
+      _ -> nil
     end
   end
 
@@ -471,7 +540,7 @@ defmodule Brando.Content.Transfer.EntryCodec do
     ]
   end
 
-  def records(%Ecto.Association.NotLoaded{}), do: []
+  def records(%NotLoaded{}), do: []
 
   def records(entry) do
     children =
@@ -489,7 +558,10 @@ defmodule Brando.Content.Transfer.EntryCodec do
 
   @doc "`Brando.Drafts.Params.snapshot/1` of `entry` with the rows and records it owns, as `fingerprint/1` digests it."
   def snapshot(entry) do
-    Enum.reduce(owned(entry.__struct__), Params.snapshot(entry), fn {name, _, _}, acc ->
+    owned = owned(entry.__struct__)
+    fields = Map.drop(entry, Enum.map(owned, &elem(&1, 0)))
+
+    Enum.reduce(owned, Params.snapshot(fields), fn {name, _, _}, acc ->
       value =
         case Map.get(entry, name) do
           nil -> nil

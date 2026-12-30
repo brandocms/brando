@@ -1,0 +1,1 @@
+- Saving, restoring, translating and undoing an entry with many rows reads them in a fixed number of queries, however many rows have rows or galleries of their own.

@@ -4,6 +4,7 @@ defmodule Brando.Content.Proposals.BaselineTest do
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.Catalog
   alias Brando.Drafts.Params
+  alias Brando.EntryDocument
   alias Brando.Pages.Page
 
   setup do
@@ -67,7 +68,8 @@ defmodule Brando.Content.Proposals.BaselineTest do
     undo = documents |> Baseline.encode(%{"category" => saved}) |> :erlang.binary_to_term()
 
     refute inspect(undo, limit: :infinity, printable_limit: :infinity) =~ "for superusers"
-    refute undo.documents["category"].document |> :erlang.binary_to_term() |> Map.has_key?(:note)
+    assert {:ok, document} = EntryDocument.decode(undo.documents["category"].document)
+    refute is_map_key(document, :note)
 
     title = %SetFields{target: {Category, category.id}, fields: %{"title" => "Beach"}}
     assert {:ok, source} = Baseline.source(undo, receipt, "category", saved, [title])

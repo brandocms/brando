@@ -1751,6 +1751,37 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert stored_headings(c.entry) == ["Two", "One"]
     end
 
+    # Revision 1 is from before links had a label, and its second section from
+    # before sections had links. It has neither the last link nor the last section.
+    @tag sections: [
+           %{heading: "One", links: [%{label: "1a"}, %{label: "1b"}]},
+           %{heading: "Two", links: [%{label: "2a"}, %{label: "2b"}]},
+           %{heading: "Three", links: [%{label: "3a"}]}
+         ]
+    test "leaves a colleague's unsaved work in what the rows of a revision lack", c do
+      {a, b} = editors(c, "custom")
+      label = fn row, link -> ["sections", "#{row}", "links", "#{link}", "label"] end
+      for {row, link} <- [{0, 0}, {0, 1}, {1, 0}, {2, 0}], do: change(b, label.(row, link), "By B")
+      change(b, heading(0), "One by B")
+      change(b, ["sections", "1", "drop_links_ids"], ["1"])
+      await(fn -> labels(a) == [["By B", "By B"], ["By B"], ["By B"]] end)
+
+      [one, two, _] = c.entry.sections
+      revision = %{c.entry | sections: [%{one | links: [Map.delete(hd(one.links), :label)]}, Map.delete(two, :links)]}
+      load = [id: "brochure_form", action: :load_working_copy, revision: 1, revision_entry: revision]
+      Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form, load)
+      await(fn -> labels(a) == [["1a"], ["2a", "2b"]] end)
+      change(a, heading(1), "Two in the copy")
+      save(a)
+
+      assert stored_labels(c.entry) == [["1a"], ["2a", "2b"]]
+      assert stored_headings(c.entry) == ["One", "Two in the copy"]
+      for view <- [a, b], do: await(fn -> labels(view) == [["By B"], ["By B"]] end)
+      for view <- [a, b], do: assert(headings(view) == ["One", "Two in the copy"])
+      save(b)
+      assert stored_labels(c.entry) == [["By B"], ["By B"]]
+    end
+
     # As a browser sends a row the component's own script has added
     defp add_in_page(view, path, index, params) do
       rows = get_in(params(view), ["brochure" | path]) || %{}

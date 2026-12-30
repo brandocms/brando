@@ -127,7 +127,7 @@ defmodule Brando.Drafts.MediaTest do
                Brando.Blueprint.Snapshot.get_current_version(Page)
              )
 
-    assert {:ok, cs, []} = Restore.prepare(Drafts.get(identity, id), page, Page, ctx.user)
+    assert {:ok, cs, [], []} = Restore.prepare_copy(Drafts.get(identity, id), page, Page, ctx.user)
     assert cs.valid?, inspect(Changeset.traverse_errors(cs, &inspect/1))
     cs
   end
@@ -264,9 +264,11 @@ defmodule Brando.Drafts.MediaTest do
     assert vars["download"].file.id == ctx.asset_file.id
     assert vars["clip_var"].video.id == ctx.video.id
 
-    # Pending translations use the same changeset builder and keep their selections.
-    assert {:ok, version, []} = Restore.prepare(draft, page, Page, ctx.user, keep_saved: true)
-    assert ref(Changeset.apply_changes(version), "clip").video.id == picked.id
+    # A pending version's changeset is built in the same place, and keeps its selection
+    refs = [Access.key(:entry_blocks), Access.all(), Access.key(:block), Access.key(:refs), Access.all()]
+    version = update_in(page, refs, &if(&1.name == "clip", do: %{&1 | video_id: picked.id}, else: &1))
+    assert {:ok, cs, []} = Restore.prepare_version(version, page, Page.__form__(:default), ctx.user)
+    assert ref(Changeset.apply_changes(cs), "clip").video.id == picked.id
   end
 
   test "put_assoc captures selection and removal as library FKs for every media type", ctx do

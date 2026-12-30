@@ -10,6 +10,7 @@ defmodule Brando.EntryDocument.References do
   alias Brando.Blueprint
   alias Brando.Content.Identifier
   alias Brando.Content.SharedLibrary
+  alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.Tenant
@@ -119,21 +120,10 @@ defmodule Brando.EntryDocument.References do
 
   defp refer_rows(records, _assoc, name, preload) do
     {_query, under} = preload || {nil, []}
-    rows = records |> Enum.flat_map(&List.wrap(rows(&1, name))) |> refer(under)
-    {records, []} = Enum.map_reduce(records, rows, &take_rows(&1, name, rows(&1, name), &2))
-    records
+    EntryCodec.map_rows(records, name, &refer(&1, under))
   end
 
   defp rows(record, name), do: if(EntryDocument.held?(record, name), do: Map.get(record, name))
-
-  defp take_rows(record, name, %_{}, [row | rows]), do: {Map.put(record, name, row), rows}
-
-  defp take_rows(record, name, [_ | _] = held, rows) do
-    {held, rows} = Enum.split(rows, length(held))
-    {Map.put(record, name, held), rows}
-  end
-
-  defp take_rows(record, _name, _none, rows), do: {record, rows}
 
   defp put_records(records, %BelongsTo{field: name, owner_key: key, related_key: related_key} = assoc, preload) do
     missing? = &(is_map_key(&1, key) and not named?(&1, assoc))

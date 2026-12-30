@@ -68,6 +68,19 @@ defmodule Brando.Content.RefGuard do
   @spec markup_fields(String.t()) :: [atom()]
   def markup_fields(type), do: Map.get(@markup, type, [])
 
+  @doc """
+  `block`, a stored version's, without its refs' markup: what a save by anyone but
+  a superuser writes over a block whose refs are of the same types.
+  """
+  @spec without_markup(struct()) :: struct()
+  def without_markup(%{refs: [_ | _] = refs} = block), do: %{block | refs: Enum.map(refs, &drop_markup/1)}
+  def without_markup(block), do: block
+
+  defp drop_markup(%{data: %{type: type, data: %_{} = data}} = ref),
+    do: put_in(ref.data.data, Map.drop(data, markup_fields(type)))
+
+  defp drop_markup(ref), do: ref
+
   @doc "Whether `user` (a user, an id or `nil`) may change a ref's markup."
   @spec may_change_markup?(term()) :: boolean()
   def may_change_markup?(user), do: Boundary.superuser?(actor(user))

@@ -610,8 +610,10 @@ defmodule Brando.Content.Proposals.UndoTest do
 
   defp gallery_object(c), do: Brando.Factory.build(:gallery_object, image: c.image, creator: c.user)
 
+  # Read in any order
   defp open_work(id) do
-    for %{resolved_at: nil} = item <- Translations.get_pending_version(Article, id).work_items, do: {item.kind, item.path}
+    items = Translations.get_pending_version(Article, id).work_items
+    Enum.sort(for %{resolved_at: nil} = item <- items, do: {item.kind, item.path})
   end
 
   # As `stored/3`, with everything the entry owns
@@ -1267,7 +1269,8 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert for(page <- [c.first, c.last], do: stored(Page, page.id, c.user)) == applied
       assert is_nil(Repo.get!(Page, created).deleted_at)
       assert status(c.proposal) == "applied"
-      refute_received {:mutation, _, _, _}
+      # Other tests' pages are announced on the same topic
+      for id <- [c.first.id, c.last.id, created], do: refute_received({:mutation, Page, %{id: ^id}, _})
 
       # And undone once the module is back
       Repo.update_all(from(m in Brando.Content.Module, where: m.id == ^c.last_module.id), set: [deleted_at: nil])

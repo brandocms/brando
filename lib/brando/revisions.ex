@@ -219,13 +219,15 @@ defmodule Brando.Revisions do
     now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
     version = Brando.Blueprint.Snapshot.get_current_version(entry_type)
 
+    entries = Repo.preload(entries, Brando.Blueprint.preloads_for(entry_type))
+
     rows =
-      for entry <- Repo.preload(entries, Brando.Blueprint.preloads_for(entry_type)) do
+      for {entry, encoded} <- Enum.zip(entries, EntryDocument.store(entries)) do
         %{
           active: set_active,
           creator_id: user_id(user),
           description: description,
-          encoded_entry: EntryDocument.store(entry),
+          encoded_entry: encoded,
           entry_id: entry.id,
           entry_type: entry_type_binary,
           metadata: %{},
@@ -485,8 +487,10 @@ defmodule Brando.Revisions do
   still the revision's schedule. When it answers false the restore changes
   nothing and returns `{:error, :replaced}`.
 
-  `replaced:` is what the working copy its editor has open replaced in the
-  entry's edit session (`Brando.EditSession.sync_saved/2`).
+  `replaced:`, for an editor who has a working copy open, gives what the restore
+  replaces in the entry's edit session (`Brando.EditSession.sync_saved/2`), from
+  the revision and the params that restore it
+  (`BrandoAdmin.Components.Form.SharedText.replaced_by/1`).
   """
   @decorate span("brando.revisions.restore", schema: :entry_schema, entry_id: :entry_id, revision: :revision_number)
   def set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts \\ []) do
@@ -602,7 +606,8 @@ defmodule Brando.Revisions do
           %{
             changeset: changeset,
             entry: updated_entry,
-            identifier_id: identifier_id(identifier_result)
+            identifier_id: identifier_id(identifier_result),
+            replaced: replaced(opts[:replaced], target_entry, restore_params)
           }
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -610,7 +615,7 @@ defmodule Brando.Revisions do
       end)
 
     case result do
-      {:ok, %{changeset: changeset, entry: entry, identifier_id: identifier_id}} ->
+      {:ok, %{changeset: changeset, entry: entry, identifier_id: identifier_id, replaced: replaced}} ->
         # Restoring writes past the context mutations, which queue this for
         # ordinary saves.
         Brando.Translations.source_saved(entry)
@@ -618,13 +623,16 @@ defmodule Brando.Revisions do
         Content.Blocks.enqueue_entry_for_render(%{schema: to_string(entry_schema), entry_id: entry.id})
         Cache.Query.evict({:ok, entry})
         Brando.MarkdownSources.Publication.entry_saved(entry, user)
-        announce_restored(entry_schema, entry, changeset, user, opts[:replaced])
+        announce_restored(entry_schema, entry, changeset, user, replaced)
         {:ok, entry}
 
       {:error, reason} ->
         {:error, reason}
     end
   end
+
+  defp replaced(nil, _revision, _params), do: nil
+  defp replaced(replaced, revision, params), do: replaced.(revision, params)
 
   # The page tree before the page, as a save and a delete take them: a restore
   # can put the page back under another. Then the entry, and a scheduled restore
@@ -872,6 +880,9 @@ defmodule Brando.Revisions do
   `wrapper`) and those a form locks (`form`, or any of the schema's that none
   offers unlocked: `LockedFields.held_keys/2`) stay as the entry has them now,
   and a row's are as a save by `user` gives them (`LockedFields.hold_rows/4`).
+
+  What stays as the entry has it is no key in them: a working copy asks them what
+  it replaces of others' unsaved work (`Brando.EntryDocument.says?/2`).
   """
   @spec restore_params(struct(), struct(), term(), struct() | nil) :: map()
   def restore_params(revision_entry, current_entry, user, form \\ nil),
@@ -1028,7 +1039,7 @@ defmodule Brando.Revisions do
       if is_nil(value) or value == current or
            Repo.one(from(r in related, where: field(r, ^related_key) == ^value, select: true), opts),
          do: params,
-         else: Map.put(params, key, current)
+         else: Map.delete(params, key)
     end)
   end
 

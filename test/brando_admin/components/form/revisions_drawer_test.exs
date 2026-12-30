@@ -49,7 +49,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         close: %JS{},
         form_cid: "form-target",
         myself: "drawer-target",
-        preview_revision: nil,
+        copy: nil,
         revision_data:
           AsyncResult.ok(%{
             revisions: [
@@ -111,7 +111,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         close: %JS{},
         form_cid: "form-target",
         myself: "drawer-target",
-        preview_revision: nil,
+        copy: nil,
         revision_data:
           AsyncResult.ok(%{
             revisions: [
@@ -159,7 +159,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         close: %JS{},
         form_cid: "form-target",
         myself: "drawer-target",
-        preview_revision: nil,
+        copy: nil,
         revision_data: failed_result,
         schema_version: 2,
         show_publish_at: nil,
@@ -211,7 +211,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         close: %JS{},
         form_cid: "form-target",
         myself: "drawer-target",
-        preview_revision: nil,
+        copy: nil,
         revision_data: AsyncResult.ok(%{revisions: [], has_more: false}),
         schema_version: 2,
         show_publish_at: nil,
@@ -259,7 +259,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         close: %JS{},
         form_cid: "form-target",
         myself: "drawer-target",
-        preview_revision: nil,
+        copy: nil,
         revision_data: AsyncResult.ok(%{revisions: [], has_more: false}),
         schema_version: 2,
         show_publish_at: nil,

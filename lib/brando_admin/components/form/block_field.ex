@@ -349,12 +349,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The save gives the blocks it writes with the revision's content the
   # module version they had in it (`restored_blocks`, read here on the
   # server; see `Brando.Content.BlockIdentity`).
+  #
+  # A revision from before the field has no blocks to give (nil): the entry's
+  # stay.
   def update(%{event: "load_working_copy", entry_blocks: revision_blocks}, socket) do
     rows = socket.assigns.entry_blocks || []
+    changesets = working_copy_changesets(socket, revision_blocks || rows, rows)
 
     {:ok,
      socket
-     |> restore_draft(working_copy_changesets(socket, revision_blocks, rows), rows, place?: true, source: :copy)
+     |> restore_draft(changesets, rows, place?: true, source: :copy)
      |> assign(:restored_blocks, BlockIdentity.index(revision_blocks))}
   end
 
@@ -394,7 +398,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # it leaves out comes as a `:replace` changeset (`put_assoc/3` in
   # `Brando.Drafts.Restore`): a row it drops, not one it holds. A block the
   # restore cannot carry because of its module comes as it is saved
-  # (`keep_saved`, `Form.Translation.restore_changeset/1`).
+  # (`Brando.Drafts.Restore.prepare_version/5`).
   def update(%{event: "restore_draft", source: :translation, changesets: changesets, entry_blocks: originals}, socket) do
     held = Enum.reject(changesets, &(&1.action == :replace))
     {:ok, restore_draft(socket, held, originals, place?: true, source: :translation)}
@@ -661,6 +665,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # From another copy, whose session heard of no save
     socket = if message.reread?, do: reload_entry_blocks(socket), else: socket
     socket = if message.open?, do: open_copy(socket), else: join_session(socket, mounted?: true, running?: true)
+    # What there is to undo, and to take from the bin, is the entry's
+    socket = clear_undo(socket)
 
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
@@ -1155,8 +1161,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     base = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
 
     case EditSession.join(ref, socket.assigns.block_field, {base, base}, join_options(socket)) do
-      {:ok, info} -> socket |> assign(:session_base, base) |> put_replica(ref, info)
-      {:error, reason} -> without_session(socket, reason)
+      {:ok, info} ->
+        # Not what others have unsaved in the entry, which it showed until now.
+        # A block that has moved there would be in both rows in between.
+        shown = socket.assigns.block_ops
+        parents = for {uid, _} <- shown.parents, Ops.known?(base, uid), into: %{}, do: {uid, base.parents[uid]}
+        release_leaving(shown, parents)
+        socket |> assign(:session_base, base) |> put_replica(ref, info) |> show_state(base, :all)
+
+      {:error, reason} ->
+        without_session(socket, reason)
     end
   end
 

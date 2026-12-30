@@ -191,6 +191,52 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     refute Keyword.has_key?(form_errors(a), :unpublish_at)
   end
 
+  # A revision's expiry isn't restored, and neither is a parent page that is gone
+  for way <- ["saved", "activated"] do
+    test "a colleague's unsaved expiry and parent stay when a revision that sets neither is #{way}", c do
+      parents = for title <- ~w(Gone Other), do: Factory.insert(:page, creator: c.me, title: title, uri: title)
+      [gone, other] = Enum.map(parents, & &1.id)
+
+      Repo.update_all(from(p in Page, where: p.id == ^c.page.id),
+        set: [publish_at: ~U[2026-01-01 10:00:00Z], unpublish_at: ~U[2027-03-01 10:00:00Z]]
+      )
+
+      entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+
+      {:ok, %{revision: number}} =
+        Brando.Revisions.create_revision(%{entry | title: "Then", parent_id: gone}, c.me, false)
+
+      Repo.delete_all(from(p in Page, where: p.id == ^gone))
+
+      {a, b} = reopen(c)
+      edit(b, "title", "By Bob")
+      edit(b, "parent_id", to_string(other))
+      edit_dates(b, "unpublish_at", %{"publish_at" => "2026-01-01T10:00:00Z", "unpublish_at" => "2027-06-01T10:00:00Z"})
+      await(fn -> {form_field(a, :unpublish_at), form_field(a, :parent_id)} == {~U[2027-06-01 10:00:00Z], other} end)
+
+      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
+      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => number})
+      await_shown(a, "title", "Then")
+      assert {form_field(a, :unpublish_at), form_field(a, :parent_id)} == {~U[2027-03-01 10:00:00Z], nil}
+
+      if unquote(way) == "saved",
+        do: save_and_stay(a),
+        else: a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
+
+      await(fn -> Repo.reload!(c.page).title == "Then" end)
+      assert %{unpublish_at: ~U[2027-03-01 10:00:00Z], parent_id: nil} = Repo.reload!(c.page)
+
+      for view <- [a, b] do
+        await_shown(view, "title", "Then")
+        await(fn -> form_field(view, :unpublish_at) == ~U[2027-06-01 10:00:00Z] end)
+        await(fn -> form_field(view, :parent_id) == other end)
+      end
+
+      save_and_stay(b)
+      await(fn -> match?(%{unpublish_at: ~U[2027-06-01 10:00:00Z], parent_id: ^other}, Repo.reload!(c.page)) end)
+    end
+  end
+
   # The date inputs don't redraw their value: a keystroke sends the dates as
   # the browser holds them.
   defp edit_dates(view, field, dates) do

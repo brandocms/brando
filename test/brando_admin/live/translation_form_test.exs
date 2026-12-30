@@ -49,6 +49,21 @@ defmodule BrandoAdmin.TranslationFormTest do
     %{module: module, source: source, target: target}
   end
 
+  # With `mode: :groups`, whoever may edit articles and no more
+  setup :editor
+
+  defp editor(%{mode: :groups, current_user: superuser}) do
+    alias Brando.Authorization.{Catalog, Scope}
+
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    rights = for {action, on} <- [access: :backend, read: Article, update: Article], do: Catalog.get(action, on).key
+    {editor, _group} = group_member!(Scope.standalone(superuser), rights)
+    %{conn: log_in_user(build_conn(), editor)}
+  end
+
+  defp editor(_c), do: :ok
+
   def load(id) do
     {:ok, entry} = SyncTest.get_article(%{matches: %{id: id}, preload: Brando.Blueprint.preloads_for(Article)})
     entry
@@ -206,21 +221,24 @@ defmodule BrandoAdmin.TranslationFormTest do
   end
 
   # Set past the form while the resync it queues has not run
-  test "a block's anchor and a text's style set since the version was computed stay", %{conn: conn} = c do
-    version = change_source(c)
-    [%{block: %{refs: [ref]} = block}] = load(c.target.id).entry_blocks
-    Repo.update!(Ecto.Changeset.change(block, anchor: "intro", description: "Our intro"))
-    Repo.update!(Ecto.Changeset.change(ref, data: %{ref.data | data: %{ref.data.data | type: :lede}}))
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "a block's anchor and a text's style set since the version was computed stay, #{mode}", %{conn: conn} = c do
+      version = change_source(c)
+      [%{block: %{refs: [ref]} = block}] = load(c.target.id).entry_blocks
+      Repo.update!(Ecto.Changeset.change(block, anchor: "intro", description: "Our intro"))
+      Repo.update!(Ecto.Changeset.change(ref, data: %{ref.data | data: %{ref.data.data | type: :lede}}))
 
-    view = open(conn, c.target.id)
-    await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
-    save(view)
+      view = open(conn, c.target.id)
+      await_selector(view, "input[name='translation_review[version_id]'][value='#{version.id}']")
+      save(view)
 
-    saved = load(c.target.id)
-    assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
+      saved = load(c.target.id)
+      assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
 
-    assert [%{block: %{anchor: "intro", description: "Our intro", refs: [%{data: %{data: %{type: :lede}}}]}}, _] =
-             saved.entry_blocks
+      assert [%{block: %{anchor: "intro", description: "Our intro", refs: [%{data: %{data: %{type: :lede}}}]}}, _] =
+               saved.entry_blocks
+    end
   end
 
   # A card links to an article translated after the translation was made:
@@ -308,20 +326,23 @@ defmodule BrandoAdmin.TranslationFormTest do
     assert has_element?(view, "input[name='article[year]'][value='2024']")
   end
 
-  test "a source change during editing is reported and loaded after the save", %{conn: conn} = c do
-    change_source(c)
-    view = open(conn, c.target.id)
-    await_selector(view, "input[name='translation_review[version_id]']")
+  for mode <- [:legacy, :groups] do
+    @tag mode: mode
+    test "a source change during editing is reported and loaded after the save, #{mode}", %{conn: conn} = c do
+      change_source(c)
+      view = open(conn, c.target.id)
+      await_selector(view, "input[name='translation_review[version_id]']")
 
-    # Meanwhile the source changes the year again.
-    {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
+      # Meanwhile the source changes the year again.
+      {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
 
-    save_and_stay(view)
+      save_and_stay(view)
 
-    await_selector(view, ".translation-notice")
-    assert load(c.target.id).year == 2024
-    # The newer version is back in the form, unsaved.
-    await_selector(view, "input[name='article[year]'][value='2030']")
+      await_selector(view, ".translation-notice")
+      assert load(c.target.id).year == 2024
+      # The newer version is back in the form, unsaved.
+      await_selector(view, "input[name='article[year]'][value='2030']")
+    end
   end
 
   test "a structural change without text work is shown too", %{conn: conn} = c do
