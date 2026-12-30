@@ -222,14 +222,36 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         do: remove(ctx, list, row, [])
   end
 
-  # The positions are those the browser drew, and the sort param the order
-  # it has now.
+  # From the order the browser drew to the one its sort param has now
   defp sorted(ctx, list, spec, params, opts) do
     keys = for {index, row, _} when is_binary(row) <- keyed(ctx, list, spec, params, opts), do: {index, row}
-    from = Enum.map(keys, &elem(&1, 1))
+    from = page_order(ctx, list, spec, params) || drawn_order(list, spec, keys, opts[:shown])
     to = for index <- List.wrap(params[spec.sort]), {^index, row} <- keys, do: row
     for {row, anchor} <- Registers.moves(from, to), do: move(ctx, list, row, anchor, opts)
   end
+
+  # The page says which order it drew a list in that has been dragged in, by the
+  # rows' keys (`rememberOrder` in assets/src/hooks/shared/sorted.js). The
+  # change can come after a reconnect, when nobody else knows.
+  defp page_order(ctx, list, spec, params) do
+    with order when is_binary(order) <- params[order_param(spec)],
+         {:ok, [_ | _] = keys} <- Jason.decode(order),
+         true <- Enum.all?(keys, &is_binary/1) do
+      Enum.map(keys, &Registers.canonical_row(list, &1, ctx.names))
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "The name of what a page says of the order it drew a list in."
+  def order_param(%{sort: sort}), do: "_drawn_#{sort}"
+
+  # The rows of a component of the site's own are posted by the places they were
+  # drawn in, and those of a subform by their numbers.
+  defp drawn_order(list, %{numbered?: true}, _, %{} = shown), do: shown[Registers.order(list)] || []
+
+  defp drawn_order(_, _, keys, _),
+    do: keys |> Enum.sort_by(fn {index, _} -> String.to_integer(index) end) |> Enum.map(&elem(&1, 1))
 
   ## An event that names nothing
 
@@ -824,9 +846,18 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
 
   defp listed(spec, params) do
     rows = params[Atom.to_string(spec.field)]
-    rows = if spec.cardinality == :one, do: [{"0", rows}], else: indexed(rows)
+    rows = if spec.cardinality == :one, do: [{"0", rows}], else: rows |> indexed() |> in_order(params[spec.sort])
     Enum.filter(rows, fn {_, row} -> is_map(row) end)
   end
+
+  # A subform's rows are posted under their numbers, and their order in the
+  # sort param. One it doesn't list comes last.
+  defp in_order(rows, order) when is_list(order) do
+    places = order |> Enum.with_index() |> Map.new()
+    Enum.sort_by(rows, fn {index, _} -> Map.get(places, index, map_size(places)) end)
+  end
+
+  defp in_order(rows, _), do: rows
 
   # The rows of a posted list as `{index, key, params}`. A row is named by its
   # id, by the key it was drawn with, or by LiveView's number for it, which is

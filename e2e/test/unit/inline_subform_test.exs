@@ -32,22 +32,32 @@ defmodule E2eProjectWeb.InlineSubformTest do
       |> query(~s(.subform--table .subform-entry input[name$="[title]"]))
       |> LazyHTML.attribute("value")
 
-  # Typing in the row at `index`
-  defp type_title(view, index, title) do
+  # A row's inputs are named by its own number, wherever it is
+  defp number(view, place) do
     view
-    |> form(@form, %{"client" => %{"inline_rows" => %{to_string(index) => %{"title" => title}}}})
-    |> render_change(%{"_target" => ["client", "inline_rows", to_string(index), "title"]})
+    |> query(~s(.subform--table .subform-entry > input[name$="[_persistent_id]"]))
+    |> LazyHTML.attribute("value")
+    |> Enum.at(place)
+  end
+
+  # Typing in the row at `place`
+  defp type_title(view, place, title) do
+    number = number(view, place)
+
+    view
+    |> form(@form, %{"client" => %{"inline_rows" => %{number => %{"title" => title}}}})
+    |> render_change(%{"_target" => ["client", "inline_rows", number, "title"]})
   end
 
   defp add_row(view),
     do: view |> element(".subform--table [phx-click*=add_subentry]") |> render_click()
 
-  # A row's remove button sends the form with the row's index to drop
-  defp remove_row(view, index) do
+  # A row's remove button sends the form with the row's number to drop
+  defp remove_row(view, place) do
     view
     |> form(@form)
     |> render_change(%{
-      "client" => %{"drop_inline_rows_ids" => [to_string(index)]},
+      "client" => %{"drop_inline_rows_ids" => [number(view, place)]},
       "_target" => ["client", "drop_inline_rows_ids"]
     })
   end

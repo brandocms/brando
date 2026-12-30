@@ -317,12 +317,15 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
     {:noreply, socket}
   end
 
-  def handle_event("remove_video", _, socket) do
+  def handle_event("remove_video", _, %{assigns: %{field: %{form: form}}} = socket) do
+    path = Brando.Utils.get_path_from_field_name(form.name)
+
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
       event: "clear_entry_field_asset",
       field: socket.assigns.field.field,
-      path: Brando.Utils.get_path_from_field_name(socket.assigns.field.form.name)
+      path: path,
+      row_key: SubformHelpers.path_row_key(form, path)
     )
 
     {:noreply, socket}
@@ -429,7 +432,8 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
   end
 
   defp show_video(socket, video, form_id, opts) do
-    on_change = socket.assigns.on_change
+    %{on_change: on_change, field: field} = socket.assigns
+    row_path = Brando.Utils.get_path_from_field_name(field.form.name)
 
     if Keyword.get(opts, :sync_picker?, true) do
       send_update(BrandoAdmin.Components.VideoPicker,
@@ -442,8 +446,9 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
       id: form_id,
       event: "entry_field_upload_complete",
       asset_type: :video,
-      field: socket.assigns.field.field,
-      path: Brando.Utils.get_path_from_field_name(socket.assigns.field.form.name),
+      field: field.field,
+      path: row_path,
+      row_key: SubformHelpers.path_row_key(field.form, row_path),
       asset: video
     )
 

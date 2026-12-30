@@ -1,7 +1,7 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
 import { detachFallback } from '../shared/sortableFallback'
-import { sorted } from '../shared/sorted'
+import { rememberOrder, sorted } from '../shared/sorted'
 
 export default (app) => ({
   mounted() {
@@ -14,7 +14,10 @@ export default (app) => ({
       handle: this.el.dataset.sortableHandle,
       swapThreshold: 0.5,
       forceFallback: true,
-      onStart: (e) => detachFallback(e.item),
+      onStart: (e) => {
+        detachFallback(e.item)
+        rememberOrder(this.el)
+      },
       onEnd: (e) => {
         // A row dropped where it stood changed nothing. Sending it would put
         // this browser's list over one another editor has changed meanwhile.

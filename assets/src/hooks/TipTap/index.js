@@ -11,6 +11,7 @@ import { defaultLabels } from '../../components/TipTap/labels'
 import pending from '../../Presence/pending'
 import RichTextPreview from './preview'
 import visitBlock from '../Form/visitBlock'
+import { ONE_INPUT } from '../Form/oneInput'
 
 const readJSON = (value, fallback = {}) => { try { return value ? JSON.parse(value) : fallback } catch { return fallback } }
 
@@ -535,6 +536,7 @@ export default app => ({
     if (this._collaboration || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
+    input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
     this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, onCommitted)
   },

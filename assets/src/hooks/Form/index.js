@@ -1,6 +1,7 @@
 import tippy from 'tippy.js'
 import draftRecovery from './draftRecovery'
 import saveForm, { guardCollection } from './saveForm'
+import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import { matches } from '../../shortcuts/registry'
@@ -10,7 +11,7 @@ import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import notes from '../../Notes'
-import trackColleagues, { getPresenceColor } from '../../Presence/fieldPresence'
+import trackColleagues, { entryLabel, getPresenceColor } from '../../Presence/fieldPresence'
 
 // The server answers these with the block they added, moved or put back.
 const NAMES_A_BLOCK = /^(insert_|paste_|duplicate_block|undo_structure|redo_structure|restore_block|start_from_template)/
@@ -51,6 +52,7 @@ export default (app) => ({
     })
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
+    this.stopTrimming = sendOneInput(this.el, this.$form)
     this.textSession()
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
@@ -77,7 +79,7 @@ export default (app) => ({
       const label = wrapper.querySelector(':scope > .label-wrapper > [data-field-presence]')
       if (!label) return
       this.dirtyFields.decorateField(label)
-      this.notes.decorateField(label)
+      this.notes.decorateField()
     }
     // A block name too long for its header ends in an ellipsis (Block.css);
     // hovering it shows it whole. Set as it is hovered, so a patch that drops
@@ -213,9 +215,7 @@ export default (app) => ({
 
       const color = getPresenceColor(opts.user_id)
 
-      const fieldPresence = document.querySelector(
-        `[data-field-presence="${opts.field}"] .field-presence`
-      )
+      const fieldPresence = entryLabel(opts.field)?.querySelector('.field-presence')
 
       if (fieldPresence) {
         this.presence.inField(opts.user_id, fieldPresence.closest('.field-wrapper'))
@@ -317,6 +317,7 @@ export default (app) => ({
     this.$form.removeEventListener('submit', this.beforeCollection, true)
     this.el.removeEventListener('input', this.trackInput, true)
     this.el.removeEventListener('change', this.trackInput, true)
+    this.stopTrimming()
     this.tabs?.destroy()
     this.trackOfflineEdits(false)
     this.follow?.destroy()

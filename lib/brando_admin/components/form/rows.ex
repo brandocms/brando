@@ -65,7 +65,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   defmodule Context do
     @moduledoc "One reading of a form's rows: the entry, the registers over it and what its editor may do."
-    defstruct [:entry, :registers, :names, :grants, :state, :read, leaves: %{}, touched: MapSet.new()]
+    defstruct [:entry, :registers, :names, :grants, :state, :read] ++
+                [stored: %{}, added: %{}, leaves: %{}, touched: MapSet.new()]
   end
 
   @doc """
@@ -88,14 +89,27 @@ defmodule BrandoAdmin.Components.Form.Rows do
       read: Rows.read(entry, registers)
     }
 
-    with_registers(ctx, registers)
+    ctx |> put_stored() |> with_registers(registers)
   end
+
+  @doc "`ctx` with `name`, which a row of `list` it knows goes by, for another name of that row."
+  def put_alias(%Context{} = ctx, list, name, row), do: put_stored(put_in(ctx.names.aliases[{list, name}], row))
+
+  # The rows of the entry's own lists by name, which finding any row in a list
+  # of theirs begins with
+  defp put_stored(%Context{entry: entry, names: names, grants: %{lists: lists}} = ctx),
+    do: %{ctx | stored: Map.new(lists, fn {field, _} -> {field, Rows.stored_rows(entry, [field], names)} end)}
 
   @doc "`ctx` with `registers` in place of the ones it had, and the names it knows."
   def with_registers(%Context{} = ctx, registers) do
     leaves =
       for {{:leaf, list, row, name}, held} <- registers, not is_map_key(held, :withheld?), reduce: %{} do
         acc -> Map.update(acc, {list, row}, %{name => held}, &Map.put(&1, name, held))
+      end
+
+    added =
+      for {{:member, list, _, _}, %{value: :present}} = row <- registers, reduce: %{} do
+        added -> Map.update(added, list, [row], &[row | &1])
       end
 
     touched =
@@ -105,7 +119,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
           into: MapSet.new(),
           do: around
 
-    %{ctx | registers: registers, leaves: leaves, touched: touched}
+    %{ctx | registers: registers, added: added, leaves: leaves, touched: touched}
   end
 
   # A list, and those its row is in
@@ -129,8 +143,9 @@ defmodule BrandoAdmin.Components.Form.Rows do
     keys = Enum.map(stored, &elem(&1, 0))
 
     added =
-      ctx.registers
-      |> Enum.filter(&(match?({{:member, ^list, _, _}, %{value: :present}}, &1) and newer?(ctx, elem(&1, 1))))
+      ctx.added
+      |> Map.get(list, [])
+      |> Enum.filter(fn {_, held} -> newer?(ctx, held) end)
       |> Enum.sort_by(fn {_, held} -> held.order end)
       |> Enum.map(fn {{_, _, row, _}, _} -> row end)
       |> Enum.reject(&(&1 in keys))
@@ -148,7 +163,21 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   # A list in an added row has no stored rows
-  defp stored_rows(ctx, list), do: with(rows when is_atom(rows) <- Rows.stored_rows(ctx.entry, list, ctx.names), do: [])
+  defp stored_rows(ctx, list), do: with(rows when is_atom(rows) <- read_rows(ctx, list), do: [])
+
+  # `Rows.stored_rows/3`
+  defp read_rows(%Context{stored: stored}, [field]), do: Map.fetch!(stored, field)
+
+  defp read_rows(ctx, list) do
+    {outer, [row, field]} = Enum.split(list, -2)
+
+    with rows when is_list(rows) <- read_rows(ctx, outer) do
+      case List.keyfind(rows, row, 0) do
+        {_, owner} -> Rows.named_rows(owner, field, list, ctx.names)
+        nil -> :gone
+      end
+    end
+  end
 
   # Ecto cannot take a row out of a relation that raises on a replace, unless
   # the row itself says that it goes (`marked/4`). Out of a has_one that updates
@@ -198,20 +227,20 @@ defmodule BrandoAdmin.Components.Form.Rows do
   can't edit. A row, or an entry, that isn't stored has none yet.
   """
   def unloaded?(%Context{} = ctx, list) do
-    Rows.stored_rows(ctx.entry, list, ctx.names) == :unloaded and
+    read_rows(ctx, list) == :unloaded and
       match?(%{id: id} when not is_nil(id), if(length(list) == 1, do: ctx.entry, else: stored_owner(ctx, list)))
   end
 
   defp stored_owner(ctx, list) do
     {outer, [row, _]} = Enum.split(list, -2)
 
-    with rows when is_list(rows) <- Rows.stored_rows(ctx.entry, outer, ctx.names),
+    with rows when is_list(rows) <- read_rows(ctx, outer),
          do: rows |> List.keyfind(row, 0) |> elem(1)
   end
 
   @doc "The keys of the rows of `list` the entry has stored, in its order."
   def stored_keys(%Context{} = ctx, list) do
-    case Rows.stored_rows(ctx.entry, list, ctx.names) do
+    case read_rows(ctx, list) do
       rows when is_list(rows) -> Enum.map(rows, &elem(&1, 0))
       _ -> []
     end
@@ -321,7 +350,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
   end
 
   defp named?(ctx, %{cardinality: :many}, list) do
-    case Rows.stored_rows(ctx.entry, list, ctx.names) do
+    case read_rows(ctx, list) do
       rows when is_list(rows) -> Enum.all?(rows, fn {_, row} -> stored_id(row) != nil end)
       _ -> true
     end
@@ -1009,30 +1038,6 @@ defmodule BrandoAdmin.Components.Form.Rows do
       value = if kind == :order, do: value && Enum.map(value, &Rows.canonical_row(list, &1, names)), else: value
       Map.update(shown, Rows.canonical(key, names), value, &if(is_nil(&1), do: value, else: &1))
     end)
-  end
-
-  defp rev(%Form{source: %Changeset{params: %{@rev => rev}}}), do: rev
-  defp rev(_), do: nil
-
-  attr :id, :string, required: true
-  attr :form, :any, required: true
-
-  @doc """
-  What the page says of the rows it shows, drawn with them. Both inputs are
-  there from the start: one that comes later makes LiveView draw the
-  elements after it again, and an editor typing in one loses their place.
-  """
-  def page_inputs(assigns) do
-    ~H"""
-    <input :if={rev(@form)} id={"#{@id}-rows-rev"} type="hidden" name={rev_param()} value={rev(@form)} />
-    <input
-      :if={rev(@form)}
-      id={"#{@id}-rows-own"}
-      type="hidden"
-      name={marker_param()}
-      value={@form.source.params[marker_param()]}
-    />
-    """
   end
 
   def rev_param, do: @rev

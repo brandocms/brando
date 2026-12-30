@@ -17,6 +17,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   alias Brando.RowsTest.Tour
   alias Brando.RowsTest.TourStop
   alias Brando.SyncTest.Article
+  alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.ImagePicker
@@ -876,8 +877,8 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     end
 
     defp labels(view) do
-      stops = view |> render() |> form_params(@tour) |> get_in(@stops)
-      stops |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1)["label"])
+      %{"tour" => tour} = view |> render() |> form_params(@tour)
+      for stop <- FormRows.rows(tour, "stops"), do: stop["label"]
     end
 
     defp stop(tour, n), do: tour |> stops() |> Enum.at(n)
@@ -892,12 +893,14 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       "##{id}"
     end
 
-    defp at(view, n), do: pictures(view, @stops ++ [to_string(n), "photos"], @tour)
+    defp at(view, n) do
+      params = view |> render() |> form_params(@tour)
+      pictures(view, FormRows.input_path(params, @stops ++ [to_string(n), "photos"]), @tour)
+    end
 
     defp move_stops(view, order) do
-      path = ["tour", "sort_stop_ids"]
-      params = view |> render() |> form_params(@tour) |> put_in(path, order) |> Map.put("_target", path)
-      view |> with_target(cid_of(view, "#tour_form-el")) |> render_hook("validate", with_operation(params, view))
+      event = view |> render() |> form_params(@tour) |> FormRows.reorder(@stops, order)
+      view |> with_target(cid_of(view, "#tour_form-el")) |> render_hook("validate", with_operation(event, view))
     end
 
     defp save_tour(view) do
@@ -922,7 +925,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       for view <- [a, b], do: await(fn -> length(at(view, 0)) == 2 end)
       upload = %{"path" => ["stops"], "row_key" => "id-#{one.id}"}
 
-      move_stops(b, ["1", "0"])
+      move_stops(b, [1, 0])
       await(fn -> labels(a) == ~w(Two One) end)
       deliver(a, "u1", reef, upload)
       key = a |> keys(trigger(a, one)) |> hd()

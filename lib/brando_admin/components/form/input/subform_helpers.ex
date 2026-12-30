@@ -23,6 +23,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   `get_assoc`.
   """
 
+  alias Brando.Blueprint.Forms.Subform
   alias Brando.EditSession.Rows, as: Registers
   alias BrandoAdmin.Components.Form.Rows
   alias Ecto.Changeset
@@ -135,6 +136,51 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def held_record(%Changeset{changes: changes, data: data} = changeset, field) do
     if is_map_key(changes, field) or not match?(%Ecto.Association.NotLoaded{}, Map.get(data, field)),
       do: Changeset.get_field(changeset, field)
+  end
+
+  @number "_persistent_id"
+
+  @doc "Whether a subform draws the rows of the input `input`, each under its number (`row_forms/1`)."
+  def numbered?(%Subform{cardinality: :many, component: nil, style: style}), do: not match?({:transformer, _}, style)
+  def numbered?(_input), do: false
+
+  @doc """
+  The forms of the rows in `field`, a list a subform draws. A row's number
+  (`Form.Rows.number_rows/1`, `row_number/1`) is in the names of its inputs,
+  wherever it is moved to. With its place there, each row after one that is
+  added, moved or removed had other names, and was drawn again. The order is
+  in the sort param, and the row's place is its `index`.
+  """
+  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}) do
+    rows = form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
+    taken = for %{params: %{@number => number}} <- rows, into: MapSet.new(), do: number
+
+    {rows, _} =
+      Enum.map_reduce(rows, taken, fn row, taken ->
+        number = row.params[@number] || free_number(MapSet.size(taken), taken)
+        {number_row(row, form, field, number), MapSet.put(taken, number)}
+      end)
+
+    rows
+  end
+
+  defp number_row(row, form, field, number) do
+    %{
+      row
+      | id: "#{form.id}_#{field}_#{number}",
+        name: "#{form.name}[#{field}][#{number}]",
+        options: Keyword.take(form.options, [:drawn]),
+        params: Map.put(row.params, @number, number),
+        hidden: [{@number, number} | row.hidden]
+    }
+  end
+
+  @doc "The number of a row that `row_forms/1` gives."
+  def row_number(%Phoenix.HTML.Form{params: %{@number => number}}), do: String.to_integer(number)
+
+  defp free_number(number, taken) do
+    name = Integer.to_string(number)
+    if MapSet.member?(taken, name), do: free_number(number + 1, taken), else: name
   end
 
   @doc """

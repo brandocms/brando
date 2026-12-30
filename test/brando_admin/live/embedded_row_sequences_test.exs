@@ -15,6 +15,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   alias Brando.EditSession
   alias Brando.RowsTest
   alias Brando.RowsTest.Brochure
+  alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias Yex.Text
 
@@ -62,30 +63,23 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp params(html) when is_binary(html), do: form_params(html, @form)
   defp params(view), do: view |> render() |> params()
 
-  defp posted(view, field \\ "sections") do
-    case params(view)["brochure"][field] do
-      %{} = rows -> rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
-      _ -> []
-    end
-  end
+  # The rows as the page shows them. Every path names a row by its place there.
+  defp posted(view, field \\ "sections"), do: FormRows.rows(params(view)["brochure"], field)
 
   defp headings(view), do: Enum.map(posted(view), & &1["heading"])
 
-  # A change to one input, sent with all the others as `html` has them
-  defp change(view, path, value, html \\ nil) do
-    path = ["brochure" | path]
-    # A row that has been cleared has no inputs until it is started again
-    keys = Enum.map(path, &Access.key(&1, %{}))
-    event = (html || render(view)) |> params() |> put_in(keys, value) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", with_operation(event, view))
-  end
+  defp send_event(view, event), do: view |> target() |> render_hook("validate", with_operation(event, view))
+
+  # A change to one input, sent as `html` has the form
+  defp change(view, path, value, html \\ nil),
+    do: send_event(view, FormRows.change(params(html || render(view)), ["brochure" | path], value))
 
   defp heading(index), do: ["sections", to_string(index), "heading"]
 
   # Typing in a text input: shared, or with the form
   defp type(view, path, value) do
     if Brando.config(:collaborative_text) do
-      path = ["brochure" | path]
+      path = FormRows.input_path(params(view), ["brochure" | path])
       %{name: name, snapshot: snapshot} = shared(view, path, %{bind: true})
       doc = Yex.Doc.new()
       :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
@@ -99,8 +93,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       change(view, path, value)
     end
 
-    await(fn -> get_in(params(view), ["brochure" | path]) == value end)
+    await(fn -> shown(view, path) == value end)
   end
+
+  defp shown(view, path), do: view |> params() |> FormRows.value(["brochure" | path])
 
   defp shared(view, path, payload) do
     view |> target() |> render_hook("shared_text", Map.put(payload, :path, path))
@@ -116,17 +112,11 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp key(%{"id" => id}) when id != "", do: "id-" <> id
   defp key(%{"_key" => key}), do: key
 
-  defp remove(view, index, html \\ nil) do
-    path = ["brochure", "drop_sections_ids"]
-    event = (html || render(view)) |> params() |> put_in(path, [to_string(index), ""]) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", with_operation(event, view))
-  end
+  defp remove(view, index, html \\ nil),
+    do: send_event(view, FormRows.remove(params(html || render(view)), ["brochure", "sections"], index))
 
-  defp move(view, order, html \\ nil) do
-    path = ["brochure", "sort_sections_ids"]
-    event = (html || render(view)) |> params() |> put_in(path, Enum.map(order, &to_string/1)) |> Map.put("_target", path)
-    view |> target() |> render_hook("validate", with_operation(event, view))
-  end
+  defp move(view, order, html \\ nil),
+    do: send_event(view, FormRows.reorder(params(html || render(view)), ["brochure", "sections"], order))
 
   defp save(view, html \\ nil) do
     view |> target() |> render_hook("save_redirect_target", %{})
@@ -327,6 +317,54 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
         refute_push_event(without, "b:text", %{}, 0)
       end
     end
+  end
+
+  # Its inputs are named by a number the row keeps, and `index` is still what a
+  # component of the site's own knows it as
+  test "a site's own input in a row has the row's place in both browsers", c do
+    {a, b} = editors(c, "placed")
+
+    places = fn view ->
+      view |> render() |> Floki.parse_document!() |> Floki.find("[data-testid=place]") |> Enum.map(&Floki.text/1)
+    end
+
+    shown = fn headings ->
+      for view <- [a, b] do
+        await(fn -> headings(view) == headings end)
+        assert places.(view) == for(place <- 1..length(headings), do: "Section #{place}")
+      end
+    end
+
+    shown.(["One", "Two", "Three"])
+    insert(a, 1)
+    shown.(["One", nil, "Two", "Three"] |> Enum.map(&(&1 || "")))
+    move(b, [3, 0, 1, 2])
+    shown.(["Three", "One", "", "Two"])
+    remove(a, 1)
+    shown.(["Three", "", "Two"])
+  end
+
+  # The name a row has until it is stored is known only while somebody has it open
+  test "a note on a field in a new row goes by the stored row once either editor saves", c do
+    {a, b} = editors(c)
+    insert(a, 0)
+    change(a, heading(0), "Zero")
+    await(fn -> headings(b) == ["Zero", "One", "Two", "Three"] end)
+    key = a |> posted() |> hd() |> key()
+    assert key == b |> posted() |> hd() |> key()
+
+    [on_row, by_place] =
+      for path <- ["sections.#{key}.heading", "sections.0.heading"] do
+        {:ok, note, _} =
+          Brando.Notes.create_thread(Brochure, c.entry.id, hd(c.users), %{body: "Shorter?", field_path: path})
+
+        note
+      end
+
+    save(b)
+    assert [%{id: id, heading: "Zero"} | _] = stored(c.entry)
+    assert Repo.reload!(on_row).field_path == "sections.id-#{id}.heading"
+    assert Repo.reload!(by_place).field_path == "sections.0.heading"
   end
 
   describe "an image for a row" do
@@ -1081,6 +1119,30 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["Zero", "Three", "One", "Two offline"], b)
     end
 
+    # What was dragged is told from the order the page drew, not from the one
+    # there is by then. A component of the site's own names its rows by it.
+    for {rows, form} <- [{"", nil}, {" of a site's own list", "custom"}] do
+      @tag sections: for(heading <- ~w(A B C D), do: %{heading: heading})
+      test "a drag#{rows} made offline leaves what a colleague moved meanwhile", c do
+        {a, b} = editors(c, unquote(form))
+        move(b, [3, 0, 1, 2])
+        for view <- [a, b], do: await(fn -> headings(view) == ~w(D A B C) end)
+        dragged = b |> params() |> FormRows.reorder(["brochure", "sections"], [2, 0, 1, 3])
+
+        dragged =
+          if unquote(form), do: update_in(dragged["brochure"], &Map.delete(&1, "_drawn_sort_sections_ids")), else: dragged
+
+        kill_live(b)
+        move(a, [3, 0, 1, 2])
+
+        b = open(c.conns.b, c.entry, unquote(form))
+        assert headings(b) == ~w(C D A B)
+        offline = %{"__offline_edits" => "brochure[sort_sections_ids][]", "_target" => ["image_editor_upload"]}
+        b |> target() |> render_hook("recover_form", Map.merge(dragged, offline))
+        for view <- [a, b], do: await(fn -> headings(view) == ~w(B C D A) end)
+      end
+    end
+
     test "a drag made offline moves the row among those there are now", c do
       {a, b} = editors(c)
       page = params(b)
@@ -1119,7 +1181,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       second = tab(c, "second")
       move(colleague, [2, 0, 1])
       await(fn -> headings(first) == ["Three", "One by A", "Two"] end)
-      typed = put_in(params(first), ["brochure" | heading(2)], "Two, not sent")
+      typed = params(first)
+      typed = put_in(typed, FormRows.input_path(typed, ["brochure" | heading(2)]), "Two, not sent")
       second |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
       assert_push_event(first, "b:draft-release", %{}, 5_000)
 

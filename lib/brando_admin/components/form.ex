@@ -430,7 +430,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok,
      socket
-     |> assign(:edit_file, edit_file)
+     |> assign(:edit_file, in_its_row(socket, edit_file))
      |> assign(:editing_file?, true)
      |> assign(:file_changeset, file_changeset)
      |> assign_drawer_recovery_state()}
@@ -441,7 +441,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok,
      socket
-     |> assign(:edit_file, edit_file)
+     |> assign(:edit_file, in_its_row(socket, edit_file))
      |> assign(:editing_file?, true)
      |> assign(:file_changeset, file_changeset)
      |> assign_drawer_recovery_state()}
@@ -463,7 +463,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok,
      socket
-     |> assign(:edit_image, edit_image)
+     |> assign(:edit_image, in_its_row(socket, edit_image))
      |> assign(:editing_image?, true)
      |> assign(:image_changeset, image_changeset)
      |> assign_drawer_recovery_state()}
@@ -474,7 +474,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok,
      socket
-     |> assign(:edit_image, edit_image)
+     |> assign(:edit_image, in_its_row(socket, edit_image))
      |> assign(:editing_image?, true)
      |> assign(:image_changeset, image_changeset)
      |> assign_drawer_recovery_state()}
@@ -520,7 +520,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok,
      socket
-     |> assign(:edit_video, edit_video)
+     |> assign(:edit_video, in_its_row(socket, edit_video))
      |> assign(:editing_video?, true)
      |> assign(:video_changeset, video_changeset)
      |> assign_drawer_recovery_state()}
@@ -531,7 +531,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {:ok,
      socket
-     |> assign(:edit_video, edit_video)
+     |> assign(:edit_video, in_its_row(socket, edit_video))
      |> assign(:editing_video?, true)
      |> assign(:video_changeset, video_changeset)
      |> assign_drawer_recovery_state()}
@@ -569,7 +569,7 @@ defmodule BrandoAdmin.Components.Form do
     {:ok,
      socket
      |> assign(:video_context, context)
-     |> assign(:edit_video, edit_video)
+     |> assign(:edit_video, in_its_row(socket, edit_video))
      |> assign(:editing_video?, true)
      |> assign(:video_changeset, video_changeset)
      |> assign_drawer_recovery_state()}
@@ -789,10 +789,14 @@ defmodule BrandoAdmin.Components.Form do
   # recovery snapshot mid-edit and let a save through while an image is still
   # processing. The `reset_*_field` handlers clear the flag when they close
   # their drawer.
-  def update(%{event: "clear_entry_field_asset", field: field, path: path}, socket) do
-    if locked_field?(socket, path, field),
-      do: {:ok, socket},
-      else: clear_entry_field_asset(socket, field, path)
+  def update(%{event: "clear_entry_field_asset", field: field, path: path} = params, socket) do
+    case input_path(socket, path, params[:row_key]) do
+      {:ok, path} ->
+        if locked_field?(socket, path, field), do: {:ok, socket}, else: clear_entry_field_asset(socket, field, path)
+
+      :gone ->
+        {:ok, socket}
+    end
   end
 
   # An upload into a gallery is a picture in it, named by the upload: it lands
@@ -816,7 +820,7 @@ defmodule BrandoAdmin.Components.Form do
       when is_binary(row_key) do
     assigns = Map.delete(assigns, :row_key)
 
-    case keyed_row_path(socket, path, saved_row_key(socket, row_key)) do
+    case input_path(socket, path, row_key) do
       {:ok, path} -> update(%{assigns | path: path}, socket)
       :gone -> {:ok, upload_row_gone(socket, assigns)}
     end
@@ -1211,8 +1215,8 @@ defmodule BrandoAdmin.Components.Form do
       |> Map.put(:action, :insert)
       |> SubformHelpers.new_row()
 
-    rows = Changeset.get_embed(changeset, field) ++ [row]
-    form = to_form(Changeset.put_embed(changeset, field, rows), [])
+    rows = SubformHelpers.current_entries(changeset, field) ++ [row]
+    form = to_form(SubformHelpers.put_entries(changeset, field, rows), [])
     socket = socket |> put_local_form(form) |> Drafts.dirty()
 
     case params[:focus] do
@@ -1226,7 +1230,7 @@ defmodule BrandoAdmin.Components.Form do
             &(&1 == SubformHelpers.row_key(row))
           )
 
-        name = "#{form.name}[#{field}][#{index}][#{focus}]"
+        name = field_name(socket, [field, index, focus])
         {:ok, push_event(socket, "b:scroll_to", %{selector: ~s([name="#{name}"]), focus: true})}
     end
   end
@@ -2238,7 +2242,7 @@ defmodule BrandoAdmin.Components.Form do
     |> own_asset(path, relation_key, :id)
     |> Drafts.dirty()
     |> push_event("b:validate", %{
-      target: socket.assigns.singular <> Enum.map_join(full_path, &"[#{&1}]"),
+      target: field_name(socket, full_path),
       value: asset.id
     })
   end
@@ -2809,7 +2813,7 @@ defmodule BrandoAdmin.Components.Form do
     # 2. Optionally update entry
     socket =
       if update_entry? or force_validation? do
-        update_entry_with_relation(socket, path, updated_relation)
+        update_entry_relation_at(socket, path, updated_relation)
       else
         socket
       end
@@ -2830,6 +2834,21 @@ defmodule BrandoAdmin.Components.Form do
     |> then(&if(force_live_preview_update, do: Preview.queue(&1, :live_preview_update, 0), else: &1))
     |> then(&{:ok, &1})
   end
+
+  # A job that processed an asset has the path of the input it was put in, and
+  # an index there is the row's number, or the place it had. The asset is
+  # refreshed in the rows that hold it.
+  defp update_entry_relation_at(socket, [field, index | _] = path, relation) when is_integer(index) do
+    case {EntryRows.lists(socket), socket.assigns.entry, relation} do
+      {%{^field => _} = lists, %{} = entry, %_{id: _}} ->
+        assign(socket, :entry, EntryRows.refresh_media(entry, lists, relation))
+
+      _ ->
+        update_entry_with_relation(socket, path, relation)
+    end
+  end
+
+  defp update_entry_relation_at(socket, path, relation), do: update_entry_with_relation(socket, path, relation)
 
   defp update_entry_assocs(socket, [field], updated_relation) do
     assign(socket, :updated_entry_assocs, Map.put(socket.assigns.updated_entry_assocs, field, updated_relation))
@@ -3086,13 +3105,22 @@ defmodule BrandoAdmin.Components.Form do
   # Fields, would put every block in the browser patch. On a keystroke
   # send the final form once: a shared edit can both change a value and
   # recheck its errors. The frontend editor renders its one field here.
-  defp update_fields(socket) do
+  defp update_fields(%{assigns: %{id: id, form: form, fields_seed: %{ref: ref} = seed}} = socket) do
     if pending_fields?(socket) do
-      send_update(Fields, id: socket.assigns.id, ref: socket.assigns.fields_seed.ref, form: socket.assigns.form)
-    end
+      before =
+        case socket.private[:sent_fields] do
+          {^ref, before} -> before
+          _ -> seed.form
+        end
 
-    socket
+      Fields.send_edit(id, ref, before, form, socket.assigns.body_tabs)
+      put_private(socket, :sent_fields, {ref, form})
+    else
+      socket
+    end
   end
+
+  defp update_fields(socket), do: socket
 
   defp pending_fields?(socket) do
     is_nil(socket.assigns[:frontend_edit]) and Phoenix.Component.changed?(socket, :form) and
@@ -3983,7 +4011,13 @@ defmodule BrandoAdmin.Components.Form do
     %{schema: schema, entry: entry, current_user: user} = socket.assigns
 
     if is_nil(field) or may_update?(socket),
-      do: BrandoAdmin.Presence.broadcast_active_field(schema, entry.id, field, user.id)
+      do:
+        BrandoAdmin.Presence.broadcast_active_field(
+          schema,
+          entry.id,
+          field && EntryRows.shared_name(socket, field),
+          user.id
+        )
   end
 
   # Tells the other editors which of our changed fields they do not have, as
@@ -6397,7 +6431,6 @@ defmodule BrandoAdmin.Components.Form do
             form: form,
             entry: entry,
             schema: schema,
-            singular: singular,
             edit_file: %{file: file, path: path, field: field, relation_field: relation_field} = edit_file,
             current_user: current_user
           }
@@ -6451,7 +6484,7 @@ defmodule BrandoAdmin.Components.Form do
          |> assign(:edit_file, edit_file)
          |> assign_drawer_recovery_state()
          |> push_event("b:validate", %{
-           target: field_name(singular, path ++ [relation_key]),
+           target: field_name(socket, path ++ [relation_key]),
            value: file.id
          })}
 
@@ -6672,7 +6705,6 @@ defmodule BrandoAdmin.Components.Form do
             form: form,
             entry: entry,
             schema: schema,
-            singular: singular,
             edit_video:
               %{video: video, path: path, field: field, relation_field: relation_field} =
                 edit_video,
@@ -6715,9 +6747,6 @@ defmodule BrandoAdmin.Components.Form do
         updated_entry =
           entry_with_relation(entry_or_default, updated_changeset, field_full_path, fn _ -> updated_video end)
 
-        target_field_name =
-          Enum.join([singular | Enum.map(relation_full_path, &"[#{to_string(&1)}]")])
-
         {:noreply,
          socket
          |> assign(:entry, updated_entry)
@@ -6728,7 +6757,7 @@ defmodule BrandoAdmin.Components.Form do
          |> assign(:editing_video?, false)
          |> assign_drawer_recovery_state()
          |> push_event("b:validate", %{
-           target: target_field_name,
+           target: field_name(socket, relation_full_path),
            value: video.id
          })}
 
@@ -7214,7 +7243,7 @@ defmodule BrandoAdmin.Components.Form do
     # The other tabs read the entry back: once all of the save is written.
     {socket, baseline} = announce_save(socket, entry, save)
     save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
-    socket = remember_saved_rows(socket, save)
+    socket = remember_saved_rows(socket, entry, save)
 
     mutation_message =
       Brando.Gettext
@@ -7504,7 +7533,7 @@ defmodule BrandoAdmin.Components.Form do
     {socket, stale?} = after_translation_save(socket, schema, entry)
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     {socket, baseline} = announce_save(socket, entry, save)
-    socket = remember_saved_rows(socket, save)
+    socket = remember_saved_rows(socket, entry, save)
     send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
 
     finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, stale?, save))
@@ -7616,13 +7645,12 @@ defmodule BrandoAdmin.Components.Form do
 
   defp editor_focal(params), do: %{x: params["focal_x"], y: params["focal_y"]}
 
-  # A form field's input name at a path as the form names it:
+  # The name of the input for a field at `path` in the form:
   # `article[items][1][cover_id]`.
-  defp field_name(singular, path), do: singular <> Enum.map_join(path, &"[#{&1}]")
+  defp field_name(%{assigns: %{singular: singular}} = socket, path),
+    do: singular <> Enum.map_join(EntryRows.input_path(socket, path), &"[#{&1}]")
 
-  defp reset_video_field(
-         %{assigns: %{form: form, edit_video: edit_video, entry: entry, schema: schema, singular: singular}} = socket
-       ) do
+  defp reset_video_field(%{assigns: %{form: form, edit_video: edit_video, entry: entry, schema: schema}} = socket) do
     relation_key = relation_field_key(edit_video.relation_field, edit_video.field)
 
     changeset =
@@ -7643,12 +7671,10 @@ defmodule BrandoAdmin.Components.Form do
      |> put_local_form(to_form(changeset, []))
      |> own_asset(edit_video.path, relation_key, :id)
      |> assign_drawer_recovery_state()
-     |> push_event("b:validate", %{target: field_name(singular, edit_video.path ++ [relation_key]), value: ""})}
+     |> push_event("b:validate", %{target: field_name(socket, edit_video.path ++ [relation_key]), value: ""})}
   end
 
-  defp reset_file_field(
-         %{assigns: %{form: form, edit_file: edit_file, entry: entry, schema: schema, singular: singular}} = socket
-       ) do
+  defp reset_file_field(%{assigns: %{form: form, edit_file: edit_file, entry: entry, schema: schema}} = socket) do
     changeset = form.source
     relation_key = relation_field_key(edit_file.relation_field, edit_file.field)
 
@@ -7678,13 +7704,13 @@ defmodule BrandoAdmin.Components.Form do
      |> own_asset(edit_file.path, relation_key, :id)
      |> assign_drawer_recovery_state()
      |> push_event("b:validate", %{
-       target: field_name(singular, edit_file.path ++ [relation_key]),
+       target: field_name(socket, edit_file.path ++ [relation_key]),
        value: ""
      })}
   end
 
   defp reset_image_field(
-         %{assigns: %{form: form, edit_image: edit_image, entry: entry, schema: schema, singular: singular}} =
+         %{assigns: %{form: form, edit_image: edit_image, entry: entry, schema: schema}} =
            socket
        ) do
     changeset = form.source
@@ -7715,7 +7741,7 @@ defmodule BrandoAdmin.Components.Form do
      |> own_asset(edit_image.path, relation_key, :id)
      |> assign_drawer_recovery_state()
      |> push_event("b:validate", %{
-       target: field_name(singular, edit_image.path ++ [relation_key]),
+       target: field_name(socket, edit_image.path ++ [relation_key]),
        value: ""
      })}
   end
@@ -10129,7 +10155,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp put_drawer_image_in_field(
-         %{assigns: %{form: form, entry: entry, schema: schema, singular: singular}} = socket,
+         %{assigns: %{form: form, entry: entry, schema: schema}} = socket,
          %{image: image, path: path, field: field, relation_field: relation_field}
        ) do
     relation_key = relation_field_key(relation_field, field)
@@ -10147,14 +10173,11 @@ defmodule BrandoAdmin.Components.Form do
     # Subscribe parent live view to changes to this image
     Phoenix.PubSub.subscribe(Brando.pubsub(), Images.image_topic(image.id))
 
-    target_field_name =
-      Enum.join([singular | Enum.map(relation_full_path, &"[#{to_string(&1)}]")])
-
     socket
     |> assign(:entry, updated_entry)
     |> refresh_asset_in_preview(path, field, Map.get(updated_entry, field))
     |> put_form(to_form(updated_changeset, []))
-    |> push_event("b:validate", %{target: target_field_name, value: image.id})
+    |> push_event("b:validate", %{target: field_name(socket, relation_full_path), value: image.id})
   end
 
   # Inputs the image pipeline actually derives its output from. The drawer's
@@ -10399,13 +10422,32 @@ defmodule BrandoAdmin.Components.Form do
   # The form keeps them too: an upload that finished while the save ran is
   # already waiting in the LiveView's mailbox, ahead of the message to
   # `Hooks`, and is delivered naming the new key (`saved_row_key/2`).
-  defp remember_saved_rows(socket, %{changeset: changeset}) do
+  #
+  # A note on a field in such a row gets its new key, also one that was written
+  # while the row was being saved.
+  defp remember_saved_rows(socket, entry, %{changeset: changeset, schema: schema}) do
     keys = EntryRows.saved_keys(socket, changeset)
     if keys != %{}, do: send(self(), {:saved_row_keys, keys})
-    assign(socket, :saved_row_keys, Map.merge(socket.assigns[:saved_row_keys] || %{}, keys))
+    known = Map.merge(socket.assigns[:saved_row_keys] || %{}, keys)
+    Brando.Notes.rows_stored(schema, entry.id, known)
+    assign(socket, :saved_row_keys, known)
   end
 
   defp saved_row_key(socket, key), do: Map.get(socket.assigns[:saved_row_keys] || %{}, key, key)
+
+  # Where the field of an input is in the form. An input in a subform's row
+  # knows the row's number (`SubformHelpers.row_forms/1`), not its place, and
+  # an upload the place it had, so both say which row it is.
+  defp input_path(socket, path, key) when is_binary(key), do: keyed_row_path(socket, path, saved_row_key(socket, key))
+  defp input_path(_socket, path, _key), do: {:ok, path}
+
+  # What an input opens a drawer for
+  defp in_its_row(socket, %{path: path} = target) do
+    case input_path(socket, path, target[:row_key]) do
+      {:ok, path} -> %{target | path: path}
+      :gone -> %{target | path: EntryRows.no_row(path)}
+    end
+  end
 
   # `path` with the index the row `key` names has now in its list, counted
   # as the form shows the rows (`SubformHelpers.row_key/1`); the rows above

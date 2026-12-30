@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
   alias Brando.EditSession.Rows
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Association
 
@@ -25,6 +26,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
   @system ~w(creator_id updated_by_id inserted_at updated_at edited_at content_modified_at deleted_at)a
 
   defstruct lists: %{}, offered: [], superuser?: false
+
+  @doc "What Brando sets on a stored record, some of it with each cast."
+  def stamps, do: @system
 
   @doc "The entry's lists by field, as `blueprint` (a form of `schema`) draws them."
   def lists(schema, blueprint) do
@@ -87,6 +91,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
       marks?: marks?(related),
       offered?: any? or input != nil,
       any?: any?,
+      numbered?: SubformHelpers.numbered?(input),
       inputs: inputs,
       conditions: conditions(related, sub_fields),
       declared: MapSet.new(declared, &column(related, &1.name)),

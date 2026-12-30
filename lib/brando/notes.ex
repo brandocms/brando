@@ -7,9 +7,9 @@ defmodule Brando.Notes do
 
     * the entry as a whole,
     * a block (`block_uid`),
-    * a field (`field_path`): an entry field such as `meta_description`, or,
-      with a block, a field inside it (`ref:<uid>` for a ref, `var:<id>` for
-      a variable),
+    * a field (`field_path`): an entry field such as `meta_description`, one in
+      a row of a list (`items.id-12.title`), or, with a block, a field inside
+      it (`ref:<uid>` for a ref, `var:<id>` for a variable),
     * a text range in a block's rich text (`range`, with the quoted text).
       The text carries a mark, `<span data-brando-note="<id>">`, that the
       admin's editor highlights and that `strip_marks/1` removes from every
@@ -551,6 +551,36 @@ defmodule Brando.Notes do
   # later Liquid pass would read as a delimiter.
   defp close_brace([last | out]), do: [Brando.Villain.InertLiquid.close_end(last) | out]
   defp close_brace([]), do: []
+
+  @doc """
+  Rows of the entry's lists were new, and have been stored: `keys` is what they
+  are called from now on, by the names they had. A note on a field in one goes
+  by the row's name (`assets/src/Notes/fieldPath.js`), and the first is known
+  only while the row's editors have the entry open. Never fails the save that
+  called it.
+  """
+  def rows_stored(_schema, _entry_id, keys) when keys == %{}, do: :ok
+
+  def rows_stored(schema, entry_id, keys) do
+    notes =
+      schema
+      |> entry_query(entry_id)
+      |> where([n], is_nil(n.block_uid) and like(n.field_path, "%.new-%"))
+      |> Repo.all(guarded())
+
+    renamed =
+      for note <- notes,
+          path = note.field_path |> String.split(".") |> Enum.map_join(".", &Map.get(keys, &1, &1)),
+          path != note.field_path,
+          do: note |> Ecto.Changeset.change(field_path: path) |> Repo.update()
+
+    if renamed != [], do: broadcast(schema, to_integer(entry_id), :anchors, nil)
+    :ok
+  rescue
+    error ->
+      Logger.warning("[Brando.Notes] Could not name the rows of notes: " <> Exception.message(error))
+      :ok
+  end
 
   ## Entry lifecycle
 
