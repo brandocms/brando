@@ -638,6 +638,30 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert row_names(a) == ["Alice by Ann"]
     end
 
+    for how <- [:save, :outside] do
+      test "is still theirs when the block goes later (#{how})", c do
+        name_row(c.a, 1, "Carol by Ann")
+        flush_all()
+        kill_live(c.a)
+        remove_row(c.b, "table", 1)
+        save(c.b)
+        flush_all()
+
+        if unquote(how) == :save do
+          remove(c.b, "table")
+          save(c.b)
+        else
+          Repo.delete!(Repo.get_by!(Block, uid: "table"))
+          EditSession.sync_saved(c.article)
+          await(fn -> not has_element?(c.b, "#entry_block_form-table") end)
+        end
+
+        assert %{"table" => %{"fields" => [%{"value" => "Carol by Ann"}]}} = stored_blocks(c.ann)
+        ended(c, [c.b])
+        assert c.conn |> open(c.article) |> offered() =~ "Carol by Ann"
+      end
+    end
+
     test "is gone for good once its author has discarded it, also when they go on in the block", c do
       name_row(c.a, 1, "Carol by Ann")
       flush_all()
