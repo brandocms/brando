@@ -2840,7 +2840,7 @@ defmodule BrandoAdmin.Components.Form do
   # refreshed in the rows that hold it.
   defp update_entry_relation_at(socket, [field, index | _] = path, relation) when is_integer(index) do
     case {EntryRows.lists(socket), socket.assigns.entry, relation} do
-      {%{^field => _} = lists, %{} = entry, %{id: _}} ->
+      {%{^field => _} = lists, %{} = entry, %_{id: _}} ->
         assign(socket, :entry, EntryRows.refresh_media(entry, lists, relation))
 
       _ ->
