@@ -319,7 +319,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   # Only the rows of a list in the form have changed (`Form.Fields`). The
   # options can be made of them.
   def update(%{action: :take_form, field: field}, socket),
-    do: {:ok, socket |> assign(:field, field) |> assign_input_options(false)}
+    do: {:ok, socket |> assign(:field, field) |> assign_input_options() |> assign_label() |> assign_custom_input_value()}
 
   def update(assigns, socket) do
     opening? = assigns[:open] == true and !socket.assigns.open

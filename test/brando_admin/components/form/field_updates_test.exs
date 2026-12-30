@@ -301,30 +301,94 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     assert socket.assigns.form[:title].value == "Old"
   end
 
+  # What `fun` sends to components: `{component, id, what it says}`
+  defp updates(fun) do
+    fun.()
+    collect_updates()
+  end
+
+  defp collect_updates do
+    receive do
+      {:phoenix, :send_update, {{module, id}, assigns}} -> [{module, id, assigns} | collect_updates()]
+    after
+      0 -> []
+    end
+  end
+
+  # The whole of a form's fields, and what an edit's updates patch in them
+  defp fields(assigns) do
+    ~H"""
+    <.live_component
+      module={Fields}
+      id="page_form"
+      seed={@seed}
+      body_tabs={[%Tab{name: "Main", fields: [%Fieldset{fields: @inputs}]}]}
+      active_tab="Main"
+      schema={Page}
+      form_cid={nil}
+      current_user={nil}
+      has_meta?={false}
+      has_revisioning?={false}
+      has_scheduled_publishing?={false}
+      has_alternates?={false}
+      read_only_text={%{}}
+      read_generation={0}
+      source_locked={false}
+    />
+    """
+  end
+
+  defp seed(form), do: %{ref: make_ref(), form: form}
+
+
+  defp draw(assigns, prints \\ Diff.new_fingerprints(), components \\ Diff.new_components()) do
+    socket = assign(%Socket{}, assigns)
+    Diff.render(socket, fields(socket.assigns), prints, components)
+  end
+
+  defp edit(inputs, seed, before, form) do
+    tabs = [%Tab{name: "Main", fields: [%Fieldset{fields: inputs}]}]
+    updates(fn -> Fields.send_edit("page_form", seed.ref, before, form, tabs) end)
+  end
+
+  defp apply_updates(updates, components) do
+    Enum.map_reduce(updates, components, fn {module, id, assigns}, components ->
+      {diff, components} = Diff.update_component(%Socket{}, components, {{module, id}, assigns})
+      {Jason.encode!(diff), components}
+    end)
+  end
+
+  defp document(titles, attrs \\ []) do
+    rows = for title <- titles, do: %Row{title: title}
+    %Document{} |> Changeset.change([rows: rows] ++ attrs) |> to_form(as: :document)
+  end
+
+  # The entry's title is one of its rows, by their titles
+  defp row_select do
+    options = fn form, _ ->
+      for {row, index} <- Enum.with_index(form[:rows].value),
+          do: %{value: "#{index}", label: Changeset.get_field(row, :title)}
+    end
+
+    input(:title, :select, options: options, options_depends_on: [:rows])
+  end
+
+  test "a select shows the label its option has after an edit in the rows it is made of" do
+    before = document(["Old"], title: "0")
+    seed = seed(before)
+    {_, _, components} = draw(%{inputs: [row_select()], seed: seed})
+    updates = edit([row_select()], seed, before, document(["Renamed"], title: "0"))
+
+    # The fields aren't drawn for it
+    assert {[patch], _} = updates |> Enum.filter(&match?({Select, _, _}, &1)) |> apply_updates(components)
+    assert patch =~ "Renamed"
+  end
+
   describe "an edit in a subform's row" do
     defp list, do: %SubformSpec{name: :rows, cardinality: :many, sub_fields: [input(:title)]}
 
-    defp document(titles, attrs \\ []) do
-      rows = for title <- titles, do: %Row{title: title}
-      %Document{} |> Changeset.change([rows: rows] ++ attrs) |> to_form(as: :document)
-    end
-
     defp titles(form), do: for(row <- SubformHelpers.row_forms(form[:rows]), do: row[:title].value)
     defp drawn(form, number), do: %{form | options: [drawn: number]}
-
-    # What `fun` sends to components: `{component, id, what it says}`
-    defp updates(fun) do
-      fun.()
-      collect_updates()
-    end
-
-    defp collect_updates do
-      receive do
-        {:phoenix, :send_update, {{module, id}, assigns}} -> [{module, id, assigns} | collect_updates()]
-      after
-        0 -> []
-      end
-    end
 
     test "draws the fields around the list only when something in them shows it" do
       for {title, edited, drawn?} <- [
