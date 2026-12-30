@@ -274,20 +274,25 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     new = new_value(typed, was)
 
     if new in (values -- [was]) or (new == "" and typed["label"] not in [nil, ""]) do
-      row = beside(row, was)
-      value = if new == "", do: was, else: new
-      label = for %{"label" => label} <- [typed], do: {row ++ ["option_labels"], %{value => label}}
-      label ++ [{row ++ ["option_values"], [value]}]
+      by_itself(beside(row, was), if(new == "", do: was, else: new), typed)
     else
-      options =
-        for value <- Enum.uniq(values ++ [was]),
-            label = labels[value] || "",
-            {value, _label} = option <- [if(value == was, do: {new, typed["label"] || label}, else: {value, label})],
-            value != "",
-            do: option
-
-      [{row ++ ["option_labels"], Map.new(options)}, {row ++ ["option_values"], Enum.map(options, &elem(&1, 0))}]
+      among([labels, values], row, was, {new, typed["label"] || labels[was] || ""})
     end
+  end
+
+  defp by_itself(row, value, typed) do
+    label = for %{"label" => label} <- [typed], do: {row ++ ["option_labels"], %{value => label}}
+    label ++ [{row ++ ["option_values"], [value]}]
+  end
+
+  defp among([labels, values], row, was, option) do
+    options =
+      for value <- Enum.uniq(values ++ [was]),
+          {value, _label} = option <- [if(value == was, do: option, else: {value, labels[value] || ""})],
+          value != "",
+          do: option
+
+    [{row ++ ["option_labels"], Map.new(options)}, {row ++ ["option_values"], Enum.map(options, &elem(&1, 0))}]
   end
 
   # `held` is what each address has, and `change` what the input makes of that

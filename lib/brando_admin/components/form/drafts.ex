@@ -719,11 +719,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     permitted = &DraftOffer.permitted_edits(socket, edits, %{"actions" => &1}, typed?)
 
     with {:ok, allowed} <- permitted.(names), {:ok, inputs} <- permitted.([]) do
-      permitted? = fn {input, edits} ->
-        (edits != [] or TypedInput.blank?(input)) and
-          Enum.all?(edits, fn {address, value, _} -> %{address: address, value: value} in allowed end)
-      end
-
+      allowed? = fn {address, value, _streams} -> %{address: address, value: value} in allowed end
+      permitted? = fn {input, edits} -> (edits != [] or TypedInput.blank?(input)) and Enum.all?(edits, allowed?) end
       {:ok, permitted?, for(%{address: [name]} <- allowed -- inputs, uniq: true, do: name)}
     end
   end
