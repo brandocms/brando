@@ -159,6 +159,12 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               <div>
                 <h3>{gettext("Content changes")}</h3>
                 <p>{gettext("Compare the saved entry with this recovery copy before restoring.")}</p>
+                <p :if={@state.selected.typed_in} data-testid="draft-typed-in">
+                  {gettext(
+                    "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself.",
+                    number: @state.selected.typed_in
+                  )}
+                </p>
               </div>
               <div class="draft-actions">
                 <.copy_button

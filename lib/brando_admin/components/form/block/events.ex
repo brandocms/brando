@@ -35,9 +35,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   # After the op the event gave, which goes to the block field the same way
-  defp tell_received(params, socket) do
+  defp tell_received(params, %{assigns: %{form_id: form, block_field: field}}) do
     if number = SharedText.push_number(params),
-      do: send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "push_received", number: number)
+      do: send_update(BrandoAdmin.Components.Form, id: form, event: "push_received", number: number, field: field)
   end
 
   ##
@@ -389,21 +389,22 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event(
-        "reposition",
-        %{"uid" => uid, "new" => new_idx, "old" => old_idx, "parent_uid" => _parent_uid},
-        socket
-      ) do
-    new_block_list =
-      socket.assigns.block_list
-      |> List.delete_at(old_idx)
-      |> List.insert_at(new_idx, uid)
+  # The page can have other children than this block by now, so where it had
+  # the child (`old`) says nothing here.
+  def handle_block_event("reposition", %{"uid" => uid, "new" => new_idx, "parent_uid" => _parent_uid}, socket) do
+    block_list = socket.assigns.block_list
 
-    socket
-    |> assign(:block_list, new_block_list)
-    |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
-    |> Block.refresh_live_preview()
-    |> then(&{:halt, &1})
+    if uid in block_list do
+      new_block_list = block_list |> List.delete(uid) |> List.insert_at(new_idx, uid)
+
+      socket
+      |> assign(:block_list, new_block_list)
+      |> Block.emit_block_op({:reorder_children, socket.assigns.uid, new_block_list})
+      |> Block.refresh_live_preview()
+      |> then(&{:halt, &1})
+    else
+      {:halt, socket}
+    end
   end
 
   # "Move up" / "Move down" in the block's menu. The block does not hold its
@@ -854,7 +855,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp settle_rows(params, target, socket) do
     params
     |> keep_unseen(socket)
-    |> TableRows.settle(target, current_rows(socket))
+    |> TableRows.settle(target, block_changeset(socket))
   end
 
   # A variable that was added after the browser drew the form isn't in what it
@@ -884,8 +885,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp loaded(rows), do: if(is_list(rows), do: rows, else: [])
 
-  defp current_rows(%{assigns: assigns}),
-    do: assigns.form.source |> Block.get_block_changeset(assigns.belongs_to) |> TableRows.entries()
+  defp current_rows(socket), do: socket |> block_changeset() |> TableRows.entries()
+  defp block_changeset(%{assigns: assigns}), do: Block.get_block_changeset(assigns.form.source, assigns.belongs_to)
 
   # A row's position can change during a reorder; its key does not.
   defp restore_row_media(%{"table_rows" => rows} = params, %{assigns: %{owned_row_media: owned}} = socket, target)

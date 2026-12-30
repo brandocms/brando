@@ -73,8 +73,8 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
 
   @doc """
   A block form's `params`, and the `target` input its event names, as if the
-  browser had seen `rows`, the ones the form has now. It posts every row it
-  shows, and what it posted may have crossed a change to them:
+  browser had seen the rows that `block`, the form's changeset, has now. It posts
+  every row it shows, and what it posted may have crossed a change to them:
 
     * a row saved since is posted without the ids it and its cells got;
     * a row added since is not posted, and stays;
@@ -88,8 +88,10 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
 
   The rows are numbered anew, in the order they get.
   """
-  @spec settle(map(), [String.t()] | nil, [Changeset.t()]) :: {map(), [String.t()] | nil}
-  def settle(params, target, rows) do
+  @spec settle(map(), [String.t()] | nil, Changeset.t()) :: {map(), [String.t()] | nil}
+  def settle(params, target, %Changeset{data: data} = block) do
+    rows = entries(block)
+
     cond do
       # a browser posts rows by index: a list is not a form's
       is_list(params["table_rows"]) ->
@@ -98,8 +100,9 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
       Enum.any?(~w(table_rows drop_table_row_ids), &is_map_key(params, &1)) ->
         settle_rows(params, target, rows)
 
-      # no table on the page yet: a cast leaves the saved rows alone, not the new
-      Enum.any?(rows, &is_nil(&1.data.id)) ->
+      # no table on the page, where one without rows has no inputs: a cast gives
+      # the rows that are saved
+      Enum.map(rows, & &1.data.id) != Enum.map(saved(data), & &1.id) ->
         settle_rows(params, target, rows)
 
       true ->

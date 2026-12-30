@@ -150,13 +150,41 @@ test('what is sent again says which draft the page had when it was typed', t => 
   e.type(title, 'AB')
   e.recovery.reconnected()
   const [again] = e.sent.filter(({ event }) => event === 'unstored')
-  assert.equal(again.draft, 'first')
+  assert.deepEqual(again.inputs.map(({ draft }) => draft), ['first'])
 
   e.tell({ stored: again.push })
   e.type(title, 'ABC')
   e.recovery.disconnected()
   e.recovery.reconnected()
-  assert.equal(e.sent.findLast(({ event }) => event === 'unstored').draft, 'second')
+  const { inputs } = e.sent.findLast(({ event }) => event === 'unstored')
+  assert.deepEqual(inputs.map(({ draft }) => draft), ['second'])
+})
+
+// A revision is opened as a working copy while the page holds a secret of the
+// entry's, which no draft may have
+test('each input says which draft the page had when it was typed in', t => {
+  const main = form('main')
+  const draft = { value: 'entry' }
+  main.elements.namedItem = name => (name === '__entry_draft' ? draft : null)
+  const e = editor(t, { main })
+  const [code, title] = ['code', 'title'].map(name => input(main, `page[${name}]`))
+  const of = () => Object.fromEntries(e.sent.findLast(({ event }) => event === 'unstored').inputs.map(({ name, draft }) => [name, draft]))
+  e.type(code, 'Secret')
+  const number = Number(e.push(code).get('__entry_push'))
+  e.tell({ stored: number, keep: [{ name: 'page[code]', rows: [] }] })
+
+  draft.value = 'copy'
+  e.type(title, 'In the copy')
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), { 'page[code]': 'entry', 'page[title]': 'copy' })
+
+  // The form had the first one, and this is another
+  e.tell({ stored: e.sent.at(-1).push, keep: [{ name: 'page[code]', rows: [] }] })
+  e.type(code, "The copy's")
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), { 'page[code]': 'copy' })
 })
 
 test("a word for another form on the page changes nothing", t => {
@@ -470,6 +498,28 @@ test('a page that goes on to the entry it made takes along what was typed until 
 
   assert.deepEqual(editor(t, { page, id: '7' }).again(), [[['page[title]', 'Offline, and on']]])
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+// A secret, or markup a rich text refuses: no draft may hold it
+test('what the server could keep nowhere is no longer refused once a form has it', t => {
+  const page = 'secret_form'
+  const main = form('main')
+  const e = editor(t, { page, main, id: null })
+  const code = input(main, 'page[code]')
+  e.recovery.disconnected()
+  e.type(code, 'Secret')
+  e.recovery.reconnected()
+  e.tell({ forget: [], stamps: [], hold: e.sent.at(-1).inputs, created: '/admin/pages/update/7' })
+  e.leave('redirect', 'https://example.com/admin/pages/update/7')
+  e.recovery.destroy()
+
+  const after = editor(t, { page, id: '7' })
+  assert.equal(after.recovery.mayClose(), false)
+  after.tell({ stored: after.sent.at(-1).push, keep: [{ name: 'page[code]', rows: [] }] })
+  assert.equal(after.recovery.mayClose(), true)
+  assert.equal(after.unloads(), true, 'it is held until the entry is saved')
+  after.tell({ saved: true })
+  assert.equal(after.unloads(), false)
 })
 
 test('a form without a session, which would never hear of it, holds nothing', t => {

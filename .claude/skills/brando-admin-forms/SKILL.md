@@ -85,6 +85,17 @@ area in [the section map](form-map.md) and grep for the names it lists.
   names of the rows it added go along to the entry's session, as a new entry's
   do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
+- The form and all its block fields go into a working copy together
+  (`enter_copy/3`: each field answers `"copy_entered"`, and if one can't, the form
+  leaves) and out of it together (`leave_copy/1`, which reads the entry again).
+  Never send one of them alone, or typing in the other goes to the live entry. A
+  copy's session hears of no save: its form passes them on
+  (`SharedText.follow_saves/1`). One that is saved is over for every process that
+  shows it (`EditSession.copy_saved/1`).
+- A block field without a session (`edit_session: :failed`) takes nothing, is
+  inert, and stops a save. It tries again when something is to go in it or it is to
+  be saved (`BlockField.open_again/1`). The form acknowledges no push of its blocks
+  meanwhile (`:closed_fields`), and keeps what the page sends in a draft.
 - `EditSession.Entry` orders whole-field edits and accepted Yjs updates
   on the same field. A validation overlays the session's values except
   for its own new inputs. A save takes only currently permitted versions.
@@ -274,7 +285,9 @@ its changes reach the session as registers or block ops.
    it is in (`SubformHelpers.row_attrs/2` on the element around a row's inputs),
    for which `TypedInput.place/3` finds the registers. A row without a key is
    told by nothing, so its typing is kept apart, as is that in an item of a list
-   that is one value; a card's inputs, all
+   that is one value. An option of a form builder's field is told by the value it
+   had, so its value and label go as one input (`TypedInput.in_order/2`). A card's
+   inputs, all
    named `transformer_item[…]`, go by the list and the row the card is of
    (`data-list`, `data-card`). Any other input isn't held. Each push has a
    number (`__entry_push`); `b:recovery` says up to which one everything is
@@ -296,9 +309,14 @@ its changes reach the session as registers or block ops.
    for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
    unasked, without what somebody has changed since (`Drafts.unasked/2`). A
    fresh visit is asked, but not about a draft a session with somebody in it
-   works on (`EditSession.writes?/2`). The name says which content the page was
-   opened on. When an environment copy has replaced that, what the page typed is
-   kept for review and applied nowhere (`Drafts.content_of/2`). An input that was
+   works on (`EditSession.writes?/2`). Each input it sends has the name its form
+   had when that was typed (`draft`), as the page can hold one from before a
+   revision was opened. The name says which content the page was opened on. When an environment copy has replaced that, what the page typed is
+   kept for review and applied nowhere (`Drafts.content_of/2`). It says which
+   working copy the page showed, too. The form goes on in that one, also while the
+   page's old process still shows it (`SharedText.take_copy/2`). Typing from a
+   copy goes in nothing else, and an entry's in no copy: ask `Drafts.shows?/2`
+   before you put any in, as `take_typing/3` does. An input that was
    typed in another entry than the form shows, as a settings screen's in another
    language, says so (`entry`), and is kept for that one.
 4. Restoring makes the edits again as ordinary changes by the editor

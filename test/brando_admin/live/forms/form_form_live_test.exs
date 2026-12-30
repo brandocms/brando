@@ -222,6 +222,93 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
                option_labels: %{"app" => "App", "site" => "Site, offline"}
              }
     end
+
+    test "is taken once, when the page is back again before it has heard so", c do
+      typed = [typed_in_option(c.html, 0, "label", "Site, offline"), typed_in_option(c.html, 0, "value", "site")]
+
+      Enum.reduce(1..2, c.html, fn _, page ->
+        {view, _html} = open(c.conn, c.form.id)
+        page_returns(view, page, "form_form", typed)
+        assert_push_event(view, "b:recovery", %{stored: _})
+        refute has_element?(view, "[data-testid=draft-notice]")
+        page = render(view)
+        shown = page |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+
+        assert shown == %{
+                 "0" => %{"value" => "site", "label" => "Site, offline"},
+                 "1" => %{"value" => "app", "label" => "App"}
+               }
+
+        kill_live(view)
+        page
+      end)
+    end
+
+    # Two options can't have one value
+    test "is offered beside the options when the value it was given is another one's", c do
+      typed =
+        for {name, value} <- [{"label", "Web app, offline"}, {"value", " app"}],
+            do: typed_in_option(c.html, 0, name, value)
+
+      for colleagues <- [~w(web app), ~w(app)] do
+        rows = for value <- colleagues, do: %{"value" => value, "label" => String.upcase(value)}
+        {:ok, _} = with_options(c.form, rows, c.current_user)
+        before = options(c.form)
+        view = back_and_restored(c, typed, "Web app, offline")
+        assert view |> element(".loose-rows") |> render() =~ "Web app, offline"
+        save(view)
+        assert options(c.form) == before
+      end
+    end
+
+    test "is offered with its label when its value was cleared", c do
+      before = options(c.form)
+
+      typed =
+        for {name, value} <- [{"value", ""}, {"label", "Site, offline"}], do: typed_in_option(c.html, 0, name, value)
+
+      view = back_and_restored(c, typed, "Site, offline")
+      assert view |> element(".loose-rows") |> render() =~ "Site, offline"
+      save(view)
+      assert options(c.form) == before
+    end
+
+    test "is offered when all it has is the value of another one", c do
+      before = options(c.form)
+      view = back_and_restored(c, [typed_in_option(c.html, 0, "value", "app")], "Typed in rows that are gone")
+      assert view |> element(".loose-rows") |> render() =~ "app"
+      save(view)
+      assert options(c.form) == before
+    end
+
+    test "is offered as an option taken out when it was cleared", c do
+      typed = for name <- ["value", "label"], do: typed_in_option(c.html, 0, name, "")
+      c |> back_and_restored(typed, "app") |> save()
+      assert options(c.form) == %{option_values: ["app"], option_labels: %{"app" => "App"}}
+    end
+
+    # The page lets go of what is on offer, and the options are as they were
+    # until its editor restores it
+    defp back_and_restored(c, typed, offered) do
+      {view, _html} = open(c.conn, c.form.id)
+
+      shown = fn ->
+        view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+      end
+
+      before = shown.()
+      page_returns(view, c.html, "form_form", typed)
+      keys = typed |> Enum.map(& &1["key"]) |> Enum.sort()
+      assert_push_event(view, "b:recovery", %{forget: [_ | _] = forgotten, hold: []})
+      assert Enum.sort(forgotten) == keys
+      assert shown.() == before
+
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert view |> element("[data-testid=draft-panel]") |> render() =~ offered
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      settle(view)
+      view
+    end
   end
 
   # The options are inputs of the row's changeset, which makes two columns of

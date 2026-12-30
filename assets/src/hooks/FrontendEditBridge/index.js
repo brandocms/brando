@@ -4,6 +4,8 @@
 // page's requests (select another block, save) down to the server.
 //
 // Same origin only, both ways: the admin and the site share an origin.
+import { beside } from '../PushSource'
+
 const SOURCE = 'brando:frontend-edit'
 
 export default () => ({
@@ -24,7 +26,7 @@ export default () => ({
       }
 
       if (event.data.type === 'select') {
-        this.pushEvent(
+        beside(this).pushEvent(
           'select',
           event.data.field ? { field: event.data.field, kinds: event.data.kinds } : { uid: event.data.uid }
         )

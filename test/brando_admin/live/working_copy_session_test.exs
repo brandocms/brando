@@ -7,8 +7,10 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
+  import Brando.EditSessionRejoin, only: [let_in: 1, shut_out: 2]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
   alias Brando.ProposalFixtures
@@ -17,6 +19,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
   alias Brando.Villain.Blocks
+  alias BrandoAdmin.Components.Form.SharedText
 
   setup :two_editors
 
@@ -139,10 +142,13 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     type_title(c.a, "Kept")
     describe(c.b, "two", "By Bob, after")
 
-    in_update(c.a, fn changeset ->
-      # typed while the save runs
+    in_context(c.a, &without(&1, "three", [:description]))
+
+    # typed while the save runs. Its transaction is done by then: until it is, no
+    # other page can read
+    giving_back(c.a, fn article ->
       describe(c.b, "one", "By Bob meanwhile")
-      update_in(changeset.changes.entry_blocks, &without(&1, "three", [:description]))
+      article
     end)
 
     save(c.a)
@@ -292,6 +298,403 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       save(a)
       assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>Two, offline</p>", "<p>Three, offline</p>"]
       assert Repo.reload!(c.article).title == "Copy, offline"
+    end
+  end
+
+  # The server notices a lost connection only when its heartbeat runs out. Until
+  # then the page's old process is there, and shows the copy.
+  describe "a page that is back before its old process is gone" do
+    setup c do
+      Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, uid: "item", label: "Item", sequence: 0})
+      for view <- [c.a, c.b], do: kill_live(view)
+      {:ok, a: in_tab(c), b: open(c.bob_conn, c.article)}
+    end
+
+    # Of the processes with one tab's ID, the newest is the tab
+    defp in_tab(c, tab \\ "ann") do
+      params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+      c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
+    end
+
+    defp typed_offline(html) do
+      [
+        typed_input("article[title]", "Copy, offline"),
+        typed_in_form(html, "article[items][0][label]", "Item, offline"),
+        typed_in_block(html, "three", "blocks", text_path(), "<p>Three, offline</p>")
+      ]
+    end
+
+    defp item(view), do: view |> render() |> form_params("#article_form_form") |> get_in(~w(article items 0 label))
+
+    for copy <- [:edited, :untouched] do
+      test "goes on in the copy that one shows, #{copy}", c do
+        number = opened(c)
+        if unquote(copy) == :edited, do: type(c.a, "two", "<p>In the copy</p>")
+        html = render(c.a)
+        two = shown_text(c.a, "two")
+
+        a = in_tab(c)
+        page_returns(a, html, "article_form", typed_offline(html))
+        await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
+        assert {title(a), item(a), shown_text(a, "two")} == {"Copy, offline", "Item, offline", two}
+        assert form_assigns(a).working_copy == number
+        assert Process.alive?(c.a.pid)
+        assert_nothing_in_the_entry(c)
+
+        save(a)
+        assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", two, "<p>Three, offline</p>"]
+
+        assert %{title: "Copy, offline", items: [%{label: "Item, offline"}]} =
+                 Repo.preload(Repo.reload!(c.article), :items)
+
+        refute discarded?(c.article)
+      end
+    end
+
+    # The page that is back, or the tab that takes over, has read the entry as a
+    # colleague left it. The copy was opened on the rows there were.
+    for way <- [:page_back, :takeover], change <- [:added, :moved, :deleted] do
+      test "goes on in the copy, #{way}, when a colleague has #{change} a block and saved", c do
+        number = opened(c)
+        type(c.a, "two", "<p>In the copy</p>")
+        html = render(c.a)
+        changed(c, unquote(change))
+
+        a = go_on(c, html, unquote(way))
+        await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
+        assert {title(a), item(a), form_assigns(a).working_copy} == {"Copy, offline", "Item, offline", number}
+        assert_nothing_in_the_entry(c)
+
+        save(a)
+        assert_saved_over(c, unquote(change), "<p>Three, offline</p>")
+
+        assert %{title: "Copy, offline", items: [%{label: "Item, offline"}]} =
+                 Repo.preload(Repo.reload!(c.article), :items)
+      end
+    end
+
+    defp go_on(c, html, :page_back) do
+      a = in_tab(c)
+      page_returns(a, html, "article_form", typed_offline(html))
+      a
+    end
+
+    defp go_on(c, html, :takeover) do
+      a = in_tab(c, "ann-2")
+      take_over(a, c.a, typed_offline(html), html)
+      a
+    end
+
+    defp take_over(view, from, typed, html) do
+      view |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+      assert_push_event(from, "b:recovery", %{release: true}, 5_000)
+      hand_typing(from, "article_form", typed, html |> form_params("#article_form_form") |> Map.get("__entry_draft"))
+      await(fn -> form_assigns(view).tab_editing? end)
+      settle(view)
+    end
+
+    defp assert_nothing_in_the_entry(c) do
+      refute inspect(state(c.article)) =~ "offline"
+      refute (unsaved_title(c.article) || "") =~ "offline"
+      refute shown_text(c.b, "three") =~ "offline"
+      assert {title(c.b), item(c.b)} == {"Discarded by Ann", "Item"}
+    end
+
+    # A tab that doesn't edit any more still shows the copy it handed over
+    test "shows the entry when another tab has saved the copy, as it is by then", c do
+      opened(c)
+      b = in_tab(c, "ann-2")
+      take_over(b, c.a, [], render(c.a))
+      assert form_assigns(b).private_session == form_assigns(c.a).private_session
+      type(c.b, "three", "<p>By Bob</p>")
+      save(c.b)
+      save(b)
+      type_title(b, "Since")
+      save(b)
+
+      assert {form_assigns(c.a).working_copy, shown_text(c.a, "three")} == {nil, "<p>By Bob</p>"}
+      take_over(c.a, b, [], render(b))
+      assert title(c.a) == "Since"
+      save(c.a)
+      assert Repo.reload!(c.article).title == "Since"
+    end
+
+    test "shows the entry when another tab has saved the copy and closed", c do
+      opened(c)
+      b = in_tab(c, "ann-2")
+      take_over(b, c.a, [], render(c.a))
+      save(b, false)
+      await(fn -> form_assigns(c.a).working_copy == nil end)
+      assert shown_text(c.a, "one") == "<p>one</p>"
+    end
+
+    test "leaves a copy that its old process saves meanwhile", c do
+      opened(c)
+      html = render(c.a)
+      a = in_tab(c)
+      page_returns(a, html, "article_form", [])
+      assert SharedText.copy_id(%{assigns: form_assigns(a)})
+      EditSession.copy_saved(EditSession.whereis(EditSession.ref(Article, form_assigns(a).private_session)))
+      settle(a)
+      settle(a)
+      assert form_assigns(a).working_copy == nil
+      type(a, "three", "<p>Since</p>")
+      await(fn -> shown_text(c.b, "three") == "<p>Since</p>" end)
+    end
+
+    # The session of the copy began again without its blocks
+    test "shows the entry as a whole when a block field can't get into the copy", c do
+      number = opened(c)
+      type(c.a, "two", "<p>In the copy</p>")
+      drafts(c.ann)
+      html = render(c.a)
+      ref = EditSession.ref(Article, form_assigns(c.a).private_session)
+      kill_live(c.a)
+      monitor = Process.monitor(EditSession.whereis(ref))
+      assert_receive {:DOWN, ^monitor, _, _, _}
+      {:ok, _, _, _} = EditSession.join_text(ref, user_id: c.ann.id, copy: %{"revision" => number, "replaced" => []})
+
+      a = in_tab(c)
+      typed = typed_offline(html)
+      page_returns(a, html, "article_form", typed)
+      assert_push_event(a, "b:alert", %{title: "The revision could not be opened"})
+      assert form_assigns(a).working_copy == nil
+      assert {title(a), shown_text(a, "two")} == {"Discarded by Ann", "<p>two</p>"}
+      assert_kept_apart(a, typed, number)
+      assert_nothing_in_the_entry(c)
+    end
+
+    # Nothing says any more what the copy was
+    test "is offered what it typed when the copy is gone and none of it was stored", c do
+      number = opened(c)
+      html = render(c.a)
+      copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
+      monitor = Process.monitor(copy)
+      kill_live(c.a)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+      Repo.delete_all(from(d in Brando.Drafts.RecoveryDraft, where: not is_nil(d.payload["working_copy"])))
+
+      a = in_tab(c)
+      typed = typed_offline(html)
+      page_returns(a, html, "article_form", typed)
+      assert_kept_apart(a, typed, number)
+      assert title(a) == "Discarded by Ann"
+      assert_nothing_in_the_entry(c)
+    end
+
+    test "is offered what it typed in the entry when the form shows a copy", c do
+      html = render(c.a)
+      number = opened(c)
+      typed = typed_offline(html)
+      hand_typing(c.a, "article_form", typed, html |> form_params("#article_form_form") |> Map.get("__entry_draft"))
+      settle(c.a)
+      assert_kept_apart(c.a, typed, nil)
+      assert form_assigns(c.a).working_copy == number
+      assert {title(c.a), item(c.a), shown_text(c.a, "three")} == {"Blocks", "Item", "<p>three</p>"}
+      assert_nothing_in_the_entry(c)
+    end
+
+    # The page can hold an input of the entry's still when a revision is opened
+    test "puts in the copy what was typed in it, whatever else the page holds", c do
+      typed = fn name, value -> Map.put(typed_input("article[#{name}]", value), "draft", draft_name(c.a)) end
+      entry = typed.("title", "Title, offline")
+      opened(c)
+      hand_typing(c.a, "article_form", [entry, typed.("subtitle", "Copy, offline")])
+      settle(c.a)
+
+      article = c.a |> render() |> form_params("#article_form_form") |> Map.get("article")
+      assert %{"title" => "Blocks", "subtitle" => "Copy, offline"} = article
+      kept = for draft <- drafts(c.ann), is_nil(draft.payload["working_copy"]), do: edits(draft)
+      assert %{["title"] => %{"title" => "Title, offline"}} in kept
+      refute unsaved_title(c.article) =~ "offline"
+    end
+
+    defp draft_name(view), do: view |> render() |> form_params("#article_form_form") |> Map.get("__entry_draft")
+
+    # `revision` is the one it was typed in, when that was no typing in the entry
+    defp assert_kept_apart(view, typed, revision) do
+      keys = typed |> Enum.map(& &1["key"]) |> Enum.sort()
+      assert_push_event(view, "b:recovery", %{forget: [_ | _] = forgotten, hold: []})
+      assert Enum.sort(forgotten) == keys
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      panel = view |> element("[data-testid=draft-panel]") |> render()
+      for text <- ["Copy, offline", "Item, offline", "Three, offline"], do: assert(panel =~ text)
+      where = "[data-testid=draft-typed-in]"
+
+      if revision,
+        do: assert(view |> element(where) |> render() =~ "version #{revision}"),
+        else: refute(has_element?(view, where))
+    end
+  end
+
+  # Its session hears of no save. What the copy has as the entry had it is no work
+  # of its editor's, and gives way to what was saved.
+  for change <- [:added, :moved, :deleted] do
+    test "a copy's save goes over the rows there are when a colleague has #{change} a block and saved", c do
+      opened(c)
+      type(c.a, "two", "<p>In the copy</p>")
+      changed(c, unquote(change))
+      save(c.a)
+      assert_saved_over(c, unquote(change), "<p>three</p>")
+      assert form_assigns(c.a).working_copy == nil
+    end
+  end
+
+  defp changed(c, change) do
+    blocks(
+      c.b,
+      case change do
+        :added -> [event: "insert_block", sequence: 1, module_id: c.text_module.id]
+        :moved -> [event: "move_block", uid: "three", by: -1]
+        :deleted -> [event: "delete_block", uid: "two"]
+      end
+    )
+
+    settle(c.b)
+    save(c.b)
+  end
+
+  # Bob's description of `three`, saved while the copy was open, stays
+  defp assert_saved_over(c, change, three) do
+    one = {"one", nil, "<p>one</p>"}
+    three = {"three", "By Bob, before", three}
+    two = "<p>In the copy</p>"
+
+    case {change, stored(c.article)} do
+      {:added, blocks} -> assert [^one, {_new, nil, "Default body"}, {"two", nil, ^two}, ^three] = blocks
+      {:moved, blocks} -> assert blocks == [one, three, {"two", nil, two}]
+      # Taken out by Bob with work of Ann's in it
+      {:deleted, blocks} -> assert blocks == [one, three, {"two-kept", nil, two}]
+    end
+  end
+
+  # The draft has something for the title alone. The field goes along all the same.
+  for restored <- [:page_back, :on_request] do
+    test "a restored copy with the entry's own blocks has them in its session, #{restored}", c do
+      number = revision!(c.article, c.ann)
+      type_title(c.a, "Moved on")
+      save(c.a)
+      load_revision(c.a, number)
+      type_title(c.a, "In the copy")
+      [%{id: draft} = kept] = drafts(c.ann)
+      assert Map.keys(edits(kept)) == [["title"]]
+      html = render(c.a)
+      monitor = Process.monitor(EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session)))
+      kill_live(c.a)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+
+      a = open(c.conn, c.article)
+
+      if unquote(restored) == :page_back,
+        do: page_returns(a, html, "article_form", []),
+        else: a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft})
+
+      settle(a)
+      assert {form_assigns(a).working_copy, title(a)} == {number, "In the copy"}
+      type(a, "three", "<p>In the copy</p>")
+      settle(a)
+      assert shown_text(c.b, "three") == "<p>three</p>"
+      assert unsaved(c.article, "three") == []
+      save(a)
+      assert {"three", nil, "<p>In the copy</p>"} in stored(c.article)
+    end
+  end
+
+  # The second is what the revision has otherwise than the entry as it is by then. The
+  # form that showed the first knew the entry as it was before.
+  test "a revision opened from another one puts back what was saved while that was open", c do
+    number = opened(c)
+    type(c.a, "two", "<p>In the first</p>")
+    type(c.b, "three", "<p>By Bob</p>")
+    params = c.b |> render() |> form_params("#article_form_form") |> put_in(~w(article subtitle), "By Bob")
+    c.b |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article subtitle)))
+    save(c.b)
+    first = form_assigns(c.a).private_session
+
+    load_revision(c.a, number)
+    await(fn -> shown_text(c.a, "two") == "<p>two</p>" end)
+    refute form_assigns(c.a).private_session == first
+    assert shown_text(c.a, "three") == "<p>three</p>"
+    type(c.a, "two", "<p>In the second</p>")
+    assert shown_text(c.b, "two") == "<p>two</p>"
+    save(c.a)
+
+    assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the second</p>", "<p>three</p>"]
+    assert %{title: "Blocks", subtitle: nil} = Repo.reload!(c.article)
+    refute discarded?(c.article)
+  end
+
+  # The site's own code can give the form an entry it has written
+  test "an entry that is put in the form takes its working copy's place", c do
+    opened(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+    message = [id: "article_form", action: :update_entry, updated_entry: entry]
+    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form, message)
+    await(fn -> form_assigns(c.a).working_copy == nil and has_element?(c.a, "#entry_block_form-two") end)
+    settle(c.a)
+    assert shown_text(c.a, "two") == "<p>two</p>"
+    type(c.a, "three", "<p>In the entry</p>")
+    await(fn -> shown_text(c.b, "three") == "<p>In the entry</p>" end)
+  end
+
+  # They are for a moment after a revision is activated
+  test "a revision isn't opened while the block fields are away to be drawn again", c do
+    number = revision!(c.article, c.ann)
+    in_form(c.a, &%{&1 | block_map: []})
+    drawer(c.a, "select_revision", %{"revision" => number})
+    assert_push_event(c.a, "b:alert", %{title: "The revision could not be opened"})
+    assert {form_assigns(c.a).working_copy, form_assigns(c.a).entering_copy} == {nil, nil}
+
+    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form, id: "article_form", event: "set_block_map")
+    await(fn -> has_element?(c.a, "#entry_block_form-two") end)
+    type(c.a, "two", "<p>In the entry</p>")
+    await(fn -> shown_text(c.b, "two") == "<p>In the entry</p>" end)
+  end
+
+  # The session can't be started again, say
+  describe "blocks without a session" do
+    for shown <- [:entry, :copy] do
+      test "take nothing, say so and are not saved, in #{shown}", c do
+        if unquote(shown) == :copy, do: opened(c)
+        type(c.a, "two", "<p>Before</p>")
+        drafts(c.ann)
+        html = render(c.a)
+        before = stored(c.article)
+        ref = SharedText.session_ref(form_assigns(c.a))
+        refusing = shut_out(ref, [c.a, c.b])
+
+        await(fn -> has_element?(c.a, "[data-testid=blocks-closed]") end)
+        assert has_element?(c.a, ".blocks-content[inert]")
+        assert_push_event(c.a, "b:recovery", %{release: true})
+
+        # On its way when the field was closed
+        [_title, _item, block] = typed = [nil, nil, typed_in_block(html, "three", "blocks", text_path(), "<p>Typed</p>")]
+        type(c.a, "three", "<p>Typed</p>")
+        assert_push_event(c.a, "b:recovery", %{release: true})
+
+        hand_typing(
+          c.a,
+          "article_form",
+          Enum.reject(typed, &is_nil/1),
+          html |> form_params("#article_form_form") |> Map.get("__entry_draft")
+        )
+
+        key = block["key"]
+        assert_push_event(c.a, "b:recovery", %{forget: [^key], hold: []})
+        assert shown_text(c.a, "three") == "<p>three</p>"
+
+        push_save(c.a, "article_form", %{"stay" => true})
+        settle(c.a)
+        refute_push_event(c.a, "b:submit", %{}, 0)
+        assert stored(c.article) == before
+        refute form_assigns(c.a).processing
+
+        let_in(refusing)
+        save(c.a)
+        refute has_element?(c.a, "[data-testid=blocks-closed]")
+        assert {"two", nil, "<p>Before</p>"} in stored(c.article)
+      end
     end
   end
 
@@ -588,25 +991,39 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   test "a keystroke that waits behind the copy's save goes along to the entry's session", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
-    form = "#entry_block_form-three"
-    path = text_path()
-    params = c.a |> render() |> form_params(form) |> put_in(path, "<p>Behind the save</p>") |> Map.put("_target", path)
-    value = Plug.Conn.Query.encode(params)
-    payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(c.a, form)}
-    keystroke = %Phoenix.Socket.Message{topic: "lv:" <> c.a.id, event: "event", ref: nil, payload: payload}
-
-    in_update(c.a, fn changeset ->
-      send(self(), keystroke)
-      changeset
-    end)
-
-    save(c.a)
+    save_before(c.a, "three", "<p>Behind the save</p>")
     assert List.last(stored(c.article)) == {"three", nil, "<p>three</p>"}
     assert unsaved(c.article, "three") == [c.ann.id]
     for view <- [c.a, c.b], do: await(fn -> shown_text(view, "three") == "<p>Behind the save</p>" end)
 
     save(c.b)
     assert List.last(stored(c.article)) == {"three", nil, "<p>Behind the save</p>"}
+  end
+
+  # The block that is saved gets its saved row then, and the keystroke has gone by
+  test "a keystroke that waits behind a save stays in its block, which the save has written", c do
+    for text <- ["<p>Behind the save</p>", "<p>Behind the next</p>"] do
+      type(c.a, "three", "<p>Saved</p>")
+      save_before(c.a, "three", text)
+      assert List.last(stored(c.article)) == {"three", nil, "<p>Saved</p>"}
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, "three") == text end)
+    end
+  end
+
+  defp save_before(view, uid, text) do
+    form = "#entry_block_form-#{uid}"
+    path = text_path()
+    params = view |> render() |> form_params(form) |> put_in(path, text) |> Map.put("_target", path)
+    value = Plug.Conn.Query.encode(params)
+    payload = %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid_of(view, form)}
+    keystroke = %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", ref: nil, payload: payload}
+
+    in_update(view, fn changeset ->
+      send(self(), keystroke)
+      changeset
+    end)
+
+    save(view)
   end
 
   defp form_assigns(view) do

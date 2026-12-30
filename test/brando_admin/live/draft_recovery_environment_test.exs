@@ -134,6 +134,31 @@ defmodule BrandoAdmin.DraftRecoveryEnvironmentTest do
     assert edits(draft) == %{["title"] => %{"title" => "Typed asleep"}}
   end
 
+  # A settings screen goes on to the entry of another content language, and what
+  # its page typed in the first one says so
+  test "what was typed in another entry before the content was replaced is that one's", c do
+    prefix = Tenant.prefix(c.site, c.environment)
+
+    [first, second] =
+      for title <- ~w(First Second), do: Factory.insert(:page, [creator: c.current_user, title: title], prefix: prefix)
+
+    {view, html} = live_form(c.conn, "/admin/pages/update/#{second.id}")
+    kill_live(view)
+    :ok = Registry.put_content_id(prefix, Ecto.UUID.generate())
+
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{second.id}")
+    typed = [Map.put(typed_input("page[title]", "Typed asleep"), "entry", to_string(first.id))]
+    page_returns(view, html, "page_form", typed)
+    refute has_element?(view, "[data-testid=draft-notice]")
+    assert [%{entry_id: id} = draft] = drafts(c.current_user)
+    assert {id, edits(draft)} == {first.id, %{["title"] => %{"title" => "Typed asleep"}}}
+
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{first.id}")
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert view |> element("[data-testid=draft-panel]") |> render() =~ "Typed asleep"
+    assert has_element?(view, "[data-testid=draft-review-only]")
+  end
+
   defp type(view, title) do
     params = %{"page" => %{"title" => title}, "_target" => ["page", "title"]}
     view |> element("#page_form_form") |> render_change(params)

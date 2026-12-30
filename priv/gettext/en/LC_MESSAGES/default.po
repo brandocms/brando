@@ -22485,6 +22485,16 @@ msgstr ""
 msgid "The blocks are back, as loose as they were."
 msgstr ""
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks can't be saved right now, and nothing was saved. Try again in a moment, or reload the page."
+msgstr ""
+
 #: lib/brando/content/stale_blocks.ex
 #, elixir-autogen, elixir-format
 msgid "The blocks changed after you reviewed them. Review them again."
@@ -22834,6 +22844,11 @@ msgstr ""
 msgid "The first deploy deletes nothing on the target."
 msgstr ""
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "The footnotes can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+msgstr ""
+
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "The form has been deleted."
@@ -22842,6 +22857,11 @@ msgstr ""
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "The form has no recipients."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The form shows the entry as it is saved. Try again, or reload the page."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/form_fields.ex
@@ -23358,6 +23378,11 @@ msgstr ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated: a block it holds is gone, or belongs to another entry by now. Nothing was changed."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The revision could not be opened"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -24806,6 +24831,11 @@ msgstr ""
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex

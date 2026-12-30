@@ -109,7 +109,17 @@ ref type posts with its config closed and open; add new ref types there.
 | `assets/src/hooks/BlockField/index.js` | Reports settled uploads of dropped files; renumbers footnotes on update |
 | `assets/src/hooks/Block/index.js` | Autosize textareas via `autosize` library; block-level field presence; `brando:block-mounted` |
 | `assets/src/hooks/Form/visitBlock.js` | The one way to a block: opens what hides it, scrolls, moves the focus |
-| `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event |
+| `assets/src/hooks/SortableBlocks/index.js` | Drag-and-drop via SortableJS, fires `reposition` event; holds the dropped order until it is answered |
+| `assets/src/hooks/PushSource/index.js` | The form's empty element that pushes go from when the hook's own element has blocks in it |
+
+**Don't push from an element with blocks in it.** A hook's push (and `execJS` with a `JS.push`)
+locks its element until the reply, and LiveView patches a copy of it meanwhile. A block that
+moves to another row in that time is drawn without its fields: the live components in it
+(`RenderVar`, a ref's) keep their ids and so their CIDs, and LiveView skips what it thinks
+is still on the page. Push with `beside(hook).pushEvent(…)` instead. One push locks blocks on
+purpose: a visit asks a collection to open from its own drawer (`BlockSlot`), whose lock keeps a
+late answer from opening it. The guard is `test-support/blockLocks.js`, used in
+`block-remount-work.spec.js`, `block-region-preview.spec.js` and `frontend-edit.spec.js`.
 
 ### Tests
 | File | Description |
@@ -768,10 +778,17 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
   saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
   `restore_draft/4` (blocks the entry lost come back with fresh uids). A block field the
-  revision is from before comes as nil, and keeps the entry's rows: an empty list empties it.
-  The Form and all of its
-  BlockFields, also one without changes, leave the entry's session for the copy's (`SharedText.open_copy/3`,
-  `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
+  revision is from before comes as nil, and keeps the entry's rows: an empty list empties it. A copy's diffs hold only what
+  the revision has otherwise than the rows (`only_changes/3`): a whole block would put the rest
+  back over what a colleague saves there. The Form takes ALL its BlockFields along when it leaves
+  the entry's session for the copy's (`enter_copy/3` → `"enter_copy"`, answered with
+  `"copy_entered"`), and leaves the copy when one can't follow. `open_copy/1` starts the copy's
+  session, and only a copy that is opened may: one that is open already is joined by
+  `join_session/2` as any session is, on the rows there are, and a session that begins with the
+  join has no copy in it. Who saves the entry tells its session of it, and no copy's. A copy's Form
+  passes it on (`SharedText.follow_saves/1` → `EditSession.saved_elsewhere/2`, a carry), when it
+  hears of a save and before its own. A saved copy is over for every form that shows it
+  (`EditSession.copy_saved/1`). What the copy replaced in the entry's session is kept with the copy, as
   the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
   same boundary. A server restart does not for the blocks: a colleague's page sends its
@@ -801,11 +818,18 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   write added. A block's lists of rows (refs, vars, table rows) merge by row in such a
   carry, and a field op made before it takes the saved rows as its list, not the names its
   editor saw: either way a row the write added stays. If the session
-  dies, each replica rejoins with what it holds and the session CARRIES that onto its
-  state (`Data.join/6` → `{:merged, conflicts}`) — never resend only pending ops. Table
-  rows are whole in a diff after a list op, so there the replica's confirmed rows go
-  under the session's and its pending changes to them are made again
-  (`Ops.carry/4`, `:unconfirmed`). The session keeps the row names of the blocks a
+  dies, each replica rejoins with what it holds. The session takes all of it for a field
+  nobody has begun on (`Data.begun?/2`): a page that only follows, or was opened just then,
+  seeds it with the bare rows. Once somebody has, it CARRIES the joiner's own work alone onto
+  its state (`Data.join/6` → `{:merged, conflicts}`, `Settlement.work_of/4`): the joiner's
+  values win there, and what it holds of the others' is older than what they have. A loaded
+  pending version is nobody's work, and comes along until the session has a version. Never
+  resend only pending ops. Table rows are whole in a diff after a list op, so there the replica's own
+  rows go under the session's and its pending changes to them are made again
+  (`Ops.carry/4`, `:unconfirmed`). A rejoin reads the rows again: a save of a text doesn't
+  show in what the join compares. A field that can't join (`edit_session: :failed`) applies no op,
+  is inert and stops a save. `open_again/1` tries the same rejoin when something is to go in it
+  or it is to be saved. The session keeps the row names of the blocks a
   joiner can still name as they were, for events made before the join: those its first
   save wrote (`:wrote`), and those it had loaded with other rows than the session's. The
   session tracks the last op seq it handled per client and returns it with every

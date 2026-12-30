@@ -412,10 +412,13 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert [draft] = drafts(c.ann)
     assert %{["title"] => %{"title" => "By Ann"}} = edits(draft)
     # What only a slot has is emptied with the pick
-    [[hers], [his]] =
+    [hers, [his]] =
       for uid <- ~w(hers his), do: Enum.reject(stored_blocks(c.ann)[uid]["fields"], &is_nil(&1["value"]))
 
-    assert %{"at" => [_ref, "data", "data", "allowed_types"], "kind" => "gallery", "value" => ["image", "video"]} = hers
+    # Which kind it is, and what one of that kind starts with
+    assert Enum.all?(hers, &(&1["kind"] == "gallery"))
+    assert %{"value" => "gallery"} = Enum.find(hers, &match?([_ref, "data", "type"], &1["at"]))
+    assert %{"value" => ["image", "video"]} = Enum.find(hers, &match?([_ref, "data", "data", "allowed_types"], &1["at"]))
     assert %{"at" => [_ref, "data", "data", "alt"], "kind" => "picture", "value" => "Ann in his"} = his
   end
 
@@ -573,22 +576,25 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
+  # A block with a table that has two rows
+  defp people(c) do
+    template = Repo.insert!(%Brando.Content.TableTemplate{uid: "people", name: "People"})
+    name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
+    Repo.insert!(struct!(Brando.Content.Var, name))
+    loop = "{% for row in table_rows %}{{ row.name }}{% endfor %}"
+    module = Fixtures.module!(c.user, "People", loop, table_template_id: template.id)
+    var = %{"type" => "string", "key" => "name", "label" => "Name"}
+
+    rows =
+      for {name, n} <- Enum.with_index(~w(Alice Carol)),
+          do: %{"sync_uid" => name, "sequence" => n, "vars" => [Map.put(var, "value", name)]}
+
+    add_root!(c, %{"uid" => "table", "type" => "module", "module_id" => module.id, "table_rows" => rows})
+    :ok
+  end
+
   describe "what was typed in a row of a table that a colleague removes" do
-    setup c do
-      template = Repo.insert!(%Brando.Content.TableTemplate{uid: "people", name: "People"})
-      name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
-      Repo.insert!(struct!(Brando.Content.Var, name))
-      loop = "{% for row in table_rows %}{{ row.name }}{% endfor %}"
-      module = Fixtures.module!(c.user, "People", loop, table_template_id: template.id)
-      var = %{"type" => "string", "key" => "name", "label" => "Name"}
-
-      rows =
-        for {name, n} <- Enum.with_index(~w(Alice Carol)),
-            do: %{"sync_uid" => name, "sequence" => n, "vars" => [Map.put(var, "value", name)]}
-
-      add_root!(c, %{"uid" => "table", "type" => "module", "module_id" => module.id, "table_rows" => rows})
-      :ok
-    end
+    setup :people
 
     defp name_row(view, index, name) do
       set(view, "table", ["entry_block", "block", "table_rows", "#{index}", "vars", "0", "value"], name)
@@ -685,11 +691,42 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert %{"table" => %{"fields" => [%{"value" => "Alice by Ann"}]}} = stored_blocks(c.ann)
     end
 
+    for what <- [:row, :block] do
+      test "is offered in the form its author still has open, once what it was in is saved away (#{what})", c do
+        name_row(c.a, 1, "Carol by Ann")
+        flush_all()
+        if unquote(what) == :row, do: remove_row(c.b, "table", 1), else: remove(c.b, "table")
+        flush_all()
+        settle(c.a)
+        refute has_element?(c.a, "[data-testid=draft-notice]")
+
+        save(c.b)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+        assert offered(c.a) =~ "Carol by Ann"
+
+        # Not while there is work in the same draft, and no more once she has put it away
+        type(c.a, "one", "<p>One by Ann</p>")
+        await(fn -> not has_element?(c.a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+        save(c.a)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        c.a |> element("[data-testid=draft-notice] button[phx-click=draft_dismiss]") |> render_click()
+        type(c.a, "one", "<p>One, on</p>")
+        save(c.a)
+        flush_all()
+        settle(c.a)
+        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+        refute has_element?(c.a, "[data-testid=draft-notice]")
+      end
+    end
+
     test "isn't put back with a new row unasked", c do
       c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
       await(fn -> length(row_names(c.a)) == 3 end)
       name_row(c.a, 2, "Dave by Ann")
-      page = render(c.a)
+      name_row(c.a, 0, "Alice by Ann")
+      describe(c.a, "table", "Described by Ann")
+      page = settle(c.a)
       await(fn -> length(row_names(c.b)) == 3 end)
       remove_row(c.b, "table", 2)
       flush_all()
@@ -699,10 +736,44 @@ defmodule BrandoAdmin.BlockSettlementTest do
       page_returns(a, page, "article_form")
       flush_all()
       settle(a)
-      assert row_names(a) == ["Alice", "Carol"]
-      assert offered(a) =~ "Dave by Ann"
+      # The rest of what she had in the block is
+      assert row_names(a) == ["Alice by Ann", "Carol"]
+      assert description(a, "table") == "Described by Ann"
+      # and is no more on offer: she goes on with it, and saves some
+      name_row(a, 0, "Alicia by Ann")
+      save(a)
+      describe(a, "table", "Described again by Ann")
+      refute (offer = offered(a)) =~ "Alice by Ann"
+      assert offer =~ "Dave by Ann"
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-      await(fn -> row_names(a) == ["Alice", "Carol", "Dave by Ann"] end)
+      await(fn -> row_names(a) == ["Alicia by Ann", "Carol", "Dave by Ann"] end)
+      assert description(a, "table") == "Described again by Ann"
+      await(fn -> not has_element?(a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+    end
+  end
+
+  describe "a page that comes back with a row it added to a table" do
+    setup :people
+
+    test "takes none of the others out when a colleague has added one since", c do
+      c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(c.a)) == 3 end)
+      name_row(c.a, 2, "Dave by Ann")
+      page = settle(c.a)
+      flush_all()
+      ended(c, [c.a, c.b])
+
+      b = open(c.bob_conn, c.article)
+      b |> element("#block-table [data-testid=add-table-row]") |> render_click()
+      await(fn -> length(row_names(b)) == 3 end)
+      name_row(b, 2, "Eve by Bob")
+      save(b)
+
+      a = open(c.conn, c.article)
+      page_returns(a, page, "article_form")
+      flush_all()
+      settle(a)
+      assert row_names(a) == ["Alice", "Carol", "Dave by Ann", "Eve by Bob"]
     end
   end
 

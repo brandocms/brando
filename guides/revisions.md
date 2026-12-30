@@ -26,6 +26,8 @@ Revision operations run in the entry's environment and obey the entry's
    Other editors keep working in the entry and do not see what you change in the
    working copy until you save it. Saving or activating it discards the unsaved
    changes there were when you opened it, and keeps what others have changed since.
+   What they save meanwhile shows in your working copy too, wherever the revision
+   has the same as the entry had: the blocks they add, move or remove, and their text.
    If the server restarts while the working copy is open, the unsaved block changes
    that other editors' open pages send again are kept as well.
    A field, a list or a block field the content type got after the revision was stored shows
@@ -262,9 +264,13 @@ where you left off**. **Review recovery copy** lists the copies, compares each
 with the saved entry and names the fields that have been saved since you changed
 them. You can copy its text or download it as JSON. **Restore recovery copy**
 makes your changes in the editor again and leaves everything else as it is now.
+Text you typed in a revision that was open as a working copy, and that isn't any
+more, says which version it was typed in: restoring puts it in the entry itself.
 **Continue without restoring** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
-another tab or for a colleague isn't offered: it is in that form already.
+another tab or for a colleague isn't offered: it is in that form already. A form
+you have open shows the prompt too, when a colleague saves without a block or a
+row you had changes in and you have nothing else unsaved.
 
 A copy is yours alone. It opens only while you may edit the entry, and leaves
 out a field, language or row your form no longer lets you edit.

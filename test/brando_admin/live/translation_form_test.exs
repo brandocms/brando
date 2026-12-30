@@ -2339,6 +2339,27 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert block_count(viewer) == 2
     end
 
+    # The version's changes are nobody's own: whoever comes back with them brings them
+    test "after a crash, a read-only form that is back first leaves the version to the editor", %{conn: conn} = c do
+      first = change_source(c)
+      view = open_version(conn, c.target.id, first)
+      viewer = open_version(read_only_conn(), c.target.id, first)
+      for form <- [view, viewer], do: await(fn -> block_count(form) == 2 end)
+      target = load(c.target.id)
+
+      Brando.EditSessionRejoin.hold(view)
+      Brando.EditSessionRejoin.kill_session(target)
+      Brando.EditSessionRejoin.await_joined(viewer, target)
+      Brando.EditSessionRejoin.release(view)
+      Brando.EditSessionRejoin.await_joined(view, target)
+      await(fn -> session_version(c) == first.id end)
+
+      for form <- [view, viewer], do: await(fn -> block_count(form) == 2 end)
+      save(view)
+      saved = assert_follows_source(c, first)
+      assert {saved.year, texts(saved)} == {2024, ["First paragraph", "Nytt avsnitt"]}
+    end
+
     test "a read-only form that opens after the editor keeps the session's version", %{conn: conn} = c do
       first = change_source(c)
       view = open_version(conn, c.target.id, first)

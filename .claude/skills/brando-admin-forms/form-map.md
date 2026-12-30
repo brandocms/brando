@@ -72,8 +72,9 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
   `:refresh_entry`, `event: "append_embed"`, subform ops (`action: :update_entries`,
   `SubformHelpers.apply_op`).
 - Revisions and translations: `action: :load_working_copy`, `:apply_translation`,
-  `apply_restored_changeset`. A working copy's session: `SharedText.open_copy`,
-  `copy?`, `show_entry`.
+  `apply_restored_changeset`. A working copy's session: `enter_copy`, `leave_copy`,
+  `event: "copy_entered"`, `"copy_saved"`, `SharedText.open_copy`, `take_copy`,
+  `copy?`, `show_entry`. A block field without one: `event: "block_session"`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
   `event: "clear_entry_field_asset"`; processing finished:

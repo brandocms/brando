@@ -846,18 +846,19 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
       assert {saved(article).cover_id, saved_gallery_images(article)} == {revised.id, [other.id]}
     end
 
-    # The typing of a tab that had no working copy goes into the one the form
-    # has, whose locked assets stay
+    # The typing goes into the copy it was typed in, whose locked assets stay
     test "typing handed over to a tab with a working copy, on form #{form}", %{conn: conn, article: article} = ctx do
       [revised, other] = [image(ctx.current_user), image(ctx.current_user)]
       {view, _html} = open(conn, article, unquote(form))
       revision_entry = revised_entry(form_assigns(view).entry, revised, other, ctx.current_user)
       send_form(view, action: :load_working_copy, revision: revision_entry.revision, revision_entry: revision_entry.entry)
 
+      page = view |> render() |> form_params(@form) |> Map.get("__entry_draft")
+
       send_form(view,
         event: "tab_access",
         access: form_assigns(view).tab_access,
-        handover: %{inputs: Form.TypedInput.read(typed_input("article[title]", ""), "article"), copy: nil}
+        handover: %{inputs: Form.TypedInput.read(typed_input("article[title]", ""), "article", page), copy: nil}
       )
 
       assert Keyword.has_key?(form_assigns(view).form.source.errors, :title)

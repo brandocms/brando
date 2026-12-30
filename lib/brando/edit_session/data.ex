@@ -25,6 +25,8 @@ defmodule Brando.EditSession.Data do
   * `marks` — `%{client => {rev, monotonic_ms}}`, one per save in flight.
   * `rev` — counts the ops applied to the field (and its rebases), so a
     replica can tell a gap from a duplicate.
+  * `begun?` — whether somebody has brought work into the field, or changed
+    anything in it. A page that only follows seeds it with the bare rows.
   * `seqs` — `%{client => seq}`, the last of each editor's own ops the
     session has handled (applied or rejected). A replica that takes the
     session's state wholesale (a rebase, a resync, a join) drops the pending
@@ -178,7 +180,8 @@ defmodule Brando.EditSession.Data do
       # replays the merge, or the work would be lost. Its lists hold the
       # rows the merge kept, which that save may write (`Ops.rejoin_log/3`).
       log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, entry.state, state), held_base} end)
-      {{:merged, conflicts}, put_field(data, field, %{entry | state: state, rev: rev, log: log})}
+      begun? = entry.begun? or not Ops.pristine?(held, held_base)
+      {{:merged, conflicts}, put_field(data, field, %{entry | state: state, rev: rev, log: log, begun?: begun?})}
     end
   end
 
@@ -187,7 +190,8 @@ defmodule Brando.EditSession.Data do
   defp log(%{log: log}, rev, op) when is_function(op, 0), do: [{rev, op.(), nil} | log]
   defp log(%{log: log}, rev, {op, by}), do: [{rev, op, by} | log]
 
-  defp new_field(base, state), do: %{base: base, state: state, rev: 0, log: [], marks: %{}, seqs: %{}}
+  defp new_field(base, state),
+    do: %{base: base, state: state, rev: 0, log: [], marks: %{}, seqs: %{}, begun?: not Ops.pristine?(state, base)}
 
   @doc "The last of `client`'s ops the session has handled for `field` (0 for none)."
   @spec seq(t(), field(), term()) :: non_neg_integer()
@@ -235,6 +239,10 @@ defmodule Brando.EditSession.Data do
     end
   end
 
+  @doc "Whether somebody has brought work into `field`, or changed anything in it."
+  @spec begun?(t(), field()) :: boolean()
+  def begun?(%__MODULE__{} = data, field), do: match?(%{^field => %{begun?: true}}, data.fields)
+
   @doc "The revision of `field` (0 for an unknown field)."
   @spec rev(t(), field()) :: non_neg_integer()
   def rev(%__MODULE__{} = data, field) do
@@ -257,7 +265,8 @@ defmodule Brando.EditSession.Data do
     with %{} = entry <- Map.get(data.fields, field, {:error, {:unknown_field, field}}),
          {:ok, state} <- safe_apply(entry.state, op, by) do
       rev = entry.rev + 1
-      data = put_field(data, field, %{entry | state: state, rev: rev, log: log(entry, rev, {op, by})})
+      entry = %{entry | state: state, rev: rev, log: log(entry, rev, {op, by}), begun?: true}
+      data = put_field(data, field, entry)
 
       case origin do
         {client, seq} -> {:ok, note_seq(data, field, client, seq)}

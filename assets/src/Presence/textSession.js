@@ -1,6 +1,7 @@
 import { plainText } from './plainText.js'
 import { rowKeys } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
+import { beside } from '../hooks/PushSource/index.js'
 
 const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]') &&
   !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
@@ -137,7 +138,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
         }
       }
       const target = { path: path(), rows: rows(input) }
-      return hook.pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
+      return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
     }
 
     // Release cancels a collection waiting on this edit. Return the input to

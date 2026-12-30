@@ -228,7 +228,8 @@ defmodule Brando.Drafts.RestoreTest do
     end
 
     test "loads the moved images together, however many cards move", ctx do
-      assert queries_restoring(ctx, 1) == queries_restoring(ctx, 4)
+      assert image_reads(ctx, 1) == 1
+      assert image_reads(ctx, 4) == 1
     end
 
     test "draws each card with its own image", ctx do
@@ -242,24 +243,26 @@ defmodule Brando.Drafts.RestoreTest do
       assert Enum.sort(covers) == Enum.sort(Enum.map(images, & &1.id))
     end
 
-    defp queries_restoring(ctx, count) do
+    # Not every query: the module is cached until any test writes one
+    defp image_reads(ctx, count) do
       test = self()
       handler = "restore-#{System.unique_integer([:positive])}"
       event = Repo.repo().config()[:telemetry_prefix] ++ [:query]
-      :ok = :telemetry.attach(handler, event, fn _, _, _, _ -> if self() == test, do: send(test, :query) end, nil)
+      read = fn _, _, query, _ -> if self() == test and query.source == "images", do: send(test, :read) end
+      :ok = :telemetry.attach(handler, event, read, nil)
 
       try do
-        restore_cards(ctx, count, fn -> flush_queries() end)
+        restore_cards(ctx, count, fn -> flush_reads() end)
       after
         :telemetry.detach(handler)
       end
 
-      flush_queries()
+      flush_reads()
     end
 
-    defp flush_queries(count \\ 0) do
+    defp flush_reads(count \\ 0) do
       receive do
-        :query -> flush_queries(count + 1)
+        :read -> flush_reads(count + 1)
       after
         0 -> count
       end

@@ -91,6 +91,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
   defp changed_by({:carry, %Ops{} = carried, _base}, _confirmed), do: Ops.edited(carried)
   defp changed_by(op, _confirmed), do: Ops.op_uids(op)
 
+  @doc "The ops the session never confirmed, and the ids it would have given them."
+  @spec unconfirmed(t()) :: {[Ops.op()], [term()]}
+  def unconfirmed(%__MODULE__{pending: pending} = replica),
+    do: {Enum.map(pending, &elem(&1, 1)), for({seq, _op} <- pending, %{id: id} <- [by(replica, seq)], do: id)}
+
   @doc "What the editor shows: the confirmed state with the pending ops on top."
   @spec displayed(t()) :: Ops.t()
   def displayed(%__MODULE__{confirmed: confirmed, pending: pending} = replica) do

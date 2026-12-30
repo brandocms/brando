@@ -231,6 +231,11 @@ defmodule Brando.EditSession do
     * `:unconfirmed` — `{confirmed, ops}`: the state the last session had
       confirmed to the caller, and the ops of the caller it had not. They
       say what `state` changes in a table (`Ops.carry/4`).
+    * `:own` — `{own, with_version}`: `state` with only the caller's own
+      unsaved work, where it holds other editors' too, and that with what the
+      pending version it loaded changed, which is nobody's. A session in which
+      somebody has begun on the field takes one of these: it can have newer
+      from the others. It takes the second until it has a version.
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """
@@ -366,6 +371,17 @@ defmodule Brando.EditSession do
   end
 
   @doc """
+  What the working copy somebody has open in this session is of, as its drafts say
+  it (`"working_copy"`). Nil when nobody has it open, and once it is saved.
+  """
+  @spec working_copy(pid()) :: map() | nil
+  def working_copy(session) do
+    GenServer.call(session, :working_copy)
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc """
   Whether a running session with somebody in it has the `draft`: it is work in
   progress then, and none to come back to. `session` is asked too, for what it
   goes on from.
@@ -396,10 +412,11 @@ defmodule Brando.EditSession do
   @doc """
   The caller made the edits at `addresses` again from the draft `source`, which
   it took for this session (`Brando.Drafts.take/2`). They are emptied there as
-  they are stored here. Sent after the edits, and answered (`:restored` in
+  they are stored here, one that only some was made of to what is left of it.
+  Sent after the edits, and answered (`:restored` in
   `t:Brando.EditSession.Flush.event/0`), also for none.
   """
-  @spec restored(pid(), Ecto.UUID.t(), [[String.t()]]) :: :ok
+  @spec restored(pid(), Ecto.UUID.t(), [Brando.EditSession.Recovery.moved()]) :: :ok
   def restored(session, source, addresses), do: GenServer.cast(session, {:restored, self(), source, addresses})
 
   @doc "The caller's working copy has `fields` from its revision that aren't in the session (`Flush.revised/3`)."
@@ -591,6 +608,26 @@ defmodule Brando.EditSession do
   def rescued(session, field, group), do: GenServer.cast(session, {:rescued, self(), field, group})
 
   @doc """
+  Somebody has saved `entry` while a working copy of it is edited in `session`. The
+  entry's own session hears of it from the one who saved. A copy's goes on over the
+  rows there are now when one of its forms says so, or its save would write to rows
+  that are gone.
+  """
+  @spec saved_elsewhere(pid(), struct()) :: :ok
+  def saved_elsewhere(session, %schema{id: id}) do
+    rebase_fields(session, schema, id, :carry, %{})
+    :ok
+  end
+
+  @doc """
+  The caller has saved the working copy that is edited in `session`: it is the
+  entry now. The other forms that show it hear so, `{:edit_session_copy_saved, id}`,
+  and nobody goes on in it (`working_copy/1`).
+  """
+  @spec copy_saved(pid()) :: :ok
+  def copy_saved(session), do: GenServer.cast(session, {:copy_saved, self()})
+
+  @doc """
   This process's save, from the state it fetched with `purpose: :save`,
   failed: the session stops keeping the ops that arrived since for its rebase.
   """
@@ -726,6 +763,8 @@ defmodule Brando.EditSession do
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
+       # what the working copy that is edited here is of, `:saved` once it is
+       copy: nil,
        recovery: recovery
      }}
   end
@@ -738,6 +777,7 @@ defmodule Brando.EditSession do
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
     session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
     session = update_in(session.clients[pid], &Map.merge(&1, editor))
+    session = if session.copy == :saved, do: session, else: %{session | copy: opts[:copy] || session.copy}
     Process.put(:"$callers", opts[:callers] || [])
     session = Flush.open(session, Map.put(session.clients[pid], :recovery, opts[:recovery]))
     session = restore_entries(session, opts[:held] || %{}, pid)
@@ -821,6 +861,9 @@ defmodule Brando.EditSession do
         {:reply, nil, session}
     end
   end
+
+  def handle_call(:working_copy, _from, session),
+    do: {:reply, if(session.clients != %{} and session.copy != :saved, do: session.copy), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
@@ -921,6 +964,13 @@ defmodule Brando.EditSession do
     for {_, turn} <- given_up, do: Process.demonitor(turn.monitor, [:flush])
     session = %{session | turns: turns}
     {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
+  end
+
+  def handle_cast({:copy_saved, pid}, session) do
+    {_prefix, _schema, id, _language} = session.key
+    id = with {id, _content} <- id, do: id
+    PubSub.broadcast_from(Brando.pubsub(), pid, session.topic, {:edit_session_copy_saved, id})
+    {:noreply, %{session | copy: :saved}}
   end
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
@@ -1912,11 +1962,8 @@ defmodule Brando.EditSession do
 
   defp do_join(session, pid, field, base, held, opts) do
     rebase? = opts[:rebase] == true
-    # Someone who may not change the entry brings nothing into the session,
-    # not even through a rejoin with work it holds.
-    {held, held_base} = if opts[:read_only], do: {base, base}, else: {held, opts[:held_base] || base}
-
     before = Data.state(session.data, field)
+    {held, held_base, opts} = brought(session.data, field, {base, held}, opts)
 
     case Data.join(session.data, field, base, held, held_base, opts) do
       {result, data} when result in [:seeded, :joined] ->
@@ -1941,6 +1988,29 @@ defmodule Brando.EditSession do
 
       {:mismatch, data} ->
         {{:error, :base_mismatch}, %{session | data: data}}
+    end
+  end
+
+  # Someone who may not change the entry brings nothing into the session,
+  # not even through a rejoin with work it holds. Everybody's work is for a
+  # field nobody has begun on: a session that went on without the joiner can
+  # have newer from the others.
+  defp brought(data, field, {base, held}, opts) do
+    held_base = opts[:held_base] || base
+
+    cond do
+      opts[:read_only] ->
+        {base, base, opts}
+
+      opts[:own] == nil ->
+        {held, held_base, opts}
+
+      Data.begun?(data, field) ->
+        own = elem(opts[:own], if(Data.version(data) == :unset, do: 1, else: 0))
+        {own, held_base, Keyword.update(opts, :unconfirmed, nil, fn {_own, ops} -> {own, ops} end)}
+
+      true ->
+        {held, held_base, Keyword.delete(opts, :unconfirmed)}
     end
   end
 

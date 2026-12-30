@@ -12,13 +12,11 @@ test.describe('Multi blocks: dragging an entry to another row', () => {
 
   const rows = page => page.locator('[data-module-multi="true"]')
   const entries = row => row.locator('.block-children > [data-uid]')
-  const names = async row => {
-    const values = []
-    for (const entry of await entries(row).all()) {
-      values.push(await entry.locator('.block-vars').getByLabel('Name').inputValue())
-    }
-    return values
-  }
+  // Read in one step: an entry can leave the row between two. The first
+  // variable is the name; one drawn without its fields has none.
+  const names = row => entries(row).evaluateAll(els =>
+    els.map(el => el.querySelector('.block-vars input[name$="[value]"]')?.value ?? null)
+  )
 
   const addRow = async (page, group, module) => {
     await page.getByRole('button', { name: 'Add block' }).last().click()

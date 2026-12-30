@@ -91,6 +91,14 @@ defmodule Brando.Doctor.ChecksTest do
       assert %Result{status: :ok} = Checks.Migrations.run(context())
     end
 
+    # A page that shows this waited for a migration, with a connection of the site's
+    test "doesn't wait for migrations that are running, nor hold them up" do
+      held = "SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND mode = 'ShareUpdateExclusiveLock'"
+      assert %{rows: [[0]]} = Brando.Repo.repo().query!(held)
+      Checks.Migrations.run(context())
+      assert %{rows: [[0]]} = Brando.Repo.repo().query!(held)
+    end
+
     test "pending migrations are an error, with the command for each kind" do
       public = Checks.Migrations.evaluate(%{@empty | public: [{20_260_101_000_000, "add_things"}]})
       assert public.status == :error

@@ -1,4 +1,5 @@
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
+import { beside } from '../PushSource'
 
 export default app => ({
   mounted() {
@@ -7,7 +8,7 @@ export default app => ({
     // wherever the block has moved since
     this.onHandedUploadSettled = (event) => {
       const { uid, token, failed, error, unavailable, aborted } = event.detail
-      this.pushEventTo(this.el, 'media_drop_settled', { uid, token, failed, error, unavailable: !!unavailable, aborted: !!aborted })
+      beside(this).pushEventTo(this.el, 'media_drop_settled', { uid, token, failed, error, unavailable: !!unavailable, aborted: !!aborted })
     }
     this.el.addEventListener('brando:handed-upload-settled', this.onHandedUploadSettled)
   },

@@ -64,8 +64,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def recover_creation(_, _), do: :unchanged
 
   @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/3`)."
-  def copy?(%{assigns: %{private_session: "copy-" <> _}}), do: true
-  def copy?(_), do: false
+  def copy?(socket), do: copy_id(socket) != nil
+
+  @doc "What the session of the working copy the form shows is called, which `take_copy/2` takes. Nil when it shows none."
+  def copy_id(%{assigns: %{private_session: "copy-" <> _ = id}}), do: id
+  def copy_id(_socket), do: nil
 
   @doc """
   The form shows a revision's working copy from here on. It leaves the entry's
@@ -89,7 +92,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def open_copy(socket, revision, params, copy \\ nil) do
     seen =
       cond do
-        copy -> seen(socket, &(Brando.Drafts.checksum(&1) in (copy["replaced"] || [])))
+        copy -> seen(socket, replaced_in(copy))
         copy?(socket) -> socket.assigns.replaced.seen
         true -> seen(socket, fn _operation -> true end)
       end
@@ -99,6 +102,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     |> assign(replaced: replaced(seen, revision, params, socket.assigns.current_user))
     |> assign(private_session: "copy-" <> Ecto.UUID.generate())
   end
+
+  defp replaced_in(copy), do: &(Brando.Drafts.checksum(&1) in (copy["replaced"] || []))
 
   @doc """
   What a revision replaces in the entry's session when it is activated while the
@@ -113,7 +118,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
-  def show_entry(socket), do: assign(socket, private_session: nil, replaced: nil, working_copy: nil)
+  def show_entry(socket),
+    do: assign(socket, private_session: nil, replaced: nil, working_copy: nil, entering_copy: nil)
 
   @doc "The block fields are taken out of the form, without a chance to leave the session of its working copy."
   def leave_blocks(%{assigns: assigns} = socket) do
@@ -233,7 +239,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          {:ok, member} <- authorized(socket, new_member(socket, entry)),
          writable = can_edit?(member),
          opts = join_options(member, creation, writable, held(member, old)),
-         opts = opts ++ recovery(socket, member, old),
+         opts = [copy: copy(socket)] ++ opts ++ recovery(socket, member, old),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
       member = member |> after_member(old, socket) |> Map.put(:draft, if(opts[:recovery], do: EditSession.draft(pid)))
@@ -356,13 +362,40 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc """
-  What another tab of this editor's needs to go on with a working copy this
-  form shows, nil when it shows none. `take_copy/2` is the other end.
+  The form goes on in the working copy `id` (`copy_id/1`), which another process of
+  this editor's shows: another tab's, or the one its page had before a lost
+  connection. `:gone` when nobody does, or it is saved.
   """
-  def handed_copy(%{assigns: assigns} = socket),
-    do: if(copy?(socket), do: Map.take(assigns, [:private_session, :replaced, :working_copy]))
+  def take_copy(%{assigns: %{entry: %schema{}}} = socket, id) do
+    with session when is_pid(session) <- EditSession.whereis(EditSession.ref(schema, id)),
+         %{"revision" => revision} = copy <- EditSession.working_copy(session) do
+      # The note says what is left out by the revision already
+      replaced = socket |> seen(replaced_in(copy)) |> replaced(nil, nil, socket.assigns.current_user)
+      {:ok, socket |> detach() |> assign(private_session: id, working_copy: revision, replaced: replaced)}
+    else
+      _ -> :gone
+    end
+  end
 
-  def take_copy(socket, copy), do: socket |> detach() |> assign(copy)
+  @doc "Stores what is unsaved in the working copy, before the form leaves its session."
+  def store_copy(socket) do
+    with %{pid: session, draft: %{}} <- membership(socket), do: EditSession.flush(session)
+    socket
+  end
+
+  @doc "The working copy goes on over the rows the entry has now (`EditSession.saved_elsewhere/2`)."
+  def follow_saves(%{assigns: %{entry: entry}} = socket) do
+    with session when is_pid(session) <- copy_session(socket), do: EditSession.saved_elsewhere(session, entry)
+    socket
+  end
+
+  @doc "The working copy is saved, and is the entry now."
+  def copy_saved(socket) do
+    with session when is_pid(session) <- copy_session(socket), do: EditSession.copy_saved(session)
+    socket
+  end
+
+  defp copy_session(socket), do: if(copy?(socket), do: EditSession.whereis(session_ref(socket.assigns)))
 
   @doc "The number of the push `params` came in."
   def push_number(%{"__entry_push" => number}) when is_binary(number) do
@@ -503,6 +536,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       socket = if form, do: assign(socket, :form, form), else: socket
 
       case authorized(socket, member) do
+        {:ok, member} -> member
+        _ -> :forbidden
+      end
+    end
+  end
+
+  @doc "`current_member/2`, also for a form whose session is gone and can't be joined again."
+  def rights(socket, form) do
+    with nil <- current_member(socket, form) do
+      socket = assign(socket, :form, form)
+
+      case authorized(socket, new_member(socket, socket.assigns.entry)) do
         {:ok, member} -> member
         _ -> :forbidden
       end

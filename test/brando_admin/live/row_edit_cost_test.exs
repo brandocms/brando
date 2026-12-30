@@ -12,6 +12,13 @@ defmodule BrandoAdmin.RowEditCostTest do
   alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
+  alias Phoenix.Socket.Message
+  alias Phoenix.Socket.Reply
+
+  # What every open page is told, in the tests beside this one too: who comes and
+  # goes, whose rights change, and what is saved that a row can pick. It reads
+  # for each, and can send something.
+  @news ["presence", "brando:authorization", "brando:mutations:Brando.Content.Module"]
 
   @form "#tour_form_form"
   @stops ["tour", "stops"]
@@ -28,13 +35,20 @@ defmodule BrandoAdmin.RowEditCostTest do
     for _ <- 1..2 do
       conn = log_in_user(Phoenix.ConnTest.build_conn(), Users.insert_user(role: :superuser))
       {view, _} = live_form(conn, "/admin/tours/update/#{entry.id}", "tour_form")
-      # A page draws some of itself again when any test writes a user or a group
-      ignore_authority_news(view)
+      for told <- [view | live_children(view)], do: :sys.replace_state(told.pid, &leave_news/1)
       view
     end
   end
 
-  defp params(view), do: view |> render() |> form_params(@form)
+  defp leave_news(state) do
+    for topic <- @news, do: :ok = Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)
+    state
+  end
+
+  # LiveViewTest's own parser reads a page this long 20 times as fast
+  defp params(view),
+    do: view |> render() |> LazyHTML.from_document() |> LazyHTML.query(@form) |> LazyHTML.to_tree() |> form_params(@form)
+
   defp labels(view), do: for(row <- FormRows.rows(params(view)["tour"], "stops"), do: row["label"])
 
   defp send_event(view, event),
@@ -56,18 +70,16 @@ defmodule BrandoAdmin.RowEditCostTest do
     view |> element(~s([data-row-key="id-#{stored["id"]}"] .subform-insert)) |> render_click()
   end
 
-  # The bytes of the page both browsers are sent for `edit`, after an earlier
-  # one. Something else can come meanwhile, such as who is in the entry, so
-  # this is the least of three.
-  defp cost(edit, rows) do
+  # Two editors in a list of `rows`, each with an earlier edit
+  defp edited(rows) do
     [a, b] = views = editors(rows)
     edit(:type, a)
     await(fn -> labels(b) == labels(a) end)
-    costs = for _ <- 1..3, do: cost_of_one(edit, views)
-    Enum.zip_with(costs, &Enum.min/1)
+    views
   end
 
-  defp cost_of_one(edit, [a, b] = views) do
+  # The patches both browsers are sent for `edit`
+  defp patches(edit, [a, b] = views) do
     for view <- views, do: settle(view)
     before = labels(a)
     for view <- views, do: :erlang.trace(browser(view), true, [:receive])
@@ -75,57 +87,18 @@ defmodule BrandoAdmin.RowEditCostTest do
     await(fn -> labels(a) != before and labels(b) == labels(a) end)
     for view <- views, do: settle(view)
     for view <- views, do: :erlang.trace(browser(view), false, [:receive])
-    for view <- views, do: view |> browser() |> received(status(view), 0)
-  end
-
-  # What says that an edit is being stored, and has been. It is the same for any
-  # list, and comes when it does, one edit's in the next one's time too.
-  defp status(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    for %{module: DraftRecoveryComponent, cid: cid} <- components, do: cid
+    for view <- views, do: received(view)
   end
 
   # The process that is a view's browser here
   defp browser(%{proxy: {_, _, pid}}), do: pid
 
-  defp received(pid, status, bytes) do
+  # Its browser gets the patches of the views around it too
+  defp received(%{proxy: {_, topic, pid}} = view) do
     receive do
-      {:trace, ^pid, :receive, message} -> received(pid, status, bytes + size(message, status))
-    after
-      0 -> bytes
-    end
-  end
-
-  # A browser can save, or be saved from, between two patches. The revision
-  # says that it has the rows as they were then: what it posts that is
-  # another's is no edit of its own. With an older one it is the same text again.
-  test "the page has a row as it is now before the revision that says so" do
-    [a, b] = editors(3)
-    edit(:type, a)
-    await(fn -> labels(b) == labels(a) end)
-    for view <- [a, b], do: settle(view)
-
-    revision = &cid_of(&1, ~s(input[name="_rows_rev"]))
-    row = &cid_of(&1, ~s(input[value="#{Enum.at(labels(&1), 1)}"]))
-    drawn = for view <- [a, b], do: [row.(view), revision.(view)]
-
-    for view <- [a, b], do: :erlang.trace(browser(view), true, [:receive])
-    edit(:type, a)
-    await(fn -> labels(b) == labels(a) end)
-    for view <- [a, b], do: settle(view)
-
-    for {view, drawn} <- Enum.zip([a, b], drawn) do
-      :erlang.trace(browser(view), false, [:receive])
-      assert Enum.filter(patched(browser(view)), &(&1 in drawn)) == drawn
-    end
-  end
-
-  # The components that `pid`'s patches are about, one patch after another
-  defp patched(pid) do
-    receive do
-      {:trace, ^pid, :receive, %{payload: %{diff: diff}}} -> cids(diff) ++ patched(pid)
-      {:trace, ^pid, :receive, %{event: "diff", payload: diff}} -> cids(diff) ++ patched(pid)
-      {:trace, ^pid, :receive, _} -> patched(pid)
+      {:trace, ^pid, :receive, %Message{topic: ^topic, event: "diff", payload: diff}} -> [diff | received(view)]
+      {:trace, ^pid, :receive, %Reply{topic: ^topic, payload: %{diff: diff}}} -> [diff | received(view)]
+      {:trace, ^pid, :receive, _} -> received(view)
     after
       0 -> []
     end
@@ -133,25 +106,55 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   defp cids(diff), do: diff |> Map.get(:c, %{}) |> Map.keys()
 
-  defp size(%Phoenix.Socket.Message{event: "diff", payload: diff}, status), do: bytes(diff, status)
-  defp size(%Phoenix.Socket.Reply{payload: %{diff: diff}}, status), do: bytes(diff, status)
-  defp size(_, _), do: 0
+  # A browser can save, or be saved from, between two patches. The revision
+  # says that it has the rows as they were then: what it posts that is
+  # another's is no edit of its own. With an older one it is the same text again.
+  test "the page has a row as it is now before the revision that says so" do
+    views = edited(3)
 
-  defp bytes(diff, status) do
-    diff = if is_map_key(diff, :c), do: Map.update!(diff, :c, &Map.drop(&1, status)), else: diff
-    if diff == %{c: %{}}, do: 0, else: diff |> Jason.encode!() |> byte_size()
+    drawn =
+      for view <- views,
+          do: [
+            cid_of(view, ~s(input[value="#{Enum.at(labels(view), 1)}"])),
+            cid_of(view, ~s(input[name="_rows_rev"]))
+          ]
+
+    for {patches, drawn} <- Enum.zip(patches(:type, views), drawn) do
+      assert patches |> Enum.flat_map(&cids/1) |> Enum.filter(&(&1 in drawn)) == drawn
+    end
   end
 
-  for {edit, a_row} <- [type: 0, insert: 30, move: 30, remove: 30] do
-    test "an edit costs the same in a long list: #{edit}" do
-      [short, long] = for rows <- [4, 13], do: cost(unquote(edit), rows)
+  # The place each other row has now takes some 20 bytes, and a row takes
+  # thousands. An input's name has its row's number: those here have one digit.
+  test "an edit costs the same in a long list" do
+    [short, long] = lists = for rows <- [2, 7], do: edited(rows)
 
-      for {short, long} <- Enum.zip(short, long) do
-        assert short > 0
-        # Where each of the 9 other rows is now takes a few bytes. The row
-        # itself takes thousands.
-        assert long <= short + 9 * unquote(a_row) + 20
+    for {edit, a_place} <- [type: 0, move: 20, remove: 20, insert: 20] do
+      [few, many] = for [view, _] <- lists, do: length(labels(view))
+
+      for {in_short, in_long} <- Enum.zip(cost(edit, short), cost(edit, long)) do
+        assert bytes(in_short) > 0
+
+        assert bytes(in_long) <= bytes(in_short) + (many - few) * a_place + 20,
+               "#{edit}: #{bytes(in_short)} bytes in a short list, and in a long one #{bytes(in_long)}: #{Jason.encode!(in_long)}"
       end
     end
   end
+
+  # Without what says that an edit is being stored, and has been. It is the same
+  # for any list, and comes when it does, one edit's in the next one's time too.
+  defp cost(edit, views) do
+    for {view, patches} <- Enum.zip(views, patches(edit, views)) do
+      {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+      stored = for %{module: DraftRecoveryComponent, cid: cid} <- components, do: cid
+
+      for diff <- patches,
+          drawn = Map.drop(Map.get(diff, :c, %{}), stored),
+          diff = Map.put(diff, :c, drawn),
+          diff != %{c: %{}},
+          do: diff
+    end
+  end
+
+  defp bytes(patches), do: patches |> Enum.map(&byte_size(Jason.encode!(&1))) |> Enum.sum()
 end

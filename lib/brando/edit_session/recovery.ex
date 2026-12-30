@@ -46,6 +46,8 @@ defmodule Brando.EditSession.Recovery do
 
   @type account :: {owner_id :: term(), form_name :: String.t()}
   @type address :: [String.t()]
+  @typedoc "Where an edit was restored from, with the value that is left there when some of it was."
+  @type moved :: address() | {address(), map()}
   @typedoc """
   One edit as it is now. `mark` changes with it. `read` gives its value, the
   stored value it was made over and its label, and is asked only for an edit
@@ -302,11 +304,14 @@ defmodule Brando.EditSession.Recovery do
   # to be saved
   defp moves(draft, saved?) do
     for {source, addresses} <- draft.moves,
-        done = Enum.filter(addresses, &done?(draft.held[&1], &1, saved?)),
+        done = Enum.filter(addresses, &done?(draft.held[moved_from(&1)], moved_from(&1), saved?)),
         done != [],
         into: %{},
         do: {source, done}
   end
+
+  defp moved_from({address, _left}), do: address
+  defp moved_from(address), do: address
 
   defp done?(nil, address, saved?), do: saved?.(address)
   defp done?(held, _address, _saved?), do: not held.refused? and held.unread == nil
@@ -457,10 +462,10 @@ defmodule Brando.EditSession.Recovery do
   @doc """
   The edits at `addresses` came from the draft `source`, which this session
   has taken (`Brando.Drafts.take/2`): the flush that stores them empties them
-  there. A save has `taken` what they were by then (`taken?/3`). What came from
+  there, or leaves what wasn't restored. A save has `taken` what they were by then (`taken?/3`). What came from
   the session's own draft is where it belongs.
   """
-  @spec moved(t(), account(), Ecto.UUID.t(), [address()], [address()]) :: t()
+  @spec moved(t(), account(), Ecto.UUID.t(), [moved()], [address()]) :: t()
   def moved(%__MODULE__{} = recovery, account, source, addresses, taken \\ []) do
     draft = draft(recovery, account)
 
@@ -486,7 +491,7 @@ defmodule Brando.EditSession.Recovery do
     case drafts do
       %{^account => %{moves: moves}} when moves != %{} ->
         now = work.()[account] || %{}
-        for {source, addresses} <- moves, Enum.any?(addresses, &is_map_key(now, &1)), do: source
+        for {source, addresses} <- moves, Enum.any?(addresses, &is_map_key(now, moved_from(&1))), do: source
 
       _ ->
         []
@@ -510,6 +515,11 @@ defmodule Brando.EditSession.Recovery do
       _ -> false
     end
   end
+
+  @doc "Whether what is kept for `account` is all its draft has: it is on offer then (`writes?/2`)."
+  @spec kept?(t(), account()) :: boolean()
+  def kept?(%__MODULE__{drafts: drafts} = recovery, account),
+    do: match?(%{^account => %{held: held}} when held != %{}, drafts) and not held?(recovery, account)
 
   @doc "Whether something of `account` is still to be written."
   @spec unwritten?(t(), account()) :: boolean()

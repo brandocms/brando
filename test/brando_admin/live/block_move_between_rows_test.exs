@@ -94,6 +94,22 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsTest do
     assert Enum.any?(refs, &(&1.name == "info" and &1.data.data.text == "<p>Beta</p>"))
   end
 
+  # The page has an entry where it was until the move is answered, and counts
+  # it in the next one
+  test "an entry dragged in a row another one is just leaving is shown once, and none goes", %{conn: conn} = c do
+    view = open(conn, c.work)
+    [alpha, beta, gamma] = c.child_uids
+
+    drop_on_canvas(view, beta, c.multi_uid, 1, c.row_uid, 1)
+    drop_on_canvas(view, gamma, c.multi_uid, 2, c.multi_uid, 0)
+    assert shown(view, c.multi_uid) == [gamma, alpha]
+
+    # one that is no longer in it stays where it went
+    drop_on_canvas(view, beta, c.multi_uid, 1, c.multi_uid, 0)
+    assert shown(view, c.multi_uid) == [gamma, alpha]
+    assert shown(view, c.row_uid) == [c.delta_uid, beta]
+  end
+
   test "an entry dragged into another row in the Outline moves there", %{conn: conn} = c do
     view = open(conn, c.work)
     [alpha, beta, gamma] = c.child_uids

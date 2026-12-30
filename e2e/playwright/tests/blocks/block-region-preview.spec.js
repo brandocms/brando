@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { serverLatency } from '../../test-support/latency'
+import { blockLocks } from '../../test-support/blockLocks'
 import { clickPreviewContent, syncLV, toggleLivePreview, getPreviewFrame, waitForPreviewReady, setPreviewDevice } from '../../utils'
 
 async function createRegions(page) {
@@ -168,6 +169,27 @@ test('a delayed region open yields to a newer field, unlink, scroll, outline blo
 
   await selectThen(sidebar)
   await expect(drawer.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
+})
+
+// The drawer keeps a late answer from opening it by its lock, so what a visit asks is
+// the one push that locks blocks (`BlockSlot`).
+test('only a visit locks the blocks in a collection, not Escape', async ({ page }) => {
+  test.setTimeout(90000)
+  const { drawer } = await createRegions(page)
+  await page.getByRole('button', { name: 'sidebar Edit blocks · Footnotes', exact: true }).click()
+  await expect(drawer.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
+  const uid = await drawer.locator('.block[data-block-type="module"]').first().getAttribute('data-block-uid')
+
+  const locks = await blockLocks(page)
+  await page.keyboard.press('Escape')
+  await expect(drawer).toHaveCount(0)
+  expect(await locks()).toEqual({ sent: expect.arrayContaining(['close_block_slot']), around: [] })
+
+  await page.locator('.brando-form').evaluate((el, uid) => {
+    el.dispatchEvent(new CustomEvent('brando:visit-block', { detail: { uid } }))
+  }, uid)
+  await expect(drawer).toHaveCount(1)
+  expect((await locks()).around).toEqual(['open_block_slot: block-slot-drawer'])
 })
 
 test('a link to a block in a region opens its drawer', async ({ page }) => {

@@ -1,5 +1,6 @@
 import Modal from '../Modal'
 import { hasFocusToGive } from '../Form/visitBlock'
+import { beside } from '../PushSource'
 
 export default app => {
   const modal = Modal(app)
@@ -33,14 +34,15 @@ export default app => {
         if (event.key !== 'Escape' || !this.isOpen() || event.target.closest('[role="dialog"]') !== this.el) return
         event.preventDefault()
         event.stopPropagation()
-        this.pushEventTo(this.el, 'close_block_slot', {})
+        beside(this).pushEventTo(this.el, 'close_block_slot', {})
       }
       this.el.addEventListener('keydown', this.slotKeydown)
       // A visit to a block in here (`Form/visitBlock.js`) opens the drawer
       // through its owner, and closes it again when it is given up. Pushed
-      // from the drawer, which keeps a late patch from opening it. The visit
-      // waits for the answer (`answered`), which a lost connection or a drawer
-      // taken away never brings.
+      // from the drawer, which keeps a late patch from opening it: the one push
+      // that locks blocks on purpose (`PushSource`). The visit waits for the
+      // answer (`answered`), which a lost connection or a drawer taken away
+      // never brings.
       this.slotPush = ({ detail: { to, event, value, answered } }) => {
         this.slotAnswered = answered
         this.pushEventTo(to, event, value).then(answered)

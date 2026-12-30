@@ -1,6 +1,7 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
+import { beside } from '../PushSource'
 
 export default app => ({
   mounted() {
@@ -51,13 +52,38 @@ export default app => ({
           if (!releasedInTarget) return
         }
         let params = { old: e.oldIndex, new: e.newIndex, to: {...e.to.dataset}, from: {...e.from.dataset}, ...e.item.dataset }
-        this.pushEventTo(this.el, this.el.dataset['drop'] || 'reposition', params)
+        // Not pushed from the list, which would lock the blocks in it
+        // (`PushSource`), so a drop in it is held here.
+        const answer = beside(this).pushEventTo(this.el, this.el.dataset['drop'] || 'reposition', params)
+        if (e.from === e.to && e.oldIndex !== e.newIndex) this.hold(answer)
         renumberFootnotes(this.el)
       }
     })
   },
 
+  // The order the editor dropped a block in, until the server has answered the
+  // last such drop: what it sends before then can have the order from before.
+  hold(answer) {
+    const dropped = { order: [...this.el.children].map(el => el.id) }
+    this.dropped = dropped
+    const letGo = () => {
+      if (this.dropped !== dropped) return
+      this.dropped = null
+      if (dropped.sent) arrange(this.el, dropped.sent)
+    }
+    answer.then(letGo, letGo)
+  },
+
+  // Back with a new process, which draws the list as the server has it
+  disconnected() {
+    this.dropped = null
+  },
+
   beforeUpdate(toEl) {
+    if (this.dropped) {
+      this.dropped.sent = [...toEl.children].map(el => el.id)
+      arrange(toEl, this.dropped.order)
+    }
     // Only the root list carries this hint. A collision just leaves the
     // move to LiveView, as do ongoing drags and browsers without moveBefore.
     const order = this.el.dataset.rootOrder
@@ -76,6 +102,21 @@ export default app => ({
     return [...document.querySelectorAll(`[data-blocks-wrapper-type="${group}"]`)].filter(list => list !== this.el)
   }
 })
+
+// Puts `list`'s children in `order`, by their ids. One that `order` has not
+// heard of keeps its place.
+export function arrange(list, order) {
+  const children = [...list.children]
+  const wanted = order.map(id => children.find(el => el.id === id)).filter(Boolean)
+  const places = children.filter(el => wanted.includes(el))
+  if (places.every((el, i) => el === wanted[i])) return
+  const marks = places.map(el => {
+    const mark = document.createComment('')
+    el.replaceWith(mark)
+    return mark
+  })
+  marks.forEach((mark, i) => mark.replaceWith(wanted[i]))
+}
 
 // On a swap morphdom can reinsert every block that follows, taking focus
 // out of an editor further down. Match just one transposition of unique

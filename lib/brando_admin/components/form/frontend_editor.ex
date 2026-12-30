@@ -182,6 +182,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
       >
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
         <span id={"#{@id}-save-source"} data-save-source phx-target={@myself} hidden></span>
+        <span id={"#{@id}-push-source"} data-push-source phx-hook="Brando.PushSource" hidden></span>
         <div class="form-content">
           <.live_component module={FilePicker} id="file-picker" current_user={@current_user} />
           <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} upload_in_form? />
