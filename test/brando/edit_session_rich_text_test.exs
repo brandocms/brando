@@ -39,6 +39,21 @@ defmodule Brando.EditSessionRichTextTest do
     assert {:ok, "<p>Hello</p>"} = RichText.read(Doc.get_xml_fragment(text.doc, field.name))
   end
 
+  # Pasted from a PDF. Neither a draft nor an entry can hold it
+  test "a null character is no part of the text, nor does it hide what a link goes to" do
+    {:ok, field, text} = Text.bind(Text.new(), @key, :rich, "<p>Hello</p>")
+
+    edit = fn action ->
+      client = Doc.new()
+      :ok = Yex.apply_update(client, field.snapshot)
+      action.(client |> Doc.get_xml_fragment(field.name) |> Yex.XmlFragment.get(0) |> Yex.XmlElement.get(0))
+      Text.update(text, @key, field.name, Base.encode64(Yex.encode_state_as_update!(client)))
+    end
+
+    assert {:ok, %{value: "<p>Hello, world</p>"}, _} = edit.(&Yex.XmlText.insert(&1, 5, ", wo\0rld\0"))
+    assert :error = edit.(&Yex.XmlText.format(&1, 0, 5, %{"link" => %{"href" => "java\0script:bad"}}))
+  end
+
   test "resetting a sibling keeps unsupported saved HTML without recreating its document" do
     html = ~s(<p data-version="legacy">Outside</p>)
     {:ok, rich, text} = Text.bind(Text.new(), @key, :rich, "<p>Old</p>")

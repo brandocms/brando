@@ -138,6 +138,8 @@ defmodule Brando.EditSession.Text do
 
   def update(_, _, _, _, _), do: :error
 
+  # Without null characters, for which neither a draft nor an entry has a place.
+  # Sanitizing takes them out of rich text.
   defp read(doc, %{kind: :rich, name: name}), do: RichText.read(Doc.get_xml_fragment(doc, name))
 
   defp read(doc, %{kind: :plain, name: name}) do
@@ -146,7 +148,7 @@ defmodule Brando.EditSession.Text do
         {:ok, ""}
 
       [%{insert: value} = op] when is_binary(value) and map_size(op) == 1 ->
-        if String.contains?(value, <<0>>), do: :error, else: {:ok, value}
+        {:ok, Brando.Utils.without_null_characters(value)}
 
       _ ->
         :error

@@ -857,7 +857,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
-    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown) and not overtaken?(&1, stored, marks, ctx)))
+    out = for %{"was" => was, "at" => at, "value" => value} <- fields, into: %{}, do: {at, was -- value}
+    {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, out) and not overtaken?(&1, stored, marks, ctx)))
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
     parts = Map.new(kept, &{&1["at"], []})
 
@@ -936,11 +937,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp with_ids([], _stored), do: []
 
   # The rows it is in are there, and one that was added isn't yet: a row with
-  # its name has been saved since, or is somebody else's
-  defp there?(address, stored) do
+  # its name has been saved since, or is somebody else's. Not so a picture that
+  # was picked again for one of those the draft takes out (`out`, by list).
+  defp there?(address, stored, out) do
     {last, above} = List.pop_at(address, -1)
-    named_once?(rows_of(above), stored) and (is_binary(last) or Ops.fetch_part(stored, address) == :error)
+    named_once?(rows_of(above), stored) and (is_binary(last) or free?(Ops.fetch_part(stored, address), above, last, out))
   end
+
+  defp free?(:error, _above, _row, _out), do: true
+  defp free?({:ok, row}, above, {key, _name}, out), do: Enum.any?(out[above ++ [key]] || [], &Ops.same_row?(&1, row))
 
   defp rows_of(address), do: address |> Enum.reverse() |> Enum.drop_while(&is_binary/1) |> Enum.reverse()
 
@@ -973,7 +978,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # The rows a list has. One that was added comes with its own part
   defp put_part(diff, [key], [%{} | _] = names) do
     rows = List.wrap(diff[key])
-    Map.put(diff, key, Enum.map(names, fn name -> Enum.find(rows, name, &Ops.same_row?(name, &1)) end))
+    Map.put(diff, key, Enum.map(names, fn name -> Enum.find(rows, name, &Ops.same_item?(&1, Ops.row_key(name, key))) end))
   end
 
   defp put_part(diff, [key], value), do: Map.put(diff, key, value)
