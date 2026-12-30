@@ -179,12 +179,14 @@ defmodule Brando.Authorization.Catalog do
   # Which schemas have a resource key, for `get/2`: every permission check asks,
   # some hundred of them for one admin page, and reading the key of every schema
   # takes far longer than the rest of the check. It follows from the code alone, not
-  # from groups or sites, so it is kept until the application's modules are others
-  # or one of the schemas is compiled again.
+  # from groups or sites, so it is kept until the application's modules are others,
+  # one of the schemas is compiled again or a new Blueprint is
+  # (`Brando.Blueprint.__after_compile__/2`).
+  @kept {Brando.Blueprint, :schemas_by_key}
   defp schemas_by_key do
     modules = :application.get_key(Brando.RuntimeConfig.get(:otp_app), :modules)
 
-    with {^modules, versions, by_key} <- :persistent_term.get({__MODULE__, :schemas_by_key}, nil),
+    with {^modules, versions, by_key} <- :persistent_term.get(@kept, nil),
          true <- Enum.all?(versions, fn {schema, version} -> version(schema) == version end) do
       by_key
     else
@@ -195,7 +197,7 @@ defmodule Brando.Authorization.Catalog do
   defp read_schemas_by_key(modules) do
     schemas = schemas()
     by_key = schemas |> Enum.reject(&(&1 in @internal_schemas)) |> Enum.group_by(&resource_key/1)
-    :persistent_term.put({__MODULE__, :schemas_by_key}, {modules, Enum.map(schemas, &{&1, version(&1)}), by_key})
+    :persistent_term.put(@kept, {modules, Enum.map(schemas, &{&1, version(&1)}), by_key})
     by_key
   end
 

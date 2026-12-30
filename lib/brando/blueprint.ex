@@ -991,6 +991,9 @@ defmodule Brando.Blueprint do
   end
 
   def __after_compile__(env, _) do
+    # In development, where `Brando.Authorization.Catalog` has kept the schemas there were
+    :persistent_term.erase({__MODULE__, :schemas_by_key})
+
     Enum.each(env.module.__traits__(), fn {trait, opts} ->
       case trait.validate(env.module, opts) do
         true ->

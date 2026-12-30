@@ -54,7 +54,16 @@ defmodule Brando.Authorization.CatalogKeysTest do
 
     put_test_env(:otp_app, @site)
     compile!(@first, "example.things")
+
+    # The site has both modules, and the second is no Blueprint yet
+    Code.compile_quoted(quote(do: defmodule(unquote(@second), do: nil)))
+    load_site!([@first, @second])
+    assert %{key: "example.things.read"} = Catalog.get(:read, @first)
     compile!(@second, "example.things")
+
+    assert_raise ArgumentError, ~r/duplicate authorization key "example.things.read"/, fn ->
+      Catalog.get(:read, @first)
+    end
 
     load_site!([@first])
     assert %{key: "example.things.read"} = Catalog.get(:read, @first)
