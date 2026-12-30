@@ -115,11 +115,14 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   def in_order(inputs) do
     inputs
     |> Enum.sort_by(& &1.stamp.sequence)
-    |> Enum.map_reduce(%{}, fn %{path: path, rows: rows} = input, values ->
-      input = if is_map_key(values, rows), do: %{input | rows: Enum.drop(rows, -1) ++ [values[rows]]}, else: input
+    |> Enum.map_reduce(%{}, fn
+      %{path: path, rows: [_ | _] = rows} = input, values ->
+        input = if is_map_key(values, rows), do: %{input | rows: Enum.drop(rows, -1) ++ [values[rows]]}, else: input
+        renamed? = match?(["option_rows", _, "value"], Enum.take(path, -3))
+        {input, if(renamed?, do: Map.put(values, rows, input.value), else: values)}
 
-      {input,
-       if(match?(["option_rows", _, "value"], Enum.take(path, -3)), do: Map.put(values, rows, input.value), else: values)}
+      input, values ->
+        {input, values}
     end)
     |> elem(0)
   end

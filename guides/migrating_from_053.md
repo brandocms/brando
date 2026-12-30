@@ -591,8 +591,9 @@ sender first, before the first compile.
   `config :brando`: they do nothing. Rolling the migration back is refused
   while its tables hold unsaved work. A recovery copy from before the upgrade
   holds the whole form, and still opens, compares and restores; blocks whose
-  modules have changed too much are held back for review. A page that was open
-  during the upgrade offers its form as such a copy.
+  modules have changed too much are held back for review. Have your editors save
+  before the upgrade: a page of 0.54 or older that is open during it keeps
+  nothing of what isn't saved.
 - **Your own controls in a form.** What a page types is stored, and sent again
   after a lost connection, from the `input` event of its fields. A script or
   hook of yours that sets a field's value must dispatch it, as it must for the

@@ -193,7 +193,9 @@ defmodule BrandoAdmin.CreationSessionTest do
   test "a page that is back leaves the draft its work went on in to the tab that has it", c do
     page = render(c.a)
     flush_all()
+    ended = c.a |> session() |> EditSession.whereis() |> Process.monitor()
     kill_live(c.a)
+    assert_receive {:DOWN, ^ended, _, _, _}
     b = create(c.conn)
     b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
     b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()

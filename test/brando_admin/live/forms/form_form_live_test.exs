@@ -184,6 +184,20 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
       end
     end
 
+    # As a page from before the options told which they were
+    test "stays with the page when it doesn't say which option it is in", c do
+      {view, _html} = open(c.conn, c.form.id)
+
+      typed =
+        for {name, value} <- [{"value", "site"}, {"label", "Site, offline"}],
+            do: Map.put(typed_in_option(c.html, 0, name, value), "rows", nil)
+
+      page_returns(view, c.html, "form_form", typed)
+      assert_push_event(view, "b:recovery", %{forget: [], hold: ^typed})
+      shown = view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows", "0"])
+      assert shown == %{"value" => "web", "label" => "Website"}
+    end
+
     test "is offered when its option is gone", c do
       {:ok, _} = with_options(c.form, [%{"value" => "app", "label" => "App"}], c.current_user)
       {view, _html} = open(c.conn, c.form.id)
