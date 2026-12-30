@@ -6,7 +6,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, text_path: 0, type: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
@@ -172,6 +172,57 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     shows_older(a)
     save(a)
     keeps_bobs_work(c, [a, c.b])
+  end
+
+  # The copy comes back whole, and with what was typed in it meanwhile
+  test "so does saving a copy whose page is back after a lost connection", c do
+    opened_over_bobs_work(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    a = come_back(c, c.a, "/notes")
+    shows_older(a)
+    assert notice(a) =~ "Revision 0 is loaded"
+    save(a)
+    keeps_bobs_work(c, [a, c.b])
+  end
+
+  test "what is typed offline in what the revision lacks is the copy's, and leaves a colleague's work on it", c do
+    opened_over_bobs_work(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    html = render(c.a)
+    a = come_back(c, c.a, "/notes", [typed_in_block(html, "note", "notes", text_path(), "<p>Offline</p>")])
+    await(fn -> shown_text(a, "note") == "<p>Offline</p>" end)
+    assert shown_text(c.b, "note") == "<p>By Bob</p>"
+    save(a)
+    assert stored(c.article, :notes) == [{"note", nil, "<p>Offline</p>"}]
+    assert Repo.reload!(c.article).subtitle == "<p>Since</p>"
+    for view <- [a, c.b], do: await(fn -> shown_text(view, "note") == "<p>By Bob</p>" end)
+  end
+
+  # Ann's page, which had the copy with something typed in block `two`, is back.
+  # Gives the view it is in.
+  defp come_back(c, a, form, typed \\ []) do
+    drafts(c.ann)
+    html = render(a)
+    kill_live(a)
+    a = open(c.conn, c.article, form)
+    page_returns(a, html, "article_form", typed)
+    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+    settle(a)
+    a
+  end
+
+  test "what a colleague saves in what the revision lacks stays when the copy is saved", c do
+    older!(c)
+    load_revision(c.a, 0)
+    type(c.a, "two", "<p>In the copy</p>")
+    type(c.b, "note", "<p>Saved by Bob</p>")
+    type_field(c.b, "subtitle", "<p>Saved by Bob</p>")
+    save(c.b)
+    assert stored(c.article, :notes) == [{"note", nil, "<p>Saved by Bob</p>"}]
+    save(c.a)
+    assert Repo.reload!(c.article).title == "Blocks"
+    assert stored(c.article, :notes) == [{"note", nil, "<p>Saved by Bob</p>"}]
+    assert Repo.reload!(c.article).subtitle == "<p>Saved by Bob</p>"
   end
 
   # Which operations a copy replaced is of the revision it shows, or that is
@@ -444,9 +495,10 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     finish(c, a, :saved)
   end
 
+  defp finish(c, a, :returned), do: finish(c, come_back(c, a, ""), :saved)
   defp finish(c, a, :taken_over), do: finish(c, take_over(c, a, ""), :saved)
 
-  for way <- [:saved, :activated, :restored, :taken_over] do
+  for way <- [:saved, :activated, :restored, :returned, :taken_over] do
     @tag notes: false
     test "work a colleague had unsaved in such lists stays when the copy is #{way}",
          c do
@@ -475,7 +527,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     if row = get_in(article, ["items", index]), do: {row["label"], row["link"]}
   end
 
-  for way <- [:saved, :activated, :restored, :taken_over] do
+  for way <- [:saved, :activated, :restored, :returned, :taken_over] do
     # Revision 0 has the first item, from before items had a link
     @tag notes: false
     test "so does work in a field its rows lack, but not in a row it lacks, when the copy is #{way}",
