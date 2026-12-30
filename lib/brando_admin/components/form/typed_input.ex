@@ -113,19 +113,17 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   what was typed in one after its value goes by the new one.
   """
   def in_order(inputs) do
-    inputs
-    |> Enum.sort_by(& &1.stamp.sequence)
-    |> Enum.map_reduce(%{}, fn
-      %{path: path, rows: [_ | _] = rows} = input, values ->
-        input = if is_map_key(values, rows), do: %{input | rows: Enum.drop(rows, -1) ++ [values[rows]]}, else: input
-        renamed? = match?(["option_rows", _, "value"], Enum.take(path, -3))
-        {input, if(renamed?, do: Map.put(values, rows, input.value), else: values)}
-
-      input, values ->
-        {input, values}
-    end)
-    |> elem(0)
+    inputs |> Enum.sort_by(& &1.stamp.sequence) |> Enum.map_reduce(%{}, &by_new_value/2) |> elem(0)
   end
+
+  # `values` has what each option's value was typed to, by the rows it is in
+  defp by_new_value(%{path: path, rows: [_ | _] = rows} = input, values) do
+    renamed? = match?(["option_rows", _, "value"], Enum.take(path, -3))
+    now = if value = values[rows], do: Enum.drop(rows, -1) ++ [value], else: rows
+    {%{input | rows: now}, if(renamed?, do: Map.put(values, rows, input.value), else: values)}
+  end
+
+  defp by_new_value(input, values), do: {input, values}
 
   # What a row is called that the page has no key for: no row has this name
   @nameless "nameless-"

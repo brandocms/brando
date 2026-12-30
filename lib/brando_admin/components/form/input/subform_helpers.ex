@@ -148,21 +148,16 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   @doc "The keys of the rows of `field` in order, when they are stored without an id: by their places, until someone changes the list."
   def place_keys(%{field: name, form: %{source: %Changeset{changes: changes, data: data}}})
       when not is_map_key(changes, name) do
-    case data do
-      %{^name => [_ | _] = rows} ->
-        if Enum.all?(rows, &saved_key/1) do
-          []
-        else
-          digest = Registers.digest(rows)
-          for {_row, index} <- Enum.with_index(rows), do: Registers.position_key(digest, index)
-        end
-
-      _ ->
-        []
-    end
+    rows = Map.get(data, name)
+    if is_list(rows) and not Enum.all?(rows, &saved_key/1), do: by_place(rows), else: []
   end
 
   def place_keys(_field), do: []
+
+  defp by_place(rows) do
+    digest = Registers.digest(rows)
+    for {_row, index} <- Enum.with_index(rows), do: Registers.position_key(digest, index)
+  end
 
   @doc """
   The media record a row's changeset holds under `field`, nil when it isn't
