@@ -233,8 +233,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
   defp with_kind(own, _value, _key), do: own
 
   defp rows(rows, key, marks, held?, mine?) do
-    Enum.flat_map(rows, fn row ->
-      names = for {[{^key, name} | _], _operations} <- marks, Ops.same_item?(row, name), uniq: true, do: name
+    Enum.flat_map(Enum.with_index(rows), fn {row, index} ->
+      names = for {[{^key, name} | _], _operations} <- marks, Ops.item_index(rows, name) == index, uniq: true, do: name
       marks = Enum.reduce(names, %{}, &Map.merge(&2, under(marks, [{key, &1}])))
       held? = own?(marks[[]], held?, mine?)
       own = params(row, marks, held?, mine?)

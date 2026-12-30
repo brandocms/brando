@@ -611,7 +611,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp path([{key, name} | rest], stored, path, _level) do
     rows = List.wrap(stored[key])
 
-    case Enum.find(rows, &Ops.same_item?(&1, name)) do
+    case Ops.find_item(rows, name) do
       nil ->
         :error
 
@@ -632,7 +632,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       |> Enum.with_index(1)
       |> Enum.map_reduce(stored, fn
         {{key, name} = step, n}, %{} = stored ->
-          row = Enum.find(List.wrap(stored[key]), &Ops.same_item?(&1, name))
+          row = stored[key] |> List.wrap() |> Ops.find_item(name)
           # An added row is another one, though a saved one can have its name
           if row == nil or is_map_key(left, Enum.take(address, n)),
             do: {step, nil},

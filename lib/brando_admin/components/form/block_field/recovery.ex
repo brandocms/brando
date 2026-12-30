@@ -120,7 +120,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     if names != address, do: names
   end
 
-  defp once?(rows, name), do: Enum.count(rows, &Ops.same_item?(&1, name)) == 1
+  defp once?(rows, name) do
+    named = Enum.filter(rows, &Ops.same_item?(&1, name))
+    # Of pictures that show the same, the one without an id
+    length(named) == 1 or Enum.count(named, &(&1["id"] in [nil, ""])) == 1
+  end
 
   @doc "Whose definition the unsaved block `uid` follows."
   @spec module(Ops.t(), Ops.uid()) :: map()
@@ -1059,7 +1063,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp with_ids([{key, name} | below], stored) do
     rows = List.wrap(step(stored, key))
-    row = if once?(rows, name), do: Enum.find(rows, &Ops.same_item?(&1, name))
+    row = if once?(rows, name), do: Ops.find_item(rows, name)
     [{key, if(row, do: Ops.row_key(row, key), else: name)} | with_ids(below, row)]
   end
 
@@ -1086,7 +1090,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp named_once?([{key, name} | below], params) do
     rows = List.wrap(step(params, key))
-    once?(rows, name) and named_once?(below, Enum.find(rows, &Ops.same_item?(&1, name)))
+    once?(rows, name) and named_once?(below, Ops.find_item(rows, name))
   end
 
   defp named_once?([key | below], params), do: named_once?(below, step(params, key))
@@ -1111,7 +1115,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # The rows a list has. One that was added comes with its own part
   defp put_part(diff, [key], [%{} | _] = names) do
     rows = List.wrap(diff[key])
-    Map.put(diff, key, Enum.map(names, fn name -> Enum.find(rows, name, &Ops.same_item?(&1, Ops.row_key(name, key))) end))
+    Map.put(diff, key, Enum.map(names, &(Ops.find_item(rows, Ops.row_key(&1, key)) || &1)))
   end
 
   defp put_part(diff, [key], value), do: Map.put(diff, key, value)
@@ -1121,7 +1125,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     rows = List.wrap(diff[key])
 
     rows =
-      case Enum.find_index(rows, &Ops.same_item?(&1, name)) do
+      case Ops.item_index(rows, name) do
         nil -> rows ++ [fun.(%{field => value})]
         index -> List.update_at(rows, index, fun)
       end

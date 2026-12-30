@@ -2614,10 +2614,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     names = Enum.map(rows, &row_key(&1, key))
 
     for {row, name} <- Enum.zip(rows, names), :none not in names and not repeated?(names), at = above ++ [{key, name}] do
-      case Enum.find(List.wrap(now), &same_item?(&1, name)) do
-        nil -> [{at, not saved_row?(row)}]
-        left -> taken_rows(row, left, at)
-      end
+      left = now |> List.wrap() |> find_item(name)
+
+      # Another one of the rows that showed the same is not this one
+      if left == nil or (row_key(left, key) != name and row_key(left, key) in names),
+        do: [{at, not saved_row?(row)}],
+        else: taken_rows(row, left, at)
     end
     |> Enum.concat()
   end
@@ -2639,7 +2641,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     case step do
       {key, name} ->
-        row = Enum.find(params[key], &same_item?(&1, name))
+        row = find_item(params[key], name)
         Map.put(way, key, [Map.merge(identity_only(row, key), only(row, rest))])
 
       key ->
@@ -2884,7 +2886,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def fetch_part({tag, map}, address) when tag in [:merge, :replace], do: fetch_part(map, address)
 
   def fetch_part(%{} = map, [{key, name} | rest]) when not is_struct(map) do
-    case Enum.find(List.wrap(map[key]), &same_item?(&1, name)) do
+    case map[key] |> List.wrap() |> find_item(name) do
       nil -> :error
       row -> fetch_part(row, rest)
     end
@@ -3293,7 +3295,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       end
 
     list =
-      case Enum.find_index(list, &same_item?(&1, identity)) do
+      case item_index(list, identity) do
         nil -> list ++ [put_path(identity_map(identity), rest, value)]
         index -> List.update_at(list, index, &put_path(&1, rest, value))
       end
@@ -3609,6 +3611,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec same_item?(term(), {String.t(), term()}) :: boolean()
   def same_item?(%{} = item, {key, value}), do: to_string(Map.get(item, key)) == to_string(value)
   def same_item?(_item, _identity), do: false
+
+  @doc """
+  Where in `rows` the one with the `identity/2` is, nil when it isn't there. A
+  picture is named by what it shows until it is saved. A saved one beside it can
+  show the same, and is not the one that is named.
+  """
+  @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil
+  def item_index(_rows, :none), do: nil
+
+  def item_index(rows, {field, _value} = identity) do
+    unsaved =
+      if field in ~w(image_id video_id),
+        do: Enum.find_index(rows, &(same_item?(&1, identity) and not saved_row?(&1)))
+
+    unsaved || Enum.find_index(rows, &same_item?(&1, identity))
+  end
+
+  @doc "The one `item_index/2` finds."
+  @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
+  def find_item(rows, identity), do: with(index when index != nil <- item_index(rows, identity), do: Enum.at(rows, index))
 
   ## State plumbing
 

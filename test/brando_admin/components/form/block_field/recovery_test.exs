@@ -606,6 +606,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [{nil, "20", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
     end
 
+    test "one that is picked again after the saved one of its image leaves that as it is", %{rows: rows, gallery: gallery} do
+      saved = gallery.gallery_objects
+      texts = &%{gallery | gallery_objects: saved ++ [object(nil, 20, &1)]}
+
+      ops = [
+        {pictures(rows, gallery, texts.(nil)), by(@ann)},
+        {pictures(rows, texts.(nil), texts.("Ann's")), by(@ann, 2)}
+      ]
+
+      state = state(rows, ops)
+      assert [{3, _, saved_text}, {4, _, _}, {nil, "20", "Ann's"}] = shown(state)
+      assert saved_text in [nil, "Saved"]
+      {back, []} = rows |> stored(state, @ann) |> again(rows)
+      assert [{3, _, ^saved_text}, {4, _, _}, {nil, "20", "Ann's"}] = shown(back)
+    end
+
     test "that can't be told apart are one value with what they hold", %{rows: rows} do
       # In Ann's new block, where hers comes back without the pictures
       twice =
