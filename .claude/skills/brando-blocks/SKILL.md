@@ -780,7 +780,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `restore_draft/4` (blocks the entry lost come back with fresh uids). A block field the
   revision is from before comes as nil, and keeps the entry's rows: an empty list empties it. A copy's diffs hold only what
   the revision has otherwise than the rows (`only_changes/3`): a whole block would put the rest
-  back over what a colleague saves there. The Form takes ALL its BlockFields along when it leaves
+  back over what a colleague saves there. So do those of a pending translation, which is loaded
+  again after a save, over what is unsaved: a block the source has added keeps its uid from version
+  to version (`Sync.keep_new_uids/2`), or it would come beside itself. The Form takes ALL its BlockFields along when it leaves
   the entry's session for the copy's (`enter_copy/3` → `"enter_copy"`, answered with
   `"copy_entered"`), and leaves the copy when one can't follow. `open_copy/1` starts the copy's
   session, and only a copy that is opened may: one that is open already is joined by

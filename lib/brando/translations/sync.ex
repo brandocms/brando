@@ -646,6 +646,38 @@ defmodule Brando.Translations.Sync do
 
   defp own_block_galleries(block), do: block
 
+  @doc """
+  `payload`, a pending version's content, where the blocks and refs the source has
+  added have the uids they had in `before`, the content of the version it replaces.
+  An editor who has that one open can have typed in them, and gets the next one too.
+  """
+  def keep_new_uids(%schema{} = payload, before) do
+    Enum.reduce(blocks_fields(schema), payload, fn field, payload ->
+      [ids, before_ids] = for entry <- [payload, before], do: entry |> field_blocks(field) |> identities()
+      ctx = %{ids: ids, before: before |> field_blocks(field) |> index_blocks(before_ids)}
+      update_loaded(payload, field, &%{&1 | block: keep_block_uids(&1.block, ctx)})
+    end)
+  end
+
+  defp field_blocks(entry, field), do: for(join <- loaded(Map.get(entry, field)), do: join.block)
+
+  defp keep_block_uids(block, ctx) do
+    block = update_loaded(block, :children, &keep_block_uids(&1, ctx))
+
+    case ctx.before[ctx.ids[block.uid]] do
+      nil ->
+        block
+
+      before ->
+        refs = Map.new(loaded(before.refs), &{{&1.name, ref_type(&1)}, &1})
+        block |> keep_uid(before) |> update_loaded(:refs, &keep_uid(&1, refs[{&1.name, ref_type(&1)}]))
+    end
+  end
+
+  # A stored row has its own, and no new one gets that of a row that was stored
+  defp keep_uid(%{id: nil} = new, %{id: nil, uid: uid}), do: %{new | uid: uid}
+  defp keep_uid(row, _before), do: row
+
   # What each language sets on a block of its own, and no version compares: a
   # change to one makes no pending version stale
   @own_block_fields [:anchor, :description, :collapsed]
