@@ -3792,6 +3792,11 @@ msgstr ""
 msgid "As above"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_preview.ex
+#, elixir-autogen, elixir-format
+msgid "As in version %{number}"
+msgstr ""
+
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "As scheduled"

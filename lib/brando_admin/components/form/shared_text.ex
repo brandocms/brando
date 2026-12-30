@@ -188,6 +188,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp copy(_socket), do: nil
 
+  @doc "The working copy has these `fields` from its revision, beside what its session has."
+  def revised(socket, fields) do
+    with %{pid: pid} <- membership(socket), do: EditSession.revised(pid, Enum.map(fields, &to_string/1))
+    socket
+  end
+
   @doc "What this form's drafts have in common with the others' (`Brando.Drafts.RecoveryDraft`), nil when nothing can be stored."
   def header(%{assigns: %{entry: %schema{id: id}} = assigns}) when is_nil(id) or is_integer(id) do
     case content() do

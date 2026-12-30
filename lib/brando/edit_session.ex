@@ -385,6 +385,10 @@ defmodule Brando.EditSession do
   @spec restored(pid(), Ecto.UUID.t(), [[String.t()]]) :: :ok
   def restored(session, source, addresses), do: GenServer.cast(session, {:restored, self(), source, addresses})
 
+  @doc "The caller's working copy has `fields` from its revision that aren't in the session (`Flush.revised/3`)."
+  @spec revised(pid(), [String.t()]) :: :ok
+  def revised(session, fields), do: GenServer.cast(session, {:revised, self(), fields})
+
   @doc "Stores what the session holds now. `:ok` when it is stored, `:error` when it can't be, or takes longer."
   @spec flush(pid(), timeout()) :: :ok | :error
   def flush(session, timeout \\ 5_000) do
@@ -815,6 +819,13 @@ defmodule Brando.EditSession do
     do: {:noreply, put_version(session, Data.reset_version(session.data), pid)}
 
   def handle_cast({:saved_parts, field, parts}, session), do: {:noreply, Flush.saved_parts(session, field, parts)}
+
+  def handle_cast({:revised, pid, fields}, session) do
+    case session.clients do
+      %{^pid => client} -> {:noreply, Flush.revised(session, client, fields)}
+      _ -> {:noreply, session}
+    end
+  end
 
   def handle_cast({:received, pid, number}, session), do: {:noreply, Flush.received(session, pid, number)}
 
@@ -1515,7 +1526,8 @@ defmodule Brando.EditSession do
     session = register_language(session, Map.get(entry, :language))
     session = %{observe(session, unloaded) | text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
-    session |> replace_text(names, text) |> Flush.now()
+    session = replace_text(session, names, text)
+    Flush.now(if(match?({:outside, _}, mode), do: session, else: Flush.saved(session)))
   end
 
   defp write_text(session, pid, {:fields, edits}) do

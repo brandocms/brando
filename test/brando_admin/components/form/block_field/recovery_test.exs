@@ -387,6 +387,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     end
   end
 
+  @tag :capture_log
+  test "an edit that lacks some of the work is not given: the one that is stored stays" do
+    rows = [entry_block("a", 1, table_rows: [row(@one)])]
+    state = state(rows, [{list([@one], [@one, @new]), by(@ann)}])
+    assert %{"a" => %{"fields" => [_row, _list]}} = stored(rows, state, @ann)
+
+    broken = fn rows -> List.update_at(rows, 1, &%{&1 | "vars" => [%{"key" => "name"} | "private text"]}) end
+    state = %{state | diffs: update_in(state.diffs, ["a", "block", "table_rows"], broken)}
+    assert_raise RuntimeError, "some of the work in a block could not be copied", fn -> stored(rows, state, @ann) end
+  end
+
   test "the work changes its mark only when it, its place or what is saved has changed" do
     rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old"}]))]
 

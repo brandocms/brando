@@ -88,10 +88,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
+  # Rows that can't be told apart, two cells with one key, are one value
   defp row_names([_ | _] = rows, address) do
     key = List.last(address)
     names = if is_binary(key), do: Enum.map(rows, &Ops.row_key(&1, key)), else: [:none]
-    unless :none in names, do: Enum.map(rows, &Ops.identity_only(&1, key))
+    unless :none in names or names != Enum.uniq(names), do: Enum.map(rows, &Ops.identity_only(&1, key))
   end
 
   defp row_names(_value, _address), do: nil
@@ -178,7 +179,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     %{
       mark: {parts, placed, removed, Map.take(saved.parts, Map.keys(Authors.from_block(mine)))},
       streams: %{},
-      read: fn -> {Map.merge(removed, value(state, uid, marks, mine, placed, account, saved)), nil, nil} end
+      read: fn ->
+        value = whole!(fn -> value(state, uid, marks, mine, placed, account, saved) end)
+        {Map.merge(removed, value), nil, nil}
+      end
     }
   end
 
@@ -199,6 +203,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     {colleagues, rest} = before |> Enum.reverse() |> Enum.split_while(&(not lasting?.(&1)))
     %{"parent" => parent, "after" => colleagues ++ [List.first(rest)], "at" => length(before)}
+  end
+
+  # An edit that lacks some of the work is none: the one that is stored stays,
+  # and the editor hears of it (`Brando.EditSession.Recovery.unread/1`)
+  defp whole!(fun) do
+    case Settlement.complete(fun) do
+      {value, true} -> value
+      {_value, false} -> raise "some of the work in a block could not be copied"
+    end
   end
 
   # The places of the saved blocks that were in `uid` and are elsewhere now

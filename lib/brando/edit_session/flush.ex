@@ -43,6 +43,8 @@ defmodule Brando.EditSession.Flush do
             forms: %{},
             # the revision a working copy is of, and what it replaced
             copy: nil,
+            # the fields only that revision says are changed, and whose copy it is
+            revised: nil,
             # the tokens of sessions this one goes on from, and the accounts
             # whose forms were in one, and brought what they had there
             before: [],
@@ -175,6 +177,19 @@ defmodule Brando.EditSession.Flush do
       session
     end
   end
+
+  @doc """
+  The working copy of `client` has `fields` from its revision that aren't in the
+  session: locked ones, and galleries. They are not its editor's work, but a
+  copy that has nothing else is kept too, until it is saved.
+  """
+  def revised(session, client, fields) do
+    revised = if fields != [], do: {account(client), fields}
+    changed(put(session, %{session.recovery | revised: revised}))
+  end
+
+  @doc "A save has written the entry, with what `revised/3` named."
+  def saved(session), do: put(session, %{session.recovery | revised: nil})
 
   @doc "What the saved rows of `field` have where the caller changed them (`BlockField.Recovery.saved_parts/2`)."
   def saved_parts(session, _field, parts) when parts == %{}, do: session
@@ -524,12 +539,22 @@ defmodule Brando.EditSession.Flush do
   defp work(session) do
     entry = Recovery.entry_work(session.text, session.recovery.forms)
 
+    entry = revised_work(entry, session.recovery.revised)
+
     for {field, %{state: state, base: base}} <- session.data.fields, reduce: entry do
       work ->
         streams = fn uid -> Map.get(session.recovery.streams, {field, uid}, %{}) end
         blocks = BlockField.Recovery.work(field, state, base, Map.get(session.recovery.saved, field, %{}), streams)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end
+  end
+
+  defp revised_work(work, nil), do: work
+
+  defp revised_work(work, {account, fields}) do
+    edit = %{mark: fields, streams: %{}, read: fn -> {%{"fields" => fields}, nil, nil} end}
+    edits = %{Recovery.revised_address() => edit}
+    Map.update(work, account, edits, &Map.merge(&1, edits))
   end
 
   # What a draft says beside its edits: the other names of its rows, the

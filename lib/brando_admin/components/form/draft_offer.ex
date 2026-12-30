@@ -178,9 +178,19 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         possibly_saved?: Enum.any?(offer.edits, & &1.possibly_saved)
     }
 
-    {:ok, %{offer: offer, preview: preview ++ DraftPreview.loose(loose) ++ DraftPreview.gone_blocks(gone)}}
+    rest = DraftPreview.loose(loose) ++ DraftPreview.gone_blocks(gone) ++ revised(offer, schema, blueprint)
+    {:ok, %{offer: offer, preview: preview ++ rest}}
   rescue
     _ -> :error
+  end
+
+  defp revised(%{edits: edits, original: %{payload: payload}}, schema, blueprint) do
+    address = Recovery.revised_address()
+    labels = Brando.Translations.Labels.field_labels(schema, blueprint)
+
+    for %{address: ^address, value: %{"fields" => fields}} <- edits,
+        do:
+          DraftPreview.revised(get_in(payload, ["working_copy", "revision"]), Enum.map(fields, &field_label(labels, &1)))
   end
 
   defp put_field({_address, field, nil, value}, main), do: Map.put(main, field, value)

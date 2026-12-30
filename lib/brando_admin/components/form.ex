@@ -1030,6 +1030,7 @@ defmodule BrandoAdmin.Components.Form do
     |> reset_block_entries()
     |> clear_blocks_root_changesets()
     |> force_svelte_remounts(:all)
+    |> revised_fields(changeset)
     |> Drafts.dirty()
     |> then(&{:ok, &1})
   end
@@ -8908,6 +8909,7 @@ defmodule BrandoAdmin.Components.Form do
         Drafts.hand_to_session(socket, draft)
         {fields, unavailable} = available_fields(socket, given.fields)
         {addresses, changes} = SharedText.make_again(socket, fields, List.wrap(payload["actions"]))
+        addresses = addresses ++ for %{address: ["working_copy" | _] = address} <- draft.edits, do: address
         {socket, rows, row_changes} = restore_rows(socket, given.rows)
 
         fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
@@ -8980,8 +8982,17 @@ defmodule BrandoAdmin.Components.Form do
       |> SharedText.open_copy(working_copy)
       |> show_revision(revision)
       |> join_text()
+      |> revised_fields(revised_changeset(socket, revision))
 
     {socket, revision || %{}}
+  end
+
+  # What `show_revision/2` gives back without an edit of its own
+  defp revised_fields(socket, nil), do: socket
+
+  defp revised_fields(%{assigns: %{schema: schema}} = socket, changeset) do
+    revision_alone = locked_keys(socket) ++ collection_fields(schema)
+    SharedText.revised(socket, for({key, _value} <- changeset.changes, key in revision_alone, do: key))
   end
 
   # What of a working copy isn't its editor's work, nor in its session: the
