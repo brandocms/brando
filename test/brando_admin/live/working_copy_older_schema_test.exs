@@ -19,6 +19,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   alias Brando.SyncTest.Article
   alias Brando.SyncTest.ArticleItem
   alias Brando.SyncTest.ArticleQuote
+  alias Brando.Translations
   alias BrandoAdmin.Components.Form
 
   @moduletag notes: true
@@ -136,6 +137,22 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert stored(c.article, :notes) == [{"note", nil, "<p>Noted since</p>"}]
     assert note() == note
     assert Repo.reload!(c.article).subtitle == "<p>Since</p>"
+  end
+
+  test "a translation keeps what the source's revision lacks", c do
+    older!(c)
+    {:ok, target} = Translations.create_target(Article, c.article.id, :no, c.ann)
+    load_revision(c.a, 0)
+    save(c.a)
+    assert Repo.reload!(c.article).title == "Blocks"
+
+    version = Translations.get_pending_version(Article, target.id)
+    {:ok, translation} = Translations.load_entry(Article, target.id)
+    assert [%{block: %{refs: [ref]}}] = Translations.pending_content(version, translation).entry_notes
+    assert ref.data.data.text == "<p>Noted since</p>"
+    assert {:ok, _} = Translations.save_work(Article, target.id, %{texts: %{"title" => "Blokker"}}, c.ann)
+    assert [{_uid, nil, "<p>Noted since</p>"}] = stored(target, :notes)
+    assert %{title: "Blokker", subtitle: "<p>Since</p>"} = Repo.get!(Article, target.id)
   end
 
   # The release before this one opened such a field empty, and its whole copies

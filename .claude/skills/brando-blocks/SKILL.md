@@ -763,8 +763,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   Form `:load_working_copy`) is unsaved CHANGES on top of the current rows — never the
   form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
   saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
-  `restore_draft/4` (blocks the entry lost come back with fresh uids). The Form and its
-  BlockFields leave the entry's session for the copy's (`SharedText.open_copy/2`,
+  `restore_draft/4` (blocks the entry lost come back with fresh uids). A block field the
+  revision is from before comes as nil, and keeps the entry's rows: an empty list empties it.
+  The Form and all of its
+  BlockFields, also one without changes, leave the entry's session for the copy's (`SharedText.open_copy/2`,
   `join_copy/1`). What the copy replaced in the entry's session is kept with the copy, as
   the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
   a process or a revision number of the session: a reload or another tab taking over has the
@@ -773,7 +775,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
   others have done since stays, on the rows the copy wrote. Its save settles in both
   sessions from the one write: what it left stays in the copy's own drafts. A synchronized translation's pending
-  version arrives as `restore_draft` with `source: :translation` and is carried onto the
+  version is cast in `Brando.Drafts.Restore.prepare_version/5`, for the form and for a save on the
+  server alike, arrives as `restore_draft` with `source: :translation` and is carried onto the
   field (`{:carry, ...}`) whatever it holds: only the form that took the version for the
   session sends it (`EditSession.take_version/3` → `{:load, id}`); a form joining a session
   that holds a version loads its entry fields alone. Do not bring back a per-field "joined

@@ -100,6 +100,14 @@ defmodule Brando.EntryDocumentTest do
       assert Enum.all?(links, &match?(%{gallery: %{gallery_objects: [_]}}, &1))
     end
 
+    test "of several entries is stored with their rows read together" do
+      put_test_env(:store_entry_documents, true)
+      entries = for id <- [Stored.article_id(), Stored.translation_id()], do: Repo.get!(Article, id)
+
+      assert queries(fn -> EntryDocument.store(entries) end) == queries(fn -> EntryDocument.store(hd(entries)) end)
+      assert EntryDocument.store(entries) == Enum.map(entries, &EntryDocument.store/1)
+    end
+
     # As a form stores an entry it has not saved: a new row has no id to load by
     test "gives a row nothing that another one has", c do
       %{items: [item, _], author: author} = article = c.load.()
