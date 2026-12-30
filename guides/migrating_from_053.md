@@ -597,6 +597,9 @@ sender first, before the first compile.
   after a lost connection, from the `input` event of its fields. A script or
   hook of yours that sets a field's value must dispatch it, as it must for the
   form to see the change: `input.dispatchEvent(new Event('input', {bubbles: true}))`.
+- **Your own subform components.** Text typed in their rows while the connection
+  is down goes back into a row only when the component says which row it is
+  ([Custom subform components](blueprint_forms.md#custom-subform-components)).
 - **Media served by the web server.** If nginx, Caddy or a CDN serves
   `/media` without `Brando.Plug.Media`, add the plug's
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`
