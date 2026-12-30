@@ -198,8 +198,13 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   defp whole(input, address, value, part) do
     path = Enum.drop(input.path, -length(part))
-    Map.merge(input, %{address: address, path: path, value: put_part(value, part, input.value)})
+
+    Map.merge(input, %{address: address, path: path, value: put_part(value, part, input.value), part: {part, input.value}})
   end
+
+  @doc "An input that has its place, when an earlier one gave its address `value`: a part of a value changes that part of it."
+  def on(%{part: {part, typed}} = input, value), do: %{input | value: put_part(value, part, typed)}
+  def on(input, _value), do: input
 
   defp put_part(_whole, [], value), do: value
 

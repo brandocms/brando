@@ -37,6 +37,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   require Logger
@@ -591,30 +592,58 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   """
   @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()]}
   def keep_apart(socket, typed) do
-    {allowed, refused} = Enum.split_with(typed, permitted_edits(socket, typed))
+    typed = on_earlier(typed)
+    {permitted?, actions} = permitted_edits(socket, typed)
+    {allowed, refused} = Enum.split_with(typed, permitted?)
 
     {kept, left} =
       allowed
       |> Enum.group_by(fn {input, _edits} -> input.of end)
-      |> Enum.split_with(fn {of, typed} -> store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of) == :ok end)
+      |> Enum.split_with(fn {of, typed} ->
+        store_apart(socket, Enum.flat_map(typed, &elem(&1, 1)), of, actions) == :ok
+      end)
 
     inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
     {inputs.(kept), Enum.map(refused, &elem(&1, 0)) ++ inputs.(left)}
   end
 
-  # Whether an input may be stored: every edit it has
+  # A draft has one value for each address, and each day's hours can be an input
+  # of its own: every value has what the inputs before it changed too
+  defp on_earlier(typed) do
+    typed
+    |> Enum.map_reduce(%{}, fn
+      {%{address: address, list: nil} = input, [{address, _value, streams}]}, values ->
+        at = {input.of, address}
+        input = if is_map_key(values, at), do: TypedInput.on(input, values[at]), else: input
+        [{address, value}] = TypedInput.edits(input)
+        {{input, [{address, value, streams}]}, Map.put(values, at, input.value)}
+
+      typed, values ->
+        {typed, values}
+    end)
+    |> elem(0)
+  end
+
+  # Whether an input may be stored: every edit it has. With the fields the form draws
+  # in a component of its own, as the crawlers' access: it knows no input of
+  # them, so a draft names them (`RecoveryAccess.allowed?/4`).
   defp permitted_edits(socket, typed) do
     edits = for {_input, edits} <- typed, {address, value, _streams} <- edits, do: %{address: address, value: value}
+    names = for %{address: [name]} <- edits, uniq: true, do: name
+    typed? = &RecoveryAccess.typed?/4
+    permitted = &DraftOffer.permitted_edits(socket, edits, %{"actions" => &1}, typed?)
 
-    case DraftOffer.permitted_edits(socket, edits, nil, &RecoveryAccess.typed?/4) do
-      {:ok, allowed} -> &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
-      :error -> fn _typed -> false end
+    with {:ok, allowed} <- permitted.(names), {:ok, inputs} <- permitted.([]) do
+      permitted? = &Enum.all?(elem(&1, 1), fn {at, value, _} -> %{address: at, value: value} in allowed end)
+      {permitted?, for(%{address: [name]} <- allowed -- inputs, uniq: true, do: name)}
+    else
+      :error -> {fn _typed -> false end, []}
     end
   end
 
-  defp store_apart(_socket, [], _of), do: :ok
+  defp store_apart(_socket, [], _of, _actions), do: :ok
 
-  defp store_apart(socket, edits, of) do
+  defp store_apart(socket, edits, of, actions) do
     if header = SharedText.header(socket) do
       header =
         case of do
@@ -631,8 +660,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         for {{address, value, streams}, operation} <- edits |> by_address() |> Enum.with_index(1),
             do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
 
+      actions = for name <- actions, Enum.any?(edits, &(&1.address == [name])), do: name
+      payload = if actions == [], do: %{}, else: %{"actions" => actions}
+
       header =
-        Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: %{}})
+        Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: payload})
 
       flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _}, of)}
 

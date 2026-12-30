@@ -350,6 +350,66 @@ defmodule BrandoAdmin.SettingsSessionTest do
     assert %{name: "MyApp, offline", type_config: %{vat_id: "NO 111", legal_name: "MyApp Inc"}} = Repo.reload!(english)
   end
 
+  test "all the hours entered in another language's settings are offered, with the saved ones" do
+    config = %Identity.TypeConfig{opening_hours_specification: %{"friday" => %{"opens" => "08:00", "closes" => "15:00"}}}
+    {english, a, _} = identity_with(config)
+    norwegian = norwegian(english)
+    send(a.view.pid, {:set_content_language, "no"})
+    await(fn -> form_assigns(a).entry.id == norwegian.id end)
+    hours = "identity[type_config][opening_hours_specification]"
+
+    typed =
+      for {name, value} <- [{"monday][opens", "10:00"}, {"monday][closes", "16:00"}, {"sunday][closed", "true"}],
+          do: Map.put(typed_input("#{hours}[#{name}]", value), "entry", to_string(english.id))
+
+    hand_typing(a.view, "identity_form", typed)
+    settle(a.view)
+    send(a.view.pid, {:set_content_language, "en"})
+    await(fn -> form_assigns(a).entry.id == english.id end)
+    review(a)
+    a.view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    settle(a.view)
+    save(a)
+
+    assert %{
+             "monday" => %{"opens" => "10:00", "closes" => "16:00"},
+             "sunday" => %{"closed" => "true"},
+             "friday" => %{"opens" => "08:00", "closes" => "15:00"}
+           } = stored_hours(english)
+  end
+
+  test "each crawler's access set in another language's settings is in the offer" do
+    seo() |> Ecto.Changeset.change(crawler_policy: %{"crawlers" => %{"ClaudeBot" => "block"}}) |> Repo.update!()
+
+    norwegian =
+      Repo.get_by(SEO, language: "no") ||
+        elem(Brando.Sites.duplicate_seo(seo().id, :system, merge_fields: %{language: :no}), 1)
+
+    norwegian |> Ecto.Changeset.change(crawler_policy: nil) |> Repo.update!()
+    user = Users.insert_user(role: :superuser, config: %Brando.Users.UserConfig{content_language: "no"})
+    a = open("seo", "seo", user)
+    assert form_assigns(a).entry.id == norwegian.id
+
+    typed =
+      for crawler <- ~w(GPTBot CCBot),
+          do: Map.put(typed_input("seo[crawler_policy][crawlers][#{crawler}]", "block"), "entry", to_string(seo().id))
+
+    hand_typing(a.view, "seo_form", typed)
+    settle(a.view)
+    assert [%{entry_id: id}] = drafts(user)
+    assert id == seo().id
+
+    send(a.view.pid, {:set_content_language, "en"})
+    await(fn -> form_assigns(a).entry.id == id end)
+    settle(a.view)
+    review(a)
+    a.view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    settle(a.view)
+    save(a)
+    crawlers = %{"ClaudeBot" => "block", "GPTBot" => "block", "CCBot" => "block"}
+    assert %{"crawlers" => ^crawlers} = Brando.Drafts.Params.snapshot(seo().crawler_policy)
+  end
+
   test "what the first language's session has stored is not offered twice after a switch" do
     {english, a, _} = identity_with(nil)
     norwegian = norwegian(english)

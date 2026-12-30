@@ -8546,15 +8546,15 @@ defmodule BrandoAdmin.Components.Form do
           into: %{},
           do: {of, entry}
 
-    Enum.map(inputs, &{&1, edits_apart(socket, &1, entries)})
+    Enum.map(inputs, &with_edits(socket, &1, entries))
   end
 
-  defp edits_apart(socket, %{form: :main, stamp: stamp} = input, entries) do
-    edits = socket |> placed(input, entries) |> TypedInput.edits()
-    for {address, value} <- edits, do: {address, value, %{stamp.stream => stamp.sequence}}
+  defp with_edits(socket, %{form: :main, stamp: stamp} = input, entries) do
+    input = placed(socket, input, entries)
+    {input, for({address, value} <- TypedInput.edits(input), do: {address, value, %{stamp.stream => stamp.sequence}})}
   end
 
-  defp edits_apart(_socket, input, _entries), do: [BlockField.Recovery.apart(input.field, input.form, input)]
+  defp with_edits(_socket, input, _entries), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
 
   defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
     do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()
