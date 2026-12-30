@@ -563,7 +563,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for list <- Enum.sort_by(lists, &length/1),
           {:ok, path} <- [path(list, stored)],
           do:
-            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, is_map_key(left, list)),
+            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, left),
              for(part <- left, in_list?.(elem(part, 0), list), into: %{}, do: stored_name(part, left, stored))}
 
     from_fields =
@@ -612,16 +612,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       (is_map_key(left, row) or Ops.fetch_part(stored, row) == :error)
   end
 
-  # When only a row was added (`whole?`), the others there are not theirs to say
-  # anything of
-  defp list_change(list, diff, was, stored, whole?) do
-    key = List.last(list)
+  # When only a row was added, the others there are not theirs to say anything of
+  defp list_change(list, diff, was, stored, left) do
+    {key, above} = List.pop_at(list, -1)
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
     # Rows that can't be told apart, as a picture added twice, were set whole and are again
     if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
-      do: if(whole?, do: rows, else: now ++ rows),
+      do:
+        if(is_map_key(left, list),
+          do: rows,
+          else: now ++ Enum.filter(rows, &is_map_key(left, above ++ [{key, Ops.row_key(&1, key)}]))
+        ),
       else: changed_rows(rows, was, now, key)
   end
 

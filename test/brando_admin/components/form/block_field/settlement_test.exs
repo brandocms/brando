@@ -546,6 +546,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     assert [%{"gallery" => %{"gallery_objects" => ^twice}}] = state.diffs["a"]["block"]["refs"]
   end
 
+  # The list is set whole then, and is whoever's who changed it last
+  test "a picture goes back in a gallery alone, beside the ones that are saved, when others have added one twice" do
+    gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
+    rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
+    path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+
+    [one, anns, bobs] =
+      for picture <- [%{"id" => 1, "image_id" => 10}, %{"image_id" => 20}, %{"image_id" => 30}], do: picture
+
+    ops = [
+      {{:set_field, "a", path, {:list, [one], [one, anns]}, nil}, by(:ann)},
+      {{:set_field, "a", path, {:list, [one, anns], [one, anns, bobs, bobs]}, nil}, by(:bob)}
+    ]
+
+    state = after_copy(ops, ["bob:1"], rows, rows)
+    assert [%{"gallery" => %{"gallery_objects" => objects}}] = state.diffs["a"]["block"]["refs"]
+    assert Enum.map(objects, &(&1["id"] || &1["image_id"])) == [1, 20]
+  end
+
   # What names a picture that is not saved is what it shows
   test "a picture taken out of a gallery and added again is another one" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}, %GalleryObject{id: 2, image_id: 20}]}
