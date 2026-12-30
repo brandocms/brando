@@ -45,8 +45,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     do: {:halt, SharedText.event(socket, params), socket}
 
   def handle_block_event("commit_tiptap", %{"form" => form, "target" => target}, socket)
-      when is_binary(form) and is_list(target),
-      do: handle_block_event("validate_block", Map.put(Plug.Conn.Query.decode(form), "_target", target), socket)
+      when is_binary(form) and is_list(target) do
+    params = Map.put(Plug.Conn.Query.decode(form), "_target", target)
+    "validate_block" |> handle_block_event(params, socket) |> tap(fn _ -> tell_received(params, socket) end)
+  end
 
   # LiveView gives a block's form back to nobody after a reconnect: the block
   # field has the blocks from its session. A page opened before 0.55 sends this

@@ -211,6 +211,28 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert page |> saved() |> Map.new() |> Map.take(Map.keys(typed)) == typed
   end
 
+  test "the page hears that a rich text it sent as it was left is stored, as it does of any typing", c do
+    page = page_of(c.current_user, c.body, 1)
+    view = open(c.conn, page)
+    [uid] = uids(view)
+    form = "#entry_block_form-#{uid}"
+
+    for {event, number} <- [{"validate_block", 7}, {"commit_tiptap", 8}] do
+      posted = view |> render() |> form_params(form) |> put_in(text_path(), "<p>Push #{number}</p>")
+      posted = Map.put(posted, "__entry_push", to_string(number))
+
+      params =
+        if event == "commit_tiptap",
+          do: %{"form" => Plug.Conn.Query.encode(posted), "target" => text_path()},
+          else: Map.put(posted, "_target", text_path())
+
+      view |> with_target(cid_of(view, form)) |> render_hook(event, params)
+      settle(view)
+      flush_all()
+      assert_push_event(view, "b:recovery", %{stored: ^number})
+    end
+  end
+
   test "typing in two fields of a block that is gone by then is offered, all of it", c do
     page = page_of(c.current_user, c.body, 2)
     view = open(c.conn, page)
