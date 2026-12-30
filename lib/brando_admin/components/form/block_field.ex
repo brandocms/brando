@@ -700,6 +700,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # more: each input goes straight into the store, by the names its rows have.
   # The session refuses one it has taken already.
   def update(%{event: "take_inputs", inputs: inputs}, socket) do
+    shown = socket.assigns.block_ops
+
     {socket, apart} =
       Enum.reduce(inputs, {socket, []}, fn input, {socket, apart} ->
         case take_input(socket, input) do
@@ -715,7 +717,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       apart: Enum.reverse(apart)
     )
 
-    {:ok, socket}
+    # Once each: a container is shown with all that was typed in it
+    roots = Ops.changed_roots(shown, socket.assigns.block_ops, Enum.map(inputs, & &1.uid))
+    {:ok, refresh_roots(socket, roots, :force)}
   end
 
   # Save, live preview and share all read the op store — the store is
@@ -2612,13 +2616,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp put_input(socket, uid, path, value, input) do
     path = if uid in socket.assigns.block_ops.order, do: ["block" | path], else: path
-    root = Ops.root_of(socket.assigns.block_ops, uid)
 
     socket
     |> assign(:input_stamp, input.stamp)
     |> apply_block_op({:set_field, uid, path, value, nil}, :replay)
     |> assign(:input_stamp, nil)
-    |> refresh_roots([root], :force)
   end
 
   defp restore_into_session(socket, ops, base) do

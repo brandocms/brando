@@ -7,6 +7,7 @@ defmodule BrandoAdmin.BlockWindowTest do
 
   import Brando.BlockFixtures, only: [insert_root!: 4, insert_root!: 5]
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveView, only: [send_update: 3]
@@ -428,6 +429,187 @@ defmodule BrandoAdmin.BlockWindowTest do
     end
   end
 
+  describe "unsaved work in a long entry" do
+    for back <- [:reconnect, :restart] do
+      # In a browser it is in offline-typing.spec.js.
+      @tag back: back
+      test "is in each block again after a #{back}, also in more blocks than come back at once", c do
+        uids = texts!(c, 43)
+        inner = uids(24)
+        box = uid()
+        roots!(c, [container(box, for({uid, n} <- Enum.with_index(inner), do: text(c, uid, "In #{n}")))])
+        view = open(c)
+        show(view, Enum.slice(uids, 20, 20))
+        show(view, Enum.drop(uids, 40) ++ [box])
+
+        # A container nobody has saved, with blocks in it that were never drawn
+        click(view, box, "duplicate_block")
+        copy = List.last(roots(view))
+        [child | _] = in_copy = attributes(view, "#block-#{copy}-children > div", "data-uid")
+        assert List.last(in_copy) in waiting(view)
+
+        html = leave(c, view)
+        page = Floki.parse_document!(html)
+        offline = for {uid, n} <- Enum.with_index(uids), do: {uid, "<p>Offline #{n}</p>"}
+
+        typing =
+          [typed_in_block(page, child, "blocks", @text, "<p>Offline in</p>")] ++
+            for {uid, text} <- offline, do: typed_in_block(page, uid, "blocks", @root_text, text)
+
+        view = open(c, %{"brando_blocks" => Enum.take([copy | Enum.reverse(uids)], 40)})
+        page_returns(view, html, "page_form", typing)
+        await(fn -> roots(view) == uids ++ [box, copy] end)
+        refute has_element?(view, "[data-testid=draft-notice]")
+        assert hd(uids) in waiting(view)
+
+        # The page never heard that it was stored, and sends it once more
+        hand_typing(view, "page_form", typing)
+        show_all(view)
+        page = view |> render() |> Floki.parse_document!()
+        shown = for {uid, _} <- offline, do: {uid, page |> form_params("#entry_block_form-#{uid}") |> get_in(@root_text)}
+        assert shown == offline
+
+        save(view)
+        blocks = saved(c.page)
+        assert blocks |> Enum.take(43) |> Enum.map(&{&1.uid, body(&1)}) == offline
+        assert [%{uid: ^box}, %{uid: ^copy, children: children}] = Enum.drop(blocks, 43)
+        assert Enum.map(children, & &1.uid) == in_copy
+        assert Enum.map(children, &body/1) == ["<p>Offline in</p>" | for(n <- 1..23, do: "<p>In #{n}</p>")]
+      end
+    end
+
+    test "goes in a block that is not drawn, which says so, and the page hears it is stored", c do
+      uids = texts!(c, 24)
+      far = List.last(uids)
+      view = open(c)
+      typing = typed_input("entry_block[block][description]", "Offline", in: {far, "blocks"})
+
+      view
+      |> with_target(cid_of(view, "#page_form-el"))
+      |> render_hook("unstored", %{"inputs" => [typing], "push" => 7})
+
+      settle(view)
+      assert said(view, far) == "Module | Text Offline"
+      assert drawn(view) == Enum.take(uids, 20)
+      assert has_element?(view, ".draft-save-state[data-state=dirty]")
+
+      flush_all()
+      assert_push_event(view, "b:recovery", %{stored: 7})
+      assert [["blocks", "blocks", ^far]] = c.current_user |> stored_edits() |> Map.keys()
+
+      save_and_stay(view)
+      await(fn -> has_element?(view, ".draft-save-state[data-state=clean]") end)
+      assert List.last(saved(c.page)).description == "Offline"
+    end
+
+    test "that comes back in many blocks of a container shows the container once", c do
+      inner = uids(24)
+      box = uid()
+      roots!(c, [container(box, Enum.map(inner, &text(c, &1, "In")))])
+      view = open(c)
+      drawn = count_shown(view)
+
+      hand_typing(
+        view,
+        "page_form",
+        for(uid <- inner, do: typed_input("child_block[description]", "Typed", in: {uid, "blocks"}))
+      )
+
+      settle(view)
+      assert said(view, List.last(inner)) == "Module | Text Typed"
+      assert typed(view, hd(inner), ~w(child_block description)) == "Typed"
+      assert drawn.() == Map.new([box | Enum.take(inner, 19)], &{&1, 1})
+    end
+
+    @tag back: :restart
+    test "is offered to an editor who opens the entry, and put back in blocks that are not drawn", c do
+      uids = texts!(c, 24)
+      far = List.last(uids)
+      [box, one, two] = uids(3)
+      roots!(c, [container(box, [text(c, one, "One"), text(c, two, "Two")])])
+
+      view = open(c)
+      show(view, [far, one, two])
+      type(view, far, @root_text, "<p>Unsaved</p>")
+      set(view, far, ~w(entry_block block description), "Changed")
+      click(view, one, "duplicate_block")
+      type(view, two, @text, "<p>Unsaved two</p>")
+      new = Brando.Test.add_block(view, Page, c.text)
+      leave(c, view)
+
+      view = open(c)
+      assert {said(view, far), said(view, box)} == {"Module | Text", "Container | 2 blocks"}
+      view |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+      review = view |> element("[data-testid=draft-panel]") |> render()
+      assert review =~ "Unsaved two"
+      assert review =~ "Changed"
+
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      await(fn -> said(view, far) == "Module | Text Changed" end)
+      assert said(view, box) == "Container | 3 blocks"
+      assert drawn(view) == Enum.take(uids, 20)
+      assert new in waiting(view)
+
+      show(view, [two])
+      assert typed(view, two, @text) == "<p>Unsaved two</p>"
+      save(view)
+      assert [%{uid: ^far} = block, %{uid: ^box, children: children}, %{uid: ^new}] = Enum.take(saved(c.page), -3)
+      assert {body(block), block.description} == {"<p>Unsaved</p>", "Changed"}
+      assert Enum.map(children, &body/1) == ["<p>One</p>", "<p>One</p>", "<p>Unsaved two</p>"]
+    end
+
+    test "in a revision opened as a working copy is in it again", c do
+      uids = texts!(c, 24)
+      [near, far] = [Enum.at(uids, 1), List.last(uids)]
+
+      {:ok, %{revision: revision}} =
+        c.page |> Repo.preload(Brando.Blueprint.preloads_for(Page)) |> Brando.Revisions.create_revision(c.current_user)
+
+      Repo.update_all(from(b in Brando.Content.Block, where: b.uid in ^uids), set: [description: "Later"])
+      view = open(c)
+      drawer = with_target(view, cid_of(view, "#page_form-revisions-drawer-tab-activity"))
+      render_hook(drawer, "select_revision", %{"revision" => revision})
+      await(fn -> said(view, far) == "Module | Text" end)
+      type(view, near, @root_text, "<p>In the copy</p>")
+      html = render(view)
+      flush_all()
+      kill_live(view)
+
+      view = open(c)
+      assert said(view, far) == "Module | Text Later"
+      description = typed_input("entry_block[block][description]", "Offline", in: {far, "blocks"})
+      page_returns(view, html, "page_form", [description])
+      await(fn -> said(view, far) == "Module | Text Offline" end)
+      assert typed(view, near, @root_text) == "<p>In the copy</p>"
+      assert drawn(view) == Enum.take(uids, 20)
+
+      save(view)
+      blocks = saved(c.page)
+      assert Enum.map(blocks, & &1.uid) == uids
+      assert body(Enum.at(blocks, 1)) == "<p>In the copy</p>"
+      assert blocks |> Enum.map(& &1.description) |> Enum.uniq() == [nil, "Offline"]
+    end
+
+    test "that has not been sent goes along to the tab that takes over", c do
+      uids = texts!(c, 24)
+      far = List.last(uids)
+      [first, second] = for tab <- ~w(first second), do: open(c, %{"brando_tab" => tab, "brando_tab_seq" => 1})
+      show(first, [far])
+      type(first, far, @root_text, "<p>Sent</p>")
+      typing = typed_in_block(render(first), far, "blocks", ~w(entry_block block description), "Not sent")
+
+      second |> element("[data-testid=tab-notice] button[phx-click=brando_tab_claim]") |> render_click()
+      assert_push_event(first, "b:recovery", %{release: true}, 5_000)
+      hand_typing(first, "page_form", [typing])
+      await(fn -> said(second, far) == "Module | Text Not sent" end)
+      assert drawn(second) == Enum.take(uids, 20)
+
+      save(second)
+      assert %{uid: ^far, description: "Not sent"} = block = List.last(saved(c.page))
+      assert body(block) == "<p>Sent</p>"
+    end
+  end
+
   describe "a refused save" do
     setup c do
       options = [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
@@ -685,14 +867,33 @@ defmodule BrandoAdmin.BlockWindowTest do
 
   ## The page
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+  defp open(c, connect \\ %{}) do
+    {view, _html} = c.conn |> put_connect_params(connect) |> live_form("/admin/pages/update/#{c.page.id}")
     Brando.Test.await_selector(view, "#block-field-blocks")
     view
   end
 
   defp back(c, uids) do
     c.conn |> put_connect_params(%{"brando_blocks" => uids}) |> live("/admin/pages/update/#{c.page.id}")
+  end
+
+  # The page as it was when it lost its connection. The session has stored the
+  # work. It lives on in the page of a colleague, or ends too.
+  defp leave(c, view) do
+    html = render(view)
+    ref = EditSession.ref_for(c.page)
+    session = EditSession.whereis(ref)
+    flush_all()
+    if c.back == :reconnect, do: {:ok, _, _, _} = EditSession.join_text(ref, read_only: true)
+    kill_live(view)
+
+    if c.back == :restart do
+      monitor = Process.monitor(session)
+      Process.exit(session, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+    end
+
+    html
   end
 
   defp find(html, selector), do: html |> Floki.parse_document!() |> Floki.find(selector)
@@ -718,6 +919,40 @@ defmodule BrandoAdmin.BlockWindowTest do
 
     assert_push_event(view, "b:blocks_shown", %{request: ^request})
     settle(view)
+  end
+
+  # How often each block has been given its form again since
+  defp count_shown(view) do
+    {id, test, pid} = {make_ref(), self(), view.pid}
+
+    :telemetry.attach(
+      id,
+      [:phoenix, :live_component, :update, :start],
+      fn _event, _measurements, %{assigns_sockets: updates}, _config ->
+        for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
+      end,
+      nil
+    )
+
+    fn ->
+      :telemetry.detach(id)
+      Enum.frequencies(received(id))
+    end
+  end
+
+  defp received(id) do
+    receive do
+      {^id, uid} -> [uid | received(id)]
+    after
+      0 -> []
+    end
+  end
+
+  defp show_all(view) do
+    case waiting(view) do
+      [] -> view
+      uids -> view |> tap(&show(&1, uids)) |> show_all()
+    end
   end
 
   defp select(view, uid) do
