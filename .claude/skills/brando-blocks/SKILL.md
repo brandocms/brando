@@ -868,7 +868,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   Variables of one block, or cells of one row, can share a key: `rel_ids` leaves such a name out,
   they go by their ids alone, and without ids they are one value.
   Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
-  (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). Work whose block, or the parent it was put
+  (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). A copy that failed to take some of the work
+  (`Settlement.complete/1`) is stored beside the one there was, never over it, and the form says
+  that its work is not kept. Work whose block, or the parent it was put
   in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).
 - **What goes in a copy of one account's is told leaf by leaf** (`BlockField.OwnWork`), never by
   the op or the block it is in: nothing else may decide what of the unsaved work somebody gets to

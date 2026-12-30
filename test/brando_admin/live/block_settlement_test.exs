@@ -16,7 +16,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.Drafts
   alias Ecto.Changeset
+  alias Phoenix.LiveView.Socket
 
   setup c do
     put_test_env(:collaborative_text, c[:shared] || false)
@@ -448,6 +450,64 @@ defmodule BrandoAdmin.BlockSettlementTest do
       for %{"block" => block} <- copied_blocks(c, c.ann), do: {block["uid"], Enum.map(block["children"], & &1["uid"])}
 
     assert [{"one", []}, {"two", []}, {"three", []}, {"right", ~w(z x)}] = copied
+  end
+
+  # No content is known that can be saved and not copied. This is what one would cost.
+  defmodule Unwritable do
+    @moduledoc false
+    def changeset(%{block: %{uid: "one"}}, %{"block" => %{"description" => _}}, _user, _recursive?), do: raise("no copy")
+    def changeset(row, params, user, recursive?), do: Article.Blocks.changeset(row, params, user, recursive?)
+  end
+
+  describe "when a block can't be put in the saver's recovery copy," do
+    setup c do
+      describe(c.a, "one", "Can't be copied")
+      :ok
+    end
+
+    @tag :capture_log
+    test "the earlier copy stays, and the rest is in another one", c do
+      describe(c.a, "two", "Can be copied")
+      capture(c.a)
+      assert [earlier] = copies(c.article, c.ann)
+
+      # The form's save takes the names alone of its block fields. The copy it
+      # makes afterwards is written with their modules.
+      in_form(c.a, fn assigns ->
+        update_in(assigns.block_map, &Enum.map(&1, fn {name, _module, rows, opts} -> {name, Unwritable, rows, opts} end))
+      end)
+
+      in_update(c.a, &%{&1 | changes: Map.delete(&1.changes, :entry_blocks)})
+      save(c.a)
+      # the page is told to stay, and has the work in it
+      assert_push_event(c.a, "b:draft-reset", %{clean: false})
+      assert has_element?(c.a, ~s(.draft-save-state[data-state="error"]))
+      assert description(c.a, "one") == "Can't be copied"
+
+      assert {[%{payload: payload}], [rest]} = c.article |> copies(c.ann) |> Enum.split_with(&(&1.id == earlier.id))
+      assert payload == earlier.payload
+      descriptions = &for(%{"block" => block} <- &1["blocks"]["blocks"], do: block["description"])
+      assert descriptions.(payload) == ["Can't be copied", "Can be copied", nil]
+      assert descriptions.(rest.payload) == [nil, "Can be copied", nil]
+    end
+
+    @tag :capture_log
+    test "the earlier copy stays when nothing else is left, and the browser goes on", c do
+      capture(c.a)
+      assert [earlier] = copies(c.article, c.ann)
+      assigns = Brando.TransformerForms.form_assigns(c.a, "article_form")
+      authors = %{"one" => Ops.marks(state(c.article), "one")}
+      rows = EditSession.saved_rows(Article, c.article.id).blocks
+      left = %{rows: rows, left: [{{:set_field, "one", :no_path, "Can't be copied", nil}, authors}]}
+      socket = Drafts.saved(%Socket{assigns: assigns}, Repo.reload!(c.article), %{blocks_left: %{blocks: left}})
+
+      assert %{status: :error, id: id} = socket.assigns.draft
+      assert [["b:draft-reset", %{clean: false}]] = Phoenix.LiveView.Utils.get_push_events(socket)
+      assert [%{payload: payload}] = copies(c.article, c.ann)
+      assert payload == earlier.payload
+      # which the next one doesn't go over
+      assert id != earlier.id
+    end
   end
 
   describe "a context that gives the entry back without its blocks" do

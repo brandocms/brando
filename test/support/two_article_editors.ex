@@ -249,14 +249,16 @@ defmodule Brando.TwoArticleEditors do
   end
 
   @doc "The form's `after_save` callback."
-  def after_save(view, fun) do
+  def after_save(view, fun), do: in_form(view, &put_in(&1.form_blueprint.after_save, fun))
+
+  @doc "Changes the assigns of the view's form."
+  def in_form(view, fun) do
     cid = cid_of(view, "#article_form-el")
 
     :sys.replace_state(view.pid, fn state ->
       update_in(state.components, fn {components, ids, next} ->
         {module, id, assigns, private, fingerprints} = components[cid]
-        assigns = put_in(assigns.form_blueprint.after_save, fun)
-        {Map.put(components, cid, {module, id, assigns, private, fingerprints}), ids, next}
+        {Map.put(components, cid, {module, id, fun.(assigns), private, fingerprints}), ids, next}
       end)
     end)
   end

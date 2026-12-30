@@ -34,6 +34,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   require Logger
 
+  # In the process: whether a copy that is being made has all of the work
+  @complete {__MODULE__, :complete}
+
   @type left :: [{Ops.op(), Ops.authors()}]
   @type save :: %{
           required(:before) => [struct()] | term(),
@@ -196,13 +199,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   rescue
     error ->
       Logger.error("[Settlement] #{what} could not be copied: #{inspect(error.__struct__)}")
+      if Process.get(@complete), do: Process.put(@complete, false)
       otherwise
   end
 
   @doc """
+  What `fun` gives, and whether nothing in it failed (`attempt/3`). A copy that
+  lacks some of the work must not be taken for one that has it.
+  """
+  @spec complete((-> value)) :: {value, boolean()} when value: term()
+  def complete(fun) do
+    Process.put(@complete, true)
+    value = fun.()
+    {value, Process.delete(@complete)}
+  end
+
+  @doc """
   The blocks of `state` as a recovery copy holds them (`Brando.Drafts`), on
-  `rows`, as `user_id` may write them. A block they can't be written with is
-  there as it is saved.
+  `rows`, as `user_id` may write them. A block that can't be written with the
+  work in it is there without that work, and as it is saved when it can't be
+  written at all. Of a new one nothing is saved, and it is left out. `complete/1`
+  tells whether that happened.
   """
   @spec snapshot(Ops.t(), [struct()], module(), term()) :: [map()]
   def snapshot(%Ops{} = state, rows, block_module, user_id) do
@@ -219,7 +236,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
 
     for uid <- state.order,
-        copy = attempt("a block", nil, fn -> root.(state, uid) end) || without_failing(state, uid, root),
+        copy =
+          attempt("a block", nil, fn -> root.(state, uid) end) || without_failing(state, uid, root) ||
+            as_saved(saved[uid]),
         do: copy
   end
 
@@ -233,6 +252,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     |> Stream.filter(&Ops.known?(&1, uid))
     |> Enum.find_value(fn state -> attempt("a block", nil, fn -> root.(state, uid) end) end)
   end
+
+  defp as_saved(nil), do: nil
+  defp as_saved(entry_block), do: Brando.Drafts.Params.snapshot(entry_block)
 
   defp without_work(state, uid) do
     if state.statuses[uid] == :inserted,

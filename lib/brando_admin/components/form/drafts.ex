@@ -611,7 +611,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cs = socket.assigns.schema.changeset(entry, %{}, socket.assigns.current_user)
     main = main_params(socket, cs)
     rows = UnsavedRows.work(socket, entry: entry)
-    left = blocks_left(socket, save)
+    {left, whole?} = Settlement.complete(fn -> blocks_left(socket, save) end)
     remaining = remaining(socket, cs, main, UnsavedRows.pending?(rows) or left != %{})
     # Settle copies of the PREVIOUS saved content before switching baselines.
     # Merely hiding them would turn them into apparent unsaved work after save.
@@ -623,7 +623,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         compact: true
       )
 
-    unless remaining, do: resolve_saved_copy(draft, generation)
+    id = next_copy(draft, generation, remaining, whole?)
 
     Drafts.rebind_entry(draft.identity, draft.id, entry.id)
     if draft.selected, do: Drafts.rebind_entry(draft.identity, draft.selected.id, entry.id)
@@ -637,21 +637,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     payload = payload(socket.assigns.form_blueprint, main, blocks)
     checksum = Content.checksum(payload)
 
-    id = if remaining, do: draft.id, else: Ecto.UUID.generate()
-
     current = %{
       draft
       | id: id,
         identity: identity,
         capture: nil,
         save_generation: nil,
-        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id == id)),
+        candidates: Enum.reject(candidates(socket, identity, checksum, compact: true), &(&1.id in [id, draft.id])),
         selected: nil,
         issues: [],
         unavailable: [],
         error: nil,
         open?: false,
-        status: :ready,
+        status: if(whole?, do: :ready, else: :error),
         base_fingerprint: Drafts.fingerprint(entry),
         modules: payload["modules"],
         baseline: checksum,
@@ -663,7 +661,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     push_event(socket, "b:draft-reset", %{
       id: socket.assigns.id,
-      clean: is_nil(remaining) and draft.generation <= generation
+      clean: whole? and is_nil(remaining) and draft.generation <= generation
     })
   rescue
     _ -> fail_capture(socket)
@@ -700,6 +698,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp own_blocks(%{state: state}, _user_id), do: state
   defp own_blocks(%{left: left, rows: rows}, user_id), do: Settlement.state(rows, OwnWork.of(left, rows, user_id))
 
+  # The copy the form writes from here on. The one there is stays when the next
+  # lacks some of the work: it can have that.
+  defp next_copy(_draft, _generation, _remaining, false), do: Ecto.UUID.generate()
+
+  defp next_copy(draft, generation, nil, true) do
+    resolve_saved_copy(draft, generation)
+    Ecto.UUID.generate()
+  end
+
+  defp next_copy(draft, _generation, _remaining, true), do: draft.id
+
   defp resolve_saved_copy(draft, generation) do
     Drafts.resolve(draft.identity, draft.id, generation, compact: true)
     # Only a complete, successfully saved restore releases the original payload.
@@ -724,7 +733,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       | generation: generation,
         persisted: generation,
         checksum: Content.restore_checksum(payload, draft.baseline),
-        status: :saved,
+        status: if(draft.status == :error, do: :error, else: :saved),
         saved_at: DateTime.utc_now()
     }
 
