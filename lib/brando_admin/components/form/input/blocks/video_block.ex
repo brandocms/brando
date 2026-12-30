@@ -107,30 +107,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
      socket
      |> assign(assigns)
      |> assign(:uid, assigns.ref_form[:uid].value)
-     |> assign_new(:initial_override_defaults, fn ->
-       # Capture the initial override field values (from the module's template_video)
-       # so we can restore them when resetting the video
-       block_data
-       |> Map.from_struct()
-       |> Map.take(@video_override_fields)
-     end)
      |> Block.assign_ref_association(assigns.ref_form, :video, :video_id, fn video_id ->
        Brando.Videos.get_video(%{matches: %{id: video_id}, preload: [:thumbnail, :file]})
      end)
      |> assign_video_display(Map.get(block_data, :cover_image_id))
      |> assign_provider_hook(Map.get(block_data, :config_target) || "default")
-     |> assign_new(:video_upload_strategy, fn ->
-       config_target = Map.get(block_data, :config_target)
-
-       if config_target do
-         case Brando.Videos.get_config_for(config_target) do
-           {:ok, %{upload_strategy: strategy}} -> strategy
-           _ -> Brando.default_video_upload_strategy()
-         end
-       else
-         Brando.default_video_upload_strategy()
-       end
-     end)
      # A video still with its provider, uploaded here or by another editor,
      # is followed until it is ready (`video_processed`).
      |> watch_processing()}

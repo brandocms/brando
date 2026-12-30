@@ -38,7 +38,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   # data extracted_path, :string
   # data uid, :string
   # data block_data, :form
-  # data available_images, :list
   # data images, :list
   # data has_images?, :boolean
   # data image, :any
@@ -57,7 +56,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   def mount(socket) do
     {:ok,
      assign(socket,
-       available_images: [],
        form_id: nil,
        view: nil,
        text_editor: nil
@@ -157,7 +155,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     {:ok,
      socket
      |> assign(assigns)
-     |> assign(:initialized_overrides, initialized_overrides)
      |> assign(:form_id, form_id)
      |> assign(:gallery, gallery)
      |> assign(:gallery_objects, gallery_objects)

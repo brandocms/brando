@@ -203,7 +203,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:site_key, Brando.Tenant.current_site_key())
      # What its editor may read can have changed since (`assign_read_entry/2`)
      |> assign(:read_generation, Brando.Authorization.Boundary.read_generation())
-     |> assign(:blocks_ready_for_sharing, false)
      |> assign(:fields_demanding_full_live_preview_rerender, [])
      |> assign(:fields_demanding_live_preview_reassign, [])
      |> assign_new(:footer, fn -> [] end)

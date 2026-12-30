@@ -154,7 +154,6 @@ defmodule BrandoAdmin.Components.Form.Fields do
         entry={@entry}
         current_user={@current_user}
         on_close={toggle_drawer("##{@id}-alternates-drawer")}
-        on_remove_link={JS.push("remove_link", target: @form_cid)}
       />
 
       <Form.form_tabs

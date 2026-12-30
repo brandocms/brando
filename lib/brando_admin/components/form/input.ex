@@ -716,7 +716,6 @@ defmodule BrandoAdmin.Components.Form.Input do
     assigns =
       assigns
       |> prepare_input_component()
-      |> assign(:slug_for, assigns.opts[:source])
       |> assign(:url, url || assigns[:url])
       |> assign_new(:data_slug_for, fn ->
         prepare_slug_for(assigns.field, assigns.opts[:source])

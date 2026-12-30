@@ -59,7 +59,6 @@ defmodule BrandoAdmin.Components.Form.LockedInputsTest do
       form: form(),
       parent_uploads: %{},
       current_user: user,
-      relations: [],
       form_cid: nil
     })
   end

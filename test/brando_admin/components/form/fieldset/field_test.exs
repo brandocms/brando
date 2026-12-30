@@ -75,7 +75,6 @@ defmodule BrandoAdmin.Components.Form.Fieldset.FieldTest do
       form: form,
       parent_uploads: %{},
       current_user: nil,
-      relations: [],
       form_cid: nil
     })
   end

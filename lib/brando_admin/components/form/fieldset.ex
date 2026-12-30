@@ -46,7 +46,6 @@ defmodule BrandoAdmin.Components.Form.Fieldset do
         :key={index}
         form={@current_form}
         state={state}
-        relations={@relations}
         input={input}
         read_only_message={@read_only_text[input.name]}
         current_user={@current_user}

@@ -40,7 +40,6 @@ defmodule BrandoAdmin.Components.Form.Input.Image do
      socket
      |> assign_new(:focal, fn -> {nil, nil} end)
      |> assign_new(:opts, fn -> [] end)
-     |> assign_new(:previous_image_id, fn -> nil end)
      |> assign_new(:label, fn -> nil end)
      |> assign_new(:instructions, fn -> nil end)
      |> assign_new(:path, fn -> [] end)

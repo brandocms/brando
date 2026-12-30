@@ -37,7 +37,6 @@ defmodule BrandoAdmin.Components.Form.Input.File do
      |> assign_new(:relation_field, fn -> nil end)
      |> assign_new(:file, fn -> nil end)
      |> assign_new(:opts, fn -> [] end)
-     |> assign_new(:previous_file_id, fn -> nil end)
      |> assign_new(:label, fn -> nil end)
      |> assign_new(:instructions, fn -> nil end)
      |> assign_new(:path, fn -> [] end)
