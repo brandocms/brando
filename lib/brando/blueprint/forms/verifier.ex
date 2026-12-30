@@ -43,7 +43,8 @@ defmodule Brando.Blueprint.Forms.Verifier do
 
     with :ok <- verify_static_query(context, form),
          :ok <- verify_unique_inputs(context, form, inputs),
-         :ok <- validate_entities(inputs, &verify_input(context, form, &1)) do
+         :ok <- validate_entities(inputs, &verify_input(context, form, &1)),
+         :ok <- verify_row_ids(context, form, inputs) do
       validate_entities(form.blocks, &verify_blocks(context, form, &1))
     end
   end
@@ -85,6 +86,62 @@ defmodule Brando.Blueprint.Forms.Verifier do
          :ok <- verify_ai_actions(context, form, input) do
       verify_write_with_ai(context, form, input)
     end
+  end
+
+  defp verify_row_ids(context, form, inputs) do
+    case rows_without_id(context.module, inputs) do
+      [] -> :ok
+      [{path, related, input} | _] -> error(context, input, [form.name | path], no_row_id_message(related))
+    end
+  end
+
+  @doc """
+  The inputs among `inputs`, a form's of `schema`, that draw the rows of an
+  association whose schema doesn't have `:id` as its primary key, as `{path,
+  related schema, input}`. `path` is the field's, with the subform it is in.
+
+  An editor's change is stored by the row it is in, and so are what colleagues
+  see of it, what comes back after a reconnect and what a save writes. Nothing
+  tells these rows apart, so a form doesn't take them (`require_row_ids!/2`).
+  Embedded rows are told by their place.
+  """
+  @spec rows_without_id(module(), [struct()]) :: [{[atom()], module(), struct()}]
+  def rows_without_id(schema, inputs) do
+    Enum.flat_map(inputs, fn %{name: name} = input ->
+      association = schema.__schema__(:association, name)
+      related = loaded_schema(association || schema.__schema__(:embed, name))
+      rows? = related != nil and match?(%{relationship: :child}, association)
+      own = if rows? and related.__schema__(:primary_key) != [:id], do: [{[name], related, input}], else: []
+      nested = if related, do: rows_without_id(related, Map.get(input, :sub_fields) || []), else: []
+      own ++ for({path, row, sub_field} <- nested, do: {[name | path], row, sub_field})
+    end)
+  end
+
+  defp loaded_schema(%{related: related}),
+    do: if(Code.ensure_loaded?(related) and function_exported?(related, :__schema__, 1), do: related)
+
+  defp loaded_schema(_none), do: nil
+
+  @doc "`form`, one of `schema`'s, for an editor. Raises when it draws `rows_without_id/2`."
+  @spec require_row_ids!(module(), struct()) :: struct()
+  def require_row_ids!(schema, form) do
+    case rows_without_id(schema, form_inputs(form)) do
+      [] ->
+        form
+
+      [{path, related, _input} | _] ->
+        raise Brando.Exception.BlueprintError,
+          message:
+            "#{inspect(schema)}: form #{inspect(form.name)}, field #{inspect(Enum.join(path, "."))} " <>
+              no_row_id_message(related)
+    end
+  end
+
+  defp no_row_id_message(related) do
+    "draws the rows of #{inspect(related)}, whose primary key is not `:id`. A form tells rows apart by their id. " <>
+      "Give the table an `id`: take `primary_key false` out of #{inspect(related)}, and `primary_key: true` off its " <>
+      "relations, and add the column in a migration " <>
+      "(\"Rows without an `id`\" in the guide on migrating from 0.53 or 0.54 has one)."
   end
 
   # The top-level inputs are checked while the module compiles

@@ -436,6 +436,11 @@ sender first, before the first compile.
   row), and a key with no definition is left out. Define the var on the module
   first. A block save no longer changes a saved block's module unless a
   superuser or `:system` makes it.
+- **Rows without an `id` in a form.** A form no longer opens when it draws the
+  rows of a `has_many` or `has_one` whose schema has `primary_key false`, or a
+  `:multi_select` over one. The Blueprint reports it as it compiles, and
+  `mix brando.doctor` lists it under Rows without an id in forms. See
+  [Rows without an `id`](#rows-without-an-id).
 - **Global set setup in legacy mode.** `/admin/config/global_sets` opens for
   superusers only, as the menu always implied; an admin or editor fills in
   values on the Globals screen.
@@ -1801,6 +1806,56 @@ migration by hand:
 7. Roll back and forward once on a scratch copy. A second
    `mix brando.gen.blueprint_migration --all --dry-run` should then propose
    no changes.
+
+### Rows without an `id`
+
+A form tells the rows of a list apart by their id: what an editor changes, what
+colleagues see of it, what comes back after a reconnect and what is saved all go
+by it. So a table whose rows a form draws, as a subform or as the picks of a
+`:multi_select`, needs one. `primary_key false` stays right for a join schema
+that no form draws, and for embedded schemas.
+
+In the rows' Blueprint, take out `primary_key false`, and `primary_key: true`
+on its relations. Then add the column by hand, as the generator doesn't change
+a primary key:
+
+```elixir
+defmodule MyApp.Repo.Migrations.AddIdToArticleContributors do
+  use Ecto.Migration
+
+  def up do
+    drop constraint(:articles_article_contributors, "articles_article_contributors_pkey")
+
+    alter table(:articles_article_contributors) do
+      add :id, :bigserial, primary_key: true
+    end
+
+    create unique_index(:articles_article_contributors, [:article_id, :contributor_id])
+  end
+
+  def down do
+    drop unique_index(:articles_article_contributors, [:article_id, :contributor_id])
+
+    alter table(:articles_article_contributors) do
+      remove :id
+      modify :article_id, :bigint, primary_key: true
+      modify :contributor_id, :bigint, primary_key: true
+    end
+  end
+end
+```
+
+The rows that are there get an id each. The index keeps what the old key said,
+that no two rows join the same two entries. A table that had no key at all has
+no constraint to drop, and may hold such rows: there the migration is the
+`alter table` alone, with `remove :id` as its `down/0`. With named environments
+it is a tenant migration.
+
+Once it has run, record the table as it is now:
+
+```shell
+mix brando.gen.blueprint_migration MyApp.Articles.ArticleContributor --rebaseline
+```
 
 ### Test and development databases
 

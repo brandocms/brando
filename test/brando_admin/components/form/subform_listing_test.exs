@@ -12,6 +12,15 @@ defmodule BrandoAdmin.Components.Form.SubformListingTest do
     end
   end
 
+  defmodule Unnamed do
+    use Ecto.Schema
+
+    @primary_key false
+    embedded_schema do
+      field :title, :string
+    end
+  end
+
   defp form(item, key, changes \\ %{}) do
     item
     |> Changeset.change(changes)
@@ -23,6 +32,11 @@ defmodule BrandoAdmin.Components.Form.SubformListingTest do
     refute Subform.entry_open?(form(%Item{id: "saved"}, "0"), %{})
     assert Subform.entry_open?(form(%Item{}, "1"), %{})
     refute Subform.entry_open?(form(%Item{}, "1"), %{"1" => false})
+  end
+
+  test "embedded rows without an id start open" do
+    assert Subform.entry_open?(form(%Unnamed{title: "Saved"}, "0"), %{})
+    refute Subform.entry_open?(form(%Unnamed{title: "Saved"}, "0"), %{"0" => false})
   end
 
   test "the disclosure follows the persistent form key through reordered indices" do

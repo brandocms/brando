@@ -107,9 +107,8 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 ## Unsaved work that comes back
 
 `handle_event("recover_form"`, `"unstored"`, `take_waiting` (both have to be
-there, and the blocks), `page_lists` and `take_lists` (the lists no session has),
-`ask_for_typing`, `take_typing`, `in_lists` (what was typed in one list is cast
-once), `take_input`, `change_rows`, `apart`, `typing_taken`,
+there, and the blocks), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
+in one list is cast once), `take_input`, `change_rows`, `apart`, `typing_taken`,
 `keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
 `available_fields`, `open_restored_copy`, `leave_copy`; another tab:
 `hand_over_tab`, `take_handed_copy`. The rest is in `Form.Drafts`,

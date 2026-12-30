@@ -21352,11 +21352,6 @@ msgstr "Noen har bedt om å tilbakestille passordet for %{email}."
 msgid "Someone"
 msgstr "Noen"
 
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Someone else has saved changes to %{fields}, which you have changed too. If you save now, your rows replace theirs. Reload the page to see what they saved."
-msgstr "Noen andre har lagret endringer i %{fields}, som du også har endret. Hvis du lagrer nå, erstatter radene dine deres. Last inn siden på nytt for å se hva de lagret."
-
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone is mentioned in a note."

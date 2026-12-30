@@ -139,18 +139,10 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   The inputs themselves go by their index, which is another row's as soon as a
   row is added, moved or removed. Text typed while the connection was down goes
   back into the row it was typed in only when that row is told by these.
-
-  There are none for the rows of an association whose schema has no `:id`
-  (`Form.Rows.Grants.unlisted/1`): the page sends them all in every event, as the
-  form has them from the page alone.
   """
-  def row_attrs(%Phoenix.HTML.Form{} = row, %Phoenix.HTML.FormField{form: %{data: %schema{}}} = field) do
-    if field.field in Rows.Grants.unlisted(schema) do
-      %{}
-    else
-      key = row_key(row) || Enum.at(place_keys(field), row.index)
-      %{"data-row-key" => key, "data-row-name" => Rows.name(row.source) || key}
-    end
+  def row_attrs(%Phoenix.HTML.Form{} = row, %Phoenix.HTML.FormField{} = field) do
+    key = row_key(row) || Enum.at(place_keys(field), row.index)
+    %{"data-row-key" => key, "data-row-name" => Rows.name(row.source) || key}
   end
 
   @doc "The keys of the rows of `field` in order, when they are stored without an id: by their places, until someone changes the list."
@@ -189,17 +181,9 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   wherever it is moved to. With its place there, each row after one that is
   added, moved or removed had other names, and was drawn again. The order is
   in the sort param, and the row's place is its `index`.
-
-  A row that nothing but its place tells from the others (not `keyed?`,
-  `Form.Rows.Grants.list?/2`) has that as its number.
   """
-  def row_forms(field, keyed? \\ true)
-
-  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}, false),
-    do: for({row, place} <- Enum.with_index(forms(form, field)), do: number_row(row, form, field, to_string(place)))
-
-  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}, true) do
-    rows = forms(form, field)
+  def row_forms(%Phoenix.HTML.FormField{field: field, form: form}) do
+    rows = form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
     taken = for %{params: %{@number => number}} <- rows, into: MapSet.new(), do: number
 
     {rows, _} =
@@ -210,8 +194,6 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
     rows
   end
-
-  defp forms(form, field), do: form.impl.to_form(form.source, form, field, Keyword.take(form.options, [:multipart]))
 
   defp number_row(row, form, field, number) do
     %{
@@ -266,29 +248,6 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   end
 
   def name_implicit(row, _field), do: row
-
-  @doc """
-  What a page says it shows of a list that the edit session has nothing of
-  (`Rows.Grants.unlisted/1`): the stored rows it was drawn over, which rows
-  there are, and whether its editor has changed them.
-  """
-  def shown_list(%Changeset{data: data, changes: changes} = changeset, field_name) do
-    rows = for row <- changeset |> current_entries(field_name) |> List.wrap(), do: {primary_key(row), row_key(row)}
-    "#{stored_list(data, field_name)}-#{:erlang.phash2(rows)}-#{is_map_key(changes, field_name)}"
-  end
-
-  @doc "The stored rows' part of `shown_list/2`."
-  def stored_list(entry, field_name) do
-    rows = Map.get(entry, field_name)
-    rows = if Ecto.assoc_loaded?(rows), do: List.wrap(rows), else: []
-    rows |> Enum.map(fn %schema{} = row -> Map.take(row, schema.__schema__(:fields)) end) |> :erlang.phash2()
-  end
-
-  defp primary_key(%Changeset{data: data}), do: primary_key(data)
-  defp primary_key(%_{} = row), do: Ecto.primary_key(row)
-
-  @doc "The name of the param that has it (`shown_list/2`)."
-  def shown_list_param(field_name), do: "_shown_#{field_name}"
 
   @doc "Whether `key` is a new row's, which the row renders as its hidden `_key` input."
   def new_key?("new-" <> _), do: true

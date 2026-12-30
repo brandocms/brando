@@ -16,7 +16,6 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   #   (`SubformHelpers.place_keys/1`), nil for any other
   # prop subform, :any
   # prop subform_id, :string
-  # prop keyed?, :boolean — whether the form knows the rows by key (`Rows.Grants.list?/2`)
   # prop target, :any — the subform, which adds and opens rows
   # prop open_entries, :map — whether its editor opened or closed the row
   # prop sort_name, :string
@@ -70,16 +69,13 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
     assigns = Map.put(assigns, :form, assigns.row)
 
     ~H"""
-    <%!-- A page leaves a row that has its key here out of an event for
-          another input. The form has the rows of a list it doesn't know from
-          the page alone. --%>
     <%!-- The row's hidden inputs (its id, LiveView's _persistent_id) go inside
           the row, not beside it: beside it, after a removal, one would be left
           over and sent as an extra, empty row (#3157). --%>
     <div
       id={"#{@row.id}-entry"}
-      data-row-key={@keyed? && @drawn.page_key}
-      data-row-name={@keyed? && @drawn.name}
+      data-row-key={@drawn.page_key}
+      data-row-name={@drawn.name}
       class={["subform-entry", @table? && "inline", @listing? && "summary-entry"]}
     >
       <Subform.identity_inputs row={@row.name} inputs={@drawn.identity} />

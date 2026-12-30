@@ -806,8 +806,8 @@ input :article_categories, :multi_select,
 * a `has_many` relation to a join schema, storing one join entry per choice.
   Set `relation_key:` to the join schema's foreign key and `relation:` to its
   association to the chosen schema; a Blueprint that leaves out either does
-  not compile. The join schema needs `@allow_mark_as_deleted true`, and the
-  relation `cast: true`.
+  not compile. The join schema needs an `id` and `@allow_mark_as_deleted true`,
+  and the relation `cast: true`.
 
 To let editors reorder the chosen entries, give the join schema
 `trait :sequenced` and the relation `sort_param:` and `drop_param:`.
@@ -1406,6 +1406,9 @@ options](#common-options) for what a save keeps.
 * A `:many` subform needs a `default`, and its relation needs `cast: true`
   unless it is an embed, and `sort_param:` and `drop_param:` to reorder and
   remove rows.
+* The rows of a `has_many`, `has_one` or `many_to_many` need an `id`: a form
+  tells them apart by it, and one that draws the rows of a schema with
+  `primary_key false` does not open. Embedded rows need none.
 * A subform holds only `input`s: no nested subforms and no block editors.
 
 <!-- usage-rules:end -->

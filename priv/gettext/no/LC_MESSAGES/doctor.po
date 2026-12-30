@@ -196,6 +196,13 @@ msgid_plural "%{count} files"
 msgstr[0] "%{count} fil"
 msgstr[1] "%{count} filer"
 
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} form field draws rows without an id, so its form does not open"
+msgid_plural "%{count} form fields draw rows without an id, so their forms do not open"
+msgstr[0] "%{count} skjemafelt viser rader uten id, så skjemaet åpnes ikke"
+msgstr[1] "%{count} skjemafelt viser rader uten id, så skjemaene åpnes ikke"
+
 #: lib/brando/doctor/checks/fragment_pages.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} fragment on a page that is in the trash or gone"
@@ -1172,6 +1179,11 @@ msgstr "Løs blokker"
 msgid "Rich text in subforms"
 msgstr "Rik tekst i underskjemaer"
 
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "Rows without an id in forms"
+msgstr "Rader uten id i skjemaer"
+
 #: lib/brando_admin/components/system_check.ex
 #, elixir-autogen, elixir-format
 msgid "Run again"
@@ -1326,6 +1338,11 @@ msgstr "en utrulling sender med det Yalc-kopien inneholder: bytt til npm-utgivel
 #, elixir-autogen, elixir-format
 msgid "a filter before raw makes the HTML print as text. Print the rendered field with raw alone and change the markup in the module's template"
 msgstr "et filter før raw gjør at HTML-koden vises som tekst. Bruk bare raw på det rendrerte feltet og endre HTML-koden i modulmalen"
+
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "a form tells rows apart by their id. Give each table listed one: take primary_key false out of its Blueprint, and add the column in a migration, as the guide on migrating from 0.53 or 0.54 shows under Rows without an id"
+msgstr "et skjema skiller radene på id-en deres. Gi hver tabell på listen en: ta primary_key false ut av Blueprintet, og legg til kolonnen i en migrering, slik guiden om migrering fra 0.53 eller 0.54 viser under Rows without an id"
 
 #: lib/brando/doctor/checks/preview_hosts.ex
 #, elixir-autogen, elixir-format
@@ -1657,6 +1674,11 @@ msgstr "alle aktive nettsteder har en frontend"
 #, elixir-autogen, elixir-format
 msgid "every block has a uid of the expected shape"
 msgstr "alle blokker har en uid på forventet form"
+
+#: lib/brando/doctor/checks/form_row_ids.ex
+#, elixir-autogen, elixir-format
+msgid "every form can tell its rows apart"
+msgstr "alle skjemaer kan skille radene sine fra hverandre"
 
 #: lib/brando/doctor/checks/fragment_pages.ex
 #, elixir-autogen, elixir-format

@@ -170,15 +170,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
   (`assets/src/Notes/fieldPath.js`). A processing job has the number, so what it
   processed is found by its id (`EntryRows.refresh_media/3`). A row's name is
   its own only in its list (`EntryRows.saved_keys/2`).
-  An association whose rows have no `:id` is none of these lists
-  (`Form.Rows.Grants.unlisted/1`). Its rows go by their place, carry no
-  `data-row-key` and are in every event. The form casts them from an event in
-  the list alone, and only when the page had drawn the rows it has
-  (`hold_lists/3` in Form). The others get them with a save, and the later save
-  has the list whole, after a notice. No session or draft has the unsaved ones, so
-  a page that is back brings them: `take_lists/2` casts a list its editor had
-  changed or typed in, all of it, from the page's form. Never cast typing in one by
-  itself, as the other rows would go (`rows_without_id_test.exs`).
+  An association whose rows have no `:id` can be none of these lists, so a form
+  that draws one doesn't open (`Forms.Verifier.require_row_ids!/2`). Don't make a
+  way for one beside the registers.
   Coverage: `embedded_row_sequences_test.exs`,
   `association_row_sequences_test.exs`, `embed_row_sync_test.exs` and
   `embedded_rows_saved_elsewhere_test.exs` under `test/brando_admin/live`,
@@ -319,8 +313,7 @@ its changes reach the session as registers or block ops.
    anywhere on one: ask for the rest (`release: true`).
 3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
    `"recover_form"`, which takes nothing else from the form but review
-   ticks and the lists no session has (`take_lists/2`), and sends what it holds
-   as `"unstored"`. Both wait
+   ticks, and sends what it holds as `"unstored"`. Both wait
    for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
    unasked, without what somebody has changed since (`Drafts.unasked/2`). A
    fresh visit is asked, but not about a draft a session with somebody in it

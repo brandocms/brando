@@ -436,7 +436,7 @@ true` validates the foreign key.
   without `prevent_collision`.
 * `on_replace:`: Ecto's option, for `cast: true`.
 * `primary_key: true`: part of the primary key, for join schemas with
-  `primary_key false`. See [Relation option
+  `primary_key false`, whose rows no form draws. See [Relation option
   corrections](blueprint_migrations.md#relation-option-corrections).
 * `cast:`: also cast the associated entry from nested params. `true` uses
   `cast_assoc` with the related schema's `changeset/2`; `:with_user` passes

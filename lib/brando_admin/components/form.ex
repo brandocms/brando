@@ -1291,17 +1291,14 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{action: :update_entries, field: field, op: op} = message, socket) do
     changeset = socket.assigns.form.source
 
-    case SubformHelpers.apply_relation_op(changeset, field, op) do
-      :stale ->
-        {:ok, socket}
-
-      entries ->
-        updated = to_form(SubformHelpers.put_entries(changeset, field, entries), [])
-        socket = socket |> put_local_form(updated, :edit, replaced_row(op, message[:base])) |> Drafts.dirty()
-        # The form alone has the rows of a list without row ids
-        socket = if EntryRows.field?(socket, field), do: socket, else: follow_fields(socket, [field])
-        FrontendEditor.field_changed(socket)
-        {:ok, socket}
+    with true <- EntryRows.field?(socket, field),
+         entries when entries != :stale <- SubformHelpers.apply_relation_op(changeset, field, op) do
+      updated = to_form(SubformHelpers.put_entries(changeset, field, entries), [])
+      socket = socket |> put_local_form(updated, :edit, replaced_row(op, message[:base])) |> Drafts.dirty()
+      FrontendEditor.field_changed(socket)
+      {:ok, socket}
+    else
+      _ -> {:ok, socket}
     end
   end
 
@@ -1554,7 +1551,7 @@ defmodule BrandoAdmin.Components.Form do
               message: "Missing `#{form_name}` form declaration for `#{inspect(assigns.schema)}`"
 
           form ->
-            form
+            BlueprintForms.Verifier.require_row_ids!(assigns.schema, form)
         end
       end)
       |> assign_new(:row_lists, fn %{schema: schema, form_blueprint: blueprint} ->
@@ -2731,7 +2728,6 @@ defmodule BrandoAdmin.Components.Form do
     blueprint = socket.assigns[:form_blueprint]
     current = socket.assigns.form.source
 
-    {params, held} = hold_lists(params, socket, purpose)
     {params, shared, snapshot} = SharedText.overlay(params, socket, purpose, target)
     {params, rows} = put_rows(params, socket, purpose, snapshot)
     params = lock_rows_for_save(params, schema, blueprint, superuser?, entry, purpose)
@@ -2754,7 +2750,6 @@ defmodule BrandoAdmin.Components.Form do
     |> derive_locked_slugs(entry, params, socket, superuser?)
     |> reapply_owned_assets(owned, current)
     |> EntryRows.dress(rows)
-    |> then(&Enum.reduce(held, &1, fn field, changeset -> keep_field(changeset, current, field) end))
     |> drop_echoes(current, Map.drop(replaced_values(socket), shared), target)
     |> then(fn {changeset, echoed} ->
       # A hidden media input can itself trigger an old validation.
@@ -2763,39 +2758,6 @@ defmodule BrandoAdmin.Components.Form do
       {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), echoed, snapshot}
     end)
   end
-
-  # A list that no session has (`Rows.Grants.unlisted/1`) is cast from the
-  # page's rows, which are all in every event. Only an event in the list and the
-  # save of one with changes have more in them than the form drew. Otherwise the
-  # form keeps what it has, also when the page had drawn other rows by then
-  # (`SubformHelpers.shown_list/2`). `take_lists/2` has those of a page that is back.
-  defp hold_lists(params, %{assigns: %{schema: schema, form: form}}, purpose) when is_map(params) do
-    Enum.reduce(Rows.Grants.unlisted(schema), {params, []}, fn field, {params, held} ->
-      {shown, params} = Map.pop(params, SubformHelpers.shown_list_param(field))
-      list = %{field: field, params: [Atom.to_string(field) | list_controls(schema, field)], shown: shown}
-
-      if from_page?(purpose, list, form.source),
-        do: {params, held},
-        else: {Map.drop(params, list.params), [field | held]}
-    end)
-  end
-
-  defp hold_lists(params, _, _), do: {params, []}
-
-  defp list_controls(schema, field),
-    do: for(kind <- [:sort_param, :drop_param], do: Rows.Grants.control_param(schema, field, kind))
-
-  defp from_page?({:validate, event, _}, list, current),
-    do: Enum.at(List.wrap(event["_target"]), 1) in list.params and drew_rows?(list, current)
-
-  defp from_page?(_, list, current), do: is_map_key(current.changes, list.field) and drew_rows?(list, current)
-
-  defp drew_rows?(%{shown: nil}, _), do: true
-
-  defp drew_rows?(%{shown: shown, field: field}, current),
-    do: list_part(shown, 0..1) == current |> SubformHelpers.shown_list(field) |> list_part(0..1)
-
-  defp list_part(shown, range), do: shown |> String.split("-") |> Enum.slice(range)
 
   # The lists of the form in place of the ones the browser posted.
   # A save takes the rows it collected from the session.
@@ -4435,7 +4397,6 @@ defmodule BrandoAdmin.Components.Form do
     changed = Enum.filter(taken, &(field_value(previous, &1) != field_value(changeset, &1)))
     replaced = Enum.reduce(changed, replaced_values(socket), &replace_value(&2, previous, changeset, &1))
     kept_relations = Map.take(socket.assigns[:updated_entry_assocs] || %{}, kept)
-    socket = tell_of_lists(socket, changeset, entry, &SubformHelpers.stored_list(previous.data, &1))
     socket = socket |> assign_read_entry(entry) |> SharedText.refresh()
 
     # The rows, on the ones stored now
@@ -4542,30 +4503,7 @@ defmodule BrandoAdmin.Components.Form do
           MapSet.member?(own, field) or owner_key(saved, field) in values,
           do: field
 
-    values ++ belongs_to ++ unshared_lists(previous)
-  end
-
-  # The lists with changes that only this form has: no session holds them
-  defp unshared_lists(%Changeset{data: %schema{}, changes: changes}),
-    do: Enum.filter(Rows.Grants.unlisted(schema), &is_map_key(changes, &1))
-
-  # Nothing tells the rows of such a list apart, so when both editors have
-  # changed it the later save has it whole. `before` gives the stored rows
-  # that this editor's were drawn over (`SubformHelpers.stored_list/2`).
-  defp tell_of_lists(socket, changeset, entry, before) do
-    case Enum.filter(unshared_lists(changeset), &(before.(&1) not in [nil, SubformHelpers.stored_list(entry, &1)])) do
-      [] ->
-        socket
-
-      fields ->
-        message =
-          gettext(
-            "Someone else has saved changes to %{fields}, which you have changed too. If you save now, your rows replace theirs. Reload the page to see what they saved.",
-            fields: Enum.map_join(fields, ", ", &Brando.Utils.humanize(to_string(&1)))
-          )
-
-        push_event(socket, "b:alert", %{title: gettext("Notice"), message: message, type: "error"})
-    end
+    values ++ belongs_to
   end
 
   defp owner_key(%Changeset{data: %schema{}}, field), do: schema.__schema__(:association, field).owner_key
@@ -5978,8 +5916,8 @@ defmodule BrandoAdmin.Components.Form do
   # LiveView's form recovery after a reconnect (`phx-auto-recover` on the main
   # form). The browser's form is not an edit: the session has what was typed, or
   # the draft the page names. What had not arrived comes by itself
-  # (`"unstored"`). Of the form this takes that name, the new entry it is for, the
-  # lists that no session has, and the ticks of a translation's review.
+  # (`"unstored"`). Of the form this takes that name, the new entry it is for, and
+  # the ticks of a translation's review.
   def handle_event("recover_form", params, socket) do
     socket =
       case SharedText.recover_creation(socket, params) do
@@ -5991,11 +5929,7 @@ defmodule BrandoAdmin.Components.Form do
     # (`reconnected` in assets/src/hooks/TipTap)
     socket = push_event(socket, "b:form_recovered", %{form: "#{socket.assigns.id}_form"})
     token = params["__entry_draft"]
-
-    socket =
-      socket
-      |> assign(returned: token, page_token: token, returned_lists: page_lists(socket, params))
-      |> take_waiting()
+    socket = socket |> assign(returned: token, page_token: token) |> take_waiting()
 
     socket =
       socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params) |> OldPages.recovered(params)
@@ -8664,8 +8598,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_waiting(%{assigns: assigns} = socket) do
     token = assigns[:returned]
     typed = assigns[:typed_waiting]
-    lists = assigns[:returned_lists]
-    if token || typed || lists, do: take_waiting(socket, Drafts.returned(socket, token), typed), else: socket
+    if token || typed, do: take_waiting(socket, Drafts.returned(socket, token), typed), else: socket
   end
 
   # The new entry it was for is saved, and the reply was lost. What the page
@@ -8700,90 +8633,8 @@ defmodule BrandoAdmin.Components.Form do
     streams = if returned, do: returned.streams, else: socket.assigns[:stored_streams] || %{}
     socket = assign(socket, returned: nil, typed_waiting: nil, stored_streams: streams)
 
-    {socket, typed} =
-      if socket.assigns.tab_editing?,
-        do: socket |> go_on(returned) |> take_lists(typed),
-        else: {assign(socket, :returned_lists, nil), typed}
-
+    socket = if socket.assigns.tab_editing?, do: go_on(socket, returned), else: socket
     if typed, do: take_typed(socket, typed), else: socket
-  end
-
-  # The lists that no session has (`Rows.Grants.unlisted/1`), as a page that is
-  # back has them: their unsaved rows are nowhere else
-  defp page_lists(%{assigns: %{schema: schema, singular: singular}}, params) do
-    sent = if is_map(params[singular]), do: params[singular], else: %{}
-
-    for field <- Rows.Grants.unlisted(schema),
-        name = Atom.to_string(field),
-        [_sort, drop] = controls = list_controls(schema, field),
-        rows = Map.take(sent, [name | controls]),
-        rows != %{},
-        into: %{} do
-      shown = sent[SubformHelpers.shown_list_param(field)]
-
-      {name,
-       %{
-         field: field,
-         target: [singular, drop],
-         params: rows,
-         shown: shown,
-         changed?: list_changed?(shown, rows, controls)
-       }}
-    end
-  end
-
-  # Whether the editor had changed the list: before the page drew it last, which
-  # it says itself, or by moving or taking out a row since. The rows were drawn
-  # numbered by their places (`SubformHelpers.row_forms/2`).
-  defp list_changed?(nil, _rows, _controls), do: true
-
-  defp list_changed?(shown, rows, [sort, drop]) do
-    order = List.wrap(rows[sort])
-
-    list_part(shown, 2..2) == ["true"] or order != Enum.map(0..(length(order) - 1)//1, &to_string/1) or
-      Enum.any?(List.wrap(rows[drop]), &(&1 != ""))
-  end
-
-  # Such a list is cast as the page has it when its editor had changed it, or has
-  # typed in it since. That typing is in the page's rows. Any other list stays as
-  # it is stored. `:taken` is one that is cast, whose typing is still to come.
-  defp take_lists(%{assigns: %{entering_copy: %{}}} = socket, typed), do: {socket, typed}
-
-  defp take_lists(%{assigns: %{returned_lists: %{} = lists}} = socket, typed) do
-    lists = if shown_by_page?(socket), do: lists, else: %{}
-    inputs = if typed, do: typed.inputs, else: []
-    {taken, others} = split_lists(lists, inputs)
-    socket = for {_name, %{} = list} <- taken, reduce: socket, do: (socket -> take_list(socket, list))
-
-    if typed do
-      left = Enum.reject(inputs, &(&1.form == :main and is_nil(&1.of) and is_map_key(taken, hd(&1.path))))
-      {assign(socket, :returned_lists, nil), %{typed | inputs: left}}
-    else
-      {assign(socket, :returned_lists, Map.merge(others, Map.new(taken, fn {name, _} -> {name, :taken} end))), nil}
-    end
-  end
-
-  defp take_lists(socket, typed), do: {socket, typed}
-
-  defp split_lists(lists, inputs) do
-    typed_in = for %{form: :main, of: nil, path: [name | _]} <- inputs, do: name
-    Map.split_with(lists, fn {name, list} -> list == :taken or list.changed? or name in typed_in end)
-  end
-
-  # Whether the page that is back shows what the form does: the same content, and
-  # the entry or the same working copy
-  defp shown_by_page?(%{assigns: %{page_token: token}} = socket),
-    do: is_nil(Drafts.content_of(socket, token)) and Drafts.shows?(socket, token)
-
-  defp take_list(%{assigns: %{singular: singular}} = socket, %{field: field, shown: shown} = list) do
-    event = with_shown(%{"_target" => list.target, singular => list.params}, socket)
-    {:noreply, socket} = validate(event, socket, socket.assigns[:rows])
-    %{form: %{source: changeset}, entry: entry} = socket.assigns
-    drawn_over = if shown, do: shown |> list_part(0..0) |> hd() |> String.to_integer()
-
-    socket
-    |> tell_of_lists(changeset, entry || changeset.data, &if(&1 == field, do: drawn_over))
-    |> follow_fields([field])
   end
 
   # Not before the block fields are in the working copy the form shows
@@ -11975,12 +11826,15 @@ defmodule BrandoAdmin.Components.Form do
 
   # The blocks and preview follow a list as a whole: the event has the
   # browser's rows, which are not the form's.
-  defp follow_changed_rows(socket, drawn), do: follow_fields(socket, EntryRows.redrawn(socket, drawn))
+  defp follow_changed_rows(socket, drawn) do
+    case EntryRows.redrawn(socket, drawn) do
+      [] ->
+        socket
 
-  defp follow_fields(socket, []), do: socket
-
-  defp follow_fields(socket, fields),
-    do: socket |> send_remote_fields_to_blocks(socket.assigns.form.source, fields) |> preview_changed_fields(fields)
+      fields ->
+        socket |> send_remote_fields_to_blocks(socket.assigns.form.source, fields) |> preview_changed_fields(fields)
+    end
+  end
 
   defp row_list_target?(socket, [name | _]), do: Enum.any?(EntryRows.fields(socket), &(Atom.to_string(&1) == name))
   defp row_list_target?(_, _), do: false

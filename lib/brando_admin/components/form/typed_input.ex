@@ -210,18 +210,9 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp put_address(input, {_ctx, %{data: %schema{}} = source}, [], [name | part] = path) do
     field = known(schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields), name)
 
-    cond do
-      # In a list whose rows nothing tells apart. It has no edits, as a draft has no
-      # place for it either: the page holds it.
-      part != [] and index?(hd(part)) and known(Grants.unlisted(schema), name) != nil ->
-        Map.merge(input, %{address: path, named?: false, held: [], changed: []})
-
-      part == [] or is_nil(field) or Registers.keyed?(schema, field) ->
-        Map.put(input, :address, path)
-
-      true ->
-        whole(input, [name], source |> Ecto.Changeset.get_field(field) |> Params.snapshot(), part)
-    end
+    if part == [] or is_nil(field) or Registers.keyed?(schema, field),
+      do: Map.put(input, :address, path),
+      else: whole(input, [name], source |> Ecto.Changeset.get_field(field) |> Params.snapshot(), part)
   end
 
   defp put_address(input, {ctx, _source}, above, [name | part]) do

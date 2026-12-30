@@ -6,7 +6,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
-  alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
 
@@ -79,11 +78,9 @@ defmodule BrandoAdmin.Components.Form.Subform do
   only when it has other rows, or another order.
   """
   def send_edit(id, before, field) do
-    keyed? = Grants.list?(field.form.data.__struct__, field.field)
-    drawn = SubformHelpers.row_forms(before, keyed?)
-    rows = SubformHelpers.row_forms(field, keyed?)
-    numbers = &Enum.map(&1, fn row -> SubformHelpers.row_number(row) end)
-    same? = numbers.(drawn) == numbers.(rows) and (keyed? or shown(before) == shown(field))
+    drawn = SubformHelpers.row_forms(before)
+    rows = SubformHelpers.row_forms(field)
+    same? = Enum.map(drawn, &SubformHelpers.row_number/1) == Enum.map(rows, &SubformHelpers.row_number/1)
     send_update(__MODULE__, id: id, edited: field, same_rows?: same?)
 
     if same? do
@@ -94,7 +91,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
   end
 
   defp row_id(id, row), do: "#{id}-row-#{SubformHelpers.row_number(row)}"
-  defp shown(%{form: form, field: name}), do: SubformHelpers.shown_list(form.source, name)
 
   # Transformer rendering has been moved to BrandoAdmin.Components.Form.Transformer
 
@@ -186,7 +182,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   place_key={Enum.at(@place_keys, row.index)}
                   subform={@subform}
                   subform_id={@id}
-                  keyed?={@keyed?}
                   target={@myself}
                   open_entries={Map.take(@open_entries, [to_string(SubformHelpers.row_number(row))])}
                   sort_name={"#{@heading.form.name}[#{@sort_param}][]"}
@@ -198,12 +193,6 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   read_generation={@read_generation}
                 />
                 <input type="hidden" name={"#{@heading.form.name}[#{@drop_param}][]"} />
-                <input
-                  :if={@shown}
-                  type="hidden"
-                  name={"#{@heading.form.name}[#{SubformHelpers.shown_list_param(@subform.name)}]"}
-                  value={@shown}
-                />
               </div>
             </div>
           </div>
@@ -377,15 +366,9 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   defp assign_rows(%{assigns: %{subform: %{cardinality: :one}}} = socket), do: socket
 
-  defp assign_rows(%{assigns: %{field: field, keyed?: keyed?}} = socket) do
-    rows = SubformHelpers.row_forms(field, keyed?)
-
-    assign(socket,
-      rows: rows,
-      shown: if(not keyed?, do: shown(field)),
-      place_keys: SubformHelpers.place_keys(field),
-      empty_subform_fields: rows == []
-    )
+  defp assign_rows(%{assigns: %{field: field}} = socket) do
+    rows = SubformHelpers.row_forms(field)
+    assign(socket, rows: rows, place_keys: SubformHelpers.place_keys(field), empty_subform_fields: rows == [])
   end
 
   # The list's field for what is drawn around the rows, kept while that is the
@@ -398,13 +381,12 @@ defmodule BrandoAdmin.Components.Form.Subform do
       else: assign(socket, heading: field, shown_heading: shown)
   end
 
-  # How the relation is sequenced, whether it embeds, whether the form knows its
-  # rows by key, and the names of its sort and drop params
+  # How the relation is sequenced, whether it embeds, and the names of its
+  # sort and drop params
   defp assign_relation(%{assigns: %{subform: %{name: name}, field: field}} = socket) do
     relation = fn -> Relations.__relation__(field.form.data.__struct__, name) end
 
     socket
-    |> assign_new(:keyed?, fn -> Grants.list?(field.form.data.__struct__, name) end)
     |> assign_new(:sequenced?, fn -> sequenced?(relation.()) end)
     |> assign_new(:embeds?, fn -> match?(%Relations.Relation{type: :embeds_many}, relation.()) end)
     |> assign_new(:sort_param, fn -> relation_param(relation.(), :sort_param, :"sort_#{name}_ids") end)
@@ -476,6 +458,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   # LiveView's persistent form key follows the row through reordering. DOM IDs
   # still come from the nested form, including for entries without a database ID.
+  # An embedded schema can be without an `:id` field.
   def entry_open?(form, open_entries) do
     key = to_string(form[:_persistent_id].value)
     has_errors? = form.source.action not in [nil, :ignore] && !form.source.valid?

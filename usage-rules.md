@@ -595,6 +595,9 @@ code that needs markup, such as a colour swatch, is passed as
 * A `:many` subform needs a `default`, and its relation needs `cast: true`
   unless it is an embed, and `sort_param:` and `drop_param:` to reorder and
   remove rows.
+* The rows of a `has_many`, `has_one` or `many_to_many` need an `id`: a form
+  tells them apart by it, and one that draws the rows of a schema with
+  `primary_key false` does not open. Embedded rows need none.
 * A subform holds only `input`s: no nested subforms and no block editors.
 
 ## Blueprint migrations
