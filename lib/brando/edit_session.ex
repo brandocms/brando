@@ -366,6 +366,23 @@ defmodule Brando.EditSession do
   end
 
   @doc """
+  Whether a running session with somebody in it has the `draft`: it is work in
+  progress then, and none to come back to. `session` is asked too, for what it
+  goes on from.
+  """
+  @spec writes?(pid() | nil, map()) :: boolean()
+  def writes?(session, %{writer: writer} = draft) do
+    writers = for {pid, _} <- Registry.lookup(@registry, {:writer, writer}), do: pid
+    [session | writers] |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.any?(&ask_writes(&1, draft))
+  end
+
+  defp ask_writes(session, draft) do
+    GenServer.call(session, {:writes?, draft})
+  catch
+    :exit, _ -> false
+  end
+
+  @doc """
   The caller's save has collected the entry's `keys` and the block `fields`.
   Returns what to pass to `Brando.Drafts.collect/2` with its changeset.
   """
@@ -677,6 +694,9 @@ defmodule Brando.EditSession do
     if prefix, do: Tenant.put_prefix(prefix)
 
     Process.send_after(self(), :expire_marks, Data.mark_check_ms())
+    recovery = Flush.new()
+    # For `writes?/2`
+    {:ok, _} = Registry.register(@registry, {:writer, recovery.state.writer}, nil)
 
     {:ok,
      %{
@@ -706,7 +726,7 @@ defmodule Brando.EditSession do
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
-       recovery: Flush.new()
+       recovery: recovery
      }}
   end
 
@@ -801,6 +821,9 @@ defmodule Brando.EditSession do
         {:reply, nil, session}
     end
   end
+
+  def handle_call({:writes?, draft}, _from, session),
+    do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
 
   def handle_call({:collected, pid, keys, fields}, _from, session) do
     addresses = MapSet.new(keys, &Recovery.address/1)

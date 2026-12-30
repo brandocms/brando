@@ -66,7 +66,8 @@ defmodule Brando.Drafts.Store do
   entry it was offered for (`:taken`), it is closed, its entry, owner or
   content is gone, or the database failed. `:not_moved` names a draft in
   `moved` that this session no longer has, and why: its own edits can be
-  stored without that move.
+  stored without that move. `:unstorable` names the addresses with a value the
+  database can't hold, such as a null character: the others can be stored.
   """
   @type refusal ::
           :taken
@@ -76,6 +77,12 @@ defmodule Brando.Drafts.Store do
           | :content_replaced
           | :failed
           | {:not_moved, Ecto.UUID.t(), :taken | :closed}
+          | {:unstorable, [[String.t()]]}
+
+  # A value the database can't hold: a data exception, or one of its limits
+  @unstorable ["22", "54"]
+  # and one that is none before it gets there
+  @not_encoded [DBConnection.EncodeError, Ecto.ChangeError, Jason.EncodeError, Protocol.UndefinedError]
 
   @header RecoveryDraft.__schema__(:fields) -- [:payload]
   @belongs [:owner_id, :scope, :entry_type, :form_name, :content_id]
@@ -93,15 +100,38 @@ defmodule Brando.Drafts.Store do
   @spec settle(RecoveryDraft.t(), [RecoveryEdit.t()]) :: {:ok, :open | :settled} | {:error, refusal()}
   def settle(draft, edits), do: store_draft(%{draft: draft, edits: Enum.map(edits, &%{&1 | value: nil})})
 
-  defp store_draft(%{draft: %RecoveryDraft{} = draft} = flush) do
+  defp store_draft(%{draft: %RecoveryDraft{}} = flush) do
     flush = Map.merge(%{edits: [], moved: %{}, continues: nil}, flush)
 
-    transaction("Storing recovery edits", fn ->
+    with {:unstorable, kind} <- try_store(flush, & &1) do
+      {:error, reason} = failed("Storing recovery edits", kind)
+      addresses = for %{value: value} = edit <- flush.edits, value != nil, refused?(flush, edit), do: edit.address
+      {:error, if(addresses == [], do: reason, else: {:unstorable, addresses})}
+    end
+  end
+
+  defp try_store(%{draft: draft} = flush, fun) do
+    in_transaction(fn ->
       draft = draft |> order_payload(flush.edits) |> hold!()
       headers = lock_headers([draft.id, flush.continues | Map.keys(flush.moved)])
-      write(headers[draft.id], draft, flush, headers)
+      headers[draft.id] |> write(draft, flush, headers) |> fun.()
     end)
+  rescue
+    error -> if unstorable?(error), do: {:unstorable, kind(error)}, else: failed("Storing recovery edits", kind(error))
   end
+
+  # The error doesn't say which value it is about. By itself, and not kept
+  defp refused?(flush, edit),
+    do:
+      match?(
+        {:unstorable, _kind},
+        try_store(%{flush | edits: [edit], moved: %{}}, fn _status -> Repo.rollback(:fits) end)
+      )
+
+  defp unstorable?(%Postgrex.Error{postgres: %{pg_code: code}}) when is_binary(code),
+    do: String.starts_with?(code, @unstorable)
+
+  defp unstorable?(%kind{}), do: kind in @not_encoded
 
   defp order_payload(%{payload: nil} = draft, _edits), do: %{draft | payload_operation: nil}
 
@@ -310,6 +340,8 @@ defmodule Brando.Drafts.Store do
     Repo.update_all(query, [set: [next_id: draft.id]], @no_log)
   end
 
+  # What came from this draft is where it belongs
+  defp move!(_source, id, _addresses, %{id: id}), do: :ok
   # Sent again after its reply was lost, the move has been made already
   defp move!(%{status: :moved, next_id: id}, _source_id, _addresses, %{id: id}), do: :ok
 
@@ -824,9 +856,13 @@ defmodule Brando.Drafts.Store do
   """
   @spec transaction(String.t(), (-> result)) :: {:ok, result} | {:error, term()} when result: var
   def transaction(what, fun) do
-    Repo.transaction(fun)
+    in_transaction(fun, what)
   rescue
     error -> failed(what, kind(error))
+  end
+
+  defp in_transaction(fun, what \\ "Storing recovery edits") do
+    Repo.transaction(fun)
   catch
     :exit, _reason -> failed(what, "the database could not be reached")
   end

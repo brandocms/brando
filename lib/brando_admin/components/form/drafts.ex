@@ -7,8 +7,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   its page, which holds what is typed until then
   (`assets/src/Presence/unstored.js`).
 
-  An editor who opens the entry is offered the drafts of theirs that no open
-  editor of the entry has, and the whole copies a release before this one wrote
+  An editor who opens the entry is offered the drafts of theirs that no running
+  session works on, and the whole copies a release before this one wrote
   (`Brando.Drafts.EntryDraft`). A page that is back after a lost connection
   names the draft it had (`token/1`), and gets that one back without being asked
   (`returned/2`). Either way the edits are made again as the editor's own, in
@@ -42,8 +42,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   require Logger
 
   @state %{
-    # what the editor can come back to (`DraftOffer`), newest first
+    # what the editor can come back to (`DraftOffer`), newest first, and the
+    # session's own draft when that was found out
     offers: [],
+    held: nil,
     open?: false,
     selected: nil,
     preview: [],
@@ -130,11 +132,21 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def dirty(socket), do: socket
 
-  @doc "The form has joined a session, another than the one its status is about: the new one says what is unsaved."
-  def joined(%{assigns: %{draft: %{status: status}}} = socket) when status != :ready,
-    do: tap(socket, &SharedText.received(&1, nil))
+  @doc """
+  The form has joined a session, another than the one its status is about: the
+  new one says what is unsaved. What it works on is no offer any more.
+  """
+  def joined(%{assigns: %{draft: %{} = draft}} = socket) do
+    if draft.status != :ready, do: SharedText.received(socket, nil)
+    if held(socket) == draft.held, do: socket, else: put_offers(socket)
+  end
 
   def joined(socket), do: socket
+
+  defp held(socket), do: with(%{id: id} <- SharedText.draft(socket), do: id)
+
+  defp put_offers(%{assigns: %{draft: draft}} = socket),
+    do: put_draft(socket, %{draft | offers: offers(socket), held: held(socket)})
 
   @doc "What the session says of its writes (`Brando.EditSession.Flush`), for the form and its page."
   def stored(socket, %{number: number} = event) when is_integer(number) do
@@ -154,6 +166,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
       %{status: :restored, source: source, moving: moving} ->
         restored(socket, source, moving)
+
+      %{status: :another, draft: id} ->
+        SharedText.goes_to(socket, id)
+        assign(socket, :draft_token, token(socket))
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
@@ -199,21 +215,20 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   What there is of the draft the page had, by the name it was given
   (`token/1`): nil when it names none of this editor's.
 
-    * `:draft` — the draft, when no session has it any more: its editor gets it
-      back (`unasked/2`);
+    * `:draft` — the draft, when no session works on it any more: its editor
+      gets it back (`unasked/2`);
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
   """
   def returned(%{assigns: assigns} = socket, token) when is_binary(token) do
     account = account(assigns)
-    mine = SharedText.draft(socket)
 
-    with %{} <- mine,
+    with true <- SharedText.stores?(socket),
          {:ok, {^account, id}} <- Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
       draft = Drafts.follow(identity(socket), id)
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
-      open? = draft && draft.status == :open && draft.id != mine.id && is_nil(created)
+      open? = draft && draft.status == :open && is_nil(created) && not SharedText.writes?(socket, draft)
       %{draft: if(open?, do: draft), created: created, streams: Drafts.streams(identity(socket), id)}
     else
       _ -> nil
@@ -246,8 +261,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc "The offers as they are now, also when the editor's rights have changed. An open review is drawn again."
   def refresh(%{assigns: %{draft: %{} = draft}} = socket) do
-    offers = offers(socket)
-    socket = put_draft(socket, %{draft | offers: offers})
+    %{assigns: %{draft: %{offers: offers}}} = socket = put_offers(socket)
 
     cond do
       is_nil(draft.selected) ->
@@ -270,8 +284,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     do: put_draft(socket, %{draft | open?: false, selected: nil, preview: [], error: nil, compatible?: false})
 
   defp offers(%{assigns: %{draft: draft}} = socket) do
-    held = SharedText.draft(socket)
-    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held && held.id)
+    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held(socket))
+    drafts = Enum.reject(drafts, &SharedText.writes?(socket, &1))
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
     (Enum.map(drafts, &settle_saved(socket, &1)) ++ copies)
@@ -358,7 +372,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def discard(%{assigns: %{draft: draft}} = socket, id) do
     offer = Enum.find(draft.offers, &(&1.id == id))
 
-    if offer && permitted?(socket, offer) do
+    if offer && permitted?(socket, offer) && not worked_on?(socket, offer) do
       case offer.original do
         %RecoveryDraft{} = draft -> Drafts.discard(draft)
         copy -> Drafts.discard(identity(socket), copy.id)
@@ -371,6 +385,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp permitted?(socket, _offer), do: match?({:ok, _}, RecoveryAccess.new(socket))
+
+  # A session can go on with it after it was offered
+  defp worked_on?(socket, %{original: %RecoveryDraft{} = draft}), do: SharedText.writes?(socket, draft)
+  defp worked_on?(_socket, _copy), do: false
 
   ## Restoring
 
@@ -389,6 +407,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cond do
       is_nil(offer) or offer.review_only? or not permitted?(socket, offer) ->
         {:error, no_longer_available(socket)}
+
+      worked_on?(socket, offer) ->
+        {:error, no_longer_available(refresh(socket))}
 
       match?(%RecoveryDraft{}, offer.original) ->
         socket = dismiss_all(socket)

@@ -243,18 +243,71 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[%{edits: [%{value: %{"title" => "B"}}]}], _} = recovery |> store([settled]) |> plan(later)
     end
 
-    test "a draft that was closed elsewhere takes nothing more, and only a later edit starts another" do
+    test "what was never stored goes to another draft when its own was closed or taken elsewhere, and what was stays there" do
       for reason <- [:closed, :taken] do
-        text = edit(nil, type(:title, "A"), @alice)
+        text = edit(nil, [type(:title, "A"), type(:uri, "a")], @alice)
         {[flush], recovery} = plan(Recovery.new(), text)
-        recovery = store(recovery, [flush], %{@a => {:error, reason}})
-        assert {[], recovery} = plan(recovery, text)
+        recovery = store(recovery, [flush])
 
-        {[next], _} = plan(recovery, edit(text, type(:language, "no"), @alice))
-        assert Enum.map(next.edits, & &1.address) == [["language"]]
+        text = edit(text, [type(:title, "AB"), type(:language, "no")], @alice)
+        {[second], recovery} = plan(recovery, text)
+        # typed while that was on its way
+        later = edit(text, type(:language, "nn"), @alice)
+        assert {:retry, recovery} = Recovery.done(recovery, second, {:error, reason})
+
+        {[next], recovery} = plan(recovery, later)
         assert next.draft.id != flush.draft.id
         assert next.continues == nil
+        assert stored([next]) == [{@a, ["language"], %{"language" => "nn"}}, {@a, ["title"], %{"title" => "AB"}}]
+        assert {[], _} = recovery |> store([next]) |> plan(later)
       end
+    end
+
+    test "nothing is left to write when all of a draft that was closed elsewhere was stored in it, or is saved" do
+      text = edit(nil, type(:title, "A"), @alice)
+      {[flush], recovery} = plan(Recovery.new(), text)
+      {[settled], recovery} = recovery |> store([flush]) |> Recovery.plan(%{}, @header)
+      assert {:retry, recovery} = Recovery.done(recovery, settled, {:error, :closed})
+      assert {[], _} = Recovery.plan(recovery, %{}, @header)
+    end
+
+    test "a value the database can't hold is left out, and tried again when it changes" do
+      text = edit(nil, [type(:title, "Bad"), type(:uri, "a")], @alice)
+      {[flush], recovery} = plan(Recovery.new(), text)
+      assert {:retry, recovery} = Recovery.done(recovery, flush, {:error, {:unstorable, [["title"]]}})
+
+      assert {[flush], recovery} = plan(recovery, text)
+      assert stored([flush]) == [{@a, ["uri"], %{"uri" => "a"}}]
+      assert %{@a => %{["title"] => _}} = Recovery.unread(recovery)
+      recovery = store(recovery, [flush])
+      assert {[], recovery} = plan(recovery, text)
+
+      {[flush], recovery} = plan(recovery, edit(text, type(:title, "Good"), @alice))
+      assert stored([flush]) == [{@a, ["title"], %{"title" => "Good"}}]
+      assert Recovery.unread(recovery) == %{}
+    end
+
+    test "one that has changed by the time the database refused it is written" do
+      text = edit(nil, type(:title, "Bad"), @alice)
+      {[flush], recovery} = plan(Recovery.new(), text)
+      later = edit(text, type(:title, "Good"), @alice)
+      recovery = Recovery.number(recovery, work(later))
+      assert {:retry, recovery} = Recovery.done(recovery, flush, {:error, {:unstorable, [["title"]]}})
+      assert {[flush], _} = plan(recovery, later)
+      assert stored([flush]) == [{@a, ["title"], %{"title" => "Good"}}]
+    end
+
+    test "what is stored at an address is emptied also when the value after it could not be held" do
+      text = edit(nil, type(:title, "A", initial: "Old"), @alice)
+      {[flush], recovery} = plan(Recovery.new(), text)
+      text = edit(text, type(:title, "Bad", initial: "Old"), @alice)
+      {[bad], recovery} = recovery |> store([flush]) |> plan(text)
+      {:retry, recovery} = Recovery.done(recovery, bad, {:error, {:unstorable, [["title"]]}})
+      {[], recovery} = plan(recovery, text)
+
+      assert {[flush], recovery} = Recovery.plan(recovery, %{}, @header)
+      assert stored([flush]) == [{@a, ["title"], nil}]
+      assert recovery |> store([flush]) |> Recovery.unread() == %{}
     end
 
     test "work on an entry, account or content that is gone is refused for good" do
@@ -330,6 +383,16 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[%{account: @a, edits: [], moved: %{^source => [["title"]]}} = flush], recovery} = plan.(recovery)
       {:stored, recovery} = Recovery.done(recovery, flush, {:ok, :settled})
       assert {[], _} = plan.(recovery)
+    end
+
+    test "that is the session's own gives nothing away" do
+      text = edit(nil, type(:title, "A"), @alice)
+      {[flush], recovery} = plan(Recovery.new(), text)
+      recovery = recovery |> store([flush]) |> Recovery.moved(@a, flush.draft.id, [["title"]])
+      assert {[], _} = plan(recovery, text)
+      later = edit(text, type(:title, "AB"), @alice)
+      assert {[%{moved: moved, draft: draft}], _} = plan(recovery, later)
+      assert {moved, draft.id} == {%{}, flush.draft.id}
     end
 
     test "that another session has is left to it, and the edits are stored all the same" do

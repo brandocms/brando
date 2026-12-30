@@ -168,6 +168,48 @@ defmodule Brando.EditSession.FlushTest do
     assert closed.next_id == open.id
   end
 
+  test "typing goes on into another draft when somebody closed or took the one it went to", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+
+    for close <- [&Drafts.discard/1, &Drafts.take(&1, Ecto.UUID.generate())] do
+      {ann, session} = editor(page, alice)
+      run(ann, fn -> for {key, value} <- [title: "Before", uri: "before"], do: type(session, key, value) end)
+      stored(ref, alice)
+      id = run(ann, fn -> EditSession.draft(session) end).id
+      [draft] = Enum.filter(Drafts.offers(Drafts.identity(Page, page.id, alice.id)).drafts, &(&1.id == id))
+      close.(draft)
+
+      run(ann, fn ->
+        type(session, :title, "After")
+        EditSession.received(session, 2)
+      end)
+
+      assert_receive {:told, ^ann, %{status: :stored, number: 2}}
+      %{id: next} = run(ann, fn -> EditSession.draft(session) end)
+      assert next != id
+      now = for edit <- Repo.preload(Repo.get(RecoveryDraft, next), :edits).edits, do: {edit.address, edit.value}
+      assert now == [{["title"], %{"title" => "After"}}]
+
+      monitor = Process.monitor(session)
+      send(ann, :leave)
+      assert_receive {:DOWN, ^monitor, _, _, :normal}
+    end
+  end
+
+  test "a node that stops stores what is unwritten also when the draft was closed elsewhere", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    run(ann, fn -> type(session, :title, "Before") end)
+    stored(ref, alice)
+    [draft] = Drafts.offers(Drafts.identity(Page, page.id, alice.id)).drafts
+    Drafts.discard(draft)
+
+    :sys.replace_state(session, &put_in(&1.recovery.started_at, System.monotonic_time(:millisecond) + 60_000))
+    run(ann, fn -> type(session, :title, "After") end)
+    :ok = DynamicSupervisor.terminate_child(EditSession.Supervisor, session)
+    assert stored_edits(alice) == %{["title"] => %{"title" => "After"}}
+  end
+
   test "the last editor's work is stored before the session stops", %{page: page, alice: alice} do
     {ann, session} = editor(page, alice)
     monitor = Process.monitor(session)
@@ -227,6 +269,55 @@ defmodule Brando.EditSession.FlushTest do
     assert_receive {:told, ^ben, %{status: :stored}}
     refute_receive {:told, ^ann, %{status: :stored}}
     assert stored_edits(bob) == %{["uri"] => %{"uri" => "bob"}}
+  end
+
+  test "a value the database can't hold leaves the rest of its editor's work stored, and the session stops", ctx do
+    %{page: page, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    monitor = Process.monitor(session)
+
+    run(ann, fn ->
+      type(session, :uri, "fine")
+      type(session, :title, "Bad" <> <<0>>)
+    end)
+
+    assert_receive {:told, ^ann, %{status: :failed}}
+    assert EditSession.flush(session) == :error
+    assert stored_edits(alice) == %{["uri"] => %{"uri" => "fine"}}
+
+    # Nobody is there to change it
+    send(ann, :leave)
+    assert_receive {:DOWN, ^monitor, _, _, :normal}
+  end
+
+  test "an account whose write failed waits by itself, and others are stored meanwhile", ctx do
+    %{page: page, ref: ref, alice: alice, bob: bob} = ctx
+    {ann, session} = editor(page, alice)
+    {ben, ^session} = editor(page, bob)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    run(ann, fn -> type(session, :title, "Alice") end)
+    writer = QueryPause.await(pause)
+
+    # As when the database goes away under the write
+    %{recovery: %{job: %{task: %{ref: write}}}} = :sys.get_state(session)
+    send(session, {write, :failed})
+    assert_receive {:told, ^ann, %{status: :failed}}
+    QueryPause.resume(pause, writer)
+    later = &Map.new(&1, fn {whose, delay} -> {whose, %{delay | until: delay.until + 60_000}} end)
+    :sys.replace_state(session, &update_in(&1.recovery.delays, later))
+
+    run(ben, fn ->
+      type(session, :uri, "bob")
+      EditSession.received(session, 1)
+    end)
+
+    assert_receive {:told, ^ben, %{status: :stored, number: 1}}
+    refute_received {:told, ^ann, %{status: :stored}}
+    assert stored_edits(bob) == %{["uri"] => %{"uri" => "bob"}}
+
+    # What is asked for is tried at once
+    assert stored(ref, alice) == %{["title"] => %{"title" => "Alice"}}
+    assert_receive {:told, ^ann, %{status: :stored}}
   end
 
   test "work on an entry that is gone is refused for good, and the session stops", %{page: page, alice: alice} do
