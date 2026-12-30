@@ -228,7 +228,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     draft = SharedText.draft(socket)
-    copy = SharedText.copy_id(socket)
+    copy = if id = SharedText.copy_id(socket), do: {id, assigns.working_copy}
 
     if draft || copy,
       do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
@@ -270,8 +270,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     case named(socket, token) do
       nil -> is_nil(copy)
-      {_id, _content, ^copy} -> true
-      {id, _content, was} -> id != nil and copy != nil and was != nil and goes_on?(socket, id)
+      {_id, _content, nil} -> is_nil(copy)
+      {_id, _content, {^copy, _revision}} -> true
+      {id, _content, _another} -> id != nil and copy != nil and goes_on?(socket, id)
     end
   end
 
@@ -280,6 +281,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
          %{} = draft <- Drafts.follow(identity(socket), id),
          do: draft.id == held.id or draft.writer == held.writer,
          else: (_ -> false)
+  end
+
+  # The revision a page had open as a working copy
+  defp revision(socket, token) do
+    with {_id, _content, {_copy, revision}} <- named(socket, token), do: revision, else: (_ -> nil)
   end
 
   @doc """
@@ -334,7 +340,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
       left? = open? && not SharedText.writes?(socket, draft)
-      copy = if copy != SharedText.copy_id(socket), do: copy
+      copy = with {copy, _revision} <- copy, do: if(copy != SharedText.copy_id(socket), do: copy)
       %{draft: if(left?, do: draft), copy: copy, created: created, streams: Drafts.streams(identity(socket), id)}
     else
       _ -> nil
@@ -680,9 +686,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp store_apart(socket, {allowed, refused}, actions) do
     {kept, failed} =
       allowed
-      |> Enum.group_by(fn {input, _edits} -> input.of end)
-      |> Enum.split_with(fn {of, typed} ->
-        store_draft(socket, Enum.flat_map(typed, &elem(&1, 1)), of, actions) == :ok
+      |> Enum.group_by(fn {input, _edits} -> {input.of, revision(socket, input.page)} end)
+      |> Enum.split_with(fn {{of, revision}, typed} ->
+        # Not as a `"working_copy"`: that one can't be gone on in
+        payload = if revision, do: %{"actions" => actions, "typed_in" => revision}, else: %{"actions" => actions}
+        store_draft(socket, Enum.flat_map(typed, &elem(&1, 1)), of, payload) == :ok
       end)
 
     inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
@@ -722,9 +730,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  defp store_draft(_socket, [], _of, _actions), do: :ok
+  defp store_draft(_socket, [], _of, _payload), do: :ok
 
-  defp store_draft(socket, edits, of, actions) do
+  defp store_draft(socket, edits, of, payload) do
     if header = SharedText.header(socket) do
       header =
         case of do
@@ -740,8 +748,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       edits =
         for {{address, value, streams}, operation} <- edits |> by_address() |> Enum.with_index(1),
             do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
-
-      payload = %{"actions" => actions}
 
       header =
         Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: payload})

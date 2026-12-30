@@ -15,3 +15,5 @@
 - A working copy you have open in two tabs closes in both when you save it in one, so that the other can't put it back over later changes.
 
 - When the server has lost the unsaved blocks of an entry and can't start on them again, the form says so and doesn't save until it can.
+
+- A recovery copy says when its text was typed in a revision that was open as a working copy.

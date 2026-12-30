@@ -214,6 +214,8 @@ where you left off**. **Review recovery copy** lists the copies, compares each
 with the saved entry and names the fields that have been saved since you changed
 them. You can copy its text or download it as JSON. **Restore recovery copy**
 makes your changes in the editor again and leaves everything else as it is now.
+Text you typed in a revision that was open as a working copy, and that isn't any
+more, says which version it was typed in: restoring puts it in the entry itself.
 **Continue without restoring** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
 another tab or for a colleague isn't offered: it is in that form already. A form

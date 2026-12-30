@@ -410,7 +410,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     # The session of the copy began again without its blocks
     test "shows the entry as a whole when a block field can't get into the copy", c do
-      opened(c)
+      number = opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       drafts(c.ann)
       html = render(c.a)
@@ -418,7 +418,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       kill_live(c.a)
       monitor = Process.monitor(EditSession.whereis(ref))
       assert_receive {:DOWN, ^monitor, _, _, _}
-      {:ok, _, _, _} = EditSession.join_text(ref, user_id: c.ann.id, copy: %{"revision" => 0, "replaced" => []})
+      {:ok, _, _, _} = EditSession.join_text(ref, user_id: c.ann.id, copy: %{"revision" => number, "replaced" => []})
 
       a = in_tab(c)
       typed = typed_offline(html)
@@ -426,13 +426,13 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       assert_push_event(a, "b:alert", %{title: "The revision could not be opened"})
       assert form_assigns(a).working_copy == nil
       assert {title(a), shown_text(a, "two")} == {"Discarded by Ann", "<p>two</p>"}
-      assert_kept_apart(a, typed)
+      assert_kept_apart(a, typed, number)
       assert_nothing_in_the_entry(c)
     end
 
     # Nothing says any more what the copy was
     test "is offered what it typed when the copy is gone and none of it was stored", c do
-      opened(c)
+      number = opened(c)
       html = render(c.a)
       copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
       monitor = Process.monitor(copy)
@@ -443,7 +443,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       a = in_tab(c)
       typed = typed_offline(html)
       page_returns(a, html, "article_form", typed)
-      assert_kept_apart(a, typed)
+      assert_kept_apart(a, typed, number)
       assert title(a) == "Discarded by Ann"
       assert_nothing_in_the_entry(c)
     end
@@ -454,7 +454,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       typed = typed_offline(html)
       hand_typing(c.a, "article_form", typed, html |> form_params("#article_form_form") |> Map.get("__entry_draft"))
       settle(c.a)
-      assert_kept_apart(c.a, typed)
+      assert_kept_apart(c.a, typed, nil)
       assert form_assigns(c.a).working_copy == number
       assert {title(c.a), item(c.a), shown_text(c.a, "three")} == {"Blocks", "Item", "<p>three</p>"}
       assert_nothing_in_the_entry(c)
@@ -477,13 +477,19 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     defp draft_name(view), do: view |> render() |> form_params("#article_form_form") |> Map.get("__entry_draft")
 
-    defp assert_kept_apart(view, typed) do
+    # `revision` is the one it was typed in, when that was no typing in the entry
+    defp assert_kept_apart(view, typed, revision) do
       keys = typed |> Enum.map(& &1["key"]) |> Enum.sort()
       assert_push_event(view, "b:recovery", %{forget: [_ | _] = forgotten, hold: []})
       assert Enum.sort(forgotten) == keys
       view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
       panel = view |> element("[data-testid=draft-panel]") |> render()
       for text <- ["Copy, offline", "Item, offline", "Three, offline"], do: assert(panel =~ text)
+      where = "[data-testid=draft-typed-in]"
+
+      if revision,
+        do: assert(view |> element(where) |> render() =~ "version #{revision}"),
+        else: refute(has_element?(view, where))
     end
   end
 

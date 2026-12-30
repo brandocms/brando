@@ -24823,6 +24823,11 @@ msgstr ""
 msgid "This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded."
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
+msgstr ""
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format

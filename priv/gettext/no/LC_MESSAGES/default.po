@@ -24825,6 +24825,11 @@ msgstr "Denne visningen kunne ikke endres"
 msgid "This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded."
 msgstr "Denne visningen bruker lagret HTML og stilark. Skript, innebygde sider og eksterne ressurser er utelatt."
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
+msgstr "Dette ble skrevet i versjon %{number} mens den var åpen i redigeringen. Gjenoppretter du det, havner det i selve oppføringen."
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
