@@ -255,6 +255,25 @@ test('typing outlives the element, and is sent again with its own stamp', () => 
   assert.equal(buffer.waiting, false)
 })
 
+test('typing whose input has left the page before its push went is sent by itself, once', () => {
+  const main = form()
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => main)
+  const gone = input(block, 'entry_block[block][description]', 'Last keystroke')
+  const text = input(main, 'page[quotes][0][text]', 'In A', { rows: [['id-1']] })
+  const title = input(main, 'page[title]', 'Waits for its push')
+  for (const el of [gone, text, title]) buffer.typed(el, 's:1')
+  assert.equal(buffer.left(), null)
+
+  gone.isConnected = false
+  text.closest('[data-row-key]').dataset.rowKey = 'id-2'
+  const { number, inputs } = buffer.left()
+  assert.deepEqual(inputs.map(({ value }) => value), ['Last keystroke', 'In A'])
+  assert.equal(buffer.left(), null)
+  buffer.stored(number)
+  assert.deepEqual(again(buffer).map(({ value }) => value), ['Waits for its push'])
+})
+
 test('what the server keeps for the editor to look at is let go of here', () => {
   const main = form()
   const buffer = unstored(() => main)

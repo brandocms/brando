@@ -177,6 +177,17 @@ export default function unstored(main, number = counter()) {
     for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
   }
 
+  // `held` in a push of its own
+  const carry = held => {
+    const push = number()
+    const inputs = held.map(([key, entry]) => {
+      entry.sent = push
+      const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
+      return { key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) }
+    })
+    return { number: push, inputs }
+  }
+
   return {
     get waiting() { return entries.size > 0 },
 
@@ -189,7 +200,7 @@ export default function unstored(main, number = counter()) {
       // A row is taken out by a button or a checkbox of its own
       const value = !taken ? valueOf(input) : input.type === 'checkbox' && !input.checked ? [] : [input.value]
       entries.delete(key)
-      entries.set(key, { form, field, rows, list, drawn, name, value, stamp, sent: null })
+      entries.set(key, { input, form, field, rows, list, drawn, name, value, stamp, sent: null })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -225,15 +236,17 @@ export default function unstored(main, number = counter()) {
     // Everything typed, for a page that is back: the numbers so far were a
     // process's that is gone
     again() {
-      const push = number()
       last = 0
-      const inputs = []
-      for (const [key, entry] of entries) {
-        entry.sent = push
-        const { form, field, rows, name, value, stamp, follows, list, drawn } = entry
-        inputs.push({ key, form, field, rows, name, value, stamp, ...(follows && { follows }), ...(list && { list, drawn }) })
-      }
-      return { number: push, inputs }
+      return carry([...entries])
+    },
+
+    // What no push will carry any more: its input was taken out of the page, or
+    // is another row's, before its own went. Null when there is none.
+    left() {
+      const gone = ([key, { input, sent }]) =>
+        sent === null && (input.isConnected === false || placeOf(input)?.key !== key)
+      const held = [...entries].filter(gone)
+      return held.length ? carry(held) : null
     },
 
     // Without a connection nothing is on its way

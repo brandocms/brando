@@ -64,8 +64,7 @@ export default function draftRecovery(hook) {
     push = null
   }
 
-  const send = () => {
-    const { number, inputs } = buffer.again()
+  const send = ({ number, inputs } = buffer.again()) => {
     const sequence = hook.$form.brandoInputRevision
     // Pushed from an empty element: a push locks its element until the reply,
     // and a lock around the block fields drops blocks LiveView adds meanwhile
@@ -140,6 +139,8 @@ export default function draftRecovery(hook) {
     if (!ours(event)) return
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget)
+    const left = buffer.left()
+    if (left) send(left)
     showPending()
     // Another of the editor's tabs takes over editing, and gets what this one
     // has typed: first what a widget still holds back

@@ -173,6 +173,21 @@ test('a page that is back sends what it typed, before and while it was away', t 
   assert.equal(e.unloads(), false)
 })
 
+test('typing in a block that is taken out of the page before its push went is sent when the page next hears', t => {
+  const block = form('block', 'b1')
+  const e = editor(t)
+  const text = input(block, 'entry_block[block][description]', 'b1')
+  e.type(text, 'Sent')
+  const number = Number(e.push(text).get('__entry_push'))
+  e.type(text, 'Sent, and not')
+  text.isConnected = false
+  e.tell({ stored: number })
+  assert.deepEqual(e.again(), [[['entry_block[block][description]', 'Sent, and not']]])
+  assert.equal(e.unloads(), true)
+  e.tell({ stored: e.sent.at(-1).push })
+  assert.equal(e.unloads(), false)
+})
+
 test('what the server keeps elsewhere is let go of', t => {
   const main = form('main')
   const e = editor(t, { main })
