@@ -1270,8 +1270,7 @@ defmodule Brando.Content.Proposals.UndoTest do
       assert is_nil(Repo.get!(Page, created).deleted_at)
       assert status(c.proposal) == "applied"
       # Other tests' pages are announced on the same topic
-      ids = [c.first.id, c.last.id, created]
-      refute_received {:mutation, Page, %{id: id}, _} when id in ids
+      for id <- [c.first.id, c.last.id, created], do: refute_received({:mutation, Page, %{id: ^id}, _})
 
       # And undone once the module is back
       Repo.update_all(from(m in Brando.Content.Module, where: m.id == ^c.last_module.id), set: [deleted_at: nil])
