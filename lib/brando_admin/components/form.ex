@@ -805,7 +805,7 @@ defmodule BrandoAdmin.Components.Form do
       when type in [:gallery, :gallery_video] do
     path = params[:path] || []
     key = params[:row_key] || with({key, _} <- List.last(path_row_keys(socket.assigns.form.source, path)), do: key)
-    gallery = if path == [], do: field, else: {Enum.filter(path, &is_atom/1), saved_row_key(socket, key), field}
+    gallery = if path == [], do: field, else: {Enum.filter(path, &is_atom/1), saved_row_key(socket, path, key), field}
 
     if EntryRows.list?(socket, gallery),
       do: {:ok, deliver_picture(socket, gallery, params)},
@@ -10433,7 +10433,7 @@ defmodule BrandoAdmin.Components.Form do
   #
   # The form keeps them too: an upload that finished while the save ran is
   # already waiting in the LiveView's mailbox, ahead of the message to
-  # `Hooks`, and is delivered naming the new key (`saved_row_key/2`).
+  # `Hooks`, and is delivered naming the new key (`saved_row_key/3`).
   #
   # A note on a field in such a row gets its new key, also one that was written
   # while the row was being saved.
@@ -10445,12 +10445,15 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :saved_row_keys, known)
   end
 
-  defp saved_row_key(socket, key), do: Map.get(socket.assigns[:saved_row_keys] || %{}, key, key)
+  defp saved_row_key(socket, path, key),
+    do: EntryRows.saved_key(socket.assigns[:saved_row_keys], Enum.filter(path, &is_atom/1), key)
 
   # Where the field of an input is in the form. An input in a subform's row
   # knows the row's number (`SubformHelpers.row_forms/1`), not its place, and
   # an upload the place it had, so both say which row it is.
-  defp input_path(socket, path, key) when is_binary(key), do: keyed_row_path(socket, path, saved_row_key(socket, key))
+  defp input_path(socket, path, key) when is_binary(key),
+    do: keyed_row_path(socket, path, saved_row_key(socket, path, key))
+
   defp input_path(_socket, path, _key), do: {:ok, path}
 
   # What an input opens a drawer for

@@ -1115,11 +1115,13 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   @doc """
-  The key each new row of `changeset`, a save's, had, and the one it is stored
-  under (`reserve/2`, `learn_ids/3`): an upload that began in the row names the
-  first. Without the rows of one-to-one fields: a gallery and a `has_one` are
-  both `new-only` while they are new, and the form finds each by its field and
-  that key, saved or not (`row_path/3`).
+  The key each new row of `changeset`, a save's, had, with its list, and the one
+  it is stored under (`reserve/2`, `learn_ids/3`): an upload that began in the
+  row names the first. Two lists can each have a row by one name: a pick of the
+  same thing, a new row of a translation's version. Without the rows of
+  one-to-one fields: a gallery and a `has_one` are both `new-only` while they are
+  new, and the form finds each by its field and that key, saved or not
+  (`row_path/3`).
   """
   def saved_keys(socket, %Changeset{} = changeset) do
     ctx = context(socket)
@@ -1128,7 +1130,19 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
         Rows.spec(ctx, list).cardinality == :many,
         id = reserved(ctx, list, row),
         into: %{},
-        do: {row, "id-#{id}"}
+        do: {{list, row}, "id-#{id}"}
+  end
+
+  @doc """
+  The key that the row `key` is stored under by now, among `saved`
+  (`saved_keys/2`). `fields`, atoms or names, lead to its list.
+  """
+  def saved_key(saved, fields, key) do
+    fields = Enum.map(fields, &to_string/1)
+
+    Enum.find_value(saved || %{}, key, fn {{list, row}, stored} ->
+      if row == key and Enum.map(Registers.shape(list), &to_string/1) == fields, do: stored
+    end)
   end
 
   @doc "What the rows of each list without row ids were called when `changeset` wrote them as `entry`, by address."
