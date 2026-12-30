@@ -378,8 +378,15 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   # What goes to the session is checked as a typed field is. A default is the
   # server's value, so a lock on its input doesn't keep it back.
-  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit),
-    do: if(Rows.unloaded?(ctx, list), do: :refused, else: granted(ctx.grants, rich, edit))
+  defp sharing(ctx, rich, %{key: {_, list, _, _}} = edit) do
+    if Rows.unloaded?(ctx, list) or creator?(ctx, edit), do: :refused, else: granted(ctx.grants, rich, edit)
+  end
+
+  # Whoever puts a picture in is its creator. A browser's event doesn't say who.
+  defp creator?(ctx, %{key: {:leaf, list, _, :creator_id}, source: :input}),
+    do: Rows.spec(ctx, list).schema == GalleryObject
+
+  defp creator?(_, _), do: false
 
   defp granted(grants, rich, %{key: {kind, _, _, _} = key, source: source} = edit) do
     case Grants.access(grants, key) do

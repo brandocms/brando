@@ -245,6 +245,22 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert Enum.count(pictures(b), &(&1 == {reef.id, nil})) == 2
   end
 
+  test "who put a picture in isn't the browser's to say", c do
+    [creator, _, other] = c.users
+    a = open(c.conns.a, c.entry)
+    deliver(a, "u1", hd(c.images))
+    await(fn -> length(keys(a)) == 4 end)
+
+    for index <- ["0", "3"] do
+      path = ~w(article photos gallery_objects) ++ [index, "creator_id"]
+      params = a |> render() |> form_params(@form) |> put_in(path, to_string(other.id)) |> Map.put("_target", path)
+      a |> form() |> render_hook("validate", with_operation(params, a))
+    end
+
+    save(a)
+    assert Enum.map(stored(c.entry), & &1.creator_id) == List.duplicate(creator.id, 4)
+  end
+
   test "two editors' settings of one picture are both kept", c do
     [quay, ferry, _] = c.images
     {a, b} = editors(c)
