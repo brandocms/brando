@@ -562,7 +562,7 @@ defmodule Brando.Revisions do
         if publish? and Map.get(current_entry, :deleted_at), do: Repo.rollback(:in_trash)
 
         guard_trashed_modules!(target_entry, current_entry)
-        if revision && not publish?, do: cancel_pending_activation!(entry_schema, entry_id, revision, user)
+        if revision, do: cancel_pending_activation!(entry_schema, entry_id, revision, publish?, user)
 
         current_entry =
           if restore_missing_block_links!(entry_schema, target_entry),
@@ -847,7 +847,9 @@ defmodule Brando.Revisions do
 
   # Dropping a schedule takes the right to schedule. A revision without one takes
   # what a save does.
-  defp cancel_pending_activation!(entry_schema, entry_id, %{revision: number, scheduled: scheduled?}, user) do
+  defp cancel_pending_activation!(_entry_schema, _entry_id, _revision, true, _user), do: :ok
+
+  defp cancel_pending_activation!(entry_schema, entry_id, %{revision: number, scheduled: scheduled?}, false, user) do
     if scheduled? or Brando.Publisher.revision_job?(entry_schema, entry_id, number) do
       case Brando.Publisher.cancel_scheduled_revision(entry_schema, entry_id, number, user) do
         :ok -> :ok

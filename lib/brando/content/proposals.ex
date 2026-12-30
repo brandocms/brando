@@ -4454,10 +4454,7 @@ defmodule Brando.Content.Proposals do
         {key, Baseline.source(undo, receipt, key, entry, operations)}
       end
 
-    befores = for {key, {:ok, source}} <- sources, do: Map.merge(entries[key], source)
-
-    if Enum.any?(operations, fn op -> Enum.any?(befores, &writes_locked_rows?(op, &1, user)) end),
-      do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
+    refuse_locked_rows!(operations, entries, sources, user)
 
     if Enum.any?(sources, &match?({_key, {:error, {:newer_format, _}}}, &1)),
       do:
@@ -4491,7 +4488,14 @@ defmodule Brando.Content.Proposals do
 
   defp writes_locked?(_op, _user), do: false
 
-  # A locked input in the entry's rows, which `before` has as they were
+  # As above, for the locked inputs in the entries' rows. `sources` say what each had before.
+  defp refuse_locked_rows!(operations, entries, sources, user) do
+    befores = for {key, {:ok, source}} <- sources, do: Map.merge(entries[key], source)
+
+    if Enum.any?(operations, fn op -> Enum.any?(befores, &writes_locked_rows?(op, &1, user)) end),
+      do: Error.fail!(dgettext("content_proposals", "You do not have permission to save this entry."))
+  end
+
   defp writes_locked_rows?(%SetFields{target: {schema, id}, fields: fields}, %schema{id: id} = before, user),
     do:
       LockedFields.writes_held_rows?(EntryFields.params(schema, fields), schema, before) and
