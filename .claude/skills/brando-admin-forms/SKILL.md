@@ -157,9 +157,11 @@ area in [the section map](form-map.md) and grep for the names it lists.
   processed is found by its id (`EntryRows.refresh_media/3`). A row's name is
   its own only in its list (`EntryRows.saved_keys/2`).
   An association whose rows have no `:id` is none of these lists
-  (`Form.Rows.Grants.list?/2`). The form has its rows from the page alone, so
-  they carry no `data-row-key` and are in every event, and the others get them
-  with a save (`rows_without_id_test.exs`). Coverage: `embedded_row_sequences_test.exs`,
+  (`Form.Rows.Grants.unlisted/1`). Its rows go by their place, carry no
+  `data-row-key` and are in every event. The form casts them from an event in
+  the list alone, and only when the page had drawn the rows it has
+  (`hold_lists/3` in Form). The others get them with a save, and the later save
+  has the list whole, after a notice (`rows_without_id_test.exs`). Coverage: `embedded_row_sequences_test.exs`,
   `association_row_sequences_test.exs`, `embed_row_sync_test.exs` and
   `embedded_rows_saved_elsewhere_test.exs` under `test/brando_admin/live`,
   `test/brando/edit_session_rows_test.exs`.

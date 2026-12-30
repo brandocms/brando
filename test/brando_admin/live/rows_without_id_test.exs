@@ -19,8 +19,9 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     users = for _ <- 1..2, do: Users.insert_user(role: :superuser)
     modules = for name <- ~w(One Two Three), do: Factory.insert(:module, name: name, namespace: "ledger")
 
+    # A cast numbers them from 0
     lines =
-      for {{module, label}, n} <- Enum.with_index(Enum.zip(modules, ~w(One Two))),
+      for {{module, label}, n} <- Enum.with_index(Enum.zip(modules, ~w(One Two)), 1),
           do: %LedgerLine{module_id: module.id, label: label, sequence: n}
 
     entry = Repo.insert!(%Ledger{title: "Ledger", lines: lines})
@@ -70,9 +71,9 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     change(view, ["lines", "2", "module_id"], to_string(module.id))
   end
 
-  defp save(view) do
+  defp save(view, params \\ nil) do
     view |> target() |> render_hook("save_redirect_target", %{})
-    view |> element(@form) |> render_submit(view |> params() |> with_operation(view))
+    view |> element(@form) |> render_submit((params || params(view)) |> with_operation(view))
     settle(view)
   end
 
@@ -133,9 +134,7 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
   test "a colleague sees the rows once they are saved", c do
     a = open(c.a, c.entry)
     b = open(c.b, c.entry)
-    add(a)
-    change(a, ["lines", "2", "label"], "Three")
-    change(a, ["lines", "2", "module_id"], to_string(c.module.id))
+    add_line(a, c.module)
     change(b, ["title"], "By B")
     await(fn -> params(a)["ledger"]["title"] == "By B" end)
     assert labels(a) == ["One", "Two", "Three"]
@@ -152,16 +151,121 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
   test "an unsaved row stays when a colleague saves something else", c do
     a = open(c.a, c.entry)
     b = open(c.b, c.entry)
-    add(b)
-    change(b, ["lines", "2", "label"], "Three")
-    change(b, ["lines", "2", "module_id"], to_string(c.module.id))
+    add_line(b, c.module)
 
     change(a, ["title"], "By A")
     save(a)
     await(fn -> params(b)["ledger"]["title"] == "By A" end)
+    refute_push_event(b, "b:alert", %{}, 50)
     assert labels(b) == ["One", "Two", "Three"]
     save(b)
     assert stored(c.entry) == ["One", "Two", "Three"]
+  end
+
+  # Every event has all the rows the page shows, whichever input it is for
+  describe "a colleague's saved row stays when this editor" do
+    setup c do
+      %{view_a: open(c.a, c.entry), view_b: open(c.b, c.entry)}
+    end
+
+    defp colleague_saves(c) do
+      add_line(c.view_a, c.module)
+      save(c.view_a)
+      await(fn -> labels(c.view_b) == ["One", "Two", "Three"] end)
+    end
+
+    defp typed_title(view) do
+      target = ["ledger", "title"]
+      view |> params() |> put_in(target, "By B") |> Map.put("_target", target)
+    end
+
+    test "had typed in another field", c do
+      send_event(c.view_b, typed_title(c.view_b))
+      colleague_saves(c)
+      save(c.view_b)
+      assert stored(c.entry) == ["One", "Two", "Three"]
+    end
+
+    test "types in another field on a page that hasn't drawn it", c do
+      typed = typed_title(c.view_b)
+      colleague_saves(c)
+      send_event(c.view_b, typed)
+      assert labels(c.view_b) == ["One", "Two", "Three"]
+      save(c.view_b)
+      assert stored(c.entry) == ["One", "Two", "Three"]
+      assert Repo.reload!(c.entry).title == "By B"
+    end
+
+    test "types in the list, or saves, on a page that hasn't drawn it", c do
+      drawn = params(c.view_b)
+      target = ["ledger", "lines", "0", "label"]
+      colleague_saves(c)
+      send_event(c.view_b, drawn |> put_in(target, "First") |> Map.put("_target", target))
+      assert labels(c.view_b) == ["One", "Two", "Three"]
+      save(c.view_b, drawn)
+      assert stored(c.entry) == ["One", "Two", "Three"]
+    end
+
+    test "comes back with a page that hasn't drawn it", c do
+      html = render(c.view_b)
+      colleague_saves(c)
+      kill_live(c.view_b)
+      b = open(c.b, c.entry)
+      b |> target() |> render_hook("recover_form", html |> recovery_params(@form) |> with_operation(b))
+      assert labels(b) == ["One", "Two", "Three"]
+      save(b)
+      assert stored(c.entry) == ["One", "Two", "Three"]
+    end
+  end
+
+  test "a change from before the page has drawn a new row leaves the row there", c do
+    view = open(c.a, c.entry)
+    target = ["ledger", "title"]
+    typed = view |> params() |> put_in(target, "Typed") |> Map.put("_target", target)
+    add(view)
+    send_event(view, typed)
+    assert labels(view) == ["One", "Two", ""]
+    assert params(view)["ledger"]["title"] == "Typed"
+  end
+
+  test "unsaved rows come back with the page after a reconnect", c do
+    view = open(c.a, c.entry)
+    add_line(view, c.module)
+    params = view |> render() |> recovery_params(@form) |> with_operation(view)
+    kill_live(view)
+    view = open(c.a, c.entry)
+    view |> target() |> render_hook("recover_form", params)
+    assert labels(view) == ["One", "Two", "Three"]
+    save(view)
+    assert stored(c.entry) == ["One", "Two", "Three"]
+  end
+
+  # There is no telling whose row is which: the later save has the whole list
+  test "two editors who both changed the list are told that the later save wins", c do
+    a = open(c.a, c.entry)
+    b = open(c.b, c.entry)
+    change(b, ["lines", "0", "label"], "By B")
+    add_line(a, c.module)
+    save(a)
+    assert_push_event(b, "b:alert", %{message: "Someone else has saved" <> _}, 5_000)
+    assert labels(b) == ["By B", "Two"]
+    save(b)
+    assert stored(c.entry) == ["By B", "Two"]
+  end
+
+  test "an editor who comes back with changes to a list that was saved meanwhile is told", c do
+    a = open(c.a, c.entry)
+    b = open(c.b, c.entry)
+    change(b, ["lines", "0", "label"], "By B")
+    html = render(b)
+    kill_live(b)
+    add_line(a, c.module)
+    save(a)
+
+    b = open(c.b, c.entry)
+    b |> target() |> render_hook("recover_form", html |> recovery_params(@form) |> with_operation(b))
+    assert_push_event(b, "b:alert", %{message: "Someone else has saved" <> _})
+    assert labels(b) == ["By B", "Two"]
   end
 
   test "rows without any key are added and stored", c do

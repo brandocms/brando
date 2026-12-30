@@ -228,6 +228,29 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   def name_implicit(row, _field), do: row
 
+  @doc """
+  What a page says it shows of a list that the edit session has nothing of
+  (`Rows.Grants.unlisted/1`): the stored rows it was drawn over, which rows
+  there are, and whether its editor has changed them.
+  """
+  def shown_list(%Changeset{data: data, changes: changes} = changeset, field_name) do
+    rows = for row <- changeset |> current_entries(field_name) |> List.wrap(), do: {primary_key(row), row_key(row)}
+    "#{stored_list(data, field_name)}-#{:erlang.phash2(rows)}-#{is_map_key(changes, field_name)}"
+  end
+
+  @doc "The stored rows' part of `shown_list/2`."
+  def stored_list(entry, field_name) do
+    rows = Map.get(entry, field_name)
+    rows = if Ecto.assoc_loaded?(rows), do: List.wrap(rows), else: []
+    rows |> Enum.map(fn %schema{} = row -> Map.take(row, schema.__schema__(:fields)) end) |> :erlang.phash2()
+  end
+
+  defp primary_key(%Changeset{data: data}), do: primary_key(data)
+  defp primary_key(%_{} = row), do: Ecto.primary_key(row)
+
+  @doc "The name of the param that has it (`shown_list/2`)."
+  def shown_list_param(field_name), do: "_shown_#{field_name}"
+
   @doc "Whether `key` is a new row's, which the row renders as its hidden `_key` input."
   def new_key?("new-" <> _), do: true
   def new_key?(_key), do: false

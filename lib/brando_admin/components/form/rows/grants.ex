@@ -44,6 +44,14 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
   @doc "Whether `field`, which a form of `schema` draws, is one of those lists: its rows have an id, or are embedded."
   def list?(schema, field), do: field in row_fields(schema, [field])
 
+  @doc "The associations of `schema` that are none of them, as nothing tells their rows apart."
+  def unlisted(schema) do
+    for field <- schema.__schema__(:associations),
+        %{relationship: :child, related: related} <- [schema.__schema__(:association, field)],
+        related.__schema__(:primary_key) != [:id],
+        do: field
+  end
+
   defp row_fields(schema, drawn) do
     schema.__schema__(:embeds) ++
       Enum.filter(schema.__schema__(:associations), &rows?(schema, &1, drawn)) ++ Rows.galleries(schema)
@@ -220,8 +228,9 @@ defmodule BrandoAdmin.Components.Form.Rows.Grants do
     end
   end
 
+  @doc "The name of the param of `kind`, `:sort_param` or `:drop_param`, of the relation `field`."
   # Plain schemas have no Blueprint relations, and default names
-  defp control_param(schema, field, kind) do
+  def control_param(schema, field, kind) do
     opts =
       case relation(schema, field) do
         %{opts: %{} = opts} -> opts

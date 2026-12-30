@@ -2619,6 +2619,7 @@ defmodule BrandoAdmin.Components.Form do
     blueprint = socket.assigns[:form_blueprint]
     current = socket.assigns.form.source
 
+    {params, held} = hold_lists(params, socket, purpose)
     {params, shared, snapshot} = SharedText.overlay(params, socket, purpose, target)
     {params, rows} = put_rows(params, socket, purpose, snapshot)
     params = lock_rows_for_save(params, schema, blueprint, superuser?, entry, purpose)
@@ -2641,6 +2642,7 @@ defmodule BrandoAdmin.Components.Form do
     |> derive_locked_slugs(entry, params, socket, superuser?)
     |> reapply_owned_assets(owned, current)
     |> EntryRows.dress(rows)
+    |> then(&Enum.reduce(held, &1, fn field, changeset -> keep_field(changeset, current, field) end))
     |> drop_echoes(current, Map.drop(replaced_values(socket), shared), target)
     |> then(fn {changeset, echoed} ->
       # A hidden media input can itself trigger an old validation.
@@ -2649,6 +2651,48 @@ defmodule BrandoAdmin.Components.Form do
       {check_rich_text(changeset, socket, &Brando.RichText.validate_form/2), echoed, snapshot}
     end)
   end
+
+  # A list that no session has (`Rows.Grants.unlisted/1`) is cast from the
+  # page's rows, which are all in every event. Only an event in the list, a page
+  # that comes back with a change in it and the save of one have more in them
+  # than the form drew. Otherwise the form keeps what it has, also when the
+  # page had drawn other rows by then (`SubformHelpers.shown_list/2`).
+  defp hold_lists(params, %{assigns: %{schema: schema, singular: singular, form: form}}, purpose) when is_map(params) do
+    Enum.reduce(Rows.Grants.unlisted(schema), {params, []}, fn field, {params, held} ->
+      controls = for kind <- [:sort_param, :drop_param], do: Rows.Grants.control_param(schema, field, kind)
+      {shown, params} = Map.pop(params, SubformHelpers.shown_list_param(field))
+      list = %{field: field, params: [Atom.to_string(field) | controls], name: "#{singular}[#{field}]", shown: shown}
+
+      if from_page?(purpose, list, form.source),
+        do: {params, held},
+        else: {Map.drop(params, list.params), [field | held]}
+    end)
+  end
+
+  defp hold_lists(params, _, _), do: {params, []}
+
+  defp from_page?({:validate, event, nil, _}, list, current),
+    do: Enum.at(List.wrap(event["_target"]), 1) in list.params and drew_rows?(list, current)
+
+  defp from_page?({:validate, _, _, _}, %{shown: nil}, _), do: true
+
+  defp from_page?({:validate, _, offline, _}, list, _),
+    do: list_part(list.shown, 2..2) == ["true"] or Enum.any?(offline, &String.starts_with?(&1, list.name))
+
+  defp from_page?(_, list, current), do: is_map_key(current.changes, list.field) and drew_rows?(list, current)
+
+  defp drew_rows?(%{shown: nil}, _), do: true
+
+  defp drew_rows?(%{shown: shown, field: field}, current),
+    do: list_part(shown, 0..1) == current |> SubformHelpers.shown_list(field) |> list_part(0..1)
+
+  # The stored rows a page that comes back had drawn its list over
+  defp drawn_over(params, field) do
+    shown = is_map(params) && params[SubformHelpers.shown_list_param(field)]
+    if shown, do: shown |> list_part(0..0) |> hd() |> String.to_integer()
+  end
+
+  defp list_part(shown, range), do: shown |> String.split("-") |> Enum.slice(range)
 
   # The lists of the form in place of the ones the browser posted.
   # A save takes the rows it collected from the session.
@@ -4320,6 +4364,7 @@ defmodule BrandoAdmin.Components.Form do
     changed = Enum.filter(taken, &(field_value(previous, &1) != field_value(changeset, &1)))
     replaced = Enum.reduce(changed, replaced_values(socket), &replace_value(&2, previous, changeset, &1))
     kept_relations = Map.take(socket.assigns[:updated_entry_assocs] || %{}, kept)
+    socket = tell_of_lists(socket, changeset, entry, &SubformHelpers.stored_list(previous.data, &1))
     socket = socket |> assign_read_entry(entry) |> SharedText.refresh()
 
     # The rows, on the ones stored now
@@ -4443,13 +4488,27 @@ defmodule BrandoAdmin.Components.Form do
     values ++ belongs_to ++ unshared_lists(previous)
   end
 
-  # The lists with changes that only this form has: their rows have no id to be
-  # told by (`Rows.Grants.list?/2`), so no session holds them.
-  defp unshared_lists(%Changeset{data: %schema{}, changes: changes}) do
-    for {field, _} <- changes,
-        match?(%{relationship: :child}, schema.__schema__(:association, field)),
-        not Rows.Grants.list?(schema, field),
-        do: field
+  # The lists with changes that only this form has: no session holds them
+  defp unshared_lists(%Changeset{data: %schema{}, changes: changes}),
+    do: Enum.filter(Rows.Grants.unlisted(schema), &is_map_key(changes, &1))
+
+  # Nothing tells the rows of such a list apart, so when both editors have
+  # changed it the later save has it whole. `before` gives the stored rows
+  # that this editor's were drawn over (`SubformHelpers.stored_list/2`).
+  defp tell_of_lists(socket, changeset, entry, before) do
+    case Enum.filter(unshared_lists(changeset), &(before.(&1) not in [nil, SubformHelpers.stored_list(entry, &1)])) do
+      [] ->
+        socket
+
+      fields ->
+        message =
+          gettext(
+            "Someone else has saved changes to %{fields}, which you have changed too. If you save now, your rows replace theirs. Reload the page to see what they saved.",
+            fields: Enum.map_join(fields, ", ", &Brando.Utils.humanize(to_string(&1)))
+          )
+
+        push_event(socket, "b:alert", %{title: gettext("Notice"), message: message, type: "error"})
+    end
   end
 
   defp owner_key(%Changeset{data: %schema{}}, field), do: schema.__schema__(:association, field).owner_key
@@ -11171,6 +11230,10 @@ defmodule BrandoAdmin.Components.Form do
     }
 
     socket = if recovery?, do: socket, else: take_local_edit(socket, previous, changeset, echoed, target, entry_params)
+
+    socket =
+      if recovery?, do: tell_of_lists(socket, changeset, entry_or_default, &drawn_over(entry_params, &1)), else: socket
+
     revealed = SharedText.accept(snapshot, changeset, edit)
 
     changeset =

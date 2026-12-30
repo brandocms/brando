@@ -82,7 +82,8 @@ defmodule BrandoAdmin.Components.Form.Subform do
     keyed? = Grants.list?(field.form.data.__struct__, field.field)
     drawn = SubformHelpers.row_forms(before, keyed?)
     rows = SubformHelpers.row_forms(field, keyed?)
-    same? = Enum.map(drawn, &SubformHelpers.row_number/1) == Enum.map(rows, &SubformHelpers.row_number/1)
+    numbers = &Enum.map(&1, fn row -> SubformHelpers.row_number(row) end)
+    same? = numbers.(drawn) == numbers.(rows) and (keyed? or shown(before) == shown(field))
     send_update(__MODULE__, id: id, edited: field, same_rows?: same?)
 
     if same? do
@@ -93,6 +94,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
   end
 
   defp row_id(id, row), do: "#{id}-row-#{SubformHelpers.row_number(row)}"
+  defp shown(%{form: form, field: name}), do: SubformHelpers.shown_list(form.source, name)
 
   # Transformer rendering has been moved to BrandoAdmin.Components.Form.Transformer
 
@@ -195,6 +197,12 @@ defmodule BrandoAdmin.Components.Form.Subform do
                   read_generation={@read_generation}
                 />
                 <input type="hidden" name={"#{@heading.form.name}[#{@drop_param}][]"} />
+                <input
+                  :if={@shown}
+                  type="hidden"
+                  name={"#{@heading.form.name}[#{SubformHelpers.shown_list_param(@subform.name)}]"}
+                  value={@shown}
+                />
               </div>
             </div>
           </div>
@@ -370,7 +378,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
 
   defp assign_rows(%{assigns: %{field: field, keyed?: keyed?}} = socket) do
     rows = SubformHelpers.row_forms(field, keyed?)
-    assign(socket, rows: rows, empty_subform_fields: rows == [])
+    assign(socket, rows: rows, shown: if(not keyed?, do: shown(field)), empty_subform_fields: rows == [])
   end
 
   # The list's field for what is drawn around the rows, kept while that is the
