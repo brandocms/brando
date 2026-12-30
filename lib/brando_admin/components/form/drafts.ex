@@ -31,6 +31,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias Brando.Drafts.RecoveryDraft
   alias Brando.Drafts.Restore
   alias Brando.EditSession.Recovery
+  alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.DraftOffer
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
@@ -517,7 +518,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       form = to_string(socket.assigns.form_blueprint.name)
 
       edits =
-        for {{address, value, streams}, operation} <- Enum.with_index(edits, 1),
+        for {{address, value, streams}, operation} <- edits |> by_address() |> Enum.with_index(1),
             do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
 
       header =
@@ -529,6 +530,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       end
     else
       :error
+    end
+  end
+
+  # A block is one edit, whatever was typed in it
+  defp by_address(edits) do
+    for {address, same} <- Enum.group_by(edits, &elem(&1, 0)) do
+      Enum.reduce(same, fn {_address, value, streams}, {_same, held, known} ->
+        {address, BlockField.Recovery.join(held, value), Map.merge(known, streams)}
+      end)
     end
   end
 

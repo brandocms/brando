@@ -211,6 +211,27 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert page |> saved() |> Map.new() |> Map.take(Map.keys(typed)) == typed
   end
 
+  test "typing in two fields of a block that is gone by then is offered, all of it", c do
+    page = page_of(c.current_user, c.body, 2)
+    view = open(c.conn, page)
+    [uid | _] = uids(view)
+    html = leave(view, page, :restart)
+    page |> rows() |> Enum.find(&(&1.block.uid == uid)) |> Repo.delete!()
+
+    view = open(c.conn, page)
+    refute uid in uids(view)
+
+    typed =
+      for {path, text} <- [{text_path(), "<p>Offline text</p>"}, {~w(entry_block block description), "Offline note"}],
+          do: typed_in_block(html, uid, "blocks", path, text)
+
+    page_returns(view, html, "page_form", typed)
+    view |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    offered = view |> element("[data-testid=draft-panel]") |> render()
+    assert offered =~ "Offline text"
+    assert offered =~ "Offline note"
+  end
+
   # The page of an editor who loses the connection, as it was. A colleague's
   # page keeps the session, or it dies when it has stored the work.
   defp leave(view, page, back) do

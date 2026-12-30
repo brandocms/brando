@@ -9111,7 +9111,7 @@ defmodule BrandoAdmin.Components.Form do
       event = TypedInput.event(input, socket.assigns.singular)
       {:noreply, socket} = event |> with_shown(socket) |> validate(socket, false)
       socket = keep_unposted(socket, shown, hd(input.path))
-      if typed_in?(socket, address, input), do: {socket, apart}, else: {socket, typed_edit(input) ++ apart}
+      if typed_in?(socket, address, input), do: {socket, apart}, else: {socket, apart ++ typed_edit(input)}
     end
   end
 

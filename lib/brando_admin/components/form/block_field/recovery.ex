@@ -453,6 +453,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     apart(field, uid, page_address(block_path(input.path), List.wrap(input.rows)), input, %{})
   end
 
+  @doc "What `apart` gave for one input and for a later one in the same block, as one value."
+  @spec join(map(), map()) :: map()
+  def join(%{"fields" => earlier, "module" => module} = held, %{"fields" => later} = value) do
+    typed = Enum.map(later, & &1["at"])
+    fields = Enum.reject(earlier, &(&1["at"] in typed)) ++ later
+    %{held | "fields" => fields, "module" => if(module == %{}, do: value["module"], else: module)}
+  end
+
+  def join(_held, value), do: value
+
   # A root's inputs are in its entry block's
   defp block_path(["block" | [_ | _] = path]), do: path
   defp block_path(path), do: path
