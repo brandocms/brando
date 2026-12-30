@@ -234,6 +234,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert again.diffs == %{}
     end
 
+    test "one that took the place of a saved one with its name has what it held" do
+      rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
+      state = state(rows, [{list([@one, @two], [{nil, "r1", "From before"}, @two]), by(@ann)}])
+      {state, []} = rows |> stored(state, @ann) |> again(rows)
+      assert cells(state) == [{1, "From before"}, {2, nil}]
+    end
+
     test "one that has been saved since is not added a second time" do
       rows = [entry_block("a", 1, table_rows: [row(@one)])]
       state = state(rows, [{list([@one], [@one, @new]), by(@ann)}])

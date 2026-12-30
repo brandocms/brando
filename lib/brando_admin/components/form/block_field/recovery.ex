@@ -682,10 +682,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     fields = Enum.map(fields, &%{&1 | "at" => address(&1, stored)})
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     shown = with_changes(stored, diff(now, uid))
-    fields = Enum.flat_map(fields, &in_row(&1, saved, shown))
+    was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
+    fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
     {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown) and not overtaken?(&1, stored, marks, ctx)))
     diff = Enum.reduce(kept, %{}, &(&2 |> put_part(&1["at"], load(&1)) |> put_kind(&1)))
-    was = for %{"was" => was, "at" => at} <- kept, into: %{}, do: {at, was}
     parts = Map.new(kept, &{&1["at"], []})
 
     ops =
@@ -709,19 +709,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp with_changes(_was, now), do: now
 
-  # A row somebody else has changed something in comes with that before it is
-  # put back whole. What it holds is put in it then.
-  defp in_row(%{"at" => address, "value" => value} = field, saved, shown) do
-    with true <- is_tuple(List.last(address)) and Ops.fetch_part(saved, address) == :error,
-         {:ok, %{} = row} <- Ops.fetch_part(shown, address) do
-      for {at, value} <- leaves(value, row), do: %{field | "at" => address ++ at, "value" => value}
+  # A row that was added can be there: somebody else has changed something in
+  # it, and that is back before it, or it took the place of a saved one with its
+  # name, as the ones of a revision do. What it holds is put in that then.
+  defp in_row(%{"at" => address, "value" => value, "base" => base} = field, saved, shown, known) do
+    with true <- is_tuple(List.last(address)),
+         {:ok, %{} = row} <- Ops.fetch_part(shown, address),
+         was = saved_part(saved, address),
+         true <- was == nil or replaced?(address, known) do
+      same? = was != nil and checksum(address, was) == base
+
+      for {at, value} <- leaves(value, row), at = address ++ at do
+        base = if same?, do: checksum(at, saved_part(saved, at)), else: base
+        %{field | "at" => at, "value" => value, "base" => base}
+      end
     else
       _ -> [field]
     end
   end
 
+  defp replaced?(address, known) do
+    {{key, name}, above} = List.pop_at(address, -1)
+    known |> Map.get(above ++ [key], []) |> Enum.any?(&Ops.same_item?(&1, name))
+  end
+
+  defp leaves(same, same), do: []
+
   defp leaves(%{} = value, %{} = row) do
-    for {key, value} <- Map.drop(value, ["id", "uid", "sync_uid", "key"]), {at, value} <- leaves(value, row[key]) do
+    for {key, value} <- Map.drop(value, ["key" | Ops.not_input()]), {at, value} <- leaves(value, row[key]) do
       {[key | at], value}
     end
   end

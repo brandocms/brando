@@ -326,7 +326,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert_redirect(c.a)
     assert [draft] = drafts(c.ann)
     assert %{["title"] => %{"title" => "By Ann"}} = edits(draft)
-    assert %{"hers" => %{"fields" => [hers]}, "his" => %{"fields" => [his]}} = stored_blocks(c.ann)
+    # What only a slot has is emptied with the pick
+    [[hers], [his]] =
+      for uid <- ~w(hers his), do: Enum.reject(stored_blocks(c.ann)[uid]["fields"], &is_nil(&1["value"]))
 
     assert %{"at" => [_ref, "data", "data", "allowed_types"], "kind" => "gallery", "value" => ["image", "video"]} = hers
     assert %{"at" => [_ref, "data", "data", "alt"], "kind" => "picture", "value" => "Ann in his"} = his
