@@ -232,17 +232,17 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   # The field's changeset makes two columns of its options (`Brando.Forms.Field.Normalize`),
   # and takes them all as rows. One that is gone comes last.
   defp option(input, column, row, [_index, name]) do
-    {was, typed} = {List.last(input.rows), input.value}
+    was = List.last(input.rows)
+    typed = input.value
     values = column.(:option_values) || []
 
     change = fn [values, labels] ->
       options =
-        for value <- Enum.uniq(values ++ [was]) do
-          label = (labels || %{})[value] || ""
-          if value != was, do: {value, label}, else: if(name == "value", do: {typed, label}, else: {value, typed})
-        end
+        for value <- Enum.uniq(values ++ [was]),
+            {value, _label} = option <- [typed_option({value, (labels || %{})[value] || ""}, was, name, typed)],
+            value != "",
+            do: option
 
-      options = Enum.reject(options, &match?({"", _label}, &1))
       [Enum.map(options, &elem(&1, 0)), Map.new(options)]
     end
 
@@ -261,6 +261,10 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       column?: false
     })
   end
+
+  defp typed_option({was, label}, was, "value", typed), do: {typed, label}
+  defp typed_option({was, _label}, was, _name, typed), do: {was, typed}
+  defp typed_option(option, _was, _name, _typed), do: option
 
   # `held` is what each address has, and `change` what the input makes of that
   defp put_change(input, held, change) do

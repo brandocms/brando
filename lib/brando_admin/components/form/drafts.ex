@@ -664,8 +664,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         for {{address, value, streams}, operation} <- edits |> by_address() |> Enum.with_index(1),
             do: %Brando.Drafts.RecoveryEdit{address: address, value: value, operation: operation, streams: streams}
 
-      actions = for name <- actions, Enum.any?(edits, &(&1.address == [name])), do: name
-      payload = if actions == [], do: %{}, else: %{"actions" => actions}
+      payload = %{"actions" => actions}
 
       header =
         Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: payload})
