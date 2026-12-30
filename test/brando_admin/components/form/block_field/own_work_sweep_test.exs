@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #     stores of them, whoever puts theirs back first. What was in a block, or
   #     in a row of one, when somebody took it out is in the others' drafts, as if
   #     it were there, and comes back with it or is refused;
+  #   * a new block that was saved since is made as its draft has it, or refused;
   #   * what a save leaves is all of it, less what was stored, also when that is
   #     some of the blocks, or a working copy with changes of its own.
   #
@@ -105,11 +106,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       moves: [],
       binned: %{},
       rows_lost: [],
+      half: base,
       log: [],
       accounts: accounts
     }
 
-    Enum.reduce(1..@changes, start, &change(c, &1, &2))
+    Enum.reduce(1..@changes, start, fn n, state ->
+      state = change(c, n, state)
+      if n == div(@changes, 2), do: %{state | half: state.ops}, else: state
+    end)
   end
 
   defp change(c, n, state) do
@@ -530,7 +535,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       state.rows_lost,
       rows_out_problems(c, state),
       if(rem(run, 4) == 0, do: save_problems(c, state), else: []),
-      if(rem(run, 4) == 2, do: replaced_problems(c, state), else: [])
+      if(rem(run, 4) == 2, do: replaced_problems(c, state), else: []),
+      if(length(state.accounts) == 1, do: saved_early_problems(c, state), else: [])
     ]
 
     changes = state.log |> Enum.reverse() |> Enum.map(&inspect(&1, limit: 12, printable_limit: 200))
@@ -749,6 +755,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {ops, refused} != {[], []},
         do: "saved, #{who}'s new #{uid} still gives #{inspect({ops, refused}, limit: 30)}"
   end
+
+  # A new block that was saved after half of the changes, by a save nobody heard
+  # of, is made as it was left, or its draft is refused
+  defp saved_early_problems(c, %{accounts: [who]} = state) do
+    rows = with(:invalid <- store(c, state.half), do: [])
+    there = Ops.from_entry_blocks(rows)
+
+    for {uid, %{"inserted" => _} = value} <- stored(work(c, state, state.ops), who),
+        Ops.known?(there, uid),
+        {back, []} <- [put_back([{who, %{uid => value}}], rows, there)],
+        leaves = leaves(%{c | rows: rows}, back),
+        do: differ("saved early, the new #{uid} is made again", of_block(leaves, uid), of_block(state.was, uid))
+  end
+
+  defp of_block(leaves, uid), do: Map.filter(leaves, fn {{at, address}, _value} -> at == uid and address != :parent end)
 
   defp some_of(ops) do
     for({uid, diff} <- ops.diffs, diff != %{}, :rand.uniform(2) == 1, do: uid)

@@ -2533,7 +2533,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     had = Authors.from_block(had)
 
     bins =
-      for {address, new?} <- taken_rows(was, now, []), reduce: bins do
+      for {address, new?} <- taken_rows(was, now), reduce: bins do
         bins ->
           # What an outer row's remover had in this one goes with that
           bins = Map.new(bins, fn {at, bin} -> {at, if(Authors.under?(at, address), do: without(bin, by), else: bin)} end)
@@ -2548,8 +2548,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp as_it_was?(%{diff: diff, marks: marks}, now),
     do: Enum.all?(marks, fn {part, _} -> fetch_part(now, part) == fetch_part(diff, part) end)
 
-  # The rows `was` has that `now` hasn't, in the lists it has, and whether each
-  # is a new one
+  @doc "Where `was` has rows that `now` hasn't, in the lists that has, and whether each is a new one."
+  @spec taken_rows(params(), params()) :: [{[Authors.step()], new? :: boolean()}]
+  def taken_rows(was, now), do: taken_rows(was, now, [])
+
   defp taken_rows(%{} = was, now, above) when not is_struct(was) and (is_map(now) or is_nil(now)) do
     for {key, value} <- was, is_nil(now) or is_map_key(now, key), row <- taken_rows(value, now[key], key, above), do: row
   end

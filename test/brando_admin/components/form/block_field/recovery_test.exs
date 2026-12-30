@@ -446,6 +446,56 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [%{"id" => 7, "data" => %{"type" => "text", "data" => %{"text" => "Later"}}}] = block["refs"]
       assert [%{"sync_uid" => "new"}] = block["table_rows"]
     end
+
+    # Its table, which was saved with both rows, and what was done to it after that
+    defp with_table(c, ops) do
+      set = &{:set_field, "n", ["block", "table_rows"], {:list, params(&1), params(&2)}, nil}
+      unsaved = for {_id, sync_uid, value} <- [@one, @two], do: {nil, sync_uid, value}
+      made = [c.inserted, {set.([], unsaved), by(@ann, 2)} | ops.(set, unsaved)]
+      saved = List.update_at(c.saved, 1, &put_in(&1.block.table_rows, Enum.map([@one, @two], fn row -> row(row) end)))
+      {stored(c.rows, state(c.rows, made), @ann), saved}
+    end
+
+    test "is refused while it has a row that was taken out after that", c do
+      {values, saved} = with_table(c, fn set, [one, two] -> [{set.([one, two], [one]), by(@ann, 3)}] end)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: true)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann)
+
+      # All of them
+      {values, saved} = with_table(c, fn set, rows -> [{set.(rows, []), by(@ann, 3)}] end)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann)
+    end
+
+    test "has its rows in the order they were given after that", c do
+      {values, saved} = with_table(c, fn set, rows -> [{set.(rows, Enum.reverse(rows)), by(@ann, 3)}] end)
+      assert {[], ["n"]} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: true)
+      {state, []} = again(values, saved)
+      {:ok, %{"block" => %{"table_rows" => rows}}} = Ops.materialize_root(state, "n")
+      assert Enum.map(rows, & &1["id"]) == [2, 1]
+    end
+
+    test "goes where it was moved after that", c do
+      values = stored(c.rows, state(c.rows, [c.inserted, {{:move, "n", 0}, by(@ann, 2)}]), @ann)
+      assert {[], ["n"]} = Recovery.restore(values, c.saved, state(c.saved, []), account: @ann, unasked: true)
+      {state, []} = again(values, c.saved)
+      assert state.order == ["n", "a"]
+      assert {[], []} = Recovery.restore(values, Enum.reverse(c.saved), state(Enum.reverse(c.saved), []), account: @ann)
+    end
+
+    test "is not refused for a row a colleague had in it", c do
+      {values, saved} =
+        with_table(c, fn set, [one, two] = rows -> [{set.(rows, [one, {nil, "bobs", "Bob"}, two]), by(@bob)}] end)
+
+      saved =
+        List.update_at(
+          saved,
+          1,
+          &put_in(&1.block.table_rows, Enum.map([@one, {3, "bobs", "Bob"}, @two], fn row -> row(row) end))
+        )
+
+      for unasked <- [false, true],
+          do: assert({[], []} = Recovery.restore(values, saved, state(saved, []), account: @ann, unasked: unasked))
+    end
   end
 
   describe "rows somebody has taken out of a block" do
