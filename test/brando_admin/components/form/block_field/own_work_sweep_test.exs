@@ -462,19 +462,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     for drafts <- Enum.uniq([drafts, Enum.reverse(drafts)]) do
       what = "the drafts of #{Enum.map_join(drafts, ", then ", &elem(&1, 0))}"
+      {back, refused} = put_back(drafts, c.rows, state.base)
+      moved? = length(drafts) == 1 and places(back) != places(state.ops)
 
-      case put_back(drafts, c.rows, state.base) do
-        {back, []} ->
-          moved =
-            if length(drafts) == 1 and places(back) != places(state.ops),
-              do: ["#{what}: #{inspect(places(back))}"],
-              else: []
-
-          differ(what, leaves(c, back), state.was) ++ moved
-
-        {_back, refused} ->
-          "#{what} have no place for #{inspect(refused)}"
-      end
+      [
+        differ(what, leaves(c, back), state.was),
+        for(uid <- refused, do: "#{what} have no place for #{inspect(uid)}"),
+        if(moved?, do: "#{what} give #{inspect(places(back))}", else: [])
+      ]
     end
   end
 
