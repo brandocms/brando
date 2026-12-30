@@ -340,6 +340,8 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
 
   defp seed(form), do: %{ref: make_ref(), form: form}
 
+  defp at_revision(form, rev),
+    do: put_in(form.source.params, %{"_rows_rev" => rev}) |> Map.put(:params, %{"_rows_rev" => rev})
 
   defp draw(assigns, prints \\ Diff.new_fingerprints(), components \\ Diff.new_components()) do
     socket = assign(%Socket{}, assigns)
@@ -356,6 +358,19 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
       {diff, components} = Diff.update_component(%Socket{}, components, {{module, id}, assigns})
       {Jason.encode!(diff), components}
     end)
+  end
+
+  test "an edit that draws the fields again patches the page's revision after them" do
+    inputs = [input(:title, &site_input/1)]
+    before = at_revision(page(title: "Old"), 101)
+    seed = seed(before)
+    {_, _, components} = draw(%{inputs: inputs, seed: seed})
+
+    updates = edit(inputs, seed, before, at_revision(page(title: "Typed"), 102))
+    assert {[fields, revision], _} = apply_updates(updates, components)
+    assert fields =~ "Site title Typed"
+    refute fields =~ "102"
+    assert revision =~ "102"
   end
 
   defp document(titles, attrs \\ []) do
@@ -382,6 +397,18 @@ defmodule BrandoAdmin.Components.Form.FieldUpdatesTest do
     # The fields aren't drawn for it
     assert {[patch], _} = updates |> Enum.filter(&match?({Select, _, _}, &1)) |> apply_updates(components)
     assert patch =~ "Renamed"
+  end
+
+  test "an edit queued before a save puts back neither the older revision nor the older options" do
+    before = at_revision(document(["Old"], title: "0"), 101)
+    seed = seed(before)
+    {_, prints, components} = draw(%{inputs: [row_select()], seed: seed})
+    late = edit([row_select()], seed, before, at_revision(document(["Typed"], title: "0"), 102))
+    saved = seed(at_revision(document(["Saved"], title: "0"), 103))
+    {_, _, components} = draw(%{inputs: [row_select()], seed: saved}, prints, components)
+
+    {patches, _} = apply_updates(late, components)
+    refute Enum.join(patches) =~ ~r/102|Typed/
   end
 
   describe "an edit in a subform's row" do

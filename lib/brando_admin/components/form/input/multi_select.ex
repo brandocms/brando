@@ -296,8 +296,11 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   # Only the rows of a list in the form have changed (`Form.Fields`). The
   # options can be made of them.
-  def update(%{action: :take_form, field: field}, socket),
-    do: {:ok, socket |> assign(:field, field) |> update_input_options(false)}
+  def update(%{action: :take_form, field: field}, socket) do
+    if Options.overtaken?(socket, field),
+      do: {:ok, socket},
+      else: {:ok, socket |> assign(:field, field) |> update_input_options(false)}
+  end
 
   def update(assigns, socket) do
     opening? = assigns[:open] == true and !socket.assigns.open

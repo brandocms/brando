@@ -26,14 +26,20 @@ defmodule BrandoAdmin.Components.Form.Fields do
   the row patched, an edit in it doesn't make the browser go through its list
   and all the fields around that. All of it is sent at once, so the page has
   it with the next thing it asks for.
+
+  Each of them is a patch of its own, and the browser can send something
+  between two of them. So the revision, which says what the page shows
+  (`Rows.Page`), goes last: under an older one, what is new on the page is
+  only sent again. Under a newer one, what is old on it would be this
+  editor's edit.
   """
   def send_edit(id, ref, before, form, tabs) do
     before = put_drawn(before, ref)
     form = put_drawn(form, ref)
     send_update(__MODULE__, id: id, ref: ref, form: form)
-    send_update(Rows.Page, id: "#{id}-rows", form: form)
 
     for input <- inputs(tabs), do: send_edit(input, before, form)
+    send_update(Rows.Page, id: "#{id}-rows", edited: form)
     :ok
   end
 
@@ -55,10 +61,14 @@ defmodule BrandoAdmin.Components.Form.Fields do
   defp inputs(tabs),
     do: for(tab <- tabs, %{fields: inputs} <- tab.fields, %{name: name} = input when name != nil <- inputs, do: input)
 
+  # A later parent render still carries the last synchronous seed.
+  def update(%{seed: %{ref: ref}} = assigns, %{assigns: %{ref: ref}, private: %{latest: latest}} = socket),
+    do: {:ok, socket |> assign(Map.delete(assigns, :seed)) |> assign(:form, latest)}
+
   def update(%{seed: %{ref: ref, form: form}} = assigns, socket) do
-    # A later parent render still carries the last synchronous seed.
-    form = if socket.assigns[:ref] == ref, do: socket.private.latest, else: put_drawn(form, ref)
-    {:ok, socket |> assign(Map.delete(assigns, :seed)) |> assign(ref: ref, form: form) |> put_private(:latest, form)}
+    form = put_drawn(form, ref)
+    assigns = assigns |> Map.delete(:seed) |> Map.merge(%{ref: ref, form: form, seeded: form})
+    {:ok, socket |> assign(assigns) |> put_private(:latest, form)}
   end
 
   def update(%{ref: ref, form: form}, %{assigns: %{ref: ref} = assigns, private: %{latest: latest}} = socket) do
@@ -97,7 +107,7 @@ defmodule BrandoAdmin.Components.Form.Fields do
   def render(assigns) do
     ~H"""
     <div id={"#{@id}-fields"} style="display: contents">
-      <.live_component module={Rows.Page} id={"#{@id}-rows"} form={@form} />
+      <.live_component module={Rows.Page} id={"#{@id}-rows"} form={@seeded} />
       <MetaDrawer.render
         :if={@has_meta?}
         id={"#{@id}-meta-drawer"}

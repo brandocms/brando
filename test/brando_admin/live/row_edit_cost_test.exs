@@ -86,6 +86,43 @@ defmodule BrandoAdmin.RowEditCostTest do
     end
   end
 
+  # A browser can save, or be saved from, between two patches. The revision
+  # says that it has the rows as they were then: what it posts that is
+  # another's is no edit of its own. With an older one it is the same text again.
+  test "the page has a row as it is now before the revision that says so" do
+    [a, b] = editors(3)
+    edit(:type, a)
+    await(fn -> labels(b) == labels(a) end)
+    for view <- [a, b], do: settle(view)
+
+    revision = &cid_of(&1, ~s(input[name="_rows_rev"]))
+    row = &cid_of(&1, ~s(input[value="#{Enum.at(labels(&1), 1)}"]))
+    drawn = for view <- [a, b], do: [row.(view), revision.(view)]
+
+    for view <- [a, b], do: :erlang.trace(browser(view), true, [:receive])
+    edit(:type, a)
+    await(fn -> labels(b) == labels(a) end)
+    for view <- [a, b], do: settle(view)
+
+    for {view, drawn} <- Enum.zip([a, b], drawn) do
+      :erlang.trace(browser(view), false, [:receive])
+      assert Enum.filter(patched(browser(view)), &(&1 in drawn)) == drawn
+    end
+  end
+
+  # The components that `pid`'s patches are about, one patch after another
+  defp patched(pid) do
+    receive do
+      {:trace, ^pid, :receive, %{payload: %{diff: diff}}} -> cids(diff) ++ patched(pid)
+      {:trace, ^pid, :receive, %{event: "diff", payload: diff}} -> cids(diff) ++ patched(pid)
+      {:trace, ^pid, :receive, _} -> patched(pid)
+    after
+      0 -> []
+    end
+  end
+
+  defp cids(diff), do: diff |> Map.get(:c, %{}) |> Map.keys()
+
   defp size(%Phoenix.Socket.Message{event: "diff", payload: diff}), do: diff |> Jason.encode!() |> byte_size()
   defp size(%Phoenix.Socket.Reply{payload: %{diff: diff}}), do: diff |> Jason.encode!() |> byte_size()
   defp size(_), do: 0
