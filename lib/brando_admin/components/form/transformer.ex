@@ -25,6 +25,8 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   | is unknown: the form has mounted again | nowhere | the row that travels with it (`row_key`) gets it. If that is gone, it stays in the library. Without one it adds a row | an alert | |
 
   The editor is told of a file that stays in the library (`left_in_library/2`).
+  An image the library had already, chosen over the upload, takes its place in a
+  card that still shows it.
 
   A row's name is the same before and after its first save, its key is not
   (`SubformHelpers.row_name/1`).
@@ -164,6 +166,17 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   # since is in the entry's document, where `drop_uploads/2` put it. Returns
   # why the file is in no row, nil when nothing keeps it out, and the socket.
   defp deliver(socket, _, nil, _), do: {nil, socket}
+
+  # The library had the file already, and its image takes the upload's place in
+  # the card that still shows the upload ("Use existing" in the upload manager)
+  defp deliver(socket, %{expected_asset_id: uploaded} = delivery, asset_field, asset) when not is_nil(uploaded) do
+    item = find_row(socket, delivery[:row_key] || EntryRows.upload_key(delivery[:ref]))
+    shown = item && Map.get(item.entry, :"#{asset_field}_id")
+
+    if item && Brando.Uploads.AssetIntent.current_selection?(uploaded, shown),
+      do: {nil, socket |> keep_media(asset) |> put_replacement(item.key, delivery[:ref], asset_field, asset)},
+      else: {nil, socket}
+  end
 
   defp deliver(socket, delivery, asset_field, asset) do
     socket = keep_media(socket, asset)

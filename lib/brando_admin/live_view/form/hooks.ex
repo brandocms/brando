@@ -777,7 +777,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       event: "upload_complete",
       asset: image,
       ref: Map.get(target, "ref"),
-      row_key: Map.get(target, "row_key")
+      row_key: Map.get(target, "row_key"),
+      expected_asset_id: Map.get(target, "expected_asset_id")
     )
 
     # Subscribing is only half of it — the processed struct still needs somewhere
