@@ -165,6 +165,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:tab_release, nil)
      # What a page that is back brings, until the blocks are there
      |> assign(:returned, nil)
+     |> assign(:page_content, nil)
      |> assign(:typed_waiting, nil)
      |> assign(:typed_in_blocks, nil)
      |> assign(:translation, nil)
@@ -1496,14 +1497,10 @@ defmodule BrandoAdmin.Components.Form do
   defp tab_access_copies(socket, message, changed?) do
     cond do
       Map.has_key?(message, :handover) ->
-        socket
-        |> take_handed_copy(message.handover)
-        |> take_typing((message.handover || %{})[:inputs] || [])
-        |> Drafts.refresh()
+        socket |> take_handed(message.handover, &take_handed_copy/2) |> Drafts.refresh()
 
       Map.has_key?(message, :late_handover) ->
-        inputs = (message.late_handover || %{})[:inputs] || []
-        socket |> take_typing(inputs) |> Drafts.refresh()
+        socket |> take_handed(message.late_handover, fn socket, _handover -> socket end) |> Drafts.refresh()
 
       changed? ->
         # the recovery state shows or hides the drafts on offer
@@ -5610,12 +5607,14 @@ defmodule BrandoAdmin.Components.Form do
 
   # What the page has typed that it hasn't heard is stored: it is back after a
   # lost connection, or another of the editor's tabs takes over.
-  def handle_event("unstored", %{"inputs" => inputs, "push" => number}, socket) when is_list(inputs) do
+  def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
     inputs = Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular))
+    # The draft its form named when that was typed, or when the page was back
+    content = if token = params["draft"], do: Drafts.content_of(socket, token), else: socket.assigns.page_content
 
     if socket.assigns.tab_release,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
-      else: {:noreply, socket |> assign(:typed_waiting, %{inputs: inputs, number: number}) |> take_waiting()}
+      else: {:noreply, socket |> assign(:typed_waiting, %{inputs: inputs, number: number, of: content}) |> take_waiting()}
   end
 
   # A page opened before 0.55 sends its whole form when it is back, and holds
@@ -5771,7 +5770,8 @@ defmodule BrandoAdmin.Components.Form do
     # A rich text takes what this leaves in its input, drawn again or not
     # (`reconnected` in assets/src/hooks/TipTap)
     socket = push_event(socket, "b:form_recovered", %{form: "#{socket.assigns.id}_form"})
-    socket = socket |> assign(:returned, params["__entry_draft"]) |> take_waiting()
+    token = params["__entry_draft"]
+    socket = socket |> assign(returned: token, page_content: Drafts.content_of(socket, token)) |> take_waiting()
     socket = socket |> assign(:form_recovered?, true) |> Translation.put_acknowledged(params)
     {:noreply, maybe_finish_live_preview_recovery(socket)}
   end
@@ -8315,6 +8315,17 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
+  # What another tab of this editor's hands over, unless it is of content that has
+  # been replaced since that one was opened
+  defp take_handed(socket, handover, take_copy) do
+    inputs = (handover || %{})[:inputs] || []
+
+    case Drafts.content_of(socket, (handover || %{})[:draft]) do
+      nil -> socket |> take_copy.(handover) |> take_typing(inputs)
+      replaced -> keep_typing(socket, %{inputs: inputs, number: nil, of: replaced})
+    end
+  end
+
   # Another tab of this editor's hands over the working copy it shows: this one
   # goes on in the copy's session
   defp take_handed_copy(socket, %{copy: %{} = copy}) do
@@ -8336,7 +8347,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_handed_copy(socket, _handover), do: socket
 
   defp hand_over_tab(%{assigns: %{tab_release: %{to: to}}} = socket, inputs) do
-    Tabs.hand_over(to, %{inputs: inputs, copy: SharedText.handed_copy(socket)})
+    Tabs.hand_over(to, %{inputs: inputs, copy: SharedText.handed_copy(socket), draft: Drafts.token(socket)})
     assign(socket, :tab_release, nil)
   end
 
@@ -8356,7 +8367,7 @@ defmodule BrandoAdmin.Components.Form do
     do: push_event(socket, "b:recovery", %{id: socket.assigns.id, release: true})
 
   defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id}, typed) when not is_nil(id) do
-    Drafts.keep_apart(socket, Enum.flat_map(typed.inputs, &typed_edit/1), id)
+    Drafts.keep_apart(socket, Enum.flat_map(typed.inputs, &typed_edit/1), typed.of || {:entry, id})
     push_navigate(socket, to: schema.__admin_route__(:update, [id]))
   end
 
@@ -8373,7 +8384,18 @@ defmodule BrandoAdmin.Components.Form do
         _ -> socket
       end
 
-    if typed, do: take_typing(socket, typed.inputs, typed.number), else: socket
+    case typed do
+      nil -> socket
+      %{of: {:replaced, _content}} -> keep_typing(socket, typed)
+      _ -> take_typing(socket, typed.inputs, typed.number)
+    end
+  end
+
+  # An environment copy has replaced the content the page was opened on. What is
+  # there by the same names now is something else, so nothing is put in it.
+  defp keep_typing(socket, %{inputs: inputs, number: number, of: of}) do
+    typed = %{fields: 0, number: number, apart: Enum.flat_map(inputs, &typed_edit/1), of: of}
+    socket |> assign(:typed_in_blocks, typed) |> typing_taken()
   end
 
   # The inputs one by one, as the events that would have brought them. `number`
@@ -8449,8 +8471,8 @@ defmodule BrandoAdmin.Components.Form do
 
   defp block_inputs_taken(socket, _apart), do: socket
 
-  defp typing_taken(%{assigns: %{typed_in_blocks: %{fields: 0, number: number, apart: apart}}} = socket) do
-    keep_typing_apart(socket, apart)
+  defp typing_taken(%{assigns: %{typed_in_blocks: %{fields: 0, number: number, apart: apart} = typed}} = socket) do
+    keep_typing_apart(socket, apart, typed[:of])
     if number, do: SharedText.received(socket, number)
     socket = assign(socket, :typed_in_blocks, nil)
     if apart == [], do: socket, else: Drafts.refresh(socket)
@@ -8458,10 +8480,11 @@ defmodule BrandoAdmin.Components.Form do
 
   defp typing_taken(socket), do: socket
 
-  defp keep_typing_apart(_socket, []), do: :ok
+  defp keep_typing_apart(socket, edits, of \\ nil)
+  defp keep_typing_apart(_socket, [], _of), do: :ok
 
-  defp keep_typing_apart(socket, edits) do
-    Drafts.keep_apart(socket, edits)
+  defp keep_typing_apart(socket, edits, of) do
+    Drafts.keep_apart(socket, edits, of)
     Tabs.offer_copy()
   end
 

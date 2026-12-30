@@ -205,7 +205,34 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     if draft = SharedText.draft(socket),
-      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft.id})
+      do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft.id, content(socket)})
+  end
+
+  defp content(socket), do: SharedText.header(socket)[:content_id]
+
+  defp named(%{assigns: assigns}, token) when is_binary(token) do
+    account = account(assigns)
+
+    case Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
+      {:ok, {^account, id, content}} -> {id, content}
+      _ -> nil
+    end
+  end
+
+  defp named(_socket, _token), do: nil
+
+  @doc """
+  The content a page was opened on, by the name of its draft, when an environment
+  copy has put another in its place: `{:replaced, content_id}`. Its entry, rows
+  and blocks can be others by the same ids.
+  """
+  def content_of(socket, token) do
+    now = content(socket)
+
+    case named(socket, token) do
+      {_id, content} when content != now -> {:replaced, content}
+      _ -> nil
+    end
   end
 
   defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),
@@ -221,11 +248,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
   """
-  def returned(%{assigns: assigns} = socket, token) when is_binary(token) do
-    account = account(assigns)
-
+  def returned(%{assigns: assigns} = socket, token) do
     with true <- SharedText.stores?(socket),
-         {:ok, {^account, id}} <- Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
+         {id, content} <- named(socket, token),
+         true <- content == content(socket) do
       draft = Drafts.follow(identity(socket), id)
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && not SharedText.writes?(socket, draft)
@@ -234,8 +260,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       _ -> nil
     end
   end
-
-  def returned(_socket, _token), do: nil
 
   @doc """
   `draft` without what its editor has to be asked about: what somebody has
@@ -525,15 +549,23 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc """
   Edits this form can't make in the live entry, kept as a draft their author is
   offered: typed offline into a shared text that has moved on, or in a tab
-  that edits no more. `edits` is `[{address, value, streams}]`. `entry_id` is
-  the entry's, for one that was saved since the page was opened for a new one.
+  that edits no more. `edits` is `[{address, value, streams}]`. `of` is what they
+  are of when it isn't what the form shows: `{:entry, id}`, one that was saved
+  since the page was opened for a new one, or `{:replaced, content_id}`
+  (`content_of/2`), which can be looked at and no more.
   """
-  def keep_apart(socket, edits, entry_id \\ nil)
-  def keep_apart(_socket, [], _entry_id), do: :ok
+  def keep_apart(socket, edits, of \\ nil)
+  def keep_apart(_socket, [], _of), do: :ok
 
-  def keep_apart(socket, edits, entry_id) do
+  def keep_apart(socket, edits, of) do
     if header = SharedText.header(socket) do
-      header = if entry_id, do: %{header | entry_id: entry_id, creation_id: nil}, else: header
+      header =
+        case of do
+          {:entry, id} -> %{header | entry_id: id, creation_id: nil}
+          {:replaced, content} -> %{header | content_id: content}
+          nil -> header
+        end
+
       id = Ecto.UUID.generate()
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
@@ -545,7 +577,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       header =
         Map.merge(header, %{id: id, owner_id: owner, form_name: form, writer: Ecto.UUID.generate(), payload: %{}})
 
-      case Drafts.store([%{draft: struct!(RecoveryDraft, header), edits: edits}]) do
+      flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _}, of)}
+
+      case Drafts.store([flush]) do
         %{^id => {:ok, _}} -> :ok
         _ -> :error
       end

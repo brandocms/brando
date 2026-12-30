@@ -52,13 +52,15 @@ defmodule Brando.Drafts.Store do
       save was verified to hold that operation;
     * `moved`: the addresses these edits were restored from, by the ID of the
       draft they came from, which this session has taken (`take/2`);
-    * `continues`: the settled draft of the same work before this one.
+    * `continues`: the settled draft of the same work before this one;
+    * `review_only`: it is of content that has been replaced, to be looked at.
   """
   @type flush :: %{
           required(:draft) => RecoveryDraft.t(),
           optional(:edits) => [RecoveryEdit.t()],
           optional(:moved) => %{Ecto.UUID.t() => [[String.t() | integer()]]},
-          optional(:continues) => Ecto.UUID.t() | nil
+          optional(:continues) => Ecto.UUID.t() | nil,
+          optional(:review_only) => boolean()
         }
 
   @typedoc """
@@ -101,7 +103,7 @@ defmodule Brando.Drafts.Store do
   def settle(draft, edits), do: store_draft(%{draft: draft, edits: Enum.map(edits, &%{&1 | value: nil})})
 
   defp store_draft(%{draft: %RecoveryDraft{}} = flush) do
-    flush = Map.merge(%{edits: [], moved: %{}, continues: nil}, flush)
+    flush = Map.merge(%{edits: [], moved: %{}, continues: nil, review_only: false}, flush)
 
     with {:unstorable, kind} <- try_store(flush, & &1) do
       {:error, reason} = failed("Storing recovery edits", kind)
@@ -112,7 +114,7 @@ defmodule Brando.Drafts.Store do
 
   defp try_store(%{draft: draft} = flush, fun) do
     in_transaction(fn ->
-      draft = draft |> order_payload(flush.edits) |> hold!()
+      draft = draft |> order_payload(flush.edits) |> hold!(flush.review_only)
       headers = lock_headers([draft.id, flush.continues | Map.keys(flush.moved)])
       headers[draft.id] |> write(draft, flush, headers) |> fun.()
     end)
@@ -164,10 +166,10 @@ defmodule Brando.Drafts.Store do
   end
 
   # What must still be there, and stay until the write has committed
-  defp hold!(%{entry_id: nil} = draft) do
+  defp hold!(%{entry_id: nil} = draft, review_only?) do
     schema = schema(draft)
     hold_table(schema, draft.scope)
-    hold_content!(draft)
+    unless review_only?, do: hold_content!(draft)
     hold_owner!(draft)
     hold_creation(draft)
 
@@ -180,9 +182,9 @@ defmodule Brando.Drafts.Store do
     end
   end
 
-  defp hold!(draft) do
+  defp hold!(draft, review_only?) do
     unless hold_entry(schema(draft), draft.entry_id, :share, draft.scope), do: Repo.rollback(:entry_deleted)
-    hold_content!(draft)
+    unless review_only?, do: hold_content!(draft)
     hold_owner!(draft)
     draft
   end
