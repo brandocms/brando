@@ -1040,6 +1040,36 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  for level <- [:root, :child] do
+    @tag level: level
+    test "a text typed in a #{level}'s ref stays when another editor's reset has replaced the ref", c do
+      module = Fixtures.module!(c.current_user, "Text", "{% ref refs.body %}", refs: [body_ref()])
+      params = %{"module_id" => module.id, "refs" => [text_params("<p>Body</p>")]}
+
+      uid =
+        if c.level == :root,
+          do: insert_root!(c.current_user, c.page, 2, Map.put(params, "uid", uid())).uid,
+          else: c |> in_container!(params) |> elem(1)
+
+      [view, other] = for c <- [c, colleague(c)], do: open(c)
+      reset = fn view -> view |> with_target(block_cid(view, uid)) |> render_click("reset_refs", %{}) end
+      form = if c.level == :root, do: ~w(entry_block block refs), else: ~w(child_block refs)
+      type = fn -> set(view, uid, form ++ ~w(0 data data text), "<p>Typed</p>") end
+
+      in_order(c.page, [fn -> reset.(view) end, fn -> reset.(other) end, type])
+      for view <- [view, other], do: in_session(view, c) && settle(view)
+
+      shown = fn view -> view |> render() |> form_params("##{hd(form)}_form-#{uid}") |> get_in(form) end
+      for view <- [view, other], do: await(fn -> get_in(shown.(view), ~w(0 data data text)) == "<p>Typed</p>" end)
+      assert map_size(shown.(view)) == 1
+
+      save(view)
+
+      assert [%{name: "body", data: %{data: %{text: "<p>Typed</p>"}}}] =
+               Repo.get_by!(Block, uid: uid) |> Ecto.assoc(:refs) |> Repo.all()
+    end
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")

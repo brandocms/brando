@@ -123,7 +123,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @typedoc """
   Where one field sits in a block's diff: map keys, list items by identity
   (`{:at, key, identity, skeleton}`, the skeleton being the whole list's
-  identities in case the diff has no list yet), `{:map, key, default}`
+  identities in case the diff has no list yet, a ref's with its name), `{:map, key, default}`
   for a map the diff may lack (an embed, whose default is its full value)
   and `{:merge, key}` for a selection's metas, whose entry and field follow
   it (`Brando.Content.IdentifierMetas`).
@@ -1982,8 +1982,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
          name when name not in [nil, ""] <- row[to_string(field)],
          1 <- Enum.count(rows, &(&1[to_string(field)] == name)),
          true <- Enum.all?(rows, &(identity(&1, key) != :none)) do
-      skeleton = Enum.map(rows, &identity_map(identity(&1, key)))
-      step = {:at, key, identity(row, key), skeleton}
+      step = {:at, key, identity(row, key), skeleton(rows, key)}
       text_path(row, rest, path ++ [step], stable ++ [{key, name}])
     else
       _ -> :error
@@ -2275,7 +2274,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp metas_leaf(raw, acc, keys, value), do: {raw ++ keys, Enum.reverse(acc) ++ keys, value}
 
   defp list_item_changes(key, old, new, identities, raw, acc) do
-    skeleton = Enum.map(identities, &identity_map/1)
+    skeleton = skeleton(new, key)
 
     [old, new, identities]
     |> Enum.zip()
@@ -2365,6 +2364,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp identity_map({key, value}), do: %{key => value}
 
+  # A ref with its name too, by which `follow_ref/3` finds the one there is
+  defp skeleton(rows, "refs" = key),
+    do: Enum.map(rows, &Map.merge(identity_map(identity(&1, key)), Map.take(&1, ["name"])))
+
+  defp skeleton(rows, key), do: Enum.map(rows, &identity_map(identity(&1, key)))
+
   defp repeated?(identities), do: length(Enum.uniq(identities)) != length(identities)
 
   @doc "Whether `op` changes a row of the block it names by the row's id."
@@ -2387,7 +2392,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       {{diff, removed}, marks} =
         Enum.reduce(changes, {{diff, removed}, marks}, fn {path, value}, {before, marks} ->
-          path = resolve_ids(path, root?, ids)
+          path = path |> resolve_ids(root?, ids) |> follow_ref(elem(before, 0), root?)
           value = resolve_list_ids(value, path, ids)
           now = put_field(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
@@ -3005,6 +3010,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp resolve_cell(path, _row_id, _ids), do: path
 
+  # Someone else took the ref of this name from the module again, and the row
+  # the change was made in went with that (`one_ref_per_name/4`).
+  defp follow_ref(["block" | path], diff, true), do: ["block" | follow_ref(path, as_map(diff["block"]), false)]
+
+  defp follow_ref([{:at, "refs" = key, identity, names} | rest] = path, diff, false) do
+    with [_ | _] = refs <- diff[key],
+         nil <- Enum.find(refs, &same_item?(&1, identity)),
+         %{"name" => name} <- Enum.find(names, &same_item?(&1, identity)),
+         %{} = ref <- Enum.find(refs, &(&1["name"] == name)) do
+      [{:at, key, identity(ref, key), names} | rest]
+    else
+      _ -> path
+    end
+  end
+
+  defp follow_ref(path, _diff, _root?), do: path
+
   # A list set as what changed in it: merged with what the diff holds now.
   # A diff without the list has it as the editor had it before.
   defp put_path(map, [key], {:list, before, after_list}) when is_binary(key) do
@@ -3049,7 +3071,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     list =
       case Map.get(map, key) do
         list when is_list(list) -> list
-        _ -> skeleton
+        _ -> Enum.map(skeleton, &Map.delete(&1, "name"))
       end
 
     list =
