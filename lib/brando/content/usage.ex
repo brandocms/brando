@@ -21,6 +21,9 @@ defmodule Brando.Content.Usage do
   reads as used. `labels/1`, `used_ids/1` and `owners/2` are for deciding what
   is used, and answer for every entry. `list_owners/2` is `list/2` with
   `owners/2`'s answer: the entries showing a gallery instead of the gallery.
+
+  A row of a table without an `:id`, as a join of two others, uses its assets
+  too. It is `{schema, nil}`, named by its schema and without a link.
   """
 
   import Ecto.Query
@@ -37,6 +40,7 @@ defmodule Brando.Content.Usage do
           status: atom() | nil,
           language: atom() | nil
         }
+  @type entry :: {module(), integer() | nil}
   @type hidden :: %{hidden: pos_integer()}
 
   @kinds [:image, :video, :gallery, :file, :form]
@@ -88,7 +92,7 @@ defmodule Brando.Content.Usage do
   What to show of `{schema, entry_id}` entries, each once: shaped as a list
   in `list/2`.
   """
-  @spec describe([{module(), integer()}]) :: [usage() | hidden()]
+  @spec describe([entry()]) :: [usage() | hidden()]
   def describe(entries) do
     entries = Enum.uniq(entries)
     shown(entries, readable_labels(entries))
@@ -177,7 +181,7 @@ defmodule Brando.Content.Usage do
   belongs to the entries that show the gallery. Ids no entry uses are left
   out. Entries in the trash are left out too, unless `include_deleted: true`.
   """
-  @spec owners(kind(), [integer()], keyword()) :: %{optional(integer()) => [{module(), integer()}]}
+  @spec owners(kind(), [integer()], keyword()) :: %{optional(integer()) => [entry()]}
   def owners(kind, ids, opts \\ [])
   def owners(_kind, [], _opts), do: %{}
 
@@ -202,7 +206,7 @@ defmodule Brando.Content.Usage do
   the subset of `owners/2` that other entries may show through the entry's
   identifier.
   """
-  @spec field_owners(:image | :video | :gallery | :file, [integer()]) :: [{module(), integer()}]
+  @spec field_owners(:image | :video | :gallery | :file, [integer()]) :: [entry()]
   def field_owners(_kind, []), do: []
 
   def field_owners(kind, ids) when kind in [:image, :video, :gallery, :file] do
@@ -291,11 +295,12 @@ defmodule Brando.Content.Usage do
   @doc """
   What each `{schema, entry_id}`'s label does not say, by key: `%{id,
   language, deleted_at}`, each where its schema has the field. Entries in
-  the trash are included; an entry gone is left out.
+  the trash are included; an entry gone, or without an id, is left out.
   """
-  @spec states([{module(), integer()}]) :: %{optional({module(), integer()}) => map()}
+  @spec states([entry()]) :: %{optional(entry()) => map()}
   def states(entries) do
     entries
+    |> with_id()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.flat_map(fn {schema, ids} ->
       fields = Enum.filter([:id, :language, :deleted_at], &(&1 in schema.__schema__(:fields)))
@@ -308,12 +313,13 @@ defmodule Brando.Content.Usage do
   end
 
   @doc "What to call each `{schema, entry_id}`: its title, admin URL, type, cover and status."
-  @spec labels([{module(), integer()}]) :: %{optional({module(), integer()}) => usage()}
+  @spec labels([entry()]) :: %{optional(entry()) => usage()}
   def labels(entries) do
     entries = Enum.uniq(entries)
 
     identifiers =
       entries
+      |> with_id()
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.flat_map(fn {schema, ids} ->
         from(i in Brando.Content.Identifier, where: i.schema == ^schema and i.entry_id in ^ids)
@@ -322,10 +328,12 @@ defmodule Brando.Content.Usage do
       end)
       |> Map.new()
 
-    titles = titles(Enum.reject(entries, &Map.has_key?(identifiers, &1)))
+    titles = entries |> with_id() |> Enum.reject(&Map.has_key?(identifiers, &1)) |> titles()
 
     Map.new(entries, fn entry -> {entry, usage(entry, Map.get(identifiers, entry), Map.get(titles, entry))} end)
   end
+
+  defp with_id(entries), do: Enum.reject(entries, fn {_schema, id} -> is_nil(id) end)
 
   defp usage({schema, id}, identifier, named) do
     type = singular(schema)
@@ -353,13 +361,14 @@ defmodule Brando.Content.Usage do
     end
   end
 
+  defp placeholder(type, nil), do: type
   defp placeholder(type, id), do: "#{type} ##{id}"
 
   @doc """
   Whether `labels/1` named `entry` by its type and id, for want of a title:
   a label that says nothing of what the entry is.
   """
-  @spec untitled?({module(), integer()}, usage()) :: boolean()
+  @spec untitled?(entry(), usage()) :: boolean()
   def untitled?({_schema, id}, %{label: label, type: type}), do: label == placeholder(type, id)
 
   # {asset_id, {schema, entry_id}} for every place the assets are used.
@@ -505,10 +514,15 @@ defmodule Brando.Content.Usage do
   end
 
   defp field_references(schema, foreign_key, ids, opts) do
-    query = from(e in schema, select: {field(e, ^foreign_key), e.id})
+    fields = schema.__schema__(:fields)
 
     query =
-      if :deleted_at in schema.__schema__(:fields) and !opts[:include_deleted],
+      if :id in fields,
+        do: from(e in schema, select: {field(e, ^foreign_key), e.id}),
+        else: from(e in schema, select: {field(e, ^foreign_key), nil})
+
+    query =
+      if :deleted_at in fields and !opts[:include_deleted],
         do: where(query, [e], is_nil(e.deleted_at)),
         else: query
 
@@ -617,6 +631,8 @@ defmodule Brando.Content.Usage do
   rescue
     _ -> schema |> Module.split() |> List.last()
   end
+
+  defp admin_url(_schema, nil), do: nil
 
   defp admin_url(schema, id) do
     schema.__admin_route__(:update, [id])

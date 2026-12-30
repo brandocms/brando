@@ -15,6 +15,8 @@ defmodule BrandoIntegration.Repo.Migrations.AddRowstestLedgers do
       add :module_id, references(:content_modules, on_delete: :delete_all), primary_key: true
       add :label, :text
       add :sequence, :integer
+      add :receipt_id, references(:images, on_delete: :nilify_all)
+      add :pictures_id, references(:galleries, on_delete: :nilify_all)
     end
 
     create table(:rowstest_ledger_marks, primary_key: false) do

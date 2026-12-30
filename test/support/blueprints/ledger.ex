@@ -1,7 +1,8 @@
 defmodule Brando.RowsTest.Ledger do
   @moduledoc false
   # Lists whose rows have no `:id` (BrandoAdmin.RowsWithoutIdTest): one whose rows
-  # are told by what they join, and one whose rows have no key. And a select whose
+  # are told by what they join, with media (Brando.Content.UsageTest), and one whose
+  # rows have no key. And a select whose
   # options are those of the entry's language (BrandoAdmin.SelectOptionsLanguageTest).
   use Brando.Blueprint,
     application: "Brando",
@@ -93,6 +94,11 @@ defmodule Brando.RowsTest.LedgerLine do
 
   attributes do
     attribute :label, :string
+  end
+
+  assets do
+    asset :receipt, :image, cfg: :default
+    asset :pictures, :gallery, cfg: :default
   end
 
   relations do

@@ -13,6 +13,8 @@ defmodule Brando.Content.UsageTest do
   alias Brando.Drafts.EntryDraft
   alias Brando.Factory
   alias Brando.Pages.Page
+  alias Brando.RowsTest.Ledger
+  alias Brando.RowsTest.LedgerLine
   alias Brando.Videos
 
   test "a video is used by the page owning the block it sits in, and by galleries holding it" do
@@ -163,6 +165,50 @@ defmodule Brando.Content.UsageTest do
     })
 
     assert [%{label: "Vinterkampanje", language: :no}] = Usage.list(:image, [image.id])[image.id]
+  end
+
+  describe "a table whose rows have no id" do
+    setup do
+      ledger = Brando.Repo.insert!(%Ledger{title: "Ledger"})
+      row = fn attrs -> Brando.Repo.insert!(struct(line(ledger), attrs)) end
+      [image, in_gallery, unused] = for _ <- 1..3, do: Factory.insert(:image)
+      gallery = Factory.insert(:gallery)
+      Factory.insert(:gallery_object, gallery_id: gallery.id, image_id: in_gallery.id)
+      for _ <- 1..2, do: row.(receipt_id: image.id)
+      row.(pictures_id: gallery.id)
+      %{image: image, in_gallery: in_gallery, gallery: gallery, unused: unused}
+    end
+
+    defp line(ledger), do: %LedgerLine{ledger_id: ledger.id, module_id: Factory.insert(:module).id}
+
+    test "uses its assets, by the name of what it holds and without a link", c do
+      ids = [c.image.id, c.in_gallery.id, c.unused.id]
+      by_type = %{label: "Ledger_line", type: "Ledger_line", url: nil, cover: nil, status: nil, language: nil}
+      assert Usage.list(:image, [c.image.id, c.unused.id]) == %{c.image.id => [by_type]}
+      assert Usage.list(:gallery, [c.gallery.id]) == %{c.gallery.id => [by_type]}
+      assert Usage.list_owners(:image, ids) == %{c.image.id => [by_type], c.in_gallery.id => [by_type]}
+      assert Usage.owners(:image, [c.image.id]) == %{c.image.id => [{LedgerLine, nil}]}
+      assert Usage.placements(:image, [c.image.id]) == [{c.image.id, :direct}]
+      assert Usage.states([{LedgerLine, nil}]) == %{}
+      [usage] = Usage.list(:image, [c.image.id])[c.image.id]
+      assert Usage.untitled?({LedgerLine, nil}, usage)
+
+      {:ok, images} = Brando.Images.list_images(%{filter: %{unused: "true"}})
+      assert Enum.map(images, & &1.id) == [c.unused.id]
+      assert Usage.used?(:image, c.image.id)
+      refute Usage.used?(:image, c.unused.id)
+    end
+
+    test "keeps an asset that an entry's field lets go of", c do
+      assert Usage.used_elsewhere?(:gallery, c.gallery.id, {Page, :gallery_id, 1})
+      refute Usage.used_elsewhere?(:image, c.unused.id, {Page, :meta_image_id, 1})
+    end
+
+    test "is no entry to render again when its image changes", c do
+      assert Brando.Images.Rerender.entries([c.image.id, c.in_gallery.id]) == %{}
+      video = Factory.insert(:video, thumbnail_id: c.image.id)
+      assert {[], _} = Brando.Videos.Rerender.dependencies([video.id])
+    end
   end
 
   test "an asset an open recovery draft holds is used; a discarded draft's is not" do

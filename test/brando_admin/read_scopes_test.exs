@@ -735,6 +735,14 @@ defmodule BrandoAdmin.ReadScopesTest do
       assert Boundary.readable_entries([{Gone.Blueprint, 1}]) == MapSet.new()
     end
 
+    test "a row without an id is readable to those who may read all of its type", c do
+      row = {Brando.RowsTest.LedgerLine, nil}
+      as(insert_user(permissions: ["brando.admin.access"]))
+      assert Boundary.readable_entries([row, {Page, c.page.id}]) == MapSet.new()
+      as(insert_user(role: :superuser))
+      assert Boundary.readable_entries([row, {Page, c.page.id}]) == MapSet.new([row, {Page, c.page.id}])
+    end
+
     test "without a scope or groups, every entry is readable", c do
       entry = {Page, c.page.id}
       assert MapSet.member?(Boundary.readable_entries([entry]), entry)

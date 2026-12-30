@@ -552,6 +552,26 @@ defmodule Brando.Content.Proposals.ImageReplacementTest do
     assert :missing_asset in Enum.map(problems, & &1.code) or :forbidden in Enum.map(problems, & &1.code)
   end
 
+  test "a row without an id that shows OLD needs update on its type", c do
+    old = image!("a", {800, 600})
+    new = image!("b", {1600, 1200})
+    ledger = Repo.insert!(%Brando.RowsTest.Ledger{title: "Ledger"})
+    line = %Brando.RowsTest.LedgerLine{ledger_id: ledger.id, module_id: c.case_module.id, receipt_id: old.id}
+    Repo.insert!(line)
+    assert {:ok, %{problems: []} = proposal} = Proposals.propose([replace(old, new)], c.user)
+    assert [%{entries: [%{label: "Ledger_line", url: nil}], hidden: 0}] = ImageReplacement.review(proposal)
+
+    put_test_env(:authorization_mode, :groups)
+    {:ok, _} = Brando.Authorization.Migration.run()
+    alias Brando.Authorization.{Catalog, Groups, Scope}
+    editor = Factory.insert(:random_user, role: :user)
+    images = [Catalog.get(:read, Image).key, Catalog.get(:update, Image).key, "brando.admin.access"]
+    {:ok, group} = Groups.create(Scope.standalone(c.user), %{name: "Image editors"}, images)
+    {:ok, :ok} = Groups.add_member(Scope.standalone(c.user), group.id, editor.id)
+    assert {:ok, %{problems: [%{code: :forbidden, message: message}]}} = Proposals.propose([replace(old, new)], editor)
+    refute message =~ "Ledger_line"
+  end
+
   test "an entry in the trash that shows OLD, or a gallery holding it, needs update too", c do
     put_test_env(:authorization_mode, :groups)
     {:ok, _} = Brando.Authorization.Migration.run()

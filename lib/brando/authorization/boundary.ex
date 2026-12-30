@@ -686,6 +686,9 @@ defmodule Brando.Authorization.Boundary do
   A superuser keeps the entries of a schema this scope is merely not the place
   for, such as a user in a site scope, whose permissions have no site scope. A
   schema with a record read policy is held to it.
+
+  `{schema, nil}`, a row of a table without an `:id` (`Brando.Content.Usage`), is
+  read by those who may read all of the schema's.
   """
   def readable_entries(entries) do
     if Engine.enabled?() and current_scope() do
@@ -706,21 +709,26 @@ defmodule Brando.Authorization.Boundary do
   end
 
   defp readable_of_schema(schema, ids) do
+    # A stored reference can outlive its Blueprint: nothing to read there.
+    if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1),
+      do: readable_rows(schema, ids, out_of_scope_for_superuser?(Engine.snapshot(current_scope()), schema)),
+      else: []
+  end
+
+  defp readable_rows(schema, [nil], every?) do
+    if every? or (Engine.can?(current_scope(), :read, schema) and not Engine.record_policy?(schema)),
+      do: [{schema, nil}],
+      else: []
+  end
+
+  defp readable_rows(schema, ids, every?) do
     import Ecto.Query, only: [from: 2]
 
-    # A stored reference can outlive its Blueprint: nothing to read there.
-    if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1) do
-      query =
-        if out_of_scope_for_superuser?(Engine.snapshot(current_scope()), schema),
-          do: schema,
-          else: Engine.scope(current_scope(), :read, schema)
+    query = if every?, do: schema, else: Engine.scope(current_scope(), :read, schema)
 
-      from(entry in query, where: entry.id in ^ids, select: entry.id)
-      |> Repo.all()
-      |> Enum.map(&{schema, &1})
-    else
-      []
-    end
+    from(entry in query, where: entry.id in ^ids, select: entry.id)
+    |> Repo.all()
+    |> Enum.map(&{schema, &1})
   end
 
   defp out_of_scope_for_superuser?(snapshot, schema) do

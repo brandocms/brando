@@ -463,13 +463,21 @@ defmodule Brando.Content.Proposals.ImageReplacement do
       |> Usage.owners([id], include_deleted: true)
       |> Map.get(id, [])
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Stream.flat_map(fn {schema, ids} ->
-        ids
-        |> Stream.chunk_every(500)
-        |> Stream.flat_map(fn batch -> Repo.all(from(e in schema, where: e.id in ^batch)) end)
+      |> Stream.flat_map(fn
+        # Rows without an id: whether the actor may change any of them
+        {schema, [nil]} ->
+          [schema]
+
+        {schema, ids} ->
+          ids
+          |> Stream.chunk_every(500)
+          |> Stream.flat_map(fn batch -> Repo.all(from(e in schema, where: e.id in ^batch)) end)
       end)
       |> Boundary.forbidden_entries(actor, :update)
-      |> Enum.map(&{&1.__struct__, &1.id})
+      |> Enum.map(fn
+        %schema{id: id} -> {schema, id}
+        schema -> {schema, nil}
+      end)
 
     if forbidden == [] do
       []

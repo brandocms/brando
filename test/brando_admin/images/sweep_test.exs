@@ -67,6 +67,20 @@ defmodule BrandoAdmin.Images.SweepTest do
     refute unused.id in Enum.flat_map(plan.groups, & &1.ids)
   end
 
+  test "an image in a table whose rows have no id goes by the name of what it holds", c do
+    [a, b] = for _ <- 1..2, do: image(c.folder_id)
+    ledger = Repo.insert!(%Brando.RowsTest.Ledger{title: "Ledger"})
+
+    for %{id: id} <- [a, b] do
+      line = %Brando.RowsTest.LedgerLine{ledger_id: ledger.id, module_id: Factory.insert(:module).id, receipt_id: id}
+      Repo.insert!(line)
+    end
+
+    assert {:ok, %{unused: 0, groups: [group]}} = Sweep.plan(c.folder_id)
+    assert %{key: "ledger-lines/ledger-line", url: nil} = group
+    assert Enum.sort(group.ids) == Enum.sort([a.id, b.id])
+  end
+
   test "an entry and its translation share the default-language entry's folder", c do
     [norwegian_only, both] = for _ <- 1..2, do: image(c.folder_id)
     english = page("About us", "en")
