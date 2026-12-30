@@ -77,6 +77,25 @@ const syncLV = async (page, timeout = 15000) => {
   throw new Error(`${message}: ${unsettled.join('; ') || 'settled just after the timeout'}`)
 }
 
+// Resolves when the form's next save is done: written, and the entry read back.
+// Call it before the save, and not for one that leaves the page.
+const entrySaved = page => page.evaluate(() => new Promise(resolve => {
+  const listen = ({ detail }) => {
+    if (!detail.saved) return
+    window.removeEventListener('phx:b:recovery', listen)
+    resolve()
+  }
+  window.addEventListener('phx:b:recovery', listen)
+}))
+
+// The server has stored everything typed on the page: the page holds nothing it
+// hasn't heard of, and the form says so. The page alone tells of the last
+// keystroke, which the server may not have got yet.
+const workStored = async (page, timeout = 25000) => {
+  await expect(page.locator('.draft-pending')).toHaveCount(0, { timeout })
+  await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout })
+}
+
 const INPUT_DEBOUNCE_MS = 120 // BrandoAdmin.Utils.input_debounce/1
 const BLOCK_SHIP_SETTLE_MS = 400 // SETTLE_MS in the Block hook — focusout settles
 
@@ -119,6 +138,20 @@ const routeLiveSocket = async page => {
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
   })
+  return {
+    // What the server sends no longer reaches the page, which goes on sending
+    deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})),
+    // The same once the server has said `last`. Resolves when it has said `unheard`.
+    deafenAfter: (last, unheard) => new Promise(resolve => live.sockets.forEach(({ ws, server }) => {
+      let deaf = false
+      server.onMessage(message => {
+        const text = String(message)
+        if (!deaf) ws.send(message)
+        else if (text.includes(unheard)) resolve()
+        deaf ||= text.includes(last)
+      })
+    })),
+  }
 }
 
 const dropConnection = async page => {
@@ -384,6 +417,8 @@ module.exports = {
   awaitFieldDebounce,
   awaitBlockDebounce: awaitFieldDebounce,
   awaitBlockShip,
+  entrySaved,
+  workStored,
   routeLiveSocket,
   dropConnection,
   restoreConnection,

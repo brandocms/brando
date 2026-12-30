@@ -75,6 +75,34 @@ defmodule Brando.EditSessionEditors do
     do: view |> render() |> Brando.LiveCase.form_params("#entry_block_form-#{uid}") |> get_in(@text)
 
   @doc """
+  Takes the row at `index` out of a block's table. Remove posts the form with its
+  own name and value added, as its `JS.dispatch("change")` does.
+  """
+  def remove_row(view, uid, index) do
+    selector = "#entry_block_form-#{uid}"
+    html = render(view)
+
+    [{_, attrs, _}] =
+      html |> Floki.parse_document!() |> Floki.find(~s(#{selector} .table-row[data-id="#{index}"] .subform-delete))
+
+    attrs = Map.new(attrs)
+    path = attrs["name"] |> String.trim_trailing("[]") |> Plug.Conn.Query.decode() |> key_path()
+
+    params =
+      html
+      |> Brando.LiveCase.form_params(selector)
+      |> update_in(path, &(List.wrap(&1) ++ [attrs["value"]]))
+      |> Map.put("_target", path)
+
+    view |> element(selector) |> render_change(params)
+    Brando.LiveCase.settle(view)
+  end
+
+  defp key_path(map) when map == %{}, do: []
+  defp key_path(map) when is_map(map), do: map |> Enum.at(0) |> then(fn {k, v} -> [k | key_path(v)] end)
+  defp key_path(_), do: []
+
+  @doc """
   Whether a view shows the block from its saved row: the block's form
   carries the row's id. A block another editor's save wrote has it once
   that save's rebase reached this view's block field, which then also asked

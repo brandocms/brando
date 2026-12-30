@@ -10,6 +10,7 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
@@ -104,23 +105,17 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
   defp load_working_copy(view, revision) do
     drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
     view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-    await(fn -> render(view) =~ ~r/draft-save-state" data-state="dirty"/ end)
+    await(fn -> working_copy(view) == revision end)
+    settle(view)
   end
 
-  defp copies(c),
-    do: Repo.all(from(d in Brando.Drafts.EntryDraft, where: d.entry_id == ^c.page.id and is_nil(d.resolved_at)))
-
-  # A recovery copy, as the form's hook takes one.
-  defp capture(view) do
-    main = view |> render() |> form_params("#page_form_form") |> Plug.Conn.Query.encode()
-
-    view
-    |> with_target(cid_of(view, "#page_form-el"))
-    |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
+  defp working_copy(view) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    Enum.find(components, &(&1.module == BrandoAdmin.Components.Form and &1.id == "page_form")).assigns[:working_copy]
   end
 
-  defp restore_copy(view, copy) do
-    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
+  defp restore(view, draft) do
+    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
     await(fn -> render(view) =~ ~r/draft-save-state" data-state="dirty"/ end)
   end
 
@@ -131,20 +126,18 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     view |> form("#page_form_form") |> render_submit()
   end
 
-  # The revision loaded as a working copy and its recovery copy taken; then
-  # the page is loaded again, and the copy restored and saved.
+  # The revision loaded as a working copy, which its session stores; then the
+  # page is loaded again, and the draft restored and saved.
   defp recover_and_save(c, revision, before_restore \\ fn -> :ok end) do
     view = open(c)
     load_working_copy(view, revision)
-    capture(view)
-    await(fn -> copies(c) != [] end)
+    assert [draft] = drafts(c.current_user)
     before_restore.()
 
     # Loaded again: the first tab is gone, or it would edit (one tab per user)
     kill_live(view)
     view = open(c)
-    [copy] = copies(c)
-    restore_copy(view, copy)
+    restore(view, draft)
     save(view)
   end
 
@@ -335,10 +328,10 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     assert Enum.sort(syncs.()) == ["row-gone", "row-kept"]
   end
 
-  # A working copy comes back after a reload through its recovery copy.
-  # Applied as any recovery copy, it would leave a block moved since where it
-  # is now, with the revision's content and the module version it has now.
-  test "a working copy brought back by its recovery copy still goes where the revision has it", c do
+  # A working copy comes back after a reload through its draft. Applied to the
+  # entry, it would leave a block moved since where it is now, with the
+  # revision's content and the module version it has now.
+  test "a working copy brought back by its draft still goes where the revision has it", c do
     roots!(c, [
       container(c, "boxA", [module_block(c, "keepA", "Stays in A"), module_block(c, "moved", "As in the revision")]),
       container(c, "boxB", [module_block(c, "keepB", "Stays in B")])
@@ -358,9 +351,9 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     assert {body("moved"), moved.sync_uid, moved.module_version} == {"As in the revision", "moved-sync", 3}
   end
 
-  # The recovery copy is cast again, which would give a table row deleted
-  # since a new sync uid.
-  test "a table row deleted since comes back with its sync uid through the recovery copy", c do
+  # The draft is cast again, which would give a table row deleted since a new
+  # sync uid.
+  test "a table row deleted since comes back with its sync uid through the draft", c do
     rows = [%{"sequence" => 0, "vars" => []}, %{"sequence" => 1, "vars" => []}]
     roots!(c, [container(c, "boxA", [Map.put(module_block(c, "table", "Rows"), "table_rows", rows)])])
 
@@ -384,35 +377,30 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     assert Enum.sort(syncs.()) == ["row-gone", "row-kept"]
   end
 
-  # An ordinary recovery copy restored over a working copy must not leave the
-  # form saying it is one, nor its next copy.
-  test "a recovery copy restored over a working copy is not one", c do
+  # An ordinary draft restored over a working copy must not leave the form
+  # saying it is one, nor what is stored of it next.
+  test "a draft of the entry restored over a working copy is not one", c do
     roots!(c, [container(c, "boxA", [module_block(c, "keepA", "Stays in A")])])
     revision = revision!(c)
 
     view = open(c)
     view |> form("#page_form_form", %{"page" => %{"title" => "Typed"}}) |> render_change()
-    capture(view)
-    await(fn -> copies(c) != [] end)
-    [ordinary] = copies(c)
+    [ordinary] = drafts(c.current_user)
 
     kill_live(view)
     view = open(c)
-    drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
-    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-    await(fn -> render(view) =~ ~r/draft-save-state" data-state="dirty"/ end)
-    restore_copy(view, ordinary)
+    load_working_copy(view, revision)
+    restore(view, ordinary)
+    assert working_copy(view) == nil
     view |> form("#page_form_form", %{"page" => %{"title" => "Typed again"}}) |> render_change()
-    capture(view)
 
-    await(fn -> Enum.any?(copies(c), &(&1.payload["main"]["title"] == "Typed again")) end)
-    copy = Enum.find(copies(c), &(&1.payload["main"]["title"] == "Typed again"))
-    refute Map.has_key?(copy.payload, "working_copy")
+    assert [draft] = Enum.filter(drafts(c.current_user), &edits(&1)[["title"]])
+    assert edits(draft)[["title"]] == %{"title" => "Typed again"}
+    refute Map.has_key?(draft.payload, "working_copy")
   end
 
-  # A revision purged since its working copy's recovery copy was
-  # taken: the copy still puts the blocks where the revision had them, at
-  # the module versions they have.
+  # A revision purged since its working copy was opened: the draft still puts
+  # the blocks where the revision had them, at the module versions they have.
   test "a recovered working copy whose revision is gone still puts its blocks back", c do
     roots!(c, [
       container(c, "boxA", [module_block(c, "keepA", "Stays in A"), module_block(c, "moved", "As in the revision")]),
@@ -435,9 +423,8 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     assert {body("moved"), moved.sync_uid, moved.module_version} == {"As in the revision", "moved-sync", 4}
   end
 
-  # Once the working copy is saved, the form's copies are of the
-  # entry again.
-  test "a recovery copy taken after the working copy is saved is not one", c do
+  # Once the working copy is saved, what is typed is the entry's again.
+  test "what is stored after the working copy is saved is not one", c do
     roots!(c, [container(c, "boxA", [module_block(c, "keepA", "Stays in A")])])
     revision = revision!(c)
 
@@ -447,16 +434,14 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     await(fn -> render(view) =~ ~r/draft-save-state" data-state="(clean|new)"/ end)
 
     view |> form("#page_form_form", %{"page" => %{"title" => "Typed after"}}) |> render_change()
-    capture(view)
-
-    await(fn -> Enum.any?(copies(c), &(&1.payload["main"]["title"] == "Typed after")) end)
-    copy = Enum.find(copies(c), &(&1.payload["main"]["title"] == "Typed after"))
-    refute Map.has_key?(copy.payload, "working_copy")
+    assert [draft] = drafts(c.current_user)
+    assert edits(draft)[["title"]] == %{"title" => "Typed after"}
+    refute Map.has_key?(draft.payload, "working_copy")
   end
 
   # Which revision a copy is a working copy of is not content. One
   # that holds what is saved (the revision the entry is at, loaded and left
-  # as it is) is no change, and no copy is offered for it.
+  # as it is) is no change, and nothing is stored of it.
   test "a working copy that holds what is saved is not a change to recover", c do
     # as the form submits it (the factory leaves it nil)
     Repo.update_all(from(p in Page, where: p.id == ^c.page.id), set: [is_homepage: false])
@@ -465,10 +450,8 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
 
     view = open(c)
     load_working_copy(view, revision)
-    capture(view)
-
+    assert drafts(c.current_user) == []
     await(fn -> render(view) =~ ~r/draft-save-state" data-state="clean"/ end)
-    assert copies(c) == []
   end
 
   # The revision's fields go into the form as params: a publishing date

@@ -1,8 +1,9 @@
 defmodule Brando.Drafts.Media do
   @moduledoc """
-  Checks media selections inside a recovery copy before casting. The parent
-  params, each row's changeset and the snapshot sent to the edit session
-  then all name the same media.
+  Checks the media selected in unsaved work before it is applied: what was
+  trashed or deleted since is left out. In a whole copy (`filter/3`) the parent
+  params, each row's changeset and the snapshot sent to the edit session then all
+  name the same media.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -21,7 +22,22 @@ defmodule Brando.Drafts.Media do
 
   def filter(entry, params, transformers \\ []) do
     mixed = for {field, [_, _] = pair, _} <- transformers, into: %{}, do: {field, pair}
-    selections = selections(entry, params, [], %{})
+    entry |> selections(params, [], %{}) |> without_missing(params, mixed)
+  end
+
+  @doc """
+  The same for one block: `params` is what an editor changed in `saved`, or the
+  whole of a new one, whose `saved` is nil. The locations are from the block
+  down.
+  """
+  def filter_block(saved, params) do
+    saved = saved || %Block{}
+    selections = selections(saved, params, [{:block, nil, params}], %{saved.uid => saved})
+    {%{"block" => params}, missing} = without_missing(selections, %{"block" => params}, %{})
+    {params, missing}
+  end
+
+  defp without_missing(selections, params, mixed) do
     available = available(selections)
 
     # Visit later objects first, so removing one never shifts an earlier

@@ -31,8 +31,8 @@ const tellsItsRow = input => {
   return rows >= (input.name.match(/\[\d+\]/g)?.length ?? 0)
 }
 
-// What says which row this is: hidden inputs beside its fields
-const identifies = (input, row) => input.type === 'hidden' && input.parentElement === row
+// What says which row this is (`Subform.row_inputs/1`), wherever in the row it is
+const identifies = input => input.type === 'hidden' && /\[(id|_key|_persistent_id)\]$/.test(input.name)
 
 // The names of the inputs in the rows that `input` isn't in
 function otherRows(form, input) {
@@ -49,7 +49,7 @@ function otherRows(form, input) {
     const row = other.closest(ROW)
     const elsewhere = row && !row.contains(input)
     const drop = sorts
-      ? elsewhere && !identifies(other, row)
+      ? elsewhere && !identifies(other)
       : elsewhere || (row && other.matches(SORT)) || other.matches(ORDER)
     ;(drop ? dropped : kept).add(other.name)
   }

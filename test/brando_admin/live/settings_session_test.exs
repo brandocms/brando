@@ -6,6 +6,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Ecto.Query, only: [where: 2]
 
   alias Brando.EditSession
@@ -25,7 +26,7 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
   defp open(path, root, user \\ Users.insert_user(role: :superuser)) do
     {view, _} = live_form(log_in_user(build_conn(), user), "/admin/config/#{path}", root <> "_form")
-    %{view: view, root: root, form: "##{root}_form_form"}
+    %{view: view, root: root, form: "##{root}_form_form", user: user}
   end
 
   defp params(e), do: form_params(render(e.view), e.form)
@@ -94,6 +95,43 @@ defmodule BrandoAdmin.SettingsSessionTest do
   defp unsaved(entry) do
     operations = entry |> EditSession.ref_for() |> EditSession.whereis() |> EditSession.text(:operations)
     for {key, %{pending?: true}} <- operations, do: key
+  end
+
+  test "a choice made offline leaves the others in the same setting as they are" do
+    policy = %{"ai_train" => "no", "crawlers" => %{"ClaudeBot" => "block"}}
+    seo() |> Ecto.Changeset.change(crawler_policy: policy) |> Repo.update!()
+    a = open("seo", "seo")
+    html = render(a.view)
+    page_returns(a.view, html, "seo_form", [typed_input("seo[crawler_policy][crawlers][GPTBot]", "block")])
+    refute_push_event(a.view, "b:alert", %{}, 0)
+    save(a)
+
+    assert %{"ai_train" => "no", "crawlers" => %{"ClaudeBot" => "block", "GPTBot" => "block"}} =
+             Brando.Drafts.Params.snapshot(seo().crawler_policy)
+  end
+
+  test "hours entered offline are the day's, and leave the other days as they are" do
+    hours = %{"monday" => %{"opens" => "10:00", "closes" => "16:00", "closed" => "false"}}
+    {english, a, _} = identity_with(%Identity.TypeConfig{vat_id: "NO 999", opening_hours_specification: hours})
+    name = "identity[type_config]"
+    opens = "#{name}[opening_hours_specification][sunday]"
+
+    typed =
+      for {name, value} <- [
+            {"#{name}[legal_name]", "MyApp AS"},
+            {"#{opens}[opens]", "12:00"},
+            {"#{opens}[closes]", "14:00"}
+          ],
+          do: typed_input(name, value)
+
+    page_returns(a.view, render(a.view), "identity_form", typed)
+    refute_push_event(a.view, "b:alert", %{}, 0)
+    assert drafts(a.user) |> Enum.flat_map(& &1.edits) |> length() == 2
+    save(a)
+    assert %{legal_name: "MyApp AS", vat_id: "NO 999"} = Repo.reload!(english).type_config
+    assert %{"monday" => %{"opens" => "10:00"}, "sunday" => sunday} = stored_hours(english)
+    assert %{"opens" => "12:00", "closes" => "14:00"} = sunday
+    assert drafts(a.user) == []
   end
 
   test "a change to one of the identity's settings for its type leaves the others as they are" do
@@ -185,13 +223,14 @@ defmodule BrandoAdmin.SettingsSessionTest do
 
     # A page that comes back when the session is gone gives back its own in them
     type(b, ["type_config", "vat_id"], "NO 222")
-    page = b |> params() |> Map.put("_target", ["image_editor_upload"])
+    page = render(b.view)
+    flush_all()
     for e <- [a, b], do: kill_live(e.view)
     pid = english |> EditSession.ref_for() |> EditSession.whereis()
     if pid, do: Process.exit(pid, :kill)
-    b = open("identity", "identity")
+    b = open("identity", "identity", b.user)
     assert value(b, "type_config")["vat_id"] == "NO 111"
-    b.view |> with_target(cid_of(b.view, "#identity_form-el")) |> render_hook("recover_form", page)
+    page_returns(b.view, page, "identity_form")
     assert value(b, "type_config")["vat_id"] == "NO 222"
     save(b)
     assert %{legal_name: "MyApp AS", vat_id: "NO 222", price_range: "$$"} = Repo.reload!(english).type_config
@@ -262,16 +301,147 @@ defmodule BrandoAdmin.SettingsSessionTest do
     end)
   end
 
+  # Each language has an entry of its own, and the language is the account's: any
+  # tab can switch it while this one is away
+  defp norwegian(english) do
+    Repo.get_by(Identity, language: "no") ||
+      elem(Brando.Sites.duplicate_identity(english.id, :system, merge_fields: %{language: :no}), 1)
+  end
+
+  defp review(e) do
+    e.view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    e.view |> element("[data-testid=draft-panel]") |> render()
+  end
+
+  test "typing in a language that was switched away from in another tab is offered there" do
+    {english, a, _} = identity_with(%Identity.TypeConfig{vat_id: "NO 999", legal_name: "MyApp Inc"})
+    norwegian = norwegian(english)
+    norwegian |> Ecto.Changeset.change(type: "local_business", name: "MyApp Norge") |> Repo.update!()
+    page = render(a.view)
+    kill_live(a.view)
+    {:ok, _} = Brando.Users.update_user(a.user, %{config: %{content_language: "no"}}, :system, show_notification: false)
+
+    a = open("identity", "identity", Repo.reload!(a.user))
+    assert form_assigns(a).entry.id == norwegian.id
+    of = &Map.put(&1, "entry", to_string(english.id))
+
+    typed = [
+      of.(typed_input("identity[name]", "MyApp, offline")),
+      of.(typed_input("identity[type_config][vat_id]", "NO 111")),
+      typed_input("identity[phone]", "12345678")
+    ]
+
+    page_returns(a.view, page, "identity_form", typed)
+    assert %{"name" => "MyApp Norge", "phone" => "12345678"} = params(a)["identity"]
+    [key, other, _] = for input <- typed, do: input["key"]
+    assert_push_event(a.view, "b:recovery", %{forget: [^key, ^other], hold: []})
+    refute has_element?(a.view, "[data-testid=draft-notice]")
+    kill_live(a.view)
+
+    {:ok, user} =
+      Brando.Users.update_user(a.user, %{config: %{content_language: "en"}}, :system, show_notification: false)
+
+    a = open("identity", "identity", user)
+    assert form_assigns(a).entry.id == english.id
+    offered = review(a)
+    assert offered =~ "MyApp, offline" and offered =~ "NO 111"
+    a.view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    save(a)
+    assert %{name: "MyApp, offline", type_config: %{vat_id: "NO 111", legal_name: "MyApp Inc"}} = Repo.reload!(english)
+  end
+
+  test "all the hours entered in another language's settings are offered, with the saved ones" do
+    config = %Identity.TypeConfig{opening_hours_specification: %{"friday" => %{"opens" => "08:00", "closes" => "15:00"}}}
+    {english, a, _} = identity_with(config)
+    norwegian = norwegian(english)
+    send(a.view.pid, {:set_content_language, "no"})
+    await(fn -> form_assigns(a).entry.id == norwegian.id end)
+    hours = "identity[type_config][opening_hours_specification]"
+
+    typed =
+      for {name, value} <- [{"monday][opens", "10:00"}, {"monday][closes", "16:00"}, {"sunday][closed", "true"}],
+          do: Map.put(typed_input("#{hours}[#{name}]", value), "entry", to_string(english.id))
+
+    hand_typing(a.view, "identity_form", typed)
+    settle(a.view)
+    send(a.view.pid, {:set_content_language, "en"})
+    await(fn -> form_assigns(a).entry.id == english.id end)
+    review(a)
+    a.view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    settle(a.view)
+    save(a)
+
+    assert %{
+             "monday" => %{"opens" => "10:00", "closes" => "16:00"},
+             "sunday" => %{"closed" => "true"},
+             "friday" => %{"opens" => "08:00", "closes" => "15:00"}
+           } = stored_hours(english)
+  end
+
+  test "each crawler's access set in another language's settings is in the offer" do
+    seo() |> Ecto.Changeset.change(crawler_policy: %{"crawlers" => %{"ClaudeBot" => "block"}}) |> Repo.update!()
+
+    norwegian =
+      Repo.get_by(SEO, language: "no") ||
+        elem(Brando.Sites.duplicate_seo(seo().id, :system, merge_fields: %{language: :no}), 1)
+
+    norwegian |> Ecto.Changeset.change(crawler_policy: nil) |> Repo.update!()
+    user = Users.insert_user(role: :superuser, config: %Brando.Users.UserConfig{content_language: "no"})
+    a = open("seo", "seo", user)
+    assert form_assigns(a).entry.id == norwegian.id
+
+    typed =
+      for crawler <- ~w(GPTBot CCBot),
+          do: Map.put(typed_input("seo[crawler_policy][crawlers][#{crawler}]", "block"), "entry", to_string(seo().id))
+
+    hand_typing(a.view, "seo_form", typed)
+    settle(a.view)
+    assert [%{entry_id: id}] = drafts(user)
+    assert id == seo().id
+
+    send(a.view.pid, {:set_content_language, "en"})
+    await(fn -> form_assigns(a).entry.id == id end)
+    settle(a.view)
+    review(a)
+    a.view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    settle(a.view)
+    save(a)
+    crawlers = %{"ClaudeBot" => "block", "GPTBot" => "block", "CCBot" => "block"}
+    assert %{"crawlers" => ^crawlers} = Brando.Drafts.Params.snapshot(seo().crawler_policy)
+  end
+
+  test "what the first language's session has stored is not offered twice after a switch" do
+    {english, a, _} = identity_with(nil)
+    norwegian = norwegian(english)
+    stamp = "#{Ecto.UUID.generate()}:3"
+    change = a |> params() |> put_in(["identity", "phone"], "12345678")
+
+    a.view
+    |> element(a.form)
+    |> render_change(Map.merge(change, %{"_target" => ["identity", "phone"], "__entry_operation" => stamp}))
+
+    [token] = a.view |> render() |> Floki.parse_document!() |> Floki.attribute("input[name=__entry_draft]", "value")
+    flush_all()
+
+    send(a.view.pid, {:set_content_language, "no"})
+    await(fn -> form_assigns(a).entry.id == norwegian.id end)
+    settle(a.view)
+    typed = Map.put(typed_input("identity[phone]", "12345678", stamp: stamp), "entry", to_string(english.id))
+    hand_typing(a.view, "identity_form", [typed], token)
+    settle(a.view)
+    flush_all()
+    assert_push_event(a.view, "b:recovery", %{stored: _})
+    assert [%{entry_id: id}] = drafts(a.user)
+    assert id == english.id
+  end
+
   test "another content language joins that identity's own session" do
     user = Users.insert_user(role: :superuser, config: %Brando.Users.UserConfig{content_language: "en"})
     english = Repo.get_by!(Identity, language: "en")
     e = open("identity", "identity", user)
     assert EditSession.whereis(EditSession.ref_for(english))
 
-    norwegian =
-      Repo.get_by(Identity, language: "no") ||
-        elem(Brando.Sites.duplicate_identity(english.id, :system, merge_fields: %{language: :no}), 1)
-
+    norwegian = norwegian(english)
     send(e.view.pid, {:set_content_language, "no"})
     settle(e.view)
     peer = open("identity", "identity", Repo.reload!(user))
@@ -280,15 +450,10 @@ defmodule BrandoAdmin.SettingsSessionTest do
     type(peer, "name", "MyApp Norge")
     await(fn -> value(e, "name") == "MyApp Norge" end)
 
-    # So do the recovery copies of what is typed from then on
+    # So does the draft of what is typed from then on
     type(e, "phone", "12345678")
-
-    with_target(e.view, cid_of(e.view, "#identity_form-el"))
-    |> render_hook("draft_capture", %{"main" => Plug.Conn.Query.encode(params(e)), "generation" => 1, "request_id" => 1})
-
-    assert_push_event(e.view, "b:draft-saved", %{request_id: 1})
-
-    assert [%{payload: %{"main" => %{"phone" => "12345678"}}}] =
-             Identity |> Brando.Drafts.identity(norwegian.id, user.id, :default) |> Brando.Drafts.candidates([])
+    assert [draft] = Enum.filter(drafts(user), &edits(&1)[["phone"]])
+    assert draft.entry_id == norwegian.id
+    assert edits(draft)[["phone"]] == %{"phone" => "12345678"}
   end
 end

@@ -7,14 +7,18 @@ defmodule BrandoAdmin.MovedBlockContentTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.BlockMedia
   alias Brando.Content.Block
+  alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
+  alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Ecto.Association.NotLoaded
 
   defmodule Datasources do
@@ -238,32 +242,41 @@ defmodule BrandoAdmin.MovedBlockContentTest do
       assert c |> open() |> album_shown(c) == [b: "", c: ""]
     end
 
-    # Restored where the block is by then, or as a new block when it is gone
-    for removed? <- [false, true], {later, shown} <- [{[], [a: "First", b: ""]}, {[{:drop, 0}], [b: ""]}] do
-      @tag gallery: :once, removed?: removed?, later: later, shown: shown
-      test "is in the editor's recovery copy, #{inspect(later)} after (the block removed since: #{removed?})", c do
+    for {later, shown} <- [{[], [a: "First", b: ""]}, {[{:drop, 0}], [b: ""]}] do
+      @tag gallery: :once, later: later, shown: shown
+      test "is there again when its editor is back, #{inspect(later)} after", c do
         view = open(c)
         move(view, c)
         describe_block(view, c.uid)
         for change <- c.later, do: change_album(view, c, change)
-        capture(view, c)
-        kill_live(view)
-        if c.removed?, do: Block |> Repo.get_by!(uid: c.uid) |> Repo.delete!()
+        draft = stored_draft(view, c)
 
-        {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-        [%{id: id}] = Repo.all(Brando.Drafts.EntryDraft)
-        restore = if c.removed?, do: "draft_restore_compatible", else: "draft_restore"
-        view |> with_target(cid_of(view, "#page_form-el")) |> render_hook(restore, %{"id" => id})
-        settle(view)
+        view = restore(c, draft)
         assert album_shown(view, c) == c.shown
         save(view)
         assert c |> open() |> album_shown(c) == c.shown
         assert %{"config" => %{"alt" => "Its alt"}} = List.last(objects(c))
+        assert drafts(c.current_user) == []
       end
     end
 
-    # The copy has a gallery nobody changed by its id alone. In one emptied
-    # before, the block's form still had that id, or the ref's row did.
+    @tag gallery: :once
+    test "is not made again when its block is gone by then, and stays on offer", c do
+      view = open(c)
+      move(view, c)
+      describe_block(view, c.uid)
+      change_album(view, c, {:drop, 0})
+      draft = stored_draft(view, c)
+      Block |> Repo.get_by!(uid: c.uid) |> Repo.delete!()
+
+      view = restore(c, draft)
+      refute c.uid in shown_children(view, c.to)
+      assert [%{id: ^draft}] = drafts(c.current_user)
+    end
+
+    # A whole copy from an earlier release makes a block that is gone again. It
+    # has a gallery nobody changed by its id alone. In one emptied before, the
+    # block's form still had that id, or the ref's row did.
     for {emptied, moved?} <- [{"after", true}, {"before", true}, {"before", false}] do
       @tag gallery: :once, emptied: emptied, moved?: moved?
       test "stays empty, emptied #{emptied} its block is restored as a new one (moved: #{moved?})", c do
@@ -272,11 +285,12 @@ defmodule BrandoAdmin.MovedBlockContentTest do
         if c.moved?, do: move(view, c)
         describe_block(view, c.uid)
         if c.emptied == "before", do: empty.(view)
-        capture(view, c)
+        copy = old_copy(view, c)
         kill_live(view)
+        flush_all()
         Block |> Repo.get_by!(uid: c.uid) |> Repo.delete!()
 
-        view = restore(c, "draft_restore_compatible")
+        view = restore(c, copy, "draft_restore_compatible")
         if c.emptied == "after", do: empty.(view)
         assert album_shown(view, c) == []
         save(view)
@@ -285,7 +299,7 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     end
 
     @tag gallery: :once
-    test "is shown and kept in a revision's working copy, restored from the recovery copy", c do
+    test "is shown and kept in a revision's working copy, restored from its draft", c do
       gallery = gallery_id(c)
       entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
       {:ok, %{revision: revision}} = Brando.Revisions.create_revision(entry, c.current_user)
@@ -295,10 +309,9 @@ defmodule BrandoAdmin.MovedBlockContentTest do
       settle(view)
       move(view, c)
       assert album_shown(view, c) == [a: "First", b: ""]
-      capture(view, c)
-      kill_live(view)
+      draft = stored_draft(view, c)
 
-      view = restore(c, "draft_restore")
+      view = restore(c, draft)
       assert c.uid in shown_children(view, c.to)
       assert album_shown(view, c) == [a: "First", b: ""]
       describe_block(view, c.uid)
@@ -817,23 +830,30 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     set(path, title).(view, c.uid)
   end
 
-  # What the page's hook sends for a recovery copy
-  defp capture(view, c) do
-    html = render(view)
-    form = fn selector -> html |> form_params(selector) |> Plug.Conn.Query.encode() end
-    params = %{"main" => form.("#page_form_form"), "blocks" => %{c.uid => form.("#child_block_form-#{c.uid}")}}
-
-    view
-    |> with_target(cid_of(view, "#page_form-el"))
-    |> render_hook("draft_capture", Map.merge(params, %{"generation" => 1, "request_id" => 1}))
-
-    assert_push_event(view, "b:draft-saved", %{generation: 1}, 10_000)
+  # The editor's page goes away, and their session with it when it has stored
+  # their work
+  defp stored_draft(view, c) do
+    kill_live(view)
+    assert [draft] = drafts(c.current_user)
+    draft.id
   end
 
-  # The entry opened again, with the recovery copy put back
-  defp restore(c, event) do
+  # The form as a page of an earlier release had it stored
+  defp old_copy(view, c) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    %{assigns: field} = Enum.find(components, &(&1.module == BlockField))
+    blocks = %{"blocks" => Settlement.snapshot(field.block_ops, field.entry_blocks, Page.Blocks, c.current_user.id)}
+    payload = %{"main" => %{}, "blocks" => blocks, "modules" => Drafts.Modules.manifest(blocks)}
+    entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+    identity = Drafts.identity(Page, c.page.id, c.current_user.id)
+    version = Brando.Blueprint.Snapshot.get_current_version(Page)
+    {:ok, copy} = Drafts.write(identity, Ecto.UUID.generate(), 1, payload, Drafts.fingerprint(entry), version)
+    copy.id
+  end
+
+  # The entry opened again, with what is stored put back
+  defp restore(c, id, event \\ "draft_restore") do
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    [%{id: id}] = Repo.all(Brando.Drafts.EntryDraft)
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook(event, %{"id" => id})
     settle(view)
     view

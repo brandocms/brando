@@ -69,6 +69,8 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
                 id={"#{@field.id}-entry-#{Enum.at(@row_names, var.index)}"}
                 class="subform-entry flex-row"
                 data-id={Enum.at(@row_keys, var.index)}
+                data-row-key={Enum.at(@row_keys, var.index)}
+                data-row-name={Enum.at(@row_names, var.index)}
               >
                 <input
                   :if={SubformHelpers.new_key?(Enum.at(@row_keys, var.index))}
@@ -121,6 +123,8 @@ defmodule BrandoAdmin.Components.Pages.PageVars do
                 render={:all}
                 source_locked={@source_locked}
                 publish
+                row_key={Enum.at(@row_keys, var.index)}
+                row_name={Enum.at(@row_names, var.index)}
               />
             </Primitives.inputs_for_poly>
           <% end %>

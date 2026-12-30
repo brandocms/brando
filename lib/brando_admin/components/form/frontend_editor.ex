@@ -176,9 +176,13 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
         data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
         data-entry-id={@entry_id}
+        data-draft-enabled={@holds_typing? && "true"}
+        data-draft-form-id={@id}
+        data-draft-leave-message={BrandoAdmin.Components.Form.leave_message()}
       >
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
         <span id={"#{@id}-save-source"} data-save-source phx-target={@myself} hidden></span>
+        <span id={"#{@id}-push-source"} data-push-source phx-hook="Brando.PushSource" hidden></span>
         <div class="form-content">
           <.live_component module={FilePicker} id="file-picker" current_user={@current_user} />
           <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} upload_in_form? />
@@ -228,6 +232,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             inert={!@blocks_ready?}
           >
             <input type="hidden" name={"#{@form.name}[#{:__force_change}]"} phx-debounce="0" />
+            <input :if={@draft_token} type="hidden" name="__entry_draft" value={@draft_token} />
             <input type="hidden" name="__entry_operation" id={"#{@id}-operation"} phx-update="ignore" />
             <div style="display:none">
               <.live_file_input upload={@uploads[:image_editor_upload]} />

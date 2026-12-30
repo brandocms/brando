@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { recordFormPatches } from '../../test-support/formPatches'
-import { dropConnection, restoreConnection, routeLiveSocket, syncLV } from '../../utils'
+import { dropConnection, restoreConnection, routeLiveSocket, syncLV, workStored } from '../../utils'
 
 // An edit in a list is about one row (#4381). The other rows are neither sent
 // with it nor gone through for it, by its editor's browser or a colleague's.
@@ -122,6 +122,16 @@ test('a page opened before an upgrade keeps what is typed during it', async ({ p
 
 // The rows are in the new order when the connection is back. The page says
 // which one it had drawn, so the drag is told from the colleague's.
+const dragRow = async (page, place, onto) => {
+  const [from, to] = [rows(page).nth(place), rows(page).nth(onto)].map(row => row.locator('.subform-handle'))
+  await from.scrollIntoViewIfNeeded()
+  const [start, end] = [await from.boundingBox(), await to.boundingBox()]
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
+  await page.mouse.up()
+}
+
 test('a row dragged offline leaves the one a colleague moved meanwhile', async ({ page, secondUserPage }) => {
   // The rows' numbers, which name their inputs, don't say where they are
   await moveLastFirst(page)
@@ -130,13 +140,7 @@ test('a row dragged offline leaves the one a colleague moved meanwhile', async (
   for (const user of [page, secondUserPage]) await syncLV(user)
   await dropConnection(page)
 
-  const [from, to] = [rows(page).nth(4), rows(page).nth(2)].map(row => row.locator('.subform-handle'))
-  await from.scrollIntoViewIfNeeded()
-  const [start, end] = [await from.boundingBox(), await to.boundingBox()]
-  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
-  await page.mouse.up()
+  await dragRow(page, 4, 2)
   const dragged = order.toSpliced(4, 1).toSpliced(2, 0, order[4])
   await expect.poll(() => titles(page)).toEqual(dragged)
 
@@ -144,5 +148,27 @@ test('a row dragged offline leaves the one a colleague moved meanwhile', async (
   await syncLV(secondUserPage)
   await restoreConnection(page)
   const both = [dragged.at(-1), ...dragged.slice(0, -1)]
+  for (const user of [page, secondUserPage]) await expect.poll(() => titles(user)).toEqual(both)
+})
+
+test('typing offline in a dragged row and in one a colleague moved meanwhile is in both, once', async ({ page, secondUserPage }) => {
+  await moveLastFirst(page)
+  const order = await titles(page)
+  await expect.poll(() => titles(secondUserPage)).toEqual(order)
+  for (const user of [page, secondUserPage]) await syncLV(user)
+  await dropConnection(page)
+
+  const type = (place, text) => rows(page).nth(place).locator('input[name$="[title]"]').fill(text)
+  await type(4, 'Before the drag')
+  await dragRow(page, 4, 2)
+  await type(2, 'Dragged')
+  await type((await titles(page)).length - 1, 'Moved by a colleague')
+  const typed = await titles(page)
+
+  await moveLastFirst(secondUserPage)
+  await syncLV(secondUserPage)
+  await restoreConnection(page)
+  await workStored(page)
+  const both = [typed.at(-1), ...typed.slice(0, -1)]
   for (const user of [page, secondUserPage]) await expect.poll(() => titles(user)).toEqual(both)
 })

@@ -130,8 +130,11 @@ defmodule Brando.Doctor.Checks.Migrations do
         template: Path.basename(template)
       )
 
+  # Without the lock a migration holds for as long as it runs: this only reads
   defp statuses(repo, directory, opts) do
-    if File.dir?(directory), do: Ecto.Migrator.migrations(repo, [directory], opts), else: []
+    if File.dir?(directory),
+      do: Ecto.Migrator.migrations(repo, [directory], Keyword.put(opts, :migration_lock, false)),
+      else: []
   end
 
   defp pending(repo, directory, opts),

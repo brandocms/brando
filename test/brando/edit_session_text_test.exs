@@ -143,6 +143,7 @@ defmodule Brando.EditSessionTextTest do
     refute pid == other
     Brando.Test.Support.put_test_env(:tenancy_mode, :multi)
     Brando.Tenant.put_prefix("tenant_acme_production")
+    EditSession.put_content({:ok, nil})
     {:ok, tenant, _, %{}} = EditSession.join_text(EditSession.ref(Brando.Pages.Page, id, :en), [])
     refute pid == tenant
   end

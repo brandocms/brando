@@ -273,10 +273,10 @@ update.
 
 You see changes to the text, and to the order of the rows, immediately.
 
-Restoring a recovery copy also brings back the rows you have removed since,
-with their text, including fields left empty in the copy. A translation fill
-replaces the text in the affected fields. Other rows keep their editing
-history.
+Restoring a recovery copy makes only the changes it holds: rows you added are
+there again, rows you removed go, and the text you typed is in its rows. A
+translation fill replaces the text in the affected fields. Other rows keep their
+editing history.
 
 When a note crosses the edge of a link, button or jump anchor, Brando
 keeps the link or anchor intact and marks both parts of the note with
@@ -349,9 +349,9 @@ to share whole fields over LiveView without allocating a Yjs document.
   ordered block store.
   When the last editor leaves and the session's grace period expires, its
   text history goes away. The saved columns hold ordinary strings and HTML.
-  When an editor reconnects with offline changes, Brando keeps the
-  submitted form in a recovery copy before applying shared text. Check
-  that copy for unsent edits. Brando does not rebase them automatically.
+  A page that reconnects gets its own unsaved text back. Text typed offline in
+  a field that others have open in the meantime is not merged into theirs: it
+  is offered as a [recovery copy](revisions.md#draft-recovery).
 
 ## The form
 
@@ -1543,12 +1543,30 @@ and remove rows with the relation's sort and drop params. If rows can be
 dragged, give each an `id` (`"#{row.id}-entry"`), so that the row being dragged
 stays itself when a colleague's change arrives.
 
+Say which row it is on the element around each row's inputs, its input for the
+sort param included:
+
+```heex
+<.inputs_for :let={row} field={@field}>
+  <div id={"#{row.id}-entry"} {SubformHelpers.row_attrs(row, @field)}>
+    …
+  </div>
+</.inputs_for>
+```
+
+`SubformHelpers` is `BrandoAdmin.Components.Form.Input.SubformHelpers`. By then
+the row can have another place in the list, so text that was typed while the
+connection was down goes back into a row that says so and into no other: without
+it the editor is offered the text as a recovery copy.
+
 An input can have a name that is no field of the row's schema, if the row's own
 `changeset` makes fields of it. The form keeps those fields, not the input.
 
 An event changes the input it names. One that your component or its script
 writes, such as the hidden one of a picker, needs an `input` event of its own:
-`input.dispatchEvent(new Event("input", { bubbles: true }))`. A script that
+`input.dispatchEvent(new Event("input", { bubbles: true }))`. The page keeps
+what such an event carried until it is stored, also while the connection is
+down. A script that
 moves a row sends it on the row's input for the sort param. Take the form's
 value whenever it changes. An input that keeps an older one is read when the
 form is saved, and puts it back over a colleague's.

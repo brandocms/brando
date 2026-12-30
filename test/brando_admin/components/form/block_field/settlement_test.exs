@@ -502,6 +502,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
+  describe "a selection in a block that moved, which is written with new rows" do
+    setup do
+      block = fn id, picks ->
+        block("x", id, block_identifiers: for(n <- picks, do: %BlockIdentifier{id: id + n, identifier_id: n}))
+      end
+
+      before = [entry_block("a", 1, children: [block.(50, [1, 3])]), entry_block("b", 2)]
+      moved = {drag(before, "x", "b"), by(:bob)}
+      saved = &[entry_block("a", 1), entry_block("b", 2, children: [block.(70, &1)])]
+
+      left = fn {value, asked} ->
+        pick = {:set_field, "x", ["block_identifiers"], value, nil}
+        after_save([moved, {pick, by(:ann)}], before, saved.(asked), saved.([1, 3]), saved.([1, 3]))
+      end
+
+      {:ok, left: left}
+    end
+
+    # A form sends the entries whole
+    test "has an entry again that the context left out", %{left: left} do
+      {left, state} = left.({for(n <- [2, 1, 3], do: %{"identifier_id" => n}), [2, 1, 3]})
+      assert [_] = left
+      assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["identifier_id"]) == [2, 1, 3]
+      assert who(state, "x") == [:ann]
+    end
+
+    test "has one taken out again that the context kept", %{left: left} do
+      [one, three] = for n <- [1, 3], do: %{"id" => 50 + n, "identifier_id" => n}
+      {left, state} = left.({{:list, [one, three], [three]}, [3]})
+      assert [_] = left
+      assert Enum.map(state.diffs["x"]["block_identifiers"], & &1["id"]) == [73]
+      assert who(state, "x") == [:ann]
+    end
+  end
+
   test "a gallery with a picture added twice has what was changed in the others" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
     rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
@@ -620,6 +655,61 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       ops = [{anchor("a", "before"), by(:ann, 1)}, {{:insert, "new", :end, %{"block" => %{}}}, by(:bob)}]
       state = after_copy(ops, ["ann:1", "bob:1"], base, base)
       assert {state.order, state.authors, state.diffs} == {~w(a b), %{}, %{}}
+    end
+  end
+
+  describe "work_of/4" do
+    defp work_of(ops, who, loaded, rows \\ nil, unconfirmed \\ []),
+      do:
+        loaded
+        |> Ops.from_entry_blocks()
+        |> apply_all(ops)
+        |> Settlement.work_of(who, {loaded, rows || loaded}, unconfirmed)
+
+    defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
+
+    test "is what the authors have changed last, and text they typed in with others" do
+      loaded = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+
+      ops = [
+        {described("a", "Ann"), by(:ann, 1)},
+        {described("a", "Ann and Bob"), {:merged, by(:bob, 1)}},
+        {described("b", "Ann"), by(:ann, 2)},
+        {described("b", "Bob"), by(:bob, 2)},
+        {described("c", "Loaded"), by(nil)}
+      ]
+
+      changed = fn state ->
+        for {uid, %{"block" => %{"description" => text}}} <- state.diffs, into: %{}, do: {uid, text}
+      end
+
+      assert changed.(work_of(ops, [:ann], loaded)) == %{"a" => "Ann and Bob"}
+      assert changed.(work_of(ops, [:bob], loaded)) == %{"a" => "Ann and Bob", "b" => "Bob"}
+      assert changed.(work_of(ops, [:ann, nil], loaded)) == %{"a" => "Ann and Bob", "c" => "Loaded"}
+      assert who(work_of(ops, [:ann], loaded), "a") == [:ann, :bob]
+    end
+
+    test "leaves what somebody has saved over since, unless no session had it" do
+      loaded = [entry_block("a", 1), entry_block("b", 2)]
+      ops = [{described("a", "Ann"), by(:ann, 1)}, {described("b", "Ann"), by(:ann, 2)}]
+      rows = [entry_block("a", 1, description: "Saved"), entry_block("b", 2, description: "Saved")]
+
+      assert Map.keys(work_of(ops, [:ann], loaded, rows).authors) == []
+      assert Map.keys(work_of(ops, [:ann], loaded, rows, ["ann:2"]).authors) == ["b"]
+      # a block that is gone has not been saved over: its work is brought back
+      assert Map.keys(work_of(ops, [:ann], loaded, tl(rows)).authors) == ["a"]
+    end
+
+    test "has the row somebody else added that they worked in, until it is stored" do
+      ops = [
+        {list([@ann], [@ann, @new]), by(:bob, 1)},
+        {cell({"sync_uid", "new"}, "By Ann"), by(:ann, 1)},
+        {cell({"id", 1}, "By Bob"), by(:bob, 2)}
+      ]
+
+      assert rows(work_of(ops, [:ann], table([@ann]))) == [{1, nil}, {"new", "By Ann"}]
+      stored = table([@ann, {3, "new", "By Bob, later"}])
+      assert work_of(ops, [:ann], table([@ann]), stored).authors == %{}
     end
   end
 end

@@ -1946,6 +1946,11 @@ msgstr ""
 msgid "A media, picture or video reference of the child module."
 msgstr ""
 
+#: lib/brando_admin/components/form/drafts.ex
+#, elixir-autogen, elixir-format
+msgid "A module changed while you were editing. Review the recovery copy or open the saved version before saving."
+msgstr ""
+
 #: lib/brando_admin/live_view/listing/hooks.ex
 #, elixir-autogen, elixir-format
 msgid "A module that blocks use was not deleted. Delete on its row lists the entries using it."
@@ -2118,6 +2123,11 @@ msgstr[1] ""
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "A route sends mentions, scheduled publishing and failed jobs to a Slack or Teams channel, or by email to the people you choose."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "A save may have stored some of these changes before it was interrupted."
 msgstr ""
 
 #: lib/brando_admin/components/form/block_field/module_picker.ex
@@ -3780,6 +3790,11 @@ msgstr ""
 msgid "As above"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_preview.ex
+#, elixir-autogen, elixir-format
+msgid "As in version %{number}"
+msgstr ""
+
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "As scheduled"
@@ -4922,6 +4937,11 @@ msgstr ""
 #: lib/brando_admin/components/definition_file.ex
 #, elixir-autogen, elixir-format
 msgid "Changed here since the release was applied"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_preview.ex
+#, elixir-autogen, elixir-format
+msgid "Changed in blocks that are gone"
 msgstr ""
 
 #: lib/brando_admin/components/form/translation.ex
@@ -13132,7 +13152,7 @@ msgstr ""
 msgid "Meta description length"
 msgstr ""
 
-#: lib/brando_admin/components/form/drafts.ex
+#: lib/brando_admin/components/form/draft_offer.ex
 #: lib/brando_admin/components/form/meta_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Meta image"
@@ -17708,6 +17728,7 @@ msgstr ""
 msgid "Recovery copy"
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Recovery copy could not be saved — keep this editor open"
@@ -21252,6 +21273,11 @@ msgid_plural "Some %{kind} still refer to them."
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando_admin/components/form/drafts.ex
+#, elixir-autogen, elixir-format
+msgid "Some blocks use modules that have changed. You can recover compatible content and keep the original copy."
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some deploy targets were refused. Nothing was saved."
@@ -22457,6 +22483,16 @@ msgstr ""
 msgid "The blocks are back, as loose as they were."
 msgstr ""
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The blocks can't be saved right now, and nothing was saved. Try again in a moment, or reload the page."
+msgstr ""
+
 #: lib/brando/content/stale_blocks.ex
 #, elixir-autogen, elixir-format
 msgid "The blocks changed after you reviewed them. Review them again."
@@ -22516,6 +22552,11 @@ msgstr ""
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "The changes were applied, but the refresh failed. Reload to check the current plan."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The changes were made to the content that was here before. Copy or download what you need: they can't be restored."
 msgstr ""
 
 #: lib/brando/ai.ex
@@ -22801,6 +22842,11 @@ msgstr ""
 msgid "The first deploy deletes nothing on the target."
 msgstr ""
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "The footnotes can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+msgstr ""
+
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "The form has been deleted."
@@ -22809,6 +22855,11 @@ msgstr ""
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "The form has no recipients."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The form shows the entry as it is saved. Try again, or reload the page."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/form_fields.ex
@@ -23329,6 +23380,11 @@ msgstr ""
 
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
+msgid "The revision could not be opened"
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
 msgid "The revision was not saved. Please try again."
 msgstr ""
 
@@ -23350,6 +23406,16 @@ msgstr ""
 #: lib/brando_admin/components/form/loose_rows.ex
 #, elixir-autogen, elixir-format
 msgid "The row you typed in is gone"
+msgstr ""
+
+#: lib/brando_admin/components/form/drafts.ex
+#, elixir-autogen, elixir-format
+msgid "The saved entry changed after this recovery copy was made. Review it before restoring."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The saved entry has changed"
 msgstr ""
 
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
@@ -23894,6 +23960,11 @@ msgstr ""
 msgid "These entries have this entry's keys in another language, but are not linked to it. Link one to make it this entry's version in its language."
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "These fields have been saved since you changed them. Restoring replaces them in the editor."
+msgstr ""
+
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "These files changed on more than one page. Select a path to inspect it."
@@ -24267,9 +24338,24 @@ msgstr ""
 msgid "This entry shows no video, or its videos lack a title, a thumbnail or an upload date, which Google needs."
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This entry was deleted or replaced. Your changes can't be stored or saved here: copy them before you leave"
+msgstr ""
+
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
 msgid "This environment already uses the shared version."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This environment's content has been replaced"
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "This environment's content was replaced while you were editing, and nothing was saved. Open the entry again: your changes are on offer there."
 msgstr ""
 
 #: lib/brando_admin/components/content/list.ex
@@ -24525,6 +24611,21 @@ msgstr ""
 msgid "This proposal was undone elsewhere."
 msgstr ""
 
+#: lib/brando_admin/components/form/drafts.ex
+#, elixir-autogen, elixir-format
+msgid "This recovery copy can't be shown now. It is kept."
+msgstr ""
+
+#: lib/brando_admin/components/form/drafts.ex
+#, elixir-autogen, elixir-format
+msgid "This recovery copy could not be applied. You can continue with the saved entry."
+msgstr ""
+
+#: lib/brando_admin/components/form/drafts.ex
+#, elixir-autogen, elixir-format
+msgid "This recovery copy is no longer available."
+msgstr ""
+
 #: lib/brando_admin/components/definition_file.ex
 #, elixir-autogen, elixir-format
 msgid "This release changes the module, and nobody has changed it here since it was last applied."
@@ -24728,6 +24829,11 @@ msgstr ""
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "This view uses saved HTML and styles. Scripts, embedded pages and external resources are excluded."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex

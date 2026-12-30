@@ -775,6 +775,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
     end
 
+    # A copy of a block that was stored before captions had names
+    test "merge_list puts a change to a caption in the one there is of its picture, which has no name yet" do
+      caption = &%{"uid" => &1, "object_id" => &2, "object_type" => "image", "title" => &3}
+      unnamed = [caption.(nil, "1", "One"), caption.(nil, "2", "Two")]
+      named = [caption.("g1", "1", "One"), caption.("g2", "2", "Two")]
+      changed = [hd(named), caption.("g2", "2", "By Ann"), caption.("g3", "3", "New")]
+      assert Ops.merge_list(named, changed, unnamed, "gallery_object_overrides") == changed
+      # and when somebody else has added one since
+      theirs = caption.("g4", "4", "By Bob")
+      assert Ops.merge_list(named, changed, unnamed ++ [theirs], "gallery_object_overrides") -- changed == [theirs]
+    end
+
     test "merge_list keeps items named alike in the list as it is, in order" do
       x1 = %{"value" => "x", "label" => "1"}
       x2 = %{"value" => "x", "label" => "2"}

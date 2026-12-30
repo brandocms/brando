@@ -80,15 +80,25 @@ area in [the section map](form-map.md) and grep for the names it lists.
   names of the rows it added go along to the entry's session, as a new entry's
   do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
+- The form and all its block fields go into a working copy together
+  (`enter_copy/3`: each field answers `"copy_entered"`, and if one can't, the form
+  leaves) and out of it together (`leave_copy/1`, which reads the entry again).
+  Never send one of them alone, or typing in the other goes to the live entry. A
+  copy's session hears of no save: its form passes them on
+  (`SharedText.follow_saves/1`). One that is saved is over for every process that
+  shows it (`EditSession.copy_saved/1`).
+- A block field without a session (`edit_session: :failed`) takes nothing, is
+  inert, and stops a save. It tries again when something is to go in it or it is to
+  be saved (`BlockField.open_again/1`). The form acknowledges no push of its blocks
+  meanwhile (`:closed_fields`), and keeps what the page sends in a draft.
 - `EditSession.Entry` orders whole-field edits and accepted Yjs updates
   on the same field. A validation overlays the session's values except
   for its own new inputs. A save takes only currently permitted versions.
   `announce_save/3` verifies the returned values against the database
   before retiring an edit. Keep a later edit even if it equals an older
   saved value. A joining or restarted form gets the current operations,
-  including the author and identity of each, from the session.
-  `SharedText.private_params/3` keeps a received change out of the
-  observer's private copy. See `ordered_entry_test.exs` and
+  including the author and identity of each, from the session. See
+  `ordered_entry_test.exs` and
   `shared_text_test.exs` under `test/brando_admin/live`.
 - Rows are registers in the same session, whatever holds and draws them:
   embeds, `has_many`, `has_one`, `many_to_many`, picks over a join, related
@@ -141,9 +151,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
      Never decide on the turn from the form's replica: the collection can
      hold rows it hasn't heard of. A new row with a value the saver may not
      write is left out whole.
-  An editor's own work in the rows, apart from a colleague's, is
-  `Form.Rows.Recovery`; copies, the recovered page and the notice about text
-  whose row is gone go through `Form.UnsavedRows`. A path with an index
+  Restored rows and the notice about text whose row is gone go through
+  `Form.UnsavedRows`. A path with an index
   (`["quotes", 0]`) is a place, only right for the form as drawn: open drawers
   follow their row (`follow_rows/2` in Form), and a delivery names the row's key
   (`EntryRows.row_path/3`). The inputs in a subform Brando draws have the
@@ -161,7 +170,11 @@ area in [the section map](form-map.md) and grep for the names it lists.
   `data-row-key` and are in every event. The form casts them from an event in
   the list alone, and only when the page had drawn the rows it has
   (`hold_lists/3` in Form). The others get them with a save, and the later save
-  has the list whole, after a notice (`rows_without_id_test.exs`). Coverage: `embedded_row_sequences_test.exs`,
+  has the list whole, after a notice. No session or draft has the unsaved ones, so
+  a page that is back brings them: `take_lists/2` casts a list its editor had
+  changed or typed in, all of it, from the page's form. Never cast typing in one by
+  itself, as the other rows would go (`rows_without_id_test.exs`).
+  Coverage: `embedded_row_sequences_test.exs`,
   `association_row_sequences_test.exs`, `embed_row_sync_test.exs` and
   `embedded_rows_saved_elsewhere_test.exs` under `test/brando_admin/live`,
   `test/brando/edit_session_rows_test.exs`.
@@ -207,9 +220,6 @@ area in [the section map](form-map.md) and grep for the names it lists.
     revision, a translation), and a gallery that something else shows, another
     field of the entry too, is unlinked, not deleted. The write decides that,
     with the gallery locked (`Brando.Galleries.keep_shared/2`).
-  - A page drawn before Brando 0.55 names its pictures by image or video alone.
-    One used twice can't be told from the other there, so the document's stay
-    (`Rows.Recovery`).
   - An embedded row can't hold a gallery: Ecto doesn't write associations of
     an embed.
   Coverage: `gallery_placements_test.exs` under `test/brando_admin/live`.
@@ -217,8 +227,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
   come, and that the entry is saved.
 - A save reaches the other forms of the entry as `{:entry_saved, …}`
   ("Saves by other editors" in Form): each reads the entry back without its
-  blocks and rebuilds on it, applying pending operations, and moves its recovery baseline (`Drafts.rebase/2`; the blocks
-  part when the block field reads the saved rows, `entry_blocks_reloaded`).
+  blocks and rebuilds on it, applying pending operations.
   The saved rows are the form's new base, and the session's pending edits go
   over them again (`SharedText.after_save/2`). A save that arrives while the
   form saves is taken once that save fails (`take_after_save`). A server-side value set at
@@ -261,7 +270,90 @@ area in [the section map](form-map.md) and grep for the names it lists.
   component identity rules in AGENTS.md rather than inventing a second
   nested-form protocol.
 
-## Recovery and verification
+## Unsaved work
+
+The edit session is the only writer of unsaved work, for every form. Nothing
+collects a form to keep it, and a new kind of input needs no recovery code if
+its changes reach the session as registers or block ops.
+
+1. `Brando.EditSession.Recovery` (pure) compares what the session holds with
+   what was saved, per account and named form, and gives each edit an address:
+   `["title"]`, `["title", "en"]`, `["rows", "leaf", "links", key, "url"]`,
+   `["blocks", "blocks", uid]`.
+   `Brando.EditSession.Flush` writes what changed, about a second after it
+   did, through `Brando.Drafts.Store`, in a transaction per account. It runs at
+   once when an editor leaves, a tab hands over or a save has settled, and
+   `terminate` waits for it. An address missing from the work empties its row, so
+   what is gone without a save has to stay in the work, or be kept
+   (`Recovery.keep/3`): a block a colleague took out, say. What a closed or taken
+   draft refuses goes to another draft. A value the database can't hold is
+   `unread`, and an account whose write failed waits by itself.
+2. The page holds an input from its first keystroke (`assets/src/Presence/unstored.js`),
+   by its address and never by its element. The address is the input's name,
+   which has to start with the entry's or the block's, and the keys of the rows
+   it is in (`SubformHelpers.row_attrs/2` on the element around a row's inputs),
+   for which `TypedInput.place/3` finds the registers. A row without a key is
+   told by nothing, so its typing is kept apart, as is that in an item of a list
+   that is one value. An option of a form builder's field is told by the value it
+   had, so its value and label go as one input (`TypedInput.in_order/2`). A card's
+   inputs, all
+   named `transformer_item[…]`, go by the list and the row the card is of
+   (`data-list`, `data-card`). Any other input isn't held. Each push has a
+   number (`__entry_push`); `b:recovery` says up to which one everything is
+   stored. After a change that a push brought, send the form `push_received` with
+   its number, after the messages the change itself goes by, or the page holds it
+   forever, or lets go of it before the session has it: a hook that sends typing in an event of its own
+   takes the number from `brandoPush` on the form's element, as
+   `TransformerFields` does. Passwords and files are never held. A value the
+   server keeps nowhere (refused rich text, a redacted field) is named back in
+   `keep`. Typing that can't go into the form is kept apart in a draft
+   (`Drafts.keep_apart/2`). The page lets go of what that stored (`forget`, with
+   the `stamps` it had, as it can have been typed in since), and gets the rest
+   back to `hold`, which it sends again after a while: never tell it to let go of
+   anything else. A push that isn't all it holds says `part`. Don't lead the page
+   anywhere on one: ask for the rest (`release: true`).
+3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
+   `"recover_form"`, which takes nothing else from the form but review
+   ticks and the lists no session has (`take_lists/2`), and sends what it holds
+   as `"unstored"`. Both wait
+   for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
+   unasked, without what somebody has changed since (`Drafts.unasked/2`). A
+   fresh visit is asked, but not about a draft a session with somebody in it
+   works on (`EditSession.writes?/2`). Each input it sends has the name its form
+   had when that was typed (`draft`), as the page can hold one from before a
+   revision was opened. The name says which content the page was opened on. When an environment copy has replaced that, what the page typed is
+   kept for review and applied nowhere (`Drafts.content_of/2`). It says which
+   working copy the page showed, too. The form goes on in that one, also while the
+   page's old process still shows it (`SharedText.take_copy/2`). Typing from a
+   copy goes in nothing else, and an entry's in no copy: ask `Drafts.shows?/2`
+   before you put any in, as `take_typing/3` does. An input that was
+   typed in another entry than the form shows, as a settings screen's in another
+   language, says so (`entry`), and is kept for that one.
+4. Restoring makes the edits again as ordinary changes by the editor
+   (`restore_draft/3`), never by patching the changeset. The draft is taken for
+   the session first (`Brando.Drafts.take/2`), and each edit leaves it when the
+   session stores it. The draft is offered again only once that has happened
+   (`Drafts.taken/3`): what could not be made again is still in it.
+5. `Form.RecoveryAccess` decides what of it the editor may have now, on every
+   path: review, restore, download, discard, and the page's own typing. Don't
+   check a permission beside it.
+6. A save marks what it collected in the authors' drafts in its own
+   transaction (`Drafts.collect/4`), and the session settles what the entry then
+   holds. A first save leaves its receipt the same way, so a repeated one finds
+   the entry (`:already_saved`).
+
+Log a category, never a value or a changeset: both can quote what was typed.
+The whole copies earlier releases wrote (`Brando.Drafts.EntryDraft`, `Restore`,
+`Modules`, `Content`) are only read. `Form.OldPages` answers a page that was
+opened before the upgrade.
+
+In a test, `page_returns/4` and `typed_input/3` in `Brando.LiveCase` play the
+page, and `Brando.Test.EditSessionFlushes` waits for the store. Coverage:
+`draft_recovery_live_test.exs`, `unsaved_blocks_test.exs`,
+`creation_session_test.exs`, `one_tab_per_user_test.exs`,
+`test/brando/edit_session_flush_test.exs` and `edit_session_recovery_test.exs`.
+
+## Rich text, reconnects and verification
 
 Rich-text inputs keep their hidden `.tiptap-text` input mounted from the start.
 Ordinary form rich text mounts its editor immediately. Block-owned rich text
@@ -292,7 +384,7 @@ The main form and preview recovery form reconnect independently. Follow
 [live-preview skill](../brando-live-preview/SKILL.md) when both are involved.
 
 Choose the regression matching the changed boundary:
-`test/brando_admin/live/form_recovery_test.exs` for reconnects,
+the ones above for reconnects,
 `test/brando_admin/live/embedded_row_sequences_test.exs` and
 `association_row_sequences_test.exs` for rows, `row_edit_cost_test.exs` and
 `e2e/playwright/tests/projects/row-edit-patches.spec.js` for what an edit in one costs,

@@ -41,7 +41,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     assert saved_names(c.page) == ["First", "Second"]
 
     view = open(c)
-    remove_row(view, c.uid, 0)
+    EditSessionEditors.remove_row(view, c.uid, 0)
     assert names(view, c.uid) == ["Second"]
 
     add_row(view, c.uid)
@@ -72,7 +72,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   # rows it posts are no change to it
   describe "typing in a variable of a block" do
     for level <- [:root, :child], rows <- [[], ~w(Alice Bob)] do
-      test "leaves its table as it is, also when the form comes back (#{level} block, rows #{inspect(rows)})", c do
+      test "leaves its table as it is, also when the page comes back (#{level} block, rows #{inspect(rows)})", c do
         {page, form} = saved_block!(c, unquote(level), unquote(rows))
         c = %{c | page: page}
         view = open(c)
@@ -84,12 +84,12 @@ defmodule BrandoAdmin.BlockTableRowsTest do
         end
 
         # typed while the connection was gone
-        params = view |> render() |> recovery_params(form)
-        params = params |> put_in(title_path(params), "All our people") |> Plug.Conn.Query.encode()
+        html = render(view)
+        path = html |> form_params(form) |> title_path()
+        typed = typed_in_block(html, form |> String.split("_form-") |> List.last(), "blocks", path, "All our people")
         kill_live(view)
         view = open(c)
-        cid = cid_of(view, form)
-        queue_events(view, & &1.(cid, "form", "validate_block", params))
+        page_returns(view, html, "page_form", [typed])
         assert title(view, form) == "All our people"
         assert table(view, form) == shown_table(unquote(rows))
 
@@ -125,11 +125,26 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     c = %{c | page: page}
     view = open(c)
     "#entry_block_form-" <> uid = form
-    remove_row(view, uid, 0)
+    EditSessionEditors.remove_row(view, uid, 0)
+    %{proxy: {_, _, browser}} = view
+    :erlang.trace(browser, true, [:receive])
     set_title(view, form, "Nobody")
     assert table(view, form) == shown_table([])
+    settle(view)
+    # The page has no input of the table by then. It never shows the row again
+    refute Enum.any?(patches(browser), &(inspect(&1, limit: :infinity, printable_limit: :infinity) =~ "Alice"))
     save(view)
     assert %{table_rows: [], vars: [%{value: "Nobody"}]} = saved_block(page)
+  end
+
+  defp patches(browser) do
+    receive do
+      {:trace, ^browser, :receive, %{payload: %{diff: diff}}} -> [diff | patches(browser)]
+      {:trace, ^browser, :receive, %{event: "diff", payload: diff}} -> [diff | patches(browser)]
+      {:trace, ^browser, :receive, _} -> patches(browser)
+    after
+      0 -> []
+    end
   end
 
   # A module with a variable and the table
@@ -235,32 +250,6 @@ defmodule BrandoAdmin.BlockTableRowsTest do
 
   defp set_name(view, uid, row, name),
     do: EditSessionEditors.set(view, uid, ["entry_block", "block", "table_rows", "#{row}", "vars", "0", "value"], name)
-
-  # Remove posts the form with its own name and value added, as its
-  # `JS.dispatch("change")` does
-  defp remove_row(view, uid, row) do
-    selector = "#entry_block_form-#{uid}"
-    html = render(view)
-
-    [{_, attrs, _}] =
-      html |> Floki.parse_document!() |> Floki.find(~s(#{selector} .table-row[data-id="#{row}"] .subform-delete))
-
-    attrs = Map.new(attrs)
-    path = attrs["name"] |> String.trim_trailing("[]") |> Plug.Conn.Query.decode() |> key_path()
-
-    params =
-      html
-      |> form_params(selector)
-      |> update_in(path, &(List.wrap(&1) ++ [attrs["value"]]))
-      |> Map.put("_target", path)
-
-    view |> element(selector) |> render_change(params)
-    settle(view)
-  end
-
-  defp key_path(map) when map == %{}, do: []
-  defp key_path(map) when is_map(map), do: map |> Enum.at(0) |> then(fn {k, v} -> [k | key_path(v)] end)
-  defp key_path(_), do: []
 
   defp names(view, uid) do
     rows = view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(["entry_block", "block", "table_rows"])

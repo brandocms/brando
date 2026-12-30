@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { serverLatency } from '../../test-support/latency'
-import { syncLV, setEntryStatus } from '../../utils'
+import { entrySaved, syncLV, setEntryStatus } from '../../utils'
 
 // An input's name has its row's position. A change or Save sent before an add
 // or a removal reached the browser must not undo it (#3157), and goes to the
@@ -35,12 +35,9 @@ async function threeRows(page, { norwegian = false } = {}) {
 async function saved(page) {
   // Saving an existing entry keeps the URL: wait for the write's reply too.
   const alreadySaved = /\/update\/\d+/.test(page.url())
-  if (alreadySaved) await page.evaluate(() => {
-    window.rowRemovalSaved = false
-    window.addEventListener('phx:b:draft-reset', () => { window.rowRemovalSaved = true }, { once: true })
-  })
+  const written = alreadySaved && entrySaved(page)
   await page.keyboard.press('ControlOrMeta+s')
-  if (alreadySaved) await page.waitForFunction(() => window.rowRemovalSaved)
+  await written
   await expect(page).toHaveURL(/\/admin\/projects\/clients\/update\/\d+/)
   await syncLV(page)
   await page.reload()

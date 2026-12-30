@@ -34,8 +34,10 @@ export default (app) => ({
     const stream = crypto.randomUUID?.()
     const operation = this.$form.elements.namedItem('__entry_operation')
     const inputSeen = new WeakSet()
+    this.stamp = () => `${stream}:${this.$form.brandoInputRevision}`
+    const typed = target => this.draftRecovery?.typed(target, this.stamp())
     this.trackInput = ({ target, type }) => {
-      if (target.brandoText?.binding) return
+      if (target.brandoText?.binding) return this.trackBound(target, type, typed)
       // Some custom controls only dispatch change. A native control's
       // change on blur must not advance the identity of an earlier input.
       if (type === 'change' && inputSeen.delete(target)) return
@@ -43,13 +45,13 @@ export default (app) => ({
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
       if (stream && operation && target.form === this.$form) {
-        operation.value = `${stream}:${this.$form.brandoInputRevision}`
-        if (this.onOfflineInput) pending.offline(target, this.$form.brandoInputRevision)
+        operation.value = this.stamp()
+        if (this.offline) pending.offline(target, this.$form.brandoInputRevision)
       }
+      // The browser's word that LiveView has sent a widget's own change isn't
+      // typing (`PublishInput`)
+      if (stream && !target.form?.hasAttribute('phx-value-_publish_input')) typed(target)
     }
-    this.handleEvent('b:entry_recovered', ({ stream: owner, sequence }) => {
-      if (owner === stream) pending.recovered(this.$form, sequence)
-    })
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
     this.stopTrimming = sendOneInput(this.el, this.$form)
@@ -57,6 +59,19 @@ export default (app) => ({
     this.$input = this.$form.querySelector('input')
     this.submitListenerEvent = this.submitListener.bind(this)
     this.draftRecovery = draftRecovery(this)
+    // A slug that follows its source has no typing of its own (hooks/Slug)
+    this.$form.brandoFollows = (input, name, value) => this.draftRecovery.follows(input, name, value)
+    // On a screen that stays open when it is saved there is nothing to ask
+    if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
+    // A rich text's own push of its form (`commitInput` in hooks/TipTap)
+    this.el.brandoSent = input => this.draftRecovery.sent(input)
+    // A card's push of what was typed in it (hooks/TransformerFields)
+    this.el.brandoPush = inputs => {
+      if (inputs.length === 0) return {}
+      const push = this.draftRecovery.number()
+      inputs.forEach(input => this.draftRecovery.sent(input, push))
+      return { push, ...(stream && { operation: this.stamp() }) }
+    }
     this.tabs = formTabs(this)
     this.stopLocatingBlock = locateBlock(this)
     // The outline asks here, and the server for a block it has just added,
@@ -319,7 +334,6 @@ export default (app) => ({
     this.el.removeEventListener('change', this.trackInput, true)
     this.stopTrimming()
     this.tabs?.destroy()
-    this.trackOfflineEdits(false)
     this.follow?.destroy()
     this.presence?.destroy()
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
@@ -370,52 +384,28 @@ export default (app) => ({
     document.querySelectorAll('.field-presence-user').forEach(el => { el.dataset.unheard = '' })
     this.textSession(null)
     this.presence.disconnected()
+    this.offline = true
     this.draftRecovery?.disconnected()
-    this.trackOfflineEdits(true)
   },
   reconnected() {
     this.releaseField('[data-unheard]')
     this.textSession()
+    this.offline = false
     this.draftRecovery?.reconnected()
-    this.trackOfflineEdits(false)
   },
 
-  // The entry inputs typed into while the socket is down are listed in the
-  // form itself (`__offline_edits`), so LiveView's recovery of the form
-  // after the reconnect carries the list: the server takes those fields as
-  // fresh edits, and the rest of the recovered form as what it was
-  // (`recover_form` in form.ex). A block's form typed into is listed in the
-  // same way: a tab that edits no more after the reconnect, because another
-  // of the editor's tabs took over, keeps those edits in a recovery copy
-  // instead of applying them (`LiveView.Form.Tabs`).
-  trackOfflineEdits(on) {
-    if (this.onOfflineInput) {
-      this.el.removeEventListener('input', this.onOfflineInput, true)
-      this.el.removeEventListener('change', this.onOfflineInput, true)
-      this.onOfflineInput = null
+  // An input bound to a shared text sends its own updates, before or after the
+  // event that says it changed. Hold the text by the update that carries it.
+  trackBound(target, type, typed) {
+    if (type !== 'input') return
+    this.markInput()
+    const hold = () => {
+      typed(target)
+      const number = target.brandoText?.pushed
+      if (number) this.draftRecovery?.sent(target, number)
     }
-    if (!on) return
-
-    const edits = new Map()
-    this.el.querySelectorAll('form > input[name="__offline_edits"]').forEach(list => list.remove())
-    this.onOfflineInput = event => {
-      const name = event.target?.name
-      const form = event.target?.form
-      if (!name || name === '__offline_edits' || !form) return
-      if (form !== this.$form && !(form.matches('form[phx-change="validate_block"]') && this.el.contains(form))) return
-      if (!edits.has(form)) edits.set(form, new Set())
-      edits.get(form).add(name)
-      let list = form.querySelector(':scope > input[name="__offline_edits"]')
-      if (!list) {
-        list = document.createElement('input')
-        list.type = 'hidden'
-        list.name = '__offline_edits'
-        form.appendChild(list)
-      }
-      list.value = [...edits.get(form)].join(' ')
-    }
-    this.el.addEventListener('input', this.onOfflineInput, true)
-    this.el.addEventListener('change', this.onOfflineInput, true)
+    if (target.brandoText.pushed) hold()
+    else queueMicrotask(hold)
   },
 
   // ⇧⌘S saves and closes, ⌘S saves and stays. Ctrl stands in for ⌘ off a

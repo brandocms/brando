@@ -129,6 +129,45 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def row_name(row), do: Rows.name(row) || row_key(row)
 
   @doc """
+  The attributes that tell the page which row an input is in, for the element
+  around the inputs of `row`:
+
+      <.inputs_for :let={row} field={@field}>
+        <div {SubformHelpers.row_attrs(row, @field)}>…</div>
+      </.inputs_for>
+
+  The inputs themselves go by their index, which is another row's as soon as a
+  row is added, moved or removed. Text typed while the connection was down goes
+  back into the row it was typed in only when that row is told by these.
+
+  There are none for the rows of an association whose schema has no `:id`
+  (`Form.Rows.Grants.unlisted/1`): the page sends them all in every event, as the
+  form has them from the page alone.
+  """
+  def row_attrs(%Phoenix.HTML.Form{} = row, %Phoenix.HTML.FormField{form: %{data: %schema{}}} = field) do
+    if field.field in Rows.Grants.unlisted(schema) do
+      %{}
+    else
+      key = row_key(row) || Enum.at(place_keys(field), row.index)
+      %{"data-row-key" => key, "data-row-name" => Rows.name(row.source) || key}
+    end
+  end
+
+  @doc "The keys of the rows of `field` in order, when they are stored without an id: by their places, until someone changes the list."
+  def place_keys(%{field: name, form: %{source: %Changeset{changes: changes, data: data}}})
+      when not is_map_key(changes, name) do
+    rows = Map.get(data, name)
+    if is_list(rows) and not Enum.all?(rows, &saved_key/1), do: by_place(rows), else: []
+  end
+
+  def place_keys(_field), do: []
+
+  defp by_place(rows) do
+    digest = Registers.digest(rows)
+    for {_row, index} <- Enum.with_index(rows), do: Registers.position_key(digest, index)
+  end
+
+  @doc """
   The media record a row's changeset holds under `field`, nil when it isn't
   loaded. A row of an embed is no stored record, so Ecto has no empty value
   for a relation it was not given.

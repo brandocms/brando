@@ -492,6 +492,9 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     |> assign_new(:inner_block, fn -> nil end)
     |> assign_new(:identifiers, fn -> nil end)
     |> assign_new(:compact, fn -> true end)
+    # Its row in the entry's form, when nothing around it says so
+    |> assign_new(:row_key, fn -> nil end)
+    |> assign_new(:row_name, fn -> nil end)
     # A locked `:link` input (`Input.Link`): its link is shown, not edited
     |> assign_new(:locked, fn -> false end)
     # A synchronized translation's variable, in a block (`Block.Render`) or
@@ -748,6 +751,8 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
       class={["variable", @var[:type].value, @source_locked && "is-source-locked"]}
       data-size={@var[:width].value}
       data-id={@var[:id].value}
+      data-row-key={@row_key}
+      data-row-name={@row_name}
     >
       <%= if @inner_block do %>
         {render_slot(@inner_block)}
@@ -964,7 +969,10 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                               <%!-- `.input-group` is the hook's sortable selector and
                                 `.sort-handle` the handle it looks for — there was
                                 no handle, so options could not be reordered. --%>
-                              <div class="input-group variable-option draggable drag-item">
+                              <div
+                                class="input-group variable-option draggable drag-item"
+                                {SubformHelpers.row_attrs(opt, @var[:options])}
+                              >
                                 <button
                                   type="button"
                                   class="sort-handle"

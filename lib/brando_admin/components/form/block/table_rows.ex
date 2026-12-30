@@ -66,39 +66,15 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
         do: {name, index}
   end
 
-  @doc """
-  What a table's form posts for `settle/4` to tell a row its editor removed
-  from one they never saw: the rows it knows, by id in the order they are
-  saved, the ones removed since included, and the new ones by sync uid.
-  """
-  @spec known(Changeset.t()) :: String.t()
-  def known(%Changeset{data: data} = block) do
-    saved = for row <- saved(data), do: "id-#{row.id}"
-    new = for %{data: %{id: nil}} = row <- entries(block), do: "row-#{sync_uid(row)}"
-    Enum.join(saved ++ new, " ")
-  end
-
   @doc "The rows of a loaded block that are saved."
   @spec saved(map()) :: [struct()]
   def saved(%{table_rows: rows}) when is_list(rows), do: Enum.filter(rows, & &1.id)
   def saved(_block), do: []
 
   @doc """
-  The id of the edit session the forms of the form `form_id` show. They post
-  it back: a form that comes back after a restart, or past the session's
-  grace, is one that session knows nothing of (`settle/4`).
-  """
-  @spec session(term()) :: String.t() | nil
-  def session(form_id), do: Process.get({__MODULE__, form_id})
-
-  @doc "Notes the edit session a form's block fields joined, for `session/1`."
-  @spec put_session(term(), String.t()) :: String.t() | nil
-  def put_session(form_id, session), do: Process.put({__MODULE__, form_id}, session)
-
-  @doc """
   A block form's `params`, and the `target` input its event names, as if the
-  browser had seen `rows`, the ones the form has now. It posts every row it
-  shows, and what it posted may have crossed a change to them:
+  browser had seen the rows that `block`, the form's changeset, has now. It posts
+  every row it shows, and what it posted may have crossed a change to them:
 
     * a row saved since is posted without the ids it and its cells got;
     * a row added since is not posted, and stays;
@@ -108,26 +84,26 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
 
   The remove button posts its row, with its index in the drop param, and a
   drag posts the indexes in another order, so an editor's own change is told
-  from what the browser had not seen. `session` is the edit session now. A
-  form that shows another one holds removals and a move this one never heard
-  of: then a row the form knew (`known/1`) and does not post is removed, and
-  its order stands if it is not the saved one.
+  from what the browser had not seen.
 
   The rows are numbered anew, in the order they get.
   """
-  @spec settle(map(), [String.t()] | nil, [Changeset.t()], String.t() | nil) :: {map(), [String.t()] | nil}
-  def settle(params, target, rows, session) do
+  @spec settle(map(), [String.t()] | nil, Changeset.t()) :: {map(), [String.t()] | nil}
+  def settle(params, target, %Changeset{data: data} = block) do
+    rows = entries(block)
+
     cond do
       # a browser posts rows by index: a list is not a form's
       is_list(params["table_rows"]) ->
         {params, target}
 
-      Enum.any?(~w(table_rows drop_table_row_ids known_table_rows), &is_map_key(params, &1)) ->
-        settle_rows(params, target, rows, session)
+      Enum.any?(~w(table_rows drop_table_row_ids), &is_map_key(params, &1)) ->
+        settle_rows(params, target, rows)
 
-      # no table on the page yet: a cast leaves the saved rows alone, not the new
-      Enum.any?(rows, &is_nil(&1.data.id)) ->
-        settle_rows(params, target, rows, session)
+      # no table on the page, where one without rows has no inputs: a cast gives
+      # the rows that are saved
+      Enum.map(rows, & &1.data.id) != Enum.map(saved(data), & &1.id) ->
+        settle_rows(params, target, rows)
 
       true ->
         {params, target}
@@ -135,17 +111,14 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
   end
 
   # A row goes by its place in `rows`, or `{:new, index}` when it is not there
-  defp settle_rows(params, target, rows, session) do
+  defp settle_rows(params, target, rows) do
     places = places(rows)
     posted = for {index, row} <- posted(params), do: {index, row, place(row, places) || {:new, index}}
     dropped = List.wrap(params["drop_table_row_ids"])
     shown = for {index, row, at} <- posted, index not in dropped, not gone?(row, at), do: {at, posted_row(row, at, rows)}
-    known = known_elsewhere(params, session)
-
-    here = places_here(rows, posted, shown, known)
+    here = places_here(rows, posted, shown)
     shown_places = Enum.map(shown, &elem(&1, 0))
-    moved? = dragged?(posted) or moved?(posted, known)
-    order = if moved?, do: weave(shown_places, here), else: weave(here, shown_places)
+    order = if dragged?(posted), do: weave(shown_places, here), else: weave(here, shown_places)
 
     {put_rows(params, order, Map.new(shown), rows), put_target(target, posted, order)}
   end
@@ -167,17 +140,11 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
   defp gone?(row, {:new, _index}), do: row["id"] not in [nil, ""]
   defp gone?(_row, _at), do: false
 
-  # What the form knew, when it shows another edit session than `session`
-  defp known_elsewhere(params, session) do
-    if params["table_rows_session"] == to_string(session), do: [], else: String.split(params["known_table_rows"] || "")
-  end
-
-  # The rows that stay: the ones the browser shows, and the ones it left out
-  # without having removed them
-  defp places_here(rows, posted, shown, known) do
+  # The rows that stay: the ones the browser shows, and the ones it hasn't seen
+  defp places_here(rows, posted, shown) do
     kept = MapSet.new(shown, &elem(&1, 0))
     seen = MapSet.new(posted, &elem(&1, 2))
-    for {row, at} <- Enum.with_index(rows), at in kept or not (at in seen or known?(row, known)), do: at
+    for at <- 0..(length(rows) - 1)//1, at in kept or at not in seen, do: at
   end
 
   # The rows the browser posted by index, in the order it has them
@@ -193,14 +160,6 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
     indexes = Enum.map(posted, &(&1 |> elem(0) |> Integer.parse()))
     indexes != Enum.sort(indexes)
   end
-
-  # Whether the form shows its saved rows in another order than they had
-  defp moved?(posted, known) do
-    shown = for {_index, %{"id" => id}, _at} <- posted, "id-#{id}" in known, do: "id-#{id}"
-    shown != Enum.filter(known, &(&1 in shown))
-  end
-
-  defp known?(%{data: %{id: id}} = row, known), do: "id-#{id}" in known or "row-#{sync_uid(row)}" in known
 
   # `rows` in their order, each that only `others` has after the one it follows there
   defp weave(rows, others) do

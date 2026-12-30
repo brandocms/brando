@@ -252,8 +252,8 @@ defmodule Brando.TwoArticleEditors do
   def after_save(view, fun), do: in_form(view, &put_in(&1.form_blueprint.after_save, fun))
 
   @doc "Changes the assigns of the view's form."
-  def in_form(view, fun) do
-    cid = cid_of(view, "#article_form-el")
+  def in_form(view, fun, id \\ "article_form") do
+    cid = cid_of(view, "##{id}-el")
 
     :sys.replace_state(view.pid, fn state ->
       update_in(state.components, fn {components, ids, next} ->
@@ -265,25 +265,6 @@ defmodule Brando.TwoArticleEditors do
 
   @doc "What the block field is told, as its own buttons tell it."
   def blocks(view, message), do: Phoenix.LiveView.send_update(view.pid, BlockField, [{:id, @blocks} | message])
-
-  @doc "A recovery copy, as the form's hook takes one."
-  def capture(view) do
-    main = view |> render() |> form_params("#article_form_form") |> Plug.Conn.Query.encode()
-
-    view
-    |> with_target(cid_of(view, "#article_form-el"))
-    |> render_hook("draft_capture", %{
-      "main" => main,
-      "blocks" => %{},
-      "generation" => System.unique_integer([:positive]),
-      "request_id" => 1
-    })
-
-    assert_push_event(view, "b:draft-saved", %{}, 5_000)
-    settle(view)
-  end
-
-  def copies(article, user), do: Brando.Drafts.list(Brando.Drafts.identity(Article, article.id, user.id))
 
   @doc "The article as it is stored now, as a revision."
   def revision!(article, user) do

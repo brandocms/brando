@@ -12,6 +12,7 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
   alias Brando.RowsTest.LedgerMark
   alias Brando.Test.FormRows
   alias Brando.Test.Users
+  alias BrandoAdmin.Components.Form.Input.SubformHelpers
 
   @form "#ledger_form_form"
 
@@ -40,12 +41,7 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
   defp labels_of(rows), do: Enum.map(rows, & &1["label"])
   defp add(view, field \\ "lines"), do: view |> element("#ledger_#{field}-table .add-entry-button") |> render_click()
 
-  # A page leaves the rows an input isn't in out of its event only when it can
-  # name them (`assets/src/hooks/Form/oneInput.js`)
-  defp send_event(view, params) do
-    refute has_element?(view, "[data-row-key]")
-    view |> target() |> render_hook("validate", with_operation(params, view))
-  end
+  defp send_event(view, params), do: view |> target() |> render_hook("validate", with_operation(params, view))
 
   defp change(view, path, value) do
     path = view |> params() |> FormRows.input_path(["ledger" | path])
@@ -76,6 +72,20 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     view |> element(@form) |> render_submit((params || params(view)) |> with_operation(view))
     settle(view)
   end
+
+  # The page as its editor left it is back in a new process
+  defp come_back(view, conn, entry, html, typed \\ []) do
+    kill_live(view)
+    view = open(conn, entry)
+    page_returns(view, html, "ledger_form", typed)
+    view
+  end
+
+  # `html` with "One" typed over by "First", and what the page holds of that
+  defp typed_offline(html),
+    do: {String.replace(html, ~s(value="One"), ~s(value="First")), [typed_label(html)]}
+
+  defp typed_label(html), do: typed_in_form(html, "ledger[lines][0][label]", "First")
 
   defp stored(entry),
     do: Repo.all(from line in LedgerLine, where: line.ledger_id == ^entry.id, order_by: line.sequence, select: line.label)
@@ -209,9 +219,7 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     test "comes back with a page that hasn't drawn it", c do
       html = render(c.view_b)
       colleague_saves(c)
-      kill_live(c.view_b)
-      b = open(c.b, c.entry)
-      b |> target() |> render_hook("recover_form", html |> recovery_params(@form) |> with_operation(b))
+      b = come_back(c.view_b, c.b, c.entry, html)
       assert labels(b) == ["One", "Two", "Three"]
       save(b)
       assert stored(c.entry) == ["One", "Two", "Three"]
@@ -228,16 +236,83 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     assert params(view)["ledger"]["title"] == "Typed"
   end
 
-  test "unsaved rows come back with the page after a reconnect", c do
+  # It would leave the rows an input isn't in out of its event if it could name
+  # them (`assets/src/hooks/Form/oneInput.js`), and the cast takes out what is not there
+  test "the page is given nothing to tell the rows by", c do
     view = open(c.a, c.entry)
-    add_line(view, c.module)
-    params = view |> render() |> recovery_params(@form) |> with_operation(view)
-    kill_live(view)
+    add(view)
+    add(view, "marks")
+    assert has_element?(view, "#ledger_marks-table .subform-entry")
+    refute has_element?(view, "[data-row-key]")
+    refute has_element?(view, "[data-row-name]")
+
+    # Nor in a component of the site's own
+    field = Phoenix.Component.to_form(Ecto.Changeset.change(c.entry))[:lines]
+    rows = SubformHelpers.row_forms(field, false)
+    assert Enum.map(rows, &SubformHelpers.row_attrs(&1, field)) == [%{}, %{}]
+  end
+
+  describe "after a reconnect" do
+    test "the unsaved rows are there again", c do
+      view = open(c.a, c.entry)
+      add_line(view, c.module)
+      view = come_back(view, c.a, c.entry, render(view))
+      assert labels(view) == ["One", "Two", "Three"]
+      save(view)
+      assert stored(c.entry) == ["One", "Two", "Three"]
+    end
+
+    test "what was typed in a row without a connection is there, and the rows around it", c do
+      view = open(c.a, c.entry)
+      {html, typed} = typed_offline(render(view))
+      view = come_back(view, c.a, c.entry, html, typed)
+      assert labels(view) == ["First", "Two"]
+      save(view)
+      assert stored(c.entry) == ["First", "Two"]
+    end
+
+    test "so it is beside unsaved rows", c do
+      view = open(c.a, c.entry)
+      add_line(view, c.module)
+      {html, typed} = typed_offline(render(view))
+      view = come_back(view, c.a, c.entry, html, typed)
+      assert labels(view) == ["First", "Two", "Three"]
+    end
+
+    for {how, control, value, left} <- [
+          {"moved", "sort_line_ids", ["1", "0"], ["Two", "One"]},
+          {"taken out", "drop_line_ids", ["0", ""], ["Two"]}
+        ] do
+      test "a row that was #{how} without a connection is so", c do
+        view = open(c.a, c.entry)
+        params = view |> render() |> recovery_params(@form) |> put_in(["ledger", unquote(control)], unquote(value))
+        kill_live(view)
+        view = open(c.a, c.entry)
+        view |> target() |> render_hook("recover_form", params)
+        assert labels(view) == unquote(left)
+      end
+    end
+
+    test "typing in rows that a colleague has saved since is there, and the editor is told", c do
+      b = open(c.b, c.entry)
+      {html, typed} = typed_offline(render(b))
+      a = open(c.a, c.entry)
+      add_line(a, c.module)
+      save(a)
+      b = come_back(b, c.b, c.entry, html, typed)
+      assert_push_event(b, "b:alert", %{message: "Someone else has saved" <> _})
+      assert labels(b) == ["First", "Two"]
+    end
+  end
+
+  # A draft has no place for it, and the form can't tell the row
+  test "typing that comes without the page's rows changes none, and stays with the page", c do
     view = open(c.a, c.entry)
-    view |> target() |> render_hook("recover_form", params)
-    assert labels(view) == ["One", "Two", "Three"]
-    save(view)
-    assert stored(c.entry) == ["One", "Two", "Three"]
+    typed = typed_label(render(view))
+    hand_typing(view, "ledger_form", [typed])
+    assert_push_event(view, "b:recovery", %{forget: [], hold: [^typed]})
+    assert_push_event(view, "b:alert", %{id: "unstored"})
+    assert labels(view) == ["One", "Two"]
   end
 
   # There is no telling whose row is which: the later save has the whole list
@@ -258,12 +333,9 @@ defmodule BrandoAdmin.RowsWithoutIdTest do
     b = open(c.b, c.entry)
     change(b, ["lines", "0", "label"], "By B")
     html = render(b)
-    kill_live(b)
     add_line(a, c.module)
     save(a)
-
-    b = open(c.b, c.entry)
-    b |> target() |> render_hook("recover_form", html |> recovery_params(@form) |> with_operation(b))
+    b = come_back(b, c.b, c.entry, html)
     assert_push_event(b, "b:alert", %{message: "Someone else has saved" <> _})
     assert labels(b) == ["By B", "Two"]
   end

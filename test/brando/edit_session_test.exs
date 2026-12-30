@@ -549,6 +549,48 @@ defmodule Brando.EditSessionTest do
       assert state.diffs == %{}
     end
 
+    # What a page brings back that holds the others' work too (`:own`)
+    test "a rejoiner brings everybody's work until somebody has begun, and then its own" do
+      [all, own, with_version] =
+        for anchors <- [~w(theirs own version), ~w(own), ~w(own version)] do
+          Enum.reduce(anchors, rows(), fn anchor, held ->
+            path =
+              if anchor == "theirs",
+                do: ["block", "anchor"],
+                else: ["block", if(anchor == "own", do: "description", else: "type")]
+
+            {:ok, held} = Ops.apply_op(held, {:set_field, "b", path, anchor, nil})
+            held
+          end)
+        end
+
+      rejoin = fn ref ->
+        EditSession.join(ref, @field, {rows(), all}, own: {own, with_version}, unconfirmed: {own, []})
+      end
+
+      brought = fn ref ->
+        with {%{diffs: %{"b" => %{"block" => diff}}}, _rev} <- session_state(ref), do: Map.keys(diff)
+      end
+
+      # a page that brings nothing has not begun
+      for joiner <- [[read_only: true], []] do
+        ref = new_ref()
+        {:ok, _} = EditSession.join(ref, @field, {rows(), rows()}, joiner)
+        {:ok, _} = rejoin.(ref)
+        assert brought.(ref) == ~w(anchor description type)
+      end
+
+      # somebody has, and a version is nobody's to bring before the session has one
+      for {version, expected} <- [{nil, ~w(description type)}, {7, ~w(description)}] do
+        ref = new_ref()
+        {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+        EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
+        if version, do: {:keep, ^version} = EditSession.take_version(ref, version, adopt: true)
+        {:ok, _} = rejoin.(ref)
+        assert brought.(ref) == expected
+      end
+    end
+
     # Follow-up: a save slower than the mark's 30 seconds rebased as a carry,
     # which showed what it had saved as unsaved changes.
     test "a slow save keeps its mark until it is done, and its saved changes are not unsaved" do
@@ -1642,14 +1684,31 @@ defmodule Brando.EditSessionTest do
       :ok
     end
 
+    # A site as it is without environments: nobody replaces its content
+    defp open_site(prefix) do
+      Tenant.put_prefix(prefix)
+      EditSession.put_content({:ok, nil})
+    end
+
+    test "content that replaced another under the same prefix has sessions of its own" do
+      id = System.unique_integer([:positive])
+      open_site("tenant_acme_production")
+      before = EditSession.ref(Brando.Pages.Page, id)
+      EditSession.put_content({:ok, Ecto.UUID.generate()})
+      {:ok, %{session: session}} = EditSession.join(before, @field, {rows(), rows()})
+
+      assert EditSession.whereis(before) == session
+      assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id)) == nil
+    end
+
     test "the starting process's site is part of the key and set in the session" do
       id = System.unique_integer([:positive])
 
-      Tenant.put_prefix("tenant_acme_production")
+      open_site("tenant_acme_production")
       acme = EditSession.ref(Brando.Pages.Page, id)
       {:ok, %{session: acme_session}} = EditSession.join(acme, @field, {rows(), rows()})
 
-      Tenant.put_prefix("tenant_beta_production")
+      open_site("tenant_beta_production")
       beta = EditSession.ref(Brando.Pages.Page, id)
       {:ok, %{session: beta_session}} = EditSession.join(beta, @field, {rows(), rows()})
 
@@ -1669,7 +1728,7 @@ defmodule Brando.EditSessionTest do
 
       editors =
         for prefix <- prefixes do
-          Tenant.put_prefix(prefix)
+          open_site(prefix)
           ref = EditSession.ref_for(%Brando.Pages.Page{id: id, language: :en})
           assert {:ok, pid, _, %{}} = EditSession.join_text(ref, user_id: 41, language: :en)
           assert node(pid) == node()

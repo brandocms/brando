@@ -35,7 +35,63 @@ defmodule Brando.Test.QueryPause do
     end
   end
 
-  @doc false
+  @doc """
+  Stops the next process that works for the calling test (`$callers`) at its
+  first query on the table `source`. `await/1` it, then `resume/1`.
+  """
+  def pause(repo, source) do
+    id = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        id,
+        repo.config()[:telemetry_prefix] ++ [:query],
+        &__MODULE__.pause_worker/4,
+        {id, self(), source}
+      )
+
+    id
+  end
+
+  def await(id) do
+    receive do
+      {:paused, ^id, pid} -> pid
+    after
+      5_000 -> raise "no query on the table was made"
+    end
+  end
+
+  def resume(id, pid) do
+    :telemetry.detach(id)
+    send(pid, {:resume, id})
+    :ok
+  end
+
+  @doc "Lets `pid` go on, and awaits the next process at the same place."
+  def next(id, pid) do
+    send(pid, {:resume, id})
+    await(id)
+  end
+
+  @doc "The handler `pause/2` attaches."
+  def pause_worker(_event, _measurements, %{source: source}, {id, test, source}) do
+    if test in Process.get(:"$callers", []) and is_nil(Process.get(id)) do
+      Process.put(id, true)
+      send(test, {:paused, id, self()})
+
+      receive do
+        {:resume, ^id} -> :ok
+      after
+        10_000 -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  def pause_worker(_event, _measurements, _metadata, _config), do: :ok
+
+  @doc "The handler `attach/3` attaches."
   def pause_at(_event, _measurements, metadata, {id, pause_point}) do
     with {test_pid, point} <- Process.get(id),
          ^point <- pause_point.(metadata),

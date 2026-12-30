@@ -140,16 +140,17 @@ defmodule Brando.Drafts.StoreTest do
       gone = draft(c.page, %{id: 0})
       # jsonb refuses the null character, and quotes what it was given
       refused = edit("title", "secret words\0", 1)
+      fine = edit("uri", "fine", 2)
 
       log =
         capture_log(fn ->
           assert %{
-                   mine.id => {:error, :failed},
+                   mine.id => {:error, {:unstorable, [["title"]]}},
                    gone.id => {:error, :owner_deleted},
                    theirs.id => {:ok, :open}
                  } ==
                    Drafts.store([
-                     flush(mine, [refused]),
+                     flush(mine, [refused, fine]),
                      flush(gone, [edit("title", "secret words", 1)]),
                      flush(theirs, [edit("title", "Stored", 1)])
                    ])
@@ -160,12 +161,16 @@ defmodule Brando.Drafts.StoreTest do
       assert values(theirs) == %{"title" => "Stored"}
       assert header(mine) == nil
 
-      # Sent again once it can be stored
-      assert {:ok, :open} = store(mine, [edit("title", "Corrected", 2)])
+      # The rest can be stored without it, and it when it is corrected
+      assert {:ok, :open} = store(mine, [fine])
+      assert {:ok, :open} = store(mine, [edit("title", "Corrected", 3)])
+      assert values(mine) == %{"title" => "Corrected", "uri" => "fine"}
     end
 
     test "a value that is not JSON fails without being named", %{draft: draft} do
-      log = capture_log(fn -> assert {:error, :failed} = store(draft, [edit("title", {"secret"}, 1)]) end)
+      log =
+        capture_log(fn -> assert {:error, {:unstorable, [["title"]]}} = store(draft, [edit("title", {"secret"}, 1)]) end)
+
       assert log =~ "Protocol.UndefinedError"
       refute log =~ "secret"
     end
@@ -179,6 +184,14 @@ defmodule Brando.Drafts.StoreTest do
   end
 
   describe "restoring" do
+    test "an edit that came from the draft it is stored in stays there", %{draft: draft} do
+      store(draft, [edit("title", "Kept", 1)])
+      flush = Map.put(flush(draft, [edit("uri", "new", 2)]), :moved, %{draft.id => [["title"], ["uri"]]})
+      assert %{draft.id => {:ok, :open}} == Drafts.store([flush])
+      assert values(draft) == %{"title" => "Kept", "uri" => "new"}
+      assert header(draft).next_id == nil
+    end
+
     test "offers an account its own open drafts of this form and entry, newest first", c do
       older = c.draft
       newer = draft(c.page, c.owner)
@@ -253,6 +266,25 @@ defmodule Brando.Drafts.StoreTest do
       assert values(mine) == %{"title" => "A", "subtitle" => "B"}
     end
 
+    test "of an edit that was restored in part the rest stays on offer", c do
+      store(c.draft, [edit("title", "A", 1), edit("subtitle", "B", 2)])
+      mine = draft(c.page, c.owner)
+      [offer] = Drafts.Store.offers(identity(c.draft))
+      {:ok, _} = Drafts.take(offer, mine.writer)
+
+      some = flush(mine, [edit("title", "A", 10)], moved: %{c.draft.id => [{["title"], %{"title" => "rest"}}]})
+      # Sent again too, when its reply was lost
+      for _ <- 1..2, do: assert(%{mine.id => {:ok, :open}} == Drafts.store([some]))
+      assert values(c.draft) == %{"title" => "rest", "subtitle" => "B"}
+      assert values(mine) == %{"title" => "A"}
+
+      # Restored too, it is gone for good
+      rest = [{["title"], %{"title" => "rest"}}, ["title"]]
+      assert {:ok, :open} = store(mine, [edit("title", "AB", 11)], moved: %{c.draft.id => rest})
+      assert {:ok, :open} = store(mine, [], moved: %{c.draft.id => [hd(rest)]})
+      assert values(c.draft) == %{"title" => nil, "subtitle" => "B"}
+    end
+
     test "edits restored from a draft someone else has taken since are not stored twice", c do
       store(c.draft, [edit("title", "A", 1)])
       mine = draft(c.page, c.owner)
@@ -310,6 +342,16 @@ defmodule Brando.Drafts.StoreTest do
       assert :ok = Drafts.discard(Enum.find(offers, &(&1.id == one.id)))
       assert [%{id: id}] = Drafts.Store.offers(identity(one))
       assert id == two.id
+    end
+
+    test "a dismissed draft that is written on is asked about again, one that is saved is not", %{draft: draft} do
+      store(draft, [edit("title", "A", 1), edit("subtitle", "B", 2)])
+      [offer] = Drafts.Store.offers(identity(draft))
+      :ok = Drafts.dismiss(offer)
+      assert {:ok, :open} = store(draft, [settled("subtitle", 2)])
+      assert [%{dismissed_at: %DateTime{}}] = Drafts.Store.offers(identity(draft))
+      assert {:ok, :open} = store(draft, [edit("title", "AB", 3)])
+      assert [%{dismissed_at: nil}] = Drafts.Store.offers(identity(draft))
     end
 
     test "a dismissed draft stays on offer", %{draft: draft} do
@@ -677,18 +719,22 @@ defmodule Brando.Drafts.StoreTest do
       new = Page |> draft(c.owner) |> tap(&store(&1, [edit("title", "New", 1)]))
       trashed = Factory.insert(:page, deleted_at: DateTime.utc_now(:second))
       gone = Factory.insert(:page)
-      write = &Drafts.write(Drafts.identity(Page, &1, c.owner.id), Ecto.UUID.generate(), 1, %{"main" => %{}}, "base", 0)
+
+      write = fn entry_id, title ->
+        payload = %{"main" => %{"title" => title}}
+        Drafts.write(Drafts.identity(Page, entry_id, c.owner.id), Ecto.UUID.generate(), 1, payload, "base", 0)
+      end
 
       kept =
         for page <- [c.page, trashed] do
-          {:ok, copy} = write.(page.id)
+          {:ok, copy} = write.(page.id, nil)
           {page |> draft(c.owner) |> tap(&store(&1, [edit("title", "A", 1)])), copy}
         end
 
-      {:ok, new_copy} = write.(nil)
-      {:ok, unsaved} = write.(gone.id)
-      {:ok, saved} = write.(gone.id)
-      {:ok, _} = Drafts.resolve(Drafts.identity(Page, gone.id, c.owner.id), saved.id, 1)
+      {:ok, new_copy} = write.(nil, nil)
+      {:ok, unsaved} = write.(gone.id, "Unsaved")
+      {:ok, saved} = write.(gone.id, "Saved")
+      {:ok, _} = Drafts.resolve_equivalent(Drafts.identity(Page, gone.id, c.owner.id), saved)
       left = gone |> draft(c.owner) |> tap(&store(&1, [edit("title", "A", 1)]))
 
       # Of a Blueprint the application no longer has: nobody can say

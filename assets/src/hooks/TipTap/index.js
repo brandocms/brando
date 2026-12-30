@@ -538,6 +538,7 @@ export default app => ({
     if (!form || !this._editor || this._destroyed) return
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
+    form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
     this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, onCommitted)
   },
 

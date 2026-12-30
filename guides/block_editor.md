@@ -688,9 +688,9 @@ on Brando itself):
   (`replace_form` cascade) so continued editing diffs against real db ids.
 - Multi-user editing ships op snapshots over PubSub; a receiving editor's
   save cannot clobber another editor's shipped changes.
-- On reconnect after a disconnect, unsaved blocks are restored from a
-  sessionStorage capture (the server-side store dies with the LiveView
-  process).
+- An entry's edit session stores each editor's unsaved blocks about a second
+  after a change ([Draft recovery](revisions.md#draft-recovery)). A page that
+  reconnects gets them back from there, and sends what it had typed since.
 
 Practical implications:
 

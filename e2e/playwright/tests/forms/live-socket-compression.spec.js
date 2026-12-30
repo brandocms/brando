@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { entrySaved, syncLV } from '../../utils'
 
 test.beforeEach(async ({ page }) => {
   expect((await page.request.post('/e2e/setup_fixtures/norwegian-admin-user')).ok()).toBe(true)
@@ -38,12 +38,9 @@ async function openEditor(page, url) {
 }
 
 async function save(page) {
-  await page.evaluate(() => {
-    window.savedCleanly = false
-    window.addEventListener('phx:b:draft-reset', event => { window.savedCleanly = event.detail.clean }, { once: true })
-  })
+  const saved = entrySaved(page)
   await page.keyboard.press('ControlOrMeta+s')
-  await page.waitForFunction(() => window.savedCleanly, null, { timeout: 15000 })
+  await saved
   await syncLV(page)
 }
 

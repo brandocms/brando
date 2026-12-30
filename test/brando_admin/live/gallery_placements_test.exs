@@ -7,6 +7,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
@@ -602,10 +603,36 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     Enum.find_value(components, fn {_cid, {held, _, assigns, _, _}} -> held == module && assigns end)
   end
 
-  ## After the session has died
+  ## Pictures nobody saved
 
-  # What the page sends when it closes, and the copy put back by hand
-  test "a recovery copy gives back an image twice, and says which image is gone", c do
+  # A new draft of the same, and a picked image that is gone by then
+  test "a draft gives back an image twice, and says which image is gone", c do
+    [quay, _ferry, reef] = c.images
+    a = open(c.conns.a, c.entry)
+    [first, second, last] = keys(a)
+    deliver(a, "u1", reef)
+    deliver(a, "u2", quay)
+    await(fn -> length(keys(a)) == 5 end)
+    alt(a, last, "Again")
+    remove(a, second)
+    move(a, [last, first])
+    kept = [{quay.id, "Again"}, {quay.id, "First"}, {quay.id, nil}]
+    assert List.keydelete(pictures(a), reef.id, 0) == kept
+    kill_live(a)
+    assert [draft] = drafts(hd(c.users))
+    reef |> Ecto.Changeset.change(deleted_at: DateTime.utc_now(:second)) |> Repo.update!()
+
+    a = open(c.conns.a, c.entry)
+    a |> form() |> render_hook("draft_restore", %{"id" => draft.id})
+    settle(a)
+    assert has_element?(a, "[data-testid=draft-unavailable-assets] li", "Photos")
+    await(fn -> pictures(a) == kept end)
+    save(a)
+    assert stored_pictures(c.entry) == kept
+  end
+
+  # The whole form, as a page from before the upgrade sends it
+  test "an earlier release's copy gives back an image twice, and says which image is gone", c do
     [quay, ferry, reef] = c.images
     a = open(c.conns.a, c.entry)
     [first, second, last] = keys(a)
@@ -618,7 +645,10 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     expected = [{quay.id, "Again"}, {quay.id, "First"}, {reef.id, nil}, {quay.id, nil}]
     assert pictures(a) == expected
 
-    main = a |> render() |> recovery_params(@form) |> Plug.Conn.Query.encode()
+    # It had no keys for pictures that aren't stored
+    nameless = &Map.new(&1, fn {n, row} -> {n, Map.delete(row, "_key")} end)
+    main = a |> render() |> recovery_params(@form) |> Map.drop(["_rows_own", "_rows_rev"])
+    main = main |> update_in(~w(article photos gallery_objects), nameless) |> Plug.Conn.Query.encode()
     a |> form() |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
     assert_push_event(a, "b:draft-saved", %{generation: 1}, 10_000)
     kill_live(a)
@@ -641,77 +671,104 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     refute ferry.id in Enum.map(stored(c.entry), & &1.image_id)
   end
 
-  describe "a page that is the only copy" do
-    test "gives back this editor's pictures, an image twice, their places and what was set and unset", c do
+  # Where a gallery is: how it is opened, found, shown and saved there
+  defp place(c, :entry) do
+    %{
+      id: "article_form",
+      record: c.entry,
+      holder: c.entry,
+      open: &open(&1, c.entry),
+      watch: &open(&1, c.entry),
+      trigger: fn _view -> @photos end,
+      shown: &pictures/1,
+      save: &save/1
+    }
+  end
+
+  defp place(c, in_row) do
+    [quay, ferry, _] = c.images
+    photos = gallery(hd(c.users), [{quay, "First"}, {ferry, "Second"}, {quay, "Last"}])
+    stops = [%TourStop{label: "One", sequence: 0, photos_id: photos.id}, %TourStop{label: "Two", sequence: 1}]
+    %{stops: [stop, _]} = tour = Repo.insert!(%Tour{title: "Tour", stops: stops})
+    card? = in_row == :card
+
+    %{
+      id: "tour_form",
+      record: tour,
+      holder: stop,
+      open: &open_tour(&1, tour, if(card?, do: "cards")),
+      watch: &open_tour(&1, tour),
+      trigger: &trigger(&1, stop),
+      shown: &at(&1, 0),
+      save: if(card?, do: &save_cards/1, else: &save_tour/1)
+    }
+  end
+
+  for place <- [:entry, :row, :card], back <- [:reconnect, :restart, :visit] do
+    @tag place: place, back: back
+    test "on #{place}, an editor's pictures, captions and order are back after a #{back}", c do
       [quay, ferry, reef] = c.images
-      a = open(c.conns.a, c.entry)
-      [first, second, last] = keys(a)
-      deliver(a, "u1", reef)
-      deliver(a, "u2", reef)
-      await(fn -> length(keys(a)) == 5 end)
-      [_, _, _, new, _] = keys(a)
-      move(a, [new, last, second])
-      alt(a, new, "New")
-      alt(a, second, "")
-      remove(a, first)
-      expected = pictures(a)
-      assert Enum.sort(expected) == Enum.sort([{reef.id, "New"}, {reef.id, nil}, {quay.id, "Last"}, {ferry.id, nil}])
+      at = place(c, c.place)
+      a = at.open.(c.conns.a)
+      trigger = at.trigger.(a)
+      [first, second, last] = keys(a, trigger)
 
-      page = a |> render() |> recovery_params(@form)
+      # Two uses of one new picture, one of a stored one out, a text cleared
+      target = if c.place == :entry, do: %{}, else: upload_target(a, trigger)
+      for ref <- ~w(u1 u2), do: deliver(a, ref, reef, target)
+      await(fn -> length(keys(a, trigger)) == 5 end)
+      [_, _, _, new, other] = keys(a, trigger)
+      move(a, [new, last, second, other, first], trigger)
+      alt(a, new, "New", trigger)
+      alt(a, second, "", trigger)
+      remove(a, first, trigger)
+      expected = [{reef.id, "New"}, {quay.id, "Last"}, {ferry.id, nil}, {reef.id, nil}]
+      b = at.watch.(c.conns.b)
+      await(fn -> at.shown.(b) == expected end)
+      kill_live(b)
+
+      html = render(a)
+      flush_all()
+      ref = EditSession.ref_for(at.record)
+      if c.back == :reconnect, do: {:ok, _, _, _} = EditSession.join_text(ref, read_only: true)
       kill_live(a)
-      stop_session(c.entry)
-      b = open(c.conns.b, c.entry)
-      assert length(keys(b)) == 3
-      a = open(c.conns.a, c.entry)
-      a |> form() |> render_hook("recover_form", page)
-      ends_with(c, [a, b], expected)
+      if c.back != :reconnect, do: stop_session(at.record)
+
+      a = at.open.(c.conns.a)
+
+      if c.back == :visit do
+        assert [draft] = drafts(hd(c.users))
+        a |> with_target(cid_of(a, "##{at.id}-el")) |> render_hook("draft_restore", %{"id" => draft.id})
+        settle(a)
+      else
+        page_returns(a, html, at.id)
+        refute has_element?(a, "[data-testid=draft-notice]")
+      end
+
+      b = at.watch.(c.conns.b)
+      await(fn -> at.shown.(b) == expected end)
+      at.save.(a)
+      assert stored_pictures(Repo.reload!(at.holder)) == expected
+      assert at.shown.(at.watch.(c.conns.third)) == expected
+      flush_all()
+      assert stored_edits(hd(c.users)) == %{}
     end
+  end
 
-    @tag :empty
-    test "gives back the gallery it started", c do
-      [quay, _, _] = c.images
-      a = open(c.conns.a, c.entry)
-      pick(a, quay)
-      alt(a, hd(keys(a)), "New")
-      page = a |> render() |> recovery_params(@form)
-      kill_live(a)
-      stop_session(c.entry)
-      a = open(c.conns.a, c.entry)
-      a |> form() |> render_hook("recover_form", page)
-      ends_with(c, [a], [{quay.id, "New"}])
-      assert Repo.aggregate(Gallery, :count) == 1
-    end
-
-    # A version before 0.55 drew no marker, and no keys for pictures that aren't stored
-    test "from before the upgrade adds its new pictures once and removes nothing", c do
-      [quay, ferry, reef] = c.images
-      {a, b} = editors(c)
-      deliver(a, "u1", reef)
-      await(fn -> length(keys(b)) == 4 end)
-
-      page = a |> render() |> recovery_params(@form) |> Map.drop(["_rows_own", "_rows_rev"])
-
-      page =
-        update_in(page, ~w(article photos gallery_objects), &Map.new(&1, fn {n, row} -> {n, Map.delete(row, "_key")} end))
-
-      # The one that page never heard of
-      page = update_in(page, ~w(article photos gallery_objects), &Map.delete(&1, "1"))
-      for view <- [a, b], do: kill_live(view)
-      stop_session(c.entry)
-
-      {a, b} = editors(c)
-      for view <- [a, b], do: view |> form() |> render_hook("recover_form", page)
-      expected = [{quay.id, "First"}, {ferry.id, "Second"}, {quay.id, "Last"}, {reef.id, nil}]
-      for view <- [a, b], do: await(fn -> pictures(view) == expected end)
-
-      # Another use of the image by now: nothing tells which one the page has
-      pick(b, reef)
-      deliver(b, "u9", reef)
-      await(fn -> length(keys(a)) == 4 and List.last(keys(a)) == "new-upload-u9" end)
-      a |> form() |> render_hook("recover_form", page)
-      settle(a)
-      ends_with(c, [a, b], expected)
-    end
+  @tag :empty
+  test "a gallery that was started is back after a restart, as one gallery", c do
+    [quay, _, _] = c.images
+    a = open(c.conns.a, c.entry)
+    pick(a, quay)
+    alt(a, hd(keys(a)), "New")
+    html = render(a)
+    flush_all()
+    kill_live(a)
+    stop_session(c.entry)
+    a = open(c.conns.a, c.entry)
+    page_returns(a, html, "article_form")
+    ends_with(c, [a], [{quay.id, "New"}])
+    assert Repo.aggregate(Gallery, :count) == 1
   end
 
   ## Where a gallery can be

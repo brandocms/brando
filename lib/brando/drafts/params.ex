@@ -181,7 +181,7 @@ defmodule Brando.Drafts.Params do
     children = Enum.map(block["children"] || [], &overlay_block(&1, forms))
 
     block
-    |> merge(Map.drop(raw, ["children", "sequence", "id", "source", "module_version"]))
+    |> merge(Map.drop(raw, ["children", "sequence", "id", "source", "module_id", "module_origin", "module_version"]))
     |> Map.put("children", children)
   end
 

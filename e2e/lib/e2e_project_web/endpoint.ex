@@ -33,6 +33,15 @@ defmodule E2eProjectWeb.Endpoint do
     # Flushed rows are the test's and roll back with it.
     plug :clear_query_caches_on_checkout
 
+    # What an editor leaves unsaved is stored as their page closes, which is
+    # when a test ends too. In the sandbox's `:auto` mode a write that starts
+    # in the test's sandbox and goes on after it would get a connection of the
+    # pool's, and commit: the next test found a recovery copy it never made
+    # (draft-media.spec.js). A session whose write failed instead stayed up to
+    # try again, and the next test with the same entry id came into it. So the
+    # test's edit sessions are done before its sandbox goes.
+    plug :end_edit_sessions_before_checkin
+
     # The Playwright fixture checks each test's sandbox back in at teardown
     # (test-support/setupAuth.js), so this timeout is only a backstop for a
     # leaked sandbox. It must outlast the longest `test.setTimeout` (240s):
@@ -133,6 +142,24 @@ defmodule E2eProjectWeb.Endpoint do
     end
 
     defp clear_query_caches_on_checkout(conn, _opts), do: conn
+
+    # The test's pages are closed by now. A session stores what they left and
+    # stops (`grace_period: 0`).
+    defp end_edit_sessions_before_checkin(%Plug.Conn{method: "DELETE", path_info: ["sandbox"]} = conn, _opts) do
+      for {_, pid, _, _} <- DynamicSupervisor.which_children(Brando.EditSession.Supervisor), is_pid(pid) do
+        monitor = Process.monitor(pid)
+
+        receive do
+          {:DOWN, ^monitor, _, _, _} -> :ok
+        after
+          5_000 -> Process.exit(pid, :kill)
+        end
+      end
+
+      conn
+    end
+
+    defp end_edit_sessions_before_checkin(conn, _opts), do: conn
 
     # Keys as `BrandoAdmin.Components.Form.BlockField` stores them, plain or
     # under a tenant prefix (`Brando.Tenant.cache_key/2`).

@@ -7,13 +7,12 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
 
   alias BrandoAdmin.Components.Form.DraftRecovery
 
-  defp render_with(candidates, open? \\ false) do
+  defp render_with(offers, open? \\ false) do
     state = %{
-      candidates: candidates,
+      offers: offers,
       open?: open?,
       status: :ready,
-      checksum: "a",
-      baseline: "a",
+      unsaved?: false,
       selected: nil,
       error: nil,
       compatible?: false,
@@ -48,7 +47,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
   describe "save state" do
     alias BrandoAdmin.Components.Form.DraftRecovery
 
-    defp state(attrs), do: Map.merge(%{status: :ready, checksum: "a", baseline: "a"}, attrs)
+    defp state(attrs), do: Map.merge(%{status: :ready, unsaved?: false, saved_at: nil}, attrs)
 
     test "a clean editor says when the entry was saved" do
       assert DraftRecovery.save_state(state(%{})) == "clean"
@@ -58,8 +57,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
 
     test "edits, saved to recovery storage or not, are unsaved changes" do
       assert DraftRecovery.save_state(state(%{status: :saving})) == "dirty"
-      assert DraftRecovery.save_state(state(%{checksum: "b"})) == "dirty"
-      assert DraftRecovery.save_label(state(%{checksum: "b"}), ~U[2026-09-28 16:40:12Z]) == "Unsaved changes"
+      assert DraftRecovery.save_state(state(%{unsaved?: true})) == "dirty"
+      assert DraftRecovery.save_label(state(%{unsaved?: true}), ~U[2026-09-28 16:40:12Z]) == "Unsaved changes"
+    end
+
+    test "work that can't be stored any more says so" do
+      assert DraftRecovery.save_state(state(%{status: :refused})) == "error"
+      assert DraftRecovery.save_label(state(%{status: :refused}), nil) =~ "copy them before you leave"
     end
 
     test "a recovery error is shown in full" do
@@ -72,7 +76,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
         %{
           id: "draft",
           part: :status,
-          state: state(%{checksum: "b", saved_at: ~U[2026-09-28 16:40:12Z], candidates: [], open?: false}),
+          state: state(%{unsaved?: true, saved_at: ~U[2026-09-28 16:40:12Z], offers: [], open?: false}),
           saved_at: nil,
           target: nil,
           entry_id: 1,
@@ -94,7 +98,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
         %{
           id: "draft",
           part: :status,
-          state: state(%{checksum: "b", saved_at: ~U[2026-09-28 16:40:12Z], candidates: [], open?: false}),
+          state: state(%{unsaved?: true, saved_at: ~U[2026-09-28 16:40:12Z], offers: [], open?: false}),
           saved_at: nil,
           target: nil,
           entry_id: 1,
@@ -110,7 +114,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
       assigns = %{
         id: "draft",
         part: :toolbar,
-        state: state(%{status: :error, candidates: [copy(nil)], open?: false}),
+        state: state(%{status: :error, offers: [copy(nil)], open?: false}),
         saved_at: nil,
         target: nil,
         entry_id: 1,
@@ -133,7 +137,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
         %{
           id: "draft",
           part: :status,
-          state: state(%{status: :error, candidates: [], open?: false}),
+          state: state(%{status: :error, offers: [], open?: false}),
           saved_at: nil,
           target: nil,
           entry_id: 1,

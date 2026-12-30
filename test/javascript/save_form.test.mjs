@@ -47,6 +47,20 @@ test('⌘S says in the same push to stay, instead of pushing that from the hook 
   assert.deepEqual(s.pushed, [{ el: s.saveSource, event: 'save_form', value: { form: 'page%5Btitle%5D=Title', stay: true } }])
 })
 
+test('a save that closes the editor is not made when the editor would rather stay', t => {
+  const s = setup(t)
+  let asked = 0
+  s.form.brandoMayClose = () => { asked++; return false }
+  for (const options of [undefined, {}, { mode: 'new' }]) saveForm(s.hook, s.form, options)
+  assert.deepEqual([s.pushed.length, asked], [0, 3])
+
+  for (const options of [{ stay: true }, { mode: 'minor' }, { token: 7 }]) saveForm(s.hook, s.form, options)
+  assert.deepEqual([s.pushed.length, asked], [3, 3])
+  s.form.brandoMayClose = () => true
+  saveForm(s.hook, s.form)
+  assert.equal(s.pushed.length, 4)
+})
+
 test('the collection and its write report the input revision even when a second shortcut intervenes', t => {
   const s = setup(t)
   s.form.brandoInputRevision = 1
@@ -57,7 +71,7 @@ test('the collection and its write report the input revision even when a second 
   assert.deepEqual(s.pushed.map(({ value }) => value.input_revision), [1, 2, 2])
 })
 
-test('marks the form submitted, so errors show for untouched fields, and tells the recovery copy', t => {
+test('marks the form submitted, so errors show for untouched fields, and tells the form of the save', t => {
   const s = setup(t)
   saveForm(s.hook, s.form)
   for (const input of s.inputs) assert.equal(input.phxPrivate['phx-has-submitted'], true)
