@@ -546,9 +546,9 @@ defmodule BrandoAdmin.Components.Form.Rows do
 
   @doc """
   `changeset`, cast from a projection, as the form draws it: a list whose cast
-  found nothing to change still carries its rows' names and numbers, and a row
-  shows the image, video or file its input names. A row that says it goes
-  (`marked/4`) is for a save (`:collect`) alone.
+  found nothing to change still carries its rows' names and numbers, the lists
+  in its rows too, and a row shows the image, video or file its input names. A
+  row that says it goes (`marked/4`) is for a save (`:collect`) alone.
   """
   def dress(%Changeset{} = changeset, %Context{} = ctx, projected, purpose \\ :show) do
     ctx = read_records(ctx, changeset, Map.keys(projected))
@@ -557,36 +557,57 @@ defmodule BrandoAdmin.Components.Form.Rows do
       {field, params}, changeset when is_map(params) or params == "" ->
         spec = spec(ctx, [field])
 
-        changeset =
-          if(is_map_key(changeset.changes, field), do: changeset, else: name_rows(changeset, ctx, spec, params))
-
-        changeset = dress_list(changeset, ctx, spec)
-
         if purpose == :collect,
-          do: changeset |> keep_creators(spec) |> keep_shared(spec),
-          else: leave_out(changeset, spec)
+          do: changeset |> dress_list(ctx, spec) |> keep_creators(spec) |> keep_shared(spec),
+          else: changeset |> name_rows(ctx, [field], params) |> dress_list(ctx, spec) |> leave_out(spec)
 
       _, changeset ->
         changeset
     end)
   end
 
-  defp name_rows(changeset, ctx, %{field: field} = spec, params) do
-    with %{cardinality: :many} <- spec,
-         true <- is_map(params) and renumbered?(ctx, [field]) do
-      rows =
-        ctx
-        |> rows([field])
-        |> Enum.with_index()
-        |> Enum.map(fn {{_, stored}, index} ->
-          %{Changeset.change(stored) | params: params[Integer.to_string(index)], action: :update}
-        end)
+  defp name_rows(owner, ctx, list, params) when is_map(params) do
+    %{field: field} = spec = spec(ctx, list)
 
-      %{changeset | changes: Map.put(changeset.changes, field, rows)}
+    if is_map_key(owner.changes, field) do
+      update_rows(owner, field, fn row ->
+        name_lists(row, ctx, list, Rows.canonical_row(list, SubformHelpers.row_key(row), ctx.names))
+      end)
     else
-      _ -> changeset
+      rows = named_rows(ctx, spec, list, params)
+      if rows, do: put_in(owner.changes[field], rows), else: owner
     end
   end
+
+  defp name_rows(owner, _, _, _), do: owner
+
+  # The stored rows of a list, as changesets without a change of their own. Nil
+  # when nothing in them has a name or a number to carry.
+  defp named_rows(ctx, %{cardinality: :one}, list, params) do
+    with [{key, %{} = stored}] <- rows(ctx, list),
+         %{changes: changes} = row when changes != %{} <- named_row(stored, params, ctx, list, key),
+         do: row,
+         else: (_ -> nil)
+  end
+
+  defp named_rows(ctx, _, list, params) do
+    rows =
+      for {{key, %{} = stored}, index} <- ctx |> rows(list) |> Enum.with_index(),
+          do: named_row(stored, params[Integer.to_string(index)], ctx, list, key)
+
+    if renumbered?(ctx, list) or Enum.any?(rows, &(&1.changes != %{})), do: rows
+  end
+
+  defp named_row(stored, params, ctx, list, key),
+    do: name_lists(%{Changeset.change(stored) | params: params, action: :update}, ctx, list, key)
+
+  defp name_lists(%Changeset{params: %{} = params} = row, ctx, list, key) do
+    for field <- Grants.nested(spec(ctx, list)), reduce: row do
+      row -> name_rows(row, ctx, list ++ [key, field], params[Atom.to_string(field)])
+    end
+  end
+
+  defp name_lists(row, _, _, _), do: row
 
   defp dress_list(changeset, ctx, spec), do: update_rows(changeset, spec.field, &dress_row(&1, ctx, spec))
 

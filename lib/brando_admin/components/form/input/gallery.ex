@@ -4,9 +4,11 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   transformer's card.
 
   It draws the pictures the form has (`Form.EntryRows`) and keeps none of its
-  own. What an editor does to one goes to the form by the picture's key, which
-  it has from the moment it is put in, so a reply that comes late finds it
-  where it is by then, or not at all. One image can be in a gallery twice.
+  own. What an editor does to one goes to the form by the picture's key, so a
+  reply that comes late finds it where it is by then, or not at all. A
+  picture's first save gives it another key, whoever saves, so what is open or
+  waits for an answer goes by its name, which stays
+  (`SubformHelpers.row_name/1`). One image can be in a gallery twice.
   """
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
@@ -52,7 +54,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   # data placements, :list — the pictures (`Media.placements/1`)
   # data preview_layout, :atom — the view the admin shows, :grid or :list. Starts
   #   at the blueprint's `layout:` and follows the view switch; never saved.
-  # data text_editor, :map — the open caption/alt popover, `%{key, kind}`
+  # data text_editor, :map — the open caption/alt popover, `%{key, kind}` with the picture's name
   # data config_modal, :map — the picture whose settings are open, as they were then
 
   def update(%{event: "update_object_config", key: key, config: config}, socket),
@@ -131,7 +133,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     socket
     |> Media.tell_pickers(placements)
     |> assign(:placements, placements)
-    |> assign(:text_editor, if(editor && Enum.any?(placements, &(&1.key == editor.key)), do: editor))
+    |> assign(:text_editor, if(editor && Enum.any?(placements, &(&1.name == editor.key)), do: editor))
   end
 
   defp watch_processing(%{assigns: %{placements: placements}} = socket) do
@@ -246,7 +248,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                           preview_layout: @preview_layout,
                           placement: @by_key[SubformHelpers.row_key(row)],
                           index: row.index,
-                          editing: editing(@text_editor, SubformHelpers.row_key(row))
+                          editing: editing(@text_editor, SubformHelpers.row_name(row))
                         }
                       }
                     />
@@ -326,8 +328,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     """
   end
 
-  defp editing(%{key: key, kind: kind}, key), do: kind
-  defp editing(_editor, _key), do: nil
+  defp editing(%{key: name, kind: kind}, name), do: kind
+  defp editing(_editor, _name), do: nil
 
   # Keep inputs_for in charge of row order, persistent ids and hidden keys.
   # Its :let variables are untracked, so bind the one preview and the hidden
@@ -526,7 +528,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           target={@myself}
           save_event="save_object_text"
           close_event="close_text_editor"
-          params={%{key: @placement.key, kind: @editing}}
+          params={%{key: @placement.name, kind: @editing}}
         />
       </:editor>
     </Tile.tile>
@@ -709,8 +711,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   defp truncate_text(text, _max_length), do: text
 
-  defp config_modal(%{key: key, object: object}) do
-    settings = %{key: key, config: object_config(object)}
+  defp config_modal(%{name: name, object: object}) do
+    settings = %{key: name, config: object_config(object)}
 
     cond do
       Map.get(object, :image_id) && loaded_assoc?(object, :image) ->
@@ -749,9 +751,9 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   def handle_event("open_text_editor", %{"kind" => kind} = params, socket) when kind in ["caption", "alt"] do
     case find(socket, params) do
-      %{key: key, object: object} ->
+      %{name: name, object: object} ->
         if text_config_key(object, kind),
-          do: {:noreply, assign(socket, :text_editor, %{key: key, kind: String.to_existing_atom(kind)})},
+          do: {:noreply, assign(socket, :text_editor, %{key: name, kind: String.to_existing_atom(kind)})},
           else: {:noreply, socket}
 
       nil ->
@@ -795,7 +797,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   def handle_event("open_image_editor", params, socket) do
     case find(socket, params) do
-      %{key: key, object: %{image_id: id}} when not is_nil(id) -> open_image_editor(socket, key, id)
+      %{name: name, object: %{image_id: id}} when not is_nil(id) -> open_image_editor(socket, name, id)
       _ -> {:noreply, socket}
     end
   end
@@ -847,7 +849,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   def handle_event("select_video", %{"id" => id} = params, socket), do: {:noreply, click(socket, :video, id, params)}
   def handle_event("edit_image", %{"id" => _id}, socket), do: {:noreply, socket}
 
-  defp open_image_editor(socket, key, image_id) do
+  defp open_image_editor(socket, name, image_id) do
     {:ok, image} = Brando.Images.get_image(image_id)
 
     send_update(Form,
@@ -856,7 +858,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
       image: image,
       block_target: {__MODULE__, socket.assigns.id},
       old_image_id: image.id,
-      gallery_object: key
+      gallery_object: name
     )
 
     crop_groups = build_crop_groups_for(image)
@@ -903,9 +905,13 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   # `settings` by name, nil for one that goes back to the library's. Only those
   # that change: a colleague can have changed another since.
   defp put_config(socket, key, settings) do
-    held = with %{object: object} <- find(socket, key), do: object_config(object)
-    changed = if held, do: Map.reject(settings, fn {name, value} -> held[name] == value end), else: %{}
-    if changed == %{}, do: socket, else: edit(socket, [{:put, key, %{config: changed}}])
+    with %{key: key, object: object} <- find(socket, key),
+         held = object_config(object),
+         changed when changed != %{} <- Map.reject(settings, fn {name, value} -> held[name] == value end) do
+      edit(socket, [{:put, key, %{config: changed}}])
+    else
+      _ -> socket
+    end
   end
 
   defp click(socket, type, id, params) do
@@ -923,7 +929,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     socket
   end
 
-  # A picture by its key, or by its place among those drawn
+  # A picture by its key or its name, or by its place among those drawn
   defp find(socket, %{"key" => key}), do: find(socket, key)
   defp find(socket, %{"index" => index}), do: find(socket, index)
   defp find(%{assigns: %{placements: placements}}, index) when is_integer(index), do: Enum.at(placements, index)
@@ -931,7 +937,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   defp find(%{assigns: %{placements: placements}} = socket, key) when is_binary(key) do
     case Integer.parse(key) do
       {index, ""} -> find(socket, index)
-      _ -> Enum.find(placements, &(&1.key == key))
+      _ -> Enum.find(placements, &(key in [&1.key, &1.name]))
     end
   end
 

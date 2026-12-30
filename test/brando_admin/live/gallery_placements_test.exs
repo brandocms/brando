@@ -366,14 +366,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       [_, _, last] = keys(a)
       hook(a, "open_image_editor", %{"key" => last})
 
-      # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
-      %{edit_image: %{block_target: {module, id}} = edit} = component(a, Form)
-
-      reply =
-        [id: id, event: "image_editor_new_copy", new_image: copy] ++
-          Map.to_list(Map.take(edit, [:old_image_id, :gallery_object]))
-
-      %{a: a, b: b, copy: copy, last: last, reply: fn -> Phoenix.LiveView.send_update(a.pid, module, reply) end}
+      %{a: a, b: b, copy: copy, last: last, reply: copy_reply(a, copy)}
     end
 
     test "takes the place of the picture it was made from, wherever that is by then", c do
@@ -407,6 +400,36 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert has_element?(a, ~s(figure[data-key="#{last}"] #{editor}))
     remove(b, last)
     await(fn -> not has_element?(a, editor) end)
+  end
+
+  # Its first save gives a new picture another key
+  for saver <- [:own, :colleague] do
+    @tag saver: saver
+    test "what is open on new pictures stays with them through their first save (#{saver})", c do
+      [quay, ferry, reef] = c.images
+      copy = image(hd(c.users), "images/copy.jpg")
+      {a, b} = editors(c)
+      for ref <- ~w(u1 u2 u3), do: deliver(a, ref, reef)
+      await(fn -> length(keys(b)) == 6 end)
+      new = [captioned, configured, copied] = a |> keys() |> Enum.drop(3)
+      hook(a, "open_text_editor", %{"key" => captioned, "kind" => "caption"})
+      hook(a, "open_config_modal", %{"key" => configured})
+      hook(a, "open_image_editor", %{"key" => copied})
+      copied = copy_reply(a, copy)
+
+      save(if c.saver == :own, do: a, else: b)
+      await(fn -> Enum.all?(new, &(&1 not in keys(a))) end)
+      popover = a |> render() |> Floki.parse_document!() |> Floki.find("#{@photos} .gallery-text-editor")
+      assert [params] = Floki.attribute(popover, "data-params")
+
+      copied.()
+      hook(a, "save_object_text", params |> Jason.decode!() |> Map.put("value", "<p>Typed</p>"))
+      hook(a, "save_config", %{"config" => %{"alt" => "Set"}}, ".gallery-object-config-fields")
+
+      before = [{quay.id, "First"}, {ferry.id, "Second"}, {quay.id, "Last"}]
+      ends_with(c, [a, b], before ++ [{reef.id, nil}, {reef.id, "Set"}, {copy.id, nil}])
+      assert Enum.at(stored(c.entry), 3).config == %{"title" => "<p>Typed</p>"}
+    end
   end
 
   test "an image that is processed late shows in every gallery that has it", c do
@@ -447,6 +470,20 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     for key <- previews, do: await(fn -> previewed.(key) == [quay.id, quay.id, ferry.id, reef.id] end)
     remove(b, first)
     for key <- previews, do: await(fn -> previewed.(key) == [quay.id, ferry.id, reef.id] end)
+  end
+
+  # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
+  defp copy_reply(view, copy) do
+    %{edit_image: %{block_target: {module, id}} = edit} = component(view, Form)
+
+    reply =
+      [id: id, event: "image_editor_new_copy", new_image: copy] ++
+        Map.to_list(Map.take(edit, [:old_image_id, :gallery_object]))
+
+    fn ->
+      Phoenix.LiveView.send_update(view.pid, module, reply)
+      settle(view)
+    end
   end
 
   defp component(view, module) do
