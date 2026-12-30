@@ -466,8 +466,9 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}, {"Carol", c.image.id}]
   end
 
-  for first <- [:remover, :typist] do
-    test "a row removed as the session died stays removed when the #{first} comes back first", c do
+  # Whoever is back last has not seen what the other did
+  for {first, left} <- [remover: ~w(Alice Bob), typist: ~w(Alice Bob Carla)] do
+    test "a row removed and typed in as the session died is as the #{first}, who comes back first, has it", c do
       {a, b} = two_editors(c)
       add_row(a, c, 2, "Carol")
       shows(b, c, ~w(Alice Bob Carol))
@@ -482,9 +483,10 @@ defmodule BrandoAdmin.TableRowUploadTest do
       release(second)
       await_joined(second, c.page)
 
-      for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+      for view <- [a, b], do: shows(view, c, unquote(left))
+      if unquote(first) == :remover, do: await(fn -> has_element?(b, "[data-testid=draft-notice]") end)
       save_and_stay(b)
-      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
+      assert saved_portraits(c) == for(name <- unquote(left), do: {name, nil})
     end
   end
 

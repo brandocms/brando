@@ -408,7 +408,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
       do: others?(along(part, uid, ctx), ctx) or list_unseen?(at, had, ctx),
       else:
         in_new_ref?(at, ctx) or others?(there(at, ctx) ++ along(part, uid, ctx), ctx) or
-          (saved_since?(at, ctx) and not saw_saved?(at, ctx))
+          saved_unseen?(at, ctx)
   end
 
   # Rows that can't be are one value
@@ -488,17 +488,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   defp content(rows) when is_list(rows), do: Enum.map(rows, &content/1)
   defp content(value), do: value
 
-  # What is saved now was there unsaved
-  defp saw_saved?({uid, :place}, ctx), do: Settlement.same_place?(ctx.drawn, ctx.stored, uid)
+  # What is saved now can have been there unsaved
+  defp saved_unseen?({uid, :place} = at, ctx),
+    do: saved_since?(at, ctx) and not Settlement.same_place?(ctx.drawn, ctx.stored, uid)
 
-  defp saw_saved?({uid, :removed}, %{saved_as: {_was, now}} = ctx),
-    do: Enum.all?(all_in(uid, [ctx.drawn, ctx.stored]), &(ctx.had[&1] == now[&1]))
+  defp saved_unseen?({uid, :removed} = at, %{saved_as: {_was, now}} = ctx),
+    do: saved_since?(at, ctx) and Enum.any?(all_in(uid, [ctx.drawn, ctx.stored]), &(ctx.had[&1] != now[&1]))
 
-  defp saw_saved?({uid, part}, %{saved_as: {_was, now}} = ctx) do
-    [had, now] = for block <- [ctx.had[uid], now[uid]], do: Ops.fetch_part(block, lasting(part, block))
+  defp saved_unseen?({uid, part}, %{saved_as: {_was, saved}} = ctx) do
+    [now | seen] =
+      for blocks <- [saved, ctx.had, ctx.loaded], block = blocks[uid] || %{} do
+        with {:ok, value} <- Ops.fetch_part(block, lasting(part, block)), do: Stored.checksum(content(value))
+      end
 
-    had != :error and now != :error and
-      Stored.checksum(content(elem(had, 1))) == Stored.checksum(content(elem(now, 1)))
+    now != :error and now not in seen
   end
 
   defp all_in(uid, states), do: Enum.uniq([uid | Enum.flat_map(states, &Ops.descendants(&1, uid))])

@@ -1643,8 +1643,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     left = Map.merge(late.left, kept(c, theirs, unsaved, how), fn _uid, one, other -> Map.merge(one, other, &both/3) end)
 
-    # A block she has put back holds what everybody had in it
+    # A block she has put back holds what everybody had in it, and one of her own that
+    # she took out with another is there when that is
     back = for {_id, {:restore, %{uids: uids}}} <- mine.unconfirmed, uid <- uids, do: uid
+    new = for {_id, op} <- mine.unconfirmed, uid <- inserted(op), uid <- [uid | Ops.descendants(late.state, uid)], do: uid
     # and so does one of her own that she takes out
     out = for uid <- deleted, uid <- [uid | Ops.descendants(before, uid)], do: uid
     refs = {shown_blocks(%{c | rows: c.first_rows}, mine.ops), shown_blocks(c, late.state), lasting_names(c)}
@@ -1657,8 +1659,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     over_unseen({mine, theirs, how}, [seen | for(ops <- [before, late.state], do: leaves(c, ops))]) ++
       vanished(c, :ann, followed, left, late.state) ++
-      disturbed(c, :ann, done, before, late.state, %{whole: back ++ out, placed: siblings, pending: pending})
+      disturbed(c, :ann, done, before, late.state, %{whole: back ++ new ++ out, placed: siblings, pending: pending})
   end
+
+  defp inserted(op) when elem(op, 0) == :insert, do: [elem(op, 1)]
+  defp inserted(op) when elem(op, 0) == :insert_child, do: [elem(op, 2)]
+  defp inserted(_op), do: []
 
   # What the session has had of hers it keeps itself, also what a save was without
   defp kept(c, theirs, unsaved, how) when how in [:typed, :saved],
