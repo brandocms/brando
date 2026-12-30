@@ -228,7 +228,8 @@ of a long entry may never have been.
   else `materialized_form/4`. With `errors: true` its invalid fields show their errors, which is how
   a refused save shows in a block that mounts because of it. In one that is on the page the errors
   of a colleague's change do not show until a save is refused: `"show_refused"` then shows the block
-  with them, before the page goes to it.
+  with them, before the page goes to it, and each refresh of its root (`replace_children` in `Block`)
+  passes them on.
 - A block moved to another parent is twice in the changeset of its root: where it is, and as a
   `:replace` changeset, with its saved content, in the parent it left. `find_child_changeset/2` skips
   that one; so must any new search through changesets.

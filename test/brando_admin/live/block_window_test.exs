@@ -666,6 +666,34 @@ defmodule BrandoAdmin.BlockWindowTest do
       save(view)
       assert [%{vars: [%{value: "full"}]}, %{children: [_, %{vars: [%{value: "full"}]}]}] = saved(c.page)
     end
+
+    test "goes on showing why while the blocks around it are changed", c do
+      [box, one, two, three] = uids(4)
+      roots!(c, [container(box, [sized(c, one), sized(c, two), sized(c, three)])])
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      set(colleague, two, @name, "gone")
+      await(fn -> typed(view, two, @name) == "gone" end)
+      assert refused(view) == two
+      assert errors(view) == [two]
+      children = fn -> attributes(view, "#block-#{box}-children > div", "data-uid") end
+
+      # Added, moved and removed by a colleague, and put back by this editor
+      click(colleague, one, "duplicate_block")
+      await(fn -> length(children.()) == 4 end)
+      assert errors(view) == [two]
+      move(colleague, three, {box, 3}, {box, 0})
+      await(fn -> hd(children.()) == three end)
+      assert errors(view) == [two]
+      click(view, three, "delete_block")
+      view |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+      settle(view)
+      assert errors(view) == [two]
+
+      set(colleague, two, @name, "full")
+      await(fn -> typed(view, two, @name) == "full" end)
+      assert errors(view) == []
+    end
   end
 
   describe "the editor on the website" do

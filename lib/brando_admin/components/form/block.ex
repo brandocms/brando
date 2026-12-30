@@ -924,8 +924,11 @@ defmodule BrandoAdmin.Components.Form.Block do
         _not_loaded -> []
       end
 
+    # The errors of a refused block are in its changes (`BlockField`, "show_refused")
+    refused = for %{valid?: false} = child <- changed_children(block_cs), into: %{}, do: {extract_uid(child), child}
+
     {drawn, waiting} = Enum.split_with(children, &draw?(socket, &1, children))
-    children_forms = Map.new(drawn, &{&1.uid, to_change_form(&1, %{}, current_user_id)})
+    children_forms = Map.new(drawn, &{&1.uid, child_seed(refused[&1.uid] || &1, current_user_id)})
 
     for {child_uid, child_form} <- children_forms do
       send_update(__MODULE__,
@@ -946,6 +949,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:block_list, Enum.map(children, & &1.uid))
     |> assign(:has_children?, children != [])
   end
+
+  defp changed_children(block_cs), do: block_cs |> Changeset.get_change(:children, []) |> held_children()
 
   # Whether this block, taking `children`, draws `child`: one it has drawn
   # already, a region or a footnote, whose drawer it opens, and one that is new

@@ -201,7 +201,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # it is shown from the store with its errors, from now on whenever it is, and
   # then the page goes to it.
   def update(%{event: "show_refused", uid: uid}, socket) do
-    socket = assign(socket, :refused, uid)
+    socket = assign(socket, :refused_block, uid)
     send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown", uid: uid)
     {:ok, if(Ops.known?(socket.assigns.block_ops, uid), do: refresh_block(socket, uid), else: socket)}
   end
@@ -3294,13 +3294,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # The refused block's has its errors, which are in its changes.
   defp child_form(%{assigns: %{current_user: user}} = socket, form, root, %{uid: uid} = child) do
-    if uid == socket.assigns[:refused],
+    if uid == socket.assigns[:refused_block],
       do: form.source |> block_changeset(root, uid) |> Block.child_seed(user.id),
       else: Block.to_change_form(child, %{}, user.id)
   end
 
   defp refused_in?(%{assigns: %{block_ops: ops}} = socket, root) do
-    refused = socket.assigns[:refused]
+    refused = socket.assigns[:refused_block]
     refused != nil and Ops.known?(ops, refused) and Ops.root_of(ops, refused) == root
   end
 
@@ -3913,9 +3913,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A root whose blocks were put elsewhere or back, shown from the store
   defp show_root(socket, root) do
     if drawn?(socket, root) do
-      form = materialized_form(socket, socket.assigns.block_ops, root)
-      send_update(Block, id: "block-#{root}", event: "replace_form", form: form, remount_js: true)
-      socket
+      replace_root_from_store(socket, root)
     else
       redescribe(socket, [root])
     end
