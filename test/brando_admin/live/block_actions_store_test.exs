@@ -354,12 +354,15 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     test = self()
     handler = {__MODULE__, make_ref()}
 
+    # Every block of every open form is told of a module that is updated, by
+    # another test too
     :telemetry.attach(
       handler,
       [:phoenix, :live_component, :update, :start],
       fn _event, _measurements, %{component: component, assigns_sockets: updates}, _config ->
-        if self() == view.pid and component == BrandoAdmin.Components.Form.Block,
-          do: for({assigns, _socket} <- updates, do: send(test, {:updated, assigns.id}))
+        if self() == view.pid and component == BrandoAdmin.Components.Form.Block do
+          for {assigns, _socket} <- updates, assigns[:event] != "module_updated", do: send(test, {:updated, assigns.id})
+        end
       end,
       nil
     )
