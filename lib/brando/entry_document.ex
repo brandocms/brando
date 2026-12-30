@@ -374,6 +374,31 @@ defmodule Brando.EntryDocument do
     do: Enum.reject(schema.__schema__(:fields) ++ relations(schema), &held?(document, &1))
 
   @doc """
+  Whether `document`, or a block in one, says anything of what is at `address`:
+  names of fields, each row in them as `{name, value}`, a column that names it
+  (`{:id, "7"}`, `{"uid", "note"}`). What is restored from the document leaves
+  the rest as the entry has it. A row that a list lacks is said to be gone, with
+  all there is in it.
+  """
+  @spec says?(term(), [atom() | String.t() | {atom() | String.t(), term()}]) :: boolean()
+  def says?(rows, [{name, value} | address]) when is_list(rows) do
+    row = Enum.find(rows, &(is_struct(&1) and value != nil and to_string(Map.get(&1, key(&1, name))) == to_string(value)))
+    says?(row, address)
+  end
+
+  # A one-to-one field has one row, whatever its id
+  def says?(%_{} = row, [{_name, _value} | address]), do: says?(row, address)
+
+  def says?(%_{} = document, [name | address]) do
+    key = key(document, name)
+    held?(document, key) and says?(Map.get(document, key), address)
+  end
+
+  def says?(_value, _address), do: true
+
+  defp key(record, name), do: record |> Map.keys() |> Enum.find(&(to_string(&1) == to_string(name)))
+
+  @doc """
   `document` as params for a changeset of `entry`: maps with atom keys and the
   values as they are. Without what it does not say (`held?/2`), and without the
   lists `entry` does not have loaded, which nothing can be cast onto.

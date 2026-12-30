@@ -6,7 +6,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, set: 4, shown_text: 2, type: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
@@ -15,6 +15,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.EntryDocument
+  alias Brando.ProposalFixtures
   alias Brando.Revisions
   alias Brando.StoredVersions
   alias Brando.SyncTest.Article
@@ -350,13 +351,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   test "a copy that moves to another tab leaves the same, and is spoken of there", c do
     opened_over_bobs_work(c)
     type(c.a, "two", "<p>In the copy</p>")
-    tab = Phoenix.LiveViewTest.put_connect_params(c.conn, %{"brando_tab" => "tab-b", "brando_tab_seq" => 1})
-    b = open(tab, c.article, "/notes")
-    b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
-    assert_push_event(c.a, "b:recovery", %{release: true}, 5_000)
-    hand_typing(c.a, "article_form", [])
-    await(fn -> shown_text(b, "two") == "<p>In the copy</p>" end)
-    settle(b)
+    b = take_over(c, c.a, "/notes")
     shows_older(b)
     assert notice(b) =~ "Revision 0 is loaded"
     assert notice(b) =~ "keep what the entry has now: subtitle and notes."
@@ -364,6 +359,18 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     save(b)
     refute noticed?(b)
     keeps_bobs_work(c, [b, c.b])
+  end
+
+  # Gives the other tab
+  defp take_over(c, a, form) do
+    tab = Phoenix.LiveViewTest.put_connect_params(c.conn, %{"brando_tab" => "tab-b", "brando_tab_seq" => 1})
+    b = open(tab, c.article, form)
+    b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    assert_push_event(a, "b:recovery", %{release: true}, 5_000)
+    hand_typing(a, "article_form", [])
+    await(fn -> shown_text(b, "two") == "<p>In the copy</p>" end)
+    settle(b)
+    b
   end
 
   # The release before this one opened such a field empty, and its whole copies
@@ -409,15 +416,40 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     for {list, key} <- [{"items", "label"}, {"quotes", "text"}], do: get_in(article, [list, "0", key])
   end
 
-  defp type_row(view, list, key, value) do
-    path = ["article", list, "0", key]
+  defp type_row(view, list, index \\ "0", key, value) do
+    path = ["article", list, index, key]
     params = view |> render() |> form_params("#article_form_form") |> put_in(path, value)
     view |> element("#article_form_form") |> render_change(Map.put(params, "_target", path))
   end
 
-  for way <- [:saved, :activated, :restored] do
+  # The copy Ann has typed in, in block `two`, is written. Gives her view.
+  defp finish(_c, a, :saved) do
+    save(a)
+    a
+  end
+
+  defp finish(_c, a, :activated) do
+    drawer(a, "activate_revision", %{"value" => 0})
+    settle(a)
+    a
+  end
+
+  defp finish(c, a, :restored) do
+    [draft] = c.ann |> drafts() |> Enum.filter(& &1.payload["working_copy"])
+    kill_live(a)
+    a = open(c.conn, c.article)
+    form_event(a, "draft_restore", %{"id" => draft.id})
+    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+    settle(a)
+    finish(c, a, :saved)
+  end
+
+  defp finish(c, a, :taken_over), do: finish(c, take_over(c, a, ""), :saved)
+
+  for way <- [:saved, :activated, :restored, :taken_over] do
     @tag notes: false
-    test "work a colleague had unsaved in such lists stays when the copy is #{way}", c do
+    test "work a colleague had unsaved in such lists stays when the copy is #{way}",
+         c do
       older_lists!(c)
       for view <- [c.a, c.b], do: kill_live(view)
       [a, b] = for conn <- [c.conn, c.bob_conn], do: open(conn, c.article)
@@ -428,28 +460,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
       assert lists(a) == ["Since", "Since"]
       type(a, "two", "<p>In the copy</p>")
 
-      a =
-        case unquote(way) do
-          :saved ->
-            save(a)
-            a
-
-          :activated ->
-            drawer(a, "activate_revision", %{"value" => 0})
-            settle(a)
-            a
-
-          :restored ->
-            [draft] = drafts(c.ann)
-            kill_live(a)
-            a = open(c.conn, c.article)
-            form_event(a, "draft_restore", %{"id" => draft.id})
-            await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
-            settle(a)
-            save(a)
-            a
-        end
-
+      a = finish(c, a, unquote(way))
       assert %{title: "Blocks", quotes: [%{text: "Since"}]} = article = Repo.reload!(c.article)
       assert [%{label: "Since"}] = Repo.preload(article, :items).items
       for view <- [a, b], do: await(fn -> lists(view) == ["By Bob", "By Bob"] end)
@@ -457,6 +468,132 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
       assert %{quotes: [%{text: "By Bob"}]} = article = Repo.reload!(c.article)
       assert [%{label: "By Bob"}] = Repo.preload(article, :items).items
     end
+  end
+
+  defp row(view, index) do
+    article = view |> render() |> form_params("#article_form_form") |> Map.fetch!("article")
+    if row = get_in(article, ["items", index]), do: {row["label"], row["link"]}
+  end
+
+  for way <- [:saved, :activated, :restored, :taken_over] do
+    # Revision 0 has the first item, from before items had a link
+    @tag notes: false
+    test "so does work in a field its rows lack, but not in a row it lacks, when the copy is #{way}",
+         c do
+      for view <- [c.a, c.b], do: kill_live(view)
+
+      for {label, n} <- Enum.with_index(["Then", "Later"]),
+          do: Repo.insert!(%ArticleItem{article_id: c.article.id, label: label, link: "/#{n}", uid: "#{n}", sequence: n})
+
+      entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+      StoredVersions.revision!(entry, 0, fn entry -> %{entry | items: [Map.delete(hd(entry.items), :link)]} end)
+      entry |> Ecto.Changeset.change(title: "Since") |> Repo.update!()
+
+      [a, b] = for conn <- [c.conn, c.bob_conn], do: open(conn, c.article)
+      for {index, key} <- [{"0", "label"}, {"0", "link"}, {"1", "link"}], do: type_row(b, "items", index, key, "By Bob")
+      await(fn -> {row(a, "0"), row(a, "1")} == {{"By Bob", "By Bob"}, {"Later", "By Bob"}} end)
+
+      load_revision(a, 0)
+      assert {row(a, "0"), row(a, "1")} == {{"Then", "/0"}, nil}
+      type(a, "two", "<p>In the copy</p>")
+      a = finish(c, a, unquote(way))
+
+      assert [%{label: "Then", link: "/0"}] = Repo.preload(Repo.reload!(c.article), :items).items
+      for view <- [a, b], do: await(fn -> {row(view, "0"), row(view, "1")} == {{"Then", "By Bob"}, nil} end)
+      save(b)
+      assert [%{label: "Then", link: "By Bob"}] = Repo.preload(Repo.reload!(c.article), :items).items
+    end
+
+    # Revision 0 is from before blocks had a description and variables a value,
+    # and from before the module got its second text and variable
+    @tag notes: false
+    test "and work in what its blocks lack, but not in a text or variable they lack, when the copy is #{way}",
+         c do
+      facts!(c)
+      entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+      StoredVersions.revision!(%{entry | title: "Then"}, 0, &older_blocks/1)
+
+      type(c.b, "one", "<p>By Bob</p>")
+      set_fact(c.b, ["description"], "By Bob")
+      set_fact(c.b, ["anchor"], "by-bob")
+      for index <- ["0", "1"], do: set_fact(c.b, text_at(index), "<p>By Bob</p>")
+      for index <- ["0", "1"], do: set_fact(c.b, ["vars", index, "value"], "By Bob")
+      await(fn -> facts(c.a) == {"By Bob", "by-bob", ["<p>By Bob</p>", "<p>By Bob</p>"], ["By Bob", "By Bob"]} end)
+
+      load_revision(c.a, 0)
+      assert facts(c.a) == {"Stored", "stored", ["<p>Stored</p>"], ["Stored"]}
+      type(c.a, "two", "<p>In the copy</p>")
+      a = finish(c, c.a, unquote(way))
+
+      # Activating gives the block what its module has now, empty
+      second = if unquote(way) == :activated, do: [""], else: []
+      assert stored_facts(c.article) == {"Stored", "stored", ["<p>Stored</p>" | second], ["Stored" | second]}
+      after_it = {"By Bob", "stored", ["<p>By Bob</p>" | second], ["By Bob" | second]}
+
+      for view <- [a, c.b] do
+        await(fn -> has_element?(view, "#entry_block_form-facts") and facts(view) == after_it end)
+        assert shown_text(view, "one") == "<p>one</p>"
+      end
+
+      save(c.b)
+      assert stored_facts(c.article) == after_it
+    end
+  end
+
+  # A root with two texts and two variables
+  defp facts!(c) do
+    data = %{type: "text", data: %{text: ""}}
+    refs = for name <- ~w(first second), do: ProposalFixtures.ref(name, data)
+    vars = for key <- ~w(first second), do: %{type: "string", key: key, label: key, value: ""}
+    code = "{% ref refs.first %}{% ref refs.second %}{{ first }}{{ second }}"
+    module = ProposalFixtures.module!(c.user, "Facts", code, refs: refs, vars: vars)
+    stored = %{"type" => "text", "data" => %{"text" => "<p>Stored</p>"}}
+
+    add_root!(c, %{
+      "uid" => "facts",
+      "type" => "module",
+      "module_id" => module.id,
+      "description" => "Stored",
+      "anchor" => "stored",
+      "refs" => for(name <- ~w(first second), do: %{"uid" => "facts-" <> name, "name" => name, "data" => stored}),
+      "vars" =>
+        for {key, n} <- Enum.with_index(~w(first second)) do
+          %{"type" => "string", "key" => key, "label" => key, "value" => "Stored", "sequence" => n}
+        end
+    })
+  end
+
+  defp older_blocks(entry) do
+    update_in(entry.entry_blocks, fn rows ->
+      for row <- rows do
+        if row.block.uid == "facts", do: update_in(row.block, &older_block/1), else: row
+      end
+    end)
+  end
+
+  # The text's data is from before it had a text, too
+  defp older_block(block) do
+    [ref] = Enum.filter(block.refs, &(&1.name == "first"))
+    [var] = Enum.filter(block.vars, &(&1.key == "first"))
+    ref = update_in(ref.data.data, &Map.delete(&1, :text))
+    Map.delete(%{block | refs: [ref], vars: [Map.delete(var, :value)]}, :description)
+  end
+
+  defp text_at(index), do: ["refs", index, "data", "data", "text"]
+  defp set_fact(view, path, value), do: set(view, "facts", ["entry_block", "block" | path], value)
+
+  defp facts(view) do
+    block = view |> render() |> form_params("#entry_block_form-facts") |> get_in(["entry_block", "block"])
+    texts = for index <- Map.keys(block["refs"]), do: get_in(block, text_at(index))
+    {block["description"], block["anchor"], texts, Enum.map(block["vars"], fn {_index, var} -> var["value"] end)}
+  end
+
+  defp stored_facts(article) do
+    rows = EditSession.saved_rows(Article, article.id).blocks
+    %{block: block} = Enum.find(rows, &(&1.block.uid == "facts"))
+
+    texts = for ref <- block.refs, do: ref.data.data.text || ""
+    {block.description, block.anchor, texts, for(var <- block.vars, do: var.value || "")}
   end
 
   @tag notes: false

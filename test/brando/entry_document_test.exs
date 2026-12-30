@@ -100,6 +100,54 @@ defmodule Brando.EntryDocumentTest do
       assert Enum.all?(links, &match?(%{gallery: %{gallery_objects: [_]}}, &1))
     end
 
+    test "tells for a field, a row and a field in a row whether it says anything of it", c do
+      {:ok, document} = c.load.() |> EntryDocument.encode() |> EntryDocument.decode(Article, Stored.article_id())
+      [one, two] = document.items
+      [%{block: story} | _] = document.entry_blocks
+      author = Map.delete(document.author, :links)
+
+      document = %{
+        Map.drop(document, [:subtitle, :quotes])
+        | items: [Map.drop(one, [:link, :item_modules])],
+          author: author
+      }
+
+      item = &[:items, {:id, to_string(&1.id)} | &2]
+
+      for said <- [
+            [:title],
+            [:items],
+            item.(one, []),
+            item.(one, [:label]),
+            # Gone, or never there
+            item.(two, [:link]),
+            [:items, {:id, nil}, :link],
+            [:author, {:id, "another"}, :name],
+            [:photos, {:id, "another"}, :gallery_objects, {:id, "another"}, :config]
+          ],
+          do: assert({said, EntryDocument.says?(document, said)} == {said, true})
+
+      for unsaid <- [
+            [:subtitle],
+            [:quotes, {:id, "1"}, :text],
+            item.(one, [:link]),
+            item.(one, [:item_modules, {:id, "1"}, :module_id]),
+            [:author, {:id, "another"}, :links]
+          ],
+          do: assert({unsaid, EntryDocument.says?(document, unsaid)} == {unsaid, false})
+
+      # A block names its fields as its form does
+      %{refs: [%{uid: uid} = ref | _]} = story
+      text = ["refs", {"uid", uid}, "data", "data", "text"]
+      assert EntryDocument.says?(story, text)
+      older = %{Map.delete(story, :anchor) | refs: [update_in(ref.data.data, &Map.delete(&1, :text))]}
+      refute EntryDocument.says?(older, text)
+      refute EntryDocument.says?(older, ["anchor"])
+
+      # A revision that is gone lacks nothing
+      assert EntryDocument.says?(nil, [:subtitle])
+    end
+
     # An import keeps the fingerprint of what it wrote. A row that is written
     # again without a change comes last in the table.
     test "has the rows of each row in one order, whatever the table's is", c do

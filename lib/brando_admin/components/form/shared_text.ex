@@ -13,6 +13,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.BlockIdentity
   alias Brando.EditSession
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Recovery
@@ -20,6 +21,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Brando.EditSession.Text
   alias Brando.EntryDocument
   alias Brando.Type.I18nString
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.SharedText.Inputs
@@ -72,9 +74,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   The copy keeps which operations of the entry's session it replaced
   (`:replaced`): the ones this editor had seen in the entry's fields, and the
   ones the blocks held. Its save settles those there too, and leaves what others
-  have done since. What `revision` says nothing of (`EntryDocument.unsaid/1`) is
+  have done since. What `revision` says nothing of (`EntryDocument.says?/2`) is
   the entry's in the copy too, and what is unsaved there isn't replaced, whoever
-  it is of. A recovery copy of a working copy names the operations, so the
+  it is of: a field, a list or a block field, and a field in a row or a block. An
+  operation on several fields of a block stays when the revision lacks one of
+  them. A recovery copy of a working copy names the operations, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
   A server restart moves it for the blocks: another editor's page sends its
   changes again as new operations, which the copy did not replace.
@@ -109,28 +113,41 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     socket
   end
 
-  # What there was in the entry's session when the first of the copies was opened
+  # What there was in the entry's session when the first of the copies was
+  # opened, with what each operation changed
   defp seen(%{assigns: assigns} = socket, seen?) do
     session = EditSession.whereis(EditSession.ref_for(assigns.entry))
     fields = if copy?(socket), do: session_operations(session), else: operations(socket)
+    names = fields |> Registers.registers() |> Registers.names()
+    address = fn key -> if is_row_key(key), do: Registers.address(key, names), else: [Entry.parent(key)] end
+
+    blocks =
+      for %{name: field} <- assigns.form_blueprint.blocks,
+          {id, uid, address} <- block_operations(session, field),
+          seen?.(id),
+          do: {id, :"entry_#{field}", uid, address}
 
     %{
-      fields: for({key, %{operation: operation}} <- fields, seen?.(operation), into: %{}, do: {key, operation}),
-      blocks:
-        for(
-          %{name: field} <- assigns.form_blueprint.blocks,
-          do: {field, Enum.filter(block_operations(session, field), seen?)}
-        )
+      fields: for({key, %{operation: operation}} <- fields, seen?.(operation), do: {key, address.(key), operation}),
+      blocks: blocks
     }
   end
 
   defp replaced(seen, revision) do
-    unsaid = if revision, do: EntryDocument.unsaid(revision), else: []
+    says? = &EntryDocument.says?(revision, &1)
+    fields = for {_id, field, _uid, _address} <- seen.blocks, uniq: true, do: field
+    blocks = Map.new(fields, &{&1, BlockIdentity.index(revision && Map.get(revision, &1))})
+
+    unsaid =
+      for {id, field, uid, address} <- seen.blocks,
+          not (says?.([field]) and EntryDocument.says?(blocks[field][uid], address)),
+          into: MapSet.new(),
+          do: id
 
     %{
       seen: seen,
-      fields: Map.reject(seen.fields, fn {key, _operation} -> Entry.parent(key) in unsaid end),
-      blocks: for({field, ids} <- seen.blocks, :"entry_#{field}" not in unsaid, id <- ids, into: MapSet.new(), do: id)
+      fields: for({key, address, operation} <- seen.fields, says?.(address), into: %{}, do: {key, operation}),
+      blocks: for({id, _, _, _} <- seen.blocks, id not in unsaid, into: MapSet.new(), do: id)
     }
   end
 
@@ -141,12 +158,24 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  # Each with the block it is in, and what of that it changed
   defp block_operations(session, field) do
     case session && EditSession.fetch(session, field) do
-      {:ok, %{state: state}} -> Ops.operation_ids(state)
-      _ -> []
+      {:ok, %{state: %{authors: authors}}} ->
+        for {uid, marks} <- authors,
+            {part, operations} <- Authors.from_block(marks),
+            %{id: id} <- operations,
+            do: {id, uid, part |> steps() |> List.flatten()}
+
+      _ ->
+        []
     end
   end
+
+  # As `EntryDocument.says?/2` takes it. A block's address names a list with the
+  # row in it. What isn't in a field (that it is new, or where it is) has none.
+  defp steps(address) when is_list(address), do: Enum.map(address, &with({list, row} <- &1, do: [list, row]))
+  defp steps(_part), do: []
 
   defp creation_scope(%{assigns: assigns}),
     do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
