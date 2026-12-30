@@ -14,7 +14,9 @@ defmodule Brando.Cache.Query do
   A read that began before a write has committed can end after the write's
   last eviction, and would put the old rows back for the whole TTL, or until
   the next write. `fill/3` leaves out what was read while the source's
-  queries were evicted: the next read stores it.
+  queries were evicted: the next read stores it. What is made from a cached
+  list can be older than its own fill, and goes by when the list was read
+  (`fetch_list/3`).
 
   ## Evict after commit
 
@@ -54,6 +56,8 @@ defmodule Brando.Cache.Query do
   alias Brando.Tracing
 
   @type changeset :: Ecto.Changeset.t()
+  @typedoc "The last evictions of a query's source when it was read"
+  @type generation :: [term()]
   @cache_module Application.compile_env(:brando, :cache_module, Cachex)
 
   # The widest range :erlang.phash2/2 takes.
@@ -87,35 +91,38 @@ defmodule Brando.Cache.Query do
   """
   @spec try_cache(term(), false | nil | true | {:ttl, term()}) ::
           {:hit, term()} | {:miss, term(), term()} | :no_cache
-  def try_cache(query_key, cache_opts)
-  def try_cache(_query_key, nil), do: :no_cache
-  def try_cache(_query_key, false), do: :no_cache
-
-  def try_cache(query_key, true), do: try_cache(query_key, {:ttl, :timer.minutes(15)})
-
-  def try_cache(query_key, {:ttl, ttl}) do
-    cache_key = hash_query(query_key)
-
-    case get(cache_key) do
-      nil -> {:miss, cache_key, ttl}
-      result -> {:hit, result}
+  def try_cache(query_key, cache_opts) do
+    with {cache_key, ttl} <- key_and_ttl(query_key, cache_opts) do
+      case get(cache_key) do
+        nil -> {:miss, cache_key, ttl}
+        result -> {:hit, result}
+      end
     end
   end
 
+  defp key_and_ttl(_query_key, nil), do: :no_cache
+  defp key_and_ttl(_query_key, false), do: :no_cache
+  defp key_and_ttl(query_key, true), do: key_and_ttl(query_key, {:ttl, :timer.minutes(15)})
+  defp key_and_ttl(query_key, {:ttl, ttl}), do: {hash_query(query_key), ttl}
+
   @spec get(any) :: any
-  def get(key) do
+  def get(key), do: with({val, _generation} <- cached(key), do: val)
+
+  defp cached(key) do
     with false <- uncached?(),
-         {:ok, val} <- @cache_module.get(:query, key) do
+         {:ok, val} when not is_nil(val) <- @cache_module.get(:query, key) do
       cached_value(key, val)
     else
       _ -> nil
     end
   end
 
+  # With the generation it was read in, which `fill/3` keeps for a list
   defp cached_value({:tenant, _, key}, val), do: cached_value(key, val)
-  defp cached_value({:single, _, _}, {:single, id, val}) when not is_nil(id), do: val
+  defp cached_value({:single, _, _}, {:single, id, val}) when not is_nil(id), do: {val, nil}
   defp cached_value({:single, _, _}, _untracked), do: nil
-  defp cached_value(_key, val), do: val
+  defp cached_value(_key, {__MODULE__, generation, val}), do: {val, generation}
+  defp cached_value(_key, val), do: {val, nil}
 
   def put(key, val, ttl \\ :timer.minutes(15))
   def put(key, val, ttl), do: unless(uncached?(), do: @cache_module.put(:query, key, val, expire: ttl))
@@ -131,21 +138,50 @@ defmodule Brando.Cache.Query do
   An entry selected without its ID is not cached, as no eviction finds it.
   """
   @spec fill(term(), term(), (-> result)) :: result when result: term()
-  def fill(key, ttl, read) do
-    before = evictions(key)
+  def fill(key, ttl, read), do: fill(key, ttl, read, evictions(key))
+
+  @doc """
+  As `fill/3`, for what `read` makes of a list cached itself, of the same source:
+  `generation` is the list's (`fetch_list/3`). It is cached unless the source has
+  been evicted since the list was read.
+  """
+  @spec fill(term(), term(), (-> result), generation() | nil) :: result when result: term()
+  def fill(key, ttl, read, generation) do
     result = read.()
 
-    if evictions(key) == before do
-      store(key, result, ttl)
-      if evictions(key) != before, do: @cache_module.del(:query, key)
+    if evictions(key) == generation do
+      store(key, result, ttl, generation)
+      if evictions(key) != generation, do: @cache_module.del(:query, key)
     end
 
     result
   end
 
-  defp store({:tenant, _, {:single, _, _}} = key, result, ttl), do: store_single(key, result, ttl)
-  defp store({:single, _, _} = key, result, ttl), do: store_single(key, result, ttl)
-  defp store(key, entries, ttl), do: put(key, entries, ttl)
+  @doc """
+  The entries of a list query, cached as `cache_opts` says (`try_cache/2`), with the
+  generation they were read in: nil when that is not known, or nothing is cached.
+  A list from before the last eviction, which has yet to delete it, is read again.
+  """
+  @spec fetch_list(term(), false | nil | true | {:ttl, term()}, (-> entries)) :: {entries, generation() | nil}
+        when entries: [term()]
+  def fetch_list(query_key, cache_opts, read) do
+    case key_and_ttl(query_key, cache_opts) do
+      {key, ttl} ->
+        now = evictions(key)
+
+        case cached(key) do
+          {entries, generation} when not is_nil(entries) and generation in [nil, now] -> {entries, generation}
+          _ -> {fill(key, ttl, read, now), now}
+        end
+
+      :no_cache ->
+        {read.(), nil}
+    end
+  end
+
+  defp store({:tenant, _, {:single, _, _}} = key, result, ttl, _), do: store_single(key, result, ttl)
+  defp store({:single, _, _} = key, result, ttl, _), do: store_single(key, result, ttl)
+  defp store(key, entries, ttl, generation), do: put(key, {__MODULE__, generation, entries}, ttl)
 
   defp store_single(key, {:ok, %{id: id} = entry}, ttl) when not is_nil(id), do: put(key, entry, ttl, id)
   defp store_single(_key, _result, _ttl), do: nil
