@@ -4761,7 +4761,7 @@ defmodule BrandoAdmin.Components.Form do
         data-collection-unavailable={@text_session && gettext("Could not collect the shared text. Please try again.")}
         data-text-mixed={@text_session && SharedText.mixed_inputs(@id)}
         data-deliver-topic={@deliver_topic}
-        data-entry-id={@entry_id}
+        data-entry-id={@entry.id}
         data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
         data-draft-leave-message={leave_message()}
@@ -5613,8 +5613,19 @@ defmodule BrandoAdmin.Components.Form do
   # holds more than this.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
     # The draft its form named when that was typed, or when the page was back
-    content = if token = params["draft"], do: Drafts.content_of(socket, token), else: socket.assigns.page_content
-    inputs = for input <- inputs, typed <- TypedInput.read(input, socket.assigns.singular), do: %{typed | of: content}
+    token = params["draft"]
+    content = if token, do: Drafts.content_of(socket, token), else: socket.assigns.page_content
+
+    inputs =
+      for input <- inputs,
+          typed <- TypedInput.read(input, socket.assigns.singular),
+          do: %{typed | of: content || Drafts.another_entry(socket, input["entry"])}
+
+    # The session of the entry it was typed in can have it since
+    socket =
+      if Enum.any?(inputs, &match?({:entry, _}, &1.of)),
+        do: assign(socket, :stored_streams, Drafts.streams(socket, token)),
+        else: socket
 
     typed = %{inputs: inputs, number: number, part?: params["part"] == true}
 
@@ -8378,7 +8389,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_waiting(%{assigns: %{schema: schema}} = socket, %{created: id}, typed) when not is_nil(id) do
     inputs = Enum.map(typed.inputs, &%{&1 | of: &1.of || {:entry, id}})
 
-    case keep_typing_apart(socket, Enum.map(inputs, &apart(socket, &1))) do
+    case keep_typing_apart(socket, apart(socket, inputs)) do
       {:ok, socket} when typed.part? ->
         socket |> assign(:typed_waiting, nil) |> ask_for_typing()
 
@@ -8416,18 +8427,19 @@ defmodule BrandoAdmin.Components.Form do
   defp take_typing(socket, inputs, number \\ nil)
 
   defp take_typing(%{assigns: %{tab_editing?: false}} = socket, inputs, _number),
-    do: socket |> keep_typing_apart(Enum.map(inputs, &apart(socket, &1))) |> elem(1)
+    do: socket |> keep_typing_apart(apart(socket, inputs)) |> elem(1)
 
   defp take_typing(socket, inputs, number) do
     streams = socket.assigns[:stored_streams] || %{}
-    # An environment copy has replaced the content the page was opened on. What is
-    # there by the same names now is something else, so nothing is put in it.
-    {replaced, inputs} = Enum.split_with(inputs, & &1.of)
-    replaced = Enum.map(replaced, &apart(socket, &1))
+    # An environment copy has replaced the content the page was opened on, or a
+    # settings screen shows another entry. What is there by the same names now is
+    # something else, so nothing is put in it.
+    {others, inputs} = Enum.split_with(inputs, & &1.of)
+    others = for {_input, edits} = typed <- apart(socket, others), not stored?(edits, streams), do: typed
     {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
 
     {socket, apart} =
-      main |> Enum.sort_by(& &1.stamp.sequence) |> Enum.reduce({socket, replaced}, &take_input(&1, &2, streams))
+      main |> Enum.sort_by(& &1.stamp.sequence) |> Enum.reduce({socket, others}, &take_input(&1, &2, streams))
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
@@ -8438,8 +8450,14 @@ defmodule BrandoAdmin.Components.Form do
       send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "take_inputs", inputs: inputs)
     end
 
-    typed = %{fields: map_size(by_field), number: number, apart: apart ++ Enum.map(gone, &apart(socket, &1))}
+    typed = %{fields: map_size(by_field), number: number, apart: apart ++ apart(socket, gone)}
     socket |> add_typed(:typed_in_blocks, typed) |> typing_taken()
+  end
+
+  defp stored?(edits, streams) do
+    Enum.all?(edits, fn {address, _value, stamps} ->
+      Enum.all?(stamps, fn {stream, sequence} -> (streams[address][stream] || 0) >= sequence end)
+    end)
   end
 
   # The page can send more before this has come through the block fields
@@ -8468,7 +8486,7 @@ defmodule BrandoAdmin.Components.Form do
 
       # Which row it is in can't be told
       not input.named? ->
-        {socket, apart ++ [apart(socket, input)]}
+        {socket, apart ++ apart(socket, [input])}
 
       input.list ->
         {change_rows(socket, input), apart}
@@ -8476,7 +8494,7 @@ defmodule BrandoAdmin.Components.Form do
       true ->
         event = TypedInput.event(input, socket.assigns.singular)
         {:noreply, socket} = event |> with_shown(socket) |> validate(socket)
-        if typed_in?(socket, input), do: {socket, apart}, else: {socket, apart ++ [apart(socket, input)]}
+        if typed_in?(socket, input), do: {socket, apart}, else: {socket, apart ++ apart(socket, [input])}
     end
   end
 
@@ -8489,6 +8507,16 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp placed(socket, input), do: TypedInput.place(input, EntryRows.context(socket), socket.assigns.form.source)
+
+  # The same in the entry an input is of, as it is saved, when that isn't the form's
+  defp placed(socket, %{of: {:entry, _id} = of} = input, entries) do
+    case entries[of] do
+      nil -> placed(socket, input)
+      entry -> TypedInput.place(input, EntryRows.saved_context(socket, entry), Changeset.change(entry))
+    end
+  end
+
+  defp placed(socket, input, _entries), do: placed(socket, input)
 
   # The page's own event would have the form's other inputs too, as they are
   defp with_shown(event, %{assigns: %{schema: schema, singular: singular} = assigns} = socket) do
@@ -8510,13 +8538,23 @@ defmodule BrandoAdmin.Components.Form do
   defp typed_in?(socket, %{address: ["rows" | _] = address, value: value}), do: EntryRows.holds?(socket, address, value)
   defp typed_in?(socket, %{address: address, value: value}), do: SharedText.holds?(socket, address, value)
 
-  # An input that can't go into the form, with its edits as a draft has them
-  defp apart(socket, %{form: :main, stamp: stamp} = input) do
-    edits = socket |> placed(input) |> TypedInput.edits()
-    {input, for({address, value} <- edits, do: {address, value, %{stamp.stream => stamp.sequence}})}
+  # Inputs that can't go into the form, each with its edits as a draft has them
+  defp apart(socket, inputs) do
+    entries =
+      for %{form: :main, of: {:entry, id} = of} <- Enum.uniq_by(inputs, &{&1.form, &1.of}),
+          {:ok, entry} <- [Drafts.read_entry(socket, id)],
+          into: %{},
+          do: {of, entry}
+
+    Enum.map(inputs, &{&1, edits_apart(socket, &1, entries)})
   end
 
-  defp apart(_socket, input), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
+  defp edits_apart(socket, %{form: :main, stamp: stamp} = input, entries) do
+    edits = socket |> placed(input, entries) |> TypedInput.edits()
+    for {address, value} <- edits, do: {address, value, %{stamp.stream => stamp.sequence}}
+  end
+
+  defp edits_apart(_socket, input, _entries), do: [BlockField.Recovery.apart(input.field, input.form, input)]
 
   defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
     do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()

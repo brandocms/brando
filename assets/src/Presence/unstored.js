@@ -287,6 +287,16 @@ export default function unstored(main, number = counter()) {
       drop(({ stamp }, key) => kept.has(key) && (kept.get(key) ?? stamp) === stamp)
     },
 
+    // The form shows another entry from here on. What is held is of `entry`, and
+    // goes to the server with it, whichever push it was in.
+    leave(entry) {
+      for (const [key, held] of [...entries]) {
+        if (held.entry) continue
+        entries.delete(key)
+        entries.set(`${entry} ${key}`, { ...held, entry, sent: null })
+      }
+    },
+
     clear() { entries.clear() },
   }
 }

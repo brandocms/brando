@@ -63,6 +63,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     Rows.context(entry, registers, grants(socket, member), state(socket))
   end
 
+  @doc "The rows of `entry`, another than the form's, as they are saved."
+  def saved_context(socket, entry), do: Rows.context(entry, %{}, grants(socket, SharedText.member(socket)), %Rows{})
+
   defp registers(socket, nil), do: state(socket).local
   defp registers(_, member), do: Registers.registers(member.operations)
 

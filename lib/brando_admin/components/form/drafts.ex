@@ -243,6 +243,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
+  @doc """
+  The entry a page's input was typed in, as the page has it, when the form shows
+  another: a settings screen goes on to the entry of another content language.
+  """
+  def another_entry(%{assigns: %{schema: schema, entry: entry}}, id) do
+    case is_binary(id) && Ecto.Type.cast(schema.__schema__(:type, :id), id) do
+      {:ok, id} when id != entry.id -> {:entry, id}
+      _ -> nil
+    end
+  end
+
+  @doc "What of the page's typing the draft it names has (`Brando.Drafts.Store.streams/2`)."
+  def streams(socket, token) do
+    case named(socket, token) do
+      {id, _content} -> Drafts.streams(identity(socket), id)
+      nil -> %{}
+    end
+  end
+
   defp account(%{schema: schema, form_blueprint: blueprint, current_user: user}),
     do: {Drafts.scope(), schema, blueprint.name, user.id}
 
@@ -562,8 +581,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   on, or in a tab that edits no more. `typed` has each input (`Form.TypedInput`)
   with its edits, `[{address, value, streams}]`. Its `:of` says what it is of when
   that isn't what the form shows: `{:entry, id}`, one that was saved since the page
-  was opened for a new one, or `{:replaced, content_id}` (`content_of/2`), which can
-  be looked at and no more.
+  was opened for a new one or that the form showed before (`another_entry/2`), or
+  `{:replaced, content_id}` (`content_of/2`), which can be looked at and no more.
 
 
   Returns the inputs that are stored, and those that aren't: the write failed, or
@@ -773,10 +792,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp fresh_entry(%{assigns: %{entry: %{id: nil} = entry}}), do: {:ok, entry}
+  defp fresh_entry(%{assigns: %{entry: entry}} = socket), do: read_entry(socket, entry.id)
 
-  defp fresh_entry(socket) do
-    %{schema: schema, entry: entry, form_blueprint: blueprint} = socket.assigns
-    query = Brando.Blueprint.Forms.resolve_query(blueprint.query, entry.id)
+  @doc "The entry `id` of the form's schema, as it is saved now."
+  def read_entry(%{assigns: %{schema: schema, form_blueprint: blueprint}}, id) do
+    query = Brando.Blueprint.Forms.resolve_query(blueprint.query, id)
 
     query =
       if is_nil(blueprint.query), do: Map.put(query, :preload, Brando.Blueprint.Preloads.for_schema(schema)), else: query

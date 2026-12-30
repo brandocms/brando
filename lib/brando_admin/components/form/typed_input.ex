@@ -19,7 +19,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       not taken twice;
     * `:key` — what the page calls it;
     * `:of` — what it was typed in, when that isn't what the form shows
-      (`Drafts.keep_apart/2`);
+      (`Drafts.keep_apart/2`). The page sends the ID of the `entry` it was in when
+      its form went on to another;
     * `:sent` — all of it as the page sent it, which is how it gets it back.
   """
 

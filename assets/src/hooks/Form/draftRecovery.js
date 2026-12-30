@@ -23,11 +23,13 @@ export default function draftRecovery(hook) {
   const address = (path = window.location.pathname) => `${path}#${hook.el.id}`
   let page = address()
   const buffer = unstoredOn(page, () => hook.$form)
-  // A new entry that is saved is the same one, with an ID. A settings screen
-  // goes on to another entry in the same form.
+  // A new entry that is saved is the same one, with an ID. A settings screen goes
+  // on to another entry in the same form, with the content language: what is held
+  // is the first one's. A new entry after that has nothing of it.
   const follow = () => {
     const { entryId } = hook.el.dataset
-    if (buffer.entry && buffer.entry !== entryId) buffer.clear()
+    if (buffer.entry && !entryId) buffer.clear()
+    else if (buffer.entry && buffer.entry !== entryId) buffer.leave(buffer.entry)
     buffer.entry = entryId
   }
   follow()
@@ -193,6 +195,7 @@ export default function draftRecovery(hook) {
     },
     updated() {
       follow()
+      if (!away) sendLeft()
       showPending()
     },
     disconnected() {

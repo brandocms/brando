@@ -274,20 +274,38 @@ test('a form that LiveView draws from the start sends what the one before it hel
   assert.deepEqual(editor(t, { page }).again(), [], 'another visit to the page starts afresh')
 })
 
-test('a settings screen that goes on to another entry leaves the typing of the first', t => {
+// The content language is the account's: another tab can have switched it while
+// this page was away, and each language has an entry of its own
+test('typing on a settings screen that comes back with another entry is sent with the entry it was in', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const title = input(main, 'page[title]')
+  e.recovery.disconnected()
+  e.type(title, 'A, offline')
+  e.el.dataset.entryId = '2'
+  e.recovery.updated()
+  assert.equal(e.unloads(), true)
+  e.recovery.reconnected()
+  const of = () => e.sent.at(-1).inputs.map(({ entry, name, value }) => [entry, name, value])
+  assert.deepEqual(of(), [['1', 'page[title]', 'A, offline']])
+
+  // The same field of the entry that is shown now is another input
+  e.type(title, 'B')
+  const first = e.sent.at(-1)
+  e.tell({ forget: first.inputs.map(({ key }) => key), stamps: first.inputs.map(({ stamp }) => stamp) })
+  assert.equal(e.unloads(), true)
+  e.recovery.disconnected()
+  e.recovery.reconnected()
+  assert.deepEqual(of(), [[undefined, 'page[title]', 'B']])
+})
+
+test('typing that waits when a settings screen goes on to another entry is sent at once', t => {
   const main = form('main')
   const e = editor(t, { main })
   e.type(input(main, 'page[title]'), 'A')
   e.el.dataset.entryId = '2'
   e.recovery.updated()
-  assert.equal(e.unloads(), false)
-
-  e.type(input(main, 'page[title]'), 'B, offline')
-  e.recovery.disconnected()
-  e.recovery.updated()
-  assert.equal(e.unloads(), true)
-  e.recovery.reconnected()
-  assert.deepEqual(e.again(), [[['page[title]', 'B, offline']]])
+  assert.deepEqual(e.sent.map(({ event, part, inputs }) => [event, part, inputs[0].entry]), [['unstored', true, '1']])
 })
 
 test('a new entry goes on holding what is typed once it is saved, at its new address too', t => {
