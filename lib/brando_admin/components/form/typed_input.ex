@@ -225,6 +225,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     path = Enum.drop(input.path, -length(part))
     # An index in a value says nothing more of an item than its place either
     named? = input.named? and not Enum.any?(part, &index?/1)
+
     put_change(%{input | path: path, named?: named?}, [{address, value}], fn [value] -> [put_part(value, part, typed)] end)
   end
 
