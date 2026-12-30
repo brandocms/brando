@@ -22839,6 +22839,11 @@ msgstr ""
 msgid "The first deploy deletes nothing on the target."
 msgstr ""
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "The footnotes can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+msgstr ""
+
 #: lib/brando/forms/notification.ex
 #, elixir-autogen, elixir-format
 msgid "The form has been deleted."

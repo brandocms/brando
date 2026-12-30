@@ -29,3 +29,5 @@
 - What you type right before you undo a move or a deletion of an entry stays on the screen, as does what you type while the blocks are drawn again after a revision is activated.
 
 - Once blocks that were closed can be edited again, the page no longer sends all it holds with every key.
+
+- Footnotes, and a block edited on the website, say so when they can't be edited for a while. They took no clicks and gave no reason.

@@ -4159,6 +4159,25 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket
   end
 
+  attr :footnotes?, :boolean, default: false
+
+  # A field without its session (`without_session/2`)
+  defp closed_note(assigns) do
+    ~H"""
+    <p class="blocks-closed-note" role="alert" data-testid="blocks-closed">
+      <%= if @footnotes? do %>
+        {gettext(
+          "The footnotes can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+        )}
+      <% else %>
+        {gettext(
+          "The blocks can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
+        )}
+      <% end %>
+    </p>
+    """
+  end
+
   # Frontend edit mode: the root holding the selected block, and nothing
   # around it. Structure (adding, moving and removing roots) belongs to the
   # full editor. See `BrandoAdmin.Components.Form.FrontendEditor`.
@@ -4167,7 +4186,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     <div
       id={"#{@id}-wrapper"}
       phx-hook="Brando.BlockField"
-      inert={@closed?}
       class={["blocks-wrapper is-frontend-focus", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}
@@ -4180,7 +4198,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       <p :if={@source_locked && @focus.root} class="blocks-source-note">
         {gettext("Blocks, their order and media follow the source. Edit the text here.")}
       </p>
-      <div class="blocks-content">
+      <.closed_note :if={@closed?} />
+      <div class="blocks-content" inert={@closed?}>
         <.live_component
           :if={@focus.root}
           module={BrandoAdmin.Components.Form.BlockField.ModulePicker}
@@ -4397,11 +4416,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         {gettext("Blocks, their order and media follow the source. Edit the text here.")}
         <.link :if={@source_url} navigate={@source_url}>{gettext("Change structure in the source")}</.link>
       </p>
-      <p :if={@closed? && !@note_collection?} class="blocks-closed-note" role="alert" data-testid="blocks-closed">
-        {gettext(
-          "The blocks can't be edited right now. What you typed in them is kept as a recovery copy. Reload the page to go on."
-        )}
-      </p>
+      <.closed_note :if={@closed?} footnotes?={@note_collection?} />
       <div
         class={["blocks-content", @root_order == [] && !@note_collection? && !@source_locked && "is-empty"]}
         inert={@closed?}

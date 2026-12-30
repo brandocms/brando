@@ -68,5 +68,41 @@ defmodule BrandoAdmin.ClosedFieldTest do
       refute has_element?(c.a, @closed)
       assert closed_fields(c.a) == []
     end
+
+    test "footnotes that can't be edited say so", c do
+      notes = [footnote_fields: %{title: %{blocks: :blocks, module_set: "all", enabled: true}}]
+      number = revision!(c.article, c.ann)
+
+      in_form(c.a, fn assigns ->
+        update_in(assigns.form_blueprint.blocks, &for(field <- &1, do: %{field | opts: notes}))
+      end)
+
+      activate(c, number)
+      assert has_element?(c.a, ".footnote-storage #block-field-blocks")
+      refute has_element?(c.a, @closed)
+
+      shut_out(EditSession.ref_for(c.article), [c.a, c.b])
+      await(fn -> has_element?(c.a, @closed, "The footnotes can't be edited right now.") end)
+      assert has_element?(c.a, ".footnote-storage > .blocks-content[inert]")
+    end
+  end
+
+  describe "on the website" do
+    setup %{current_user: user} do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      Brando.FrontendEditFixtures.page_with_blocks(user)
+    end
+
+    test "a block that can't be edited says so", %{conn: conn, intro: intro, page: page} do
+      {view, _html} = live_form(conn, "/admin/frontend-edit?uid=#{intro.uid}", "page_form")
+      await_selector(view, "#base-#{intro.uid}")
+      refute has_element?(view, @closed)
+
+      shut_out(EditSession.ref_for(page), [view])
+      await(fn -> has_element?(view, @closed, "The blocks can't be edited right now.") end)
+      assert has_element?(view, ".is-frontend-focus > .blocks-content[inert]")
+      # The wrapper would hide the notice from a screen reader
+      refute has_element?(view, ".is-frontend-focus[inert]")
+    end
   end
 end
