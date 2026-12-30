@@ -137,11 +137,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc """
   The form has joined a session, another than the one its status is about: the
-  new one says what is unsaved. What it works on is no offer any more.
+  new one says what is unsaved. What it works on is no offer any more, which it can
+  tell once the block fields are back in it too: they hear of the old one's end after
+  the form.
   """
-  def joined(%{assigns: %{draft: %{} = draft}} = socket) do
+  def joined(%{assigns: %{draft: %{} = draft, id: id}} = socket) do
     if draft.status != :ready, do: SharedText.received(socket, nil)
-    if held(socket) == draft.held, do: socket, else: put_offers(socket)
+
+    if held(socket) != draft.held,
+      do: send_update(BrandoAdmin.Components.Form, id: id, event: "refresh_draft_candidates")
+
+    socket
   end
 
   def joined(socket), do: socket
