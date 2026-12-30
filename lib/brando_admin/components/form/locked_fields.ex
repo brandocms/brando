@@ -224,17 +224,14 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       key = row_key(related, name)
       param = to_string(key || name)
 
-      is_map_key(row, param) and
-        (key == nil or
-           cast_value(related, key, row[param]) !=
-             cast_value(related, key, Map.get(held, param, stored && Map.get(stored, key))))
+      kept = Map.get(held, param, stored && key && Map.get(stored, key))
+      is_map_key(row, param) and (key == nil or not same_value?(related.__schema__(:type, key), row[param], kept))
     end)
   end
 
-  defp cast_value(_related, _key, value) when value in [nil, ""], do: nil
-
-  defp cast_value(related, key, value),
-    do: with({:ok, value} <- Ecto.Type.cast(related.__schema__(:type, key), value), do: value)
+  defp same_value?(type, one, other), do: Ecto.Type.equal?(type, cast_value(type, one), cast_value(type, other))
+  defp cast_value(_type, value) when value in [nil, ""], do: nil
+  defp cast_value(type, value), do: with({:ok, value} <- Ecto.Type.cast(type, value), do: value)
 
   defp string_keys(rows) when is_list(rows), do: Enum.map(rows, &string_keys/1)
   defp string_keys(%{} = row), do: Map.new(row, fn {key, value} -> {to_string(key), value} end)
