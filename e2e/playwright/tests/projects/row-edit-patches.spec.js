@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { recordFormPatches } from '../../test-support/formPatches'
-import { syncLV } from '../../utils'
+import { dropConnection, restoreConnection, routeLiveSocket, syncLV } from '../../utils'
 
 // An edit in a list is about one row (#4381). The other rows are neither sent
 // with it nor gone through for it, by its editor's browser or a colleague's.
@@ -20,6 +20,7 @@ async function openRows(page, id) {
   await syncLV(page)
 }
 
+let id
 let sent
 
 test.beforeEach(async ({ page, secondUserPage }) => {
@@ -33,7 +34,7 @@ test.beforeEach(async ({ page, secondUserPage }) => {
     }
   })
   expect(response.ok(), await response.text()).toBe(true)
-  const { id } = await response.json()
+  id = (await response.json()).id
 
   sent = []
   page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
@@ -42,6 +43,7 @@ test.beforeEach(async ({ page, secondUserPage }) => {
     if (event === 'validate') sent.push([...new URLSearchParams(value).keys()])
   }))
 
+  await routeLiveSocket(page)
   for (const user of [page, secondUserPage]) await openRows(user, id)
 })
 
@@ -101,4 +103,17 @@ test('a row that is moved, inserted or removed leaves the others as they are', a
   await rows(page).nth(1).locator('.subform-delete').click()
   order.splice(1, 1)
   await each(order, [])
+})
+
+// A deploy takes the server from every open page. LiveView gives back what a
+// form held only to one with the same `phx-change`, and Brando 0.54 drew
+// "validate". A page of its own version sends every row, like a save.
+test('a page opened before an upgrade keeps what is typed during it', async ({ page, secondUserPage }) => {
+  await page.locator('form.main-form').evaluate(form => form.setAttribute('phx-change', 'validate'))
+  await dropConnection(page)
+  await titleOf(rows(page).nth(3)).fill('Typed during the deploy')
+  await restoreConnection(page)
+
+  await expect(titleOf(rows(page).nth(3))).toHaveValue('Typed during the deploy')
+  await expect(titleOf(rows(secondUserPage).nth(3))).toHaveValue('Typed during the deploy')
 })

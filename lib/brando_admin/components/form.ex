@@ -5114,7 +5114,7 @@ defmodule BrandoAdmin.Components.Form do
             phx-target={@myself}
             phx-submit="save"
             data-save-event="save_form"
-            phx-change={Rows.on_change()}
+            phx-change="validate"
             phx-auto-recover="recover_form"
             inert={!@blocks_ready? or !@tab_editing?}
           >

@@ -350,6 +350,19 @@ defmodule BrandoAdmin.FormRecoveryTest do
   end
 
   describe "recovery-critical DOM" do
+    # LiveView recovers a form only when its `phx-change` is what it was, and
+    # leaves the rest of it to `recover_form`. With another one, a page from
+    # before an upgrade loses what was typed in it (#4381).
+    test "the entry form answers to the page of the version before", %{conn: conn, page: page} do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      field = Brando.FrontendEdit.Fields.key(Brando.Pages.Page, page.id, :title)
+
+      for path <- ["/admin/pages/update/#{page.id}", "/admin/frontend-edit?field=#{field}"] do
+        {view, _html} = live_form(conn, path)
+        assert has_element?(view, ~s(#page_form_form[phx-change="validate"][phx-auto-recover="recover_form"]))
+      end
+    end
+
     # The drawer-recovery form is rendered unconditionally, precisely so it
     # exists in both the old and the new DOM when LiveView's recovery diff
     # runs. If it ever became `:if`-gated the drawer's in-progress edits would

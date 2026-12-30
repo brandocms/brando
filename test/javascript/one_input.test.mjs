@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 // (`assets/src/hooks/Form/oneInput.js`), loaded as the other hook tests load
 // dependency-free source.
 const source = await readFile(new URL('../../assets/src/hooks/Form/oneInput.js', import.meta.url), 'utf8')
-const { default: readForOneInput, ONE_INPUT } = await import(
+const { default: sendOneInput, ONE_INPUT } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 )
 
@@ -30,7 +30,8 @@ const element = (parentElement, props = {}) => ({
 // A form with a title, a list of stops, picks inside the stops and variables
 // without keys. `target` is its input `name`, the `at`th by that name.
 function setup(name, at = 0) {
-  const form = Object.assign(new EventTarget(), { elements: [] })
+  const root = new EventTarget()
+  const form = { elements: [] }
   const input = (parent, name, props = {}) => {
     const el = element(parent, { name, form, type: 'text', tagName: 'INPUT', value: `${name}!`, ...props })
     form.elements.push(el)
@@ -57,29 +58,46 @@ function setup(name, at = 0) {
   input(null, 'tour[tags][]')
   input(element(null), 'tour[vars][0][value]')
 
-  readForOneInput(form)
-  return { form, target: form.elements.filter(el => el.name === name).at(at) }
+  sendOneInput(root, form)
+  return { root, form, target: form.elements.filter(el => el.name === name).at(at) }
 }
 
-// Node's events have no DOM path: a form's come from it, whatever it is about
-const dispatch = (form, type, target, props) => {
+// Node's events have no DOM path: they come to the root, from `target`
+const dispatch = (root, type, target, props) => {
   const event = Object.defineProperty(new Event(type), 'target', { value: target })
-  form.dispatchEvent(Object.assign(event, props))
+  root.dispatchEvent(Object.assign(event, props))
 }
 
-function read(form) {
+function read(root, form) {
   const formData = new FormData()
   for (const { name, value, type } of form.elements) if (type !== 'button') formData.append(name, value)
-  dispatch(form, 'formdata', form, { formData })
+  dispatch(root, 'formdata', form, { formData })
   return [...formData.keys()]
 }
 
-const names = (name, at) => {
-  const { form, target } = setup(name, at)
-  dispatch(form, ONE_INPUT, target)
-  return read(form)
+// What is left of the form that LiveView has read, as `phx:push` hands it over
+function push({ root, form, target }, event = 'validate') {
+  const encoded = new URLSearchParams()
+  for (const { name, value, type } of form.elements) {
+    if (type === 'button') continue
+    if (type === 'text' && name !== target.name) encoded.append(name.replace(/([^[\]]+)(\]?(?:\[\])?)$/, '_unused_$1$2'), '')
+    encoded.append(name, value)
+  }
+  const payload = { event, value: encoded.toString() }
+  dispatch(root, 'phx:push', target, { detail: { event, eventType: 'change', payload } })
+  const sent = [...new URLSearchParams(payload.value).keys()]
+  // An input goes with its mark, or not at all
+  const unused = sent.filter(name => name.includes('_unused_')).map(name => name.replace('_unused_', ''))
+  const names = sent.filter(name => !name.includes('_unused_'))
+  assert.deepEqual(unused, names.filter(name => name !== target.name && form.elements.some(el => el.name === name && el.type === 'text')))
+  return names
 }
-const all = () => read(setup().form)
+
+const names = (name, at) => push(setup(name, at))
+const all = () => {
+  const { root, form } = setup()
+  return read(root, form)
+}
 const outside = ['tour[__force_change]', 'tour[title]', '_rows_rev', 'tour[drop_stop_ids][]', 'tour[tags][]', 'tour[vars][0][value]']
 
 test('an input in a row sends its own row', () => {
@@ -127,14 +145,18 @@ test('a control that can be about any row sends them all', () => {
   assert.deepEqual(names('tour[vars][0][value]'), all())
 })
 
-test('only the next reading leaves rows out, and only at once', async () => {
-  const { form, target } = setup('tour[title]')
-  dispatch(form, ONE_INPUT, target)
-  assert.deepEqual(read(form).toSorted(), outside.toSorted())
-  assert.deepEqual(read(form), all())
+test('LiveView’s recovery of the form sends every row', () => {
+  assert.deepEqual(push(setup('tour[title]'), 'recover_form'), all())
+})
 
-  // Nothing read the form: the connection was lost before the push
-  dispatch(form, ONE_INPUT, target)
+test('only the reading after the announced one leaves rows out, and only at once', async () => {
+  const { root, form, target } = setup('tour[title]')
+  dispatch(root, ONE_INPUT, target)
+  assert.deepEqual(read(root, form).toSorted(), outside.toSorted())
+  assert.deepEqual(read(root, form), all())
+
+  // Nothing read the form
+  dispatch(root, ONE_INPUT, target)
   await Promise.resolve()
-  assert.deepEqual(read(form), all())
+  assert.deepEqual(read(root, form), all())
 })
