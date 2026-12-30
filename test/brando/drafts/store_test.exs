@@ -266,6 +266,25 @@ defmodule Brando.Drafts.StoreTest do
       assert values(mine) == %{"title" => "A", "subtitle" => "B"}
     end
 
+    test "of an edit that was restored in part the rest stays on offer", c do
+      store(c.draft, [edit("title", "A", 1), edit("subtitle", "B", 2)])
+      mine = draft(c.page, c.owner)
+      [offer] = Drafts.Store.offers(identity(c.draft))
+      {:ok, _} = Drafts.take(offer, mine.writer)
+
+      some = flush(mine, [edit("title", "A", 10)], moved: %{c.draft.id => [{["title"], %{"title" => "rest"}}]})
+      # Sent again too, when its reply was lost
+      for _ <- 1..2, do: assert(%{mine.id => {:ok, :open}} == Drafts.store([some]))
+      assert values(c.draft) == %{"title" => "rest", "subtitle" => "B"}
+      assert values(mine) == %{"title" => "A"}
+
+      # Restored too, it is gone for good
+      rest = [{["title"], %{"title" => "rest"}}, ["title"]]
+      assert {:ok, :open} = store(mine, [edit("title", "AB", 11)], moved: %{c.draft.id => rest})
+      assert {:ok, :open} = store(mine, [], moved: %{c.draft.id => [hd(rest)]})
+      assert values(c.draft) == %{"title" => nil, "subtitle" => "B"}
+    end
+
     test "edits restored from a draft someone else has taken since are not stored twice", c do
       store(c.draft, [edit("title", "A", 1)])
       mine = draft(c.page, c.owner)

@@ -145,6 +145,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {named(state, "a", 1), named(state, "a", 2), named(state, "a", 3)} == {nil, "Ann", "Bob"}
       assert refused == ["a"]
 
+      # What is made again is hers to go on with. It isn't in what is left for her
+      {_, left} = Recovery.restore_parts(values, now, state(now, bobs), account: @ann, unasked: true)
+      ops = [{set_var("a", "lead", "Ann, on"), by(@ann, 3)} | bobs]
+      {state, []} = again(left, now, ops)
+      assert {named(state, "a", 1), named(state, "a", 2), named(state, "a", 3)} == {"Ann", "Ann, on", "Ann"}
+      assert Recovery.made_again("blocks", values, left) == [{["blocks", "blocks", "a"], left["a"]}]
+      assert Recovery.made_again("blocks", values, values) == []
+      assert Recovery.made_again("blocks", values, %{}) == [["blocks", "blocks", "a"]]
+
       {state, []} = again(values, now, bobs)
       assert {named(state, "a", 1), named(state, "a", 2), named(state, "a", 3)} == {"Ann", "Ann", "Ann"}
     end
@@ -875,6 +884,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       state = state(rows, [{insert, by(@ann)}, {list.("n", vars, tl(vars)), by(@bob)}])
       assert {state, []} = rows |> stored(state, @ann) |> again(rows)
       assert Enum.sort(Enum.map(state.diffs["n"]["block"]["vars"], & &1["value"])) == ["1", "2"]
+
+      # Unasked it comes back without the row, which is all that is left for her to ask for
+      values = stored(rows, state, @ann)
+      {ops, left} = Recovery.restore_parts(values, rows, state(rows, []), account: @ann, unasked: true)
+      state = Enum.reduce(ops, state(rows, []), fn {_uid, op}, now -> elem(Ops.apply_op(now, op, by(@ann, 9)), 1) end)
+      state = apply_all(state, [{set_var("n", "two", "2, on"), by(@ann, 10)}])
+      {ops, []} = Recovery.restore(left, rows, state, account: @ann)
+      state = Enum.reduce(ops, state, fn {_uid, op}, now -> elem(Ops.apply_op(now, op, by(@ann, 11)), 1) end)
+      assert Enum.sort(Enum.map(state.diffs["n"]["block"]["vars"], & &1["value"])) == ["1", "2, on"]
     end
   end
 

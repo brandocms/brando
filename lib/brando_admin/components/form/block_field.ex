@@ -625,13 +625,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     rows = socket.assigns.entry_blocks || []
     {values, missing} = Recovery.without_missing_media(values, rows, &Brando.Drafts.Media.filter_block/2)
     opts = [account: account, unasked: message[:unasked] == true]
-    {ops, refused} = Recovery.restore(values, rows, socket.assigns.block_ops, opts)
+    {ops, left} = Recovery.restore_parts(values, rows, socket.assigns.block_ops, opts)
     socket = if read_only?(socket), do: socket, else: make_again(socket, Enum.map(ops, &elem(&1, 1)))
 
     session = session(socket)
 
-    if session,
-      do: EditSession.restored(session, source, for(uid <- Map.keys(values) -- refused, do: ["blocks", field, uid]))
+    if session, do: EditSession.restored(session, source, Recovery.made_again(field, values, left))
 
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
@@ -639,7 +638,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       source: source,
       session?: session != nil,
       issues: issues,
-      left: refused != [] or issues != [],
+      left: left != %{} or issues != [],
       unavailable: Enum.map(missing, &missing_location(socket, &1))
     )
 

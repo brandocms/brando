@@ -641,6 +641,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec restore(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
           {[{Ops.uid(), Ops.op()}], [Ops.uid()]}
   def restore(values, rows, %Ops{} = now, opts \\ []) do
+    {ops, left} = restore_parts(values, rows, now, opts)
+    {ops, Map.keys(left)}
+  end
+
+  @doc """
+  As `restore/4`, with what is left of the work in each of those blocks. The rest
+  of it is their author's work in the session now, who goes on with it: were it
+  still in the draft, it would replace that when what is left is restored.
+  """
+  @spec restore_parts(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
+          {[{Ops.uid(), Ops.op()}], %{optional(Ops.uid()) => map()}}
+  def restore_parts(values, rows, %Ops{} = now, opts \\ []) do
     ctx = %{
       saved:
         Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
@@ -652,12 +664,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {removed, there} = values |> Enum.sort() |> Enum.split_with(&removal?/1)
 
     steps =
-      for({uid, value} <- in_order(values), do: {uid, &place_ops(value, uid, &1, ctx)}) ++
-        for({uid, value} <- there, do: {uid, &field_ops(value["fields"] || [], uid, &1, ctx)}) ++
-        for {uid, value} <- removed, do: {uid, &removal_ops(value, uid, &1, ctx)}
+      for({uid, value} <- in_order(values), do: {uid, Map.delete(value, "fields"), &place_ops(value, uid, &1, ctx)}) ++
+        for({uid, %{"fields" => fields}} <- there, do: {uid, %{"fields" => fields}, &field_ops(fields, uid, &1, ctx)}) ++
+        for {uid, value} <- removed, do: {uid, value, &removal_ops(value, uid, &1, ctx)}
 
-    {ops, {refused, _now}} = Enum.flat_map_reduce(steps, {[], now}, &make/2)
-    {ops, refused |> Enum.reverse() |> Enum.uniq()}
+    {ops, {left, _now}} = Enum.flat_map_reduce(steps, {%{}, now}, &make/2)
+    {ops, Map.new(left, fn {uid, left} -> {uid, values[uid] |> Map.take(["module"]) |> Map.merge(left)} end)}
+  end
+
+  @doc "The addresses of what `restore_parts/4` made of `values`, for `Brando.EditSession.restored/3`."
+  @spec made_again(String.t(), %{optional(Ops.uid()) => map()}, %{optional(Ops.uid()) => map()}) :: [Recovery.moved()]
+  def made_again(field, values, left) do
+    for {uid, value} <- values, left[uid] != value do
+      address = ["blocks", field, uid]
+      if rest = left[uid], do: {address, rest}, else: address
+    end
   end
 
   defp removal?({_uid, value}), do: value["removed"] == true and not is_map_key(value, "inserted")
@@ -686,12 +707,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  # Ops that all apply, or a refusal of what there is no place for
-  defp make({uid, ops}, {refused, now}) do
-    {ops, complete?} = ops.(now)
+  # Ops that all apply, or a refusal of `part` of the work in a block, which there
+  # is no place for. Of its fields it can be some.
+  defp make({uid, part, ops}, {left, now}) do
+    {ops, made} = ops.(now)
     {applied, next} = Enum.flat_map_reduce(ops, now, &apply_op/2)
-    refused = if complete? and length(applied) == length(ops), do: refused, else: [uid | refused]
-    {Enum.map(applied, &{uid, &1}), {refused, next}}
+
+    rest =
+      cond do
+        made == false or length(applied) < length(ops) -> part
+        made in [true, []] -> %{}
+        true -> %{"fields" => made}
+      end
+
+    left = if rest == %{}, do: left, else: Map.update(left, uid, rest, &Map.merge(&1, rest))
+    {Enum.map(applied, &{uid, &1}), {left, next}}
   end
 
   defp apply_op(op, now) do
@@ -775,9 +805,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {moves, placed?} = if moved?(value, uid, now), do: placement(value, uid, now, ctx), else: {[], true}
 
     cond do
-      fields == [] and moves == [] -> {[], complete? and placed?}
-      ctx.unasked? -> {[], false}
-      true -> with {ops, set?} <- set_fields(fields, uid, now, ctx), do: {moves ++ ops, set? and complete? and placed?}
+      fields == [] and moves == [] ->
+        {[], complete? and placed?}
+
+      ctx.unasked? ->
+        {[], false}
+
+      true ->
+        with {ops, left} <- set_fields(fields, uid, now, ctx), do: {moves ++ ops, left == [] and complete? and placed?}
     end
   end
 
@@ -884,24 +919,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {saved, stored, with_changes(stored, diff(now, uid))}
   end
 
-  defp field_ops([], _uid, _now, _ctx), do: {[], true}
+  # With the fields that are left. A new row that somebody took out isn't put back
+  # unasked
+  defp field_ops([], _uid, _now, _ctx), do: {[], []}
 
   defp field_ops(fields, uid, now, ctx),
-    do: if(Ops.known?(now, uid), do: field_ops_of(fields, uid, now, ctx), else: {[], false})
+    do: if(Ops.known?(now, uid), do: field_ops_of(fields, uid, now, ctx), else: {[], fields})
 
-  # A new row that somebody took out isn't put back unasked
   defp field_ops_of(fields, uid, now, ctx) do
     {_saved, stored, _shown} = there(uid, now, ctx)
-    {left, fields} = Enum.split_with(fields, &(ctx.unasked? and &1["taken"] == true and is_list(List.last(&1["at"]))))
-    {ops, complete?} = fields |> Enum.map(&%{&1 | "at" => address(&1, stored)}) |> set_fields(uid, now, ctx)
-    {ops, complete? and left == []}
+    {taken, rest} = Enum.split_with(fields, &(ctx.unasked? and &1["taken"] == true and is_list(List.last(&1["at"]))))
+    rest = for field <- rest, do: Map.merge(field, %{"at" => address(field, stored), "of" => field})
+    {ops, left} = set_fields(rest, uid, now, ctx)
+    left = taken ++ Enum.map(left, & &1["of"])
+    {ops, Enum.filter(fields, &(&1 in left))}
   end
 
+  # A field that is in several parts, each `"of"` it, is left whole
   defp set_fields(fields, uid, now, ctx) do
     root? = uid in now.order
     {saved, stored, shown} = there(uid, now, ctx)
     marks = now |> Ops.marks(uid) |> Authors.from_block()
-    {fields, placed?} = in_refs(fields, shown)
+    {fields, others} = in_refs(fields, shown)
     was = for %{"was" => was, "at" => at} <- fields, into: %{}, do: {at, was}
     fields = Enum.flat_map(fields, &in_row(&1, saved, shown, was))
     {kept, left} = Enum.split_with(fields, &(there?(&1["at"], shown, was) and not overtaken?(&1, stored, marks, ctx)))
@@ -914,7 +953,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       end
 
     # A table takes no row back that somebody has removed from it
-    {ops, placed? and left == [] and not Enum.any?(ops, &Ops.removed_rows?(now, &1))}
+    {ops, others ++ if(Enum.any?(ops, &Ops.removed_rows?(now, &1)), do: fields, else: left)}
   end
 
   # A block has a ref of a name once. What was typed in one that was added goes in
@@ -934,7 +973,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     twins = Map.new(added, fn {id, ref, _another?} -> {id, ref} end)
     left = for {id, _ref, true} <- added, do: [{"refs", id}]
     {refs, rest} = Enum.split_with(fields, &match?(%{"at" => [{"refs", id}]} when is_map_key(twins, id), &1))
-    {for(field <- refs ++ rest, field["at"] not in left, field <- in_ref(field, twins), do: field), left == []}
+    {left, fields} = Enum.split_with(refs ++ rest, &(&1["at"] in left))
+    {Enum.flat_map(fields, &in_ref(&1, twins)), left}
   end
 
   defp gallery?(ref), do: ref["gallery"] != nil or ref["gallery_id"] != nil
@@ -949,7 +989,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           for(part <- typed, part = load_address(part), {:ok, value} <- [Ops.fetch_part(value, part)], do: {part, value}),
         else: leaves(value, twins[id])
 
-    for {below, value} <- changed, do: %{"at" => [at | below], "value" => value, "base" => nil}
+    for {below, value} <- changed, do: %{"at" => [at | below], "value" => value, "base" => nil, "of" => field["of"]}
   end
 
   defp in_ref(%{"at" => ["refs"], "value" => [_ | _] = refs} = field, twins) do
