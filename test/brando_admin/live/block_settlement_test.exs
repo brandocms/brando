@@ -412,10 +412,13 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert [draft] = drafts(c.ann)
     assert %{["title"] => %{"title" => "By Ann"}} = edits(draft)
     # What only a slot has is emptied with the pick
-    [[hers], [his]] =
+    [hers, [his]] =
       for uid <- ~w(hers his), do: Enum.reject(stored_blocks(c.ann)[uid]["fields"], &is_nil(&1["value"]))
 
-    assert %{"at" => [_ref, "data", "data", "allowed_types"], "kind" => "gallery", "value" => ["image", "video"]} = hers
+    # Which kind it is, and what one of that kind starts with
+    assert Enum.all?(hers, &(&1["kind"] == "gallery"))
+    assert %{"value" => "gallery"} = Enum.find(hers, &match?([_ref, "data", "type"], &1["at"]))
+    assert %{"value" => ["image", "video"]} = Enum.find(hers, &match?([_ref, "data", "data", "allowed_types"], &1["at"]))
     assert %{"at" => [_ref, "data", "data", "alt"], "kind" => "picture", "value" => "Ann in his"} = his
   end
 

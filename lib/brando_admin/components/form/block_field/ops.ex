@@ -2457,7 +2457,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           value = resolve_list_ids(value, path, ids)
           now = put_field(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
-          {now, if(now == before, do: marks, else: mark_field(marks, path, value, elem(before, 0), elem(now, 0), by))}
+          changed? = now != before or came_along?(was, path, value, elem(now, 0))
+          {now, if(changed?, do: mark_field(marks, path, value, elem(before, 0), elem(now, 0), by), else: marks)}
         end)
 
       state = state |> put_removed_rows(uid, removed) |> put_marks(uid, marks)
@@ -2466,6 +2467,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     else
       {:error, {:unknown_uid, uid}}
     end
+  end
+
+  # The path of a change in a ref's data has the data as it is after all of the
+  # op. The first change to it brings the others along, which are changes too.
+  defp came_along?(_was, :gone, _value, _now), do: false
+
+  defp came_along?(was, path, value, now) do
+    address = Authors.address(path)
+    fetch_part(was, address) == :error and fetch_part(now, address) == {:ok, value}
   end
 
   defp put_field(before, :gone, _value, _root?, _saved), do: before

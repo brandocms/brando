@@ -56,6 +56,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
       assert Ops.marks(state, "a") == %{@anchor => [by(:bob)], @description => [by(:ann, 2)]}
     end
 
+    test "that is set with another of the same data belongs to whoever set both" do
+      caption = &%{"data" => %{"overrides" => [%{"uid" => "o", "alt" => &1, "use_default_alt" => &2}]}}
+      ref = {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}
+      at = [ref, {:map, "data", caption.("Ann's", false)}, "data", {:at, "overrides", {"uid", "o"}, [%{"uid" => "o"}]}]
+      op = {:set_fields, "a1", [{at ++ ["alt"], "Ann's"}, {at ++ ["use_default_alt"], false}], nil}
+      marks = rows() |> apply_all([{op, by(:ann)}]) |> Ops.marks("a1")
+      assert marks |> Map.keys() |> Enum.map(&List.last/1) |> Enum.sort() == ["alt", "use_default_alt"]
+    end
+
     test "of merged text belongs to everyone who has typed in it" do
       merged = &{:merged, by(&1, &2)}
 
