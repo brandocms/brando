@@ -186,10 +186,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     Map.merge(first, %{mark: {first.mark, row.mark}, read: read, gone?: gone?, left?: left?})
   end
 
-  @doc "Whether the work in a block has a new row that somebody took out, which nobody puts back unasked."
-  @spec row_taken?(map()) :: boolean()
-  def row_taken?(value), do: Enum.any?(value["fields"] || [], &(&1["taken"] == true and is_list(List.last(&1["at"]))))
-
   @doc "The fields `op` sets: `{uid, address}`, named from the block."
   @spec changed(Ops.op()) :: [{Ops.uid(), [Authors.step()]}]
   def changed({:set_field, uid, path, _value, _rev}), do: [{uid, block_address(path)}]
@@ -639,7 +635,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   What was changed in it after that is set in it, as fields.
 
   With `unasked: true`, for an editor who hasn't been asked, what somebody has
-  changed or saved since is left as it is too.
+  changed or saved since is left as it is too, and a new row that somebody took
+  out stays out.
   """
   @spec restore(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
           {[{Ops.uid(), Ops.op()}], [Ops.uid()]}
@@ -892,9 +889,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp field_ops(fields, uid, now, ctx),
     do: if(Ops.known?(now, uid), do: field_ops_of(fields, uid, now, ctx), else: {[], false})
 
+  # A new row that somebody took out isn't put back unasked
   defp field_ops_of(fields, uid, now, ctx) do
     {_saved, stored, _shown} = there(uid, now, ctx)
-    fields |> Enum.map(&%{&1 | "at" => address(&1, stored)}) |> set_fields(uid, now, ctx)
+    {left, fields} = Enum.split_with(fields, &(ctx.unasked? and &1["taken"] == true and is_list(List.last(&1["at"]))))
+    {ops, complete?} = fields |> Enum.map(&%{&1 | "at" => address(&1, stored)}) |> set_fields(uid, now, ctx)
+    {ops, complete? and left == []}
   end
 
   defp set_fields(fields, uid, now, ctx) do

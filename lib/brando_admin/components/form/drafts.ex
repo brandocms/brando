@@ -293,8 +293,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc """
   `draft` without what its editor has to be asked about: what somebody has
-  saved or changed since, or a save may have taken already, and a new block or
-  row that somebody took out.
+  saved or changed since, or a save may have taken already, and a new block that
+  somebody took out. A new row that somebody took out of a block is left by
+  `BlockField.Recovery.restore/4`.
 
   A working copy goes on as it was, whatever others have done in the entry: its
   save replaces that anyway, as it would have if the page had never been away.
@@ -311,15 +312,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       | edits:
           Enum.reject(edits, fn edit ->
             edit.possibly_saved or edit.address in overtaken or DraftOffer.saved_since?(entry, edit) or
-              taken_out?(edit, gone) or SharedText.changed_by_another?(socket, edit.address)
+              (edit.address in gone and is_map_key(edit.value, "inserted")) or
+              SharedText.changed_by_another?(socket, edit.address)
           end)
     }
   end
-
-  defp taken_out?(%{address: ["blocks" | _] = address, value: value}, gone),
-    do: (address in gone and is_map_key(value, "inserted")) or BlockField.Recovery.row_taken?(value)
-
-  defp taken_out?(_edit, _gone), do: false
 
   def identity(%{assigns: %{schema: schema, entry: entry, current_user: user, form_blueprint: blueprint}}),
     do: Drafts.identity(schema, entry.id, user.id, blueprint.name)

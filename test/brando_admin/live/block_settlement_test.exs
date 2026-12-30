@@ -689,7 +689,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
       c.a |> element("#block-table [data-testid=add-table-row]") |> render_click()
       await(fn -> length(row_names(c.a)) == 3 end)
       name_row(c.a, 2, "Dave by Ann")
-      page = render(c.a)
+      name_row(c.a, 0, "Alice by Ann")
+      describe(c.a, "table", "Described by Ann")
+      page = settle(c.a)
       await(fn -> length(row_names(c.b)) == 3 end)
       remove_row(c.b, "table", 2)
       flush_all()
@@ -699,10 +701,12 @@ defmodule BrandoAdmin.BlockSettlementTest do
       page_returns(a, page, "article_form")
       flush_all()
       settle(a)
-      assert row_names(a) == ["Alice", "Carol"]
+      # The rest of what she had in the block is
+      assert row_names(a) == ["Alice by Ann", "Carol"]
+      assert description(a, "table") == "Described by Ann"
       assert offered(a) =~ "Dave by Ann"
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-      await(fn -> row_names(a) == ["Alice", "Carol", "Dave by Ann"] end)
+      await(fn -> row_names(a) == ["Alice by Ann", "Carol", "Dave by Ann"] end)
     end
   end
 
