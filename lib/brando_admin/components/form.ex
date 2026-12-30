@@ -8194,38 +8194,42 @@ defmodule BrandoAdmin.Components.Form do
         Drafts.hand_to_session(socket, draft)
         {fields, unavailable} = available_fields(socket, given.fields)
         {addresses, changes} = SharedText.make_again(socket, fields, List.wrap(payload["actions"]))
-        addresses = addresses ++ for %{address: ["working_copy" | _] = address} <- draft.edits, do: address
         {socket, rows, row_changes} = restore_rows(socket, given.rows)
-
-        fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
-        blocks = Map.take(given.blocks, fields)
-
-        for {field, edits} <- blocks do
-          send_update(BlockField,
-            id: "#{socket.assigns.id}-blocks-#{field}",
-            event: "restore_edits",
-            source: source,
-            edits: edits,
-            modules: payload["modules"] || %{},
-            unasked: opts[:unasked],
-            working_copy: revision && (Map.get(revision, :"entry_#{field}") || [])
-          )
-        end
-
-        SharedText.restored(socket, source, addresses ++ rows)
+        parts = restore_blocks(socket, draft, given.blocks, revision, opts)
+        revised = for %{address: ["working_copy" | _] = address} <- draft.edits, do: address
+        SharedText.restored(socket, source, addresses ++ rows ++ revised)
 
         # Drawn in this event: a rich text of a page that is back takes what the
         # answer to its recovery puts in its input (`reconnected` in
         # assets/src/hooks/TipTap), and keeps its cursor if that is what it shows
         socket
         |> apply_remote(changes ++ row_changes)
-        |> Drafts.taken(source, 1 + map_size(blocks))
+        |> Drafts.taken(source, 1 + parts)
         |> Drafts.unavailable_assets(unavailable)
         |> Drafts.dirty()
 
       :error ->
         Drafts.refresh(socket)
     end
+  end
+
+  # Each block field makes its own again. Returns how many do.
+  defp restore_blocks(socket, %{id: source, payload: payload}, blocks, revision, opts) do
+    blocks = Map.take(blocks, Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name)))
+
+    for {field, edits} <- blocks do
+      send_update(BlockField,
+        id: "#{socket.assigns.id}-blocks-#{field}",
+        event: "restore_edits",
+        source: source,
+        edits: edits,
+        modules: (payload || %{})["modules"] || %{},
+        unasked: opts[:unasked],
+        working_copy: revision && (Map.get(revision, :"entry_#{field}") || [])
+      )
+    end
+
+    map_size(blocks)
   end
 
   defp restore_rows(socket, %{"own" => []}), do: {socket, [], []}
