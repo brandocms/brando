@@ -173,13 +173,16 @@ defmodule Brando.Authorization.Boundary do
   @doc """
   The entries from one operation that the actor may not perform `action` on.
   Loads the actor's current permissions once and checks each concrete record.
+
+  A schema among them is a row that can't be told from others, as its table has no
+  `:id`. With a record policy it is forbidden, as that can refuse any of them.
   """
   def forbidden_entries(_entries, :system, _action), do: []
 
   def forbidden_entries(entries, actor, action) do
     if Engine.enabled?() do
       snapshot = Engine.snapshot(actor_scope(actor))
-      Enum.reject(entries, &Engine.can?(snapshot, action, &1))
+      Enum.reject(entries, &(Engine.can?(snapshot, action, &1) and not Engine.record_policy?(&1)))
     else
       actor = fresh_role(actor)
       Enum.reject(entries, &(legacy_authorize(actor, action, &1) == :ok))

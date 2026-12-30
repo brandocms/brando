@@ -464,7 +464,7 @@ defmodule Brando.Content.Proposals.ImageReplacement do
       |> Map.get(id, [])
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Stream.flat_map(fn
-        # Rows without an id: whether the actor may change any of them
+        # Rows without an id are asked about by their schema
         {schema, [nil]} ->
           [schema]
 
