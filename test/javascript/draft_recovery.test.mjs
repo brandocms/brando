@@ -152,7 +152,7 @@ test('an ignored or failed capture retries, and a late acknowledgement cannot ac
 
 test('releasing an unchanged hidden input after Save leaves the form clean', async t => {
   const e = editor(t)
-  const input = { ...publishInput(), el: { value: '1', isConnected: true, dispatchEvent: e.input } }
+  const input = { ...publishInput(), el: { value: '1', dataset: {}, isConnected: true, dispatchEvent: e.input } }
   e.input()
   e.save()
   input.beforeUpdate()
@@ -171,7 +171,7 @@ test('releasing an unchanged hidden input after Save leaves the form clean', asy
 test('a held patch and the reply unlocking it publish only the final form', async () => {
   const sent = []
   let checked = false
-  const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
+  const el = { value: '', dataset: {}, isConnected: true, dispatchEvent: () => sent.push([el.value, checked]) }
   const input = { ...publishInput(), el }
   const patch = value => {
     input.beforeUpdate()
@@ -191,6 +191,28 @@ test('a held patch and the reply unlocking it publish only the final form', asyn
   patch('1')
   await Promise.resolve()
   assert.deepEqual(sent, [['1', true]])
+})
+
+test('a value the form has itself is not published, unless its block waits for the event', async () => {
+  const sent = []
+  const patch = async (el, value, published) => {
+    const input = { ...publishInput(), el }
+    input.beforeUpdate()
+    el.value = value
+    el.dataset = published ? { published: '' } : {}
+    input.updated()
+    await Promise.resolve()
+  }
+  const input = change => {
+    const el = { value: '', isConnected: true, dispatchEvent: () => sent.push([change, el.value]) }
+    el.form = { getAttribute: () => change, setAttribute() {}, removeAttribute() {} }
+    return el
+  }
+  const [field, block] = ['validate', 'validate_block'].map(input)
+  await patch(field, 'picked by a colleague', true)
+  await patch(field, 'picked here', false)
+  await patch(block, 'picked', true)
+  assert.deepEqual(sent, [['validate', 'picked here'], ['validate_block', 'picked']])
 })
 
 test('successful Save cancels outstanding capture work and ignores its late reply', t => {

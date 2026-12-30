@@ -3031,6 +3031,9 @@ defmodule BrandoAdmin.Components.Form do
   # The embedded rows a browser event names later are those drawn here.
   defp put_form(socket, form, delivery \\ :now) do
     before = socket.assigns[:rows]
+    language? = language_changed?(socket.assigns[:form], form)
+    # The selects read their options again from the form they are drawn with
+    delivery = if language?, do: :now, else: delivery
     {socket, changeset} = EntryRows.drawn(socket, form.source)
     form = if changeset == form.source, do: form, else: %{form | source: changeset, params: changeset.params}
 
@@ -3052,7 +3055,14 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:loose_rows, UnsavedRows.loose(socket))
     |> follow_rows(before)
     |> assign_header_status(form)
+    |> then(&if language?, do: request_select_options_update(&1), else: &1)
   end
+
+  # Whoever changed it: this editor, a colleague or a restored copy
+  defp language_changed?(%{source: before}, %{source: now}),
+    do: get_field(before, :language) != get_field(now, :language)
+
+  defp language_changed?(_, _), do: false
 
   # An open drawer, and an upload or a copy under way, name the row they are
   # for by its place in an embedded list (`EntryRows.follow/3`).
@@ -11172,7 +11182,8 @@ defmodule BrandoAdmin.Components.Form do
     # `[^singular | rest]` branch meant every recovered value was recomputed and
     # then dropped, so a reconnect silently restored nothing.
     row_control? = row_control?(socket, params["_target"])
-    delivery = validation_delivery(target, recovery?, row_control?)
+    # Recovery and row controls need the new DOM with the response
+    delivery = if recovery? or row_control?, do: :now, else: :edit
     socket = socket |> put_form(to_form(changeset, []), delivery) |> broadcast_dirty_fields() |> Drafts.dirty()
     socket = follow_changed_rows(socket, drawn)
 
@@ -11188,21 +11199,11 @@ defmodule BrandoAdmin.Components.Form do
   defp follow_fields(socket, fields),
     do: socket |> send_remote_fields_to_blocks(socket.assigns.form.source, fields) |> preview_changed_fields(fields)
 
-  # A language change refreshes selects from the form they just took.
-  # Recovery and row controls need the new DOM with the response too.
-  defp validation_delivery(target, recovery?, row_control?) do
-    if recovery? or row_control? or target == :language, do: :now, else: :edit
-  end
-
   defp row_list_target?(socket, [name | _]), do: Enum.any?(EntryRows.fields(socket), &(Atom.to_string(&1) == name))
   defp row_list_target?(_, _), do: false
 
   defp validated_target(socket, [singular | rest], singular, entry_params) do
     unless row_list_target?(socket, rest), do: send_target_to_blocks(socket, entry_params, rest)
-
-    if rest == ["language"] do
-      request_select_options_update(socket)
-    end
 
     if rest != ["__force_change"], do: FrontendEditor.field_changed(socket)
 

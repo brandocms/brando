@@ -1,7 +1,8 @@
 defmodule Brando.RowsTest.Ledger do
   @moduledoc false
   # Lists whose rows have no `:id` (BrandoAdmin.RowsWithoutIdTest): one whose rows
-  # are told by what they join, and one whose rows have no key.
+  # are told by what they join, and one whose rows have no key. And a select whose
+  # options are those of the entry's language (BrandoAdmin.SelectOptionsLanguageTest).
   use Brando.Blueprint,
     application: "Brando",
     domain: "RowsTest",
@@ -16,6 +17,8 @@ defmodule Brando.RowsTest.Ledger do
 
   attributes do
     attribute :title, :string, required: true
+    attribute :language, :string
+    attribute :account, :string
   end
 
   relations do
@@ -42,6 +45,8 @@ defmodule Brando.RowsTest.Ledger do
       tab "Content" do
         fieldset do
           input :title, :text
+          input :language, :select, options: [%{label: "English", value: "en"}, %{label: "Norwegian", value: "no"}]
+          input :account, :select, options: &__MODULE__.accounts/2
 
           inputs_for :lines do
             cardinality :many
@@ -61,6 +66,11 @@ defmodule Brando.RowsTest.Ledger do
         end
       end
     end
+  end
+
+  def accounts(form, _) do
+    language = Ecto.Changeset.get_field(form.source, :language)
+    for name <- ~w(sales stock), do: %{label: "#{language} #{name}", value: name}
   end
 end
 

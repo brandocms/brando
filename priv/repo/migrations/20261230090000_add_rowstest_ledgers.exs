@@ -6,6 +6,8 @@ defmodule BrandoIntegration.Repo.Migrations.AddRowstestLedgers do
   def change do
     create table(:rowstest_ledgers) do
       add :title, :text
+      add :language, :text
+      add :account, :text
     end
 
     create table(:rowstest_ledger_lines, primary_key: false) do
