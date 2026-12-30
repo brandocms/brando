@@ -806,7 +806,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert merged.([body, more, ref.("body-2", "body")], [body, more]) == ["body", "more", "body-2"]
     end
 
-    test "a change in a ref that someone else has replaced goes into the one of its name" do
+    test "a change in a new ref that another's took the place of goes into the one of its name" do
       typed = fn identity ->
         names = [Map.new([identity]) |> Map.put("name", "body"), %{"id" => 6, "name" => "more"}]
         {:set_field, "b", ["block", {:at, "refs", identity, names}, "description"], "typed", nil}
@@ -815,12 +815,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       reset = {:list, [%{"id" => 5}, %{"id" => 6}], [%{"uid" => "body-2", "name" => "body"}]}
       state = apply!(base_rows(), {:set_field, "b", ["block", "refs"], reset, nil})
 
-      # One that was new, and one that was saved
-      for identity <- [{"uid", "body-1"}, {"id", 5}] do
-        assert apply!(state, typed.(identity)).diffs["b"]["block"]["refs"] == [
-                 %{"uid" => "body-2", "name" => "body", "description" => "typed"}
-               ]
-      end
+      assert apply!(state, typed.({"uid", "body-1"})).diffs["b"]["block"]["refs"] ==
+               [%{"uid" => "body-2", "name" => "body", "description" => "typed"}]
+
+      # What a saved one held is what the reset discards
+      assert apply!(state, typed.({"id", 5})) == state
 
       # The names are not a change of their own
       assert apply!(base_rows(), typed.({"id", 5})).diffs["b"]["block"]["refs"] ==

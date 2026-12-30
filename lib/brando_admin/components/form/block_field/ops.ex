@@ -2406,6 +2406,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  defp put_field(before, :gone, _value, _root?, _saved), do: before
+
   defp put_field({diff, removed}, path, value, root?, saved) do
     case {table_rows_change(path, value), row_change(path)} do
       {nil, nil} -> {put_path(diff, path, value), removed}
@@ -3010,16 +3012,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp resolve_cell(path, _row_id, _ids), do: path
 
-  # Someone else took the ref of this name from the module again, and the row
-  # the change was made in went with that (`one_ref_per_name/4`).
-  defp follow_ref(["block" | path], diff, true), do: ["block" | follow_ref(path, as_map(diff["block"]), false)]
+  # A change in a ref whose row is gone, where the block has another of its name.
+  # Two editors who take a ref from the module at once each make a row of it, and
+  # one stays (`one_ref_per_name/4`): the change goes into that. A saved row was
+  # replaced by a reset, which discards what is in it: the change goes with it.
+  defp follow_ref(["block" | path], diff, true) do
+    with path when is_list(path) <- follow_ref(path, as_map(diff["block"]), false), do: ["block" | path]
+  end
 
-  defp follow_ref([{:at, "refs" = key, identity, names} | rest] = path, diff, false) do
+  defp follow_ref([{:at, "refs" = key, {name_by, _} = identity, names} | rest] = path, diff, false) do
     with [_ | _] = refs <- diff[key],
          nil <- Enum.find(refs, &same_item?(&1, identity)),
          %{"name" => name} <- Enum.find(names, &same_item?(&1, identity)),
          %{} = ref <- Enum.find(refs, &(&1["name"] == name)) do
-      [{:at, key, identity(ref, key), names} | rest]
+      if name_by == "id", do: :gone, else: [{:at, key, identity(ref, key), names} | rest]
     else
       _ -> path
     end
@@ -3113,7 +3119,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The rows of a list op name them as the editor had them; after a save
   # they have ids (`rel_ids`), so they meet the diff's by id. `path` is
   # resolved already.
-  defp resolve_list_ids({:list, before, after_list}, path, ids) when ids != %{} do
+  defp resolve_list_ids({:list, before, after_list}, path, ids) when ids != %{} and is_list(path) do
     fill =
       case Enum.take(path, -2) do
         [{:at, "table_rows", {"id", row_id}, _}, "vars"] -> &fill_cell_ids(&1, row_id, ids)

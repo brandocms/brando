@@ -1070,6 +1070,25 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  for shared <- [true, false] do
+    @tag shared: shared
+    test "a reset discards a saved ref's text for whoever still sends it, shared text #{if shared, do: "on", else: "off"}",
+         c do
+      [view, other] = for c <- [c, colleague(c)], do: open(c)
+      reset = fn -> view |> with_target(block_cid(view, c.uids.last)) |> render_click("reset_refs", %{}) end
+
+      in_order(c.page, [reset, fn -> set(other, c.uids.last, @body, "<p>Discarded</p>") end])
+      for view <- [view, other], do: in_session(view, c) && settle(view)
+
+      shown = fn view -> view |> render() |> form_params("#child_block_form-#{c.uids.last}") |> get_in(@body) end
+      for view <- [view, other], do: await(fn -> shown.(view) == "Default" end)
+
+      save(view)
+      refs = Repo.get_by!(Block, uid: c.uids.last) |> Ecto.assoc(:refs) |> Repo.all()
+      assert for(ref <- refs, do: {ref.name, ref.data.data.text}) == [{"body", "Default"}]
+    end
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")
