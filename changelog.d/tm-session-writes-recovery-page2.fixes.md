@@ -23,3 +23,5 @@
 - An entry moved to another row of its module keeps its fields on the screen. Moved while the page was sending something else, by you or by a colleague, it could be drawn with empty ones, and what you typed in those was lost.
 
 - Dragging an entry in a row that another one is just leaving no longer takes the page down.
+
+- An editor whose blocks were closed for a while, or whose page was slow to come back after a lost edit session, no longer puts colleagues' older text back over what they have written since.

@@ -1,0 +1,155 @@
+defmodule BrandoAdmin.LateRejoinTest do
+  # A block field that is without its session for a while holds everybody's
+  # unsaved work from when that died. The others go on in a new one meanwhile.
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
+  import Brando.EditSessionRejoin
+  import Brando.TwoArticleEditors
+  import Phoenix.LiveViewTest, only: [element: 2, has_element?: 2, render_click: 1]
+
+  alias Brando.EditSession
+
+  setup :two_editors
+
+  # Bob's text and Ann's are unsaved, and seen by both, when the session dies
+  defp unsaved_by_both(c) do
+    type(c.b, "two", "<p>Bob's first</p>")
+    type(c.a, "one", "<p>Ann's</p>")
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, "one") == "<p>Ann's</p>" end)
+    await(fn -> shown_text(c.a, "two") == "<p>Bob's first</p>" end)
+  end
+
+  defp close_both(c) do
+    refusing = shut_out(EditSession.ref_for(c.article), [c.a, c.b])
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "[data-testid=blocks-closed]") end)
+    let_in(refusing)
+  end
+
+  # A block Bob adds, seen by both
+  defp blocks_added(c) do
+    blocks(c.b, event: "insert_block", sequence: 0, module_id: c.text_module.id)
+    await(fn -> new_blocks(c) != [] end)
+    [new] = new_blocks(c)
+    await(fn -> has_element?(c.a, "#entry_block_form-#{new}") end)
+    new
+  end
+
+  defp new_blocks(c), do: state(c.article).order -- ["one", "two", "three"]
+
+  defp texts(article), do: for({uid, _description, text} <- stored(article), into: %{}, do: {uid, text})
+
+  test "a closed field that gets in later leaves what a colleague has written since", c do
+    unsaved_by_both(c)
+    close_both(c)
+
+    save(c.b)
+    assert %{"two" => "<p>Bob's first</p>"} = texts(c.article)
+    type(c.b, "two", "<p>Bob's second</p>")
+    save(c.b)
+    type(c.b, "three", "<p>Bob's third</p>")
+
+    save(c.a)
+
+    assert %{"one" => "<p>Ann's</p>", "two" => "<p>Bob's second</p>"} = texts(c.article)
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, "two") == "<p>Bob's second</p>" end)
+    await(fn -> shown_text(c.a, "three") == "<p>Bob's third</p>" end)
+  end
+
+  test "a closed field that gets in once the others are done leaves what they saved", c do
+    unsaved_by_both(c)
+    close_both(c)
+
+    save(c.b)
+    type(c.b, "two", "<p>Bob's second</p>")
+    save(c.b)
+    GenServer.stop(c.b.pid)
+    kill_session(c.article)
+
+    save(c.a)
+
+    assert %{"one" => "<p>Ann's</p>", "two" => "<p>Bob's second</p>"} = texts(c.article)
+    await(fn -> shown_text(c.a, "two") == "<p>Bob's second</p>" end)
+  end
+
+  test "a closed field that gets in later leaves what a colleague has saved over its own editor's text", c do
+    unsaved_by_both(c)
+    close_both(c)
+
+    save(c.b)
+    assert %{"one" => "<p>Ann's</p>"} = texts(c.article)
+    type(c.b, "one", "<p>Ann's, by Bob</p>")
+    save(c.b)
+    save(c.a)
+
+    assert %{"one" => "<p>Ann's, by Bob</p>"} = texts(c.article)
+    await(fn -> shown_text(c.a, "one") == "<p>Ann's, by Bob</p>" end)
+  end
+
+  test "an editor whose page is late to the new session leaves what a colleague has written since", c do
+    unsaved_by_both(c)
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    type(c.b, "two", "<p>Bob's second</p>")
+
+    release(c.a)
+    await_joined(c.a, c.article)
+
+    for view <- [c.a, c.b] do
+      await(fn -> {shown_text(view, "one"), shown_text(view, "two")} == {"<p>Ann's</p>", "<p>Bob's second</p>"} end)
+    end
+
+    assert {unsaved(c.article, "one"), unsaved(c.article, "two")} == {[c.ann.id], [c.bob.id]}
+  end
+
+  test "what an editor did in a colleague's new block comes along, and what the colleague did since stays", c do
+    new = blocks_added(c)
+    type(c.a, new, "<p>Ann in Bob's</p>")
+    await(fn -> shown_text(c.b, new) == "<p>Ann in Bob's</p>" end)
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    type(c.b, new, "<p>Bob again</p>")
+
+    release(c.a)
+    await_joined(c.a, c.article)
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, new) == "<p>Bob again</p>" end)
+    assert new_blocks(c) == [new]
+  end
+
+  test "a block a colleague deletes and gets back stays, whoever is late", c do
+    blocks(c.b, event: "delete_block", uid: "three")
+    await(fn -> not has_element?(c.a, "#entry_block_form-three") end)
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    c.b |> element(".block-bin-undo") |> render_click()
+    await(fn -> has_element?(c.b, "#entry_block_form-three") end)
+
+    release(c.a)
+    await_joined(c.a, c.article)
+    await(fn -> has_element?(c.a, "#entry_block_form-three") end)
+    assert has_element?(c.b, "#entry_block_form-three")
+    assert state(c.article).deleted == []
+  end
+
+  test "a closed field that is the first one back brings what the others had unsaved", c do
+    unsaved_by_both(c)
+    close_both(c)
+    save(c.a)
+
+    assert %{"one" => "<p>Ann's</p>", "two" => "<p>Bob's first</p>"} = texts(c.article)
+  end
+
+  # A session that begins has nothing: the first one back brings everybody's
+  test "the first one back brings what the others had unsaved", c do
+    unsaved_by_both(c)
+    GenServer.stop(c.b.pid)
+    kill_session(c.article)
+    await_joined(c.a, c.article)
+
+    assert shown_text(c.a, "two") == "<p>Bob's first</p>"
+    assert {unsaved(c.article, "one"), unsaved(c.article, "two")} == {[c.ann.id], [c.bob.id]}
+  end
+end
