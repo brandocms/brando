@@ -1668,7 +1668,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       |> Enum.map(&elem(&1, 0))
 
     before
-    |> merge_list(after_list, current, key)
+    |> merge_list(after_list, one_ref_per_name(before, after_list, current, key), key)
     |> Enum.map(fn item ->
       case Map.fetch(current_by, row_key(item, key)) do
         {:ok, now} -> carry_merge(now, item, :nested)
@@ -2979,7 +2979,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         _ -> before
       end
 
-    Map.put(map, key, merge_list(before, after_list, current, key))
+    Map.put(map, key, merge_list(before, after_list, one_ref_per_name(before, after_list, current, key), key))
   end
 
   defp put_path(map, [key], value) when is_binary(key), do: Map.put(as_map(map), key, value)
@@ -3093,9 +3093,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
   that only moved is not changed. One someone else removed stays removed.
 
-  Under `"refs"` a ref the editor adds takes the place of one of its name that
-  someone else added.
-
   ## Examples
 
       iex> alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -3109,7 +3106,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
     {before, after_list} = name_as_held(before, after_list, current, key)
-    current = if key == "refs", do: one_ref_per_name(before, after_list, current), else: current
 
     if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
       do: merge_list_alike(before, after_list, current, key),
@@ -3171,12 +3167,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp row_id(_row), do: nil
 
   # Editors who take a ref from the module at once each make a row of it. The
-  # block has it once: the last to arrive stays.
-  defp one_ref_per_name(before, after_list, current) do
-    added = &Enum.reject(&1, fn ref -> Enum.any?(before, fn had -> row_key(had, "refs") == row_key(ref, "refs") end) end)
+  # block has it once: `current` is without those of a name `after_list` adds.
+  defp one_ref_per_name(before, after_list, current, "refs" = key) do
+    had = Enum.map(before, &row_key(&1, key))
+    added = &for %{"name" => name} = ref when is_binary(name) <- &1, row_key(ref, key) not in had, do: ref
     names = after_list |> added.() |> Enum.map(& &1["name"])
     current -- Enum.filter(added.(current), &(&1["name"] in names))
   end
+
+  defp one_ref_per_name(_before, _after_list, current, _key), do: current
 
   # Identities once per item: a list of 200 rows is 40,000 comparisons
   # otherwise, in the session and again in every editor.

@@ -784,10 +784,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     end
 
     # Refs two editors took from the module at once: each made rows of its own
-    test "merge_list keeps the last to arrive of the refs two editors added with one name" do
+    test "the last to arrive stays of the refs two editors added with one name" do
       ref = &%{"uid" => &1, "name" => &2}
       [body, more] = [ref.("body", "body"), ref.("more", "more")]
-      merged = fn now, current -> [body, more] |> Ops.merge_list(now, current, "refs") |> Enum.map(& &1["uid"]) end
+      set = &{:set_field, "b", ["block", "refs"], {:list, [body, more], &1}, nil}
+
+      merged = fn mine, theirs ->
+        state = base_rows() |> apply!(set.(theirs)) |> apply!(set.(mine))
+        Enum.map(state.diffs["b"]["block"]["refs"], & &1["uid"])
+      end
 
       # Both reset them all, or one of them only its own
       theirs = [ref.("body-1", "body"), ref.("more-1", "more")]
