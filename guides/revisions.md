@@ -168,12 +168,14 @@ the revision history. Only a normal Save writes recovered content to the entry
 
 The server stores an edit within about a second. The form says when the last
 copy was stored, says so when storing fails and tries again, and warns before
-you leave with changes that aren't stored. What you type while disconnected
+you leave with changes that aren't stored. A value the database can't hold is
+left out of the copy, and the form goes on saying so until you change it. What you type while disconnected
 stays in the page, and is sent when the connection is back.
 
 A copy holds your own changes: the fields, rows and blocks you edited, added,
 moved or removed, values that failed validation included. What a colleague
-changed is in theirs. If you both typed in one text with collaborative text
+changed is in theirs. When a colleague removes a block you have unsaved changes
+in, your copy keeps them. If you both typed in one text with collaborative text
 enabled, both copies have the merged text. Passwords, fields marked as
 sensitive, files, uploads that haven't finished and unsaved edits in the asset
 drawers are left out.
@@ -189,7 +191,8 @@ with the saved entry and names the fields that have been saved since you changed
 them. You can copy its text or download it as JSON. **Restore recovery copy**
 makes your changes in the editor again and leaves everything else as it is now.
 **Continue without restoring** closes the prompt; the copies stay under
-**Recovery copies** until you save, restore or discard them.
+**Recovery copies** until you save, restore or discard them. Work that is open in
+another tab or for a colleague isn't offered: it is in that form already.
 
 A copy is yours alone. It opens only while you may edit the entry, and leaves
 out a field, language or row your form no longer lets you edit.
@@ -205,7 +208,8 @@ trash, and an image, video or file it holds counts as in use. It is deleted with
 its entry once that is deleted permanently, with its editor's account when that
 is purged, and with its environment or site. When an environment is copied over
 another, work on entries the copy doesn't have is kept for 30 more days, and
-other work on the old content can be read but not restored.
+other work on the old content can be read but not restored. So can what a page
+that was asleep meanwhile had typed for the old content.
 
 If an image, file, video or gallery selected in the copy is in the trash or
 has been deleted, the recovery panel lists where it was used. Each affected

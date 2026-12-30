@@ -719,27 +719,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         do: other
   end
 
-  defp other([%{} | _] = rows, there, [key | above] = address) do
+  defp other([%{} | _] = rows, there, [key | above]) do
     names = Enum.map(rows, &Ops.lasting_name(&1, key))
     there = List.wrap(there)
 
-    if :none not in names and names == Enum.uniq(names) do
-      Enum.flat_map(rows, &other_row(&1, there, key, above))
-    else
-      by_place =
-        for {{row, name}, at} <- rows |> Enum.zip(names) |> Enum.with_index(),
-            do: {name, others(row, Enum.at(there, at), [])}
-
-      cond do
-        length(rows) == length(there) and Enum.all?(by_place, &match?({_name, []}, &1)) -> []
-        :none in names -> [{address, rows}]
-        true -> for {name, others} <- by_place, {at, value} <- others, do: {at ++ [{key, name} | above], value}
-      end
-    end
+    if :none not in names and names == Enum.uniq(names),
+      do: Enum.flat_map(rows, &other_row(&1, there, key, above)),
+      else: by_place(Enum.zip(names, rows), there, key, above)
   end
 
   defp other(%{} = value, %{} = there, address), do: others(value, there, address)
   defp other(value, there, address), do: differing(value, there, address)
+
+  defp by_place(rows, there, key, above) do
+    others = for {{name, row}, at} <- Enum.with_index(rows), do: {name, others(row, Enum.at(there, at), [])}
+
+    cond do
+      length(rows) == length(there) and Enum.all?(others, &match?({_name, []}, &1)) -> []
+      Enum.any?(rows, &match?({:none, _row}, &1)) -> [{[key | above], Enum.map(rows, &elem(&1, 1))}]
+      true -> for {name, others} <- others, {at, value} <- others, do: {at ++ [{key, name} | above], value}
+    end
+  end
 
   defp other_row(row, there, key, above) do
     name = Ops.lasting_name(row, key)

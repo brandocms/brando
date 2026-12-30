@@ -455,6 +455,28 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
+  test "what is in a block a colleague's save removed is on offer to who wrote it while the colleague goes on", c do
+    type(c.a, "two", "<p>Written by Ann</p>")
+    flush_all()
+    kill_live(c.a)
+    blocks(c.b, event: "delete_block", uid: "two")
+    await(fn -> not has_element?(c.b, "#entry_block_form-two") end)
+    save(c.b)
+    flush_all()
+
+    a = open(c.conn, c.article)
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
+    assert a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+    assert drafts(c.ann) == []
+    type(a, "one", "<p>Since then</p>")
+    assert [draft] = drafts(c.ann)
+    assert [{["blocks", "blocks", "one"], one}] = Map.to_list(edits(draft))
+    assert inspect(one) =~ "Since then"
+  end
+
   test "a removed row and what a colleague moved out of it are each in their own draft", c do
     c = two_rows(c)
     drag(c.b, "x", {"left", 0}, {"right", 1})

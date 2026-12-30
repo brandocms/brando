@@ -5,6 +5,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
+  import Brando.TwoArticleEditors, only: [in_form: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0, stored_edits: 1]
 
   alias Brando.Drafts
@@ -65,17 +66,6 @@ defmodule BrandoAdmin.CreationSessionTest do
     Enum.find_value(components, fn
       {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
       _ -> nil
-    end)
-  end
-
-  defp in_form(view, fun) do
-    cid = cid_of(view, "#page_form-el")
-
-    :sys.replace_state(view.pid, fn state ->
-      update_in(state.components, fn {components, ids, next} ->
-        {module, id, assigns, private, fingerprints} = components[cid]
-        {Map.put(components, cid, {module, id, fun.(assigns), private, fingerprints}), ids, next}
-      end)
     end)
   end
 
@@ -321,7 +311,7 @@ defmodule BrandoAdmin.CreationSessionTest do
 
   test "what is typed during a first save whose callback raises is on offer in the entry it made", c do
     page = render(c.a)
-    in_form(c.a, &put_in(&1.form_blueprint.after_save, fn _page, _user -> raise "after the save" end))
+    in_form(c.a, &put_in(&1.form_blueprint.after_save, fn _page, _user -> raise "after the save" end), "page_form")
     push_save(c.a, "page_form", %{"stay" => true}, &put_in(&1, ["page", "status"], "draft"))
     assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
     type(c.a, c.two, "Two, during the save")

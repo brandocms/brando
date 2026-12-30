@@ -308,7 +308,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     do: put_draft(socket, %{draft | open?: false, selected: nil, preview: [], error: nil, compatible?: false})
 
   defp offers(%{assigns: %{draft: draft}} = socket) do
-    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held(socket))
+    mine = SharedText.draft(socket)
+    held = if mine && SharedText.writes?(socket, mine), do: mine.id
+    %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held)
     drafts = Enum.reject(drafts, &SharedText.writes?(socket, &1))
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 

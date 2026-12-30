@@ -236,7 +236,11 @@ its changes reach the session as registers or block ops.
    `Brando.EditSession.Flush` writes what changed, about a second after it
    did, through `Brando.Drafts.Store`, in a transaction per account. It runs at
    once when an editor leaves, a tab hands over or a save has settled, and
-   `terminate` waits for it.
+   `terminate` waits for it. An address missing from the work empties its row, so
+   what is gone without a save has to stay in the work, or be kept
+   (`Recovery.keep/3`): a block a colleague took out, say. What a closed or taken
+   draft refuses goes to another draft. A value the database can't hold is
+   `unread`, and an account whose write failed waits by itself.
 2. The page holds an input from its first keystroke (`assets/src/Presence/unstored.js`),
    by its address and never by its element. The address is the input's name,
    which has to start with the entry's or the block's; a card's inputs, all
@@ -254,7 +258,10 @@ its changes reach the session as registers or block ops.
    ticks, and sends what it holds as `"unstored"`. Both wait
    for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
    unasked, without what somebody has changed since (`Drafts.unasked/2`). A
-   fresh visit is asked.
+   fresh visit is asked, but not about a draft a session with somebody in it
+   works on (`EditSession.writes?/2`). The name says which content the page was
+   opened on. When an environment copy has replaced that, what the page typed is
+   kept for review and applied nowhere (`Drafts.content_of/2`).
 4. Restoring makes the edits again as ordinary changes by the editor
    (`restore_draft/3`), never by patching the changeset. The draft is taken for
    the session first (`Brando.Drafts.take/2`), and each edit leaves it when the

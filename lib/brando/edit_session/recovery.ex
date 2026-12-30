@@ -413,9 +413,13 @@ defmodule Brando.EditSession.Recovery do
     end
   end
 
-  @doc "Whether an account's work goes to the draft `id` now."
+  @doc """
+  Whether an account's work goes to the draft `id` now. One with nothing in it but
+  what is kept (`keep/3`) is for its author to look at.
+  """
   @spec writes?(t(), Ecto.UUID.t()) :: boolean()
-  def writes?(%__MODULE__{drafts: drafts}, id), do: Enum.any?(drafts, fn {_account, draft} -> draft.id == id end)
+  def writes?(%__MODULE__{drafts: drafts} = recovery, id),
+    do: Enum.any?(drafts, fn {account, draft} -> draft.id == id and (draft.held == %{} or held?(recovery, account)) end)
 
   @doc "The drafts `account` has edits from that aren't emptied there yet. `work` gives what the session has now."
   @spec moving(t(), account(), (-> work())) :: [Ecto.UUID.t()]
