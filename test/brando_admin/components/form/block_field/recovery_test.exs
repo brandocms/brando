@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.BlockIdentifier
   alias Brando.Content.IdentifierMetas
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
@@ -298,6 +299,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         assert Enum.map(cells(back), &elem(&1, 0)) == [9, 10, "new", 11]
         assert for({id, "Ann's"} <- cells(back), do: id) == typed
       end
+    end
+
+    # A block that has moved is saved with new rows
+    test "a removed entry goes again when the entries have other ids by now" do
+      picked = &for({id, entry} <- &1, do: %BlockIdentifier{id: id, identifier_id: entry})
+      rows = [entry_block("a", 1, block_identifiers: picked.([{1, 7}, {2, 8}]))]
+
+      [was, now] =
+        for entries <- [[{1, 7}, {2, 8}], [{2, 8}]],
+            do: Ops.block_params(block("a", 10, block_identifiers: picked.(entries)))
+
+      op =
+        {:set_field, "a", ["block", "block_identifiers"], {:list, was["block_identifiers"], now["block_identifiers"]},
+         nil}
+
+      values = stored(rows, state(rows, [{op, by(@ann)}]), @ann)
+
+      {back, []} = again(values, [entry_block("a", 1, block_identifiers: picked.([{11, 7}, {12, 8}]))])
+      assert [%{"id" => 12}] = back.diffs["a"]["block"]["block_identifiers"]
     end
 
     test "one that was added and that a colleague has removed since is refused where that is known" do

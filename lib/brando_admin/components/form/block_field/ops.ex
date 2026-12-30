@@ -1816,11 +1816,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  @doc "What identifies a row of the list `key`, without the rest of it."
+  @doc "What identifies a row of the list `key`, without the rest of it. An entry that was picked has another id in a block that moved."
   @spec identity_only(params(), String.t()) :: params()
   def identity_only(row, key) do
     {name, _value} = with(:none <- identity(row, key), do: lasting_name(row, key))
-    Map.take(row, Enum.uniq([name | @row_identities]))
+    picked = if key == "block_identifiers", do: ["identifier_id"], else: []
+    Map.take(row, Enum.uniq([name | @row_identities] ++ picked))
   end
 
   defp saved_row?(%{"id" => id}) when id not in [nil, ""], do: true
