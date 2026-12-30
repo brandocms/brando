@@ -3,10 +3,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   The unsaved work an editor brings to an edit session that went on without
   them (`Brando.EditSession.join/4`, `:late`).
 
-  Of two changes to one part the later stays, by the sessions' order:
+  A change that was made without having seen what it would replace doesn't replace it:
 
-    * one that no session had confirmed comes now, and is later than all there is:
-      its op is made again, as any that was under way;
+    * one that no session had confirmed is made again, as any that was under way,
+      but where somebody has done something since that this editor hasn't seen;
     * one this session has had is earlier than whatever is there instead;
     * any other is later than what the session began with, when this editor had
       seen that too, and earlier than what was done in it, or saved.
@@ -30,15 +30,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   @typedoc """
   Who comes, and with what: `:account`, `:held`, the state their field has, on the
-  entry blocks `:loaded`, the ids of the operations in it that a session has
-  `:confirmed`, the ops none has (`:pending`), and the revisions it has `:seen`
-  (`Replica.seen/1`). `:apart`, the blocks that come back in copies of their own.
+  entry blocks `:loaded`, the state of it that a session had `:confirmed`, the ops
+  none has (`:pending`), and the revisions it has `:seen` (`Replica.seen/1`).
+  `:apart`, the blocks that come back in copies of their own.
   """
   @type joiner :: %{
           account: Stored.account(),
           held: Ops.t(),
           loaded: [struct()],
-          confirmed: [term()],
+          confirmed: Ops.t(),
           pending: [Ops.op()],
           seen: [Replica.view()],
           apart: [Ops.uid()]
@@ -64,12 +64,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   def bring(%{account: {author, form} = account} = joiner, %{state: now, rows: rows} = session) do
     ctx = context(joiner, session)
     by = Authors.operation(author, form, :late)
+    {pending, out} = Enum.flat_map_reduce(joiner.pending, [], &on_what_was_seen(&1, &2, ctx))
+    ctx = %{ctx | out: out}
     sorted = for {uid, marks} <- ctx.authors, into: %{}, do: {uid, sort(uid, Authors.from_block(marks), ctx)}
 
     {ops, left} = ctx |> work(sorted, :in) |> Recovery.restore_parts(rows, now, account: account)
     ops = Enum.map(ops, &elem(&1, 1))
     now = Enum.reduce(ops, now, &elem(make(&1, &2, by), 1))
-    {again, now} = Enum.flat_map_reduce(joiner.pending, now, &again(&1, &2, {rows, ctx, by}))
+    {again, now} = Enum.flat_map_reduce(pending, now, &again(&1, &2, {rows, ctx, by}))
 
     late = ctx |> work(unmade(sorted, shows(ctx, now, rows)), :late) |> together(out_before(joiner, ctx))
     {ops ++ again, late |> Recovery.left_of(rows, now, account) |> together(left)}
@@ -85,6 +87,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
     had? = Replica.covers?(session.seen, joiner.seen)
     later? = not had? and Replica.covers?(joiner.seen, session.began.seen)
+    confirmed = MapSet.new(Ops.operation_ids(joiner.confirmed))
+    gone = for {uid, _status} <- joiner.confirmed.statuses, not Ops.known?(joiner.held, uid), do: uid
+
+    uids =
+      Enum.uniq(Map.keys(authors) ++ joiner.held.deleted ++ gone ++ Enum.flat_map(gone, &Ops.descendants(stored, &1)))
 
     shows(
       %{
@@ -95,15 +102,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
         then: then,
         stored: stored,
         loaded: Recovery.shown(then, joiner.loaded, Map.keys(authors)),
-        saved_as:
-          {Recovery.shown(then, joiner.loaded, joiner.held.deleted), Recovery.shown(stored, rows, joiner.held.deleted)},
+        # what this editor had seen, and what is saved
+        drawn: Ops.with_lasting_names(joiner.confirmed, then),
+        had: Recovery.shown(joiner.confirmed, joiner.loaded, uids),
+        mine: if(joiner.pending == [], do: %{}, else: Recovery.shown(joiner.held, joiner.loaded, uids)),
+        saved_as: {Recovery.shown(then, joiner.loaded, uids), Recovery.shown(stored, rows, uids)},
         saved: Recovery.saved_parts(joiner.loaded, everything),
         saved_now: Recovery.saved_parts(rows, authors),
-        confirmed: MapSet.new(joiner.confirmed),
+        confirmed: confirmed,
         had?: had?,
         kept:
           for(marks <- out(now), {_uid, marks} <- marks, {_part, by} <- marks, one <- by, into: MapSet.new(), do: one.id),
-        older: if(later?, do: MapSet.new(session.began.known), else: MapSet.new())
+        older: if(later?, do: Enum.into(session.began.known, confirmed), else: confirmed),
+        out: []
       },
       now,
       rows
@@ -136,6 +147,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     Enum.any?(named, &(&1 != nil and uid |> marks(ctx) |> at(&1, uid, ctx) |> own(ctx) != nil))
   end
 
+  # An op without what would go over something its editor hasn't seen: a change to a
+  # field, or all of it, when the order it gives or the block it takes out is another's
+  # too. What is `out` goes by itself, as far as it can.
+  defp on_what_was_seen({:set_field, uid, path, value, rev}, out, ctx),
+    do: on_what_was_seen({:set_fields, uid, [{path, value}], rev}, out, ctx)
+
+  defp on_what_was_seen({:set_fields, uid, changes, rev}, out, ctx) do
+    {unseen, seen} =
+      Enum.split_with(changes, fn {path, value} ->
+        part = part(path, uid, ctx)
+        Enum.any?([part | typed_in_rows(part, value)], &unseen?({uid, &1}, ctx))
+      end)
+
+    out = for({path, _value} <- unseen, do: {uid, part(path, uid, ctx)}) ++ out
+    {if(seen == [], do: [], else: [{:set_fields, uid, seen, rev}]), out}
+  end
+
+  defp on_what_was_seen(op, out, ctx) do
+    parts = structure(op)
+    if Enum.any?(parts, &unseen?(&1, ctx)), do: {[], parts ++ out}, else: {[op], out}
+  end
+
+  defp part(path, uid, ctx), do: path |> Authors.address() |> from_block() |> lasting(ctx.loaded[uid])
+
+  # A change to a list has what was typed in its rows
+  defp typed_in_rows(part, {:list, was, rows}) do
+    {key, above} = List.pop_at(part, -1)
+
+    for row <- rows,
+        then = Enum.find(was, &Ops.same_row?(&1, row, key)),
+        {field, value} <- row,
+        then[field] != value and field not in Ops.not_input(),
+        do: above ++ [{key, Ops.lasting_name(row, key)}, field]
+  end
+
+  defp typed_in_rows(_part, _value), do: []
+
+  defp structure({:delete, uid}), do: [{uid, :removed}]
+  defp structure({:reorder, uids}), do: for(uid <- uids, do: {uid, :place})
+  defp structure(op) when elem(op, 0) == :reorder_children, do: for(uid <- elem(op, 2), do: {uid, :place})
+  defp structure(op) when elem(op, 0) in [:move, :move_to_parent, :remap_slot], do: [{elem(op, 1), :place}]
+  defp structure(_op), do: []
+
   # What somebody had taken out before is kept by a session that has had it
   defp out_before(_joiner, %{had?: true}), do: %{}
   defp out_before(joiner, ctx), do: values(%{joiner.held | authors: %{}}, ctx)
@@ -149,11 +203,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   # A change to a field says what it is in as its editor had it: the rows as they were
   # saved then, and the revision of the session before
-  defp again({:set_field, uid, path, value, _rev}, now, {rows, ctx, by}) do
-    ctx = %{ctx | shown: Recovery.shown(now, rows, [uid])}
-    for({path, value} <- on_rows([{path, value}], uid, ctx), do: {:set_field, uid, path, value, nil}) |> make_all(now, by)
-  end
-
   defp again({:set_fields, uid, changes, rev}, now, {rows, ctx, by}) do
     ctx = %{ctx | shown: Recovery.shown(now, rows, [uid])}
     changes = on_rows(changes, uid, ctx)
@@ -315,7 +364,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   defp new(uid, part, operation, ctx) do
     cond do
       there?(uid, part, ctx) -> nil
-      pending?(operation, ctx) -> :pending
+      pending?(operation, ctx) -> pending({uid, part}, reset_since?(uid, part, ctx), ctx)
       # The session has it with what somebody took out, or in the ref that took its place
       ctx.had? -> if typed_over?(uid, part, ctx), do: :late
       reset_since?(uid, part, ctx) -> :late
@@ -324,16 +373,135 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   end
 
   defp stays({uid, part} = at, operation, ctx) do
-    there = uid |> marks(ctx) |> at(part, uid, ctx) |> Enum.reject(&(&1.id in ctx.older))
+    there = uid |> marks(ctx) |> at(part, uid, ctx)
 
     cond do
-      pending?(operation, ctx) -> :pending
+      pending?(operation, ctx) -> pending(at, unseen?(at, ctx), ctx)
       own(there, ctx) != nil -> nil
       ctx.had? -> if saved_since?(at, ctx) or operation.id in ctx.kept, do: nil, else: :late
       others?(there ++ along(part, uid, ctx), ctx) or saved_since?(at, ctx) -> :late
       true -> :in
     end
   end
+
+  # With its op, or by itself when that is out
+  defp pending({uid, part}, unseen?, ctx) do
+    cond do
+      unseen? -> :late
+      Enum.any?(ctx.out, fn {in_uid, out} -> in_uid == uid and (out == part or in_list?(part, out)) end) -> :in
+      true -> :pending
+    end
+  end
+
+  defp in_list?(part, list) when is_list(part) and is_list(list) do
+    {key, above} = List.pop_at(list, -1)
+    match?({^above, [{^key, _name} | _]}, Enum.split(part, length(above)))
+  end
+
+  defp in_list?(_part, _list), do: false
+
+  # Whether somebody has changed a part since this editor saw it, or saved it
+  defp unseen?({uid, part} = at, ctx) do
+    had = if is_list(part), do: rows_of(ctx.had[uid], part), else: []
+
+    if told_apart?(had, part),
+      do: others?(along(part, uid, ctx), ctx) or list_unseen?(at, had, ctx),
+      else:
+        in_new_ref?(at, ctx) or others?(there(at, ctx) ++ along(part, uid, ctx), ctx) or
+          (saved_since?(at, ctx) and not saw_saved?(at, ctx))
+  end
+
+  # Rows that can't be are one value
+  defp told_apart?([], _list), do: false
+
+  defp told_apart?(rows, list) do
+    names = Enum.map(rows, &Ops.lasting_name(&1, List.last(list)))
+    :none not in names and names == Enum.uniq(names)
+  end
+
+  # Who has changed a part, wherever it is now
+  defp there({uid, part}, ctx) do
+    marks = marks(uid, ctx)
+    Enum.flat_map(Enum.uniq([part, now_at(part, uid, ctx) || part]), &(at(marks, &1, uid, ctx) ++ below(marks, &1)))
+  end
+
+  defp now_at(part, uid, ctx),
+    do: with([_ | _] = here <- here(part, uid, ctx), do: lasting(here, ctx.shown[uid]))
+
+  # A ref that took the place of the one it was in, and that this editor hasn't seen
+  defp in_new_ref?({uid, [{"refs", _name} = had | _] = part}, ctx) do
+    case now_at(part, uid, ctx) do
+      [{"refs", name} = ref | _] when ref != had ->
+        refs = for blocks <- [ctx.had, ctx.loaded], do: rows_of(blocks[uid], ["refs"])
+        Enum.all?(refs, &(Ops.find_item(&1, name) == nil)) and own(marks(uid, ctx)[[ref]] || [], ctx) == nil
+
+      _ ->
+        false
+    end
+  end
+
+  defp in_new_ref?(_at, _ctx), do: false
+
+  # Who has something in what is set as one: all of a ref's data, with its kind
+  defp below(marks, [_ | _] = part) do
+    whole = if List.last(part) == "type" and Enum.at(part, -2) == "data", do: Enum.drop(part, -1), else: part
+    for {[_ | _] = address, by} <- marks, Authors.under?(address, whole), one <- by, do: one
+  end
+
+  defp below(_marks, _part), do: []
+
+  # Rows go in and out of a list as it is now. What can be another's too is its order,
+  # the one ref of its name, and what is saved in a row that goes.
+  defp list_unseen?({uid, part}, had, %{saved_as: {_was, saved}} = ctx) do
+    key = List.last(part)
+    rows = &rows_of(&1[uid], part)
+    [shown, mine] = for blocks <- [ctx.shown, ctx.mine], do: rows.(blocks)
+
+    (moved?(had, shown, key) and moved?(had, mine, key)) or
+      same_ref?(without(shown, had, key), without(mine, had, key), key) or
+      had |> without(mine, key) |> Enum.any?(&saved_as_another?(&1, rows.(saved), rows.(ctx.loaded), key))
+  end
+
+  # Those of one list that aren't in the other
+  defp without(rows, others, key) do
+    names = Enum.map(others, &Ops.lasting_name(&1, key))
+    Enum.reject(rows, &(Ops.lasting_name(&1, key) in names))
+  end
+
+  # Whether the rows both have are in another order
+  defp moved?(rows, others, key) do
+    [one, other] = for {rows, others} <- [{rows, others}, {others, rows}], do: rows -- without(rows, others, key)
+    Enum.map(one, &Ops.lasting_name(&1, key)) != Enum.map(other, &Ops.lasting_name(&1, key))
+  end
+
+  defp same_ref?(there, added, "refs"), do: Enum.any?(there, &(&1["name"] in for(%{"name" => name} <- added, do: name)))
+  defp same_ref?(_there, _added, _key), do: false
+
+  defp saved_as_another?(row, saved, loaded, key) do
+    [now, then] = for rows <- [saved, loaded], do: Enum.find(rows, &Ops.same_row?(&1, row, key))
+    now != nil and content(now) not in [content(row), content(then)]
+  end
+
+  defp content(%{} = params) when not is_struct(params),
+    do: params |> Map.drop(Ops.not_input()) |> Map.new(fn {key, value} -> {key, content(value)} end)
+
+  defp content(rows) when is_list(rows), do: Enum.map(rows, &content/1)
+  defp content(value), do: value
+
+  # What is saved now was there unsaved
+  defp saw_saved?({uid, :place}, ctx), do: Settlement.same_place?(ctx.drawn, ctx.stored, uid)
+
+  defp saw_saved?({uid, :removed}, %{saved_as: {_was, now}} = ctx),
+    do: Enum.all?(all_in(uid, [ctx.drawn, ctx.stored]), &(ctx.had[&1] == now[&1]))
+
+  defp saw_saved?({uid, part}, %{saved_as: {_was, now}} = ctx) do
+    [had, now] = for block <- [ctx.had[uid], now[uid]], do: Ops.fetch_part(block, lasting(part, block))
+
+    had != :error and now != :error and
+      Stored.checksum(content(elem(had, 1))) == Stored.checksum(content(elem(now, 1)))
+  end
+
+  defp all_in(uid, states), do: Enum.uniq([uid | Enum.flat_map(states, &Ops.descendants(&1, uid))])
 
   # A pending version's changes are nobody's
   defp others?(operations, ctx),
@@ -364,7 +532,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   end
 
   defp along(part, uid, ctx) when is_list(part) do
-    with {:ok, [_ | _] = had} <- Ops.fetch_part(ctx.loaded[uid], part),
+    with [_ | _] = had <-
+           Enum.flat_map([ctx.loaded, ctx.had], &rows_of(&1[uid], part)),
          {:ok, rows} <- Ops.fetch_part(diff(ctx.held, uid), part),
          {key, above} when is_binary(key) <- List.pop_at(part, -1) do
       for {[_ | _] = address, by} <- marks(uid, ctx),
@@ -379,6 +548,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   defp along(_part, _uid, _ctx), do: []
 
+  defp rows_of(block, list) do
+    case Ops.fetch_part(block || %{}, list) do
+      {:ok, [%{} | _] = rows} -> rows
+      _ -> []
+    end
+  end
+
   # The block that `uid` was taken out with
   defp top_out(uid, ctx) do
     uid
@@ -391,15 +567,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   # A ref that is taken from its module again is another one of its name. The one that
   # is there now can be from after that, or have something in the place of what was typed.
-  defp reset_since?(uid, [{"refs", _name}] = part, ctx) do
-    [now, then] = for block <- [ctx.shown[uid], ctx.loaded[uid]], do: twin(uid, part, block, ctx)
-    another? = now != nil and then != nil and not Ops.same_row?(now, then)
-
-    (another? and others?(marks(uid, ctx)[[{"refs", Ops.lasting_name(now, "refs")}]] || [], ctx)) or
-      typed_over?(uid, part, ctx)
-  end
-
-  defp reset_since?(_uid, _part, _ctx), do: false
+  defp reset_since?(uid, part, ctx), do: in_new_ref?({uid, part}, ctx) or typed_over?(uid, part, ctx)
 
   defp typed_over?(uid, [{"refs", _name}] = part, ctx) do
     now = twin(uid, part, ctx.shown[uid], ctx)
@@ -425,7 +593,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   # Something in what they took out is saved otherwise: it was there again
   defp saved_since?({uid, :removed}, %{then: then, saved_as: {was, now}} = ctx) do
     top = top_out(uid, ctx)
-    Enum.any?([top | Ops.descendants(then, top)], &(was[&1] != now[&1]))
+    Enum.any?(all_in(top, [then, ctx.stored]), &(was[&1] != now[&1]))
   end
 
   defp saved_since?({_uid, part}, _ctx) when is_atom(part), do: false

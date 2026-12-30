@@ -46,7 +46,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       account: {:ann, "default"},
       held: state(held, by_id),
       loaded: opts[:loaded] || rows,
-      confirmed: Ops.operation_ids(held),
+      confirmed: held,
       pending: pending,
       seen: @seen,
       apart: []
@@ -131,7 +131,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
   end
 
   describe "what no session had confirmed" do
-    test "goes over what somebody has done since, and leaves what is beside it" do
+    test "stays out where somebody has changed the same since, and leaves what is beside it" do
       rows = &[entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "body", data: text(&1)}])]
       loaded = rows.(:paragraph)
       held = Ops.from_entry_blocks(loaded)
@@ -140,12 +140,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       %{"refs" => [%{"data" => data}]} = Ops.block_params(hd(loaded).block)
       in_ref = &["block", {:at, "refs", {"id", 1}, [%{"id" => 1}]}, {:map, "data", data}, "data", &1]
       set = &{:set_field, "a", in_ref.(&1), &2, 7}
-      now = state(held, [{set.("text", "Bob"), by(:bob, 1)}, {set.("type", :lede), by(:bob, 2)}])
+      now = state(held, [{set.("type", :lede), by(:bob, 1)}])
 
       for {now, rows} <- [{now, loaded}, {Ops.from_entry_blocks(rows.(:lede)), rows.(:lede)}] do
         {after_it, %{}} = late(held, now, rows, pending: [set.("text", "Ann")], loaded: loaded)
         assert [%{"data" => %{"data" => %{"text" => "Ann", "type" => :lede}}}] = shown(after_it, "a")["refs"]
       end
+
+      # One op can have both
+      both = {:set_fields, "a", [{in_ref.("text"), "Ann"}, {in_ref.("class"), "wide"}], 7}
+      now = state(now, [{set.("text", "Bob"), by(:bob, 2)}])
+      {after_it, left} = late(held, now, loaded, pending: [both])
+
+      assert [%{"data" => %{"data" => %{"text" => "Bob", "type" => :lede, "class" => "wide"}}}] =
+               shown(after_it, "a")["refs"]
+
+      assert values(left) == %{"a" => "Ann"}
+    end
+
+    test "goes over what its editor had seen, unsaved or saved since" do
+      rows = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+      held = state(rows, for({uid, n} <- [{"a", 1}, {"b", 2}], do: {described(uid, "Bob"), by(:bob, n)}))
+      saved = [entry_block("a", 1, description: "Bob"), entry_block("b", 2, description: "Bob, again"), List.last(rows)]
+      pending = [described("a", "Ann"), described("b", "Ann")]
+
+      {after_it, %{}} = late(held, held, rows, pending: pending)
+      assert for(uid <- ~w(a b), do: shown(after_it, uid)["description"]) == ["Ann", "Ann"]
+
+      {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: pending, loaded: rows)
+      assert shown(after_it, "a")["description"] == "Ann"
+      assert values(left) == %{"b" => "Ann"}
+    end
+
+    test "leaves a block somebody has worked in, and the order they gave the others" do
+      rows = for {uid, n} <- [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}], do: entry_block(uid, n)
+      held = Ops.from_entry_blocks(rows)
+      pending = [{:reorder, ["b", "a", "c", "d"]}, {:delete, "c"}]
+
+      assert {%{order: ["b", "a", "d"]}, %{}} = late(held, held, rows, pending: pending)
+
+      now = state(held, [{described("c", "Bob"), by(:bob, 1)}, {{:move, "d", 0}, by(:bob, 2)}])
+      {after_it, left} = late(held, now, rows, pending: pending)
+      assert after_it.order -- ["a", "b"] == ["d", "c"]
+      assert %{"c" => %{"removed" => true}} = left
     end
 
     defp text(type), do: %TextBlock{type: "text", data: %TextBlock.Data{text: "Saved", type: type}}
@@ -153,7 +190,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
     defp new_ref(uid, text),
       do: %{"uid" => uid, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => text}}}
 
-    test "is left when what it was in is gone, and goes in the ref of its name when that is another" do
+    test "is left when what it was in is gone, or somebody has another ref of its name there" do
       rows = [
         entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}]),
         entry_block("b", 2)
@@ -165,8 +202,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       now = state(held, [{reset, by(:bob, 1)}, {{:delete, "b"}, by(:bob, 2)}])
 
       {after_it, left} = late(held, now, rows, pending: [text, described("b", "Ann")])
-      assert [%{"uid" => "new", "data" => %{"data" => %{"text" => "Ann"}}}] = shown(after_it, "a")["refs"]
-      assert values(left) == %{"b" => "Ann"}
+      assert [%{"uid" => "new", "data" => %{"data" => %{"text" => "New"}}}] = shown(after_it, "a")["refs"]
+      assert values(left) == %{"a" => "Ann", "b" => "Ann"}
     end
 
     test "puts back a block its editor had taken out" do
@@ -211,11 +248,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert %{"vars" => [%{"value" => "Carla"}, %{"image_id" => 5}]} = List.last(shown(after_it, "a")["table_rows"])
     end
 
-    test "are without a new one that its editor had taken out, whatever a colleague has typed in it", c do
+    test "are without a new one that its editor had taken out, but not when a colleague has typed in it", c do
       typed = {c.cell.("name", "value", "Carla"), by(:bob, 2)}
       out = c.list.(c.saved ++ [c.carol], c.saved)
-      {after_it, %{}} = late(c.both, state(c.both, [typed]), c.rows, pending: [out])
+      {after_it, %{}} = late(c.both, c.both, c.rows, pending: [out])
       assert names(after_it) == [1, 2]
+      {after_it, left} = late(c.both, state(c.both, [typed]), c.rows, pending: [out])
+      assert names(after_it) == [1, 2, "new"]
+      assert %{"a" => %{"fields" => [%{"at" => ["table_rows"], "was" => _}]}} = left
 
       # The other way round, what was typed is for who typed it to look at
       {after_it, left} = late(c.both, state(c.both, [{out, by(:bob, 2)}]), c.rows, pending: [elem(typed, 0)])

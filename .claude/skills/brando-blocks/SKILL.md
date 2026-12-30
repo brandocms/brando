@@ -824,10 +824,11 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   joiner is LATE (`:late` in the join and its reply): what it holds of the others' is older
   than what they have, and the session takes nothing of it but a loaded pending version,
   which is nobody's. The field brings its editor's own work after the join
-  (`BlockField.LateWork`), and of two changes to one part the later stays by the sessions'
-  order: an op no session had confirmed is made again on what is there, one this session has
-  had is earlier than whatever is there instead (`Replica.seen/1`, `Data.began/2`). What
-  stays out goes to a draft of its editor's, offered at once (`Form.Drafts.keep_late/2`).
+  (`BlockField.LateWork`), and a change made without having seen what it would replace
+  doesn't replace it: an op no session had confirmed is made again, but not over what somebody
+  has done since the replica's last state, and one this session has had is earlier than
+  whatever is there instead (`Replica.seen/1`, `Data.began/2`). What stays out goes to a draft
+  of its editor's, offered at once (`Form.Drafts.keep_late/2`).
   A rejoin reads the rows again: a save of a text doesn't
   show in what the join compares. A field that can't join (`edit_session: :failed`) applies no op,
   is inert and stops a save. `open_again/1` tries the same rejoin when something is to go in it

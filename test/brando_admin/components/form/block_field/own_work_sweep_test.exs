@@ -1123,8 +1123,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     blocks = for ops <- [before, back], do: shown_blocks(c, ops)
 
     changed =
-      for {{uid, _address} = part, _value} <- Map.merge(was, now),
+      for {{uid, address} = part, _value} <- Map.merge(was, now),
           was[part] != now[part] and uid not in more.whole and not followed?(part, more.pending),
+          address != :parent or {uid, :place, nil} not in more.pending,
           not of_draft?(part, values, {was, now}, blocks, names),
           do: "#{who}'s draft makes #{inspect(part)} #{inspect(now[part])}, and it was #{inspect(was[part])}"
 
@@ -1533,11 +1534,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {now, unconfirmed ++ for({_who, op} <- now.log, do: {"ann:#{n}", op})}
       end)
 
-    mine = Map.merge(mine, %{unconfirmed: unconfirmed, confirmed: Ops.operation_ids(all.ops)})
+    mine = Map.merge(mine, %{unconfirmed: unconfirmed, confirmed: Ops.operation_ids(all.ops), had: all.ops})
     theirs = changes.(begun, others, 8..11)
 
     {:ok, page} = Agent.start_link(fn -> nil end)
-    ref = EditSession.ref(Page, System.unique_integer([:positive]))
+    # A number could be a page of another test's, whose session would be ended here
+    ref = EditSession.ref(Page, "new-#{Ecto.UUID.generate()}")
     seen = if how == :fresh, do: [], else: [{1, 5}]
     there = in_session(c, {page, ref}, begun.ops, theirs.log, {how, seen})
     found = with %{} <- there, do: rejoin_problems(there.c, {mine, theirs, how}, there, late(there, ref, mine))
@@ -1603,7 +1605,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           account: {:ann, "default"},
           held: mine.ops,
           loaded: c.first_rows,
-          confirmed: mine.confirmed,
+          confirmed: mine.had,
           pending: Enum.map(mine.unconfirmed, &elem(&1, 1)),
           seen: seen,
           apart: copied
@@ -1626,12 +1628,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     do: differ("everybody's", leaves(c, ops), mine.was)
 
   defp rejoin_problems(c, {mine, theirs, how}, %{state: before, unsaved: unsaved}, late) do
-    pending =
-      for {_id, op} <- mine.unconfirmed,
-          {uid, address, value} <-
-            for({uid, path, value} <- values_set(op), do: {uid, within(path), value}) ++ placed_by(op),
-          do: {uid, address, value}
-
+    pending = unconfirmed_parts(mine)
     deleted = for {_id, {:delete, uid}} <- mine.unconfirmed, do: uid
 
     values =
@@ -1651,12 +1648,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     # and so does one of her own that she takes out
     out = for uid <- deleted, uid <- [uid | Ops.descendants(before, uid)], do: uid
     refs = {shown_blocks(%{c | rows: c.first_rows}, mine.ops), shown_blocks(c, late.state), lasting_names(c)}
-    [followed, left] = for values <- [values, left], do: in_new_refs(values, refs)
+    [followed, left] = for values <- [values, with_typed(left)], do: in_new_refs(values, refs)
     # What an op does is not always in a draft: an order is of blocks others have moved there
     done = with_fields(values, for({uid, at, value} <- pending, is_list(at), do: {uid, as_field(at, value)}))
     siblings = for {_id, op} <- mine.unconfirmed, uid <- siblings_of(op, before), do: uid
 
-    older_over_newer(c, {mine, theirs, how}, {before, late.state}, pending) ++
+    seen = leaves(%{c | rows: c.first_rows}, mine.had)
+
+    over_unseen({mine, theirs, how}, [seen | for(ops <- [before, late.state], do: leaves(c, ops))]) ++
       vanished(c, :ann, followed, left, late.state) ++
       disturbed(c, :ann, done, before, late.state, %{whole: back ++ out, placed: siblings, pending: pending})
   end
@@ -1667,22 +1666,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp kept(_c, _theirs, _unsaved, _how), do: %{}
 
-  defp older_over_newer(c, {mine, theirs, how}, {before, back}, pending) do
-    [was, now] = for ops <- [before, back], do: leaves(c, ops)
-    deleted = for {_id, {:delete, uid}} <- mine.unconfirmed, do: uid
-    moved = for {_id, {:move_to_parent, uid, parent, _at, _names}} <- mine.unconfirmed, into: %{}, do: {uid, parent}
+  defp unconfirmed_parts(%{unconfirmed: unconfirmed}) do
+    for {_id, op} <- unconfirmed,
+        part <- for({uid, path, value} <- values_set(op), do: {uid, within(path), value}) ++ placed_by(op),
+        do: part
+  end
 
-    for {{uid, _address} = part, n} <- theirs.last,
-        n >= 8 and Map.get(mine.last, part, 0) < 6,
-        was[part] != now[part],
-        # Her last changes are later than theirs, also when what they take out has more
-        not Enum.any?(above(uid, was, moved), &(&1 in deleted)),
-        not in_taken_out?(part, pending, now),
-        not beside?(part, was, now) and not followed?(part, pending),
+  # What the others have done since her page went away, which it hasn't shown her
+  defp over_unseen({mine, theirs, how}, [seen, was, now]) do
+    for {{_uid, _address} = part, n} <- theirs.last,
+        n >= 8,
+        was[part] not in [seen[part], now[part]],
+        not beside?(part, was, now),
         # With the session gone nothing says of a value that is stored as ever that
         # somebody has put it back
         how != :left or was[part] != mine.saved[part],
-        do: "#{inspect(part)} is #{inspect(now[part])}, and #{inspect(was[part])} came later"
+        do: "#{inspect(part)} is #{inspect(now[part])}, and #{inspect(was[part])} was there unseen"
   end
 
   # A row she has put in is there beside theirs
@@ -1707,6 +1706,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           Map.update(value, "fields", [field], &[field | &1])
         end)
     end
+  end
+
+  # With what was typed in an added ref by itself
+  defp with_typed(values) do
+    typed =
+      for {uid, %{"fields" => fields}} <- values,
+          %{"at" => at, "typed" => typed, "value" => value} <- fields,
+          part <- typed,
+          {:ok, value} <- [Ops.fetch_part(value, loaded(part))],
+          do: {uid, %{"at" => at ++ part, "value" => value}}
+
+    with_fields(values, typed)
   end
 
   # What was typed in a ref that somebody else had put there is in the one of its name
@@ -1761,13 +1772,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     do: Enum.any?(pending, &(match?({^uid, [{"refs", _other} | _], _}, &1) and List.starts_with?(below, tl(elem(&1, 1)))))
 
   defp followed?(_part, _pending), do: false
-
-  defp in_taken_out?({_uid, :parent}, _pending, _now), do: false
-
-  defp in_taken_out?({uid, address} = part, pending, now) do
-    lists = for {^uid, list, {:list, _was, _rows}} <- pending, do: List.last(list)
-    not listed?(part) and not has_rows?(now, part) and Enum.any?(address, &(is_tuple(&1) and elem(&1, 0) in lists))
-  end
 
   defp both("fields", one, other), do: one ++ other
   defp both(_key, one, _other), do: one

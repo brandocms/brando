@@ -1020,7 +1020,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         [wrote: Keyword.get(opts, :wrote, [])]
 
     if seen = opts[:seen] do
-      ask_to_rejoin(socket, ref, {base, held, loaded}, [seen: seen, confirmed: opts[:confirmed]] ++ join_opts)
+      ask_to_rejoin(
+        socket,
+        ref,
+        {base, held, loaded},
+        [seen: seen, confirmed: Ops.operation_ids(opts[:confirmed])] ++ join_opts
+      )
     else
       ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
     end
@@ -1138,10 +1143,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       if replica,
         do: [
           seen: Replica.seen(replica),
-          confirmed: Ops.operation_ids(replica.confirmed),
+          confirmed: replica.confirmed,
           pending: Enum.map(replica.pending, &elem(&1, 1))
         ],
-        else: [seen: [], confirmed: Ops.operation_ids(held), pending: []]
+        else: [seen: [], confirmed: held, pending: []]
 
     [held: held, loaded: loaded || []] ++ in_session
   end

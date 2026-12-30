@@ -254,7 +254,7 @@ defmodule BrandoAdmin.LateRejoinTest do
       assert offered(c.a) =~ "Ann&#39;s"
     end
 
-    test "is overtaken by what no session had confirmed of an editor's, in what both have changed", c do
+    test "stays where an editor had typed the last before the session heard of it", c do
       hold_session(c.article)
       type(c.a, "one", "<p>Ann's</p>")
 
@@ -263,9 +263,9 @@ defmodule BrandoAdmin.LateRejoinTest do
         describe(c.b, "one", "Described by Bob")
       end)
 
-      shown(c, &shown_text(&1, "one"), "<p>Ann's</p>")
+      shown(c, &shown_text(&1, "one"), "<p>Bob's</p>")
       shown(c, &description(&1, "one"), "Described by Bob")
-      refute offered?(c.a)
+      assert offered(c.a) =~ "Ann&#39;s"
     end
   end
 
