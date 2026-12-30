@@ -770,13 +770,13 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   def handle_event("save_object_text", %{"kind" => kind, "value" => value} = params, socket)
       when kind in ["caption", "alt"] and is_binary(value) do
     socket =
-      with %{key: key, object: object} <- find(socket, params),
-           name when name != nil <- text_config_key(object, kind) do
-        put_config(socket, key, %{
-          name => if(kind == "caption", do: Brando.Captions.normalize(value), else: plain_text(value))
-        })
-      else
-        _ -> socket
+      case find(socket, params) do
+        %{key: key, object: object} ->
+          text = if kind == "caption", do: Brando.Captions.normalize(value), else: plain_text(value)
+          if name = text_config_key(object, kind), do: put_config(socket, key, %{name => text}), else: socket
+
+        nil ->
+          BrandoAdmin.Toast.picture_gone(socket)
       end
 
     {:noreply, assign(socket, :text_editor, nil)}

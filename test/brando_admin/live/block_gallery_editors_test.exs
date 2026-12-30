@@ -123,15 +123,46 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     end
 
     test "an open popover stays with its use of the image", %{copy: copy} = c do
-      id = to_string(image(c, "a").id)
-      hook(c.a, copy, "open_text_editor", %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption"})
+      # Sent before the browser drew the change
+      save = popover(c.a, copy, 2)
       change(c.b, copy, {:drag, 2, 0})
       await(fn -> shown(c.a, copy) == [a: "2", a: "0", b: "1"] end)
-
-      # Sent before the browser drew the change
-      params = %{"type" => "image", "id" => id, "placement" => 1, "kind" => "caption", "value" => "<p>Typed</p>"}
-      hook(c.a, copy, "save_object_text", params)
+      save.("<p>Typed</p>")
       for view <- [c.a, c.b], do: await(fn -> shown(view, copy) == [a: "<p>Typed</p>", a: "0", b: "1"] end)
+    end
+  end
+
+  # Sent before the browser drew the change
+  @tag album: "abaa"
+  test "a caption whose picture a colleague took out is refused, and says so", c do
+    {a, b} = editors(c)
+    save = popover(a, c, 0)
+    change(b, c, {:drop, 0})
+    for view <- [a, b], do: await(fn -> shown(view, c) == [b: "1", a: "2", a: "3"] end)
+    save.("<p>Typed</p>")
+    assert_push_event(a, "b:toast", %{message: "The text was not saved." <> _})
+    for view <- [a, b], do: assert(shown(view, c) == [b: "1", a: "2", a: "3"])
+  end
+
+  # Its first save gives a new picture an id
+  for saver <- [:mine, :theirs] do
+    @tag album: "aba", saver: saver
+    test "an open caption stays with a new picture through its first save (#{saver})", c do
+      {a, b} = editors(c)
+      change(a, c, {:add, :c})
+      await(fn -> length(shown(b, c)) == 4 end)
+      popover(a, c, 3)
+      saver = if c.saver == :mine, do: a, else: b
+      saver |> with_target(cid_of(saver, "#page_form-el")) |> render_hook("save_redirect_target", %{})
+      submit(saver)
+      new = "#block-#{c.uid} .gallery-object:nth-child(4)"
+      await(fn -> has_element?(a, ~s(#{new} input[name$="[gallery_objects][3][id]"][value])) end)
+
+      assert [params] = attributes(a, "#{new} .gallery-text-editor", "data-params")
+      hook(a, c, "save_object_text", params |> Jason.decode!() |> Map.put("value", "<p>Typed</p>"))
+      expected = [a: "0", b: "1", a: "2", c: "<p>Typed</p>"]
+      for view <- [a, b], do: await(fn -> shown(view, c) == expected end)
+      ends_with(c, b, expected)
     end
   end
 
@@ -168,6 +199,15 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       expected = to_string(image(c, if(c.stays, do: "b", else: "d")).id)
       for view <- [a, b], do: await(fn -> picture.(view) == expected end)
     end
+  end
+
+  # Opens the caption of the picture at `index`. Returns what saves a text in it.
+  defp popover(view, c, index) do
+    tile = "#block-#{c.uid} .gallery-object:nth-child(#{index + 1})"
+    view |> element("#{tile} button[aria-label=Caption]") |> render_click()
+    settle(view)
+    [params] = attributes(view, ".gallery-text-editor", "data-params")
+    fn text -> hook(view, c, "save_object_text", params |> Jason.decode!() |> Map.put("value", text)) end
   end
 
   # The form hands the copy back where the editor was opened (`Form.image_editor_copy_created/2`)
@@ -252,6 +292,9 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     end
   end
 
+  defp attributes(view, selector, name),
+    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
+
   defp params(view, c), do: view |> render() |> form_params(form(c))
   defp form(c), do: "#entry_block_form-#{c.uid}"
 
@@ -324,11 +367,15 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
   end
 
   defp ends_with(c, view, expected) do
-    # A save is two submits: the first collects the blocks, the second writes
+    submit(view)
+    assert_redirect(view)
+    assert c.conn |> open(c) |> shown(c) == expected
+  end
+
+  # A save is two submits: the first collects the blocks, the second writes
+  defp submit(view) do
     view |> element("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-    assert c.conn |> open(c) |> shown(c) == expected
   end
 end

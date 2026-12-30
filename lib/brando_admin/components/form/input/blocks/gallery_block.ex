@@ -453,18 +453,16 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     end
   end
 
-  def handle_event("open_text_editor", %{"type" => type, "id" => id, "kind" => kind} = params, socket)
-      when type in ["image", "video"] and kind in ["caption", "alt"] and is_binary(id) do
-    type = String.to_existing_atom(type)
-    kind = String.to_existing_atom(kind)
-    placement = GalleryObjectOverride.to_placement(params["placement"])
-    key = {type, id, placement}
+  # The browser names a text by its override's uid: by the time it says so,
+  # the picture can be another placement of its image, or gone.
+  def handle_event("open_text_editor", %{"uid" => uid, "kind" => kind}, socket) when kind in ["caption", "alt"] do
+    case socket.assigns.named do
+      %{^uid => {type, id, placement}} when type == :image or kind == "caption" ->
+        editor = %{type: type, id: id, placement: placement, kind: String.to_existing_atom(kind), uid: uid}
+        {:noreply, assign(socket, :text_editor, editor)}
 
-    if Map.has_key?(socket.assigns.overrides, key) and not (type == :video and kind == :alt) do
-      uid = override_uid(socket.assigns, key)
-      {:noreply, assign(socket, :text_editor, %{type: type, id: id, placement: placement, kind: kind, uid: uid})}
-    else
-      {:noreply, socket}
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -475,22 +473,23 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   # Writes the override the object's settings dialog edits (`OverrideForm`),
   # with its `use_default_*` flag, through the block's ref data. An image's
   # caption is `title`, a video's is `caption`; alt text stays plain.
-  def handle_event("save_object_text", %{"type" => type, "id" => id, "kind" => kind, "value" => value} = params, socket)
-      when type in ["image", "video"] and kind in ["caption", "alt"] and is_binary(id) and is_binary(value) do
-    type = String.to_existing_atom(type)
-    field = override_text_field(type, kind)
-    key = save_key(socket.assigns.text_editor, type, id, kind, params["placement"])
+  def handle_event("save_object_text", %{"uid" => uid, "kind" => kind, "value" => value}, socket)
+      when kind in ["caption", "alt"] and is_binary(value) do
+    socket =
+      case socket.assigns.named do
+        %{^uid => {type, _, _} = key} when type == :image or kind == "caption" ->
+          field = override_text_field(type, kind)
+          data = put_override_text(socket.assigns.block, key, field, override_text(kind, value))
+          Block.commit_ref_data(socket, ref_data: data)
 
-    if field && Map.has_key?(socket.assigns.overrides, key) do
-      text = override_text(kind, value)
+        %{^uid => _} ->
+          socket
 
-      socket
-      |> Block.commit_ref_data(ref_data: put_override_text(socket.assigns.block, key, field, text))
-      |> assign(:text_editor, nil)
-      |> then(&{:noreply, &1})
-    else
-      {:noreply, assign(socket, :text_editor, nil)}
-    end
+        _ ->
+          BrandoAdmin.Toast.picture_gone(socket)
+      end
+
+    {:noreply, assign(socket, :text_editor, nil)}
   end
 
   def handle_event("tiptap_link_dialog", params, socket) do
@@ -661,15 +660,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
   defp parse_index(_index), do: nil
 
-  # The open popover's placement, which follows its object: a save sent before
-  # the browser saw a reorder still names the placement it opened at.
-  defp save_key(%{type: type, id: id, kind: kind, placement: placement}, type, id, kind_param, _placement)
-       when kind_param == "caption" and kind == :caption
-       when kind_param == "alt" and kind == :alt,
-       do: {type, id, placement}
-
-  defp save_key(_text_editor, type, id, _kind, placement), do: {type, id, GalleryObjectOverride.to_placement(placement)}
-
   # Moves the open popover to its object's current placement; closes it when
   # the object has left the gallery.
   defp follow_text_editor(%{uid: uid} = text_editor, named) when not is_nil(uid),
@@ -685,7 +675,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   defp override_text_field(:image, "caption"), do: :title
   defp override_text_field(:video, "caption"), do: :caption
   defp override_text_field(:image, "alt"), do: :alt
-  defp override_text_field(:video, "alt"), do: nil
 
   defp override_text("caption", value), do: Brando.Captions.normalize(value)
   defp override_text(_kind, value), do: trimmed(value)
