@@ -374,30 +374,38 @@ defmodule Brando.EntryDocument do
     do: Enum.reject(schema.__schema__(:fields) ++ relations(schema), &held?(document, &1))
 
   @doc """
-  Whether `document`, or a block in one, says anything of what is at `address`:
+  Whether `document`, a block in one or the params that restore it
+  (`Brando.Revisions.restore_params/4`) say anything of what is at `address`:
   names of fields, each row in them as `{name, value}`, a column that names it
-  (`{:id, "7"}`, `{"uid", "note"}`). What is restored from the document leaves
-  the rest as the entry has it. A row that a list lacks is said to be gone, with
-  all there is in it, and so is a field of another kind of record than the one it
-  has: a slot with a video in it says that there is no picture.
+  (`{:id, "7"}`, `{"uid", "note"}`). What is restored from it leaves the rest as
+  the entry has it. A row that a list lacks is said to be gone, with all there is
+  in it, and so is a field of another kind of record than the one it has: a slot
+  with a video in it says that there is no picture.
   """
   @spec says?(term(), [atom() | String.t() | {atom() | String.t(), term()}]) :: boolean()
   def says?(rows, [{name, value} | address]) when is_list(rows) do
-    row = Enum.find(rows, &(is_struct(&1) and value != nil and to_string(Map.get(&1, key(&1, name))) == to_string(value)))
+    row = Enum.find(rows, &(is_map(&1) and value != nil and to_string(Map.get(&1, key(&1, name))) == to_string(value)))
     says?(row, address)
   end
 
   # A one-to-one field has one row, whatever its id
-  def says?(%_{} = row, [{_name, _value} | address]), do: says?(row, address)
+  def says?(%{} = row, [{_name, _value} | address]), do: says?(row, address)
 
-  def says?(%schema{} = document, [name | address]) do
-    case key(document, name) do
-      nil -> not (schema?(schema) and key(struct(schema), name) != nil)
-      key -> held?(document, key) and says?(Map.get(document, key), address)
+  def says?(%{} = record, [name | address]) do
+    case key(record, name) do
+      nil -> of_another_kind?(record, name)
+      key -> held?(record, key) and value_says?(Map.get(record, key), address)
     end
   end
 
   def says?(_value, _address), do: true
+
+  # A map under a field is one value, and none of its keys is a field
+  defp value_says?(%{} = map, [name | _address]) when not is_struct(map) and not is_tuple(name), do: true
+  defp value_says?(value, address), do: says?(value, address)
+
+  defp of_another_kind?(%schema{}, name), do: not (schema?(schema) and key(struct(schema), name) != nil)
+  defp of_another_kind?(_params, _name), do: false
 
   defp key(record, name), do: record |> Map.keys() |> Enum.find(&(to_string(&1) == to_string(name)))
 

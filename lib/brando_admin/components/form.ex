@@ -980,11 +980,11 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{action: :load_working_copy, revision_entry: revision_entry} = message, socket) do
     %{schema: schema, entry: entry, current_user: current_user, form_blueprint: blueprint} = socket.assigns
     block_assocs = Enum.map(blueprint.blocks, &:"entry_#{&1.name}")
-    params = revision_entry |> Brando.Revisions.restore_params(entry, current_user, blueprint) |> Map.drop(block_assocs)
+    params = restore_params(socket, revision_entry)
 
     changeset =
       entry
-      |> schema.changeset(params, current_user)
+      |> schema.changeset(Map.drop(params, block_assocs), current_user)
       |> Map.put(:action, :validate)
 
     for %{name: field} <- blueprint.blocks do
@@ -997,7 +997,7 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> assign(:working_copy, Map.get(message, :revision))
-    |> SharedText.open_copy(revision_entry)
+    |> SharedText.open_copy(revision_entry, params)
     |> join_text()
     |> reset_locked_values()
     |> put_locked_values(changeset)
@@ -8284,7 +8284,7 @@ defmodule BrandoAdmin.Components.Form do
     socket =
       socket
       |> assign(:working_copy, working_copy["revision"])
-      |> SharedText.open_copy(revision, working_copy)
+      |> SharedText.open_copy(revision, restore_params(socket, revision), working_copy)
       |> join_text()
       |> show_revision(revision)
       |> revised_fields(revised_changeset(socket, revision))
@@ -8588,7 +8588,7 @@ defmodule BrandoAdmin.Components.Form do
       if working_copy,
         do:
           socket
-          |> SharedText.open_copy(revision_entry, working_copy)
+          |> SharedText.open_copy(revision_entry, restore_params(socket, revision_entry), working_copy)
           |> assign(:working_copy, working_copy["revision"])
           |> join_text()
           |> put_revision_locked_values(revised),
@@ -8670,9 +8670,13 @@ defmodule BrandoAdmin.Components.Form do
   # The revision a recovered working copy is of, cast onto the entry
   defp revised_changeset(_socket, nil), do: nil
 
-  defp revised_changeset(%{assigns: %{schema: schema, entry: entry, current_user: user} = assigns}, revision_entry),
-    do:
-      schema.changeset(entry, Brando.Revisions.restore_params(revision_entry, entry, user, assigns.form_blueprint), user)
+  defp revised_changeset(%{assigns: %{schema: schema, entry: entry, current_user: user}} = socket, revision_entry),
+    do: schema.changeset(entry, restore_params(socket, revision_entry), user)
+
+  defp restore_params(_socket, nil), do: nil
+
+  defp restore_params(%{assigns: %{entry: entry, current_user: user, form_blueprint: blueprint}}, revision_entry),
+    do: Brando.Revisions.restore_params(revision_entry, entry, user, blueprint)
 
   # A recovered working copy's locked fields are the revision's, as its
   # locked values are (`put_revision_locked_values/2`): the copy holds what

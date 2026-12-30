@@ -542,10 +542,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   def handle_event("activate_revision", %{"value" => revision_number}, socket) do
     # `set_entry_to_revision/5` restores these colours empty, and what is
     # locked for the user not at all
-    document = document(socket, revision_number)
-    {cleared, locked} = left_out(socket, document)
+    {cleared, locked} = left_out(socket, document(socket, revision_number))
 
-    case restore(socket, revision_number, document) do
+    case restore(socket, revision_number) do
       {:ok, new_entry} ->
         send_update(BrandoAdmin.Components.Form,
           id: socket.assigns.form_id,
@@ -578,14 +577,14 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   # Postgres cancelled the restore to break a wait on the same rows (an
   # editor's save, a release apply moving values in the entry's blocks). The
   # restore is one transaction: nothing was written
-  defp restore(socket, revision_number, document) do
+  defp restore(socket, revision_number) do
     Brando.Revisions.set_entry_to_revision(
       entry_schema(socket),
       socket.assigns.entry_id,
       revision_number,
       socket.assigns.current_user,
       form: socket.assigns.form_blueprint,
-      replaced: SharedText.replaced_by(socket.assigns.form_id, document)
+      replaced: SharedText.replaced_by(socket.assigns.form_id)
     )
   rescue
     error in Postgrex.Error ->

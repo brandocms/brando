@@ -147,6 +147,15 @@ defmodule Brando.EntryDocumentTest do
       # A text has no field for what a picture is described with
       assert EntryDocument.says?(story, ["refs", {"uid", uid}, "data", "data", "alt"])
 
+      # The params that restore a version have all that is written
+      params = %{title: "Then", items: [%{"id" => one.id, "label" => "A"}], author: %{id: 1, name: "Ada"}}
+
+      for said <- [[:title], item.(one, [:label]), item.(two, [:link]), [:author, {:id, "2"}, :name]],
+          do: assert({said, EntryDocument.says?(params, said)} == {said, true})
+
+      for unsaid <- [[:unpublish_at], item.(one, [:link]), [:author, {:id, "1"}, :links]],
+          do: assert({unsaid, EntryDocument.says?(params, unsaid)} == {unsaid, false})
+
       # A revision that is gone lacks nothing
       assert EntryDocument.says?(nil, [:subtitle])
     end

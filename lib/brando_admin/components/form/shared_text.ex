@@ -74,16 +74,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   The copy keeps which operations of the entry's session it replaced
   (`:replaced`): the ones this editor had seen in the entry's fields, and the
   ones the blocks held. Its save settles those there too, and leaves what others
-  have done since. What `revision` says nothing of (`EntryDocument.says?/2`) is
-  the entry's in the copy too, and what is unsaved there isn't replaced, whoever
-  it is of: a field, a list or a block field, and a field in a row or a block. An
-  operation on several fields of a block stays when the revision lacks one of
-  them. A recovery copy of a working copy names the operations, so the
+  have done since. What the copy leaves as the entry has it isn't replaced, whoever
+  has unsaved work there: a field, a list or a field in a row that is not in
+  `params`, which restore the revision (`Brando.Revisions.restore_params/4`), and a
+  block field or a field in a block that `revision` says nothing of
+  (`EntryDocument.says?/2`). An operation on several fields of a block stays when
+  the revision lacks one of them. A recovery copy of a working copy names the operations, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
   A server restart moves it for the blocks: another editor's page sends its
   changes again as new operations, which the copy did not replace.
   """
-  def open_copy(socket, revision, copy \\ nil) do
+  def open_copy(socket, revision, params, copy \\ nil) do
     seen =
       cond do
         copy -> seen(socket, &(Brando.Drafts.checksum(&1) in (copy["replaced"] || [])))
@@ -91,16 +92,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         true -> seen(socket, fn _operation -> true end)
       end
 
-    socket |> detach() |> assign(replaced: replaced(seen, revision), private_session: "copy-" <> Ecto.UUID.generate())
+    socket
+    |> detach()
+    |> assign(replaced: replaced(seen, revision, params), private_session: "copy-" <> Ecto.UUID.generate())
   end
 
   @doc """
-  What `revision` replaces in the entry's session when it is activated while the
-  form `form_id` shows a working copy, of it or of another one. `nil` when the
-  form shows none.
+  What a revision replaces in the entry's session when it is activated while the
+  form `form_id` shows a working copy, of it or of another one: a function of the
+  revision and the params that restore it. `nil` when the form shows none.
   """
-  def replaced_by(form_id, revision) do
-    with %{seen: seen} <- Process.get({__MODULE__, form_id})[:replaced], do: replaced(seen, revision)
+  def replaced_by(form_id) do
+    with %{seen: seen} <- Process.get({__MODULE__, form_id})[:replaced], do: &replaced(seen, &1, &2)
   end
 
   @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
@@ -119,7 +122,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     session = EditSession.whereis(EditSession.ref_for(assigns.entry))
     fields = if copy?(socket), do: session_operations(session), else: operations(socket)
     names = fields |> Registers.registers() |> Registers.names()
-    address = fn key -> if is_row_key(key), do: Registers.address(key, names), else: [Entry.parent(key)] end
 
     blocks =
       for %{name: field} <- assigns.form_blueprint.blocks,
@@ -127,26 +129,36 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           seen?.(id),
           do: {id, :"entry_#{field}", uid, address}
 
-    %{
-      fields: for({key, %{operation: operation}} <- fields, seen?.(operation), do: {key, address.(key), operation}),
-      blocks: blocks
-    }
+    fields =
+      for {key, %{operation: operation} = held} <- fields,
+          seen?.(operation),
+          do: {key, address(key, held, names), operation}
+
+    %{fields: fields, blocks: blocks}
   end
 
-  defp replaced(seen, revision) do
-    says? = &EntryDocument.says?(revision, &1)
+  # An input that this editor may not have goes by a name that no row has: the
+  # copy replaces what is in it with the row alone
+  defp address(key, %{withheld?: true}, names),
+    do: key |> Registers.address(names) |> List.replace_at(-1, :withheld)
+
+  defp address(key, _held, names) when is_row_key(key), do: Registers.address(key, names)
+  defp address(key, _held, _names), do: [Entry.parent(key)]
+
+  defp replaced(seen, revision, params) do
     fields = for {_id, field, _uid, _address} <- seen.blocks, uniq: true, do: field
     blocks = Map.new(fields, &{&1, BlockIdentity.index(revision && Map.get(revision, &1))})
 
     unsaid =
       for {id, field, uid, address} <- seen.blocks,
-          not (says?.([field]) and EntryDocument.says?(blocks[field][uid], address)),
+          not (EntryDocument.says?(revision, [field]) and EntryDocument.says?(blocks[field][uid], address)),
           into: MapSet.new(),
           do: id
 
     %{
       seen: seen,
-      fields: for({key, address, operation} <- seen.fields, says?.(address), into: %{}, do: {key, operation}),
+      fields:
+        Map.new(for({key, address, operation} <- seen.fields, EntryDocument.says?(params, address), do: {key, operation})),
       blocks: for({id, _, _, _} <- seen.blocks, id not in unsaid, into: MapSet.new(), do: id)
     }
   end
