@@ -1138,6 +1138,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       state = apply_all(before, [{{:delete, "n"}, by(@ann, 2)}])
       assert stored(rows, state, @ann) == %{}
     end
+
+    test "are for their author to look at when they are in one that the author took out after that" do
+      rows = [entry_block("p", 1, type: :container, children: [block("k", 30, [])]), entry_block("q", 2)]
+      typed = {{:set_field, "k", ["description"], "Ann", nil}, by(@ann)}
+      new = {{:insert_child, "p", "n", 0, %{"uid" => "n", "type" => "module"}}, by(@ann)}
+
+      for {work, uid} <- [{typed, "k"}, {new, "n"}] do
+        state = state(rows, [work, {{:delete, uid}, by(@bob)}, {{:delete, "p"}, by(@ann, 2)}])
+        assert {%{order: ["q"]}, [^uid]} = rows |> stored(state, @ann) |> again(rows)
+      end
+    end
   end
 
   @tag :capture_log

@@ -765,8 +765,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         for({uid, %{"fields" => fields}} <- there, do: {uid, %{"fields" => fields}, &field_ops(fields, uid, &1, ctx)}) ++
         for {uid, value} <- removed, do: {uid, value, &removal_ops(value, uid, &1, ctx)}
 
-    {ops, {left, _now}} = Enum.flat_map_reduce(steps, {%{}, now}, &make/2)
-    {ops, Map.new(left, fn {uid, left} -> {uid, values[uid] |> Map.take(["module"]) |> Map.merge(left)} end)}
+    {ops, {left, now}} = Enum.flat_map_reduce(steps, {%{}, now}, &make/2)
+    # A block somebody else had taken out can be in one its author took out later
+    lost = for {uid, value} <- there, not Ops.known?(now, uid), into: %{}, do: {uid, value}
+    left = Map.new(left, fn {uid, left} -> {uid, values[uid] |> Map.take(["module"]) |> Map.merge(left)} end)
+    {ops, Map.merge(left, lost)}
   end
 
   @doc "The addresses of what `restore_parts/4` made of `values`, for `Brando.EditSession.restored/3`."
