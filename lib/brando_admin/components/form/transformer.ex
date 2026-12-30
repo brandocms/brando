@@ -642,18 +642,20 @@ defmodule BrandoAdmin.Components.Form.Transformer do
             show={@editing_dom_id != nil}
             close={JS.push("close_entry", target: @myself)}
           >
-            <.item_fields
-              :if={@editing_item}
-              item={@editing_item}
-              subform={@subform}
-              image_field={@image_field}
-              video_field={@video_field}
-              relation_module={@relation_module}
-              myself={@myself}
-              form_id={@form_id}
-              relation_key={@relation_key}
-              current_user={@current_user}
-            />
+            <%!-- Outside its card, so an upload finds the row's key here --%>
+            <div :if={@editing_item} data-row-key={@editing_item.key}>
+              <.item_fields
+                item={@editing_item}
+                subform={@subform}
+                image_field={@image_field}
+                video_field={@video_field}
+                relation_module={@relation_module}
+                myself={@myself}
+                form_id={@form_id}
+                relation_key={@relation_key}
+                current_user={@current_user}
+              />
+            </div>
           </Content.modal>
         </div>
       </Primitives.field_base>

@@ -989,22 +989,44 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       assert stored_pictures(one) == [{quay.id, "First"}, {reef.id, nil}]
     end
 
-    test "on a transformer's card is the same gallery", c do
-      [quay, ferry, _] = c.images
-      a = open_tour(c.conns.a, c.tour, "cards")
-      b = open_tour(c.conns.b, c.tour)
-      [one | _] = stops(c.tour)
-      pick(a, quay, trigger(a, one))
-      await(fn -> at(b, 0) == [{quay.id, nil}] end)
-      deliver(a, "u1", ferry, %{"path" => ["stops"], "row_key" => "id-#{one.id}"})
-      await(fn -> at(b, 0) == [{quay.id, nil}, {ferry.id, nil}] end)
-      [first, _] = keys(b, trigger(b, one))
-      alt(a, first, "On the card", trigger(a, one))
-      await(fn -> hd(at(b, 0)) == {quay.id, "On the card"} end)
-      move(b, Enum.reverse(keys(b, trigger(b, one))), trigger(b, one))
-      await(fn -> keys(a, trigger(a, one)) == keys(b, trigger(b, one)) end)
-      save_cards(a)
-      assert stored_pictures(Repo.reload!(one)) == [{ferry.id, nil}, {quay.id, "On the card"}]
+    for form <- ["cards", "grid_cards"] do
+      @tag form: form
+      test "on a transformer's card is the same gallery (#{form})", c do
+        [quay, ferry, _] = c.images
+        a = open_tour(c.conns.a, c.tour, c.form)
+        b = open_tour(c.conns.b, c.tour)
+        [one | _] = stops(c.tour)
+        if c.form == "grid_cards", do: open_card(a, one)
+        pick(a, quay, trigger(a, one))
+        await(fn -> at(b, 0) == [{quay.id, nil}] end)
+        deliver(a, "u1", ferry, upload_target(a, trigger(a, one)))
+        await(fn -> at(b, 0) == [{quay.id, nil}, {ferry.id, nil}] end)
+        [first, _] = keys(b, trigger(b, one))
+        alt(a, first, "On the card", trigger(a, one))
+        await(fn -> hd(at(b, 0)) == {quay.id, "On the card"} end)
+        move(b, Enum.reverse(keys(b, trigger(b, one))), trigger(b, one))
+        await(fn -> keys(a, trigger(a, one)) == keys(b, trigger(b, one)) end)
+        save_cards(a)
+        assert stored_pictures(Repo.reload!(one)) == [{ferry.id, nil}, {quay.id, "On the card"}]
+      end
+    end
+
+    defp open_card(view, %{id: id}) do
+      view |> element("#transformer-item-#{id} button[phx-click*=toggle_entry]") |> render_click()
+      settle(view)
+    end
+
+    # Where the browser says an upload goes (`UploadTrigger.uploadTarget`)
+    defp upload_target(view, trigger) do
+      page = view |> render() |> Floki.parse_document!()
+      hook = Floki.find(page, trigger)
+      around = for row <- Floki.find(page, "[data-row-key]"), Floki.find(row, trigger) != [], do: row
+      [path] = Floki.attribute(hook, "data-path")
+
+      key =
+        Enum.concat(Floki.attribute(hook, "data-row-key"), around |> Enum.reverse() |> Floki.attribute("data-row-key"))
+
+      %{"path" => Jason.decode!(path), "row_key" => List.first(key)}
     end
   end
 
