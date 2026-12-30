@@ -1222,6 +1222,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       form = cid_of(b, "#brochure_form-el")
       Process.flag(:trap_exit, true)
       gone = Process.monitor(b.pid)
+      ignore_authority_news(b)
 
       queue_last_events(b, fn push ->
         Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: reader.id))

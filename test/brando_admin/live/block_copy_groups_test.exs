@@ -54,6 +54,7 @@ defmodule BrandoAdmin.BlockCopyGroupsTest do
     @tag event: event
     test "nothing is written once the group may only read (#{event})", c do
       click(c.view, c.uid, "copy_block")
+      ignore_authority_news(c.view)
       Repo.delete_all(from(g in Grant, where: g.group_id == ^c.group.id))
       Process.flag(:trap_exit, true)
       catch_exit(click(c.view, c.uid, c.event))
