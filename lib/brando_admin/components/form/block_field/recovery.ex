@@ -996,24 +996,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     fields
     |> Enum.sort_by(&{&1["taken"] != true, not match?([["refs", "id", _id], _ | _], &1["at"])})
-    |> Enum.map(&{&1, parts(&1, shown, twins)})
+    |> Enum.map(&{&1, &1 |> as_listed() |> parts(shown, twins)})
   end
 
   defp parts(field, shown, twins) do
     case place(field, shown) do
       {:new, [{"refs", id}]} when is_map_key(twins, id) -> in_twin(field, twins[id])
       {:new, at} -> if field["part"] != true, do: [Map.merge(field, %{"at" => at, "new" => true})]
-      {:there, at} -> [%{field | "at" => at, "value" => of_twins(at, field["value"], twins)}]
+      {:there, at} -> [as_named(%{field | "at" => at}, List.wrap(saved_part(shown, at)), twins)]
       nil -> nil
     end
   end
 
-  defp of_twins(["refs"], [_ | _] = refs, twins) do
-    twins = Map.new(twins, fn {id, twin} -> {id, Ops.identity_only(twin, "refs")} end)
-    refs |> Enum.map(&Map.get(twins, Ops.row_key(&1, "refs"), &1)) |> Enum.uniq()
+  # The rows of a list by the names they have there
+  defp as_named(%{"was" => _, "at" => at, "value" => rows} = part, there, twins) do
+    key = List.last(at)
+    one = fn row -> twins[Ops.row_key(row, key)] || Enum.find(there, &Ops.same_row?(&1, row, key)) || row end
+    named = for row <- List.wrap(rows), uniq: true, do: Map.merge(row, row |> one.() |> Ops.identity_only(key))
+    %{part | "value" => named}
   end
 
-  defp of_twins(_at, value, _twins), do: value
+  defp as_named(part, _there, _twins), do: part
+
+  # Rows that can't be told apart are one value
+  defp as_listed(%{"at" => at, "value" => rows} = field),
+    do: if(rows in [nil, []] or row_names(rows, at) != nil, do: field, else: Map.delete(field, "was"))
 
   # What was typed in a ref that was added goes in the one the block has by then, as
   # it does while both are open (`Ops`)
@@ -1147,16 +1154,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       placed
       |> Enum.reverse()
       |> Enum.reduce({[], []}, fn {field, parts}, {missing, since} ->
-        there? = parts != nil and Enum.all?(parts, &(&1["at"] in since or part_there?(as_listed(&1), shown, since, set)))
+        there? = parts != nil and Enum.all?(parts, &(&1["at"] in since or part_there?(&1, shown, since, set)))
         {if(there?, do: missing, else: [field | missing]), set_at([{field, parts}]) ++ since}
       end)
 
     missing
   end
-
-  # Rows that can't be told apart are one value
-  defp as_listed(%{"at" => at, "value" => rows} = part),
-    do: if(rows in [nil, []] or row_names(rows, at) != nil, do: part, else: Map.delete(part, "was"))
 
   defp part_there?(%{"new" => true}, _shown, _since, _touched), do: false
 
@@ -1260,12 +1263,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       end)
 
     # Refs are drawn in the order of their module
-    order =
-      if key == "refs" or was == found,
-        do: [],
-        else: [{address, {:order, Enum.map(was, &Ops.identity_only(&1, key)), now}}]
-
-    others ++ order ++ for(row <- there, row not in found, do: {step.(row), :only_there})
+    order = {address, {:order, Enum.map(was, &Ops.identity_only(&1, key)), now}}
+    others = if key == "refs" or was == found, do: others, else: others ++ [order]
+    others ++ for(row <- there, row not in found, do: {step.(row), :only_there})
   end
 
   defp one_there(row, there, key) do

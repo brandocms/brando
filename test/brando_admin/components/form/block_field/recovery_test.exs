@@ -1128,6 +1128,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [_] = List.wrap(back.diffs["n"]["block"]["refs"] || [:saved])
     end
 
+    # As the ones of a revision that was open as a working copy
+    test "go in the saved ones they have the names of", c do
+      data = %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "Since"}}
+      rows = c.rows ++ [entry_block("b", 3, refs: [%Ref{id: 8, uid: "body-1", name: "body", data: data}])]
+
+      ref = %{
+        "id" => nil,
+        "uid" => "body-1",
+        "name" => "body",
+        "data" => %{"type" => "text", "data" => %{"text" => "Before"}}
+      }
+
+      fields = [
+        %{"at" => [["refs", "uid", "body-1"]], "value" => ref, "base" => nil, "typed" => []},
+        %{
+          "at" => ["refs"],
+          "value" => [Map.take(ref, ~w(id uid))],
+          "was" => [%{"id" => 8, "uid" => "body-1"}],
+          "base" => nil
+        }
+      ]
+
+      {back, []} = again(%{"b" => %{"fields" => fields}}, rows)
+      assert [%{"id" => 8, "data" => %{"data" => %{"text" => "Before"}}}] = back.diffs["b"]["block"]["refs"]
+    end
+
     test "leave their author what they typed last in the refs of one name", c do
       ref = &%{"uid" => &1, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => &2}}}
 
