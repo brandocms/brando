@@ -109,10 +109,13 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     type_title(c.a, "Kept")
     describe(c.b, "two", "By Bob, after")
 
-    in_update(c.a, fn changeset ->
-      # typed while the save runs
+    in_context(c.a, &without(&1, "three", [:description]))
+
+    # typed while the save runs. Its transaction is done by then: until it is, no
+    # other page can read
+    giving_back(c.a, fn article ->
       describe(c.b, "one", "By Bob meanwhile")
-      update_in(changeset.changes.entry_blocks, &without(&1, "three", [:description]))
+      article
     end)
 
     save(c.a)
