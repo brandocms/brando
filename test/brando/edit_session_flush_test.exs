@@ -151,6 +151,20 @@ defmodule Brando.EditSession.FlushTest do
     assert stored(ref, alice) == %{["title"] => %{"title" => "ABC"}}
   end
 
+  test "nobody hears that all is stored while more of theirs has come, which the database may not hold", ctx do
+    %{page: page, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    run(ann, fn -> type(session, :title, "Alice") end)
+    writer = QueryPause.await(pause)
+    run(ann, fn -> type(session, :uri, "Bad" <> <<0>>) end)
+    QueryPause.resume(pause, writer)
+
+    assert_receive {:told, ^ann, %{status: :failed}}
+    refute_received {:told, ^ann, %{status: :stored}}
+    assert stored_edits(alice) == %{["title"] => %{"title" => "Alice"}}
+  end
+
   test "a saved edit is emptied, its draft closed, and the next edit starts another", ctx do
     %{page: page, ref: ref, alice: alice} = ctx
     {ann, session} = editor(page, alice)

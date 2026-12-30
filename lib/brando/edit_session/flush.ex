@@ -456,7 +456,9 @@ defmodule Brando.EditSession.Flush do
 
     # What waits for a try of its own had no flush here
     unwritten = delayed(session) ++ for {account, outcome, _} <- outcomes, outcome != :stored, do: account
-    written = for {account, :stored, _} <- outcomes, do: account
+    # Nor is all of an account's stored when more has come since
+    now = Recovery.number(state, work(session))
+    written = for {account, :stored, _} <- outcomes, not Recovery.unwritten?(now, account), do: account
     session = cover(session, covers, &(&1 not in unwritten), written)
 
     for outcome <- outcomes, do: tell_outcome(session, outcome)
