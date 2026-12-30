@@ -336,6 +336,37 @@ defmodule Brando.EditSession.FlushTest do
     assert_receive {:told, ^ann, %{status: :stored}}
   end
 
+  test "a session whose account has nothing left to write after a failure rests", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+
+    run(ann, fn ->
+      base = Ops.new([])
+      {:ok, _} = EditSession.join(ref, :blocks, {base, base}, user_id: alice.id, form: :default)
+    end)
+
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    insert = &{:insert, "n", 0, %{"block" => %{"uid" => "n", "type" => "module", "refs" => &1}}}
+    run(ann, fn -> EditSession.submit(session, :blocks, insert.([]), 1) end)
+    writer = QueryPause.await(pause)
+    %{recovery: %{job: %{task: %{ref: write}}}} = :sys.get_state(session)
+    :sys.suspend(session)
+    send(session, {write, :failed})
+    # By the time it is tried again its copy can't be made
+    run(ann, fn ->
+      EditSession.submit(session, :blocks, {:delete, "n"}, 2)
+      EditSession.submit(session, :blocks, insert.([%{"name" => "body"} | "not a row"]), 3)
+    end)
+
+    :sys.resume(session)
+    assert EditSession.flush(session) == :error
+    monitor = Process.monitor(writer)
+    QueryPause.resume(pause, writer)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+    assert %{recovery: %{timer: nil, delays: delays}} = :sys.get_state(session)
+    assert delays == %{}
+  end
+
   test "work on an entry that is gone is refused for good, and the session stops", %{page: page, alice: alice} do
     {ann, session} = editor(page, alice)
     monitor = Process.monitor(session)
@@ -376,6 +407,27 @@ defmodule Brando.EditSession.FlushTest do
     assert %{status: :moved, next_id: next} = Repo.get(RecoveryDraft, first)
     assert %{id: ^next} = EditSession.draft(pid)
     assert Enum.count(drafts(bob), &(&1.status == :open)) == 1
+  end
+
+  # The entry's session goes on from a new entry's while that one still has
+  # something to write, which the form took along
+  test "a session whose work another went on with starts no draft of its own for it", ctx do
+    %{page: page, ref: ref, alice: alice} = ctx
+    {ann, session} = editor(page, alice)
+    run(ann, fn -> type(session, :title, "Alice") end)
+    stored(ref, alice)
+    %{writer: writer} = run(ann, fn -> EditSession.draft(session) end)
+    held = EditSession.text(session, :operations)
+
+    opts = [user_id: alice.id, form: :default, held: held, recovery: %{header: header(page), before: writer}]
+    {:ok, next, _, _} = EditSession.join_text(EditSession.ref(Page, "next-#{page.id}"), opts)
+    :ok = EditSession.flush(next)
+    run(ann, fn -> type(session, :uri, "taken along") end)
+    EditSession.flush(session)
+
+    assert [%{id: id}] = alice |> drafts() |> Enum.filter(&(&1.status == :open))
+    assert id == EditSession.draft(next).id
+    assert stored_edits(alice) == %{["title"] => %{"title" => "Alice"}}
   end
 
   test "work the new session doesn't have stays on offer in the old draft", ctx do

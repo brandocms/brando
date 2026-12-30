@@ -17,7 +17,8 @@ defmodule Brando.EditSession.Flush do
 
   A session that replaces one that died, or that a new entry's first save
   leads to, goes on from the drafts of the one before it: its first flush
-  takes them (`Brando.Drafts.Store.take_over/2`).
+  takes them (`Brando.Drafts.Store.take_over/2`). What that one still has is in
+  the forms that went on, so it writes nothing after that.
 
   This is a part of the session's state (`session.recovery`), and a session no
   form has joined with a place to store in (`open/2`) writes nothing.
@@ -34,6 +35,7 @@ defmodule Brando.EditSession.Flush do
   require Logger
 
   @tasks Brando.EditSession.Tasks
+  @registry Brando.EditSession.Registry
 
   defstruct header: nil,
             state: nil,
@@ -100,6 +102,8 @@ defmodule Brando.EditSession.Flush do
   def open(session, %{recovery: %{header: %{} = header} = opts} = client) do
     recovery = session.recovery
     before = List.wrap(opts[:before]) -- [recovery.state.writer]
+    # For the one before, if it is still there (`result/3`)
+    for writer <- before, do: Registry.register(@registry, {:goes_on_from, writer}, nil)
 
     put(session, %{
       recovery
@@ -376,7 +380,9 @@ defmodule Brando.EditSession.Flush do
   defp write(session) do
     later = delayed(session)
     {flushes, state} = plan(session, later)
-    session = session |> put(%{session.recovery | state: state}) |> tell_unread()
+    # One whose time has come and has nothing left to write waits for nothing
+    delays = Map.take(session.recovery.delays, later ++ Enum.map(flushes, & &1.account))
+    session = session |> put(%{session.recovery | state: state, delays: delays}) |> tell_unread()
     covers = session.recovery.received
 
     if flushes == [],
@@ -487,7 +493,7 @@ defmodule Brando.EditSession.Flush do
   defp written(session, {:store, flushes}, results, covers) do
     {outcomes, state} =
       Enum.map_reduce(flushes, session.recovery.state, fn flush, state ->
-        result = if is_map(results), do: Map.fetch!(results, flush.draft.id), else: {:error, :failed}
+        result = result(session, flush, results)
         {outcome, state} = Recovery.done(state, flush, result)
         {{flush.account, outcome, result}, state}
       end)
@@ -512,6 +518,20 @@ defmodule Brando.EditSession.Flush do
       do: start(session),
       else: settled(session)
   end
+
+  defp result(session, flush, results) when is_map(results) do
+    case Map.fetch!(results, flush.draft.id) do
+      {:error, reason} when reason in [:closed, :taken] ->
+        {:error, if(gone_on_from?(session.recovery.state.writer), do: :gone_on_from, else: reason)}
+
+      result ->
+        result
+    end
+  end
+
+  defp result(_session, _flush, _failed), do: {:error, :failed}
+
+  defp gone_on_from?(writer), do: Registry.lookup(@registry, {:goes_on_from, writer}) != []
 
   defp tell_outcome(session, {account, outcome, result}) do
     case {outcome, result} do
@@ -574,8 +594,7 @@ defmodule Brando.EditSession.Flush do
   end
 
   defp finished(session, {:store, flushes}, results) do
-    result = &if(is_map(results), do: results[&1.draft.id], else: {:error, :failed})
-    state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, result.(&1)), 1))
+    state = Enum.reduce(flushes, session.recovery.state, &elem(Recovery.done(&2, &1, result(session, &1, results)), 1))
     put(session, %{session.recovery | state: state, job: nil})
   end
 
