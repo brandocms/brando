@@ -783,6 +783,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert Task.await(task) == [x1, x2, y]
     end
 
+    # Refs two editors took from the module at once: each made rows of its own
+    test "the last to arrive stays of the refs two editors added with one name" do
+      ref = &%{"uid" => &1, "name" => &2}
+      [body, more] = [ref.("body", "body"), ref.("more", "more")]
+      set = &{:set_field, "b", ["block", "refs"], {:list, [body, more], &1}, nil}
+
+      merged = fn mine, theirs ->
+        state = base_rows() |> apply!(set.(theirs)) |> apply!(set.(mine))
+        Enum.map(state.diffs["b"]["block"]["refs"], & &1["uid"])
+      end
+
+      # Both reset them all, or one of them only its own
+      theirs = [ref.("body-1", "body"), ref.("more-1", "more")]
+      assert merged.([ref.("body-2", "body"), ref.("more-2", "more")], theirs) == ["body-2", "more-2"]
+      assert Enum.sort(merged.([ref.("body-2", "body"), more], theirs)) == ["body-2", "more-1"]
+      assert merged.([body, ref.("more-2", "more")], [ref.("body-1", "body"), more]) == ["body-1", "more-2"]
+
+      # A name the module has twice, and one a stored ref has
+      twice = fn n -> [body, more | for(i <- 1..2, do: ref.("extra-#{n}-#{i}", "extra"))] end
+      assert merged.(twice.(2), twice.(1)) == ["body", "more", "extra-2-1", "extra-2-2"]
+      assert merged.([body, more, ref.("body-2", "body")], [body, more]) == ["body", "more", "body-2"]
+    end
+
+    test "a change in a new ref that another's took the place of goes into the one of its name" do
+      typed = fn identity ->
+        names = [Map.new([identity]) |> Map.put("name", "body"), %{"id" => 6, "name" => "more"}]
+        {:set_field, "b", ["block", {:at, "refs", identity, names}, "description"], "typed", nil}
+      end
+
+      reset = {:list, [%{"id" => 5}, %{"id" => 6}], [%{"uid" => "body-2", "name" => "body"}]}
+      state = apply!(base_rows(), {:set_field, "b", ["block", "refs"], reset, nil})
+
+      assert apply!(state, typed.({"uid", "body-1"})).diffs["b"]["block"]["refs"] ==
+               [%{"uid" => "body-2", "name" => "body", "description" => "typed"}]
+
+      # What a saved one held is what the reset discards
+      assert apply!(state, typed.({"id", 5})) == state
+
+      # The names are not a change of their own
+      assert apply!(base_rows(), typed.({"id", 5})).diffs["b"]["block"]["refs"] ==
+               [%{"id" => 5, "description" => "typed"}, %{"id" => 6}]
+    end
+
     test "a rejoin merges a 200-row table quickly" do
       base = table_base(1..200)
       rows = for id <- 1..200, do: %{"id" => id, "cols" => "saved #{id}"}

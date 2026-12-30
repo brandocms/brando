@@ -1,0 +1,1 @@
+- With group authorization, admin pages open faster: a permission check no longer goes through every content type of the installation, which the menu made it do for each of its items.

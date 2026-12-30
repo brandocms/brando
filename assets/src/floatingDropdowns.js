@@ -11,14 +11,17 @@ const menus = [
   '.gallery-object-action-dropdown',
 ].join(', ')
 
-export function positionDropdown(trigger, menu, { placement = 'bottom-end', onHidden } = {}) {
+// `overlap` lets a tall panel cover its trigger where it fits on neither side.
+// `onHidden`, called when the trigger has left the screen, closes the menu, or
+// returns true for one that stays
+export function positionDropdown(trigger, menu, { placement = 'bottom-end', onHidden, overlap = false } = {}) {
   const update = async () => {
     const { x, y, middlewareData } = await computePosition(trigger, menu, {
       strategy: 'fixed', placement,
-      middleware: [offset(5), flip(), shift({ padding: 8 }), hide()],
+      middleware: [offset(5), flip(), shift({ padding: 8, crossAxis: overlap }), hide()],
     })
     if (!menu.matches(':popover-open')) return
-    if (middlewareData.hide?.referenceHidden) return onHidden?.()
+    if (middlewareData.hide?.referenceHidden && !onHidden?.()) return
     // Existing menu styles have their own top/right rules, sometimes inside
     // deeply nested editor selectors. Position belongs to this layer alone.
     menu.style.setProperty('left', `${x}px`, 'important')

@@ -271,7 +271,7 @@ defmodule Brando.Cache do
   """
   @decorate span("brando.cache.reload_all")
   def reload_all do
-    Cachex.clear(:query)
+    Brando.Cache.Query.refresh_node_cache({:clear, :all})
     reload_site_caches()
   end
 

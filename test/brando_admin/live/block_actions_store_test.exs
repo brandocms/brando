@@ -4,7 +4,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   # page (`unmount_block/2`).
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1, rows: 1]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, rows: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
@@ -354,12 +354,15 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     test = self()
     handler = {__MODULE__, make_ref()}
 
+    # Every block of every open form is told of a module that is updated, by
+    # another test too
     :telemetry.attach(
       handler,
       [:phoenix, :live_component, :update, :start],
       fn _event, _measurements, %{component: component, assigns_sockets: updates}, _config ->
-        if self() == view.pid and component == BrandoAdmin.Components.Form.Block,
-          do: for({assigns, _socket} <- updates, do: send(test, {:updated, assigns.id}))
+        if self() == view.pid and component == BrandoAdmin.Components.Form.Block do
+          for {assigns, _socket} <- updates, assigns[:event] != "module_updated", do: send(test, {:updated, assigns.id})
+        end
       end,
       nil
     )
@@ -973,6 +976,119 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
+  for level <- [:root, :child], shared <- [true, false] do
+    @tag level: level, shared: shared
+    test "refs taken from the module again are a #{level}'s own, shared text #{if shared, do: "on", else: "off"}", c do
+      refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "More"}})]
+      module = Fixtures.module!(c.current_user, "Two texts", "{% ref refs.body %}{% ref refs.more %}", refs: refs)
+
+      [fetched, one, all] =
+        for sequence <- 2..4 do
+          params = %{"module_id" => module.id, "refs" => [text_params("<p>Body</p>")]}
+
+          if c.level == :root,
+            do: insert_root!(c.current_user, c.page, sequence, Map.put(params, "uid", uid())).uid,
+            else: c |> in_container!(params) |> elem(1)
+        end
+
+      view = open(c)
+      ask = fn uid, event, params -> view |> with_target(block_cid(view, uid)) |> render_click(event, params) end
+      ask.(fetched, "fetch_missing_refs", %{})
+      ask.(one, "reset_ref", %{"id" => "body"})
+      ask.(all, "reset_refs", %{})
+      save(view)
+
+      texts = fn uid -> Map.new(refs_of(uid), fn {name, ref} -> {name, ref.text} end) end
+      assert texts.(fetched) == %{"body" => "<p>Body</p>", "more" => "More"}
+      assert texts.(one) == %{"body" => "Default"}
+      assert texts.(all) == %{"body" => "Default", "more" => "More"}
+
+      # In the module's order, and the module keeps its own
+      form = if c.level == :root, do: ~w(entry_block block refs), else: ~w(child_block refs)
+      shown = c |> open() |> render() |> form_params("##{hd(form)}_form-#{all}") |> get_in(form)
+      assert for(index <- ~w(0 1), do: get_in(shown, [index | ~w(data data text)])) == ~w(Default More)
+      assert Repo.preload(module, :refs, force: true).refs == module.refs
+    end
+  end
+
+  for level <- [:root, :child], event <- ["reset_refs", "fetch_missing_refs"] do
+    @tag level: level, event: event
+    test "a #{level} has each ref once when two editors ask for #{event} at once", c do
+      refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "More"}})]
+      module = Fixtures.module!(c.current_user, "Two texts", "{% ref refs.body %}{% ref refs.more %}", refs: refs)
+      params = %{"module_id" => module.id, "refs" => [text_params("<p>Body</p>")]}
+
+      uid =
+        if c.level == :root,
+          do: insert_root!(c.current_user, c.page, 2, Map.put(params, "uid", uid())).uid,
+          else: c |> in_container!(params) |> elem(1)
+
+      views = for c <- [c, colleague(c)], do: open(c)
+      ask = fn view -> view |> with_target(block_cid(view, uid)) |> render_click(c.event, %{}) end
+      in_order(c.page, for(view <- views, do: fn -> ask.(view) end))
+      # Each has heard of the other's by then
+      for view <- views, do: in_session(view, c) && settle(view)
+
+      form = if c.level == :root, do: ~w(entry_block block refs), else: ~w(child_block refs)
+
+      shown = fn view -> view |> render() |> form_params("##{hd(form)}_form-#{uid}") |> get_in(form) |> map_size() end
+      for view <- views, do: await(fn -> shown.(view) == 2 end)
+      save(hd(views))
+
+      names = for ref <- Repo.preload(Repo.get_by!(Block, uid: uid), :refs).refs, do: ref.name
+      assert Enum.sort(names) == ~w(body more)
+    end
+  end
+
+  for level <- [:root, :child] do
+    @tag level: level
+    test "a text typed in a #{level}'s ref stays when another editor's reset has replaced the ref", c do
+      module = Fixtures.module!(c.current_user, "Text", "{% ref refs.body %}", refs: [body_ref()])
+      params = %{"module_id" => module.id, "refs" => [text_params("<p>Body</p>")]}
+
+      uid =
+        if c.level == :root,
+          do: insert_root!(c.current_user, c.page, 2, Map.put(params, "uid", uid())).uid,
+          else: c |> in_container!(params) |> elem(1)
+
+      [view, other] = for c <- [c, colleague(c)], do: open(c)
+      reset = fn view -> view |> with_target(block_cid(view, uid)) |> render_click("reset_refs", %{}) end
+      form = if c.level == :root, do: ~w(entry_block block refs), else: ~w(child_block refs)
+      type = fn -> set(view, uid, form ++ ~w(0 data data text), "<p>Typed</p>") end
+
+      in_order(c.page, [fn -> reset.(view) end, fn -> reset.(other) end, type])
+      for view <- [view, other], do: in_session(view, c) && settle(view)
+
+      shown = fn view -> view |> render() |> form_params("##{hd(form)}_form-#{uid}") |> get_in(form) end
+      for view <- [view, other], do: await(fn -> get_in(shown.(view), ~w(0 data data text)) == "<p>Typed</p>" end)
+      assert map_size(shown.(view)) == 1
+
+      save(view)
+
+      assert [%{name: "body", data: %{data: %{text: "<p>Typed</p>"}}}] =
+               Repo.get_by!(Block, uid: uid) |> Ecto.assoc(:refs) |> Repo.all()
+    end
+  end
+
+  for shared <- [true, false] do
+    @tag shared: shared
+    test "a reset discards a saved ref's text for whoever still sends it, shared text #{if shared, do: "on", else: "off"}",
+         c do
+      [view, other] = for c <- [c, colleague(c)], do: open(c)
+      reset = fn -> view |> with_target(block_cid(view, c.uids.last)) |> render_click("reset_refs", %{}) end
+
+      in_order(c.page, [reset, fn -> set(other, c.uids.last, @body, "<p>Discarded</p>") end])
+      for view <- [view, other], do: in_session(view, c) && settle(view)
+
+      shown = fn view -> view |> render() |> form_params("#child_block_form-#{c.uids.last}") |> get_in(@body) end
+      for view <- [view, other], do: await(fn -> shown.(view) == "Default" end)
+
+      save(view)
+      refs = Repo.get_by!(Block, uid: c.uids.last) |> Ecto.assoc(:refs) |> Repo.all()
+      assert for(ref <- refs, do: {ref.name, ref.data.data.text}) == [{"body", "Default"}]
+    end
+  end
+
   describe "a copy's gallery" do
     test "is written by the save that writes the copy, with an image not saved yet", c do
       {box, album, [first, second]} = album!(c, "ref")
@@ -1008,6 +1124,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       {box, album, _images} = album!(c, "var")
       view = open(c)
       click(view, album, "copy_block")
+      ignore_authority_news(view)
       c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
       count = galleries()
 

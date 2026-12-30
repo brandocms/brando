@@ -596,6 +596,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/tours/update/:entry_id/title_only", BrandoAdmin.RowsTest.TourFormLive, :title_only
     live "/brochures/create", BrandoAdmin.RowsTest.BrochureFormLive, :default
     live "/brochures/create/starting", BrandoAdmin.RowsTest.BrochureFormLive, :starting
+    live "/brochures/create/chapters", BrandoAdmin.RowsTest.BrochureFormLive, :chapters
     live "/brochures/update/:entry_id", BrandoAdmin.RowsTest.BrochureFormLive, :default
     live "/brochures/update/:entry_id/custom", BrandoAdmin.RowsTest.BrochureFormLive, :custom
     live "/brochures/update/:entry_id/title_only", BrandoAdmin.RowsTest.BrochureFormLive, :title_only
@@ -604,6 +605,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/brochures/update/:entry_id/conditional", BrandoAdmin.RowsTest.BrochureFormLive, :conditional
     live "/brochures/update/:entry_id/terms", BrandoAdmin.RowsTest.BrochureFormLive, :terms
     live "/brochures/update/:entry_id/nested", BrandoAdmin.RowsTest.BrochureFormLive, :nested
+    live "/brochures/update/:entry_id/chapters", BrandoAdmin.RowsTest.BrochureFormLive, :chapters
     live "/brochures/update/:entry_id/slugs", BrandoAdmin.RowsTest.BrochureFormLive, :slugs
     live "/brochures/update/:entry_id/colors", BrandoAdmin.RowsTest.BrochureFormLive, :colors
     live "/rich-notes/update/:entry_id", BrandoAdmin.RichTextDefaultFormTest.NoteFormLive, :default

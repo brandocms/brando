@@ -480,19 +480,60 @@ defmodule Brando.Content.ProposalsTest do
   describe "stored proposals" do
     # The module went to the trash after the proposal was approved (#3902)
     test "apply of a block whose module is in the trash names the module", c do
-      ops = [%InsertBlock{target: {Page, c.identity.id}, module: c.case_module.id}]
-      assert {:ok, proposal} = Proposals.propose(ops, c.user, summary: "One case")
+      module = module!(c.user, "Quote", "<q></q>", [])
+      ops = [%InsertBlock{target: {Page, c.identity.id}, module: module.id}]
+      assert {:ok, proposal} = Proposals.propose(ops, c.user, summary: "One quote")
       assert {:ok, _} = Proposals.approve(proposal.id, 1, c.user)
       blocks = block_count()
       appended = {:root, length(roots(c.identity, c.user)) + 1}
 
-      Repo.update_all(from(m in Brando.Content.Module, where: m.id == ^c.case_module.id),
-        set: [deleted_at: DateTime.utc_now()]
-      )
+      assert {:ok, _} = Brando.Content.delete_module(module.id, c.user)
 
       assert {:error, message} = Proposals.apply(proposal.id, 1, c.user)
-      assert message == Brando.Content.module_in_trash_message(%{module: c.case_module.name, block: appended})
+      assert message == Brando.Content.module_in_trash_message(%{module: module.name, block: appended})
       assert block_count() == blocks
+    end
+
+    test "approval of one names the block by its place once the proposal is applied", c do
+      [first, second | _] = uids(c.identity, c.user)
+      target = {Page, c.identity.id}
+      box = module!(c.user, "Box", "<div>{{ content }}</div>", multi: true)
+      entry = module!(c.user, "Box entry", "<p></p>", parent_id: box.id)
+      [quote_module, note] = for name <- ~w(Quote Note), do: module!(c.user, name, "<q></q>", [])
+      [other | _] = uids(c.naming, c.user)
+
+      for {ops, module, place} <- [
+            # The first block goes, and the second moves behind the new one
+            {[
+               %InsertBlock{target: target, module: quote_module.id, placement: {:after, second}},
+               %DeleteBlock{target: target, block_uid: first},
+               %MoveBlock{target: target, block_uid: second, placement: :append}
+             ], quote_module, {:root, 1}},
+            {[
+               %InsertBlock{target: target, module: box.id, uid: "new-box", placement: {:before, first}},
+               %InsertBlock{target: target, module: entry.id, parent: "new-box"}
+             ], entry, {:inside, {:root, 1}}},
+            # Behind a copy of the first block, and one from another entry
+            {[
+               %CopyBlock{target: target, block_uid: first, placement: {:before, first}},
+               %CopyBlock{target: {Page, c.naming.id}, block_uid: other, to_target: target, to_field: "blocks"},
+               %InsertBlock{target: target, module: note.id}
+             ], note, {:root, length(roots(c.identity, c.user)) + 3}}
+          ] do
+        assert {:ok, %{problems: []} = proposal} = Proposals.propose(ops, c.user)
+        assert {:ok, _} = Brando.Content.delete_module(module.id, c.user)
+        assert {:error, message} = Proposals.approve(proposal.id, 1, c.user)
+        assert message == Brando.Content.module_in_trash_message(%{module: module.name, block: place})
+      end
+    end
+
+    test "a module with a new version since is named as changed", c do
+      module = module!(c.user, "Quote", "<q></q>", [])
+      assert {:ok, proposal} = Proposals.propose([%InsertBlock{target: {Page, c.identity.id}, module: module.id}], c.user)
+      {:ok, _} = Brando.Content.update_module(module.id, %{version: 7}, c.user)
+
+      assert {:error, message} = Proposals.approve(proposal.id, 1, c.user)
+      assert message =~ "A module changed"
     end
 
     test "apply needs the actor's approval of that exact version", c do

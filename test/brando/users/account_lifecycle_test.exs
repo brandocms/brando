@@ -252,6 +252,7 @@ defmodule Brando.Users.AccountLifecycleTest do
       actor = TestUsers.insert_user(role: :admin)
       target = target(:admin, :deactivate, superuser)
       {:ok, view, _} = live(log_in_user(build_conn(), actor), "/admin/users")
+      ignore_authority_news(view)
       Repo.update_all(from(u in User, where: u.id == ^actor.id), set: [role: :editor])
 
       # The view ends at the lowered role; the test process is linked to it.

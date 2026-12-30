@@ -121,6 +121,71 @@ test('a colour picked just before saving is saved', async ({ page }) => {
   await expect(rows(page).first().locator('input[type="hidden"][name$="[color]"]')).toHaveValue('#5d6b2f')
 })
 
+// It opens over the page, as a short table's frame would cut it off
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 800 }, { width: 800, height: 390 }]) {
+  test(`the colour picker shows whole in the first and the last row at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/admin/projects/clients/create')
+    await syncLV(page)
+    await openInlineFields(page)
+    await addRow(page)
+    await addRow(page)
+
+    for (const [index, hex] of ['#5d6b2f', '#b5532a'].entries()) {
+      const row = rows(page).nth(index)
+      const picker = row.locator('.picker_wrapper')
+      await row.locator('.circle-and-hex').click()
+      await expect(picker).toBeInViewport({ ratio: 1 })
+      await picker.locator('.picker_editor input').fill(hex)
+      await picker.locator('.picker_done button').click()
+      await expect(picker).toBeHidden()
+      await expect(row.locator('input[type="hidden"][name$="[color]"]')).toHaveValue(hex)
+    }
+  })
+}
+
+// A phone's keyboard takes the lower half of the screen, with the swatch in it
+test('the colour picker stays for what is typed in it when a keyboard opens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/admin/projects/clients/create')
+  await syncLV(page)
+  await openInlineFields(page)
+  await addRow(page)
+
+  const row = rows(page).first()
+  const swatch = row.locator('.circle-and-hex')
+  const picker = row.locator('.picker_wrapper')
+  const typed = picker.locator('.picker_editor input')
+  const open = async () => {
+    await page.setViewportSize({ width: 390, height: 800 })
+    await swatch.scrollIntoViewIfNeeded()
+    await swatch.click()
+    await expect(picker).toBeInViewport({ ratio: 1 })
+    await expect(picker).toBeFocused()
+  }
+  // The height that ends just above the swatch
+  const openKeyboard = async () => {
+    const { y } = await swatch.boundingBox()
+    await page.setViewportSize({ width: 390, height: Math.floor(y) - 10 })
+    await expect(swatch).not.toBeInViewport()
+  }
+
+  await open()
+  await typed.focus()
+  await openKeyboard()
+  await expect(picker).toBeInViewport({ ratio: 1 })
+  await expect(typed).toBeFocused()
+  await typed.fill('#5d6b2f')
+  await picker.locator('.picker_done button').click()
+  await expect(picker).toBeHidden()
+  await expect(row.locator('input[type="hidden"][name$="[color]"]')).toHaveValue('#5d6b2f')
+
+  // Nobody types in it: it goes with its swatch
+  await open()
+  await openKeyboard()
+  await expect(picker).toBeHidden()
+})
+
 // Two quick clicks on Add entry. LiveView's client drops a click on a button
 // whose previous click is still unanswered, so a double click's second click
 // lands just after the first one's reply, before the form has sent the subform

@@ -12630,6 +12630,11 @@ msgstr "Låst etter for mange mislykkede forsøk, til %{time}."
 msgid "Locked until %{time}"
 msgstr "Låst til %{time}"
 
+#: lib/brando_admin/components/activity.ex
+#, elixir-autogen, elixir-format
+msgid "Locked, and not restored: %{fields}"
+msgstr "Låst, og ikke gjenopprettet: %{fields}"
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Log"
@@ -14895,6 +14900,11 @@ msgstr "Ikke slettet: denne oppføringen er kilden til synkroniserte oversettels
 msgid "Not duplicated: %{block} uses the module “%{module}”, which is in the trash. Restore the module from the trash, or remove the block, first."
 msgstr "Ikke duplisert: %{block} bruker modulen «%{module}», som ligger i papirkurven. Gjenopprett modulen fra papirkurven, eller fjern blokken, først."
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Not everything was restored"
+msgstr "Ikke alt ble gjenopprettet"
+
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
 msgid "Not filled in: AI changed the template placeholders"
@@ -15755,6 +15765,11 @@ msgstr "Bare en superbruker kan tilbakestille passordet til en annen bruker."
 #, elixir-autogen, elixir-format
 msgid "Only a superuser can reset two-factor authentication for another user."
 msgstr "Bare en superbruker kan tilbakestille tofaktorautentisering for en annen bruker."
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Only a superuser can restore what is locked for you: %{fields}."
+msgstr "Bare en superbruker kan gjenopprette det som er låst for deg: %{fields}."
 
 #: lib/brando/tenant/registry.ex
 #, elixir-autogen, elixir-format
@@ -23300,6 +23315,11 @@ msgstr "Versjonen kunne ikke aktiveres."
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated. %{reasons}. Load it, correct this and save it."
 msgstr "Versjonen kunne ikke aktiveres. %{reasons}. Last den inn, rett dette og lagre den."
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "The revision could not be activated. %{reasons}. This is locked for you: a superuser can activate the revision."
+msgstr "Versjonen kunne ikke aktiveres. %{reasons}. Dette er låst for deg: en superbruker kan aktivere versjonen."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format

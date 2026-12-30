@@ -110,7 +110,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       |> assign(:picker, Keyword.get(assigns.opts, :picker, true))
       |> assign(:palette_id, Keyword.get(assigns.opts, :palette_id))
 
-    assigns = assign(assigns, :value, color_value(assigns.field, Keyword.get(assigns.opts, :default)))
+    assigns = assign(assigns, :value, value_or_default(assigns))
     assigns = assign_new(assigns, :palette_colors, fn -> palette_colors(assigns.palette_id) end)
 
     ~H"""
@@ -122,7 +122,7 @@ defmodule BrandoAdmin.Components.Form.Input do
       compact={@compact}
       locked={@locked}
     >
-      <:value>{value_text(@field.value)}</:value>
+      <:value>{value_text(@value)}</:value>
       <div
         id={"#{@field.id}-color-picker"}
         phx-hook="Brando.ColorPicker"
@@ -148,12 +148,6 @@ defmodule BrandoAdmin.Components.Form.Input do
     </Primitives.field_base>
     """
   end
-
-  # The default is for a field nobody has been in. One that was cleared is empty.
-  defp color_value(%FormField{value: nil, field: name, form: %{params: params}}, default),
-    do: if(is_map(params) and is_map_key(params, to_string(name)), do: nil, else: default)
-
-  defp color_value(field, _), do: field.value
 
   @doc false
   def palette_colors(palette_id) when palette_id in [nil, ""], do: nil
@@ -194,6 +188,25 @@ defmodule BrandoAdmin.Components.Form.Input do
     end
   end
 
+  # An input's `default:` is for an entry or a row that isn't stored yet, in a
+  # field nobody has been in. After that, empty is what someone chose. Nobody
+  # clears a locked input: it has its default while empty, as a save gives it one
+  # (`LockedFields`).
+  defp value_or_default(%{field: %FormField{value: nil, field: name, form: form}, opts: opts, locked: locked}),
+    do: if(locked or not (stored?(form) or posted?(form, name)), do: get_default(opts))
+
+  defp value_or_default(%{field: field}), do: field.value
+
+  defp stored?(%{data: %{__meta__: %{state: state}}}), do: state != :built
+  defp stored?(%{data: %{id: id}}), do: not is_nil(id)
+  # A row without a key says nowhere whether it is stored: one that holds anything
+  # is. Each cast makes it a new one of what was posted, which a stored one has been.
+  defp stored?(%{data: %schema{} = data}), do: data != struct(schema)
+  defp stored?(_form), do: false
+
+  defp posted?(%{source: %Ecto.Changeset{}, params: %{} = params}, name), do: is_map_key(params, to_string(name))
+  defp posted?(_form, _name), do: false
+
   defp get_default(opts) do
     case Keyword.get(opts, :default) do
       default_fn when is_function(default_fn, 0) -> default_fn.()
@@ -206,7 +219,7 @@ defmodule BrandoAdmin.Components.Form.Input do
 
     assigns =
       assign(assigns,
-        value: assigns.field.value || get_default(assigns.opts),
+        value: value_or_default(assigns),
         locale: Gettext.get_locale()
       )
 
@@ -244,7 +257,7 @@ defmodule BrandoAdmin.Components.Form.Input do
 
     assigns =
       assign(assigns,
-        value: assigns.field.value || get_default(assigns.opts),
+        value: value_or_default(assigns),
         class: assigns.opts[:class],
         locale: Gettext.get_locale(),
         alt_format: assigns.opts[:alt_format],

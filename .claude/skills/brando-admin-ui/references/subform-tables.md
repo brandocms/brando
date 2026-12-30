@@ -17,6 +17,9 @@ rows are both a table, built like `.identifier-list`: one `--brando-line` border
 - The grip sits at the left and a ghost × at the right, shown on row hover. An
   insert button sits on the line above each row; "Add entry" and the count sit
   in a `--brando-surface-shaded` footer. A row added either way reveals over 350ms, without a colour flash.
+- The frame clips what is painted inside it. A cell's popup goes in the browser's
+  top layer (`positionDropdown` in `floatingDropdowns.js`), as the colour picker's
+  does.
 - A field hidden by `show_if` leaves an empty cell, so later columns stay under
   their headings.
 

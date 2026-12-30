@@ -123,7 +123,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @typedoc """
   Where one field sits in a block's diff: map keys, list items by identity
   (`{:at, key, identity, skeleton}`, the skeleton being the whole list's
-  identities in case the diff has no list yet), `{:map, key, default}`
+  identities in case the diff has no list yet, a ref's with its name), `{:map, key, default}`
   for a map the diff may lack (an embed, whose default is its full value)
   and `{:merge, key}` for a selection's metas, whose entry and field follow
   it (`Brando.Content.IdentifierMetas`).
@@ -1672,7 +1672,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       |> Enum.map(&elem(&1, 0))
 
     before
-    |> merge_list(after_list, current, key)
+    |> merge_list(after_list, one_ref_per_name(before, after_list, current, key), key)
     |> Enum.map(fn item ->
       case Map.fetch(current_by, row_key(item, key)) do
         {:ok, now} -> carry_merge(now, item, :nested)
@@ -1982,8 +1982,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
          name when name not in [nil, ""] <- row[to_string(field)],
          1 <- Enum.count(rows, &(&1[to_string(field)] == name)),
          true <- Enum.all?(rows, &(identity(&1, key) != :none)) do
-      skeleton = Enum.map(rows, &identity_map(identity(&1, key)))
-      step = {:at, key, identity(row, key), skeleton}
+      step = {:at, key, identity(row, key), skeleton(rows, key)}
       text_path(row, rest, path ++ [step], stable ++ [{key, name}])
     else
       _ -> :error
@@ -2275,7 +2274,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp metas_leaf(raw, acc, keys, value), do: {raw ++ keys, Enum.reverse(acc) ++ keys, value}
 
   defp list_item_changes(key, old, new, identities, raw, acc) do
-    skeleton = Enum.map(identities, &identity_map/1)
+    skeleton = skeleton(new, key)
 
     [old, new, identities]
     |> Enum.zip()
@@ -2365,6 +2364,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp identity_map({key, value}), do: %{key => value}
 
+  # A ref with its name too, by which `follow_ref/3` finds the one there is
+  defp skeleton(rows, "refs" = key),
+    do: Enum.map(rows, &Map.merge(identity_map(identity(&1, key)), Map.take(&1, ["name"])))
+
+  defp skeleton(rows, key), do: Enum.map(rows, &identity_map(identity(&1, key)))
+
   defp repeated?(identities), do: length(Enum.uniq(identities)) != length(identities)
 
   @doc "Whether `op` changes a row of the block it names by the row's id."
@@ -2387,7 +2392,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       {{diff, removed}, marks} =
         Enum.reduce(changes, {{diff, removed}, marks}, fn {path, value}, {before, marks} ->
-          path = resolve_ids(path, root?, ids)
+          path = path |> resolve_ids(root?, ids) |> follow_ref(elem(before, 0), root?)
           value = resolve_list_ids(value, path, ids)
           now = put_field(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
@@ -2400,6 +2405,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       {:error, {:unknown_uid, uid}}
     end
   end
+
+  defp put_field(before, :gone, _value, _root?, _saved), do: before
 
   defp put_field({diff, removed}, path, value, root?, saved) do
     case {table_rows_change(path, value), row_change(path)} do
@@ -3005,6 +3012,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp resolve_cell(path, _row_id, _ids), do: path
 
+  # A change in a ref whose row is gone, where the block has another of its name.
+  # Two editors who take a ref from the module at once each make a row of it, and
+  # one stays (`one_ref_per_name/4`): the change goes into that. A saved row was
+  # replaced by a reset, which discards what is in it: the change goes with it.
+  defp follow_ref(["block" | path], diff, true) do
+    with path when is_list(path) <- follow_ref(path, as_map(diff["block"]), false), do: ["block" | path]
+  end
+
+  defp follow_ref([{:at, "refs" = key, {name_by, _} = identity, names} | rest] = path, diff, false) do
+    with [_ | _] = refs <- diff[key],
+         nil <- Enum.find(refs, &same_item?(&1, identity)),
+         %{"name" => name} <- Enum.find(names, &same_item?(&1, identity)),
+         %{} = ref <- Enum.find(refs, &(&1["name"] == name)) do
+      if name_by == "id", do: :gone, else: [{:at, key, identity(ref, key), names} | rest]
+    else
+      _ -> path
+    end
+  end
+
+  defp follow_ref(path, _diff, _root?), do: path
+
   # A list set as what changed in it: merged with what the diff holds now.
   # A diff without the list has it as the editor had it before.
   defp put_path(map, [key], {:list, before, after_list}) when is_binary(key) do
@@ -3016,7 +3044,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         _ -> before
       end
 
-    Map.put(map, key, merge_list(before, after_list, current, key))
+    Map.put(map, key, merge_list(before, after_list, one_ref_per_name(before, after_list, current, key), key))
   end
 
   defp put_path(map, [key], value) when is_binary(key), do: Map.put(as_map(map), key, value)
@@ -3049,7 +3077,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     list =
       case Map.get(map, key) do
         list when is_list(list) -> list
-        _ -> skeleton
+        _ -> Enum.map(skeleton, &Map.delete(&1, "name"))
       end
 
     list =
@@ -3091,7 +3119,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The rows of a list op name them as the editor had them; after a save
   # they have ids (`rel_ids`), so they meet the diff's by id. `path` is
   # resolved already.
-  defp resolve_list_ids({:list, before, after_list}, path, ids) when ids != %{} do
+  defp resolve_list_ids({:list, before, after_list}, path, ids) when ids != %{} and is_list(path) do
     fill =
       case Enum.take(path, -2) do
         [{:at, "table_rows", {"id", row_id}, _}, "vars"] -> &fill_cell_ids(&1, row_id, ids)
@@ -3241,6 +3269,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp row_ids(rows), do: rows |> Enum.map(&row_id/1) |> MapSet.new()
   defp row_id(%{"id" => id}) when id not in [nil, ""], do: to_string(id)
   defp row_id(_row), do: nil
+
+  # Editors who take a ref from the module at once each make a row of it. The
+  # block has it once: `current` is without those of a name `after_list` adds.
+  defp one_ref_per_name(before, after_list, current, "refs" = key) do
+    had = Enum.map(before, &row_key(&1, key))
+    added = &for %{"name" => name} = ref when is_binary(name) <- &1, row_key(ref, key) not in had, do: ref
+    names = after_list |> added.() |> Enum.map(& &1["name"])
+    current -- Enum.filter(added.(current), &(&1["name"] in names))
+  end
+
+  defp one_ref_per_name(_before, _after_list, current, _key), do: current
 
   # Identities once per item: a list of 200 rows is 40,000 comparisons
   # otherwise, in the session and again in every editor.
