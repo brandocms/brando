@@ -448,8 +448,10 @@ defmodule Brando.EditSession.Text do
     {Map.put(fields, id, %{field | initial: value}), reset, unloaded}
   end
 
-  defp decision({:working_copy, replaced}, key, %{operation: op}, _),
-    do: if(replaced[key] == op, do: :take, else: :keep)
+  # Only what is unsaved can stay. What somebody has saved while the copy was open is
+  # in the entry the copy wrote, or it wrote over it.
+  defp decision({:working_copy, replaced}, key, %{operation: op} = field, value),
+    do: if(replaced[key] != op and (pending?(field) or value == :unloaded), do: :keep, else: :take)
 
   defp decision({:working_copy, _}, _, _, _), do: :take
   defp decision(:working_copy, _, _, _), do: :take

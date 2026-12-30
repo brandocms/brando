@@ -1,0 +1,1 @@
+- A title, a field or a row that a colleague saved while you had an older revision open no longer comes back as an unsaved change after you save or activate that revision.

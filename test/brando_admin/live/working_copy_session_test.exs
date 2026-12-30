@@ -188,6 +188,52 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     for view <- [c.a, c.b], do: await(fn -> description(view, "three") == "By Bob, after his save" end)
   end
 
+  # The entry's session has his title still, as saved
+  for write <- [:save, :activate] do
+    test "a title a colleague saved while the copy was open doesn't come back after the copy's #{write}", c do
+      number = opened(c)
+      describe(c.b, "two", "By Bob")
+      type_title(c.b, "By Bob")
+      save(c.b)
+      assert Repo.reload!(c.article).title == "By Bob"
+
+      if unquote(write) == :save,
+        do: save(c.a),
+        else: drawer(c.a, "activate_revision", %{"value" => number})
+
+      await(fn -> Repo.reload!(c.article).title == "Blocks" end)
+      for view <- [c.a, c.b], do: await(fn -> title(view) == "Blocks" and shown_text(view, "one") == "<p>one</p>" end)
+      assert unsaved_title(c.article) == nil
+
+      type(c.b, "three", "<p>Since</p>")
+      save(c.b)
+      assert Repo.reload!(c.article).title == "Blocks"
+      assert title(c.a) == "Blocks"
+    end
+  end
+
+  test "a row a colleague saved while the copy was open doesn't come back after the copy's save", c do
+    Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, uid: "item", label: "Item", sequence: 0})
+    for view <- [c.a, c.b], do: kill_live(view)
+    c = %{c | a: open(c.conn, c.article), b: open(c.bob_conn, c.article)}
+    label = ~w(article items 0 label)
+    shown = fn view -> view |> render() |> form_params("#article_form_form") |> get_in(label) end
+
+    opened(c)
+    params = c.b |> render() |> form_params("#article_form_form") |> put_in(label, "By Bob") |> Map.put("_target", label)
+    c.b |> element("#article_form_form") |> render_change(params)
+    save(c.b)
+    assert %{items: [%{label: "By Bob"}]} = Repo.preload(Repo.reload!(c.article), :items)
+
+    params = c.a |> render() |> form_params("#article_form_form") |> put_in(label, "By Ann") |> Map.put("_target", label)
+    c.a |> element("#article_form_form") |> render_change(params)
+    save(c.a)
+    for view <- [c.a, c.b], do: await(fn -> shown.(view) == "By Ann" end)
+    type(c.b, "three", "<p>Since</p>")
+    save(c.b)
+    assert %{items: [%{label: "By Ann"}]} = Repo.preload(Repo.reload!(c.article), :items)
+  end
+
   test "a colleague's save that collected before the copy's was stored writes the copy's rows", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")
