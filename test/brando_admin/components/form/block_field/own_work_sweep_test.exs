@@ -969,18 +969,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [stored, now] = for ops <- [Ops.from_entry_blocks(rows), Settlement.state(rows, left)], do: leaves(there, ops)
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
+    # A gallery that was started since came with what it is for, which is as it was
+    came_along? = fn {uid, address} = part, value ->
+      {field, above} = if is_list(address), do: List.pop_at(address, -1), else: {nil, []}
+
+      field == "config_target" and value == state.was[part] and value == state.saved[part] and
+        Map.get(state.last, {uid, above ++ ["gallery_objects", :rows]}, 0) > opened
+    end
+
     changes =
       for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
           comparable?(c, state, stored, part),
           expected <- [if(Map.get(state.last, part, 0) > opened, do: state.was[part], else: stored[part])],
-          now[part] != expected and not entry_of_url?(part, now),
+          now[part] != expected and not entry_of_url?(part, now) and not came_along?.(part, now[part]),
           do: "on a copy's rows: #{inspect(part)} is #{inspect(now[part])}, not #{inspect(expected)}"
 
     # The list of a gallery that somebody has changed since is as they had it, with
     # a caption that the copy took out (`Settlement.known_rows/3`)
     came_back? = fn {uid, address} = part, value ->
       out? = &(is_map_key(state.saved, {uid, &1}) and not is_map_key(stored, {uid, &1}))
-      value == state.saved[part] and is_list(address) and Enum.any?(rows_of(address), out?)
+
+      came_along?.(part, value) or
+        (value == state.saved[part] and is_list(address) and Enum.any?(rows_of(address), out?))
     end
 
     leaks = for {who, copied} <- own, leak <- leaks(there, state, who, copied, came_back?), do: leak
