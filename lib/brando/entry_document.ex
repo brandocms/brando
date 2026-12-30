@@ -73,8 +73,10 @@ defmodule Brando.EntryDocument do
   @type problem :: :invalid_snapshot | :foreign | {:newer_format, pos_integer()}
 
   @doc """
-  The bytes to store of `entry`, or of each of a list of entries of one schema: a
-  document (`encode/2`, with `opts`) when the site writes them, else a plain term
+  Turns `entry` into the bytes a revision, a pending version or a receipt keeps, and
+  a list of entries of one schema into those of each, with their rows read together.
+
+  A document (`encode/2`, with `opts`) when the site writes them, else a plain term
   of the entry as it is given, or as `own/2` has it with `withhold: true`.
   """
   @spec store(struct(), keyword()) :: binary()
