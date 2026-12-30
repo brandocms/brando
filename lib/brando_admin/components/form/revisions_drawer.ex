@@ -559,8 +559,13 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     unsaid = document |> EntryDocument.unsaid() |> MapSet.new(&to_string/1)
     labels = Labels.field_labels(schema, blueprint)
     fields = for name <- Drafts.input_names(blueprint), key <- [name, name <> "_id"], key in unsaid, uniq: true, do: name
-    blocks = for %{name: name} <- blueprint.blocks, "entry_#{name}" in unsaid, do: to_string(name)
-    Enum.map(fields ++ blocks, &DraftOffer.field_label(labels, &1))
+    blocks = for %{name: name} <- blueprint.blocks, "entry_#{name}" in unsaid, do: name
+
+    Enum.map(fields ++ blocks, fn
+      # As the block editor is headed
+      :blocks -> gettext("Blocks")
+      name -> DraftOffer.field_label(labels, name)
+    end)
   end
 
   # Postgres cancelled the restore to break a wait on the same rows (an
