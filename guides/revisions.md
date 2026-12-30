@@ -207,8 +207,9 @@ back further, to one that doesn't:
 
 - Revisions stored since the setting was on can't be opened, compared or activated, and a scheduled one
   fails. They are intact, and work again once you upgrade. Older revisions work.
-- A pending translation stored since is treated as damaged. Compute them again with
-  `Brando.Translations.queue_syncs()` from a remote console.
+- A synchronized translation with a pending version stored since can't be opened: its form crashes on the
+  version it can't read. Run `Brando.Translations.queue_syncs()` from a remote console, which works there:
+  each translation opens again once its pending version has been computed anew.
 - A proposal applied since can't be undone. A prepared one can still be applied.
 
 To avoid that, go back to a release that reads documents, or restore the database backup from before the
