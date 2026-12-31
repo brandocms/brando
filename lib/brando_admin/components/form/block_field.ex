@@ -851,9 +851,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     entry_blocks = assigns.entry_blocks || []
 
     entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
+    seed_forms = Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1})
+    now = System.monotonic_time(:millisecond)
 
     socket
-    |> assign(:seed_forms, Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1}))
+    |> assign(:seed_forms, seed_forms)
     |> assign_ops(Ops.from_entry_blocks(entry_blocks))
     # Bare id, not a selector — consumed by `data-ui-modal-show`.
     |> assign(:module_picker_id, "block-field-#{assigns.block_field}-module-picker")
@@ -863,7 +865,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:edit_session, nil)
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
-    |> assign(:refreshed_at, %{})
+    # A block of the field before this one can have sent an edit (`recheck_after_race/3`)
+    |> assign(:refreshed_at, Map.new(seed_forms, fn {uid, _form} -> {uid, now} end))
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)

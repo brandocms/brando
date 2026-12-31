@@ -4,7 +4,7 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   # field has the text, and the block would show what was there before.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0]
+  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
   import Brando.TwoArticleEditors
   import Phoenix.LiveViewTest, only: [render: 1]
 
@@ -66,13 +66,45 @@ defmodule BrandoAdmin.RedrawnBlockTest do
     end
   end
 
-  # The page has heard that they are gone before they are drawn again
-  test "typing that crosses an activation from the entry stays on the screen", c do
+  # The rows are other ones after it. With no `order` the page has heard that the blocks
+  # are gone before they are drawn again.
+  for order <- [nil, :drawn_first, :typed_first] do
+    test "typing that crosses an activation from the entry stays on the screen, #{inspect(order)}", c do
+      number = revision!(c.article, c.ann)
+      for uid <- ~w(one two), do: type(c.b, uid, "<p>Since</p>")
+      type_title(c.b, "Since")
+      save(c.b)
+      await(fn -> shown_text(c.a, "two") == "<p>Since</p>" end)
+      keystrokes = [keystroke(c.a), keystroke(c.a, "#article_form_form", "validate", ~w(article title), "Typed")]
+
+      when_starting_over(c.a, fn ->
+        if unquote(order) == :drawn_first, do: update_form(c.a, event: "set_block_map")
+        Enum.each(keystrokes, &send(self(), &1))
+        if unquote(order) == :typed_first, do: update_form(c.a, event: "set_block_map")
+      end)
+
+      drawer(c.a, "activate_revision", %{"value" => number})
+      shown = &{title(&1), shown_text(&1, "one"), shown_text(&1, "two")}
+      for view <- [c.b, c.a], do: await(fn -> shown.(view) == {"Typed", "<p>one</p>", "<p>Typed</p>"} end)
+
+      # It goes on from there
+      type(c.a, "one", "<p>And on</p>")
+      for view <- [c.b, c.a], do: await(fn -> shown_text(view, "one") == "<p>And on</p>" end)
+    end
+  end
+
+  # The block that took the keystroke is gone when it reaches the field
+  test "what a block had sent to the field before it is drawn again is on the screen", c do
     number = revision!(c.article, c.ann)
-    keystrokes = [keystroke(c.a), keystroke(c.a, "#article_form_form", "validate", ~w(article title), "Typed")]
-    when_starting_over(c.a, fn -> Enum.each(keystrokes, &send(self(), &1)) end)
+
+    when_starting_over(c.a, fn ->
+      at_update(c.a, &match?([%{entry_blocks: _}], &1), fn ->
+        blocks(c.a, event: "block_op", op: {:set_field, "two", ["block", "description"], "Typed", nil})
+      end)
+    end)
+
     drawer(c.a, "activate_revision", %{"value" => number})
-    for view <- [c.b, c.a], do: await(fn -> {title(view), shown_text(view, "two")} == {"Typed", "<p>Typed</p>"} end)
+    for view <- [c.b, c.a], do: await(fn -> description(view, "two") == "Typed" end)
   end
 
   defp keystroke(view), do: keystroke(view, "#entry_block_form-two", "validate_block", text_path(), "<p>Typed</p>")
@@ -91,15 +123,17 @@ defmodule BrandoAdmin.RedrawnBlockTest do
 
   defp update_form(view, message), do: Phoenix.LiveView.send_update(view.pid, Form, [{:id, "article_form"} | message])
 
-  # In the page's process, once its block field has let go of its session
-  defp when_starting_over(%{pid: pid}, fun) do
-    handler = {__MODULE__, pid}
+  # In the page's process, once its block field is to start over
+  defp when_starting_over(view, fun), do: at_update(view, &match?([%{event: "remount"}], &1), fun)
+
+  defp at_update(%{pid: pid}, update?, fun) do
+    handler = {__MODULE__, make_ref()}
 
     :telemetry.attach(
       handler,
       [:phoenix, :live_component, :update, :stop],
       fn _event, _took, %{component: component, assigns_sockets: updated}, _config ->
-        if self() == pid and component == BlockField and match?([{%{event: "remount"}, _socket}], updated) do
+        if self() == pid and component == BlockField and update?.(Enum.map(updated, &elem(&1, 0))) do
           :telemetry.detach(handler)
           fun.()
         end
