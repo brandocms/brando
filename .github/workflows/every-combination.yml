@@ -63,11 +63,11 @@ jobs:
       - name: Name what failed
         if: failure()
         run: |
-          failed=$(grep -A1 -E '^ +[0-9]+\) ' "$RUNNER_TEMP/tests.log" | grep -v '^--$' || true)
+          failed=$(grep -A1 -E '^ +[0-9]+\) ' "$RUNNER_TEMP/tests.log" | grep -v '^--$' | sed 's/^/    /' || true)
           {
-            echo '## Failed'
-            echo '```'
+            echo "## Failed"
+            echo
             echo "${failed:-No test failed: see the log.}"
-            echo '```'
-            echo 'Run one with `mix test <file>:<line>`, which runs every combination of the test there.'
+            echo
+            echo "Run one with mix test FILE:LINE, which runs every combination of the test there."
           } | tee -a "$GITHUB_STEP_SUMMARY"
