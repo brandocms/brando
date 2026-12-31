@@ -214,14 +214,21 @@ const toggleLivePreview = async page => {
   }
 }
 
-async function clickPreviewContent(target) {
-  // After resizing the preview, Chromium can still send the click to the
-  // outer frame. Wait for the pointer to reach the target inside it.
+// Points at something in the preview. After the preview has been resized,
+// Chromium can send the pointer to the page around the frame: for a moment, and
+// at the frame's bottom edge until it is drawn again. So the target is brought to
+// the middle, and pointed at until the pointer reaches it.
+async function hoverPreviewContent(target, options) {
+  await target.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await expect.poll(async () => {
-    await target.hover()
+    await target.hover(options)
     return target.evaluate(el => el.matches(':hover'))
   }).toBe(true)
-  await target.click()
+}
+
+async function clickPreviewContent(target, options) {
+  await hoverPreviewContent(target, options)
+  await target.click(options)
 }
 
 // Get the preview iframe frame locator
@@ -424,6 +431,7 @@ module.exports = {
   restoreConnection,
   dragAndDrop,
   toggleLivePreview,
+  hoverPreviewContent,
   clickPreviewContent,
   getPreviewFrame,
   waitForPreviewDocument,
