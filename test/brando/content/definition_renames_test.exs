@@ -792,7 +792,8 @@ defmodule Brando.Content.DefinitionRenamesTest do
       refute reason =~ "body"
     end
 
-    test "over the limit of entries, a plan after the apply offers the --map line without loading the blocks", c do
+    test "over the limit of entries, a plan after the apply offers the --map line without loading the blocks, while the module has the new key",
+         c do
       entry_blocks!(c, c.module, "tagline", @extra_entries)
       rename_tagline!(c)
       assert [%{moves: %{left?: false, entries: entries}}] = plan!(c).items
@@ -815,15 +816,9 @@ defmodule Brando.Content.DefinitionRenamesTest do
             do: query
 
       assert loads == []
-    end
 
-    # The admin removed the new key after the apply left the values: the
-    # command would be refused, so the plan sends the operator to Resolve blocks
-    test "a rename an apply left is not offered the --map line once the module lacks the new key", c do
-      entry_blocks!(c, c.module, "tagline", @extra_entries + 1)
-      rename_tagline!(c)
-      import!(c)
-
+      # When the admin removes the new key after the apply left the values, the
+      # command would be refused: the plan sends the operator to Resolve blocks
       {:ok, bundle} = Definitions.read(c.path)
       renames = Renames.declared(bundle, c.module.uid)
       record = c |> module() |> Repo.preload([:refs, :vars])
