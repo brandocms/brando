@@ -127,27 +127,19 @@ defmodule Brando.Content.Proposals.TranslationWork do
   # in its place, not answerable, and left out of the batch's token: an
   # answer neither misses it nor may give it.
   defp lock_units(units, schema, actor) do
+    # An input is locked in all of its rows or in none
     locked =
       units
       |> Enum.filter(& &1.answerable)
-      |> Enum.map(&unit_field/1)
-      |> Enum.uniq()
-      |> Enum.filter(&Proposals.locked_unit?(schema, &1, actor))
+      |> Enum.uniq_by(&Proposals.unit_field(&1.key))
+      |> Enum.filter(&Proposals.locked_unit?(schema, &1.key, actor))
+      |> Enum.map(&Proposals.unit_field(&1.key))
 
     Enum.map(units, fn unit ->
-      if unit.answerable and unit_field(unit) in locked,
+      if unit.answerable and Proposals.unit_field(unit.key) in locked,
         do: locked_unit(unit),
         else: unit
     end)
-  end
-
-  # An input is locked in all of its rows or in none
-  defp unit_field(unit) do
-    case String.split(unit.key, "/") do
-      ["entry_" <> _ = field | _] -> field
-      [relation, _row, input] -> "#{relation}//#{input}"
-      [field | _] -> field
-    end
   end
 
   defp locked_unit(unit) do

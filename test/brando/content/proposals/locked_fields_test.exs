@@ -62,10 +62,9 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
     {source, target}
   end
 
-  defp alone(superuser) do
+  defp alone(superuser, rows \\ %{quotes: [%{text: "Tekst", credit: "Kreditert"}]}) do
     n = System.unique_integer([:positive])
-    params = %{title: "Tittel", slug: "laast-#{n}", language: "no", status: "draft"}
-    params = Map.put(params, :quotes, [%{text: "Tekst", credit: "Kreditert"}])
+    params = Map.merge(%{title: "Tittel", slug: "laast-#{n}", language: "no", status: "draft"}, rows)
     {:ok, source} = Brando.SyncLockedTest.create_article(params, superuser)
     source
   end
@@ -356,6 +355,29 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
         assert {:ok, _} = Proposals.undo(proposal.id, user)
         assert [%{text: "Tekst", credit: "Kreditert"}] = Repo.reload!(target).quotes
         assert [%{text: "Tekst"}] = Repo.reload!(source).quotes
+      end
+
+      # A site can have given a row its uid, and a list any name
+      test "a row's locked text is told whatever its uid or its list is called", %{superuser: superuser} do
+        user = editor(unquote(mode))
+        rows = [%{uid: "part/one", text: "Tekst", credit: "Kreditert"}]
+        source = alone(superuser, %{quotes: rows, entry_quotes: rows})
+        {:ok, target} = Brando.Translations.create_target(Article, source.id, :en, superuser)
+        %{units: units} = work = work(target, user)
+
+        for list <- ~w(quotes entry_quotes) do
+          assert %{answerable: true} = Enum.find(units, &(&1.key == "#{list}/part/one/text"))
+          assert %{answerable: false, locked: true} = Enum.find(units, &(&1.key == "#{list}/part/one/credit"))
+        end
+
+        refute inspect(units) =~ "Kreditert"
+        {:ok, %{units: all}} = Brando.Translations.Work.translation_units(Article, target.id)
+        digest = Brando.Translations.Work.token(%{type: to_string(Article), id: target.id, language: "en"}, all)
+        texts = for %{key: key} <- all, into: %{}, do: {key, "English"}
+        op = %Translate{target: {Article, target.id}, source_digest: digest, texts: texts}
+        assert {:ok, proposal} = Proposals.prepare([op], user)
+        assert codes(proposal) == [:protected_field, :protected_field]
+        assert work.total == 3
       end
 
       test "a superuser's translation has a row's locked text", %{superuser: user} do

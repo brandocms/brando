@@ -1480,13 +1480,22 @@ defmodule Brando.Content.Proposals do
   @spec locked_unit?(module(), String.t(), term()) :: boolean()
   def locked_unit?(schema, key, actor) do
     blocks = Enum.map(schema.__blocks_fields__(), &"entry_#{&1.name}")
-    [field | path] = String.split(key, "/")
+    {field, _input} = in_row = unit_field(key)
     fields = %{field => nil}
 
     field not in blocks and
       (protected_fields(fields, schema) ++ locked_fields(fields, schema, actor) != [] or
-         (match?([_row, _input], path) and {field, List.last(path)} in LockedFields.held_in_rows(schema) and
-            not Boundary.superuser?(actor)))
+         (in_row in LockedFields.held_in_rows(schema) and not Boundary.superuser?(actor)))
+  end
+
+  @doc """
+  The field a translation unit's `key` is in, and the input of a row in it. The row's
+  uid is between them, whatever a site has put in that.
+  """
+  @spec unit_field(String.t()) :: {String.t(), String.t() | nil}
+  def unit_field(key) do
+    [field | path] = String.split(key, "/")
+    {field, List.last(path)}
   end
 
   defp translated_links(texts) when is_map(texts), do: link_problems(%{texts: texts})
