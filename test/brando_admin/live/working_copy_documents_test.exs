@@ -20,11 +20,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     copy is saved or activated: its editor has been asked. When the entry's session
   #     has begun again since, it can stay;
   #   * what was typed in a copy goes when a revision is activated from it;
-  #   * typing over a text one sees lets go of it. Typed offline in the entry, it also
-  #     takes the place of what a colleague has typed there meanwhile, as the last to
-  #     come does;
-  #   * typed offline, a text is there again when the page is back in its document. When
-  #     somebody has changed that field or taken out its block since, or the page only
+  #   * typing over a text one sees lets go of it;
+  #   * typed offline, a text is there again when the page is back in its document. In the
+  #     entry a colleague's stays that was typed there meanwhile, and the page says so. In
+  #     a copy nobody is ever asked. When the block is taken out since, or the page only
   #     shows, a draft will do;
   #   * a page that is back can bring what is in a draft of its editor's from the entry;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
@@ -68,6 +67,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   @claim ~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])
   @offers "button[phx-click=draft_open]"
   @panel ~s([data-testid="draft-panel"])
+  @typed_over ~s([data-testid="typed-over"])
 
   # The page's own script runs in it (`EditorTab`)
   if !System.find_executable("node") and System.get_env("CI") == nil do
@@ -176,6 +176,27 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:bob, :type, "subtitle", :heard},
        {:bob, :save}
      ]},
+    {:article, "what a colleague types meanwhile stays, and what was typed offline is offered",
+     [
+       {:ann, :offline, :noticed},
+       {:bob, :type, 2, :heard},
+       {:ann, :type, 2, :heard},
+       {:ann, :type, "title", :heard},
+       {:ann, :online},
+       {:ann, :use},
+       {:ann, :save}
+     ]},
+    {:article, "what is typed offline in a copy is in it, whatever a colleague has saved there",
+     [
+       {:ann, :revision, 1},
+       {:ann, :offline, :noticed},
+       {:bob, :type, 3, :heard},
+       {:bob, :type, "subtitle", :heard},
+       {:bob, :save},
+       {:ann, :type, 3, :heard},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :online}
+     ]},
     {:note, "a page holds nothing any more that it typed before its copy was saved",
      [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
   ]
@@ -278,6 +299,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       {1, {who, :activate, n}},
       {5, {who, :claim}},
       {3, {who, :restore}},
+      {3, {who, :use}},
+      {1, {who, :keep}},
       {1, {who, :close}}
     ] ++
       if w.shows[who] == :entry,
@@ -690,6 +713,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
+  # The notice names what a colleague has in the place of what was typed offline
+  defp act(w, who, %{view: view}, action) when action in [:use, :keep] do
+    if has_element?(view, @typed_over) do
+      view |> element("#{@typed_over} button[data-action=#{action}]") |> render_click()
+      mine = for {value, %{of: :entry, by: by} = typed} <- w.texts, by == owner(who), do: {typed.part, value}
+      if action == :use, do: w |> put_in([:offered, who], mine) |> anew(who), else: w
+    end
+  end
+
   defp act(w, who, tab, :save) do
     if edits?(tab, "#{w.c.form}_form") do
       settle(tab.view)
@@ -890,7 +922,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp differs(w, who, was, of, shown) do
     expected = document(w, of)
     there = for {part, value} <- maybe(w, of) ++ (w.offered[who] || []), value(shown, part) == value, do: {part, value}
-    there = there ++ if(of == was, do: back(w, who, expected, shown), else: [])
+    there = there ++ if(of == was, do: back(w, who, of, expected, shown), else: [])
     expected = put_parts(expected, there)
     order = if Enum.any?(there, &(&1 == {{:text, "new"}, "<p>new</p>"})), do: nil, else: expected.order
 
@@ -912,14 +944,29 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp maybe(w, :entry), do: w.unsure
   defp maybe(w, copy), do: for(part <- w.copies[copy].same, do: {part, value(w.saved, part)})
 
-  defp back(w, who, expected, shown) do
+  defp back(w, who, of, expected, shown) do
     %{typed: typed, was: was} = w.offline[who] || %{typed: %{}, was: nil}
     edits? = typed != %{} and edits?(w.tabs[who], "#{w.c.form}_form")
 
     for {part, value} <- typed,
         edits?,
-        (value(expected, part) == value(was, part) and not taken_out?(w, part)) or value(shown, part) == value,
+        comes = comes?(w, who, of, part, value(expected, part), was),
+        comes == :now or (comes == :perhaps and value(shown, part) == value),
         do: {part, value}
+  end
+
+  # Whether what was typed offline comes `:now`, where there is `now` in the document. A
+  # colleague's text that is there since stays. What a save or an activation has put there
+  # is nobody's by then, or somebody's, and who typed can be lost with a session.
+  defp comes?(w, who, of, part, now, was) do
+    crashed? = Enum.any?(Process.get(:steps), &match?({:crash, :entry}, &1))
+
+    cond do
+      taken_out?(w, part) -> :perhaps
+      of != :entry or now == value(was, part) -> :now
+      w.texts[now][:by] in [nil, owner(who)] or crashed? -> :perhaps
+      true -> false
+    end
   end
 
   # In a copy it can be back as another block
@@ -941,14 +988,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
-  # Above the form too
+  # Above the form too. Nobody has anything in the place of what is typed in a copy.
   defp named(w, who, of) do
     tab = w.tabs[who]
     says = tab |> EditorTab.document() |> Floki.find(~s([data-testid="working-copy-notice"])) |> Floki.text()
     number = if of != :entry, do: w.copies[of].number
     says_so? = if number, do: says =~ "Revision #{number} ", else: says == ""
 
-    (says_so? and address(tab)["revision"] == (number && to_string(number))) ||
+    asked? = tab |> EditorTab.document() |> Floki.find(@typed_over) != []
+
+    (says_so? and address(tab)["revision"] == (number && to_string(number)) and not (asked? and of != :entry)) ||
       problem("#{who} shows #{inspect(of)}, and the page says #{inspect(says)} at #{tab.path}")
   end
 

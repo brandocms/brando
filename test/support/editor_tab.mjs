@@ -9,6 +9,7 @@
 // holds typing. A process is one document in a browser tab: what a script has in memory
 // is gone with a reload, and stays when LiveView navigates.
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
+import { draw as drawInput, write } from '../../assets/src/Presence/drawn.js'
 
 const origin = 'https://example.com'
 let stream = null
@@ -34,9 +35,12 @@ const dataset = attrs => Object.fromEntries(Object.entries(attrs)
 
 function drawForm(form, { attrs, inputs }) {
   Object.assign(form, { attrs, dataset: dataset(attrs) })
-  const drawn = inputs.map(input => {
+  const drawn = inputs.map(({ value, ...input }) => {
     const known = form.elements.find(({ name, type }) => name === input.name && type === input.type)
-    return Object.assign(known || { form, isConnected: true }, input, {
+    const element = known || { form, isConnected: true }
+    // A rich text's input is hidden, and drawn by its editor
+    drawInput(Object.assign(element, input), value)
+    return Object.assign(element, {
       hasAttribute: name => name === 'phx-change' && input.own,
       closest: selector => selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null,
     })
@@ -106,7 +110,8 @@ const commands = {
   },
   type({ value, ...input }) {
     const target = inputOf(input)
-    target.value = value
+    if (target.type === 'hidden') write(target, value)
+    else target.value = value
     main().brandoInputRevision++
     recovery.typed(target, stamp())
   },

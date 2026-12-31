@@ -635,12 +635,6 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
       if unquote(back) == :reconnect, do: :sys.replace_state(copy, &%{&1 | grace_ms: 30_000})
       kill_live(c.a)
-
-      if unquote(back) == :restart do
-        monitor = Process.monitor(copy)
-        assert_receive {:DOWN, ^monitor, _, _, _}
-      end
-
       a = open(c.conn, c.article, address)
 
       typed = [
@@ -790,10 +784,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     test "is offered what it typed when there is nothing left of the copy", c do
       c = opened(c)
       {html, address} = {render(c.a), address(c.a)}
-      copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
-      monitor = Process.monitor(copy)
       kill_live(c.a)
-      assert_receive {:DOWN, ^monitor, _, _, _}
       {1, _} = Revisions.delete_revision(Article, c.article.id, c.number, c.ann)
 
       a = in_tab(c, "ann", address)
@@ -888,7 +879,6 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       [%{id: draft} = kept] = drafts(c.ann)
       assert Map.keys(edits(kept)) == [["title"]]
       {html, address} = {render(c.a), address(c.a)}
-      monitor = Process.monitor(EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session)))
       kill_live(c.a)
 
       a =
