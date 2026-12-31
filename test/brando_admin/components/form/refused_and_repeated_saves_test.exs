@@ -31,6 +31,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     |> Component.assign(:context, Brando.Content)
     |> Component.assign(:entry, ctx.palette)
     |> Component.assign(:entry_id, ctx.palette.id)
+    |> Component.assign(:copy_id, nil)
     |> Component.assign(:current_user, ctx.user)
     |> Component.assign(:form_blueprint, Brando.Content.Palette.__form__(:default))
     |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.palette)))

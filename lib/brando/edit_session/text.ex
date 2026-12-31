@@ -290,7 +290,8 @@ defmodule Brando.EditSession.Text do
   # Keep the writer's own leaves if another save invalidates the read.
   def verification({:verified, request}, latest, _, _, _), do: %{request | seen: latest}
 
-  def verification(_, latest, _, {:working_copy, _}, _), do: %{seen: latest}
+  def verification(_, latest, entry, {:working_copy, _}, text),
+    do: %{seen: latest, associations: associations(text, entry)}
 
   def verification(_, latest, entry, {:save, versions, _}, text),
     do: %{seen: latest, written: written(reading(text, entry), versions)}

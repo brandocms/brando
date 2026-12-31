@@ -24360,6 +24360,11 @@ msgstr ""
 msgid "This environment's content was replaced while you were editing, and nothing was saved. Open the entry again: your changes are on offer there."
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This environment's content was replaced while you were editing, and the revision was not activated. Open the entry again: your changes are on offer there."
+msgstr ""
+
 #: lib/brando_admin/components/content/list.ex
 #, elixir-autogen, elixir-format
 msgid "This export is not available."
@@ -24836,6 +24841,12 @@ msgstr ""
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex

@@ -9,7 +9,7 @@ defmodule Brando.Drafts do
   Nothing unsaved expires. It goes when it is saved or discarded, or with its
   entry (`entries_deleted/2`, `purge/0`), account, environment or site.
   """
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [dynamic: 2, from: 2]
   alias Brando.Drafts.Access
   alias Brando.Drafts.Content
   alias Brando.Drafts.EntryDraft
@@ -37,9 +37,13 @@ defmodule Brando.Drafts do
   defdelegate streams(identity, id), to: Store
   defdelegate discard(offered), to: Store
   defdelegate dismiss(offered), to: Store
-  defdelegate collect(changeset, flushes), to: Store
+  defdelegate collect(changeset, flushes, copy \\ nil), to: Store
   defdelegate first_save(changeset, flush), to: Store
+  defdelegate end_copy(draft), to: Store
+  defdelegate copy_ended?(identity, id), to: Store
   defdelegate content_replaced?(changeset), to: Store
+  defdelegate copy_over?(changeset), to: Store
+  defdelegate another_entry?(changeset), to: Store
   defdelegate saved_entry(changeset), to: Store
   defdelegate clear_reserved_id(changeset), to: Store
 
@@ -209,8 +213,9 @@ defmodule Brando.Drafts do
   @doc """
   Deletes what was closed long enough ago that no late write can arrive for
   it, and what is left of entries that are gone, which nobody can open or
-  discard. Never other unsaved work. A copy the previous release wrote while
-  both ran has a date on which that release would delete it: it is cleared.
+  discard. Never other unsaved work, nor what says that a working copy is over.
+  A copy the previous release wrote while both ran has a date on which that
+  release would delete it: it is cleared.
   """
   def purge do
     now = DateTime.utc_now()
@@ -228,7 +233,10 @@ defmodule Brando.Drafts do
       )
 
     closed_before = DateTime.add(now, -@closed_draft_days, :day)
-    {drafts, _} = Repo.delete_all(from d in RecoveryDraft, where: d.status != :open and d.closed_at < ^closed_before)
+    # What says that a working copy is over stays with the entry: a page that shows the
+    # copy can have been asleep for longer
+    closed = from(d in RecoveryDraft, where: d.status != :open and is_nil(d.copy_id) and d.closed_at < ^closed_before)
+    {drafts, _} = Repo.delete_all(closed)
     {gone + copies + drafts, nil}
   end
 
@@ -236,7 +244,8 @@ defmodule Brando.Drafts do
   # path of the site's own can
   defp purge_gone do
     copies = from(d in EntryDraft, where: is_nil(d.resolved_at) and is_nil(d.discarded_at) and not is_nil(d.entry_id))
-    drafts = from(d in RecoveryDraft, where: d.status == :open and not is_nil(d.entry_id))
+    left = dynamic([d], d.status == :open or not is_nil(d.copy_id))
+    drafts = from(d in RecoveryDraft, where: ^left, where: not is_nil(d.entry_id))
 
     [copies, drafts]
     |> Enum.flat_map(&Repo.all(from(d in &1, distinct: true, select: {d.scope, d.entry_type})))

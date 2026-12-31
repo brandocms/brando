@@ -788,18 +788,19 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   join has no copy in it. Who saves the entry tells its session of it, and no copy's. A copy's Form
   passes it on (`SharedText.follow_saves/1` → `EditSession.saved_elsewhere/2`, a carry), when it
   hears of a save and before its own. A saved copy is over for every form that shows it
-  (`EditSession.copy_saved/1`). What the copy replaced in the entry's session is kept with the copy, as
-  the ids of those operations (`:replaced`, their checksums in the copy's drafts), never with
-  a process or a revision number of the session: a reload or another tab taking over has the
-  same boundary. A server restart does not for the blocks: a colleague's page sends its
-  changes again as new operations, which count as made since. Operations on what
+  (`EditSession.copy_saved/1`), also when a revision is activated from it. What the copy replaces in
+  the entry's session is noted there under the copy's ID (`EditSession.note_copy/4`,
+  `EditSession.Replaced`), as the ids of those operations: a reload or another tab taking over has the
+  same boundary, and a session that has died since took the note along, so nothing is replaced. Operations on what
   the revision says nothing of aren't replaced: a block field, a column of a block or of its rows,
   a key in a ref's data (`EntryDocument.says?/2`). Nor are those on markup when the copy is of
   somebody whose save puts it back (`RefGuard.without_markup/1`). In a block, ref or variable it lacks they are, as
   the copy takes that out. When the copy is saved, or its revision activated,
-  `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
-  others have done since stays, on the rows the copy wrote. Its save settles in both
-  sessions from the one write: what it left stays in the copy's own drafts. A synchronized translation's pending
+  `EditSession.sync_saved/2` drops exactly those operations from the entry's session, by the
+  copy's ID (`SharedText.settle_copy/2`), and what others have done since stays, on the rows
+  the copy wrote. It goes right after the write, before any callback, which can fail. What the
+  save left in the copy is in drafts of the entry's from then on (`Drafts.Store.end_copy/2`). A
+  synchronized translation's pending
   version is cast in `Brando.Drafts.Restore.prepare_version/5`, for the form and for a save on the
   server alike, arrives as `restore_draft` with `source: :translation` and is carried onto the
   field (`{:carry, ...}`) whatever it holds: only the form that took the version for the

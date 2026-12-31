@@ -99,6 +99,7 @@ defmodule Brando.EditSession do
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Flush
   alias Brando.EditSession.Recovery
+  alias Brando.EditSession.Replaced
   alias Brando.EditSession.Rows
   alias Brando.EditSession.Text
   alias Brando.Tenant
@@ -112,6 +113,7 @@ defmodule Brando.EditSession do
 
   @registry Brando.EditSession.Registry
   @supervisor Brando.EditSession.Supervisor
+  @copies 50
 
   @type key :: {String.t() | nil, module(), term(), String.t() | nil}
   @type ref :: %{key: key(), topic: String.t()}
@@ -371,12 +373,33 @@ defmodule Brando.EditSession do
   end
 
   @doc """
-  What the working copy somebody has open in this session is of, as its drafts say
-  it (`"working_copy"`). Nil when nobody has it open, and once it is saved.
+  Which working copy somebody has open in this session: its ID, the `:revision` it is of
+  and the `:entry_id`. Nil when nobody has it open, and once it is saved.
   """
   @spec working_copy(pid()) :: map() | nil
   def working_copy(session) do
     GenServer.call(session, :working_copy)
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc """
+  Keeps in the entry's own `session` what the working copy `id` of that entry, edited in
+  the session with `ref`, `replaces` there (`Brando.EditSession.Replaced`), until the
+  copy is written over the entry (`sync_saved/2`). Of copies that nobody has open it
+  keeps the latest #{@copies}.
+  """
+  @spec note_copy(pid() | nil, Ecto.UUID.t(), ref(), Replaced.t()) :: :ok
+  def note_copy(session, id, %{key: key}, %Replaced{} = replaces),
+    do: if(session, do: GenServer.cast(session, {:copy, id, key, replaces}), else: :ok)
+
+  @doc "What the working copy `id` replaces in the entry's `session`: nothing when that isn't the one that noted it."
+  @spec replaces(pid() | nil, Ecto.UUID.t()) :: Replaced.t()
+  def replaces(session, id), do: (session && noted(session, id)) || %Replaced{}
+
+  # Nil is no answer, and not that there is no note
+  defp noted(session, id) do
+    GenServer.call(session, {:copy, id}) || %Replaced{}
   catch
     :exit, _ -> nil
   end
@@ -509,32 +532,41 @@ defmodule Brando.EditSession do
   it waits until the transaction commits (`Brando.Repo.after_commit/1`), and
   a rollback drops it: the session must never read rows that may not exist.
 
-  A revision can be written while its working copy is open: `replaced` is what
-  that copy replaced in the session, `%{fields: …, blocks: …}`
-  (`BrandoAdmin.Components.Form.SharedText.open_copy/3`), which is then dropped
-  instead of carried.
+  A working copy, or a revision that is activated from one, can be what was written.
+  What it replaces is dropped then instead of carried: what the function gives for the
+  copy's note in the session (`replaces/2`), which goes with it.
   """
-  @spec sync_saved(struct(), map() | nil) :: :ok
-  def sync_saved(%_{} = entry, replaced \\ nil),
-    do: Brando.Repo.after_commit(Tenant.capture_context(fn -> rebase_all(entry, {:carry, replaced}) end))
+  @spec sync_saved(struct(), nil | {Ecto.UUID.t(), (Replaced.t() -> Replaced.t())}) :: :ok
+  def sync_saved(%_{} = entry, copy \\ nil),
+    do: Brando.Repo.after_commit(Tenant.capture_context(fn -> rebase_all(entry, {:carry, copy}) end))
 
-  @doc """
-  A revision's working copy of `entry` was written. The operations it replaced
-  in the blocks go, by id (`Ops.operation_ids/1`), and what editors have done
-  since stays, on the rows as they are now (`Settlement.after_copy/4`).
-  """
-  @spec replaced(struct(), Enumerable.t()) :: :ok
-  def replaced(%schema{id: id} = entry, operations) do
-    if pid = whereis(ref_for(entry)), do: drop_replaced(pid, schema, id, operations)
-    :ok
+  # The note goes when all of it has gone through. Where the session was gone, or too busy
+  # to answer, whoever settles the copy next has it still.
+  defp settle_replaced(pid, %schema{id: id} = entry, copy, replaces) do
+    note = noted(pid, copy)
+    %Replaced{fields: fields, blocks: blocks} = replaces.(note || %Replaced{})
+    dropped = sync_outside_text(pid, entry, {:working_copy, fields})
+    # The other forms hear of it as of any outside write
+    sync_outside_text(pid, entry, :outside)
+    settled = [dropped | drop_replaced(pid, schema, id, blocks)]
+    if note && :error not in settled, do: GenServer.cast(pid, {:forget_copy, copy})
   end
 
+  # The operations in the blocks go, by id (`Ops.operation_ids/1`), and what editors have
+  # done since stays, on the rows as they are now (`Settlement.after_copy/4`).
   defp drop_replaced(pid, schema, id, operations) do
-    if schema.has_trait(Brando.Trait.Blocks) do
-      for {field, rows} <- saved_rows(schema, id),
-          {:ok, %{state: state, base: base}} <- [fetch(pid, field, purpose: :settle)],
-          left = Settlement.after_copy(state, operations, base, rows),
-          do: rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left, rows: rows)
+    rows = if schema.has_trait(Brando.Trait.Blocks), do: saved_rows(schema, id), else: %{}
+
+    for {field, rows} <- rows do
+      with {:ok, %{state: state, base: base}} <- fetch(pid, field, purpose: :settle),
+           left = Settlement.after_copy(state, operations, base, rows),
+           {:ok, _info} <- rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left, rows: rows) do
+        :ok
+      else
+        # Nobody has begun on it
+        {:error, :unknown_field} -> :ok
+        {:error, _reason} -> :error
+      end
     end
   end
 
@@ -644,11 +676,8 @@ defmodule Brando.EditSession do
 
     if pid do
       case mode do
-        {:carry, %{fields: fields, blocks: blocks}} ->
-          sync_outside_text(pid, entry, {:working_copy, fields})
-          # The other forms hear of it as of any outside write
-          sync_outside_text(pid, entry, :outside)
-          drop_replaced(pid, schema, id, blocks)
+        {:carry, {copy, replaces}} ->
+          settle_replaced(pid, entry, copy, replaces)
 
         {:carry, nil} ->
           sync_outside_text(pid, entry, :outside)
@@ -763,8 +792,11 @@ defmodule Brando.EditSession do
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
-       # what the working copy that is edited here is of, `:saved` once it is
+       # the working copy that is edited here, `:saved` once it is
        copy: nil,
+       # what the working copies of the entry replace here, `{id, session's key, replaces}`,
+       # the latest first
+       copies: [],
        recovery: recovery
      }}
   end
@@ -864,6 +896,9 @@ defmodule Brando.EditSession do
 
   def handle_call(:working_copy, _from, session),
     do: {:reply, if(session.clients != %{} and session.copy != :saved, do: session.copy), session}
+
+  def handle_call({:copy, id}, _from, session),
+    do: {:reply, with({_id, _key, replaces} <- List.keyfind(session.copies, id, 0), do: replaces), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
@@ -965,6 +1000,15 @@ defmodule Brando.EditSession do
     session = %{session | turns: turns}
     {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
   end
+
+  def handle_cast({:copy, id, key, replaces}, session) do
+    copies = [{id, key, replaces} | List.keydelete(session.copies, id, 0)]
+    {open, left} = Enum.split_with(copies, fn {_id, key, _replaces} -> whereis(key) != nil end)
+    {:noreply, %{session | copies: open ++ Enum.take(left, @copies)}}
+  end
+
+  def handle_cast({:forget_copy, id}, session),
+    do: {:noreply, %{session | copies: List.keydelete(session.copies, id, 0)}}
 
   def handle_cast({:copy_saved, pid}, session) do
     {_prefix, _schema, id, _language} = session.key

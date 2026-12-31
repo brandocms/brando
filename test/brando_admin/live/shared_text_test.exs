@@ -196,8 +196,9 @@ defmodule BrandoAdmin.SharedTextTest do
     Task.await(task, 5_000)
     assert Repo.reload!(page).title == "Om oss"
     assert %{title: %{pending?: true, operation: ^later}} = EditSession.text(pid, :operations)
-    await(fn -> shown(a) == "Later Earlier Om oss" end)
-    assert shown(b) == "Later Earlier Om oss"
+    # What the copy replaced went with its write
+    await(fn -> shown(a) == "Later Om oss" end)
+    assert shown(b) == "Later Om oss"
   end
 
   test "saving one contributor's edit leaves only subsequent contributors pending", %{a: a, b: b, page: page} do

@@ -21,6 +21,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddEntryRecovery do
       add :entry_id, :bigint
       add :form_name, :text, null: false
       add :creation_id, :uuid
+      add :copy_id, :uuid
       add :content_id, :uuid
       add :writer, :uuid, null: false
       add :status, :text, null: false, default: "open"

@@ -24362,6 +24362,11 @@ msgstr "Innholdet i dette miljøet er erstattet"
 msgid "This environment's content was replaced while you were editing, and nothing was saved. Open the entry again: your changes are on offer there."
 msgstr "Innholdet i dette miljøet ble erstattet mens du redigerte, og ingenting ble lagret. Åpne oppføringen på nytt: endringene dine ligger klare der."
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This environment's content was replaced while you were editing, and the revision was not activated. Open the entry again: your changes are on offer there."
+msgstr "Innholdet i dette miljøet ble erstattet mens du redigerte, og revisjonen ble ikke aktivert. Åpne oppføringen på nytt: endringene dine ligger klare der."
+
 #: lib/brando_admin/components/content/list.ex
 #, elixir-autogen, elixir-format
 msgid "This export is not available."
@@ -24839,6 +24844,12 @@ msgstr "Denne visningen bruker lagret HTML og stilark. Skript, innebygde sider o
 #, elixir-autogen, elixir-format
 msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
 msgstr "Dette ble skrevet i versjon %{number} mens den var åpen i redigeringen. Gjenoppretter du det, havner det i selve oppføringen."
+
+#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
+msgstr "Denne arbeidskopien er lagret, eller en versjon er aktivert fra den, i en annen fane. Ingenting ble endret nå, og skjemaet viser innholdet slik det er."
 
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
