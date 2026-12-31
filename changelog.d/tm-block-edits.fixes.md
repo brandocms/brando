@@ -1,0 +1,1 @@
+- An image or a video that a colleague adds to a block's gallery shows for you too once it is processed, and not only after a reload.

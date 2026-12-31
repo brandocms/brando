@@ -214,24 +214,27 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     assert Enum.map(objects, & &1.creator_id) == [other.id, c.current_user.id]
   end
 
-  # Known: a colleague's gallery doesn't follow it (`ProcessingWatch`)
   @tag album: "ab"
-  test "an image that is processed late is waited for by a colleague until the block is drawn anew", c do
-    raw = Factory.insert(:image, creator_id: c.current_user.id, status: :unprocessed)
+  test "an image or a video that is processed late shows in a colleague's gallery too, and nobody has edited it", c do
+    image = Factory.insert(:image, creator_id: c.current_user.id, status: :unprocessed)
+    meta = %{"mux" => %{"playback_id" => "clip"}}
+    video = Factory.insert(:video, creator_id: c.current_user.id, type: :mux, meta: meta, status: :processing)
     {a, b} = editors(c)
-    BlockMedia.deliver(a, c.uid, "block_ref_gallery", raw)
-    await(fn -> length(shown(b, c)) == 3 end)
-    waits? = &has_element?(&1, "#block-#{c.uid} .gallery-object .spin")
-    assert waits?.(b)
+    for asset <- [image, video], do: BlockMedia.deliver(a, c.uid, "block_ref_gallery", asset)
+    await(fn -> b |> render() |> LazyHTML.from_document() |> LazyHTML.query(".gallery-object") |> Enum.count() == 4 end)
+    shows? = fn view, src -> has_element?(view, ~s(#block-#{c.uid} .gallery-object img[src*="#{src}"])) end
+    for src <- ~w(raw.jpg mux.com/clip), do: refute(shows?.(b, src))
+    held = fn -> {:ok, %{state: _}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(c.page)), :blocks) end
+    before = held.()
 
     sizes = Map.new(~w(small thumb xlarge), &{&1, "images/#{&1}/raw.jpg"})
-    processed = raw |> Ecto.Changeset.change(status: :processed, sizes: sizes) |> Repo.update!()
-    Brando.Assets.ProcessingStatus.broadcast(:image, processed, :done)
-    settle(b)
-    assert waits?.(b)
-    b |> with_target(cid_of(b, "#page_form-el")) |> render_hook("save_redirect_target", %{})
-    submit(b)
-    await(fn -> not waits?.(b) end)
+    image = image |> Ecto.Changeset.change(status: :processed, sizes: sizes) |> Repo.update!()
+    video = video |> Ecto.Changeset.change(status: :ready) |> Repo.update!()
+    Brando.Assets.ProcessingStatus.broadcast(:image, image, :done)
+    Brando.Assets.ProcessingStatus.broadcast(:video, video, :done)
+
+    for view <- [a, b], src <- ~w(raw.jpg mux.com/clip), do: await(fn -> shows?.(view, src) end)
+    assert held.() == before
   end
 
   # The image of a picture block goes by the same rule
