@@ -358,6 +358,33 @@ defmodule Brando.EditSession.RecoveryTest do
       assert stored([flush]) == [{@a, @block, nil}]
     end
 
+    # The database has it, so that it can only be emptied by a session that knows
+    test "is still known when the rest of its draft has been saved" do
+      edits = %{
+        @block => block_edit(1),
+        ["title"] => %{mark: 1, streams: %{}, read: fn -> {%{"title" => "A"}, nil, nil} end}
+      }
+
+      payload = fn @a, edits -> %{"has" => Map.keys(edits)} end
+      plan = &Recovery.plan(&1, of_a(&2), @header, payload)
+      {[flush], recovery} = plan.(Recovery.new(), edits)
+      recovery = recovery |> store([flush]) |> Recovery.keep(@a, Map.take(edits, [@block]))
+
+      {[flush], recovery} = plan.(recovery, %{})
+      assert stored([flush]) == [{@a, ["title"], nil}]
+      {:stored, recovery} = Recovery.done(recovery, flush, {:ok, :open})
+
+      # What the draft says of its blocks, such as their modules, goes on being said
+      {[flush], recovery} = plan.(recovery, %{["title"] => %{edits[["title"]] | mark: 2}})
+      assert flush.payload == %{"has" => [@block, ["title"]]}
+
+      # Its removal was undone, and it was saved
+      recovery = store(recovery, [flush])
+      {[], recovery} = plan.(recovery, edits |> put_in([["title"], :mark], 2))
+      assert {[flush], _} = plan.(recovery, %{["title"] => %{edits[["title"]] | mark: 2}})
+      assert stored([flush]) == [{@a, @block, nil}]
+    end
+
     test "holds on to no block once it is stored, and isn't emptied for it" do
       edit = block_edit(1)
       {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))
