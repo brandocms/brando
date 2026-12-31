@@ -1414,8 +1414,9 @@ defmodule Brando.EditSession do
   # or `<group>-kept-2` and on when that is taken (an earlier copy of the
   # group, still there after the group came back, or one a rescue still
   # waits for). The blocks under the group take the same suffix, so none of
-  # theirs is taken either. In a working copy the suffix has some of its ID: two
-  # copies can each bring the same block back, and one is saved before the other.
+  # theirs is taken either. In a working copy the suffix is made of its name, with the
+  # editor in it as well as the ID: two copies can each bring the same block back, also
+  # at one address, and one is saved before the other.
   defp kept_uid(session, field, old, new, group) do
     claimed = for {{^field, _group}, %{kept: kept}} <- session.rescues, into: MapSet.new(), do: kept
     uids = [group | if(match?(%Ops{}, old), do: Ops.descendants(old, group), else: [])]
@@ -1435,7 +1436,10 @@ defmodule Brando.EditSession do
 
   defp copy_suffix({_prefix, _schema, id, _language}) do
     name = with {name, _content} <- id, do: name
-    if copy?(name), do: "-" <> String.slice(name, -36, 8), else: ""
+
+    if copy?(name),
+      do: "-" <> (:sha256 |> :crypto.hash(name) |> Base.encode16(case: :lower) |> binary_part(0, 8)),
+      else: ""
   end
 
   # The top-most block above `uid` (or `uid`) that the write removed.

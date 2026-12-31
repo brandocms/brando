@@ -1729,10 +1729,13 @@ defmodule Brando.EditSessionTest do
       put_test_env(EditSession, rescue_timeout: 500)
 
       kept =
-        for content <- [nil, Ecto.UUID.generate()], _copy <- 1..2 do
+        for content <- [nil, Ecto.UUID.generate()],
+            [one, other] = [Ecto.UUID.generate(), Ecto.UUID.generate()],
+            # The address of one can be shared
+            {user, id} <- [{2, one}, {2, other}, {3, one}] do
           open_site("tenant_acme_production")
           EditSession.put_content({:ok, content})
-          ref = EditSession.copy_ref(%Brando.Pages.Page{id: 1}, 2, Ecto.UUID.generate())
+          ref = EditSession.copy_ref(%Brando.Pages.Page{id: 1}, user, id)
           Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
           {editor, %{session: session}} = editor(ref)
           send(editor, {:local, anchor("b", "In the copy")})
@@ -1743,7 +1746,7 @@ defmodule Brando.EditSessionTest do
           kept
         end
 
-      assert length(Enum.uniq(kept)) == 4
+      assert length(Enum.uniq(kept)) == 6
     end
 
     test "the starting process's site is part of the key and set in the session" do

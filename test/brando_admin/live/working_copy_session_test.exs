@@ -603,6 +603,27 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
   end
 
+  test "a block that two editors of one address have each changed is there from both when it was taken out", c do
+    c = opened(c)
+    cid = Users.insert_user(role: :superuser)
+    theirs = Phoenix.ConnTest.build_conn() |> log_in_user(cid) |> open(c.article, address(c.a))
+    type(c.a, "two", "<p>By Ann</p>")
+    type(theirs, "two", "<p>By Cid</p>")
+    changed(c, :deleted)
+    await(fn -> {brought_back(c.a), brought_back(theirs)} == {["<p>By Ann</p>"], ["<p>By Cid</p>"]} end)
+
+    save(c.a)
+    await(fn -> brought_back(theirs) == ["<p>By Ann</p>", "<p>By Cid</p>"] end)
+    save(theirs)
+    texts = for {"two-kept" <> _, _, text} <- stored(c.article), do: text
+    assert Enum.sort(texts) == ["<p>By Ann</p>", "<p>By Cid</p>"]
+  end
+
+  defp brought_back(view) do
+    forms = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^='entry_block_form-two-kept']", "id")
+    Enum.sort(for "entry_block_form-" <> uid <- forms, do: shown_text(view, uid))
+  end
+
   # No draft gets markup that a rich text refuses: the page has it alone, and asks before
   # it is left for good
   test "a page takes what is stored nowhere along to a revision it opens, and leaves the rest where it is", c do
