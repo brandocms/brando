@@ -87,6 +87,36 @@ defmodule BrandoAdmin.EntryPlacesTest do
     for place <- lists(), not String.contains?(edits, inspect(text.(place))), do: place
   end
 
+  # Each event of a block whose page is behind has it drawn again, with the live preview
+  test "a page that shows what there is is behind in nothing", c do
+    {a, b} = editors(c)
+    for place <- lists(), do: type(b, place, 1, "two by Bob")
+    move(b, :block, 2, 0)
+    for place <- lists(), do: await(fn -> "two by Bob" in shown(a, [place])[place] end)
+
+    for step <- [fn -> settle(a) end, fn -> save(b) end], step.() do
+      for view <- [a, b], "#entry_block_form-" <> uid = form <- block_forms(view) do
+        params = view |> render() |> form_params(form)
+        view |> element(form) |> render_change(Map.put(params, "_target", ~w(entry_block block description)))
+        assert {uid, behind_in(view, uid)} == {uid, nil}
+      end
+    end
+  end
+
+  defp block_forms(view) do
+    for id <- view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^=entry_block_form-]", "id"),
+        do: "#" <> id
+  end
+
+  defp behind_in(view, uid) do
+    {components, _, _} = :sys.get_state(view.pid).components
+
+    Enum.find_value(components, fn
+      {_cid, {BrandoAdmin.Components.Form.Block, _id, %{uid: ^uid} = assigns, _, _}} -> assigns[:caught_up]
+      _ -> nil
+    end)
+  end
+
   describe "an editor whose page hasn't drawn a colleague's change yet" do
     changes = [
       move: ["three", "one", "two by Bob"],

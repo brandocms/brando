@@ -2288,7 +2288,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The block's render artifacts, and a saved row's edit stamps. `level` is
   # as in `leaf_changes/5`: the artifacts are the block's own fields only.
   defp drop_unedited(%{} = map, level) when not is_struct(map) do
-    artifacts = if level in @own_levels, do: @render_artifacts, else: []
+    # Its place is the order's to say
+    artifacts = if level in @own_levels, do: ["sequence" | @render_artifacts], else: []
     keys = if is_map_key(map, "id"), do: artifacts ++ @edit_stamps, else: artifacts
 
     map

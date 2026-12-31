@@ -275,6 +275,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
              Ops.field_op(theirs, mine, intro.block.uid, Ops.note_behind(nil, shown, theirs))
   end
 
+  # A block is loaded with the number it was stored with, and its next form has the one
+  # of its place. Its page posts neither, and is not behind in it.
+  test "a block's own number is nobody's change", c do
+    [intro | _] = rows(c.work)
+    next = Changeset.change(%{intro | sequence: 5, block: %{intro.block | sequence: 5}})
+    typed = Changeset.change(%{intro | block: %{intro.block | description: "Mine"}})
+    behind = Ops.note_behind(nil, Changeset.change(intro), next)
+    assert {:ok, {:set_field, _, ["block", "description"], "Mine", nil}} = Ops.field_op(next, typed, "b", behind)
+  end
+
   # Only the inputs the other editor's change touched can show what they did before
   # it. While someone types in the same block the form is replaced every moment, so
   # dropping every such field would lose a backspace, or a toggle set back.
