@@ -287,6 +287,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  @doc """
+  What the working copy `id` replaced goes from the entry's session, when the copy is
+  written over the entry, and the session moves onto the rows there are. By operation, so
+  more than once does no harm: nothing goes then, and what others have done since stays.
+  """
+  def settle_copy(entry, id), do: EditSession.sync_saved(entry, {id, &Function.identity/1})
+
   @doc "Stores what is unsaved in the working copy, before the form leaves its session."
   def store_copy(socket) do
     with %{pid: session, draft: %{}} <- membership(socket), do: EditSession.flush(session)

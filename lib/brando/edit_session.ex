@@ -526,24 +526,16 @@ defmodule Brando.EditSession do
   it waits until the transaction commits (`Brando.Repo.after_commit/1`), and
   a rollback drops it: the session must never read rows that may not exist.
 
-  A revision can be activated from a working copy: `replaces` gives what is dropped
-  then instead of carried, by the copy's note in the session (`replaces/2`).
+  A working copy, or a revision that is activated from one, can be what was written.
+  What it replaces is dropped then instead of carried: what the function gives for the
+  copy's note in the session (`replaces/2`).
   """
   @spec sync_saved(struct(), nil | {Ecto.UUID.t(), (Replaced.t() -> Replaced.t())}) :: :ok
   def sync_saved(%_{} = entry, copy \\ nil),
     do: Brando.Repo.after_commit(Tenant.capture_context(fn -> rebase_all(entry, {:carry, copy}) end))
 
-  @doc """
-  A revision's working copy of `entry` was written. The operations it replaced
-  in the blocks go, by id (`Ops.operation_ids/1`), and what editors have done
-  since stays, on the rows as they are now (`Settlement.after_copy/4`).
-  """
-  @spec replaced(struct(), Enumerable.t()) :: :ok
-  def replaced(%schema{id: id} = entry, operations) do
-    if pid = whereis(ref_for(entry)), do: drop_replaced(pid, schema, id, operations)
-    :ok
-  end
-
+  # The operations in the blocks go, by id (`Ops.operation_ids/1`), and what editors have
+  # done since stays, on the rows as they are now (`Settlement.after_copy/4`).
   defp drop_replaced(pid, schema, id, operations) do
     if schema.has_trait(Brando.Trait.Blocks) do
       for {field, rows} <- saved_rows(schema, id),

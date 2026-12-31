@@ -80,10 +80,10 @@ area in [the section map](form-map.md) and grep for the names it lists.
   the fields and rows from the params that restore the revision
   (`Revisions.restore_params/4`, which leaves out what is locked, the expiry and so
   on, so drop a key there and nothing else has to know), in a block from the
-  revision. Its save settles those there
-  (`settle_replaced/2` in Form) after its own session, from the one write. The
-  names of the rows it added go along to the entry's session, as a new entry's
-  do, so what is open on them stays open. See
+  revision. `SharedText.settle_copy/2` takes them out there, by the copy's ID: right
+  after the write, as nobody comes back to a copy that is over, and again when a form
+  finds that its copy is. The names of the rows it added go along to the entry's
+  session, as a new entry's do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
 - The form and all its block fields go into a working copy together
   (`enter_copy/3`: each field answers `"copy_entered"`, and if one can't, the form

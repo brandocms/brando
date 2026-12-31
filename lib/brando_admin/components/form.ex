@@ -3963,7 +3963,17 @@ defmodule BrandoAdmin.Components.Form do
     {operations, confirmed} =
       result || SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
 
-    confirmed = if SharedText.copy?(socket), do: settle_replaced(socket, entry), else: confirmed
+    # The entry's session has none of the operations that were written. What the copy
+    # replaced is gone (`write_entry/6`), and it takes what the callbacks have made of the
+    # entry since.
+    confirmed =
+      if SharedText.copy?(socket) do
+        SharedText.settle_copy(entry, socket.assigns.copy_id)
+        %{}
+      else
+        confirmed
+      end
+
     SharedText.copy_over(socket.assigns.id)
 
     if save.mutation_type == :update do
@@ -4038,22 +4048,6 @@ defmodule BrandoAdmin.Components.Form do
         %{state: state} -> {field, {:offered, Ops.operation_ids(state)}}
         %{left: left} -> {field, left}
       end
-    end
-  end
-
-  # The entry's session after the save of a working copy: what the copy
-  # replaced there goes, in the fields and in the blocks, and what others have
-  # done since stays, on the rows the copy wrote.
-  defp settle_replaced(%{assigns: %{copy_id: copy}} = socket, entry) do
-    if pid = EditSession.whereis(EditSession.ref_for(entry)) do
-      replaced = EditSession.replaces(pid, copy)
-      EditSession.replaced(entry, replaced.blocks)
-      source = %{entry_source(socket) | entry_id: entry.id}
-      reply = {:notice, %{}, nil}
-      {result, _} = announce_text_save(pid, entry, {:working_copy, replaced.fields}, %{}, nil, source, reply)
-      if result, do: elem(result, 1), else: %{}
-    else
-      %{}
     end
   end
 
@@ -8235,7 +8229,11 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp copy_is_over(socket), do: socket |> leave_copy() |> Drafts.refresh() |> take_waiting()
+  # Whoever wrote it can have gone before it said what the copy replaced
+  defp copy_is_over(%{assigns: %{entry: entry, copy_id: copy}} = socket) do
+    if copy, do: SharedText.settle_copy(entry, copy)
+    socket |> leave_copy() |> Drafts.refresh() |> take_waiting()
+  end
 
   # A form in a working copy hears of no save (`take_saved_entry/2`)
   defp read_entry_again(socket) do
@@ -8337,9 +8335,15 @@ defmodule BrandoAdmin.Components.Form do
 
   # The working copy the page showed, when its old process does so still, or what of
   # its draft no session works on
-  defp go_on(socket, %{copy: %{name: name}} = returned) do
+  defp go_on(%{assigns: %{entry: entry}} = socket, %{copy: %{name: name, id: id}} = returned) do
     socket = take_handed_copy(socket, %{copy: name})
-    if SharedText.copy?(socket), do: Drafts.refresh(socket), else: go_on(socket, %{returned | copy: nil})
+
+    if SharedText.copy?(socket) do
+      Drafts.refresh(socket)
+    else
+      if Brando.Drafts.copy_ended?(Drafts.identity(socket), id), do: SharedText.settle_copy(entry, id)
+      go_on(socket, %{returned | copy: nil})
+    end
   end
 
   defp go_on(socket, %{draft: %{} = draft}) do
@@ -8868,8 +8872,16 @@ defmodule BrandoAdmin.Components.Form do
     changeset = Drafts.collect(socket, changeset, mutation_type, Map.keys(snapshot[:versions] || %{}))
 
     case apply(context, :"#{mutation_type}_#{singular}", [changeset, user | mutation_opts(socket)]) do
-      {:error, %Changeset{} = refused} -> {:error, Drafts.refusal(refused, mutation_type)}
-      result -> result
+      {:error, %Changeset{} = refused} ->
+        {:error, Drafts.refusal(refused, mutation_type)}
+
+      # Before any callback, which can fail: the copy is over, and nobody comes back to it
+      {:ok, entry} ->
+        if copy = socket.assigns.copy_id, do: SharedText.settle_copy(entry, copy)
+        {:ok, entry}
+
+      error ->
+        error
     end
   end
 

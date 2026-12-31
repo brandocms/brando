@@ -796,10 +796,11 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   a key in a ref's data (`EntryDocument.says?/2`). Nor are those on markup when the copy is of
   somebody whose save puts it back (`RefGuard.without_markup/1`). In a block, ref or variable it lacks they are, as
   the copy takes that out. When the copy is saved, or its revision activated,
-  `EditSession.replaced/2` drops exactly those operations from the entry's session, and what
-  others have done since stays, on the rows the copy wrote. Its save settles in both
-  sessions from the one write: what it left is in drafts of the entry's from then on
-  (`Drafts.end_copy/1`). A synchronized translation's pending
+  `EditSession.sync_saved/2` drops exactly those operations from the entry's session, by the
+  copy's ID (`SharedText.settle_copy/2`), and what others have done since stays, on the rows
+  the copy wrote. It goes right after the write, before any callback, which can fail. What the
+  save left in the copy is in drafts of the entry's from then on (`Drafts.Store.end_copy/2`). A
+  synchronized translation's pending
   version is cast in `Brando.Drafts.Restore.prepare_version/5`, for the form and for a save on the
   server alike, arrives as `restore_draft` with `source: :translation` and is carried onto the
   field (`{:carry, ...}`) whatever it holds: only the form that took the version for the

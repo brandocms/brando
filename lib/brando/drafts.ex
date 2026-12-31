@@ -40,6 +40,7 @@ defmodule Brando.Drafts do
   defdelegate collect(changeset, flushes, copy \\ nil), to: Store
   defdelegate first_save(changeset, flush), to: Store
   defdelegate end_copy(draft), to: Store
+  defdelegate copy_ended?(identity, id), to: Store
   defdelegate content_replaced?(changeset), to: Store
   defdelegate copy_over?(changeset), to: Store
   defdelegate another_entry?(changeset), to: Store

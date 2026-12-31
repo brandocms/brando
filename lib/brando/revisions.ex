@@ -656,6 +656,8 @@ defmodule Brando.Revisions do
   defp announce_restored(entry_schema, entry, changeset, user, copy) do
     Repo.after_commit(
       Brando.Tenant.capture_context(fn ->
+        # What a working copy replaced goes before a callback can fail: the copy is over
+        if copy, do: Brando.EditSession.sync_saved(entry, copy)
         Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
         broadcast_restored(entry_schema, entry)
         # Whoever has the entry open moves onto the restored rows, keeping

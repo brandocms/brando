@@ -380,8 +380,19 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       page_returns(a, html, "article_form", [])
       assert form_assigns(a).working_copy == nil
       assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
-      assert shown_text(a, "two") == "<p>In the copy</p>"
       assert c.ann |> drafts() |> Enum.map(& &1.copy_id) |> Enum.uniq() == [nil]
+
+      # What it replaced goes now, and Bob doesn't save it over the copy
+      for view <- [a, c.b],
+          {uid, text} <- [{"one", "<p>one</p>"}, {"two", "<p>In the copy</p>"}],
+          do: await(fn -> shown_text(view, uid) == text end)
+
+      assert {title(a), unsaved_title(c.article)} == {"Blocks", nil}
+      refute discarded?(c.article)
+      describe(c.b, "two", "By Bob, since")
+      save(c.b)
+      assert hd(stored(c.article)) == {"one", nil, "<p>one</p>"}
+      assert Repo.reload!(c.article).title == "Blocks"
     end
 
     # The session was gone, or too busy to answer, when the form joined or saves
@@ -429,6 +440,32 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       save(c.a)
       assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
     end
+  end
+
+  # A callback of the site's own runs after the write, and can take the page with it
+  test "what a copy replaced goes though its form's callback fails", c do
+    kill_live(c.a)
+    {a, _html} = live_form(c.conn, "/admin/articles/update/#{c.article.id}/elsewhere", "article_form")
+    number = revision!(c.article, c.ann)
+    type_title(a, "Discarded by Ann")
+    await(fn -> title(c.b) == "Discarded by Ann" end)
+    load_revision(a, number)
+    type_title(a, "Written after save, by Ann")
+    monitor = Process.monitor(a.pid)
+    Process.flag(:trap_exit, true)
+
+    :sys.replace_state(a.pid, fn state ->
+      Process.put({Brando.SyncTest, :after_save}, fn -> Process.exit(self(), :kill) end)
+      state
+    end)
+
+    push_save(a, "article_form", %{"stay" => true})
+    assert_push_event(a, "b:submit", %{token: token}, 5_000)
+    catch_exit(push_save(a, "article_form", %{"token" => token}))
+    assert_receive {:DOWN, ^monitor, _, _, _}
+
+    await(fn -> title(c.b) == "Written after save, by Ann" end)
+    assert unsaved_title(c.article) == nil
   end
 
   # Whose work it is can't be told from what was done since

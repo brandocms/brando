@@ -769,6 +769,10 @@ defmodule Brando.Drafts.Store do
     :ok
   end
 
+  @doc "Whether the working copy `id` of the entry and account in `identity` has ended (`end_copy/2`)."
+  @spec copy_ended?(map(), Ecto.UUID.t()) :: boolean()
+  def copy_ended?(identity, id), do: ended(Map.put(identity, :copy_id, id)) != nil
+
   # How the working copy that `draft` is of has ended, by its receipt
   defp ended(%{copy_id: nil}), do: nil
 
