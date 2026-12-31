@@ -2594,10 +2594,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     for {row, name} <- Enum.zip(rows, names), :none not in names and not repeated?(names), at = above ++ [{key, name}] do
       left = now |> List.wrap() |> find_item(name)
 
-      # Another one of the rows that showed the same is not this one
-      if left == nil or (row_key(left, key) != name and row_key(left, key) in names),
-        do: [{at, not saved_row?(row)}],
-        else: taken_rows(row, left, at)
+      if left, do: taken_rows(row, left, at), else: [{at, not saved_row?(row)}]
     end
     |> Enum.concat()
   end

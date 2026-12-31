@@ -619,7 +619,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # In a row the list has beside the stored ones. One of them can have the
-  # same name: a picture taken out of a gallery and added again.
+  # same name: a variable taken out of a block and fetched again.
   defp added_to?(address, list, left, stored) do
     row = Enum.take(address, length(list))
     {last, above} = List.pop_at(row, -1)
@@ -634,7 +634,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
-    # Rows that can't be told apart, as a picture added twice, were set whole and are again
+    # Rows that can't be told apart, as two variables with one key, were set whole and are again
     if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
       do:
         if(is_map_key(left, list),
@@ -734,9 +734,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # A block that moved is written with new rows. What was asked for is not found
-  # in one that has no name but its id: a variable that shares its key, or a
-  # picture. Nothing is proven then, and the change is made again if the row is
-  # stored as it was.
+  # in one that has no name but its id: a variable that shares its key. Nothing is
+  # proven then, and the change is made again if the row is stored as it was.
   defp renamed?(trees, uid, address) do
     Enum.any?(1..length(address), fn n ->
       row = Enum.take(address, n)
