@@ -155,18 +155,30 @@ defmodule Brando.EditSessionTest do
 
     defp anchor(value), do: {:update, "a", %{"block" => %{"anchor" => value}}}
 
-    test "are taken together while the field is at that", c do
-      EditSession.submit(c.session, @field, {:move, "b", 0}, 1)
-      ops = [{anchor("late"), 2}, {{:move, "b", 1}, 3}]
-      assert EditSession.submit_late(c.session, @field, c.at.(1), ops) == :ok
+    # Bob's, which the session has by the time this returns
+    defp bobs(c, op) do
+      bob = Map.get_lazy(c, :bob, fn -> c.ref |> editor() |> elem(0) end)
+      %{rev: rev} = EditSession.fetch(c.session, @field) |> elem(1)
+      send(bob, {:local, op})
+      assert_receive {:edit_session, @field, %{kind: :op, rev: next}} when next == rev + 1
+      Map.put(c, :bob, bob)
+    end
+
+    test "are taken together when nobody else has touched their blocks since", c do
+      c = Enum.reduce(1..12, c, &bobs(&2, {:update, "b", %{"block" => %{"anchor" => "Bob #{&1}"}}}))
+      # Nor do the caller's own say anything
+      EditSession.submit(c.session, @field, anchor("mine"), 1)
+      ops = [{anchor("late"), 2}, {{:insert_child, "a", "new", :end, %{"uid" => "new"}}, 3}]
+      assert EditSession.submit_late(c.session, @field, c.at.(0), ops) == :ok
 
       me = self()
-      for n <- 1..3, do: assert_receive({:edit_session, @field, %{kind: :op, rev: ^n, origin: {^me, ^n}}})
-      assert {%{order: ["a", "b"], diffs: %{"a" => %{"block" => %{"anchor" => "late"}}}}, 3} = session_state(c.ref)
+      for n <- 1..3, do: assert_receive({:edit_session, @field, %{kind: :op, origin: {^me, ^n}}})
+      assert {%{diffs: %{"a" => a, "b" => b}}, 15} = session_state(c.ref)
+      assert {a, b} == {%{"block" => %{"anchor" => "late"}}, %{"block" => %{"anchor" => "Bob 12"}}}
     end
 
     test "are answered with what there is otherwise, and nothing of them is there", c do
-      EditSession.submit(c.session, @field, anchor("Bob"), 1)
+      bobs(c, anchor("Bob"))
       ops = [{anchor("late"), 2}, {{:move, "b", 0}, 3}]
       assert {:stale, message} = EditSession.submit_late(c.session, @field, c.at.(0), ops)
       assert %{kind: :rebase, reason: :joined, rev: 1, state: %{order: ["a", "b"]} = state} = message
@@ -178,6 +190,27 @@ defmodule Brando.EditSessionTest do
       {:ok, %{rev: 2}} = EditSession.rebase(c.session, @field, rows(), :own_save)
       assert {:stale, %{reason: :saved, rev: 2}} = EditSession.submit_late(c.session, @field, c.at.(1), ops)
       assert EditSession.submit_late(c.session, @field, c.at.(2), ops) == :ok
+    end
+
+    for {what, bobs, late} <- [
+          {"in a block that goes", {:update, "a1", %{"description" => "Bob"}}, {:delete, "a"}},
+          {"put in a block that goes", {:insert_child, "a", "new", :end, %{"uid" => "new"}}, {:delete, "a"}},
+          {"moved", {:move, "b", 0}, {:move, "b", 1}},
+          {"taken out", {:delete, "a1"}, {:update, "a1", %{"description" => "late"}}},
+          {"taken out around it", {:delete, "a"}, {:insert_child, "a", "new", :end, %{"uid" => "new"}}}
+        ] do
+      test "aren't taken when somebody has changed something since: #{what}", c do
+        c = bobs(c, unquote(Macro.escape(bobs)))
+        late = [{unquote(Macro.escape(late)), 2}]
+        assert {:stale, %{rev: 1}} = EditSession.submit_late(c.session, @field, c.at.(0), late)
+      end
+    end
+
+    test "aren't taken when the caller's own came after somebody else's", c do
+      c = bobs(c, anchor("Bob"))
+      EditSession.submit(c.session, @field, anchor("mine"), 1)
+      assert {:stale, %{rev: 2}} = EditSession.submit_late(c.session, @field, c.at.(0), [{anchor("late"), 2}])
+      assert EditSession.submit_late(c.session, @field, c.at.(1), [{anchor("late"), 2}]) == :ok
     end
 
     test "are not taken by another session, one that is gone, or for a field it doesn't have", c do

@@ -736,6 +736,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def op_uids(_op), do: []
 
   @doc """
+  The blocks that are something else in `now` than in `before`: what is in them, whether
+  they are there, which block they are in, and which one they come after.
+  """
+  @spec changed(t(), t()) :: [uid()]
+  def changed(%__MODULE__{} = before, %__MODULE__{} = now) do
+    placed? = before.order != now.order or before.child_order != now.child_order
+    [was, is] = if placed?, do: [places(before), places(now)], else: [%{}, %{}]
+
+    for uid <- Map.keys(Map.merge(before.statuses, now.statuses)),
+        before.diffs[uid] != now.diffs[uid] or before.statuses[uid] != now.statuses[uid] or was[uid] != is[uid],
+        do: uid
+  end
+
+  defp places(state) do
+    for {parent, uids} <- [{nil, state.order} | Map.to_list(state.child_order)],
+        {uid, above} <- Enum.zip(uids, [nil | uids]),
+        into: %{},
+        do: {uid, {parent, above}}
+  end
+
+  @doc """
   Whether `uid` is a block the state knows about (any nesting level).
   """
   @spec known?(t(), uid()) :: boolean()

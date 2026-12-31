@@ -315,6 +315,26 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     for view <- [a, c.b], do: await(fn -> description(view, "one") == "Ann's" end)
   end
 
+  test "asks nothing of a block nobody has touched, however much a colleague types elsewhere", c do
+    html = render(c.a)
+    kill_live(c.a)
+    a = open(c.conn, c.article)
+    session = EditSession.whereis(EditSession.ref_for(c.article))
+    base = base(session)
+    {:ok, _} = EditSession.join(EditSession.ref_for(c.article), :blocks, {base, base}, user_id: c.bob.id)
+    # A key for each time that hers is compared
+    key = &{:op, :blocks, {:set_field, "two", ["block", "description"], "Bob's #{&1}", nil}}
+    every_time(session, &match?({:late, pid, _, _, _, _} when pid == a.pid, &1), key)
+
+    before_it_writes(a, c.article, fn -> describe(c.b, "two", "Bob's") end, fn ->
+      hand_typing(a, "article_form", [input(html, {"one", "description"}, "Ann's", "")])
+    end)
+
+    for view <- [a, c.b], do: await(fn -> description(view, "one") == "Ann's" end)
+    assert notice(c, a) == []
+    assert description(a, "two") =~ "Bob's"
+  end
+
   test "tells of what a colleague changed in a field while the page was compared", c do
     kill_live(c.a)
     a = open(c.conn, c.article)

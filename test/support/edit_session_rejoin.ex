@@ -181,6 +181,31 @@ defmodule Brando.EditSessionRejoin do
     )
   end
 
+  @doc """
+  Has the test process, which has joined it, make the `n`th `{:op, field, op}` that `op`
+  gives of `session` right after each call like `call?` says, for a colleague who never rests.
+  """
+  def every_time(session, call?, op) do
+    me = self()
+
+    :sys.install(
+      session,
+      {fn
+         n, {:in, {:"$gen_call", _from, request}}, _state ->
+           if call?.(request) do
+             {:op, field, op} = op.(n)
+             send(self(), {:"$gen_cast", {:op, me, field, op, n, nil}})
+             n + 1
+           else
+             n
+           end
+
+         n, _event, _state ->
+           n
+       end, 1}
+    )
+  end
+
   @doc "Keep the entry's session from handling messages until it is killed."
   def hold_session(entry), do: entry |> session() |> :sys.suspend()
 

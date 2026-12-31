@@ -349,10 +349,10 @@ defmodule Brando.EditSession do
     do: GenServer.cast(session, {:op, self(), field, op, seq, stamp})
 
   @doc """
-  Submits `ops`, each with its `seq`, as one, if `field` is still as the caller has
-  compared them with: at `rev` in `epoch`, with its own ops up to now. Otherwise
-  nothing of them is taken, and the answer is what there is, as a rebase says it
-  (`:reason` is `:saved` when rows were written since).
+  Submits `ops`, each with its `seq`, as one, if the blocks they are about are still as
+  the caller has compared them with: at `rev` in `epoch`, but for its own ops since
+  (`Data.changed_since/5`). Otherwise nothing of them is taken, and the answer is what
+  there is, as a rebase says it (`:reason` is `:saved` when rows were written since).
   """
   @spec submit_late(pid(), term(), {integer(), non_neg_integer()}, [{Ops.op(), non_neg_integer()}], map() | nil) ::
           :ok | {:stale, map()} | {:error, term()}
@@ -866,14 +866,13 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_call({:late, pid, field, {epoch, rev}, ops, stamp}, _from, %{data: data} = session) do
+  def handle_call({:late, pid, field, at, ops, stamp}, _from, %{data: data} = session) do
     cond do
       Data.state(data, field) == nil ->
         {:reply, {:error, :unknown_field}, session}
 
-      {data.epoch, Data.rev(data, field)} != {epoch, rev} ->
-        written? = data.epoch != epoch or Data.written_since?(data, field, rev)
-        {:reply, {:stale, state_message(session, field, nil, if(written?, do: :saved, else: :joined))}, session}
+      reason = Data.changed_since(data, field, at, Enum.map(ops, &elem(&1, 0)), pid) ->
+        {:reply, {:stale, state_message(session, field, nil, reason)}, session}
 
       true ->
         {:reply, :ok,

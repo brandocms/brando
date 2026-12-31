@@ -1518,7 +1518,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     ref = EditSession.ref(Page, "new-#{Ecto.UUID.generate()}")
     seen = if how == :fresh, do: [], else: [{1, 5}]
     there = in_session(c, {page, ref}, begun.ops, theirs.log, {how, seen})
-    found = with %{} <- there, do: rejoin_problems(there.c, {mine, theirs, how}, there, late(there, ref, mine))
+
+    # Hers as it goes in, and as it is on offer when the session never stands still for it
+    found =
+      with %{} <- there,
+           do: Enum.flat_map(late(there, ref, mine), &rejoin_problems(there.c, {mine, theirs, how}, there, &1))
+
     if session = EditSession.whereis(ref), do: Process.exit(session, :kill)
     Agent.stop(page)
     for problem <- List.wrap(found), problem != :invalid, do: "back late (#{how}): #{problem}"
@@ -1603,13 +1608,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         }
 
         now = %{state: info.state, rows: c.rows, seen: has, began: began}
-        left = write_late(info.session, {info.epoch, info.rev}, joiner, now, there[:last])
+        {[], aside} = LateWork.bring(%{joiner | aside?: true}, %{now | state: there.state})
+        {left, at_once?} = write_late(info.session, {info.epoch, info.rev}, joiner, now, there[:last])
         {:ok, %{state: ops}} = EditSession.fetch(info.session, :blocks)
-        %{state: ops, left: left, copied: copied}
+        # What came as hers went in is a change like any other while she is there
+        since = if at_once?, do: Ops.changed(info.state, there.state), else: []
+
+        [
+          %{state: ops, left: left, elsewhere: copied ++ since, how: ""},
+          %{state: there.state, left: aside, elsewhere: copied, how: "put aside, "}
+        ]
 
       # Nobody has begun: everybody's comes with her
       _ ->
-        %{whole: info.state}
+        [%{whole: info.state}]
     end
   end
 
@@ -1620,7 +1632,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     case EditSession.submit_late(session, :blocks, at, ops) do
       :ok ->
-        left
+        {left, last != nil}
 
       {:stale, %{epoch: epoch, rev: rev, state: state}} ->
         write_late(session, {epoch, rev}, joiner, %{now | state: state}, nil)
@@ -1638,7 +1650,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       %{c | rows: c.first_rows}
       |> work(mine, by_itself(c, mine, {before, how in [:typed, :saved]}))
       |> stored(:ann)
-      |> Map.drop(late.copied)
+      |> Map.drop(late.elsewhere)
       |> not_saved_since(c, pending)
       |> not_back_since(c, deleted)
       |> not_placed_since(unsaved, {how, pending})
@@ -1660,9 +1672,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     seen = leaves(%{c | rows: c.first_rows}, mine.had)
 
-    over_unseen({mine, theirs, how}, [seen | for(ops <- [before, late.state], do: leaves(c, ops))]) ++
-      vanished(c, :ann, followed, left, late.state) ++
-      disturbed(c, :ann, done, before, late.state, %{whole: back ++ new ++ out, placed: siblings, pending: pending})
+    found =
+      over_unseen({mine, theirs, how}, [seen | for(ops <- [before, late.state], do: leaves(c, ops))]) ++
+        vanished(c, :ann, followed, left, late.state) ++
+        disturbed(c, :ann, done, before, late.state, %{whole: back ++ new ++ out, placed: siblings, pending: pending})
+
+    Enum.map(found, &"#{late.how}#{&1}")
   end
 
   defp inserted(op) when elem(op, 0) == :insert, do: [elem(op, 1)]

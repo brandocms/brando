@@ -2610,9 +2610,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp submit_late(%{assigns: %{edit_session: %Replica{} = replica} = assigns}, ops) do
-    %{session: session, epoch: epoch, rev: rev, pending: pending, seq: seq} = replica
+    %{session: session, epoch: epoch, rev: rev, seq: seq} = replica
     numbered = Enum.with_index(ops, seq + 1)
-    EditSession.submit_late(session, assigns.block_field, {epoch, rev + length(pending)}, numbered, assigns[:input_stamp])
+    EditSession.submit_late(session, assigns.block_field, {epoch, rev}, numbered, assigns[:input_stamp])
   end
 
   defp submit_late(_socket, _ops), do: :ok
