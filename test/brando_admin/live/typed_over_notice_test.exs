@@ -10,6 +10,7 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Drafts.RecoveryEdit
   alias Brando.EditSession
 
   setup c do
@@ -177,6 +178,69 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
       assert_redirect(other)
       Brando.Test.EditSessionFlushes.flush_all()
       await(fn -> in_drafts(c.ann) == [] end)
+    end
+
+    # Ann's title in another tab is what the entry has, and her description isn't
+    defp half_there(c) do
+      type_title(c.b, "Bob's")
+      await(fn -> title(c.a) == "Bob's" end)
+      html = render(c.a)
+      kill_live(c.a)
+      other = tab(c, "other")
+      typed = [{"title", "Blocks", "Bob's"}, {{"one", "description"}, "Ann's one", ""}]
+      inputs = for {name, value, was} <- typed, do: input(html, name, value, was)
+      c |> tab("first") |> page_returns(html, "article_form", inputs)
+      await(fn -> offered?(other) end)
+      type_title(c.b, "Blocks")
+      await(fn -> title(other) == "Blocks" end)
+      kill_live(other)
+      a = tab(c, "other")
+      await(fn -> offered?(a) end)
+      assert in_drafts(c.ann) == [["blocks", "blocks", "one"], ["title"]]
+      a
+    end
+
+    test "is left where it is by a restore that didn't show it, whatever a colleague does meanwhile", c do
+      a = half_there(c)
+      assert added(review(a)) == ["Description", "Ann's one"]
+
+      type_title(c.b, "New")
+      await(fn -> title(a) == "New" end)
+      press(a, "draft_restore")
+      for view <- [a, c.b], do: await(fn -> description(view, "one") == "Ann's one" end)
+      Brando.Test.EditSessionFlushes.flush_all()
+      for view <- [a, c.b], do: assert(title(view) == "New")
+      await(fn -> {["title"], "Blocks"} in kept(c.ann) end)
+
+      a |> element(".draft-save-history") |> render_click()
+      assert added(panel(a)) == ["Blocks"]
+      press(a, "draft_restore")
+      for view <- [a, c.b], do: await(fn -> title(view) == "Blocks" end)
+    end
+
+    test "is in the review when a colleague has put theirs in its place since the entry was opened", c do
+      a = half_there(c)
+      type_title(c.b, "New")
+      await(fn -> title(a) == "New" end)
+      assert added(review(a)) == ["Description", "Ann's one", "Blocks"]
+      press(a, "draft_restore")
+      for view <- [a, c.b], do: await(fn -> {title(view), description(view, "one")} == {"Blocks", "Ann's one"} end)
+    end
+
+    # The lines the review has that the entry doesn't
+    defp added(review) do
+      text = review |> Floki.parse_document!() |> Floki.text(sep: "\n")
+      for [_, line] <- Regex.scan(~r/Added:\s+(.+)/, text), do: String.trim(line)
+    end
+
+    defp kept(owner) do
+      from(e in RecoveryEdit,
+        join: d in assoc(e, :draft),
+        where: d.owner_id == ^owner.id and not is_nil(e.value),
+        select: {e.address, e.value}
+      )
+      |> Repo.all()
+      |> Enum.map(fn {address, value} -> {address, value["title"]} end)
     end
 
     @tag shared: true
@@ -468,7 +532,7 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     settle(a)
     assert {title(a), description(a, "one")} == {"Ann's, last", "Ann's one, again"}
     # The offer is as it was
-    title = Repo.get_by!(Brando.Drafts.RecoveryEdit, draft_id: offer.id, address: ["title"])
+    title = Repo.get_by!(RecoveryEdit, draft_id: offer.id, address: ["title"])
     assert title.value == %{"title" => "Ann's"}
   end
 

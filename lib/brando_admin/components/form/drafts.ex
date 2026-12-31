@@ -628,8 +628,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       is_nil(draft.selected) ->
         socket
 
-      Enum.any?(offered(socket.assigns.draft), &(&1.id == draft.selected.id)) ->
-        review(socket, draft.selected.id)
+      offered?(socket, draft.selected.id) ->
+        show(socket, draft.selected.id)
 
       draft.issues != [] or draft.unavailable != [] ->
         put_draft(socket, %{socket.assigns.draft | selected: nil, preview: []})
@@ -644,6 +644,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "The offers there is something to say of: not those that have only what is there."
   def offered(%{offers: offers} = draft),
     do: Enum.reject(offers, &(there?(&1) and asked_about(draft, &1.id) == []))
+
+  defp offered?(%{assigns: %{draft: draft}}, id), do: Enum.any?(offered(draft), &(&1.id == id))
 
   # A colleague's can be on its way back over it since it was looked at (`:over`)
   defp there?(%{same: [_ | _] = same, edits: edits}), do: Enum.all?(edits, &(&1.address in same))
@@ -716,7 +718,14 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp version(socket), do: Brando.Blueprint.Snapshot.get_current_version(socket.assigns.schema)
 
   @doc "Opens the offer `id` beside the saved entry. One that can't be read any more is not shown."
-  def review(%{assigns: %{draft: draft}} = socket, id) do
+  def review(%{assigns: %{draft: %{offers: offers}}} = socket, id) do
+    # What was there already when it was looked at can have a colleague's in its place by now
+    apart? = Enum.any?(offers, &match?(%{id: ^id, apart?: true, over?: false}, &1))
+    socket = if apart?, do: put_offers(socket, false), else: socket
+    if apart? and not offered?(socket, id), do: close(socket), else: show(socket, id)
+  end
+
+  defp show(%{assigns: %{draft: draft}} = socket, id) do
     with %{} = offer <- Enum.find(draft.offers, &(&1.id == id)),
          {:ok, entry} <- fresh_entry(socket),
          {:ok, shown} <- DraftOffer.review(socket, in_question(offer, draft), entry) do
@@ -852,13 +861,14 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp restore_offer(socket, %{id: id, original: %RecoveryDraft{} = draft} = offer, opts) do
-    %{assigns: %{draft: %{watched: watched}}} = socket = settle_others(socket, offer)
+    %{assigns: %{draft: %{watched: watched, selected: selected} = state}} = socket = settle_others(socket, offer)
+    shown = if match?(%{id: ^id}, selected), do: selected, else: in_question(offer, state)
 
     case take(draft) do
       {:ok, taken} ->
         %{assigns: %{draft: draft}} = socket = close(socket)
         socket = put_draft(socket, %{draft | left: Map.put(draft.left, id, opts[:left] || [])})
-        {:draft, socket, only(taken, watched[id], opts[:beside])}
+        {:draft, socket, only(taken, shown, watched[id], opts[:beside])}
 
       :error ->
         {:error, no_longer_available(refresh(socket))}
@@ -871,11 +881,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp settle_others(socket, %{over?: true}), do: socket
   defp settle_others(socket, _offer), do: dismiss_all(socket)
 
-  # Of what they typed over a colleague's an editor takes what they were asked about, as
-  # that was `watched`
-  defp only(taken, _watched, nil), do: taken
+  # Of what was kept apart an editor takes what the review shows, and of what they typed
+  # over a colleague's what they were asked about, as that was `watched`
+  defp only(taken, %{apart?: true, edits: shown}, _watched, nil) do
+    addresses = Enum.map(shown, & &1.address)
+    %{taken | edits: Enum.filter(taken.edits, &(&1.address in addresses))}
+  end
 
-  defp only(taken, watched, beside) do
+  defp only(taken, _shown, _watched, nil), do: taken
+
+  defp only(taken, _shown, watched, beside) do
     watched = Map.new(watched, &{&1.address, &1.value})
 
     edits =
