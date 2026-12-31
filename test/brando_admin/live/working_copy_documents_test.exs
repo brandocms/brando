@@ -1117,6 +1117,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       for(
         name <- Enum.uniq(Map.keys(shown.texts) ++ Map.keys(expected.texts)),
         shown.texts[name] != expected.texts[name],
+        # Of two blocks with one name it can be the other's
+        name not in shown.twice or {name, expected.texts[name]} not in texts_of(w, who),
         do: {name, shown.texts[name], expected.texts[name]}
       ) ++
       if(expected.order == nil or in_order(expected) == in_order(shown),
@@ -1125,6 +1127,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       ) ++
       for name <- shown.twice -- twice(w.saved.order), of == :entry, do: {name, :twice}
   end
+
+  defp texts_of(w, who),
+    do: for(uid <- uids(w, who), do: {name(uid), w |> shown(who, [uid]) |> Map.fetch!(:texts) |> Map.fetch!(name(uid))})
 
   # Two blocks with one text can't be told apart
   defp in_order(%{order: order, texts: texts}), do: Enum.map(order, &texts[&1])
