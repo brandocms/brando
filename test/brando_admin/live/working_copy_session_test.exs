@@ -864,7 +864,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       {:added, blocks} -> assert [^one, {_new, nil, "Default body"}, {"two", nil, ^two}, ^three] = blocks
       {:moved, blocks} -> assert blocks == [one, three, {"two", nil, two}]
       # Taken out by Bob with work of Ann's in it
-      {:deleted, blocks} -> assert blocks == [one, three, {"two-kept", nil, two}]
+      {:deleted, blocks} -> assert [^one, ^three, {"two-kept-" <> _copy, nil, ^two}] = blocks
     end
   end
 

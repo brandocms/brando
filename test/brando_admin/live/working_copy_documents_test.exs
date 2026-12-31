@@ -1004,14 +1004,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # What a page shows otherwise than the document has it, `{part, shown, expected}`
   defp differs(w, who, was, of, shown) do
-    expected = document(w, of)
-    there = for {part, value} <- maybe(w, of) ++ (w.offered[who] || []), value(shown, part) == value, do: {part, value}
-    expected = put_parts(expected, there)
-    there = there ++ if(of == was, do: back(w, who, of, expected, shown), else: [])
-    expected = put_parts(expected, there)
-    # A block of its own beside the saved one goes by the same name
-    twice? = of != :entry and shown.twice != []
-    order = if twice? or Enum.any?(there, &(&1 == {{:text, "new"}, "<p>new</p>"})), do: nil, else: expected.order
+    expected = expected(w, who, was, of, shown)
 
     for({field, value} <- shown.fields, expected.fields[field] != value, do: {field, value, expected.fields[field]}) ++
       for(
@@ -1019,8 +1012,20 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         shown.texts[name] != expected.texts[name],
         do: {name, shown.texts[name], expected.texts[name]}
       ) ++
-      if(order in [nil, shown.order], do: [], else: [{:order, shown.order, order}]) ++
+      if(expected.order in [nil, shown.order], do: [], else: [{:order, shown.order, expected.order}]) ++
       for name <- shown.twice -- twice(w.saved.order), of == :entry, do: {name, :twice}
+  end
+
+  # The document, with what of the page can be there or not
+  defp expected(w, who, was, of, shown) do
+    expected = document(w, of)
+    there = for {part, value} <- maybe(w, of) ++ (w.offered[who] || []), value(shown, part) == value, do: {part, value}
+    expected = put_parts(expected, there)
+    there = there ++ if(of == was, do: back(w, who, of, expected, shown), else: [])
+    expected = put_parts(expected, there)
+    # A block of its own beside the saved one goes by the same name
+    twice? = of != :entry and shown.twice != []
+    if twice? or {{:text, "new"}, "<p>new</p>"} in there, do: %{expected | order: nil}, else: expected
   end
 
   # What the entry has or hasn't, and a copy never has. A copy can have what is saved where
