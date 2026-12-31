@@ -280,10 +280,14 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     await(fn -> preview_shows?(uid, "Alba") end)
   end
 
-  # A block of the preview that changed, among the updates it was sent
+  # Among the updates the preview was sent: of the block, or of all of it when that is
+  # still to come
   defp preview_shows?(uid, text) do
     receive do
       %Phoenix.Socket.Broadcast{event: "update_block", payload: %{uid: ^uid, rendered_html: html}} ->
+        html =~ text or preview_shows?(uid, text)
+
+      %Phoenix.Socket.Broadcast{event: "update", payload: %{html: html}} ->
         html =~ text or preview_shows?(uid, text)
     after
       0 -> false
