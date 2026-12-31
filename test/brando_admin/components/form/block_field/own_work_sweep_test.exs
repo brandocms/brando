@@ -1620,11 +1620,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {:ok, %{state: ops}} = EditSession.fetch(info.session, :blocks)
         # What came as hers went in is a change like any other while she is there
         since = if at_once?, do: Ops.changed(info.state, there.state), else: []
-        since = Enum.map(since, &with({:place, uid} <- &1, do: uid))
 
         [
-          %{state: ops, left: left, elsewhere: copied ++ since, how: ""},
-          %{state: there.state, left: aside, elsewhere: copied, how: "put aside, "}
+          %{state: ops, left: left, elsewhere: copied, since: since, how: ""},
+          %{state: there.state, left: aside, elsewhere: copied, since: [], how: "put aside, "}
         ]
 
       # Nobody has begun: everybody's comes with her
@@ -1659,6 +1658,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       |> work(mine, by_itself(c, mine, {before, how in [:typed, :saved]}))
       |> stored(:ann)
       |> Map.drop(late.elsewhere)
+      |> not_changed_since(late.since)
       |> not_saved_since(c, pending)
       |> not_back_since(c, deleted)
       |> not_placed_since(unsaved, {how, pending})
@@ -1858,6 +1858,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp not_placed_since(values, _unsaved, _how), do: values
+
+  # What is in a block and where that is are apart: a colleague can have done something to
+  # one of them as hers went in, or only to the block beside it
+  defp not_changed_since(values, since) do
+    for {uid, value} <- values,
+        value = if(uid in since, do: Map.take(value, ["place", "module"]), else: value),
+        value = if({:place, uid} in since, do: Map.delete(value, "place"), else: value),
+        uid not in since or is_map_key(value, "place"),
+        into: %{},
+        do: {uid, value}
+  end
 
   # A save has gone through with it, or somebody has saved something else over it, but
   # for what no session had heard of
