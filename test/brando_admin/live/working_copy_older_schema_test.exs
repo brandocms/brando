@@ -170,7 +170,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
     a = open(c.conn, c.article, "/notes")
     form_event(a, "draft_restore", %{"id" => draft.id})
-    a = follow(a)
+    a = led_on(a)
     assert shown_text(a, "two") == "<p>In the copy</p>"
     shows_older(a)
     save(a)
@@ -326,7 +326,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
     a = open(c.conn, c.article, "/notes")
     form_event(a, "draft_restore", %{"id" => draft.id})
-    a = follow(a)
+    a = led_on(a)
     assert shown_text(a, "two") == "<p>In the copy</p>"
     shows_older(a)
     await(fn -> description(a, "three") == "" end)
@@ -466,7 +466,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     kill_live(a)
     a = open(c.conn, c.article)
     form_event(a, "draft_restore", %{"id" => draft.id})
-    finish(c, follow(a), :saved)
+    finish(c, led_on(a), :saved)
   end
 
   defp finish(c, a, :returned), do: finish(c, come_back(c, a, ""), :saved)

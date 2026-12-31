@@ -314,7 +314,7 @@ defmodule BrandoAdmin.MovedBlockContentTest do
 
       view = open(c)
       view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft})
-      view = follow(view)
+      view = led_on(view)
       assert c.uid in shown_children(view, c.to)
       assert album_shown(view, c) == [a: "First", b: ""]
       describe_block(view, c.uid)

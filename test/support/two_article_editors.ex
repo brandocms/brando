@@ -294,16 +294,6 @@ defmodule Brando.TwoArticleEditors do
     if copy, do: "?revision=#{copy.revision}&copy=#{copy.id}", else: ""
   end
 
-  @doc """
-  Follows `view` to the entry when its working copy is over. It is asked first for what
-  it holds, and says `typed`.
-  """
-  def led_away(view, typed \\ []) do
-    assert_push_event(view, "b:recovery", %{release: true}, 5_000)
-    hand_typing(view, "article_form", typed)
-    follow(view)
-  end
-
   def drawer(view, event, params),
     do: view |> with_target(cid_of(view, "#article_form-revisions-drawer-tab-activity")) |> render_hook(event, params)
 end

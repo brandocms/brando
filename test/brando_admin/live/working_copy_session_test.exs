@@ -16,6 +16,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   alias Brando.Revisions
   alias Brando.StoredVersions
   alias Brando.SyncTest.Article
+  alias Brando.Test.EditorTab
   alias Brando.Test.Users
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.SharedText
@@ -340,7 +341,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
       type(c.a, "three", "<p>Typed late</p>")
       save(c.a)
-      c = %{c | a: led_away(c.a)}
+      c = %{c | a: led_on(c.a)}
       assert form_assigns(c.a).copy == nil
       assert Repo.reload!(c.article).title == "By Bob, since"
       assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the copy</p>", "<p>three</p>"]
@@ -366,7 +367,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
         type(c.a, "three", "<p>Typed late</p>")
         if unquote(second) == :save, do: save(c.a), else: drawer(c.a, "activate_revision", %{"value" => c.number})
-        assert form_assigns(led_away(c.a)).copy == nil
+        assert form_assigns(led_on(c.a)).copy == nil
 
         assert stored(c.article) == [
                  {"one", "By Bob, since", "<p>one</p>"},
@@ -382,7 +383,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     test "as every process that shows it hears", c do
       c = opened(c)
       c = c |> Map.put(:again, in_tab(c, "ann-2", address(c.a))) |> activated(:again)
-      c = %{c | a: led_away(c.a)}
+      c = %{c | a: led_on(c.a)}
       type(c.b, "three", "<p>Since</p>")
       for view <- [c.a, c.again], do: await(fn -> shown_text(view, "three") == "<p>Since</p>" end)
     end
@@ -407,7 +408,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
       on_exit(fn -> :telemetry.detach(copy.id) end)
       address = "?revision=#{assigns.copy.revision}&copy=#{copy.copy_id}"
-      a = c |> in_tab("ann-3", address) |> led_away()
+      a = c |> in_tab("ann-3", address) |> led_on()
       assert form_assigns(a).copy == nil
     end
 
@@ -470,7 +471,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       type_title(c.b, "By Bob, since")
       save(c.b)
       save(c.a)
-      c = %{c | a: led_away(c.a)}
+      c = %{c | a: led_on(c.a)}
       assert Repo.reload!(c.article).title == "By Bob, since"
 
       c = %{c | a: open_revision(c.a, c.number)}
@@ -569,6 +570,49 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       refute discarded?(c.article)
       assert unsaved(c.article, "three") == []
     end
+  end
+
+  # No draft gets markup that a rich text refuses: the page has it alone, and asks before
+  # it is left for good
+  test "a page takes what is stored nowhere along to a revision it opens, and leaves the rest where it is", c do
+    number = revision!(c.article, c.ann)
+    kill_live(c.a)
+    refused = ~s{<p><a href="javascript:alert(1)">link</a></p>}
+    tab = EditorTab.open(c.conn, "ann", "article_form", "/admin/articles/update/#{c.article.id}/notes")
+    tab = EditorTab.type(tab, "article_form_form", ["article", "subtitle"], refused)
+    tab = tab |> EditorTab.type("article_form_form", ["article", "title"], "Unsaved") |> quiet()
+    assert tab.waiting?
+
+    EditorTab.push(tab, "select_revision", %{"revision" => number}, "#article_form-revisions-drawer-tab-activity")
+    tab = quiet(tab)
+    assert tab.path =~ "/notes?revision=#{number}&copy="
+    assert {tab.waiting?, title(tab.view)} == {true, "Blocks"}
+    assert Enum.any?(tab.told, &(&1 =~ "keep this editor open"))
+    assert unsaved_title(c.article) == "Unsaved"
+    assert [%{edits: [%{address: ["title"]}]}] = drafts(c.ann)
+  end
+
+  test "what a page hasn't sent yet is in the entry when a revision is opened from it", c do
+    number = revision!(c.article, c.ann)
+    html = render(c.a)
+
+    typed = [
+      typed_input("article[title]", "Last words", was: "Blocks"),
+      typed_in_block(html, "one", "blocks", text_path(), "<p>Last words</p>", was: "<p>one</p>")
+    ]
+
+    in_drawer(c.a, "select_revision", %{"revision" => number})
+    a = led_on(c.a, typed)
+    assert {title(a), shown_text(a, "one"), form_assigns(a).copy.revision} == {"Blocks", "<p>one</p>", number}
+    await(fn -> {title(c.b), shown_text(c.b, "one")} == {"Last words", "<p>Last words</p>"} end)
+    assert unsaved(c.article, "one") == [c.ann.id]
+  end
+
+  defp quiet(tab) do
+    Brando.Test.EditSessionFlushes.flush_all()
+    {said?, tab} = EditorTab.hear(tab)
+    EditorTab.settle(tab)
+    if said?, do: quiet(tab), else: tab
   end
 
   # Whether anything is stored of it or not
@@ -693,7 +737,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert title(a) == "By Bob, after"
     copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
     a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
-    a = follow(a)
+    a = led_on(a)
     assert shown_text(a, "two") == "<p>In the copy</p>"
     save(a)
 
@@ -842,7 +886,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       type_title(b, "Since")
       save(b)
 
-      c = %{c | a: led_away(c.a)}
+      c = %{c | a: led_on(c.a)}
       assert {form_assigns(c.a).copy, shown_text(c.a, "three")} == {nil, "<p>By Bob</p>"}
       take_over(c.a, b, [], render(b))
       assert title(c.a) == "Since"
@@ -855,7 +899,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       b = in_tab(c, "ann-2", address(c.a))
       take_over(b, c.a, [], render(c.a))
       save(b, false)
-      a = led_away(c.a)
+      a = led_on(c.a)
       assert {form_assigns(a).copy, shown_text(a, "one")} == {nil, "<p>one</p>"}
     end
 
@@ -966,7 +1010,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
         else
           a = open(c.conn, c.article)
           a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft})
-          follow(a)
+          led_on(a)
         end
 
       assert {form_assigns(a).copy.revision, title(a)} == {number, "In the copy"}

@@ -68,7 +68,7 @@ export default function draftRecovery(hook) {
   // page is left: nothing goes by itself
   let away = false
   // Where the server leads the page: to the entry this new one was saved as, or the
-  // one this working copy is over in
+  // one this working copy is over in, or to a working copy its editor opens
   let leadsTo = null
   // The server has asked for all that is held, and has not answered yet
   let asked = false
@@ -174,8 +174,11 @@ export default function draftRecovery(hook) {
     if (detail?.kind !== 'redirect') return
     away = true
     pendingInputs.turned()
-    if (leadsTo && address(detail.to) === address(leadsTo)) moved(page, address(leadsTo))
-    else forget(page)
+    if (leadsTo && address(detail.to) === address(leadsTo)) {
+      // In the page of a working copy the inputs are the copy's
+      if (documentAt(leadsTo).includes('?')) buffer.leave(buffer.entry)
+      moved(page, address(leadsTo))
+    } else forget(page)
   }
 
   // LiveView drops what an input holds back when the input goes in a patch, and

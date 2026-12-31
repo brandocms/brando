@@ -594,6 +594,17 @@ defmodule Brando.LiveCase do
 
   def open_revision(view, number) do
     in_drawer(view, "select_revision", %{"revision" => number})
+    led_on(view)
+  end
+
+  @doc """
+  Follows `view` to where the server leads its page. The page is asked for what it holds
+  first, and says `typed`.
+  """
+  def led_on(view, typed \\ []) do
+    {_conn, form_id, _path} = page(view)
+    Phoenix.LiveViewTest.assert_push_event(view, "b:recovery", %{release: true}, 5_000)
+    hand_typing(view, form_id, typed)
     follow(view)
   end
 

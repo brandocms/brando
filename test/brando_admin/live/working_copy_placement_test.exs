@@ -104,7 +104,7 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
 
   defp restore(view, draft) do
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
-    follow(view)
+    led_on(view)
   end
 
   defp save(view) do

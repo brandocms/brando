@@ -797,7 +797,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
     meanwhile.()
     {view, _html} = open(conn, article, form)
     view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
-    follow(view)
+    led_on(view)
   end
 
   # A working copy goes over to the editor's other tab as a working copy, its

@@ -328,6 +328,8 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "copy_over"}, socket), do: {:ok, socket}
 
+  def update(%{event: "open_copy", copy: copy}, socket), do: {:ok, open_copy(socket, copy)}
+
   # A block or the form itself (`tell_received/2`) has taken a push of the page.
   # The ops it gave have gone ahead of this, through the block field.
   def update(%{event: "push_received", number: number} = message, socket) do
@@ -1876,6 +1878,13 @@ defmodule BrandoAdmin.Components.Form do
 
   defp lead_to(socket, _path, _id), do: socket
 
+  # The page goes to the one of a working copy, and this document stays as it is. What the
+  # page holds goes in it first, and what can't be stored goes along (`leave_when_taken/1`).
+  defp open_copy(%{assigns: %{leads_to: nil}} = socket, copy),
+    do: socket |> assign(:leads_to, %{copy: WorkingCopy.path(copy), taken?: false}) |> ask_for_typing()
+
+  defp open_copy(socket, _copy), do: socket
+
   # What reading the entry takes, without the socket: an async load gets it.
   defp entry_source(%{assigns: assigns}) do
     Map.take(assigns, [:schema, :form_blueprint, :entry_id, :singular, :context])
@@ -1936,6 +1945,8 @@ defmodule BrandoAdmin.Components.Form do
   else
     defp gated(_key, load), do: load
   end
+
+  def handle_async(:open_copy, {:ok, path}, socket), do: {:noreply, push_navigate(socket, to: path)}
 
   def handle_async(:entry_load, {:ok, :not_found}, socket) do
     {:noreply, entry_not_found(socket)}
@@ -8113,7 +8124,7 @@ defmodule BrandoAdmin.Components.Form do
 
       # A working copy has a page of its own
       {:page, socket, copy} ->
-        push_navigate(socket, to: WorkingCopy.path(copy))
+        open_copy(socket, copy)
 
       {:copy, socket, changeset, unavailable} ->
         # The copy is restored onto the entry that was read again for it
@@ -8230,6 +8241,13 @@ defmodule BrandoAdmin.Components.Form do
   # typing after it. Both wait for a heavy entry's blocks.
   defp take_waiting(%{assigns: %{blocks_ready?: false}} = socket), do: socket
   defp take_waiting(%{assigns: %{leads_to: %{}, typed_waiting: nil}} = socket), do: socket
+
+  defp take_waiting(%{assigns: %{leads_to: %{copy: _path} = leads_to, typed_waiting: typed}} = socket) do
+    socket = socket |> assign(:typed_waiting, nil) |> take_typing(typed.inputs, typed.number)
+    leads_to = Map.merge(leads_to, %{taken?: not typed.part?, number: typed.number})
+    if typed.part?, do: ask_for_typing(socket), else: socket |> assign(:leads_to, leads_to) |> leave_when_taken()
+  end
+
   defp take_waiting(%{assigns: %{leads_to: %{}, typed_waiting: typed}} = socket), do: lead_away(socket, typed)
 
   defp take_waiting(%{assigns: assigns} = socket) do
@@ -8276,6 +8294,16 @@ defmodule BrandoAdmin.Components.Form do
       true -> socket |> forget_typing(kept, refused, %{leads_to: path}) |> push_navigate(to: path)
     end
   end
+
+  # The blocks have what was typed in them too. That is said in an `update/2`, which can't
+  # navigate: the way goes round through `handle_async/3`.
+  defp leave_when_taken(%{assigns: %{leads_to: %{copy: path, taken?: true, number: number}} = assigns} = socket)
+       when not is_map_key(assigns, :typed_in_blocks) or assigns.typed_in_blocks == nil do
+    told = %{id: assigns.id, stored: number, keep: SharedText.kept_inputs(socket), leads_to: path}
+    socket |> push_event("b:recovery", told) |> start_async(:open_copy, fn -> path end)
+  end
+
+  defp leave_when_taken(socket), do: socket
 
   # What of the draft the page showed no session works on
   defp go_on(socket, %{draft: %{} = draft}) do
@@ -8585,8 +8613,12 @@ defmodule BrandoAdmin.Components.Form do
 
   defp with_edits(_socket, input, _entries), do: {input, [BlockField.PageInput.apart(input.field, input.form, input)]}
 
-  defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
-    do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()
+  defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart) do
+    socket
+    |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart})
+    |> typing_taken()
+    |> leave_when_taken()
+  end
 
   defp block_inputs_taken(socket, _apart), do: socket
 

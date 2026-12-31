@@ -126,7 +126,7 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       a = open(c.conn, c.article)
       await_rows([a], [@y], [@x, @z])
       a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
-      a = follow(a)
+      a = led_on(a)
       assert shown_text(a, "two") == "<p>In the copy</p>"
       await_rows([a], [@x, @y], [@z])
       await_rows([c.b], [@y], [@x, @z])

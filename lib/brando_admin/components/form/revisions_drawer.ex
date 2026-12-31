@@ -498,7 +498,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         params = Revisions.restore_params(document, form.source.data, user, blueprint)
         copy = %{id: Ecto.UUID.generate(), revision: number}
         SharedText.note_copy(socket.assigns.form_id, copy.id, document, params)
-        {:noreply, push_navigate(socket, to: WorkingCopy.path(copy))}
+        send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "open_copy", copy: copy)
+        {:noreply, socket}
 
       {:error, {:revision, reason}} ->
         {:noreply, alert_error(socket, Revisions.unreadable_message(reason))}

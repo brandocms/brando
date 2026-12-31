@@ -1328,9 +1328,19 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   # Gives the tab, with the page its editor ends up in
-  defp to_revision(tab, number) do
+  # The page is asked for what it holds, and is sent on once it has answered
+  defp to_revision(%{path: path} = tab, number) do
     drawer(tab, "select_revision", %{"revision" => number})
-    tab |> EditorTab.hear() |> elem(1)
+
+    Enum.reduce_while(1..200, tab, fn _time, tab ->
+      if tab.path == path, do: {:cont, hear_soon(tab)}, else: {:halt, tab}
+    end)
+  end
+
+  defp hear_soon(tab) do
+    {said?, tab} = EditorTab.hear(tab)
+    if not said?, do: Process.sleep(10)
+    tab
   end
 
   defp drawer(tab, event, params), do: EditorTab.push(tab, event, params, "##{tab.form}-revisions-drawer-tab-activity")
