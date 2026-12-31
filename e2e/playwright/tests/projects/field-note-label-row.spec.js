@@ -135,6 +135,9 @@ test('a field note action stays reachable across a LiveView patch while the poin
   const label = vars.locator(':scope > .label-wrapper')
   const add = vars.getByRole('button', { name: 'Add entry', exact: true })
   await page.evaluate(() => document.activeElement?.blur())
+  // The page must not scroll between the two: another field's label can pass under the
+  // pointer, and takes the action over
+  await add.scrollIntoViewIfNeeded()
   await label.hover()
   const note = label.locator('.field-note-add')
   await expect(note).toHaveCSS('opacity', '1')
