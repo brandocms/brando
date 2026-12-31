@@ -918,6 +918,20 @@ place. An input that sends the form its `path`, as one that opens a media drawer
 does, sends the row's key with it:
 `row_key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(@field.form)`.
 
+A script that puts a value in a hidden input does it with `writeInput`, and sends
+the `input` event after that:
+
+```js
+import { writeInput } from '@brandocms/brandojs'
+
+writeInput(input, '4')
+input.dispatchEvent(new Event('input', { bubbles: true }))
+```
+
+The page then knows what the value replaced. An editor who was offline is asked
+when a colleague has changed that meanwhile. Without `writeInput` they are asked only
+while the colleague's change isn't saved, and one that is saved is replaced.
+
 An atom type names a built-in input. An unknown atom is not caught when the
 Blueprint compiles; the form fails when it renders.
 
