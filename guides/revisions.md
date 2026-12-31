@@ -97,7 +97,8 @@ entry offers it on your next visit. One you have only looked at is not kept, and
 asked about.
 
 When an environment copy has replaced the content since you opened the working copy, it
-is neither saved nor activated: open the entry again.
+is neither saved nor activated. Its address leads to the entry then, where what you changed is
+there to compare and copy.
 
 ## Compare versions
 

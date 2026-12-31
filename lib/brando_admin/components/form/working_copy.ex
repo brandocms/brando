@@ -24,6 +24,7 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
 
   alias Brando.Drafts
   alias Brando.Revisions
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.LiveView.Form.Tabs
 
   @found {__MODULE__, :found}
@@ -75,14 +76,24 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
 
       drafts = Drafts.of_copy(identity, id)
 
-      if revision || drafts != [] do
-        %{copy: copy, revision: revision, cleared: cleared, drafts: drafts}
-      else
-        tell(user, unreadable(found))
-        %{}
+      cond do
+        # The entry offers it to look at
+        Enum.any?(drafts, &({:ok, &1.content_id} != content())) ->
+          tell(user, gettext("This environment's content has been replaced"))
+          %{}
+
+        revision || drafts != [] ->
+          %{copy: copy, revision: revision, cleared: cleared, drafts: drafts}
+
+        true ->
+          tell(user, unreadable(found))
+          %{}
       end
     end
   end
+
+  # In a schema that no environment has the content is without a name
+  defp content, do: with(:error <- SharedText.content(), do: {:ok, nil})
 
   defp tell(user, message), do: BrandoAdmin.Toast.send_to(user, message, %{level: :info, type: :notification})
 

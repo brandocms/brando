@@ -207,9 +207,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def header(_socket), do: nil
 
-  # A form stays with the content it was opened on: an environment copy can put
-  # another in its place under the same names
-  defp content do
+  @doc """
+  The content this page was opened on, as `Brando.Tenant.Registry.content_id/1` gave it
+  then: an environment copy can put another in its place under the same names.
+  """
+  def content do
     scope = Brando.Drafts.scope()
 
     with nil <- Process.get({__MODULE__, :content, scope}) do

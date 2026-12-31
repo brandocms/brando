@@ -132,6 +132,20 @@ defmodule BrandoAdmin.DraftRecoveryEnvironmentTest do
     assert Repo.reload!(page).title == "Copied over"
     assert [%{id: ^id, copy_id: ^copy} = draft] = drafts(c.current_user)
     assert edits(draft) == %{["title"] => %{"title" => "Typed in the copy"}}
+
+    # Its address has no copy any more
+    kill_live(view)
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{page.id}?revision=0&copy=#{copy}")
+    settle(view)
+    refute has_element?(view, "[data-testid=working-copy-notice]")
+    assert form_params(render(view), "#page_form_form")["page"]["title"] == "Copied over"
+    assert [%{id: ^id, content_id: content} = ^draft] = drafts(c.current_user)
+    refute {:ok, content} == Registry.content_id(prefix)
+
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert view |> element("[data-testid=draft-panel]") |> render() =~ "Typed in the copy"
+    assert has_element?(view, "[data-testid=draft-review-only]")
+    refute has_element?(view, "[data-testid=draft-panel] button[phx-click=draft_restore]")
   end
 
   defp open_tab(conn, page, tab) do
