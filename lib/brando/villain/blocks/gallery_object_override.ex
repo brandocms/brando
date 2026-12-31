@@ -241,11 +241,12 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     overrides
   end
 
-  # The override at each object it is for, or for its media when that isn't there
+  # The override at each object it is for, or for its media when that isn't there.
+  # A media held once has the one for its first placement (`lookup/4`).
   defp placed_at(override, placed) do
     objects =
       for {object, {type, id, placement}} <- placed,
-          for_media?(override, type, id) and placement(override) in [nil, placement],
+          for_media?(override, type, id) and placement(override) in [nil, placement || 0],
           do: {Map.put(override, "placement", placement), object}
 
     case objects do
