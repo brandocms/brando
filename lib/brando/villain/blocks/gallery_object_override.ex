@@ -173,14 +173,14 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   @doc """
   The `uid` for a new override of the gallery's `object`: the picture's name
   (`GalleryObject.name/1`), so that two editors opening a gallery stored without
-  uids name its overrides alike. It is made unique among `taken`, a set of uids, by
-  a numbered suffix.
+  uids name its overrides alike. One of a picture without a name goes by the image or
+  video. It is made unique among `taken`, a set of uids, by a numbered suffix.
 
   The uid stays with its override when the object moves, is copied or has its
   media replaced. It only has to be unique within the gallery's overrides.
   """
   def unique_uid(object, taken) do
-    case GalleryObject.name(object) do
+    case GalleryObject.name(object) || media_name(object) do
       nil ->
         nil
 
@@ -189,6 +189,13 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
         |> Stream.concat(Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{base}-#{&1}"))
         |> Enum.find(&(not MapSet.member?(taken, &1)))
     end
+  end
+
+  defp media_name(object) do
+    Enum.find_value([image: :image_id, video: :video_id], fn {type, key} ->
+      id = Map.get(object, key) || Map.get(object, to_string(key))
+      if id not in [nil, ""], do: "#{type}-#{id}"
+    end)
   end
 
   @doc """
@@ -387,8 +394,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   is dropped. And when one editor reorders a repeated image's copies while
   another removes one, an override can be left with a placement its copy no
   longer has. An override whose uid names one of the gallery's objects
-  (`GalleryObject.name/1`)
-  takes that object's placement. The others close the gap the removed copy
+  (`GalleryObject.name/1`) takes that object's placement. The others close the gap the removed copy
   left, when there is one for each copy still there.
   """
   def settle(%{"data" => %{"data" => %{"gallery_object_overrides" => overrides}}} = params)
@@ -437,7 +443,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   defp place_by_uid(overrides, objects) do
     keys = objects |> Enum.map(&param_media_key/1) |> placements()
 
-    # A uid two objects give (two unsaved copies of one media) names neither
+    # A uid two objects give names neither
     by_uid =
       objects
       |> Enum.zip(keys)

@@ -35,9 +35,8 @@ defmodule Brando.Galleries.GalleryObject do
 
   @doc """
   What names a picture in its gallery for as long as it is there: its `uid`, or `g`
-  and its ID when it has none. A picture that is not stored yet and was not given a
-  uid is named by its image or video, which only holds while the gallery has that
-  once. Given as a struct, a map or params; `nil` for one with neither.
+  and its ID when it has none. Given as a struct, a map or params. A picture that is
+  not stored yet and was not given a uid has no name: `nil`.
 
   A picture keeps its name when it is stored as another row: in a block that moves
   to another parent, a copy, a translation or a restored revision, and when its image
@@ -45,10 +44,7 @@ defmodule Brando.Galleries.GalleryObject do
   """
   @spec name(struct() | map()) :: String.t() | nil
   def name(object) do
-    with nil <- value(object, :uid),
-         nil <- prefixed("g", value(object, :id)),
-         nil <- prefixed("image-", value(object, :image_id)),
-         do: prefixed("video-", value(object, :video_id))
+    with nil <- value(object, :uid), id when id != nil <- value(object, :id), do: "g#{id}"
   end
 
   @doc "`object`, a struct or a map with atom keys, with its `name/1` as its uid."
@@ -59,7 +55,4 @@ defmodule Brando.Galleries.GalleryObject do
     value = Map.get(object, key) || Map.get(object, to_string(key))
     if value != "", do: value
   end
-
-  defp prefixed(_prefix, nil), do: nil
-  defp prefixed(prefix, value), do: "#{prefix}#{value}"
 end
