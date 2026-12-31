@@ -338,11 +338,17 @@ its changes reach the session as registers or block ops.
    it showed as its editor began (`was`, a long text by size and checksum). When a
    colleague has changed the field since, theirs stays, and what was typed is kept
    apart: `changed_since/3` in `SharedText`, `EntryRows` and `BlockField` tells
-   (`Entry.changed_since/4`). A widget's hidden input says nothing, and then
-   whatever a colleague has unsaved there stays. Such a draft says `"over"`, as one
-   from `Drafts.keep_late/2` does, and has a notice of its own (`Form.TypedOver`).
-   The form and each block field say of its edits what is there now, so ask
-   `Drafts.look_again/1` after a change to the form.
+   (`Entry.changed_since/4`). What was shown is what the server has
+   (`assets/src/Presence/drawn.js`): a widget says it of its hidden input (`draw`,
+   `write`), and its wrapper has `data-stored` where it shows something else, as a
+   default. Of one that says nothing, only what a colleague has unsaved stays.
+   Such a draft says `"over"`, as one from `Drafts.keep_late/3` does, and has a
+   notice of its own (`Form.TypedOver`). The form and each block field say of its
+   edits what is there now, so ask `Drafts.look_again/1` after a change to the
+   form. Looking only reads: the editor's own new edit is what settles one, once
+   (`Drafts.settle/2`). **Use mine** goes in the place of what the notice showed
+   and of nothing else: what stood beside each part goes along to where the
+   session takes it, and is told again there (`TypedOver.in_place/2`).
 4. Restoring makes the edits again as ordinary changes by the editor
    (`restore_draft/3`), never by patching the changeset. The draft is taken for
    the session first (`Brando.Drafts.take/2`), and each edit leaves it when the

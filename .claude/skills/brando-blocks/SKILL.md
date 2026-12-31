@@ -830,8 +830,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   has done since the replica's last state, and one this session has had is earlier than
   whatever is there instead (`Replica.seen/1`, `Data.began/2`). All of it goes in part by part,
   as a draft does (`Recovery.restore_parts/4`), but for a block out of the bin or into a slot.
-  Comparing and writing are one step: `EditSession.submit_late/5` takes the ops at the revision
-  they were compared with, or answers with what there is by then, and they are compared again.
+  Comparing and writing are one step: `EditSession.submit_late/5` takes the ops when nobody else
+  has touched the blocks they are about since the revision they were compared with
+  (`Data.changed_since/5`), or answers with what there is by then, and they are compared again.
   What stays out goes to a draft of its editor's, offered at once (`Form.Drafts.keep_late/2`).
   A rejoin reads the rows again: a save of a text doesn't
   show in what the join compares. A field that can't join (`edit_session: :failed`) applies no op,
