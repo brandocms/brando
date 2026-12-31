@@ -951,6 +951,17 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One by A", "Two", "Three", "Four by B"])
     end
 
+    test "takes out the row it leaves out, and no other", c do
+      {a, b} = editors(c)
+      held = form_source(a)
+      add(b)
+      change(b, heading(3), "Four by B")
+      await(fn -> length(posted(a)) == 4 end)
+      [one, _two, three] = Ecto.Changeset.get_embed(held, :sections)
+      hand_back(a, Ecto.Changeset.put_embed(held, :sections, [one, three]))
+      ends_with(c, [a, b], ["One", "Three", "Four by B"])
+    end
+
     test "changes the row it replaces in what it changed alone", c do
       {a, b} = editors(c)
       held = form_source(a)
@@ -1549,6 +1560,26 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       for view <- [a, b], do: await(fn -> terms(view)["accepted"] in ["false", nil] end)
       assert unsaved(c.entry) == []
     end
+  end
+
+  # LiveView leaves a focused input as it is
+  test "a colleague's change reaches the input one is in, wherever its row is by then", c do
+    {a, b} = editors(c)
+
+    name = fn index ->
+      [root | path] = FormRows.input_path(params(a), ["brochure" | heading(index)])
+      root <> Enum.map_join(path, &"[#{&1}]")
+    end
+
+    second = name.(1)
+    a |> target() |> render_hook("focus", %{"field" => second})
+    change(b, heading(1), "Two by B")
+    assert_push_event(a, "b:entry_field", %{name: ^second, from: "Two", to: "Two by B"})
+    remove(b, 0)
+    await(fn -> headings(a) == ["Two by B", "Three"] end)
+    moved = name.(0)
+    change(b, heading(0), "Two, on")
+    assert_push_event(a, "b:entry_field", %{name: ^moved, from: "Two by B", to: "Two, on"})
   end
 
   test "a row that is marked as deleted goes, wherever the mark comes from", c do

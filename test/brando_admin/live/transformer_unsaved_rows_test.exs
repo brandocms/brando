@@ -96,9 +96,13 @@ defmodule BrandoAdmin.TransformerUnsavedRowsTest do
     test "opens, and its fields show what it has", %{conn: conn, article: article} do
       form = open(conn, article, "transformer_rich_items")
       dom_id = add_row(form)
+      refute has_element?(form.view, ".transformer-uploader .subform-empty")
       set_field(form, dom_id, "label", "New")
 
+      # As long as it has the class its fields don't show
+      assert has_element?(form.view, "##{dom_id}.listing")
       form |> transformer_target() |> render_hook("toggle_entry", %{"dom_id" => dom_id})
+      refute has_element?(form.view, "##{dom_id}.listing")
 
       assert has_element?(form.view, ~s{#{label_input(dom_id)}[value="New"]})
     end
