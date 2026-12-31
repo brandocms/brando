@@ -2304,11 +2304,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     update(socket, :seed_forms, &Map.merge(&1, Map.take(shown, missing)))
   end
 
-  # A working copy, and a translation's pending version, has whole blocks, and changes
-  # in them only where it has something else than the entry. The rest is the entry's,
-  # also when somebody saves it with another value while the copy is open
-  # (`SharedText.follow_saves/1`), or it is what an editor has unsaved there.
-  defp only_changes(%Ops{} = ops, saved, source) when source in [:copy, :translation] do
+  # A working copy has whole blocks, and changes in them only where the revision has
+  # something else than the entry. The rest is the entry's, also when somebody saves
+  # it with another value while the copy is open (`SharedText.follow_saves/1`).
+  defp only_changes(%Ops{} = ops, saved, :copy) do
     diffs =
       Enum.flat_map(ops.diffs, fn {uid, diff} ->
         if saved[uid] != nil and ops.statuses[uid] == :persisted,

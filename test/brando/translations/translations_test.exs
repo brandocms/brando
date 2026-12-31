@@ -252,51 +252,6 @@ defmodule Brando.TranslationsTest do
     assert load(target.id).year == 2020
   end
 
-  # The rows of a version the translation doesn't have: blocks, their children and refs
-  defp added(target) do
-    rows = fn rows, block -> [block | block.refs] ++ Enum.flat_map(block.children, &rows.(rows, &1)) end
-    joins = target |> pending() |> Translations.decode_payload() |> Map.fetch!(:entry_blocks)
-    for join <- joins, %{id: nil, uid: uid} <- rows.(rows, join.block), do: uid
-  end
-
-  test "what the source has added keeps its uids from version to version, until the translation has stored it", c do
-    {:ok, target} = translated_target(c)
-
-    ref = fn name ->
-      %{"uid" => Brando.Utils.generate_uid(), "name" => name, "data" => %{"type" => "text", "data" => %{}}}
-    end
-
-    child = %{
-      "uid" => Brando.Utils.generate_uid(),
-      "type" => "module",
-      "module_id" => c.module.id,
-      "refs" => [ref.("body")]
-    }
-
-    block = add_raw_block(c.source, c, %{"refs" => [ref.("body")], "children" => [child]}, 2)
-    [%{block: old} | _] = load(c.source.id).entry_blocks
-
-    Repo.insert!(
-      %{hd(old.refs) | id: nil, uid: Brando.Utils.generate_uid(), name: "extra"}
-      |> Ecto.put_meta(state: :built)
-    )
-
-    Translations.source_saved(load(c.source.id))
-    assert [_, uid, _, _, _] = added = added(target)
-    {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.user)
-    assert added(target) == added
-
-    # A block nobody shows any more keeps its row, and the row its uid
-    stored = add_raw_block(target, c, %{"uid" => uid}, 2)
-    Repo.update_all(from(b in Block, where: b.id == ^stored.id), set: [sync_uid: block.sync_uid])
-    Translations.target_saved(Article, target.id)
-    refute uid in added(target)
-    Repo.delete_all(from(j in Article.Blocks, where: j.block_id == ^stored.id))
-    Translations.target_saved(Article, target.id)
-    assert length(added(target)) == 5
-    refute uid in added(target)
-  end
-
   test "a save with nothing new records nothing", c do
     {:ok, target} = translated_target(c)
     Translations.source_saved(load(c.source.id))

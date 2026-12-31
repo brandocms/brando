@@ -83,9 +83,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   `params`, which restore the revision (`Brando.Revisions.restore_params/4`), and a
   block field or a field in a block that `revision` says nothing of
   (`EntryDocument.says?/2`) or that a save by this editor puts back
-  (`Brando.Content.RefGuard`). Nor is what a translation's pending version put in the
-  blocks, which is nobody's work and is there again after the save. An operation on
-  several fields of a block stays when the copy leaves one of them. A recovery copy of a working copy names the operations, so the
+  (`Brando.Content.RefGuard`). An operation on several fields of a block stays when
+  the copy leaves one of them. A recovery copy of a working copy names the operations, so the
   boundary is the same after a reload (`copy`, the payload's `"working_copy"`).
   A server restart moves it for the blocks: another editor's page sends its
   changes again as new operations, which the copy did not replace.
@@ -186,14 +185,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  # Somebody's: each with the block it is in, what of that it changed, and whether
-  # that is markup
+  # Each with the block it is in, what of that it changed, and whether that is markup
   defp block_operations(session, field) do
     case session && EditSession.fetch(session, field) do
       {:ok, %{state: %{authors: authors, diffs: diffs, order: order}}} ->
         for {uid, marks} <- authors,
             {part, operations} <- Authors.from_block(marks),
-            %{id: id, author_id: author} when author != nil <- operations,
+            %{id: id} <- operations,
             do: {id, uid, part |> steps() |> List.flatten(), markup?(part, diffs[uid], uid in order)}
 
       _ ->
