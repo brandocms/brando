@@ -965,6 +965,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     by_lasting = fn {uid, address} -> {uid, Enum.map(address, &(&1 |> lasting(names) |> named()))} end
     offered = left |> draft_leaves() |> Map.new(fn {part, value} -> {by_lasting.(part), value} end)
 
+    # A list that is emptied can name what its author took out of it (`list?/1`)
+    emptied =
+      for {uid, value} <- left, %{"was" => _, "at" => at, "value" => []} <- value["fields"] || [], into: %{} do
+        {by_lasting.({uid, loaded(at)}), nil}
+      end
+
+    offered = Map.merge(emptied, offered)
+
     values_lost =
       for {{uid, address} = part, value} <- draft_leaves(values),
           not is_map_key(offered, by_lasting.(part)) and not typed_since?(address, values[uid], blocks[uid]),
