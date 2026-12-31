@@ -1,0 +1,564 @@
+defmodule BrandoAdmin.EntryPlacesTest do
+  # What two editors, Ann and Bob, do to an entry's title, its rows, its pictures and
+  # its blocks, and to the rows and the pictures in its blocks. Each test does the same
+  # in all of these places (`Brando.Test.EntryPlaces`), so that a fault that is mended
+  # in one of them is not left in the others.
+  #
+  # Where a place still does it wrong, `but/2` says what comes of it there, after
+  # "Known:". Mending it makes the test fail: take the line away then.
+  #
+  # Grouped, one at a time: ProposalFixtures' module saves broadcast to every
+  # open form
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
+  import Brando.Test.EntryPlaces
+
+  import Brando.TwoArticleEditors,
+    only: [after_save: 2, blocks: 2, in_update: 2, load_revision: 2, revision!: 2, save: 1]
+
+  alias Brando.EditSession
+  alias Brando.SyncTest.Article
+
+  setup :article_with_places
+
+  defp editors(c), do: {open(c, :ann), open(c, :bob)}
+
+  # The same things in each place that holds a list. Its name is told to a function.
+  defp everywhere(things), do: Map.new(lists(), &{&1, told(things, &1)})
+  defp everywhere(things, field), do: Map.put(everywhere(things), :field, [told(field, :field)])
+  defp told(things, place) when is_list(things), do: Enum.map(things, &told(&1, place))
+  defp told(thing, place) when is_function(thing), do: thing.(place)
+  defp told(thing, _place), do: thing
+
+  defp but(expected, known), do: Map.merge(expected, known)
+
+  defp by(who), do: &by(who, &1)
+  defp by(who, place), do: "#{place} by #{who}"
+
+  # Each of the forms comes to show what is expected
+  defp agree(views, expected) do
+    for view <- views, do: await(fn -> shown(view, Map.keys(expected)) == expected end)
+  rescue
+    ExUnit.AssertionError -> for view <- views, do: assert(shown(view, Map.keys(expected)) == expected)
+  end
+
+  defp saved(c, expected), do: assert(c |> stored() |> Map.take(Map.keys(expected)) == expected)
+
+  defp leave(view) do
+    html = settle(view)
+    flush_all()
+    kill_live(view)
+    html
+  end
+
+  # Nobody is there any more, and what they had is stored
+  defp ended(c, views) do
+    for view <- views, do: leave(view)
+    if pid = session(c), do: Process.exit(pid, :kill)
+    await(fn -> session(c) == nil end)
+  end
+
+  defp back(c, who, html, typed \\ []) do
+    view = open(c, who)
+    page_returns(view, html, "article_form", typed)
+    flush_all()
+    settle(view)
+    view
+  end
+
+  defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+
+  defp restore(view) do
+    view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    flush_all()
+    settle(view)
+    view
+  end
+
+  # The places where an editor's stored work has none of `text`, which each place tells
+  defp not_kept(c, who, text) do
+    edits = for draft <- drafts(c[who]), edit <- draft.edits, do: edit.value
+    edits = inspect(edits, limit: :infinity, printable_limit: :infinity)
+    for place <- lists(), not String.contains?(edits, inspect(text.(place))), do: place
+  end
+
+  describe "an editor whose page hasn't drawn a colleague's change yet" do
+    changes = [
+      move: ["three", "one", "two by Bob"],
+      take_out: ["two by Bob", "three"],
+      add: ["one", "two by Bob", "three", "new"]
+    ]
+
+    for {change, things} <- changes do
+      @tag change: change, things: things, every_combination: change == :add
+      test "types in the thing it was, and leaves the change (#{change})", c do
+        {a, b} = views = editors(c)
+        for place <- lists(), do: late(views, place, fn -> change(c, a, place) end, &type(b, place, 1, "two by Bob", &1))
+
+        agree([a, b], everywhere(c.things))
+        save(b)
+        saved(c, everywhere(c.things))
+      end
+    end
+
+    defp change(%{change: :move}, view, place), do: move(view, place, 2, 0)
+    defp change(%{change: :add} = c, view, place), do: add(c, view, place, "new")
+    defp change(%{change: :take_out}, view, place), do: take_out(view, place, 0)
+
+    # Known: a gallery in a block takes the pictures an event has for all there are, in
+    # their order. A table goes by `Block.TableRows`.
+    test "takes out or drags the thing it was, and leaves the change", c do
+      {a, b} = views = editors(c)
+
+      for place <- lists() do
+        late(views, place, fn -> move(a, place, 2, 0) end, &take_out(b, place, 0, &1))
+        late(views, place, fn -> take_out(a, place, 1) end, &move(b, place, 1, 0, &1))
+      end
+
+      agree([a, b], but(everywhere(["three"]), %{block_picture: ["three", "two"]}))
+    end
+
+    # What `b` does with the page as it was before `change`
+    defp late({a, b}, place, change, event) do
+      html = render(b)
+      change.()
+      await(fn -> shown(a, [place]) == shown(b, [place]) end)
+      right_after(b, place)
+      event.(html)
+      await(fn -> shown(a, [place]) == shown(b, [place]) end)
+    end
+
+    # Known: a block takes what an event has of its other inputs for its editor's, but
+    # for what the latest change to the block changed less than a second ago
+    # (`Block.replaced/1`)
+    test "leaves what they have typed twice since", c do
+      {a, b} = editors(c)
+
+      for place <- lists() do
+        html = render(b)
+        for time <- ~w(once twice), do: type(a, place, 0, "#{time} by Ann")
+        await(fn -> shown(a, [place]) == shown(b, [place]) end)
+        type(b, place, 2, "three by Bob", html)
+      end
+
+      expected = everywhere(["twice by Ann", "two", "three by Bob"])
+      known = ["one", "two", "three by Bob"]
+      agree([a, b], but(expected, %{cell: known, block_picture: known}))
+
+      # In the other inputs of one block
+      html = render(b)
+      for time <- ~w(once twice), do: type(a, :block, 1, "#{time} by Ann")
+      await(fn -> shown(a, [:block]) == shown(b, [:block]) end)
+      type(b, :text, 1, "<p>Bob</p>", html)
+
+      agree(
+        [a, b],
+        but(%{block: ["twice by Ann", "twice by Ann", "three by Bob"]}, %{block: ["twice by Ann", "two", "three by Bob"]})
+      )
+    end
+  end
+
+  describe "what an editor who has left had typed in a thing that a colleague takes out" do
+    for saved? <- [false, true] do
+      @tag saved: saved?
+      test "is theirs (saved: #{saved?})", c do
+        {a, b} = editors(c)
+        for place <- lists(), do: type(a, place, 1, by("Ann", place))
+        leave(a)
+        agree([b], everywhere(["one", by("Ann"), "three"]))
+        for place <- lists(), do: take_out(b, place, 1)
+        if c.saved, do: save(b)
+        ended(c, [b])
+
+        # Known: a title is saved for the picture that is gone, and nobody is told. The
+        # next change in the block takes it out of there.
+        assert not_kept(c, :ann, by("Ann")) == if(c.saved, do: [:block_picture], else: [])
+        if c.saved, do: assert(titles_of_nothing(c) == ["block_picture by Ann"])
+        a = restore(open(c, :ann))
+
+        if c.saved,
+          do: agree([a], everywhere(["one", "three"])),
+          else: agree([a], everywhere(["one", by("Ann"), "three"]))
+
+        assert not_kept(c, :ann, by("Ann")) == if(c.saved, do: [:block_picture], else: [])
+      end
+
+      # A colleague's row takes nothing of theirs along
+      @tag saved: saved?, every_combination: not saved?
+      test "is theirs too when it was the colleague's own, not stored yet (saved: #{saved?})", c do
+        {a, b} = editors(c)
+        for place <- lists(), do: add(c, a, place, by("Ann", place))
+        agree([b], everywhere(["one", "two", "three", by("Ann")]))
+        for place <- lists(), do: type(b, place, 3, by("Bob", place))
+        leave(b)
+        for place <- lists(), do: take_out(a, place, 3)
+        if c.saved, do: save(a)
+        ended(c, [a])
+        # Known: as above
+        assert not_kept(c, :bob, by("Bob")) == if(c.saved, do: [:block_picture], else: [])
+        assert not_kept(c, :ann, by("Bob")) == lists()
+      end
+    end
+
+    test "is theirs when the block that the thing was in goes later", c do
+      {a, b} = editors(c)
+      for place <- [:cell, :block_picture], do: type(a, place, 1, by("Ann", place))
+      leave(a)
+      agree([b], Map.take(everywhere(["one", by("Ann"), "three"]), [:cell, :block_picture]))
+      for place <- [:cell, :block_picture], do: take_out(b, place, 1)
+      for uid <- ~w(table album), do: blocks(b, event: "delete_block", uid: uid)
+      await(fn -> shown(b, [:cell, :block_picture]) == %{cell: [], block_picture: []} end)
+      flush_all()
+      assert not_kept(c, :ann, by("Ann")) == [:item, :quote, :picture, :block]
+    end
+  end
+
+  describe "a page that is back once the session is gone" do
+    test "has what its editor added, and leaves out nothing and brings back nothing of a colleague's", c do
+      a = open(c, :ann)
+      for place <- lists(), do: add(c, a, place, by("Ann", place))
+      html = settle(a)
+      ended(c, [a])
+
+      b = open(c, :bob)
+      for place <- lists(), do: take_out(b, place, 1)
+      for place <- lists(), do: add(c, b, place, by("Bob", place), 4)
+      save(b)
+
+      a = back(c, :ann, html)
+      agree([a, b], everywhere(["one", "three", by("Ann"), by("Bob")]))
+      refute offered?(a)
+      save(a)
+      saved(c, everywhere(["one", "three", by("Ann"), by("Bob")]))
+    end
+
+    # The rows of an entry come back as text to copy, those of a block as rows
+    test "leaves out what a colleague has taken out, and gives it back when it is asked for", c do
+      {a, b} = editors(c)
+      for place <- lists(), do: add(c, a, place, "new " <> by("Ann", place))
+      for place <- lists(), do: type(a, place, 0, by("Ann", place))
+      html = settle(a)
+      agree([b], everywhere([by("Ann"), "two", "three", &("new " <> by("Ann", &1))]))
+      for place <- lists(), do: take_out(b, place, 3)
+      ended(c, [a, b])
+
+      a = back(c, :ann, html)
+      agree([a], everywhere([by("Ann"), "two", "three"]))
+      assert not_kept(c, :ann, &("new " <> by("Ann", &1))) == []
+      loose = a |> element("[data-testid=loose-rows]") |> render()
+      for place <- [:item, :quote, :picture], do: assert(loose =~ "new #{place} by Ann")
+
+      restore(a)
+      in_blocks = Map.new([:cell, :block_picture, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
+      agree([a], Map.merge(everywhere([by("Ann"), "two", "three"]), in_blocks))
+    end
+
+    for ended? <- [false, true], saved? <- [false, true] do
+      @tag ended: ended?, saved: saved?, every_combination: ended? == saved?
+      test "leaves what a colleague has typed over its editor's (session ended: #{ended?}, saved: #{saved?})", c do
+        {a, b} = editors(c)
+        for place <- places(), do: type(a, place, 0, by("Ann", place))
+        html = leave(a)
+        if c.ended, do: ended(c, [b])
+        b = if c.ended, do: open(c, :bob), else: b
+        for place <- places(), do: type(b, place, 0, by("Bob", place))
+        if c.saved, do: save(b)
+        a = back(c, :ann, html)
+        agree([a, b], everywhere([by("Bob"), "two", "three"], by("Bob")))
+        # A session that was there saw them typed one after the other
+        assert not_kept(c, :ann, by("Ann")) == if(c.ended, do: [], else: lists())
+      end
+    end
+
+    # Known: a row that is taken out of a block's list is back, with its removal on
+    # offer, once somebody else has put back their row in that list. Of a picture the
+    # text is gone all the same.
+    for first <- [:ann, :bob] do
+      @tag first: first
+      test "has everybody's, whoever is first (#{first})", c do
+        {a, b} = editors(c)
+        for place <- places(), do: type(a, place, 0, by("Ann", place))
+        for place <- lists(), do: take_out(b, place, 1)
+        for place <- lists(), do: add(c, a, place, "new")
+        for place <- lists(), do: move(b, place, 2, 0)
+        expected = everywhere(["new", by("Ann"), "three"], by("Ann"))
+        agree([a, b], expected)
+        html = %{ann: settle(a), bob: settle(b)}
+        ended(c, [a, b])
+        views = for who <- [c.first | [:ann, :bob] -- [c.first]], do: back(c, who, html[who])
+
+        known = %{
+          cell: ["new", "cell by Ann", "two", "three"],
+          block_picture: ["new", "block_picture by Ann", nil, "three"]
+        }
+
+        agree(views, but(expected, if(c.first == :ann, do: known, else: %{})))
+      end
+    end
+
+    # Known: the drag of a row of the entry's that was added is made again with the row,
+    # and stays on offer besides
+    test "has nothing on offer when all of it is there again", c do
+      a = open(c, :ann)
+      for place <- places(), do: type(a, place, 0, by("Ann", place))
+      for place <- lists(), do: take_out(a, place, 1)
+      for place <- lists(), do: add(c, a, place, "new")
+      for place <- lists(), do: move(a, place, 2, 0)
+      html = settle(a)
+      ended(c, [a])
+      a = back(c, :ann, html)
+      agree([a], everywhere(["new", by("Ann"), "three"], by("Ann")))
+
+      assert offered?(a)
+      drafts = for draft <- drafts(c.ann), do: Enum.sort(Enum.map(draft.edits, & &1.address))
+
+      assert [["rows", "order", "items"], ["rows", "order", "photos" | _], ["rows", "order", "quotes"]] =
+               Enum.min_by(drafts, &length/1)
+
+      save(a)
+      saved(c, everywhere(["new", by("Ann"), "three"], by("Ann")))
+    end
+  end
+
+  describe "what an editor's offered work puts back" do
+    # Known: the rows of a table are put in the order they had when the draft was written
+    test "is where they put it, among what a colleague has done to the others", c do
+      a = open(c, :ann)
+
+      for place <- lists() do
+        add(c, a, place, "new")
+        move(a, place, 3, 1)
+      end
+
+      ended(c, [a])
+      b = open(c, :bob)
+      for place <- lists(), do: move(b, place, 2, 0)
+      save(b)
+      a = restore(open(c, :ann))
+      agree([a, b], but(everywhere(["three", "one", "new", "two"]), %{cell: ["one", "new", "two", "three"]}))
+      refute offered?(a)
+    end
+
+    # Known: a block counts what is set back as a change
+    test "is nothing for what they, or a colleague, have set back to what is stored", c do
+      {a, b} = editors(c)
+      for place <- places(), do: type(a, place, 0, by("Ann", place))
+      agree([b], everywhere([by("Ann"), "two", "three"], by("Ann")))
+      for place <- places(), do: type(b, place, 0, "one")
+      for place <- lists(), do: type(a, place, 2, by("Ann", place))
+      for place <- lists(), do: type(a, place, 2, "three")
+      ended(c, [a, b])
+
+      for who <- [:ann, :bob] do
+        assert Enum.uniq(for draft <- drafts(c[who]), edit <- draft.edits, do: hd(edit.address)) == ["blocks"]
+        assert offered?(open(c, who))
+      end
+    end
+  end
+
+  describe "a save" do
+    test "leaves nothing of what it stored on offer, whoever's it is", c do
+      {a, b} = editors(c)
+      # Neither the form nor the database takes a null character
+      for place <- places(), do: type(a, place, 0, "by\0Ann")
+      for place <- lists(), do: take_out(a, place, 1)
+      for place <- lists(), do: add(c, a, place, "new")
+      for place <- lists(), do: move(a, place, 2, 0)
+      leave(a)
+      expected = everywhere(["new", "byAnn", "three"], "byAnn")
+      agree([b], expected)
+      save(b)
+      saved(c, expected)
+      assert drafts(c.ann) == []
+      refute offered?(open(c, :ann))
+    end
+
+    test "leaves to be saved what the site's code drops, everybody's", c do
+      {a, b} = editors(c)
+      for place <- places(), do: type(a, place, 0, by("Ann", place))
+      for place <- lists(), do: take_out(b, place, 1)
+      for place <- lists(), do: add(c, a, place, "new")
+      in_update(a, &%{&1 | changes: %{}})
+      save(a)
+      saved(c, everywhere(~w(one two three), "one"))
+      expected = everywhere([by("Ann"), "three", "new"], by("Ann"))
+      agree([a, b], expected)
+      assert not_kept(c, :ann, by("Ann")) == []
+      save(b)
+      saved(c, expected)
+      for who <- [:ann, :bob], do: assert(drafts(c[who]) == [])
+    end
+
+    # Between the two requests of a save its rows are collected
+    for typist <- [:ann, :bob], moment <- [:collected, :written], {typist, moment} != {:ann, :written} do
+      @tag typist: typist, moment: moment, every_combination: typist == :ann
+      test "leaves what #{typist} types when it has #{moment} the rest", c do
+        views = {a, b} = editors(c)
+        typist = elem(views, if(c.typist == :ann, do: 0, else: 1))
+        for place <- places(), do: type(a, place, 0, "first")
+        agree([b], everywhere(~w(first two three), "first"))
+        on = fn -> for place <- places(), do: type(typist, place, 0, "on") end
+        test = self()
+        # While the form that saves waits for its own callback
+        written = fn _entry, _user -> tap(:ok, fn _ -> hold(test) end) end
+        if c.moment == :written, do: after_save(a, written)
+
+        push_save(a, "article_form", %{"stay" => true})
+        assert_push_event(a, "b:submit", %{token: token}, 5_000)
+        if c.moment == :collected, do: on.()
+        writes = Task.async(fn -> push_save(a, "article_form", %{"token" => token}) end)
+
+        if c.moment == :written do
+          assert_receive {:written, writer}, 5_000
+          on.()
+          send(writer, :go_on)
+        end
+
+        Task.await(writes)
+        agree([a, b], everywhere(~w(on two three), "on"))
+        save(b)
+        saved(c, everywhere(~w(on two three), "on"))
+        for who <- [:ann, :bob], do: assert(drafts(c[who]) == [])
+      end
+    end
+
+    defp hold(test) do
+      send(test, {:written, self()})
+      assert_receive :go_on, 5_000
+    end
+
+    test "leaves a colleague in the thing they type in, which it stores for the first time", c do
+      {a, b} = editors(c)
+      for place <- lists(), do: add(c, a, place, "new")
+      agree([b], everywhere(~w(one two three new)))
+      html = render(b)
+      save(a)
+      settle(b)
+      for place <- lists(), do: type(b, place, 3, by("Bob", place), html)
+      agree([a, b], everywhere(["one", "two", "three", by("Bob")]))
+      save(b)
+      saved(c, everywhere(["one", "two", "three", by("Bob")]))
+    end
+  end
+
+  describe "two editors at once" do
+    @tag :empty
+    test "each start a list, and both things are there, once", c do
+      {a, b} = editors(c)
+
+      for place <- lists() do
+        in_order(c.article, [fn -> add_only(c, a, place, 3) end, fn -> add_only(c, b, place, 4) end])
+        await(fn -> length(shown(a, [place])[place]) == 2 and length(shown(b, [place])[place]) == 2 end)
+        type(a, place, 0, by("Ann", place))
+        type(b, place, 1, by("Bob", place))
+      end
+
+      agree([a, b], everywhere([by("Ann"), by("Bob")]))
+      save(b)
+      saved(c, everywhere([by("Ann"), by("Bob")]))
+    end
+
+    test "take out and drag the same thing, and it is gone", c do
+      {a, b} = editors(c)
+
+      for place <- lists() do
+        html = render(b)
+        in_order(c.article, [fn -> take_out(a, place, 1) end, fn -> move(b, place, 1, 0, html) end])
+      end
+
+      agree([a, b], everywhere(~w(one three)))
+      save(b)
+      saved(c, everywhere(~w(one three)))
+    end
+
+    test "go on when the session dies under them", c do
+      {a, b} = editors(c)
+      for place <- places(), do: type(a, place, 0, by("Ann", place))
+      for place <- lists(), do: take_out(b, place, 1)
+      for place <- lists(), do: add(c, a, place, "new")
+      for place <- lists(), do: move(b, place, 2, 0)
+      pid = session(c)
+      Process.exit(pid, :kill)
+      await(fn -> session(c) not in [nil, pid] end)
+      expected = everywhere(["new", by("Ann"), "three"], by("Ann"))
+      agree([a, b], expected)
+      for place <- lists(), do: type(b, place, 0, by("Bob", place))
+      expected = Map.merge(expected, everywhere([by("Bob"), by("Ann"), "three"]))
+      agree([a, b], expected)
+      save(a)
+      saved(c, expected)
+      for who <- [:ann, :bob], do: assert(drafts(c[who]) == [])
+    end
+  end
+
+  describe "things that are gone" do
+    # Known: a picture comes back in a block's gallery that somebody adds one to
+    test "from the stored entry stay away, whatever an editor had done to them", c do
+      a = open(c, :ann)
+      for place <- lists(), do: type(a, place, 1, by("Ann", place))
+      for place <- lists(), do: add(c, a, place, "new")
+      take_out_elsewhere(c.article)
+      expected = everywhere(~w(one three new))
+      known = %{block_picture: ["one", by("Ann", :block_picture), "three", "new"]}
+      # A block with work in it comes back as a copy
+      agree([a], expected |> but(known) |> Map.delete(:block))
+      assert Enum.sort(shown(a, [:block]).block) == Enum.sort(["one", "three", "new", "block by Ann"])
+      assert not_kept(c, :ann, by("Ann")) == []
+      save(a)
+      saved(c, expected |> but(known) |> Map.delete(:block))
+    end
+
+    defp take_out_elsewhere(%{id: id} = article) do
+      stored = Article |> Repo.get!(id) |> Repo.preload([:items, photos: :gallery_objects])
+      second = &(&1 |> Enum.sort_by(fn row -> row.sequence end) |> Enum.at(1))
+      Repo.delete!(second.(stored.items))
+      Repo.delete!(second.(stored.photos.gallery_objects))
+      stored |> Ecto.Changeset.change(quotes: List.delete_at(stored.quotes, 1)) |> Repo.update!()
+      blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
+      Repo.delete!(blocks["two"])
+      Repo.delete!(second.(blocks["table"].table_rows))
+      Repo.delete!(second.(hd(blocks["album"].refs).gallery.gallery_objects))
+      EditSession.sync_saved(article)
+    end
+
+    test "with a revision that is put back leave a colleague what they typed since it was opened", c do
+      number = revision!(c.article, c.ann)
+      {a, b} = editors(c)
+      for place <- lists(), do: add(c, a, place, "new")
+      save(a)
+      agree([b], everywhere(~w(one two three new)))
+      load_revision(a, number)
+      for place <- lists(), do: type(b, place, 3, by("Bob", place))
+      leave(b)
+      save(a)
+      agree([a], everywhere(~w(one two three)))
+      saved(c, everywhere(~w(one two three)))
+      assert not_kept(c, :bob, by("Bob")) == []
+    end
+
+    # An entry's picture has no input that a page could send again: its texts are sent by
+    # an event of their own
+    test "or have moved are where a page finds what it typed offline, or not", c do
+      {a, b} = editors(c)
+      html = leave(a)
+
+      typed =
+        for place <- places() -- [:picture],
+            index <- [0, 1],
+            do: typed_offline(html, place, index, "#{place} #{index} by Ann")
+
+      for place <- lists(), do: take_out(b, place, 1)
+      for place <- lists(), do: move(b, place, 1, 0)
+      a = back(c, :ann, html, typed)
+      agree([a, b], but(everywhere(["three", &"#{&1} 0 by Ann"], "field 1 by Ann"), %{picture: ~w(three one)}))
+      loose = a |> element("[data-testid=loose-rows]") |> render()
+      for place <- [:item, :quote], do: assert(loose =~ "#{place} 1 by Ann")
+      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      offer = a |> element("[data-testid=draft-panel]") |> render()
+      for place <- [:cell, :block_picture, :block], do: assert(offer =~ "#{place} 1 by Ann")
+    end
+  end
+end
