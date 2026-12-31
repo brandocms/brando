@@ -95,6 +95,28 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     await(fn -> notice(c, a) == [] end)
   end
 
+  # Bob's was in both when she left, and he changes it once more
+  test "asks about what the editor has set back to what is saved too", c do
+    type_title(c.b, "Bob's")
+    describe(c.b, "one", "Bob's one")
+    await(fn -> {title(c.a), description(c.a, "one")} == {"Bob's", "Bob's one"} end)
+
+    a =
+      offline(c, [{"title", "Blocks", "Bob's"}, {{"one", "description"}, "", "Bob's one"}], fn ->
+        type_title(c.b, "Bob's, again")
+        describe(c.b, "one", "Bob's one, again")
+      end)
+
+    await(fn -> match?(["Bob changed Title and " <> _ | _], notice(c, a)) end)
+    assert in_drafts(c.ann) == [["blocks", "blocks", "one"], ["title"]]
+    click(a, "use")
+
+    for view <- [a, c.b],
+        do: await(fn -> {title(view), description(view, "one") || ""} == {"Blocks", ""} end)
+
+    assert notice(c, a) == []
+  end
+
   test "names three of several, a block by its module, and is where the editor picks", c do
     typed = [
       {"title", "Ann's", "Blocks"},

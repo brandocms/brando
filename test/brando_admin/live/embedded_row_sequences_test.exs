@@ -1221,6 +1221,20 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["Three", "One offline", "Two offline"], b)
     end
 
+    test "back to what is saved, over what a colleague has typed there since, is offered", c do
+      {a, b} = editors(c)
+      change(a, heading(1), "Two by A")
+      await(fn -> headings(b) == ["One", "Two by A", "Three"] end)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A, again")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{1, "heading", "Two", "Two by A"}])
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      ends_with(c, [a, b], ["One", "Two", "Three"], b)
+    end
+
     test "in an input of a new row that nobody has been in asks nothing", c do
       {a, b} = editors(c)
       add(b)

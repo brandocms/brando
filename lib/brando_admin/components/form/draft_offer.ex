@@ -20,6 +20,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedOver
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   @type t :: map()
@@ -118,6 +119,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   The edits of `draft` that have nothing the entry doesn't have as it is saved, and the
   rest: a save stored them and ended before it could say so, or a colleague has saved the
   same. Those of a working copy are over its revision, and only a save says so of them.
+  What was kept apart from a colleague's change, which can be unsaved, has to be here too.
   """
   @spec split_saved(Phoenix.LiveView.Socket.t(), struct()) :: {[struct()], [struct()]}
   def split_saved(%{assigns: %{entry: %{id: id}}}, %{review_only: review_only?, edits: edits})
@@ -127,7 +129,22 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   def split_saved(socket, %{copy_id: copy, edits: edits, payload: payload}) do
     looked_at = if copy, do: Enum.filter(edits, & &1.possibly_saved), else: edits
     saved = saved_blocks(socket, looked_at) ++ UnsavedRows.saved(socket, looked_at, payload)
-    Enum.split_with(edits, &(&1 in looked_at and (&1.address in saved or field_saved?(socket, &1))))
+    saved = Enum.filter(looked_at, &(&1.address in saved or field_saved?(socket, &1)))
+    saved = if (payload || %{})["over"] == true, do: saved -- not_here(socket, saved), else: saved
+    {saved, edits -- saved}
+  end
+
+  # Those with something else in their place in the entry as the session has it
+  defp not_here(socket, edits) do
+    others = for %{address: address} <- TypedOver.in_fields(socket, edits), do: address
+
+    in_blocks =
+      for {field, values, rows} <- block_work(socket, edits),
+          state = SharedText.block_state(socket, String.to_existing_atom(field)),
+          uid <- values |> BlockField.Recovery.left_of(rows, state, nil) |> Map.keys(),
+          do: ["blocks", field, uid]
+
+    Enum.filter(edits, &(&1.address in others or &1.address in in_blocks))
   end
 
   defp field_saved?(%{assigns: %{entry: entry}}, %{address: address} = edit) do
@@ -137,15 +154,19 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
+  defp saved_blocks(socket, edits) do
+    for {field, values, rows} <- block_work(socket, edits),
+        uid <- BlockField.Recovery.saved(values, rows),
+        do: ["blocks", field, uid]
+  end
+
   # All of a field's at once: a block can be in one that another edit is of
-  defp saved_blocks(%{assigns: %{entry: %schema{} = entry} = assigns}, edits) do
+  defp block_work(%{assigns: %{entry: %schema{} = entry} = assigns}, edits) do
     for {field, edits} <- edits |> Enum.filter(&(hd(&1.address) == "blocks")) |> Enum.group_by(&Enum.at(&1.address, 1)),
         assigns[:blocks_ready?] == true,
         rows = Map.get(entry, block_assoc(schema, field)),
         is_list(rows),
-        values = for(%{address: ["blocks", _field, uid], value: value} <- edits, into: %{}, do: {uid, value}),
-        uid <- BlockField.Recovery.saved(values, rows),
-        do: ["blocks", field, uid]
+        do: {field, for(%{address: ["blocks", _field, uid], value: value} <- edits, into: %{}, do: {uid, value}), rows}
   end
 
   defp edited_value(%{address: [field], value: value}), do: value[field]
