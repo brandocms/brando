@@ -296,7 +296,8 @@ defmodule Brando.MigrationTemplates do
       "translation_group_members" => ~w(baseline_texts),
       "translation_work_items" => ~w(source_previous),
       "content_palettes" => ~w(uid),
-      "content_containers" => ~w(uid)
+      "content_containers" => ~w(uid),
+      "galleries_gallery_objects" => ~w(uid)
     }
   end
 

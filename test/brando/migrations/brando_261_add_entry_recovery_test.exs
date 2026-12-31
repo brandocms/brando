@@ -34,7 +34,6 @@ defmodule Brando.Migrations.Brando261AddEntryRecoveryTest do
   defp before_261 do
     query!("DROP TABLE public.entry_recovery_edits, public.entry_recovery_drafts")
     query!("ALTER TABLE public.environments DROP COLUMN content_id")
-    query!("ALTER TABLE public.galleries_gallery_objects DROP COLUMN uid")
   end
 
   test "adds the drafts and a name for each environment's content, and rolls back" do
@@ -45,7 +44,6 @@ defmodule Brando.Migrations.Brando261AddEntryRecoveryTest do
     version = up(@file_name)
 
     assert Enum.map(@tables, &definitions/1) == expected
-    assert "uid" in columns("public", "galleries_gallery_objects")
     assert Enum.all?(@tables, &Brando.Tenant.SharedTables.member?/1)
     assert [{:ok, production}, {:ok, staging}] = Enum.map(prefixes, &Registry.content_id/1)
     assert is_binary(production) and is_binary(staging) and production != staging
@@ -59,7 +57,6 @@ defmodule Brando.Migrations.Brando261AddEntryRecoveryTest do
 
     refute Enum.any?(@tables, &table?("public", &1))
     refute "content_id" in columns("public", "environments")
-    refute "uid" in columns("public", "galleries_gallery_objects")
   end
 
   test "unsaved copies stop expiring, whatever lifetime they had, and closed ones do not" do
