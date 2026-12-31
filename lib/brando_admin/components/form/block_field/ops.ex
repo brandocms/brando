@@ -736,17 +736,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def op_uids(_op), do: []
 
   @doc """
-  The blocks that are something else in `now` than in `before`: what is in them, whether
-  they are there, which block they are in, and which one they come after.
+  What is something else in `now` than in `before`: a block by its uid, for what is in it
+  and whether it is there, and `{:place, uid}` for which block it is in and which one it
+  comes after.
   """
-  @spec changed(t(), t()) :: [uid()]
+  @spec changed(t(), t()) :: [uid() | {:place, uid()}]
   def changed(%__MODULE__{} = before, %__MODULE__{} = now) do
     placed? = before.order != now.order or before.child_order != now.child_order
     [was, is] = if placed?, do: [places(before), places(now)], else: [%{}, %{}]
 
-    for uid <- Map.keys(Map.merge(before.statuses, now.statuses)),
-        before.diffs[uid] != now.diffs[uid] or before.statuses[uid] != now.statuses[uid] or was[uid] != is[uid],
-        do: uid
+    Enum.flat_map(Map.keys(Map.merge(before.statuses, now.statuses)), fn uid ->
+      in_it? = before.diffs[uid] != now.diffs[uid] or before.statuses[uid] != now.statuses[uid]
+      if(in_it?, do: [uid], else: []) ++ if(was[uid] != is[uid], do: [{:place, uid}], else: [])
+    end)
   end
 
   defp places(state) do

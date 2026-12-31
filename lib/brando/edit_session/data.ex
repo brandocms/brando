@@ -25,8 +25,9 @@ defmodule Brando.EditSession.Data do
   * `marks` — `%{client => {rev, monotonic_ms}}`, one per save in flight.
   * `rev` — counts the ops applied to the field (and its rebases), so a
     replica can tell a gap from a duplicate.
-  * `touched` — by block, the last revision that changed it (`Ops.changed/2`), who
-    made that, and the last one that anybody else did (`changed_since/5`).
+  * `touched` — by block, and by a block's place, the last revision that changed it
+    (`Ops.changed/2`), who made that, and the last one that anybody else did
+    (`changed_since/5`).
   * `written` — the last revision that put it on other rows.
   * `begun?` — whether somebody has brought work into the field, or changed
     anything in it. A page that only follows seeds it with the bare rows.
@@ -326,10 +327,10 @@ defmodule Brando.EditSession.Data do
   defp by_others({_rev, client, others}, client), do: others
   defp by_others({rev, _another, _others}, _client), do: rev
 
-  # The blocks `state` changes, by `client`, nil when it is nobody's alone
+  # What `state` changes, by `client`, nil when it is nobody's alone
   defp touch(entry, state, rev, client) do
-    for uid <- Ops.changed(entry.state, state), reduce: entry.touched do
-      touched -> Map.put(touched, uid, {rev, client, by_others(touched[uid], client)})
+    for changed <- Ops.changed(entry.state, state), reduce: entry.touched do
+      touched -> Map.put(touched, changed, {rev, client, by_others(touched[changed], client)})
     end
   end
 

@@ -1620,6 +1620,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {:ok, %{state: ops}} = EditSession.fetch(info.session, :blocks)
         # What came as hers went in is a change like any other while she is there
         since = if at_once?, do: Ops.changed(info.state, there.state), else: []
+        since = Enum.map(since, &with({:place, uid} <- &1, do: uid))
 
         [
           %{state: ops, left: left, elsewhere: copied ++ since, how: ""},

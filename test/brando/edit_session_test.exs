@@ -206,6 +206,18 @@ defmodule Brando.EditSessionTest do
       end
     end
 
+    # The one after it has another before it by then, and what is typed there says nothing
+    for {what, typed_in, late} <- [
+          {"taken out", "b", {:delete, "a"}},
+          {"put in", "b", {:insert, "new", 1, %{"block" => %{"uid" => "new"}}}},
+          {"moved", "a", {:move, "b", 0}}
+        ] do
+      test "are taken when somebody has typed in the block after one that is #{what}", c do
+        c = bobs(c, {:update, unquote(typed_in), %{"block" => %{"anchor" => "Bob"}}})
+        assert EditSession.submit_late(c.session, @field, c.at.(0), [{unquote(Macro.escape(late)), 2}]) == :ok
+      end
+    end
+
     test "aren't taken when the caller's own came after somebody else's", c do
       c = bobs(c, anchor("Bob"))
       EditSession.submit(c.session, @field, anchor("mine"), 1)
