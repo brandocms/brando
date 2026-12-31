@@ -10,6 +10,8 @@ defmodule BrandoAdmin.AuthorizationSitesLiveTest do
   # clears the tenant cache.
   use Brando.LiveCase
 
+  @moduletag admin_views: true
+
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.{Boundary, Catalog, Groups, Migration, Scope}

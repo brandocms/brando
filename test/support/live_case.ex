@@ -17,6 +17,10 @@ defmodule Brando.LiveCase do
     * the admin routes sit behind `{BrandoAdmin.UserAuth, :ensure_authenticated}`,
       so the conn needs a logged-in user — `setup` below does that.
 
+  A form's page is without the views nested in every page of the admin, which take
+  most of a test's time (`Brando.Test.AdminPage`). The tag `admin_views: true`
+  puts them there.
+
   The LiveView process sees the test's data without a shared sandbox:
   `Phoenix.LiveViewTest.live/2` puts the test in its `$callers`, and the
   sandbox finds the connection's owner there, as it does for the Tasks the
@@ -40,6 +44,8 @@ defmodule Brando.LiveCase do
 
   use ExUnit.CaseTemplate
 
+  alias Brando.Test.AdminPage
+
   using do
     quote do
       import Brando.LiveCase
@@ -47,7 +53,7 @@ defmodule Brando.LiveCase do
       import Brando.Test, only: [log_in_user: 2, await_selector: 2, await_selector: 3]
       import Brando.Test.Support
       import Phoenix.ConnTest
-      import Phoenix.LiveViewTest
+      import Phoenix.LiveViewTest, except: [find_live_child: 2, live_children: 1]
       import Plug.Conn
       import RouterHelper
 
@@ -63,6 +69,7 @@ defmodule Brando.LiveCase do
     # Runs before the sandbox owner stops (on_exit callbacks run last-first);
     # `setup_sandbox/1` waits for a synchronous test that joined presence
     if tags[:async], do: ExUnit.Callbacks.on_exit(&await_presence_idle/0)
+    unless tags[:admin_views], do: Brando.Test.Support.put_test_env(:form_page_alone, true)
 
     # `config` has to be present: `UserAuth.log_in_user/3` reads
     # `user.config.content_language` on the way in, and the factory leaves the
@@ -522,6 +529,19 @@ defmodule Brando.LiveCase do
       {:ok, view, _html} = Phoenix.LiveViewTest.live(unquote(conn), unquote(path))
       Phoenix.LiveViewTest.render_async(view, 5_000)
       {view, Brando.Test.await_selector(view, "##{unquote(form_id)}_form input")}
+    end
+  end
+
+  @doc "`Phoenix.LiveViewTest.find_live_child/2`, which a form's page has none of by default (`Brando.Test.AdminPage`)."
+  def find_live_child(view, id) do
+    Phoenix.LiveViewTest.find_live_child(view, id) || AdminPage.check!(view)
+  end
+
+  @doc "`Phoenix.LiveViewTest.live_children/1`, which a form's page has none of by default (`Brando.Test.AdminPage`)."
+  def live_children(view) do
+    with [] <- Phoenix.LiveViewTest.live_children(view) do
+      AdminPage.check!(view)
+      []
     end
   end
 

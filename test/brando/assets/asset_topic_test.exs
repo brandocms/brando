@@ -69,6 +69,7 @@ defmodule Brando.Assets.AssetTopicTest do
 
     # The manager and the form run in LiveView processes of their own, which
     # hold the environment the editor works in
+    @tag admin_views: true
     test "an image uploaded in staging is finished by its own processing, not production's", %{
       conn: conn,
       current_user: user
@@ -120,6 +121,7 @@ defmodule Brando.Assets.AssetTopicTest do
 
     # With group authorization the manager stores and subscribes in the scope
     # the page signed into the upload, and unsubscribes in its own: the same
+    @tag admin_views: true
     test "with group authorization an upload in staging leaves no subscription behind", %{
       conn: conn,
       current_user: user

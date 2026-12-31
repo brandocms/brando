@@ -333,6 +333,8 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert Enum.map(stored(c.entry), & &1.creator_id) == List.duplicate(creator.id, 4)
   end
 
+  # With the navigation and the other views of the admin beside the form, as editors have it
+  @tag admin_views: true
   test "two editors' settings of one picture are both kept", c do
     [quay, ferry, _] = c.images
     {a, b} = editors(c)

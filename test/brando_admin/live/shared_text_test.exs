@@ -98,6 +98,8 @@ defmodule BrandoAdmin.SharedTextTest do
     end
   end
 
+  # With the navigation and the other views of the admin beside the form, as editors have it
+  @tag admin_views: true
   test "two writers and a stale validate use the session value", c do
     %{a: a, b: b, page: page} = c
     before = form_params(render(b), "#page_form_form")

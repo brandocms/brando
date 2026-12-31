@@ -304,6 +304,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   end
 
   # An input's binding, and so the caret in it, goes by the name (`textSession.js`)
+  # With the navigation and the other views of the admin beside the form, as editors have it
+  @tag admin_views: true
   test "a new row keeps its name and its element in every page when it is saved", c do
     {a, b} = editors(c)
     insert(a, 0)

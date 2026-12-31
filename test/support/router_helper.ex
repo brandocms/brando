@@ -635,6 +635,9 @@ defmodule BrandoIntegrationWeb.Router do
     live "/dashboard", BrandoIntegrationAdmin.DashboardLive
   end
 
+  # A form's page, in the layout the tests have it in
+  Brando.Test.AdminPage.in_layout(__MODULE__)
+
   form_routes()
   mcp_routes()
 

@@ -44,6 +44,8 @@ defmodule BrandoAdmin.UploadManagerEntryLeakTest do
 
   use Brando.LiveCase, async: true
 
+  @moduletag admin_views: true
+
   @fixture Path.expand("../../fixtures/sample.jpg", __DIR__)
   @queue_form "form#brando-upload-manager-queue-form"
 
