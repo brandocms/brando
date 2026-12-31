@@ -411,6 +411,24 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       await(fn -> form_assigns(c.a).working_copy == nil end)
       assert %{status: :discarded} = Repo.get_by!(Brando.Drafts.RecoveryDraft, copy_id: copy)
     end
+
+    # As only a made-up message can: the form of another entry names it
+    test "and is never shown in the form of another entry", c do
+      opened(c)
+      type(c.a, "two", "<p>In the copy</p>")
+      html = render(c.a)
+      other = Repo.insert!(%Article{title: "Other", slug: "other", language: :en, status: :draft, creator_id: c.ann.id})
+      {view, _html} = live_form(c.conn, "/admin/articles/update/#{other.id}", "article_form")
+      page_returns(view, html, "article_form", [])
+
+      assert %{working_copy: nil, private_session: nil} = form_assigns(view)
+      assert title(view) == "Other"
+      save(view)
+      assert %{title: "Other"} = Repo.reload!(other)
+      assert form_assigns(c.a).working_copy != nil
+      save(c.a)
+      assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
+    end
   end
 
   # Whose work it is can't be told from what was done since
@@ -713,7 +731,12 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       kill_live(c.a)
       monitor = Process.monitor(EditSession.whereis(ref))
       assert_receive {:DOWN, ^monitor, _, _, _}
-      {:ok, _, _, _} = EditSession.join_text(ref, user_id: c.ann.id, copy: %{id: Ecto.UUID.generate(), revision: number})
+
+      {:ok, _, _, _} =
+        EditSession.join_text(ref,
+          user_id: c.ann.id,
+          copy: %{id: Ecto.UUID.generate(), revision: number, entry_id: c.article.id}
+        )
 
       a = in_tab(c)
       typed = typed_offline(html)

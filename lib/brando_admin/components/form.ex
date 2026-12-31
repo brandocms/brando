@@ -8337,8 +8337,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # The working copy the page showed, when its old process does so still, or what of
   # its draft no session works on
-  defp go_on(socket, %{copy: copy} = returned) when is_binary(copy) do
-    socket = take_handed_copy(socket, returned)
+  defp go_on(socket, %{copy: %{name: name}} = returned) do
+    socket = take_handed_copy(socket, %{copy: name})
     if SharedText.copy?(socket), do: Drafts.refresh(socket), else: go_on(socket, %{returned | copy: nil})
   end
 

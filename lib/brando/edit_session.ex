@@ -372,8 +372,8 @@ defmodule Brando.EditSession do
   end
 
   @doc """
-  Which working copy somebody has open in this session: its ID, and the `:revision` it
-  is of. Nil when nobody has it open, and once it is saved.
+  Which working copy somebody has open in this session: its ID, the `:revision` it is of
+  and the `:entry_id`. Nil when nobody has it open, and once it is saved.
   """
   @spec working_copy(pid()) :: map() | nil
   def working_copy(session) do

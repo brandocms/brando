@@ -42,6 +42,7 @@ defmodule Brando.Drafts do
   defdelegate end_copy(draft), to: Store
   defdelegate content_replaced?(changeset), to: Store
   defdelegate copy_over?(changeset), to: Store
+  defdelegate another_entry?(changeset), to: Store
   defdelegate saved_entry(changeset), to: Store
   defdelegate clear_reserved_id(changeset), to: Store
 

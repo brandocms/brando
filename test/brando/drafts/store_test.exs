@@ -502,8 +502,18 @@ defmodule Brando.Drafts.StoreTest do
       assert Drafts.copy_over?(refused)
     end
 
-    test "is neither saved nor activated over content that has replaced its own", c do
+    test "is neither saved nor activated in place of another entry, or of content that has replaced its own", c do
+      page = Factory.insert(:page)
       store(c.copy, [edit("title", "A", 1)])
+
+      # What a session of that name holds is of the other entry
+      mixed = page |> Ecto.Changeset.change(title: "A") |> Drafts.collect([flush(c.copy, [settled("title", 1)])], c.copy)
+      assert {:error, refused} = Repo.update(mixed)
+      refute Drafts.copy_over?(refused)
+      own = %{c.copy | entry_id: page.id}
+      mixed = page |> Ecto.Changeset.change(title: "A") |> Drafts.collect([flush(c.copy, [settled("title", 1)])], own)
+      assert {:error, _refused} = Repo.update(mixed)
+
       replaced = %{c.copy | content_id: Ecto.UUID.generate()}
       assert activate(replaced) == {:error, :content_replaced}
       assert {:error, refused} = save(c, replaced, [])

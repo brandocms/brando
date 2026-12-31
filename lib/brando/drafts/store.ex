@@ -705,7 +705,7 @@ defmodule Brando.Drafts.Store do
   The save of the working copy `copy` ends it (`end_copy/2`), also one that changes
   nothing in the entry. `copy` is what its form says it shows, in a draft's header, and
   not what `flushes` say: a session that is gone names none. The save of one that is
-  over is refused: `copy_over?/1`.
+  over is refused (`copy_over?/1`), and so is that of a copy of another entry.
   """
   @spec collect(Changeset.t(), [flush()], RecoveryDraft.t() | nil) :: Changeset.t()
   def collect(changeset, flushes, copy \\ nil)
@@ -721,7 +721,7 @@ defmodule Brando.Drafts.Store do
       hold_entry(schema, id, :update, Brando.Drafts.scope())
 
       with true <- Enum.all?(flushes, &hold_content(&1.draft)) || {:error, :content_replaced},
-           :ok <- end_collected_copy(copy) do
+           :ok <- end_collected_copy(copy, id, flushes) do
         mark_collected(id, flushes)
         changeset
       else
@@ -731,8 +731,13 @@ defmodule Brando.Drafts.Store do
     end)
   end
 
-  defp end_collected_copy(nil), do: :ok
-  defp end_collected_copy(copy), do: end_copy(copy, :settled)
+  defp end_collected_copy(nil, _id, _flushes), do: :ok
+
+  defp end_collected_copy(copy, id, flushes) do
+    if Enum.all?([copy | Enum.map(flushes, & &1.draft)], &(&1.entry_id == id)),
+      do: end_copy(copy, :settled),
+      else: {:error, :another_entry}
+  end
 
   @doc """
   Ends the working copy `draft` is of, `draft.copy_id`, for its owner, in the
@@ -788,6 +793,10 @@ defmodule Brando.Drafts.Store do
   @doc "Whether a save was refused because it is of a working copy that has been saved or activated from (`end_copy/2`)."
   @spec copy_over?(Changeset.t()) :: boolean()
   def copy_over?(%Changeset{errors: errors}), do: match?({_message, [validation: :copy_over]}, errors[:id])
+
+  @doc "Whether a save was refused because what it holds is of a copy of another entry (`collect/3`)."
+  @spec another_entry?(Changeset.t()) :: boolean()
+  def another_entry?(%Changeset{errors: errors}), do: match?({_message, [validation: :another_entry]}, errors[:id])
 
   defp mark_collected(entry_id, flushes) do
     flushes = Enum.reject(flushes, &((&1[:edits] || []) == []))

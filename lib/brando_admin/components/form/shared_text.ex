@@ -188,7 +188,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp copy(%{assigns: assigns} = socket),
-    do: if(copy?(socket), do: %{id: assigns.copy_id, revision: assigns.working_copy})
+    do: if(copy?(socket), do: %{id: assigns.copy_id, revision: assigns.working_copy, entry_id: assigns.entry.id})
 
   @doc "The working copy has these `fields` from its revision, beside what its session has."
   def revised(socket, fields) do
@@ -275,11 +275,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   @doc """
   The form goes on in the working copy whose session is called `name` (`copy_name/1`),
   which another process of this editor's shows: another tab's, or the one its page had
-  before a lost connection. `:gone` when nobody does, or it is saved.
+  before a lost connection. `:gone` when nobody does, it is saved, or it is one of
+  another entry.
   """
-  def take_copy(%{assigns: %{entry: %schema{}}} = socket, name) do
+  def take_copy(%{assigns: %{entry: %schema{id: entry_id}}} = socket, name) do
     with session when is_pid(session) <- EditSession.whereis(EditSession.ref(schema, name)),
-         %{id: id, revision: revision} <- EditSession.working_copy(session) do
+         %{id: id, revision: revision, entry_id: ^entry_id} <- EditSession.working_copy(session) do
       {:ok, socket |> detach() |> assign(private_session: name, copy_id: id, working_copy: revision)}
     else
       _ -> :gone
