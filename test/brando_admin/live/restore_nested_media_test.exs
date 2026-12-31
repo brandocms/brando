@@ -427,22 +427,49 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
     assert Enum.map(child.table_rows, &hd(&1.vars).image_id) == [c.second.id, c.first.id]
   end
 
-  @tag state: :deleted
-  test "a moved gallery ref skips its deleted gallery when the copy holds just its id", c do
+  defp album_child(c, images) do
     mod =
       Fixtures.module!(c.current_user, "Album", "{% ref refs.collection %}",
         refs: [Fixtures.ref("collection", %{type: "gallery", data: %{}})]
       )
 
-    child =
-      BlockField.build_block(mod.id, c.current_user.id, nil, Article.Blocks, :module)
-      |> Params.snapshot()
-      |> put_in(["refs", Access.at(0), "gallery"], %{
-        "config_target" => "default",
-        "gallery_objects" => [%{"image_id" => c.first.id}]
-      })
+    BlockField.build_block(mod.id, c.current_user.id, nil, Article.Blocks, :module)
+    |> Params.snapshot()
+    |> put_in(["refs", Access.at(0), "gallery"], %{
+      "config_target" => "default",
+      "gallery_objects" => for(image <- images, do: %{"image_id" => image.id})
+    })
+  end
 
-    {roots, _, destination, saved} = containers(c, child)
+  # The gallery is a new one there, whose pictures have no ids
+  @tag state: :deleted
+  test "a picture in a moved block has its saved image when the one it was given is gone", c do
+    {roots, _, destination, saved} = containers(c, album_child(c, [c.first, c.second]))
+    [one, two] = for object <- hd(saved.refs).gallery.gallery_objects, do: Brando.Galleries.GalleryObject.name(object)
+    pictures = [%{"uid" => two, "image_id" => c.second.id}, %{"uid" => one, "image_id" => c.picked.id}]
+
+    moved =
+      saved
+      |> Ecto.Changeset.change()
+      |> BlockField.moved_child_changeset(c.current_user.id)
+      |> Ops.block_diff_params()
+      |> update_in(["refs", Access.at(0)], fn ref ->
+        ref
+        |> Map.delete("gallery_id")
+        |> Map.put("gallery", %{"config_target" => "default", "gallery_objects" => pictures})
+      end)
+
+    ops = moved_ops(roots, saved, destination, moved)
+    view = restore(c, %{}, %{"blocks" => snapshot(c.current_user, roots, ops)})
+    assert has_element?(view, @notice, "Collection")
+    [child] = Enum.flat_map(validate_and_save(view, c.article).entry_blocks, & &1.block.children)
+    objects = hd(child.refs).gallery.gallery_objects
+    assert Enum.map(objects, &{&1.uid, &1.image_id}) == [{two, c.second.id}, {one, c.first.id}]
+  end
+
+  @tag state: :deleted
+  test "a moved gallery ref skips its deleted gallery when the copy holds just its id", c do
+    {roots, _, destination, saved} = containers(c, album_child(c, [c.first]))
     gallery = hd(saved.refs).gallery
 
     moved =
@@ -468,7 +495,7 @@ defmodule BrandoAdmin.RestoreNestedMediaTest do
 
   # The store after a move and a change of everything the block holds
   defp moved_ops(roots, child, destination, params) do
-    move = {:move_to_parent, child.uid, destination, 0, Ops.saved_names(child)}
+    move = {:move_to_parent, child.uid, destination, 0}
     {:ok, ops} = roots |> Ops.from_entry_blocks() |> Ops.apply_op(move)
     {:ok, ops} = Ops.apply_op(ops, {:update, child.uid, params})
     ops

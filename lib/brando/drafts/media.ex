@@ -175,13 +175,13 @@ defmodule Brando.Drafts.Media do
   # that block, as the editor does (BlockField.Ops.moved_params/2).
   defp row_index(Block, _, blocks) when map_size(blocks) > 0, do: {"uid", blocks}
 
-  defp row_index(related, saved, blocks) when map_size(blocks) > 0 and related in [Ref, Var, TableRow] do
-    key = %{Ref => :uid, Var => :key, TableRow => :sync_uid}[related]
-    index = for row <- saved, value = Map.get(row, key), into: %{}, do: {value, row}
-    {to_string(key), index}
-  end
-
+  defp row_index(Ref, saved, blocks) when map_size(blocks) > 0, do: by_name(saved, "uid", & &1.uid)
+  defp row_index(Var, saved, blocks) when map_size(blocks) > 0, do: by_name(saved, "key", & &1.key)
+  defp row_index(TableRow, saved, blocks) when map_size(blocks) > 0, do: by_name(saved, "sync_uid", &TableRow.name/1)
+  defp row_index(GalleryObject, saved, _blocks), do: by_name(saved, "uid", &GalleryObject.name/1)
   defp row_index(_, _, _), do: {"id", %{}}
+
+  defp by_name(rows, key, name), do: {key, for(%{id: _} = row <- rows, into: %{}, do: {name.(row), row})}
 
   # Dropping a video on a mixed transformer's image clears the image key
   # and vice versa. If the replacement disappeared, undo both changes.
