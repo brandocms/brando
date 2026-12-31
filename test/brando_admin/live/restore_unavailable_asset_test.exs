@@ -169,7 +169,7 @@ defmodule BrandoAdmin.RestoreUnavailableAssetTest do
         current_user: user,
         schema: Article,
         form_blueprint: form,
-        draft: %{unavailable: [], open?: false}
+        draft: %{unavailable: [], open?: false, offers: [], over: %{}}
       }
     }
 
