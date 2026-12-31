@@ -963,19 +963,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp not_there(c, who, values, left, {blocks, names, back}) do
     by_lasting = fn {uid, address} -> {uid, Enum.map(address, &(&1 |> lasting(names) |> named()))} end
-    offered = left |> draft_leaves() |> Map.new(fn {part, value} -> {by_lasting.(part), value} end)
-
-    # A list that is emptied can name what its author took out of it (`list?/1`)
-    emptied =
-      for {uid, value} <- left, %{"was" => _, "at" => at, "value" => []} <- value["fields"] || [], into: %{} do
-        {by_lasting.({uid, loaded(at)}), nil}
-      end
-
-    offered = Map.merge(emptied, offered)
+    offered = MapSet.new(emptied(left) ++ Map.keys(draft_leaves(left)), by_lasting)
 
     values_lost =
       for {{uid, address} = part, value} <- draft_leaves(values),
-          not is_map_key(offered, by_lasting.(part)) and not typed_since?(address, values[uid], blocks[uid]),
+          by_lasting.(part) not in offered and not typed_since?(address, values[uid], blocks[uid]),
           address = in_shown(address, values[uid], blocks[uid]),
           there = value_at(blocks[uid], address, names),
           there != {:ok, value} and {there, value} != {:error, nil} and not no_data?(address, value),
@@ -993,6 +985,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           do: "#{who}'s #{uid} #{lost}, and that is not on offer"
 
     values_lost ++ structure_lost ++ lists_lost(who, values, left, {blocks, names})
+  end
+
+  # The lists that are emptied in a draft that names what its author took out (`list?/1`)
+  defp emptied(values) do
+    for {uid, value} <- values,
+        %{"was" => _, "at" => at, "value" => []} <- value["fields"] || [],
+        do: {uid, Enum.map(loaded(at), &named/1)}
   end
 
   # What a slot for media has beside its kind is the module's to say
