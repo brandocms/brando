@@ -549,6 +549,27 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     assert ["Bob changed Year while" <> _ | _] = notice(c, a)
   end
 
+  test "asks no more about what wasn't picked, whatever else there is in the draft", c do
+    typed = [{"title", "Ann's", "Blocks"}, {"year", "1999", ""}, {{"one", "description"}, "The same", ""}]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        type_year(c.b, "2001")
+        describe(c.b, "one", "Bob's one")
+      end)
+
+    describe(c.b, "one", "The same")
+    await(fn -> match?(["Bob changed Title and Year while" <> _ | _], notice(c, a)) end)
+    click(a, "compare")
+    a |> element("[data-testid=typed-over-picks] label", "Year") |> render_click()
+    a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    for view <- [a, c.b], do: await(fn -> title(view) == "Ann's" end)
+    Brando.Test.EditSessionFlushes.flush_all()
+    assert {year(a), notice(c, a)} == {"2001", []}
+    assert ["blocks", "blocks", "one"] in in_drafts(c.ann)
+  end
+
   defp late_text(view) do
     for item <- view |> render() |> Floki.parse_document!() |> Floki.find("[data-testid=late-text] li"),
         do: for(part <- ["h3", "p"], do: item |> Floki.find(part) |> Floki.text() |> String.trim())

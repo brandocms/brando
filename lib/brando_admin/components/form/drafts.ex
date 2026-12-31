@@ -425,11 +425,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  # What the editor left in the review is put away when the rest of it has gone in
+  # What the editor left in the review is put away when nothing else is asked about
   defp put_away_left(%{assigns: %{draft: %{offers: offers, left: left, taken: taken} = draft}} = socket) do
     offers =
-      for %{id: id, edits: edits} = offer <- offers do
-        if match?([_ | _], left[id]) and Enum.all?(edits, &(&1.address in left[id])),
+      for %{id: id} = offer <- offers do
+        if match?([_ | _], left[id]) and Enum.all?(asked_about(draft, id), &(&1.address in left[id])),
           do: dismiss_one(socket, offer),
           else: offer
       end
