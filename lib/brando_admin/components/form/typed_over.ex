@@ -44,12 +44,27 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
 
   @doc "The edits in the entry's fields and rows."
   @spec in_fields(Phoenix.LiveView.Socket.t(), [map()]) :: [item()]
-  def in_fields(%{assigns: %{schema: schema, form_blueprint: blueprint, current_user: user}} = socket, edits) do
+  def in_fields(socket, edits), do: rows_out(socket, edits) ++ in_inputs(socket, edits)
+
+  # A row this editor took out, where a colleague has worked in it
+  defp rows_out(%{assigns: %{singular: singular}} = socket, edits) do
+    for %{address: ["rows", "member" | path] = address, value: %{"op" => "remove"}} <- edits,
+        row = EntryRows.row(socket, address) do
+      by = if match?([_], row.authors), do: hd(row.authors)
+      there = Brando.EditSession.Recovery.checksum(row.values)
+      to = %{name: "#{singular}#{lists(Enum.drop(path, -1))}", row: List.last(path)}
+      %{address: address, label: UnsavedRows.row_title(socket, row), place: nil, by: by, there: there, to: to}
+    end
+  end
+
+  defp lists(rows), do: rows |> Enum.take_every(2) |> Enum.map_join(&"[#{&1}][]")
+
+  defp in_inputs(%{assigns: %{schema: schema, form_blueprint: blueprint, current_user: user}} = socket, edits) do
     labels = Labels.field_labels(schema, blueprint)
 
     for {%{address: address, value: value}, module} <- asked_of(socket, edits),
-        {by} <- [{module.author(socket, address)}],
-        by != user.id and not module.holds?(socket, address, typed(address, value)) do
+        not again?(socket, module, address) and not module.holds?(socket, address, typed(address, value)) do
+      by = with id when id == user.id <- module.author(socket, address), do: nil
       there = Brando.EditSession.Recovery.checksum(module.value(socket, address))
 
       %{
@@ -65,8 +80,14 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
 
   @doc "Those of them that this editor has changed again since: what they typed before says nothing any more."
   @spec settled(Phoenix.LiveView.Socket.t(), [map()]) :: [map()]
-  def settled(%{assigns: %{current_user: user}} = socket, edits),
-    do: for({edit, module} <- asked_of(socket, edits), module.author(socket, edit.address) == user.id, do: edit)
+  def settled(socket, edits),
+    do: for({edit, module} <- asked_of(socket, edits), again?(socket, module, edit.address), do: edit)
+
+  # Of a value with several parts, such as each day's hours, it can have been another
+  defp again?(%{assigns: %{current_user: user}} = socket, module, address) do
+    value = module.value(socket, address)
+    module.author(socket, address) == user.id and not is_map(value) and not is_list(value)
+  end
 
   defp asked_of(socket, edits) do
     for %{address: [first | _] = address} = edit <- edits,
@@ -95,8 +116,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   # Its name, but for where its rows are among the others, and the row
   defp input(%{assigns: %{singular: singular}}, address) do
     {rows, column} = column(address)
-    lists = rows |> Enum.take_every(2) |> Enum.map_join(&"[#{&1}][]")
-    %{name: "#{singular}#{lists}#{Enum.map_join(column, &"[#{&1}]")}", row: List.last(rows)}
+    %{name: "#{singular}#{lists(rows)}#{Enum.map_join(column, &"[#{&1}]")}", row: List.last(rows)}
   end
 
   @doc "The edits in the blocks of one field, `values` by uid, on its `rows` as `now` has them."
@@ -106,7 +126,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     shown = Recovery.shown(now, rows, Map.keys(left))
 
     for {uid, value} <- left,
-        at = for(field <- value["fields"] || [], do: Recovery.load_address(field["at"])),
+        at = Enum.flat_map(value["fields"] || [], &parts/1),
         authors = now |> Ops.marks(uid) |> Authors.from_block() |> authors(at),
         authors == [] or Enum.any?(authors, &(user_id not in &1)) do
       others = authors |> List.flatten() |> Enum.uniq() |> List.delete(user_id)
@@ -142,13 +162,21 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     marks = now |> Ops.marks(uid) |> Authors.from_block()
     own? = fn part -> Enum.any?(marks[part] || [], &(&1.author_id == user_id)) end
 
-    again? = fn %{"at" => at} ->
+    # Another row of a list can have been
+    again? = fn %{"at" => at} = field ->
       at = Recovery.load_address(at)
-      Enum.any?(1..length(at), &own?.(Enum.take(at, &1)))
+      not is_map_key(field, "was") and Enum.any?(1..length(at), &own?.(Enum.take(at, &1)))
     end
 
     value = Map.replace_lazy(value, "fields", &Enum.reject(&1, again?))
     unless_empty(if own?.(:place), do: Map.delete(value, "place"), else: value)
+  end
+
+  # Of a list that is the rows that were taken out, when some were
+  defp parts(%{"at" => at} = field) do
+    {key, above} = at |> Recovery.load_address() |> List.pop_at(-1)
+    out = for row <- field["was"] || [], not Enum.any?(field["value"], &Ops.same_row?(&1, row)), do: row
+    if out == [], do: [above ++ [key]], else: for(row <- out, do: above ++ [{key, Ops.row_key(row, key)}])
   end
 
   defp place(now, uid) do

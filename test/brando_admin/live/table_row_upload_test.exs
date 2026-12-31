@@ -592,6 +592,30 @@ defmodule BrandoAdmin.TableRowUploadTest do
       end
     end
 
+    test "keeps a row that a colleague has typed in since, until its editor has seen that", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+      html = leave(a)
+      drawn = html |> Floki.parse_document!() |> Floki.attribute("[data-table-row-key]", "data-table-row-key")
+
+      typed =
+        for {index, name} <- [{"0", "Alice"}, {"1", "Bob"}] do
+          held = typed_in_block(html, c.uid, "blocks", name_path(index), name, was: name)
+
+          "entry_block[block][drop_table_row_ids][]"
+          |> typed_input([index], in: {c.uid, "blocks"}, list: {"table_rows", %{drawn: drawn}})
+          |> Map.put("holds", [Map.take(held, ~w(name rows was))])
+        end
+
+      set(b, c.uid, name_path(1), "Bobby")
+      a = come_back(c, html, typed)
+      for view <- [a, b], do: shows(view, c, ~w(Bobby Carol))
+      await(fn -> has_element?(a, "[data-testid=typed-over] h2", "while you were away") end)
+      a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      for view <- [a, b], do: shows(view, c, ~w(Carol))
+    end
+
     test "after a restart keeps what a colleague saved meanwhile", c do
       {a, b} = two_editors(c)
       set(a, c.uid, name_path(0), "Alicia")

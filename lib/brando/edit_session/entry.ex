@@ -126,8 +126,8 @@ defmodule Brando.EditSession.Entry do
   # are to one register (the moves of a drag). Whether it was delivered before
   # is told from what the registers held when it came.
   #
-  # An edit that was compared with what the register had (`compared/3`) isn't made when
-  # that is another by now. What there is comes back in its place.
+  # Edits that were compared with what registers had (`compared/3`) aren't made when one
+  # of those is another by now. What there is comes back in their place.
   def edit(before, edits, client, epoch) do
     names = if before && Enum.any?(edits, &is_row_key(&1.key)), do: before.fields |> Rows.registers() |> Rows.names()
 
@@ -139,7 +139,7 @@ defmodule Brando.EditSession.Entry do
       op = operation(client, edit.key, edit.identity, edit.source)
       edit = placed(edit, previous, client)
 
-      with :ok <- as_compared(previous || retired, edit),
+      with :ok <- as_compared(before, edit),
            true <- current?(previous, edit, client),
            true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
@@ -147,24 +147,35 @@ defmodule Brando.EditSession.Entry do
         field = mark_discarded(field, edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
-        :another -> {Map.put(changes, edit.key, if(previous, do: replica(previous), else: retired)), resets, text}
+        :another -> {Map.put(changes, edit.key, there(previous, retired)), resets, text}
         _ -> acc
       end
     end)
   end
 
-  @doc "`identity`, for an edit to `key` that was compared with `held`, what the editor's replica has of it."
+  @doc """
+  `identity`, for the edits of an event that was compared with `held`, what the editor's
+  replica has of the register `key`. With several, it is about them all.
+  """
   @spec compared(map() | nil, term(), map() | nil) :: map()
-  def compared(identity, key, held), do: Map.put(identity || %{}, :compared, %{key => held[:order]})
+  def compared(identity, key, held) do
+    identity = identity || %{}
+    Map.put(identity, :compared, Map.put(identity[:compared] || %{}, key, held[:order]))
+  end
 
   @doc "Whether what is `held` came from the event with `identity`."
   def from?(held, identity), do: match?(%{operation: %{id: _}}, held) and held.operation.id == event_id(identity)
 
-  # A register that is gone has nothing to say
-  defp as_compared(held, %{key: key, identity: %{compared: compared}}) when is_map_key(compared, key),
-    do: if(held[:order] in [nil, compared[key]], do: :ok, else: :another)
+  defp there(nil, retired), do: retired
+  defp there(previous, _retired), do: replica(previous)
 
-  defp as_compared(_held, _edit), do: :ok
+  # A register that is gone has nothing to say
+  defp as_compared(%Text{} = text, %{identity: %{compared: compared}}) do
+    another? = fn {key, order} -> (text.fields[{:entry, key}] || text.retired[key])[:order] not in [nil, order] end
+    if Enum.any?(compared, another?), do: :another, else: :ok
+  end
+
+  defp as_compared(_text, _edit), do: :ok
 
   defp event_id(%{compared: _} = identity), do: with(id when id == %{} <- Map.delete(identity, :compared), do: nil)
   defp event_id(identity), do: identity

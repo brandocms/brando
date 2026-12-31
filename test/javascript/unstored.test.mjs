@@ -521,9 +521,13 @@ test('what the server stores nowhere stays here until it is saved or corrected',
 function rowsOf(owner, name, selector, order = {}) {
   const list = { closest: () => null, querySelector: () => order.drawn && { value: JSON.stringify(order.drawn) } }
   const keys = ['id-1', 'id-2', 'new-3']
-  const drawn = keys.map(key => ({ dataset: { [name]: key }, parentElement: list }))
+  const drawn = keys.map(key => {
+    const inputs = new Set()
+    return { dataset: { [name]: key }, parentElement: list, inputs, contains: el => inputs.has(el) }
+  })
   return (index, ...args) => {
     const el = input(owner, ...args)
+    drawn[index].inputs.add(el)
     const { closest } = el
     el.closest = asked => (asked === selector ? drawn[index] : asked === '[data-row-key]' ? null : closest(asked))
     return el
@@ -594,6 +598,14 @@ test('a row that is taken out is named', () => {
   buffer.typed(of(2, 'page[drop_links_ids][]', '2', { type: 'checkbox', checked: false }), 's:3')
   const sent = buffer.again().inputs.map(({ list, taken, order }) => [list, taken, order])
   assert.deepEqual(sent, [['links', 'id-2', undefined], ['links', 'id-1', undefined], ['links', null, undefined]])
+
+  // With what its inputs had shown, as a colleague can have typed in one since
+  const holds = buffer.again().inputs.map(({ holds }) => holds)
+  assert.deepEqual(holds, [
+    [{ name: 'page[links][1][label]', rows: ['id-2'], was: 'x' }],
+    [{ name: 'page[links][0][label]', rows: ['id-1'], was: 'x' }],
+    undefined,
+  ])
 })
 
 test("the rows of a block's table are moved and taken out the same way", () => {

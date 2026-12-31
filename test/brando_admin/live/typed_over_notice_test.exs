@@ -292,6 +292,26 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Bob's" end)
   end
 
+  # As in an entry whose key isn't a number, or a site without an environment
+  test "shows the text of a late page to copy when nothing of it can be stored", c do
+    :sys.replace_state(c.a.pid, fn state ->
+      Process.put({BrandoAdmin.Components.Form.SharedText, :content, Brando.Drafts.scope()}, :error)
+      state
+    end)
+
+    describe(c.a, "one", "Ann's")
+    await(fn -> description(c.b, "one") == "Ann's" end)
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    describe(c.b, "one", "Bob's")
+    release(c.a)
+    await(fn -> has_element?(c.a, "[data-testid=late-text] p", "Ann's") end)
+    assert {description(c.a, "one"), notice(c, c.a)} == {"Bob's", []}
+    c.a |> element("[data-testid=late-text] button") |> render_click()
+    refute has_element?(c.a, "[data-testid=late-text]")
+  end
+
   defp base(session), do: Brando.EditSession.Data.base(:sys.get_state(session).data, :blocks)
 
   # The session ended without Ann's page, and Bob went on

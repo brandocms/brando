@@ -690,6 +690,37 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end
   end
 
+  @doc "The same for `part` of that, which is all that the input shows."
+  def changed_since(socket, address, part, was) do
+    with {_key, _spec, _leaf, held} <- held(socket, address),
+         {:by, author, _value} <- Entry.changed_since(held, user_id(socket), was, &TypedInput.shows?(part, &1)),
+         do: {:by, author, part}
+  end
+
+  @doc """
+  The row at `address`, `["rows", "member" | list and row]`, as it is now: who has
+  unsaved work in it but this editor, and its values. Nil when it isn't there.
+  """
+  def row(socket, ["rows", "member" | path]) do
+    ctx = context(socket)
+    {list, [row]} = Enum.split(path, -1)
+
+    with {:member, list, row, _} <- Recovery.key(ctx, %{"op" => "remove", "list" => list, "row" => row}),
+         true <- Recovery.shown?(ctx, list, row) do
+      within = list ++ [row]
+
+      held =
+        for {{:leaf, in_list, in_row, _name}, %{pending?: true} = held} <- ctx.registers,
+            List.starts_with?(in_list ++ [in_row], within),
+            do: held
+
+      authors = for %{operation: %{author_id: id}} <- held, id != user_id(socket), uniq: true, do: id
+      %{list: list, row: row, authors: authors, values: Enum.map(held, & &1.value) |> Enum.sort()}
+    else
+      _ -> nil
+    end
+  end
+
   @doc "`SharedText.compared/2` for a row's input."
   def compared(socket, address) do
     case held(socket, address) do

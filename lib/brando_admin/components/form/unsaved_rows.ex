@@ -99,14 +99,15 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   @doc """
   This editor goes back to a draft's work, on the rows there are now. Returns the
   addresses of what is made, and where media that is gone since was
-  (`Brando.Drafts.Media`).
+  (`Brando.Drafts.Media`). With `beside: true` it is some of it, and what this editor has
+  done to the rows since stays.
   """
-  def restore(socket, work) do
+  def restore(socket, work, opts \\ []) do
     ctx = socket |> EntryRows.context() |> Recovery.naming(work)
     {own, gone} = available(ctx, List.wrap(work["own"]))
     work = %{work | "own" => own}
     author = EntryRows.user_id(socket)
-    edits = Recovery.edits(ctx, work, source: :restore, author: author)
+    edits = Recovery.edits(ctx, work, source: :restore, author: if(!opts[:beside], do: author))
     edits = for edit <- edits, do: %{edit | identity: Entry.compared(edit.identity, edit.key, ctx.registers[edit.key])}
     socket = socket |> remember_places(ctx, work) |> EntryRows.submit(edits)
 
@@ -259,6 +260,18 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     schema |> describe(Labels.field_labels(schema, blueprint), list, name, place, nil) |> DraftPreview.loose_title()
   end
 
+  @doc "What the row `EntryRows.row/2` gave is called: its list, its place in it and its label."
+  def row_title(%{assigns: %{schema: schema, form_blueprint: blueprint}} = socket, %{list: list, row: row}) do
+    place = socket |> EntryRows.context() |> Recovery.place(list, row, EntryRows.user_id(socket))
+    names = list_title(Labels.field_labels(schema, blueprint), list)
+    DraftPreview.row_title(%{list: names, position: place[:at], row: place[:label]})
+  end
+
+  defp list_title(labels, list) do
+    fields = list |> Enum.take_every(2) |> Enum.map(&to_string/1)
+    Enum.map_join(Enum.scan(fields, &"#{&2}/#{&1}"), " › ", &label(labels, &1))
+  end
+
   defp id({key, held}), do: Brando.Drafts.checksum(inspect({key, held.order}))
 
   defp describe(schema, labels, list, name, place, value) do
@@ -267,7 +280,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     field = Enum.join(fields, "/")
 
     %{
-      list: Enum.map_join(Enum.scan(fields, &"#{&2}/#{&1}"), " › ", &label(labels, &1)),
+      list: list_title(labels, list),
       position: place[:at],
       row: place[:label],
       input: Enum.join([label(labels, field <> "/" <> column) | language], " · "),

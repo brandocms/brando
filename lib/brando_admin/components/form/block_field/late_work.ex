@@ -176,6 +176,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
      for({path, value} <- unseen, do: {uid, out(part(path, uid, ctx), value)})}
   end
 
+  # One of all of a block, or of the field, goes part by part
+  defp seen(op, ctx) when elem(op, 0) in [:update, :carry, :replace_state] do
+    {_made, now} = make(op, ctx.hers, Authors.operation(ctx.author, nil, :did))
+
+    {[],
+     for {uid, marks} <- now.authors, {part, by} <- marks, by != (ctx.hers.authors[uid] || %{})[part] do
+       {uid, if(is_list(part), do: part |> from_block() |> lasting(ctx.loaded[uid]), else: part)}
+     end}
+  end
+
   defp seen(op, ctx) do
     parts = structure(op, ctx.hers)
     if Enum.any?(parts, &unseen?(&1, ctx)), do: {[], parts}, else: {[op], []}

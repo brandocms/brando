@@ -92,7 +92,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     if row, do: Ops.identity_only(row, list), else: %{name => value}
   end
 
-  @doc "The same input as an edit of a draft, for a value that can't go into the live block: `{address, value, streams}`."
+  @doc "The same input as an edit of a draft, for what can't go into the live block: `{address, value, streams}`."
+  def apart(field, uid, address, %{list: {list, _drawn}} = input, params) do
+    {_typed, module} = Recovery.typed_field(address, nil, params)
+    value = %{"fields" => [input |> TypedInput.rows_left() |> rows_left(params)], "module" => module}
+    {["blocks", to_string(field), uid], value, %{Recovery.stream(input.stamp.stream, [list]) => input.stamp.sequence}}
+  end
+
   def apart(field, uid, address, input, params) do
     {typed, module} = Recovery.typed_field(address, input.value, params)
     value = %{"fields" => [typed], "module" => module}

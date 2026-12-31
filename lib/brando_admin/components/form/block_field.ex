@@ -1140,7 +1140,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {socket, left} =
       write_late(socket, &make_again/2, fn %{assigns: assigns}, how ->
         now = %{state: assigns.block_ops, rows: assigns.entry_blocks || [], seen: seen, began: began}
-        LateWork.bring(Map.put(joiner, :aside?, how == :aside), now)
+        {late, whole?} = Settlement.complete(fn -> LateWork.bring(Map.put(joiner, :aside?, how == :aside), now) end)
+        unless whole?, do: tell_unread(socket)
+        late
       end)
 
     field = to_string(assigns.block_field)
@@ -1153,6 +1155,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  defp tell_unread(socket) do
+    BrandoAdmin.Toast.send_to(
+      socket.assigns.current_user,
+      gettext("Some of what you changed in the blocks while you were away could not be read. Look over your blocks."),
+      %{level: :error, type: :notification}
+    )
+  end
 
   # Without its session a field takes nothing and stores nothing: nobody would hear
   # of it, and what it shows falls behind. It is inert and says so, and the form saves
@@ -2619,11 +2629,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # The rows a page took out of a block's table, or moved
-  defp placed_input(socket, %{uid: uid, list: {list, _drawn}} = input, _how) do
+  defp placed_input(socket, %{uid: uid, list: {list, _drawn}} = input, how) do
     with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
          {:ok, params} <- block_params(socket, uid) do
-      change = input |> TypedInput.rows_left() |> PageInput.rows_left(params)
-      {[set_input(socket, uid, [list], PageInput.rows_change(change, params))], :ok}
+      # A row a colleague has typed in since stays
+      if how == :aside or Enum.any?(input.holds, &changed_in_block?(socket, uid, &1, params)) do
+        input = Map.put(input, :over, nil)
+        {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, [list], input, params)}}
+      else
+        change = input |> TypedInput.rows_left() |> PageInput.rows_left(params)
+        {[set_input(socket, uid, [list], PageInput.rows_change(change, params))], :ok}
+      end
     else
       true -> {[], :ok}
       _ -> {[], :gone}
@@ -2655,6 +2671,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
     else
       _ -> {[], :gone}
+    end
+  end
+
+  defp changed_in_block?(socket, uid, input, params) do
+    case PageInput.input_path(input.path, input.rows, params) do
+      {:ok, address, path} -> changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) != nil
+      :error -> false
     end
   end
 

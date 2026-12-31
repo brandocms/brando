@@ -78,9 +78,11 @@ export default (app) => ({
     // moved or put back. Its answer can come after a later move of this editor.
     this.onVisitBlock = ({ detail }) => visitBlock(detail.uid)
     this.el.addEventListener('brando:visit-block', this.onVisitBlock)
-    // An input of the entry's by its name, and the row it is in
+    // An input of the entry's by its name, and the row it is in: the first one there
+    // when it is about the row
     this.onVisitField = ({ detail: { name, row } }) => {
-      const input = Array.from(this.$form.elements).find(el => el.name?.replace(/\[\d+\]/g, '[]') === name &&
+      const named = el => el.name?.replace(/\[\d+\]/g, '[]')
+      const input = Array.from(this.$form.elements).find(el => (name.endsWith('[]') ? named(el)?.startsWith(name) : named(el) === name) &&
         (!row || el.closest('[data-row-key]')?.dataset.rowKey === row))
       const field = input?.closest('.field-wrapper') || input
       if (field) visitField(field, () => ({ align: 'center' }))

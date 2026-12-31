@@ -173,6 +173,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert values(left) == %{"b" => "Ann"}
     end
 
+    # What a component made of all of a block, or a copy that was put back
+    test "stays out part by part when it is of all of a block, or of the field" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      held = Ops.from_entry_blocks(rows)
+      now = state(held, [{described("a", "Bob"), by(:bob, 1)}])
+      update = {:update, "a", %{"block" => %{"description" => "Ann", "anchor" => "ann"}}}
+      copy = state(held, [{update, by(:ann, "copy")}, {described("b", "Ann"), by(:ann, "copy")}])
+
+      for {op, b} <- [{update, nil}, {{:carry, copy, held}, "Ann"}, {{:replace_state, copy}, "Ann"}] do
+        {after_it, left} = late(held, now, rows, pending: [op])
+        assert %{"description" => "Bob", "anchor" => "ann"} = shown(after_it, "a")
+        assert shown(after_it, "b")["description"] == b
+        assert values(left) == %{"a" => "Ann"}
+      end
+    end
+
     test "is left as a whole when the session never stands still" do
       rows = [entry_block("a", 1), entry_block("b", 2)]
       held = state(rows, [{described("a", "Ann"), by(:ann, 1)}])

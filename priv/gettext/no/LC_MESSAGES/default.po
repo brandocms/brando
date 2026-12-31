@@ -1853,6 +1853,11 @@ msgstr "En boks besøkende må krysse av, for eksempel for å godta personverner
 msgid "A choice from predefined options"
 msgstr "Et valg fra forhåndsdefinerte alternativer"
 
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "A colleague changed this while you were away"
+msgstr "En kollega endret dette mens du var borte"
+
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "A configured responsive image"
@@ -21333,6 +21338,11 @@ msgstr "Noen mediefiler eller stiler var utilgjengelige eller for store. Sjekk f
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
 msgstr "Noe kunne ikke glemmes (se loggen). Kjør det igjen for å fullføre."
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "Some of what you changed in the blocks while you were away could not be read. Look over your blocks."
+msgstr "Noe av det du endret i blokkene mens du var borte, kunne ikke leses. Se over blokkene dine."
+
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some users"
@@ -23911,6 +23921,11 @@ msgstr "Webhooken ble lagret."
 #, elixir-autogen, elixir-format
 msgid "The whole library. An image set up for another field is copied and cut to this field's sizes when you pick it."
 msgstr "Hele biblioteket. Et bilde som er satt opp for et annet felt, kopieres og beskjæres til dette feltets størrelser når du velger det."
+
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "Their change is in the entry now. Yours can't be kept here, so copy what you need."
+msgstr "Endringen er i oppføringen nå. Det du skrev, kan ikke tas vare på her, så kopier det du trenger."
 
 #: lib/brando_admin/live/pages/fragments_without_page.ex
 #, elixir-autogen, elixir-format

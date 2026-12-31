@@ -33,6 +33,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias Brando.EditSession.Recovery
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.DraftOffer
+  alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.RecoveryAccess
@@ -890,15 +891,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   `edits` of this form's that its session had later work of others' in place of,
   `[{address, value, streams}]`, as a draft its editor is offered at once. When they
   can't be stored, it is tried again once the session says it has stored something.
+  Where nothing can be, for an entry whose key isn't a number or a site without an
+  environment, the form shows their text, for its editor to copy (`Form.LooseRows`).
   """
-  def keep_late(%{assigns: %{draft: %{} = draft}} = socket, edits) do
-    case store_draft(socket, draft.late ++ edits, nil, %{"over" => true}) do
-      :ok -> socket |> put_draft(%{draft | late: []}) |> refresh()
-      :error -> put_draft(socket, %{draft | late: draft.late ++ edits, status: :error})
+  def keep_late(%{assigns: %{draft: draft}} = socket, edits) do
+    cond do
+      is_nil(SharedText.header(socket)) ->
+        lines = for {_address, value, _streams} <- edits, %{after: lines} <- DraftPreview.gone_blocks([value]), do: lines
+        assign(socket, :late_text, Enum.concat([socket.assigns.late_text | lines]))
+
+      is_nil(draft) ->
+        socket
+
+      store_draft(socket, draft.late ++ edits, nil, %{"over" => true}) == :ok ->
+        socket |> put_draft(%{draft | late: []}) |> refresh()
+
+      true ->
+        put_draft(socket, %{draft | late: draft.late ++ edits, status: :error})
     end
   end
-
-  def keep_late(socket, _edits), do: socket
 
   defp store_apart(socket, {allowed, refused}, actions) do
     {kept, failed} =
@@ -962,13 +973,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   defp store_draft(socket, edits, of, payload) do
     if header = SharedText.header(socket) do
-      header =
-        case of do
-          {:entry, id} -> %{header | entry_id: id, creation_id: nil}
-          {:replaced, content, id} -> %{header | content_id: content, entry_id: id}
-          nil -> header
-        end
-
+      header = header_of(header, of)
       id = Ecto.UUID.generate()
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
@@ -982,18 +987,23 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
       flush = %{draft: struct!(RecoveryDraft, header), edits: edits, review_only: match?({:replaced, _, _}, of)}
 
-      case Drafts.store([flush]) do
-        %{^id => {:ok, _}} ->
-          if payload && payload["over"], do: typed_again(socket, edits)
-          :ok
-
-        _ ->
-          :error
-      end
+      stored = Drafts.store([flush])
+      if match?(%{^id => {:ok, _}}, stored), do: noted_again(socket, edits, payload), else: :error
     else
       :error
     end
   end
+
+  defp header_of(header, {:entry, id}), do: %{header | entry_id: id, creation_id: nil}
+  defp header_of(header, {:replaced, content, id}), do: %{header | content_id: content, entry_id: id}
+  defp header_of(header, nil), do: header
+
+  defp noted_again(socket, edits, %{"over" => true}) do
+    typed_again(socket, edits)
+    :ok
+  end
+
+  defp noted_again(_socket, _edits, _payload), do: :ok
 
   # A block is one edit, whatever was typed in it
   defp by_address(edits) do

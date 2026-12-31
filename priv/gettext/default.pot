@@ -1851,6 +1851,11 @@ msgstr ""
 msgid "A choice from predefined options"
 msgstr ""
 
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "A colleague changed this while you were away"
+msgstr ""
+
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "A configured responsive image"
@@ -21331,6 +21336,11 @@ msgstr ""
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
 msgstr ""
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "Some of what you changed in the blocks while you were away could not be read. Look over your blocks."
+msgstr ""
+
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some users"
@@ -23906,6 +23916,11 @@ msgstr ""
 #: lib/brando_admin/components/image_picker.ex
 #, elixir-autogen, elixir-format
 msgid "The whole library. An image set up for another field is copied and cut to this field's sizes when you pick it."
+msgstr ""
+
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "Their change is in the entry now. Yours can't be kept here, so copy what you need."
 msgstr ""
 
 #: lib/brando_admin/live/pages/fragments_without_page.ex

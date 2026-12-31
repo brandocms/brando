@@ -84,7 +84,7 @@ const LIST_CHANGE = /^(.+)\[(sort|drop)_[^\]]+\]\[\]$/
 
 // `named`: how a row says its key, `row` in the entry's form and `tableRow` in
 // a block's table
-function listChange(input, named = { selector: '[data-row-key]', key: 'rowKey' }) {
+function listChange(input, named = ROW) {
   const [, prefix, change] = input.name.match(LIST_CHANGE) || []
   const row = prefix && input.closest(named.selector)
   if (!row) return null
@@ -127,6 +127,7 @@ function inCard(input, card, entry) {
   return { form: 'main', name, rows: [row], key: ['main', [row], name.replace(/\[\d+\]/g, '[]')] }
 }
 
+const ROW = { selector: '[data-row-key]', key: 'rowKey' }
 const TABLE_ROW = { selector: '[data-table-row-key]', key: 'tableRowKey' }
 
 // The block a form is of. (`data-block-uid` around an input can be its ref's.)
@@ -192,6 +193,19 @@ export default function unstored(main, number = counter()) {
   // The last push the server said is stored
   let last = 0
 
+  // What every input of the row that `input` takes out had shown: a colleague can have
+  // typed in one since
+  const rowOf = input => {
+    const row = input.closest((input.form === main() ? ROW : TABLE_ROW).selector)
+    const inputs = new Map()
+    for (const el of input.form.elements) {
+      if (!row.contains(el) || inputs.has(el.name) || LIST_CHANGE.test(el.name)) continue
+      const at = el.name && place(el, main())
+      if (at && !at.list) inputs.set(el.name, { name: at.name ?? el.name, rows: at.rows, was: print(drawn(el)) })
+    }
+    return [...inputs.values()]
+  }
+
   const placeOf = input => {
     const found = input.name ? place(input, main()) : null
     if (!found) return null
@@ -250,6 +264,7 @@ export default function unstored(main, number = counter()) {
       const rest = {
         ...(draft !== undefined && { draft }),
         ...(list ? { list, ...rowsOfList } : before !== undefined && { was: before }),
+        ...(change === 'drop' && takesOut && { holds: was?.holds ?? rowOf(input) }),
       }
       entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed: was?.pushed ?? [] })
     },

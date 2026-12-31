@@ -84,10 +84,13 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   end
 
   @doc "The list, row and input a loose value was typed in, in words."
-  def loose_title(item) do
+  def loose_title(item), do: "#{row_title(item)} › #{item.input}"
+
+  @doc "The same for the row alone."
+  def row_title(item) do
     position = item.position && gettext("row %{number}", number: item.position)
     place = [item.list, position] |> Enum.reject(&is_nil/1) |> Enum.join(", ")
-    "#{place}#{item.row && " (#{item.row})"} › #{item.input}"
+    "#{place}#{item.row && " (#{item.row})"}"
   end
 
   @doc "The lines of `column`'s value in a row of `schema`."

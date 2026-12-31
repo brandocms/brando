@@ -9,3 +9,5 @@
 - A block that you moved out of another stays when you then delete that one and the server restarts before you save. It used to go with it, and came back only as an offered copy.
 
 - What you typed about a saved picture in a gallery comes back from a recovery copy when its block has been moved.
+
+- A row you take out while you are offline stays when a colleague has changed something in it meanwhile, and you are asked. The label of an option in a form's field is no longer replaced by one you typed offline.

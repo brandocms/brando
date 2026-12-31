@@ -169,7 +169,18 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
           {:drop, position} ->
             change = %{taken: Enum.at(keys, position)}
-            typed_input("brochure[drop_sections_ids][]", [to_string(position)], list: {"sections", change})
+            # As the page was drawn, its row had its heading
+            heading = get_in(params(html), ["brochure", "sections", to_string(position), "heading"])
+
+            held = %{
+              "name" => "brochure[sections][#{position}][heading]",
+              "rows" => [Enum.at(keys, position)],
+              "was" => heading
+            }
+
+            "brochure[drop_sections_ids][]"
+            |> typed_input([to_string(position)], list: {"sections", change})
+            |> Map.put("holds", [held])
         end
       end
 
@@ -1197,6 +1208,35 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       b = open(c.conns.b, c.entry)
       returns(b, page, drop: 1)
       ends_with(c, [a, b], ["Three", "One"], b)
+    end
+
+    test "a row taken out offline stays when a colleague has typed in it since, until its editor has seen that", c do
+      {a, b} = editors(c)
+      change(a, heading(2), "Three by A")
+      await(fn -> headings(b) == ["One", "Two", "Three by A"] end)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1, drop: 2)
+      for view <- [a, b], do: await(fn -> headings(view) == ["One", "Two by A"] end)
+
+      notice = b |> element("[data-testid=typed-over] h2") |> render() |> Floki.parse_fragment!() |> Floki.text()
+      assert notice =~ ~r/changed Sections, row 2.* while you were away/
+      b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      ends_with(c, [a, b], ["One"], b)
+    end
+
+    test "a row taken out offline stays when a colleague has saved another text in it", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      save(a)
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1)
+      assert headings(b) == ["One", "Two by A", "Three"]
+      assert has_element?(b, "[data-testid=typed-over]")
     end
 
     test "a drag made offline leaves a colleague's in the same list as it is", c do
