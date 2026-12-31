@@ -130,7 +130,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {:translation, "a copy that comes back has nothing new from the source",
      [{:ann, :revision, 1}, {:bob, :close}, {:ann, :offline, :noticed}, {:ann, :online}]},
     {:article, "a copy is over in every tab when a revision is activated from it",
-     [{:ann, :revision, 1}, {:ann2, :open}, {:ann2, :claim}, {:ann2, :activate, 2}, {:ann2, :type, 1, :heard}]},
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :activate, 2}, {:ann2, :type, 1, :heard}]},
     {:article, "a copy a revision was activated from doesn't open again",
      [{:ann, :revision, 1}, {:ann, :activate, 2}, {:ann, :restore}, {:ann, :type, 1, :heard}]},
     {:article, "a block two copies have brought back is each copy's own, also when one is saved",
@@ -144,7 +144,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann2, :save}
      ]},
     {:note, "a copy is over in every tab when it is saved, without blocks too",
-     [{:ann, :revision, 1}, {:ann2, :open}, {:ann2, :claim}, {:ann2, :save}, {:ann2, :type, "title", :heard}]},
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :save}, {:ann2, :type, "title", :heard}]},
+    {:note, "a copy without blocks is over in every tab when a revision is activated from it",
+     [
+       {:ann, :revision, 1},
+       {:ann2, :beside},
+       {:ann2, :claim},
+       {:ann2, :activate, 2},
+       {:ann, :claim},
+       {:ann, :type, "title", :heard}
+     ]},
     {:article, "typing in a field of a copy isn't taken for that in the same field of the entry",
      [
        {:ann, :type, "title", :unheard},
@@ -196,9 +205,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {:translation, "an activated revision shows its own text when the source has something new",
      [{:ann, :activate, 1}, {:ann, :save}, {:ann, :activate, 2}]},
     {:article, "a copy in a tab that doesn't edit stays what it is when its session begins again",
-     [{:ann, :revision, 1}, {:ann2, :open}, {:ann2, :claim}, {:ann2, :back}, {:crash, :ann}]},
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :back}, {:crash, :ann}]},
     {:article, "a copy in a tab that doesn't edit follows what a colleague saves",
-     [{:ann, :revision, 1}, {:ann2, :open}, {:ann2, :claim}, {:ann2, :back}, {:bob, :type, 3, :heard}, {:bob, :save}]},
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :back}, {:bob, :type, 3, :heard}, {:bob, :save}]},
     {:article, "a copy without blocks of its own follows what was saved while nobody had it open",
      [
        {:ann, :activate, 2},
@@ -330,7 +339,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end)
   end
 
-  defp next(_w, who, nil, _n), do: [{9, {who, :open}}]
+  defp next(_w, who, nil, _n), do: [{9, {who, :open}}, {3, {who, :beside}}]
   defp next(w, who, %{online?: false}, _n), do: [{7, {who, :online}}, {5, {who, :type, part(w), :heard}}]
 
   defp next(w, who, _tab, n) do
@@ -370,6 +379,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       {1, {:bob, :save}},
       {1, {:bob, :close}},
       {2, {:ann2, :open}},
+      {2, {:ann2, :beside}},
       {1, {:server, :notices}}
     ]
   end
@@ -659,6 +669,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp step(w, {who, :open}), do: if(is_nil(w.tabs[who]), do: open(w, who))
 
+  # The address of the copy in her other tab
+  defp step(w, {who, :beside}) do
+    other = if who == :ann, do: :ann2, else: :ann
+    if (is_nil(w.tabs[who]) and w.tabs[other]) && w.shows[other] != :entry, do: open(w, who, w.tabs[other].path)
+  end
+
   defp step(w, {who, action}) when who != :server, do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action))
   defp step(w, {who, action, how}), do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action, how))
   defp step(w, {who, action, a, b}), do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action, {a, b}))
@@ -781,6 +797,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       save(w.c, tab)
       w = heard(w)
       stored = stored(w.c)
+      w = if stored == shown, do: quiet(w), else: w
 
       cond do
         stored == shown and holds?(w, who) ->
@@ -802,7 +819,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # A session that ended before it had stored a push doesn't say of that. The next one says
   # it of the pushes it gets.
   defp holds?(w, who),
-    do: quiet(w).tabs[who].waiting? and not Enum.any?(Process.get(:steps), &match?({:crash, _who}, &1))
+    do: w.tabs[who].waiting? and not Enum.any?(Process.get(:steps), &match?({:crash, _who}, &1))
 
   defp refusable?(%{c: %{kind: :translation}} = w, who, shown) do
     shown.order not in [w.saved.order, ~w(one two new)] or Enum.any?(uids(w, who), &(&1 =~ "-kept")) or
@@ -1242,7 +1259,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp quiet(w, stored? \\ true) do
     if stored?, do: EditSessionFlushes.flush_all()
     {said?, w} = hear(w)
-    for {_, %{online?: true, view: view}} <- w.tabs, do: settle(view)
+    for {_, %{online?: true} = tab} <- w.tabs, do: EditorTab.settle(tab)
     if translated?() or said?, do: quiet(w, stored?), else: w
   end
 

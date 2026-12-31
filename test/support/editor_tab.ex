@@ -79,7 +79,7 @@ defmodule Brando.Test.EditorTab do
 
   @doc "The HTML of the page, parsed. Offline it is as it was drawn last."
   def document(%{view: view} = tab) do
-    html = if tab.online?, do: render(view), else: tab.html
+    html = html(tab)
 
     case Process.get({__MODULE__, view.pid}) do
       {^html, document} ->
@@ -90,6 +90,24 @@ defmodule Brando.Test.EditorTab do
         Process.put({__MODULE__, view.pid}, {html, document})
         document
     end
+  end
+
+  @doc "Waits until the page has done what it was sent."
+  @spec settle(t()) :: :ok
+  def settle(tab), do: Enum.each(1..2, fn _time -> html(tab) end)
+
+  defp html(%{online?: false, html: html}), do: html
+
+  defp html(%{view: view, html: html} = tab) do
+    render(view)
+  catch
+    # Until `hear/1` follows a page that has been sent on, it is as it was drawn last
+    :exit, reason -> if sent_on?(tab), do: html, else: exit(reason)
+  end
+
+  defp sent_on?(%{view: %View{proxy: {ref, _topic, _pid}}}) do
+    {:messages, messages} = Process.info(self(), :messages)
+    Enum.any?(messages, &match?({^ref, {:redirect, _topic, _to}}, &1))
   end
 
   @doc """
@@ -138,7 +156,7 @@ defmodule Brando.Test.EditorTab do
   def hear(tab) do
     # Where it has been sent first: its process is gone then
     {sent?, tab} = listen(tab, false)
-    render(tab.view)
+    html(tab)
     {heard?, tab} = listen(tab, sent?)
     tab = if tab.port, do: draw(tab), else: tab
     for sent <- tab.sent, do: push(tab, "unstored", sent)
@@ -181,7 +199,7 @@ defmodule Brando.Test.EditorTab do
 
   # The page is as the server has drawn it
   defp draw(tab) do
-    html = render(tab.view)
+    html = html(tab)
     if html == tab.html, do: tab, else: script(%{tab | html: html}, :draw, page: page(tab))
   end
 
