@@ -10,15 +10,24 @@ defmodule BrandoAdmin.ClosedFieldTest do
   alias Brando.EditSession
   alias Brando.Revisions
   alias Brando.SyncTest.Article
+  alias BrandoAdmin.Components.Form
   alias Phoenix.Socket.Broadcast
 
   @closed "[data-testid=blocks-closed]"
 
-  # The block fields are drawn anew
+  # A revision with another text than the entry has by now
+  defp revised(c) do
+    number = revision!(c.article, c.ann)
+    type(c.b, "two", "<p>Since</p>")
+    save(c.b)
+    await(fn -> shown_text(c.a, "two") == "<p>Since</p>" end)
+    number
+  end
+
+  # The block fields start over on its rows
   defp activate(c, number) do
     drawer(c.a, "activate_revision", %{"value" => number})
-    await(fn -> not has_element?(c.a, "#block-field-blocks") end)
-    await(fn -> has_element?(c.a, "#entry_block_form-two") end)
+    await(fn -> shown_text(c.a, "two") == "<p>two</p>" end)
   end
 
   # Every query fails, as when the database is away: this test's connection has a role
@@ -49,15 +58,15 @@ defmodule BrandoAdmin.ClosedFieldTest do
   describe "in an article" do
     setup :two_editors
 
-    test "a field that is drawn anew and gets in is no longer closed to the form", c do
-      number = revision!(c.article, c.ann)
+    test "a field that starts over and gets in is no longer closed", c do
+      number = revised(c)
       refusing = shut_out(EditSession.ref_for(c.article), [c.a, c.b])
       await(fn -> has_element?(c.a, @closed) end)
       assert closed_fields(c.a) == [:blocks]
       let_in(refusing)
 
       activate(c, number)
-      refute has_element?(c.a, @closed)
+      refute has_element?(c.a, "#{@closed}, .blocks-content[inert]")
       assert closed_fields(c.a) == []
       drain(c.a)
 
@@ -68,12 +77,13 @@ defmodule BrandoAdmin.ClosedFieldTest do
       refute_push_event(c.a, "b:recovery", %{release: true}, 0)
     end
 
-    test "a field that is drawn anew and doesn't get in either is closed once", c do
-      number = revision!(c.article, c.ann)
+    test "a field that starts over and doesn't get in either stays closed, and gets in when it can", c do
+      number = revised(c)
       refusing = shut_out(EditSession.ref_for(c.article), [c.a, c.b])
       await(fn -> has_element?(c.a, @closed) end)
       activate(c, number)
-      await(fn -> has_element?(c.a, @closed) end)
+      assert has_element?(c.a, @closed)
+      assert closed_fields(c.a) == [:blocks]
       let_in(refusing)
 
       save(c.a)
@@ -100,12 +110,14 @@ defmodule BrandoAdmin.ClosedFieldTest do
 
     test "footnotes that can't be edited say so", c do
       notes = [footnote_fields: %{title: %{blocks: :blocks, module_set: "all", enabled: true}}]
-      number = revision!(c.article, c.ann)
+      number = revised(c)
 
       in_form(c.a, fn assigns ->
         update_in(assigns.form_blueprint.blocks, &for(field <- &1, do: %{field | opts: notes}))
       end)
 
+      # The field has them from its form, and is one of footnotes as it starts over
+      Phoenix.LiveView.send_update(c.a.pid, Form, id: "article_form", event: "set_block_map")
       activate(c, number)
       assert has_element?(c.a, ".footnote-storage #block-field-blocks")
       refute has_element?(c.a, @closed)
