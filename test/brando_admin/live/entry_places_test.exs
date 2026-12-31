@@ -324,7 +324,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
   end
 
   describe "what an editor's offered work puts back" do
-    # Known: the rows of a table are put in the order they had when the draft was written
+    # Known: the rows of a table are put in the order they had when the draft was written,
+    # as when somebody adds to it while another drags
     test "is where they put it, among what a colleague has done to the others", c do
       a = open(c, :ann)
 
@@ -459,6 +460,27 @@ defmodule BrandoAdmin.EntryPlacesTest do
       agree([a, b], everywhere([by("Ann"), by("Bob")]))
       save(b)
       saved(c, everywhere([by("Ann"), by("Bob")]))
+    end
+
+    # Known: a table has its rows in the order of whoever adds to it or takes one out
+    # last (`Ops.in_current_order/4` is for a gallery alone)
+    for {change, things, known} <- [
+          {:add, ~w(three one two), ~w(one two three)},
+          {:take_out, ~w(three one), ~w(one three)}
+        ] do
+      @tag change: change, things: things, known: known, every_combination: change == :take_out
+      test "drag one thing and #{change} another, and both are done", c do
+        {a, b} = editors(c)
+
+        for place <- lists() do
+          html = render(b)
+          other = if c.change == :add, do: &add_only(c, a, &1, 3), else: &take_out(a, &1, 1)
+          in_order(c.article, [fn -> move(b, place, 2, 0, html) end, fn -> other.(place) end])
+          expected = if place == :cell, do: c.known, else: c.things
+          old = &Enum.filter(shown(&1, [place])[place], fn thing -> thing in ~w(one two three) end)
+          for view <- [a, b], do: await(fn -> old.(view) == expected end)
+        end
+      end
     end
 
     test "take out and drag the same thing, and it is gone", c do
