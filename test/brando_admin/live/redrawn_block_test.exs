@@ -80,6 +80,8 @@ defmodule BrandoAdmin.RedrawnBlockTest do
     test "typing that crosses the start of a block field on other rows stays on the screen, #{given}, #{comes}", c do
       number = revision!(c.article, c.ann)
       for uid <- ~w(one two), do: type(c.b, uid, "<p>Since</p>")
+      # The keystroke posts it too, as the page has it
+      describe(c.b, "two", "Since")
       type_title(c.b, "Since")
       save(c.b)
       await(fn -> shown_text(c.a, "two") == "<p>Since</p>" end)
@@ -97,9 +99,9 @@ defmodule BrandoAdmin.RedrawnBlockTest do
         do: drawer(c.a, "activate_revision", %{"value" => number}),
         else: update_form(c.a, action: :update_entry, updated_entry: entry(c.a))
 
-      one = if unquote(given) == :activated, do: "<p>one</p>", else: "<p>Since</p>"
-      shown = &{title(&1), shown_text(&1, "one"), shown_text(&1, "two")}
-      for view <- [c.b, c.a], do: await(fn -> shown.(view) == {"Typed", one, "<p>Typed</p>"} end)
+      {one, about} = if unquote(given) == :activated, do: {"<p>one</p>", ""}, else: {"<p>Since</p>", "Since"}
+      shown = &{title(&1), shown_text(&1, "one"), shown_text(&1, "two"), description(&1, "two") || ""}
+      for view <- [c.b, c.a], do: await(fn -> shown.(view) == {"Typed", one, "<p>Typed</p>", about} end)
 
       # It goes on from there
       type(c.a, "one", "<p>And on</p>")
