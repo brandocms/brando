@@ -55,6 +55,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     "refs" => ["uid"],
     "vars" => ["key"],
     "table_rows" => ["sync_uid"],
+    "block_identifiers" => ["identifier_id"],
     "gallery_objects" => ["image_id", "video_id"],
     "gallery_object_overrides" => ["uid"]
   }
@@ -1066,7 +1067,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp all_names(row, key, names) do
     fields =
       ~w(id uid sync_uid key) ++
-        Map.get(@names, key, []) ++ if(key == "block_identifiers", do: ["identifier_id"], else: [])
+        Map.get(@names, key, [])
 
     own = for field <- fields, value = row[field], value not in [nil, ""], do: {field, to_string(value)}
     lasting = for name <- own, {_key, {field, value}} <- List.wrap(names[{key, name}]), do: {field, to_string(value)}

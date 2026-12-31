@@ -262,6 +262,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # What names a list item, in order (`identity/2`).
   @row_identities ~w(id uid key sync_uid)
+  # Lists whose rows have one name, saved or not: a link is of the entry it is to,
+  # which a block has once
+  @lasting_identities %{"block_identifiers" => "identifier_id"}
   @content_identities %{"options" => ~w(value), "gallery_objects" => ~w(image_id video_id)}
 
   # The ids of a block's rows, in their order, by relation: the rows as
@@ -1730,12 +1733,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  @doc "What identifies a row of the list `key`, without the rest of it. An entry that was picked has another id in a block that moved."
+  @doc "What identifies a row of the list `key`, without the rest of it."
   @spec identity_only(params(), String.t()) :: params()
   def identity_only(row, key) do
     {name, _value} = with(:none <- identity(row, key), do: lasting_name(row, key))
-    picked = if key == "block_identifiers", do: ["identifier_id"], else: []
-    Map.take(row, Enum.uniq([name | @row_identities] ++ picked))
+    Map.take(row, Enum.uniq([name | @row_identities]))
   end
 
   defp saved_row?(%{"id" => id}) when id not in [nil, ""], do: true
@@ -2301,7 +2303,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def identity(item, key)
 
   def identity(%{} = item, key) when not is_struct(item) do
-    Enum.find_value(@row_identities ++ Map.get(@content_identities, key, []), :none, fn name ->
+    names = List.wrap(@lasting_identities[key]) ++ @row_identities ++ Map.get(@content_identities, key, [])
+
+    Enum.find_value(names, :none, fn name ->
       case Map.get(item, name) do
         value when value not in [nil, ""] -> {name, value}
         _ -> nil
@@ -2313,11 +2317,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc "What names a row of the list `key` through a save: a name it has before it has an id."
   @spec lasting_name(term(), String.t()) :: {String.t(), String.t()} | :none
-  # An entry of a selection has no name of its own but its id, which a block
-  # that moves gives it anew
-  def lasting_name(%{"identifier_id" => id}, "block_identifiers") when id not in [nil, ""],
-    do: {"identifier_id", to_string(id)}
-
   def lasting_name(%{} = row, key) do
     fields =
       case List.keyfind(@rel_identities, key, 0) do
@@ -2340,13 +2339,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   The same for rows of the list `key`, where a new one can have the name of what it
-  shows (`identity/2`), and an entry that was picked has another id in a block that moved.
+  shows (`identity/2`).
   """
   @spec same_row?(params(), params(), String.t()) :: boolean()
-  def same_row?(row, other, key) do
-    name = if key == "block_identifiers", do: &lasting_name/2, else: &row_key/2
-    same_row?(row, other) or (name.(row, key) != :none and name.(row, key) == name.(other, key))
-  end
+  def same_row?(row, other, key),
+    do: same_row?(row, other) or (row_key(row, key) != :none and row_key(row, key) == row_key(other, key))
 
   defp identity_map({key, value}), do: %{key => value}
 
@@ -2354,6 +2351,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp skeleton(rows, "refs" = key),
     do: Enum.map(rows, &Map.merge(identity_map(identity(&1, key)), Map.take(&1, ["name"])))
 
+  # One that is named by something else keeps its id, which a save finds its row by
+  defp skeleton(rows, key) when is_map_key(@lasting_identities, key), do: Enum.map(rows, &identity_only(&1, key))
   defp skeleton(rows, key), do: Enum.map(rows, &identity_map(identity(&1, key)))
 
   defp repeated?(identities), do: length(Enum.uniq(identities)) != length(identities)

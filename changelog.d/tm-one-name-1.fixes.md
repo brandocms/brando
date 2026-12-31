@@ -1,0 +1,1 @@
+- Two editors who pick entries in the same block's selection at the same moment both keep their picks. One of them used to be lost.

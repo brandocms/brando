@@ -8,7 +8,26 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
   import Brando.EditSessionEditors
 
   alias Brando.EditSession
+  alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
+
+  defmodule Datasources do
+    use Brando.Blueprint,
+      application: "BrandoIntegration",
+      domain: "Tests",
+      schema: "MultiuserDatasource",
+      singular: "multiuser_datasource",
+      plural: "multiuser_datasources",
+      gettext_module: Brando.Gettext
+
+    datasources do
+      datasource :pages do
+        type :selection
+        list fn _, language, _ -> Brando.Content.list_identifiers([Brando.Pages.Page], %{language: language}) end
+        get fn identifiers -> {:ok, Enum.map(identifiers, &Brando.Repo.get!(Brando.Pages.Page, &1.entry_id))} end
+      end
+    end
+  end
 
   setup %{current_user: user} do
     other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
@@ -325,6 +344,71 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert [saved] = rows(page)
     assert {saved.id, saved.block.id} == {target.id, target.block.id}
     assert %{uid: ^to, children: [%{uid: ^uid, vars: [%{value: "Member"}]}]} = saved.block
+  end
+
+  test "what two editors pick at once is all there, and once, and goes when either takes it out", c do
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Selection", uri: "multiuser-selection")
+    [one, two, three, four] = for n <- 1..4, do: identifier!(c.user, "Entry #{n}")
+
+    module =
+      Fixtures.module!(c.user, "Entries", "{% for e in entries %}{{ e.title }}{% endfor %}",
+        datasource: true,
+        datasource_module: inspect(Datasources),
+        datasource_type: :selection,
+        datasource_query: "pages"
+      )
+
+    %{uid: uid} = insert_row!(c, page, module, nil)
+    [a, b] = views = for conn <- [c.conn, c.other_conn], do: open(conn, page)
+    pick(a, uid, one)
+    await(fn -> picked(b, uid) == [one.id] end)
+
+    session = EditSession.whereis(EditSession.ref_for(page))
+    :sys.suspend(session)
+    for {view, entry} <- [{a, two}, {b, two}, {a, three}, {b, four}], do: pick(view, uid, entry)
+    :sys.resume(session)
+    all = Enum.map([one, two, three, four], & &1.id)
+    for view <- views, do: await(fn -> Enum.sort(picked(view, uid)) == all end)
+
+    save(a)
+    assert Enum.sort(saved_picks(page)) == all
+    # Which the other page picked, and has as saved by now
+    await(fn -> shows_saved?(b, uid) end)
+    for entry <- [two, three, four], do: pick(b, uid, entry)
+    await(fn -> picked(b, uid) == [one.id] end)
+    save(b)
+    assert saved_picks(page) == [one.id]
+  end
+
+  defp identifier!(user, title) do
+    uri = "entry-#{System.unique_integer([:positive])}"
+
+    {:ok, identifier} =
+      Brando.Content.create_identifier(Page, Factory.insert(:page, creator: user, title: title, uri: uri))
+
+    identifier
+  end
+
+  defp pick(view, uid, %{id: id}) do
+    view
+    |> with_target(cid_of(view, "#entry_block_form-#{uid}"))
+    |> render_click("select_identifier", %{"id" => to_string(id)})
+  end
+
+  defp picked(view, uid) do
+    rows = view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(~w(entry_block block block_identifiers))
+
+    for {_index, row} <- Enum.sort_by(rows || %{}, &String.to_integer(elem(&1, 0))),
+        do: String.to_integer(row["identifier_id"])
+  end
+
+  defp saved_picks(page) do
+    [%{block: block}] = rows(page)
+
+    block
+    |> Repo.preload(:block_identifiers, force: true)
+    |> Map.fetch!(:block_identifiers)
+    |> Enum.map(& &1.identifier_id)
   end
 
   test "a child deleted by one editor leaves the other's at once", c do
