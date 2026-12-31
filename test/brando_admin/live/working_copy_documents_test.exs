@@ -261,6 +261,37 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann, :type, "subtitle", :heard},
        {:ann, :online}
      ]},
+    {:article, "a page that is back at the address of a copy that is over is the entry's",
+     [
+       {:ann, :revision, 1},
+       {:ann2, :beside},
+       {:ann, :offline, :noticed},
+       {:ann2, :claim},
+       {:ann2, :save},
+       {:ann, :online}
+     ]},
+    {:article, "what is typed over a colleague's text that is shown in its place is in the entry",
+     [
+       {:ann, :offline, :noticed},
+       {:bob, :type, 1, :heard},
+       {:bob, :type, "subtitle", :heard},
+       {:ann, :type, 1, :heard},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :online},
+       {:ann, :offline, :noticed},
+       {:ann, :type, 1, :heard},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :online}
+     ]},
+    {:note, "what is typed over again offline is gone, though its copy is saved meanwhile",
+     [
+       {:ann, :revision, 1},
+       {:ann, :offline, :noticed},
+       {:ann, :type, "subtitle", :heard},
+       {:ann2, :beside},
+       {:ann2, :save},
+       {:ann, :type, "subtitle", :heard}
+     ]},
     {:note, "a page holds nothing any more that it typed before its copy was saved",
      [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
   ]
@@ -887,8 +918,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     seen = if w.tabs[who].online?, do: value(document(w, of), part), else: w.offline[who].typed[part]
     typed = %{by: owner(who), of: of, part: part}
     # In the entry what was kept from it is over then, too
-    mine? = &(of == :entry and &1.by == owner(who))
-    w = let_go(w, fn text, typed -> {typed.of, typed.part} == {of, part} and (text == seen or mine?.(typed)) end)
+    mine? = &(of == :entry and &1.of == of and &1.by == owner(who))
+    # Offline, what is on the page can be of a copy that is saved since
+    w = let_go(w, fn text, typed -> typed.part == part and (text == seen or mine?.(typed)) end)
     %{w | typed: Map.put(w.typed, value, typed), texts: Map.put(w.texts, value, typed)}
   end
 

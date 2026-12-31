@@ -22,6 +22,9 @@ let recovery = null
 let focused = null
 let el = null
 
+// The inputs that the page itself shows a colleague's text in, with the focus in them
+const TEXTS = ['text', 'tel', 'url', 'email', 'textarea']
+
 const on = target => ({
   addEventListener: (name, listener) => target.set(name, listener),
   removeEventListener: (name, listener) => target.get(name) === listener && target.delete(name),
@@ -39,8 +42,11 @@ function drawForm(form, { attrs, inputs }) {
   Object.assign(form, { attrs, dataset: dataset(attrs) })
   const drawn = inputs.map(({ value, ...input }) => {
     const known = form.elements.find(({ name, type }) => name === input.name && type === input.type)
-    const element = known || { form, isConnected: true }
-    Object.assign(element, input)
+    const element = known || { form, isConnected: true, dataset: {}, dispatchEvent() {} }
+    Object.assign(element, input, {
+      matches: () => TEXTS.includes(input.type),
+      classList: { contains: name => name === 'tiptap-text' && input.rich },
+    })
     // A rich text's input is hidden, and drawn by its editor
     if (element !== focused) drawInput(element, value)
     return Object.assign(element, {

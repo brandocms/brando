@@ -16,6 +16,7 @@ defmodule Brando.Test.EditorTab do
   import Phoenix.ConnTest, only: [get: 2]
   import Phoenix.LiveViewTest, except: [form: 2, form: 3]
 
+  alias BrandoAdmin.Components.Form.WorkingCopy
   alias Phoenix.LiveViewTest.View
 
   @endpoint Brando.endpoint()
@@ -33,7 +34,7 @@ defmodule Brando.Test.EditorTab do
   @spec open(Plug.Conn.t(), String.t(), String.t(), term(), keyword()) :: t()
   def open(conn, name, form, path, opts \\ []) do
     tab = visit(%__MODULE__{conn: conn, name: name, form: form, path: path})
-    if Keyword.get(opts, :script, true), do: tab |> run() |> script(:open, path: path, page: page(tab)), else: tab
+    if Keyword.get(opts, :script, true), do: tab |> run() |> script(:open, path: tab.path, page: page(tab)), else: tab
   end
 
   defp run(tab) do
@@ -45,7 +46,18 @@ defmodule Brando.Test.EditorTab do
   defp visit(tab) do
     params = %{"brando_tab" => to_string(tab.name), "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
     {view, _html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form)
-    %{tab | view: view, online?: true}
+    %{tab | view: view, online?: true, path: address(view) || tab.path}
+  end
+
+  # A page can be on another address once it is there. The browser gets that with the
+  # answer to its join, where LiveViewTest says nothing of it.
+  defp address(view) do
+    with {_key, uri} when is_binary(uri) <- Process.info(view.pid, {:dictionary, {WorkingCopy, :uri}}) do
+      uri = URI.parse(uri)
+      URI.to_string(%URI{path: uri.path, query: uri.query})
+    else
+      _gone -> nil
+    end
   end
 
   @doc "The page is closed, or left for another. The server can be long in noticing (`:unnoticed`): then its process is there."
@@ -72,9 +84,11 @@ defmodule Brando.Test.EditorTab do
         put_in(form, path, value)
       end)
 
+    path = tab.path
     tab = visit(tab)
     push(tab, "recover_form", form)
-    tab |> draw() |> script(:online)
+    tab = tab |> draw() |> script(:online)
+    if tab.path == path, do: tab, else: patched(tab, tab.path)
   end
 
   @doc "The HTML of the page, parsed. Offline it is as it was drawn last."
@@ -99,11 +113,25 @@ defmodule Brando.Test.EditorTab do
   defp html(%{online?: false, html: html}), do: html
 
   defp html(%{view: view, html: html} = tab) do
-    render(view)
+    case render(view) do
+      {:error, _sent_on} = answer ->
+        sent_on(tab, answer)
+        html
+
+      html ->
+        html
+    end
   catch
     # Until `hear/1` follows a page that has been sent on, it is as it was drawn last
     :exit, reason -> if sent_on?(tab), do: html, else: exit(reason)
   end
+
+  # Asked just as the page ends, LiveViewTest says only in its answer where it is sent
+  defp sent_on(%{view: %View{proxy: {ref, topic, _pid}}} = tab, {:error, {kind, %{to: _to} = opts}})
+       when kind in [:redirect, :live_redirect],
+       do: if(not sent_on?(tab), do: send(self(), {ref, {:redirect, topic, opts}}))
+
+  defp sent_on(_tab, _answer), do: :ok
 
   defp sent_on?(%{view: %View{proxy: {ref, _topic, _pid}}}) do
     {:messages, messages} = Process.info(self(), :messages)
@@ -143,7 +171,9 @@ defmodule Brando.Test.EditorTab do
     key = {__MODULE__, tab.view.pid, selector}
     cid = Process.get(key) || cid_of(tab.view, selector)
     Process.put(key, cid)
-    tab.view |> with_target(cid) |> render_hook(event, params)
+    answer = tab.view |> with_target(cid) |> render_hook(event, params)
+    sent_on(tab, answer)
+    answer
   end
 
   @doc """
@@ -192,7 +222,7 @@ defmodule Brando.Test.EditorTab do
   # In the same document: the script goes on with what it has in memory
   defp followed(tab, to) do
     tab = visit(%{tab | path: to})
-    if tab.port, do: script(tab, :open, path: to, page: page(tab)), else: tab
+    if tab.port, do: script(tab, :open, path: tab.path, page: page(tab)), else: tab
   end
 
   ## The script
@@ -250,6 +280,7 @@ defmodule Brando.Test.EditorTab do
       name: attrs["name"],
       value: if(textarea?, do: Floki.text(children), else: attrs["value"] || ""),
       type: if(textarea?, do: tag, else: attrs["type"] || "text"),
+      rich: (attrs["class"] || "") =~ "tiptap-text",
       checked: is_map_key(attrs, "checked"),
       own: is_map_key(attrs, "phx-change")
     }

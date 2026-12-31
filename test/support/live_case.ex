@@ -268,7 +268,7 @@ defmodule Brando.LiveCase do
         is_pid(watcher),
         {:dictionary, dictionary} <- [Process.info(watcher, :dictionary)],
         match?({Brando.EditSession, _init, _arity}, dictionary[:"$initial_call"]),
-        match?(%{clients: clients, grace_ms: 0} when map_size(clients) == 1, :sys.get_state(watcher)),
+        match?(%{clients: %{^pid => _} = clients, grace_ms: 0} when map_size(clients) == 1, :sys.get_state(watcher)),
         do: watcher
   end
 
