@@ -74,22 +74,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   def catch_up(now, _before, nil, _target), do: now
 
   def catch_up(now, before, behind, target) do
-    {:ok, now} = catch_up({:ok, now}, {:ok, before}, behind, target, nil)
+    {:ok, now} = caught_up({:ok, now}, {:ok, before}, behind, target, nil)
     now
   end
 
-  defp catch_up(same, same, _behind, _target, _at), do: same
+  defp caught_up(same, same, _behind, _target, _at), do: same
 
-  defp catch_up({:ok, %{}} = now, unset, behind, target, @metas) when unset in [:error, {:ok, nil}],
-    do: catch_up(now, {:ok, %{}}, behind, target, @metas)
+  defp caught_up({:ok, %{}} = now, unset, behind, target, @metas) when unset in [:error, {:ok, nil}],
+    do: caught_up(now, {:ok, %{}}, behind, target, @metas)
 
-  defp catch_up(now, before, {prints, inside}, target, at) do
+  defp caught_up(now, before, {prints, inside}, target, at) do
     case {parts(now, at), parts(before, at)} do
       {{:map, posted}, {:map, known}} ->
-        {:ok, now |> elem(1) |> catch_up_map({posted, known}, inside, target, at) |> follow_selection(posted, known)}
+        {:ok, now |> elem(1) |> caught_up_map({posted, known}, inside, target, at) |> follow_selection(posted, known)}
 
       {{:rows, has, _}, {:rows, had, known}} ->
-        rows = catch_up_rows(Enum.zip(has, elem(now, 1)), known, inside, target)
+        rows = caught_up_rows(Enum.zip(has, elem(now, 1)), known, inside, target)
         behind? = has != had and target not in [:moved, []] and print({:order, has}) in prints
         {:ok, if(behind?, do: in_place(rows, had, known), else: Enum.map(rows, &elem(&1, 1)))}
 
@@ -98,19 +98,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
     end
   end
 
-  defp catch_up_map(map, {posted, known}, inside, target, at) do
-    for {name, behind} <- inside, reduce: map do
+  defp caught_up_map(map, {posted, known}, inside, target, at) do
+    for {name, behind} <- inside, not made?(name, target, posted), reduce: map do
       map ->
-        case catch_up(Map.fetch(posted, name), Map.fetch(known, name), behind, step(target, name), within(at, name)) do
+        case caught_up(Map.fetch(posted, name), Map.fetch(known, name), behind, step(target, name), within(at, name)) do
           {:ok, value} -> Map.put(map, name, value)
           :error -> Map.delete(map, name)
         end
     end
   end
 
-  defp catch_up_rows(rows, known, inside, target) do
+  defp caught_up_rows(rows, known, inside, target) do
     for {{name, row}, index} <- Enum.with_index(rows) do
-      {:ok, row} = catch_up({:ok, row}, Map.fetch(known, name), inside[name] || @none, step(target, "#{index}"), :row)
+      {:ok, row} = caught_up({:ok, row}, Map.fetch(known, name), inside[name] || @none, step(target, "#{index}"), :row)
       {name, row}
     end
   end
@@ -154,6 +154,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   defp within(:rows, _name), do: :row
   defp within(@metas, _name), do: @metas
   defp within(_at, name), do: name
+
+  # What the cast of the named input makes of another beside it is its editor's too: a
+  # link that is switched to a URL lets go of its entry (`Brando.Content.Block`), and the
+  # caption of a picture says whether it is used (`GalleryObjectOverride`).
+  defp made?("identifier_id", ["link_type" | _], %{"link_type" => type}), do: to_string(type) == "url"
+  defp made?("use_default_" <> field, [named | _], _posted), do: named == field
+  defp made?(_name, _target, _posted), do: false
 
   # What is left of the way to the input the event names, once in `name`. The inputs that
   # move the rows of a list and take them out are beside it.

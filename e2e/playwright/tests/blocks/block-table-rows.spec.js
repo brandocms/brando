@@ -249,7 +249,7 @@ test.describe('Block Table Rows', () => {
     await expect(page).toHaveURL(/\/update\//)
     await syncLV(page)
 
-    const drag = async (index, over) => {
+    const drag = async (index, over, { connected = true } = {}) => {
       // While a dropped row glides to its place, SortableJS doesn't take hold of it
       await expect.poll(() => rows.evaluateAll(rows => rows.some(row => row.animated))).toBe(false)
       const from = await rows.nth(index).locator('.sort-handle').boundingBox()
@@ -258,7 +258,7 @@ test.describe('Block Table Rows', () => {
       await page.mouse.down()
       await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 20 })
       await page.mouse.up()
-      await syncLV(page)
+      if (connected) await syncLV(page)
     }
 
     await rows.nth(0).getByRole('button', { name: 'Remove row' }).click()
@@ -267,10 +267,14 @@ test.describe('Block Table Rows', () => {
     await drag(1, 0)
     await expect.poll(names).toEqual(['Charlie', 'Bob'])
 
+    // One that is dragged meanwhile is moved once the connection is back
     await page.evaluate(() => window.liveSocket.disconnect())
     await expect(page.locator('.phx-connected').first()).toBeHidden()
+    await drag(1, 0, { connected: false })
     await page.evaluate(() => window.liveSocket.connect())
     await syncLV(page)
+    await expect.poll(names).toEqual(['Bob', 'Charlie'])
+    await drag(1, 0)
     await expect.poll(names).toEqual(['Charlie', 'Bob'])
 
     // The page has shown this order before the row that is added. A drag back to it is

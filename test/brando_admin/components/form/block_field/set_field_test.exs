@@ -13,6 +13,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
   alias Brando.Content.Block
   alias Brando.Content.TableRow
   alias Brando.Drafts.Params
+  alias BrandoAdmin.Components.Form.BlockField.Behind
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -446,6 +447,45 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
     assert Ops.field_op(typed, back, "b", Ops.note_behind(nil, stale, replacing), ["child_block", "description"]) ==
              {:ok, {:set_field, "b", ["description"], "abc", nil}}
+  end
+
+  # A link that is switched to a URL lets go of its entry, and a caption that is typed
+  # is used in place of the image's own: neither is what the page had in that input
+  test "what the cast makes of the named input is its editor's too, also what stood there before" do
+    var = %Brando.Content.Var{id: 5, key: "cta", type: :link, label: "CTA", identifier_id: nil, link_type: :url}
+    block = %Block{id: 1, uid: "b", vars: [var], refs: [], table_rows: [], block_identifiers: [], children: []}
+    form = fn params -> Block.block_changeset(block, %{"vars" => %{"0" => Map.put(params, "id", "5")}}, 1) end
+    none = form.(%{"link_type" => "identifier", "identifier_id" => ""})
+    picked = form.(%{"link_type" => "identifier", "identifier_id" => "7"})
+    to_url = form.(%{"link_type" => "url", "identifier_id" => "7"})
+    behind = Ops.note_behind(nil, none, picked)
+    at = &(~w(child_block vars 0) ++ [&1])
+
+    assert {:ok, {:set_fields, "b", changes, nil}} = Ops.field_op(picked, to_url, "b", behind, at.("link_type"))
+
+    assert Enum.sort(for {path, value} <- changes, do: {List.last(path), value}) == [
+             {"identifier_id", nil},
+             {"link_type", :url}
+           ]
+
+    # The same from a page that hasn't drawn what was picked, about another input
+    blank = form.(%{"link_type" => "identifier", "identifier_id" => "", "value" => "typed"})
+    assert {:behind, {:set_field, "b", path, "typed", nil}} = Ops.field_op(picked, blank, "b", behind, at.("value"))
+    assert List.last(path) == "value"
+
+    texts = fn caption ->
+      flag = is_nil(caption)
+
+      %{
+        "overrides" => [
+          %{"uid" => "o", "title" => caption, "use_default_title" => flag, "alt" => "a", "use_default_alt" => false}
+        ]
+      }
+    end
+
+    behind = Behind.note(nil, texts.(nil), texts.("Theirs"))
+    assert Behind.catch_up(texts.(nil), texts.("Theirs"), behind, ~w(overrides 0 title)) == texts.(nil)
+    assert Behind.catch_up(texts.(nil), texts.("Theirs"), behind, ~w(overrides 0 alt)) == texts.("Theirs")
   end
 
   # Were two items one row when any identity matched, another editor's new
