@@ -1,6 +1,6 @@
 import { Dom } from '@brandocms/jupiter'
 import Picker from 'vanilla-picker/csp'
-import { write } from '../../Presence/drawn'
+import { draw, write } from '../../Presence/drawn'
 import pendingChange, { FLUSH_EVENT } from '../Form/pendingChange'
 import { positionDropdown } from '../../floatingDropdowns'
 
@@ -12,6 +12,8 @@ export default app => ({
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-color') {
           this.setColor(this.el.dataset.color)
         }
+
+        if (mutation.type === 'attributes' && mutation.attributeName === 'data-stored') this.drawn()
 
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-opacity') {
           this.initialize()
@@ -37,6 +39,12 @@ export default app => ({
     document.addEventListener(FLUSH_EVENT, this.onFlush)
   },
 
+  // It can show a default that the server doesn't have
+  drawn() {
+    const input = Dom.find(this.el.dataset.input)
+    draw(input, input.value, this.el.dataset.stored)
+  },
+
   destroyed() {
     document.removeEventListener(FLUSH_EVENT, this.onFlush)
     this.change?.cancel()
@@ -55,6 +63,7 @@ export default app => ({
     const initialColor = this.el.dataset.color
     const opacity = this.el.hasAttribute('data-opacity')
     const inputTarget = Dom.find(this.el.dataset.input)
+    this.drawn()
     const isGlobal = inputTarget.form?.id.startsWith('global-set-form-')
     const paletteColors = this.el.hasAttribute('data-palette')
       ? this.el.dataset.palette.split(',')

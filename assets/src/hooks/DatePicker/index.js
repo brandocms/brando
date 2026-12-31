@@ -23,7 +23,10 @@ export default app => ({
     if (name && this.$targetEl.name !== name) this.$targetEl.name = name
 
     const value = this.el.dataset.value
-    if (value === this.serverValue) return
+    if (value === this.serverValue) {
+      if (this.el.dataset.stored !== this.stored) this.drawn()
+      return
+    }
 
     this.serverValue = value
     // The named input lives inside the ignored Flatpickr subtree. Applying a
@@ -36,8 +39,12 @@ export default app => ({
     this.drawn()
   },
 
-  // Flatpickr writes the named input itself
-  drawn() { draw(this.$targetEl, this.$targetEl.value) },
+  // Flatpickr writes the named input itself, in its own way, and shows a default there
+  // that the server doesn't have
+  drawn() {
+    this.stored = this.el.dataset.stored
+    draw(this.$targetEl, this.$targetEl.value, this.stored)
+  },
 
   destroyed() {
     this.$btnClear?.removeEventListener('click', this.clearDate)

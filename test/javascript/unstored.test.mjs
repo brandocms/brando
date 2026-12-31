@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { draw } from '../../assets/src/Presence/drawn.js'
+import { draw, write } from '../../assets/src/Presence/drawn.js'
 import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
@@ -107,6 +107,21 @@ test('an input says what it showed before the typing in it that is held', () => 
   uri.value = 'typed, more'
   buffer.typed(uri, 's:3')
   assert.equal(was()['page[uri]'], undefined)
+})
+
+test('what is stored was not what an input shows when a colleague is drawn there already', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  title.value = 'Hers'
+  buffer.typed(title, 's:1')
+  const push = buffer.number()
+  buffer.sent(push, { form: main })
+  title.value = title.defaultValue = 'By a colleague'
+  buffer.stored(push)
+  title.value = 'Over that'
+  buffer.typed(title, 's:2')
+  assert.equal(buffer.again().inputs[0].was, 'By a colleague')
 })
 
 // `TypedInput.shows?/2` makes the same of what the field has
@@ -435,6 +450,20 @@ test('what the server could put nowhere stays, whatever else is stored, and is n
   assert.equal(buffer.waiting, false)
 })
 
+test('what another tab handed over can be typed on in here', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  title.value = 'From another tab'
+  const other = unstored(() => main)
+  other.typed(title, 't:1')
+  buffer.hold(JSON.parse(JSON.stringify(other.again().inputs)))
+  title.value = 'From another tab, and more'
+  buffer.typed(title, 's:1')
+  const [{ value, was }] = buffer.again().inputs
+  assert.deepEqual([value, was], ['From another tab, and more', 'Drawn'])
+})
+
 test('typing another tab handed over, which has no input here, stops nothing', () => {
   const main = form()
   const buffer = unstored(() => main)
@@ -606,6 +635,26 @@ test('a row that is taken out is named', () => {
     [{ name: 'page[links][0][label]', rows: ['id-1'], was: 'x' }],
     undefined,
   ])
+})
+
+test('a row that is taken out says what each of its inputs had shown, whatever kind it is', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  const hidden = { type: 'hidden' }
+  // Rich text and a picker nobody has touched, and one that was typed in and not stored
+  of(0, 'page[links][0][text]', '<p>Drawn</p>', hidden)
+  const typed = of(0, 'page[links][0][colour]', '#fff', hidden)
+  // A checkbox after its hidden twin
+  of(0, 'page[links][0][on]', 'false', hidden)
+  of(0, 'page[links][0][on]', 'true', { type: 'checkbox', checked: true })
+  write(typed, '#000')
+  buffer.typed(typed, 's:1')
+  buffer.typed(of(0, 'page[drop_links_ids][]', '0', { type: 'button' }), 's:2')
+  const { holds } = buffer.again().inputs.find(({ holds }) => holds)
+  assert.deepEqual(Object.fromEntries(holds.map(({ name, was }) => [name.match(/(\w+)\]$/)[1], was])), {
+    text: '<p>Drawn</p>', colour: '#fff', on: 'true',
+  })
 })
 
 test("the rows of a block's table are moved and taken out the same way", () => {

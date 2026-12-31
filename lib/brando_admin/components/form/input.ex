@@ -131,6 +131,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         data-opacity={@opacity}
         data-picker={@picker}
         data-palette={@palette_colors}
+        data-stored={@field.value || ""}
       >
         <div class="picker">
           <.input type={:hidden} field={@field} value={@value} />
@@ -191,7 +192,7 @@ defmodule BrandoAdmin.Components.Form.Input do
   # An input's `default:` is for an entry or a row that isn't stored yet, in a
   # field nobody has been in. After that, empty is what someone chose. Nobody
   # clears a locked input: it has its default while empty, as a save gives it one
-  # (`LockedFields`).
+  # (`LockedFields`). It is only drawn: `data-stored` tells the page what there is.
   defp value_or_default(%{field: %FormField{value: nil, field: name, form: form}, opts: opts, locked: locked}),
     do: if(locked or not (stored?(form) or posted?(form, name)), do: get_default(opts))
 
@@ -240,6 +241,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         data-name={@field.name}
         data-locale={@locale}
         data-value={@value || ""}
+        data-stored={@field.value || ""}
       >
         <div id={"#{@field.id}-datepicker-flatpickr"} phx-update="ignore">
           <button type="button" class="clear-datetime">
@@ -286,6 +288,7 @@ defmodule BrandoAdmin.Components.Form.Input do
         data-alt-format={@alt_format}
         data-keep-date={@keep_date}
         data-value={@value || ""}
+        data-stored={@field.value || ""}
       >
         <div id={"#{@field.id}-datetimepicker-flatpickr"} phx-update="ignore">
           <button type="button" class="clear-datetime">

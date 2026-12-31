@@ -58,10 +58,11 @@ export const valueOf = input => read(input, NOW)
 // Undefined when it isn't known
 export const drawn = input => read(input, DRAWN)
 
-// A script puts what the server has in an input
-export function draw(input, value) {
+// A script puts what the server has in an input. `has` is that as the server writes it,
+// where a widget shows it in its own way, or shows a default the server doesn't have.
+export function draw(input, value, has) {
   input.value = value
-  if (hidden(input)) notes.set(input, { value: input.value, over: input.value })
+  if (hidden(input)) notes.set(input, { value: input.value, over: has ?? input.value })
   else input.defaultValue = input.value
 }
 

@@ -181,6 +181,8 @@ export function print(value) {
   return { size: bytes.length, sum }
 }
 
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
 const counter = () => {
   let numbers = 0
   return () => ++numbers
@@ -194,14 +196,19 @@ export default function unstored(main, number = counter()) {
   let last = 0
 
   // What every input of the row that `input` takes out had shown: a colleague can have
-  // typed in one since
+  // typed in one since. A hidden one that isn't held has what the server drew, and one
+  // before a checkbox says nothing of its own.
   const rowOf = input => {
     const row = input.closest((input.form === main() ? ROW : TABLE_ROW).selector)
     const inputs = new Map()
     for (const el of input.form.elements) {
-      if (!row.contains(el) || inputs.has(el.name) || LIST_CHANGE.test(el.name)) continue
-      const at = el.name && place(el, main())
-      if (at && !at.list) inputs.set(el.name, { name: at.name ?? el.name, rows: at.rows, was: print(drawn(el)) })
+      if (!el.name || !row.contains(el) || LIST_CHANGE.test(el.name)) continue
+      if (inputs.has(el.name) && el.type !== 'checkbox') continue
+      const at = placeOf(el)
+      if (!at || at.list) continue
+      const held = entries.get(at.key)
+      const shown = drawn(el) ?? (el.type === 'hidden' ? valueOf(el) : undefined)
+      inputs.set(el.name, { name: at.name, rows: at.rows, was: held ? held.was : print(shown) })
     }
     return [...inputs.values()]
   }
@@ -224,7 +231,7 @@ export default function unstored(main, number = counter()) {
   // unless the server has drawn something else there since, which isn't theirs
   const showed = (input, held) => {
     const now = print(drawn(input))
-    const known = held && [held.was, ...held.pushed].some(value => JSON.stringify(value) === JSON.stringify(now))
+    const known = held && [held.was, ...held.pushed].some(value => same(value, now))
     return held && (known || now === undefined) ? held.was : now
   }
 
@@ -302,7 +309,8 @@ export default function unstored(main, number = counter()) {
       drop((entry, key) => {
         if (!had(entry) || kept(entry)) return false
         const { input, list, value } = entry
-        if (input?.form && !list && placeOf(input)?.key === key) agree(input, value)
+        // Unless a colleague's has been drawn there since
+        if (input?.form && !list && placeOf(input)?.key === key && same(valueOf(input), value)) agree(input, value)
         return true
       })
       for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
@@ -341,7 +349,9 @@ export default function unstored(main, number = counter()) {
     hold(inputs) {
       for (const sent of inputs) {
         const held = entries.get(sent.key)
-        if (!held || held.stamp === sent.stamp) entries.set(sent.key, { ...sent, ...held, sent: null, refused: true })
+        if (!held || held.stamp === sent.stamp) {
+          entries.set(sent.key, { pushed: [], ...sent, ...held, sent: null, refused: true })
+        }
       }
     },
 

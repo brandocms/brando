@@ -741,7 +741,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
     with {:leaf, address, _, leaf} = key <-
            Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
-      held = with nil <- ctx.registers[key], do: %{value: Registers.stored(ctx.read, key)}
+      # There is nothing yet in a row that isn't stored
+      held = ctx.registers[key] || %{value: with(:unloaded <- Registers.stored(ctx.read, key), do: nil)}
       {key, Rows.spec(ctx, address), leaf, held}
     end
   end

@@ -35,7 +35,10 @@ export default app => ({
     if (name && this.$targetEl.name !== name) this.$targetEl.name = name
 
     const value = this.el.dataset.value
-    if (value === this.serverValue) return
+    if (value === this.serverValue) {
+      if (this.el.dataset.stored !== this.stored) this.drawn()
+      return
+    }
 
     this.serverValue = value
     this.keepStoredValue(value)
@@ -49,8 +52,12 @@ export default app => ({
     this.drawn()
   },
 
-  // Flatpickr writes the named input itself
-  drawn() { draw(this.$targetEl, this.$targetEl.value) },
+  // Flatpickr writes the named input itself, in its own way, and shows a default there
+  // that the server doesn't have
+  drawn() {
+    this.stored = this.el.dataset.stored
+    draw(this.$targetEl, this.$targetEl.value, this.stored)
+  },
 
   // Showing a value must not change it: flatpickr writes the date and time it
   // shows into the named input when it reads the value, when its calendar

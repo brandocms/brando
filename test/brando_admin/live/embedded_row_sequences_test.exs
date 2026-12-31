@@ -1200,6 +1200,18 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["Three", "One offline", "Two offline"], b)
     end
 
+    test "in an input of a new row that nobody has been in asks nothing", c do
+      {a, b} = editors(c)
+      add(b)
+      for view <- [a, b], do: await(fn -> length(headings(view)) == 4 end)
+      page = render(b)
+      kill_live(b)
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{3, "heading", "Four offline", ""}])
+      refute has_element?(b, "[data-testid=typed-over]")
+      for view <- [a, b], do: await(fn -> List.last(headings(view)) == "Four offline" end)
+    end
+
     test "a row taken out offline goes, wherever it is by now", c do
       {a, b} = editors(c)
       page = render(b)

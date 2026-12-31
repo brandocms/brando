@@ -100,6 +100,66 @@ test('a choice, a tick and rich text of an editor who is alone go in', async ({ 
   await expect(notice(page)).toHaveCount(0)
 })
 
+const openClient = async (page, inline_rows) => {
+  const attributes = { name: 'MyApp', slug: 'my-app', status: 'draft', language: 'en', inline_rows }
+  const response = await page.request.post('/__e2e/db/factory', { data: { schema: 'E2eProject.Projects.Client', attributes, creator_id: 1, fields: ['id'] } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  await openAll(`/admin/projects/clients/update/${(await response.json()).id}`, page)
+}
+
+const inlineRows = page => page.locator('#client_inline_rows-sortable > .subform-entry')
+
+test('a row an editor who is alone takes out goes, whatever is in it', async ({ page }) => {
+  const filled = {
+    title: 'Filled', slug: 'filled', key: 'k', notes: 'Two\nlines', email: 'a@example.com', phone: '1', amount: 4, starts_on: '2027-01-01',
+    starts_at: '2027-01-01T12:00:00Z', color: '#112233', kind: 'exhibition', featured: true, confirmed: false, aliases: ['a', 'b'],
+  }
+  await openClient(page, [filled, { title: 'Empty' }, { title: 'Stays' }].map((row, sequence) => ({ sequence, status: 'published', ...row })))
+  await page.getByRole('button', { name: 'Inline fields' }).click()
+  const rows = inlineRows(page)
+  await expect(rows).toHaveCount(3)
+  await syncLV(page)
+  await dropConnection(page)
+  for (const n of [0, 1]) await rows.nth(n).locator('.subform-delete').click()
+  await restoreConnection(page)
+  await workStored(page)
+  await expect(notice(page)).toHaveCount(0)
+  await expect(rows).toHaveCount(1)
+  await expect(rows.locator('input[name$="[title]"]')).toHaveValue('Stays')
+})
+
+// A `default:` is drawn, and the server has nothing there yet
+for (const saved of [true, false]) {
+  test(`pickers in a new row of an editor who is alone go in over their defaults, in ${saved ? 'a saved' : 'a new'} entry`, async ({ page }) => {
+    test.setTimeout(60000)
+    if (saved) await openClient(page, [])
+    else await openAll('/admin/projects/clients/create', page)
+    await page.getByRole('button', { name: 'Inline fields' }).click()
+    const row = inlineRows(page)
+    await page.locator('#client_inline_rows-table .add-entry-button').click()
+    await expect(row).toHaveCount(1)
+    await syncLV(page)
+    const input = name => row.locator(`input[name$="[${name}]"]`)
+    await expect(input('starts_on')).toHaveValue('2027-01-01')
+    await expect(input('color')).toHaveValue('#112233')
+
+    await dropConnection(page)
+    await input('starts_on').evaluate(input => input._flatpickr.setDate('2027-02-02', true))
+    await input('starts_at').evaluate(input => input._flatpickr.setDate('2027-02-02T10:00:00Z', true))
+    await row.locator('.picker-target').click()
+    await page.locator('.picker_editor input').fill('#445566')
+    await page.locator('.picker_done button').click()
+    await expect(input('color')).toHaveValue('#445566')
+    await restoreConnection(page)
+    await workStored(page)
+
+    await expect(notice(page)).toHaveCount(0)
+    await expect(input('starts_on')).toHaveValue('2027-02-02')
+    await expect(input('starts_at')).toHaveValue('2027-02-02T10:00:00.000Z')
+    await expect(input('color')).toHaveValue('#445566')
+  })
+}
+
 test('rich text a colleague has saved since stays, and what was seen of theirs is typed over', async ({ page, secondUserPage: peer }) => {
   test.setTimeout(90000)
   await openProject(page, peer)

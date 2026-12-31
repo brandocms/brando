@@ -2701,10 +2701,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # What names a row or places it is nobody's typing
   defp changed_in_block?(socket, uid, input, params) do
-    case PageInput.input_path(input.path, input.rows, params) do
-      {:ok, address, path} -> changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) != nil
-      :error -> false
+    with false <- List.last(input.path) in Ops.not_input(),
+         {:ok, address, path} <- PageInput.input_path(input.path, input.rows, params) do
+      changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) != nil
+    else
+      _ -> false
     end
   end
 

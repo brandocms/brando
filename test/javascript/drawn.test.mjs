@@ -99,6 +99,19 @@ test('a hidden input that nobody said anything of is not known', () => {
   assert.equal(drawn(control(form(), 'page[ids][]', '1', { type: 'hidden' })), undefined)
 })
 
+// The input of a new row with a `default:`, or a time the picker writes in its own way
+test('what a widget shows is not what the server has when that is another', () => {
+  const date = control(form(), 'page[date]', '2027-01-01', { type: 'hidden' })
+  draw(date, date.value, '')
+  assert.equal(drawn(date), '')
+  write(date, '2027-02-02')
+  assert.equal(drawn(date), '')
+  const at = control(form(), 'page[at]', '2027-01-01T12:00:00Z', { type: 'hidden' })
+  draw(at, '2027-01-01T12:00:00.000Z', '2027-01-01T12:00:00Z')
+  write(at, '2027-01-02T12:00:00.000Z')
+  assert.equal(drawn(at), '2027-01-01T12:00:00Z')
+})
+
 test('a library that writes the input itself is told of before and after', () => {
   const date = control(form(), 'page[date]', '2026-12-01', { type: 'hidden' })
   draw(date, date.value)

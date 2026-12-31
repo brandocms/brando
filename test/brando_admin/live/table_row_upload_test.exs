@@ -616,6 +616,32 @@ defmodule BrandoAdmin.TableRowUploadTest do
       for view <- [a, b], do: shows(view, c, ~w(Carol))
     end
 
+    test "takes out a row that a colleague has saved and moved since, as nobody has typed in it", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+      html = leave(a)
+      drawn = html |> Floki.parse_document!() |> Floki.attribute("[data-table-row-key]", "data-table-row-key")
+
+      # Its hidden inputs too: the save gives it an ID
+      holds =
+        for {name, was} <- [{["id"], ""}, {["sequence"], "2"}, {["vars", "0", "value"], "Carol"}] do
+          path = ~w(entry_block block table_rows 2) ++ name
+          html |> typed_in_block(c.uid, "blocks", path, was, was: was) |> Map.take(~w(name rows was))
+        end
+
+      out =
+        "entry_block[block][drop_table_row_ids][]"
+        |> typed_input(["2"], in: {c.uid, "blocks"}, list: {"table_rows", %{drawn: drawn}})
+        |> Map.put("holds", holds)
+
+      move_rows(b, c, ~w(2 0 1))
+      save_and_stay(b)
+      a = come_back(c, html, [out])
+      for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+      refute has_element?(a, "[data-testid=typed-over]")
+    end
+
     test "after a restart keeps what a colleague saved meanwhile", c do
       {a, b} = two_editors(c)
       set(a, c.uid, name_path(0), "Alicia")
