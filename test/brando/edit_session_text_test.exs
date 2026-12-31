@@ -236,6 +236,19 @@ defmodule Brando.EditSessionTextTest do
     {pid, base, key}
   end
 
+  # Its editor goes on in what the block has now, not in the text from before
+  test "an outside write replaces the text shared in every block, a save that in none" do
+    {pid, base, key} = block_session()
+    bind = fn value -> EditSession.text(pid, {:bind, key, :plain, value}) end
+    {:ok, bound} = bind.("one")
+    {:ok, _} = EditSession.rebase(pid, :blocks, base, :own_save, rows: [])
+    assert {:ok, %{value: "two one", name: name}} = bind.("one")
+    assert name == bound.name
+    {:ok, _} = EditSession.rebase(pid, :blocks, base, :carry, rows: [])
+    assert {:ok, %{value: "Outside", name: other}} = bind.("Outside")
+    refute other == name
+  end
+
   test "a toggle validation collected before the last text update keeps the accepted value" do
     {pid, _, _} = block_session()
     changes = [{~w(block description), "one"}, {~w(block active), false}]

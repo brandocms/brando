@@ -1,0 +1,1144 @@
+{
+  "a new block with a colleague's work in it": {
+    "ann": {
+      "n": {
+        "after": [
+          "a"
+        ],
+        "at": 1,
+        "inserted": {
+          "module_id": 5,
+          "refs": [
+            {
+              "data": {
+                "data": {
+                  "text": "Ann's"
+                },
+                "type": "text"
+              },
+              "name": "body",
+              "uid": "n-body"
+            }
+          ],
+          "table_rows": [
+            {
+              "sync_uid": "anns",
+              "vars": [
+                {
+                  "key": "name",
+                  "type": "string",
+                  "value": "Ann's"
+                }
+              ]
+            }
+          ],
+          "type": "module",
+          "uid": "n"
+        },
+        "module": {
+          "module_id": 5
+        },
+        "parent": null,
+        "theirs": [
+          [
+            [
+              "table_rows",
+              "sync_uid",
+              "bobs"
+            ]
+          ]
+        ]
+      }
+    },
+    "bob": {
+      "n": {
+        "fields": [
+          {
+            "after": [
+              {
+                "sync_uid": "anns"
+              }
+            ],
+            "at": [
+              [
+                "table_rows",
+                "sync_uid",
+                "bobs"
+              ]
+            ],
+            "base": null,
+            "value": {
+              "sync_uid": "bobs",
+              "vars": [
+                {
+                  "key": "name",
+                  "type": "string",
+                  "value": "Bob's"
+                }
+              ]
+            }
+          },
+          {
+            "at": [
+              "anchor"
+            ],
+            "base": null,
+            "value": "bobs"
+          },
+          {
+            "at": [
+              "table_rows"
+            ],
+            "base": null,
+            "value": [
+              {
+                "sync_uid": "anns"
+              },
+              {
+                "sync_uid": "bobs"
+              }
+            ],
+            "was": [
+              {
+                "sync_uid": "anns"
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5
+        }
+      }
+    }
+  },
+  "a picture of an image that a saved one has": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "after": [
+              {
+                "id": 4
+              },
+              {
+                "id": 3
+              }
+            ],
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                "20"
+              ]
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "beside": [
+              "3"
+            ],
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                20
+              ]
+            ],
+            "value": {
+              "creator_id": null,
+              "gallery_id": null,
+              "id": null,
+              "image_id": 20,
+              "sequence": 0,
+              "video_id": null
+            }
+          },
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "gallery",
+              "gallery_objects"
+            ],
+            "base": "513d3166d8c59bd1f95284c5ba0f0ea2288cdb168134ff919a0b84f73e0117e7",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "gallery",
+              "gallery_objects"
+            ],
+            "value": [
+              {
+                "id": 3
+              },
+              {
+                "id": 4
+              },
+              {
+                "id": null,
+                "image_id": 20
+              }
+            ],
+            "was": [
+              {
+                "id": 3
+              },
+              {
+                "id": 4
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                "20"
+              ],
+              "config"
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "beside": [
+              "3"
+            ],
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                20
+              ],
+              "config"
+            ],
+            "value": {
+              "alt": "Bob's"
+            }
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "blocks moved and taken out": {
+    "ann": {
+      "c": {
+        "after": [
+          null
+        ],
+        "at": 0,
+        "inserted": {
+          "module_id": 5,
+          "type": "module",
+          "uid": "c"
+        },
+        "module": {
+          "module_id": 5
+        },
+        "parent": "bin"
+      },
+      "last": {
+        "fields": [],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        },
+        "place": {
+          "after": [
+            null
+          ],
+          "at": 0,
+          "from": null,
+          "parent": null
+        }
+      },
+      "x": {
+        "fields": [],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        },
+        "place": {
+          "after": [
+            "z"
+          ],
+          "at": 2,
+          "from": "box",
+          "parent": "bin"
+        }
+      }
+    },
+    "bob": {
+      "box": {
+        "left": {
+          "x": {
+            "after": [
+              "z"
+            ],
+            "at": 2,
+            "parent": "bin"
+          }
+        },
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        },
+        "removed": true
+      },
+      "y": {
+        "in": "box",
+        "left": {},
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        },
+        "removed": true
+      }
+    }
+  },
+  "pictures": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "after": [
+              {
+                "uid": "title-2"
+              },
+              {
+                "uid": "title-1"
+              }
+            ],
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "data",
+              "data",
+              [
+                "gallery_object_overrides",
+                "uid",
+                "title-new"
+              ]
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "kind": "gallery",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "data",
+              "data",
+              [
+                "gallery_object_overrides",
+                "uid",
+                "title-new"
+              ]
+            ],
+            "value": {
+              "alt": null,
+              "autoplay": null,
+              "caption": null,
+              "controls": null,
+              "credits": null,
+              "loop": null,
+              "muted": null,
+              "object_id": "40",
+              "object_type": "image",
+              "placement": null,
+              "preload": null,
+              "quality": null,
+              "title": "Ann's",
+              "uid": "title-new",
+              "use_default_alt": true,
+              "use_default_autoplay": true,
+              "use_default_caption": true,
+              "use_default_controls": true,
+              "use_default_credits": true,
+              "use_default_loop": true,
+              "use_default_muted": true,
+              "use_default_preload": true,
+              "use_default_title": true
+            }
+          },
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "data",
+              "data",
+              "gallery_object_overrides"
+            ],
+            "base": "a324c7175fc2133dce0931a5bbaa96de9e46b9a8ac4d42326d756e0a09b7d2c9",
+            "kind": "gallery",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "data",
+              "data",
+              "gallery_object_overrides"
+            ],
+            "value": [
+              {
+                "uid": "title-1"
+              },
+              {
+                "uid": "title-2"
+              },
+              {
+                "uid": "title-new"
+              }
+            ],
+            "was": [
+              {
+                "uid": "title-1"
+              },
+              {
+                "uid": "title-2"
+              }
+            ]
+          },
+          {
+            "after": [
+              {
+                "id": 4
+              }
+            ],
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                "40"
+              ]
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                "40"
+              ]
+            ],
+            "value": {
+              "config": {},
+              "creator_id": null,
+              "gallery_id": null,
+              "id": null,
+              "image_id": 40,
+              "sequence": 0,
+              "video_id": null
+            }
+          },
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "gallery",
+              "gallery_objects"
+            ],
+            "base": "513d3166d8c59bd1f95284c5ba0f0ea2288cdb168134ff919a0b84f73e0117e7",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "gallery",
+              "gallery_objects"
+            ],
+            "value": [
+              {
+                "id": 4
+              },
+              {
+                "id": null,
+                "image_id": 40
+              }
+            ],
+            "was": [
+              {
+                "id": 3
+              },
+              {
+                "id": 4
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "2"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "id",
+                "4"
+              ],
+              "config"
+            ],
+            "base": "4309bcba566dde47811c47fa17eda8251761909a39934d3ae48cb5fb2f90cb14",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "it-1"
+              ],
+              "gallery",
+              [
+                "gallery_objects",
+                "image_id",
+                30
+              ],
+              "config"
+            ],
+            "value": {
+              "alt": "Bob's"
+            }
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "refs that are reset": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "uid",
+                "body-3"
+              ]
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "typed": [],
+            "value": {
+              "data": {
+                "data": {
+                  "text": "Default"
+                },
+                "type": "text"
+              },
+              "name": "body",
+              "uid": "body-3"
+            }
+          },
+          {
+            "at": [
+              "refs"
+            ],
+            "base": "af7e168312fa87c7e2c580cad7569450ad9d60a5e8d0ea30601310ea1751de1c",
+            "value": [
+              {
+                "uid": "body-3"
+              },
+              {
+                "id": 2
+              }
+            ],
+            "was": [
+              {
+                "id": 1,
+                "uid": "body-1"
+              },
+              {
+                "id": 2,
+                "uid": "it-1"
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "uid",
+                "body-2"
+              ]
+            ],
+            "base": null,
+            "part": true,
+            "taken": true,
+            "typed": [
+              [
+                "description"
+              ]
+            ],
+            "value": {
+              "data": {
+                "data": {},
+                "type": "text"
+              },
+              "description": "Bob's",
+              "name": "body",
+              "uid": "body-2"
+            }
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "rows added, taken out and moved": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "after": [],
+            "at": [
+              [
+                "table_rows",
+                "sync_uid",
+                "new"
+              ]
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "value": {
+              "sync_uid": "new",
+              "vars": [
+                {
+                  "key": "name",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          {
+            "at": [
+              "table_rows"
+            ],
+            "base": "4fb7382e7ae87667ddab6154cea53c2b7a0e43ba8c5553efb84fb4722da28193",
+            "value": [
+              {
+                "sync_uid": "new"
+              },
+              {
+                "id": 1
+              },
+              {
+                "id": 2
+              }
+            ],
+            "was": [
+              {
+                "id": 1,
+                "sync_uid": "row-1"
+              },
+              {
+                "id": 2,
+                "sync_uid": "row-2"
+              }
+            ]
+          },
+          {
+            "at": [
+              "vars"
+            ],
+            "base": "ddd4710575f5077c7b3d407e1af3e6d820ffacee19f8f073781e1fc613411c0c",
+            "value": [
+              {
+                "id": 1
+              }
+            ],
+            "was": [
+              {
+                "id": 1,
+                "key": "heading"
+              },
+              {
+                "id": 2,
+                "key": "lead"
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "table_rows",
+                "sync_uid",
+                "new"
+              ],
+              [
+                "vars",
+                "key",
+                "name"
+              ],
+              "value"
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "value": "Bob's"
+          },
+          {
+            "at": [
+              "block_identifiers"
+            ],
+            "base": "ac2148a3a9330bc8b9b4abf73c0d7a1de001cb94a95e14c7b89bb8cf19f38c7c",
+            "value": [
+              {
+                "identifier_id": 71
+              },
+              {
+                "id": 1,
+                "identifier_id": 70
+              }
+            ],
+            "was": [
+              {
+                "id": 1,
+                "identifier_id": 70
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "text both have typed in": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "1"
+              ],
+              "data",
+              "data",
+              "text"
+            ],
+            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
+            "kind": "text",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "body-1"
+              ],
+              "data",
+              "data",
+              "text"
+            ],
+            "value": "<p>Ann's and Bob's</p>"
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "1"
+              ],
+              "data",
+              "data",
+              "text"
+            ],
+            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
+            "kind": "text",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "body-1"
+              ],
+              "data",
+              "data",
+              "text"
+            ],
+            "value": "<p>Ann's and Bob's</p>"
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "values": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "refs",
+                "id",
+                "1"
+              ],
+              "data",
+              "data",
+              "text"
+            ],
+            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
+            "kind": "text",
+            "names": [
+              [
+                "refs",
+                "uid",
+                "body-1"
+              ],
+              "data",
+              "data",
+              "text"
+            ],
+            "value": "<p>Ann's</p>"
+          },
+          {
+            "at": [
+              [
+                "vars",
+                "id",
+                "1"
+              ],
+              "value"
+            ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "names": [
+              [
+                "vars",
+                "key",
+                "heading"
+              ],
+              "value"
+            ],
+            "value": "Ann's"
+          },
+          {
+            "at": [
+              "active"
+            ],
+            "base": "c302bc3f963852a470550c0e363efeddc3ff92649e022ea61c36d913032008a3",
+            "value": false
+          },
+          {
+            "at": [
+              "description"
+            ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "value": null
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      },
+      "last": {
+        "fields": [
+          {
+            "at": [
+              [
+                "vars",
+                "id",
+                "4"
+              ],
+              "image_id"
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "value": 40
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "last": {
+        "fields": [
+          {
+            "at": [
+              "description"
+            ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "value": "Bob's"
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "what a selection says of an entry": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              "identifier_metas",
+              "70",
+              "label"
+            ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "value": {
+              "value": "Ann's"
+            }
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              "identifier_metas",
+              "70",
+              "icon"
+            ],
+            "base": "3732e5ffd0d4badc9072436c378f55a4f32870570c56c5df3bc0c9e267f023c8",
+            "value": {
+              "removed": true
+            }
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  },
+  "what was in rows that somebody has taken out": {
+    "ann": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              [
+                "table_rows",
+                "id",
+                "2"
+              ],
+              [
+                "vars",
+                "id",
+                "200"
+              ],
+              "value"
+            ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "names": [
+              [
+                "table_rows",
+                "sync_uid",
+                "row-2"
+              ],
+              [
+                "vars",
+                "key",
+                "name"
+              ],
+              "value"
+            ],
+            "taken": true,
+            "value": "Ann's"
+          },
+          {
+            "at": [
+              [
+                "vars",
+                "id",
+                "1"
+              ],
+              "value"
+            ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "names": [
+              [
+                "vars",
+                "key",
+                "heading"
+              ],
+              "value"
+            ],
+            "taken": true,
+            "value": "Ann's"
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    },
+    "bob": {
+      "a": {
+        "fields": [
+          {
+            "at": [
+              "table_rows"
+            ],
+            "base": "4fb7382e7ae87667ddab6154cea53c2b7a0e43ba8c5553efb84fb4722da28193",
+            "value": [
+              {
+                "id": 1
+              }
+            ],
+            "was": [
+              {
+                "id": 1,
+                "sync_uid": "row-1"
+              },
+              {
+                "id": 2,
+                "sync_uid": "row-2"
+              }
+            ]
+          },
+          {
+            "at": [
+              "vars"
+            ],
+            "base": "ddd4710575f5077c7b3d407e1af3e6d820ffacee19f8f073781e1fc613411c0c",
+            "value": [
+              {
+                "id": 2
+              }
+            ],
+            "was": [
+              {
+                "id": 1,
+                "key": "heading"
+              },
+              {
+                "id": 2,
+                "key": "lead"
+              }
+            ]
+          }
+        ],
+        "module": {
+          "module_id": 5,
+          "module_origin": "local"
+        }
+      }
+    }
+  }
+}

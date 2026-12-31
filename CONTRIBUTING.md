@@ -115,6 +115,12 @@ name, and `mix test <file>:<line>` runs every combination of the test on that
 line. Do so when you write or change one. All of them run once a week
 (`.github/workflows/every-combination.yml`).
 
+An entry's rows and pictures and those in its blocks are kept by different code
+(`Form.Rows` and `BlockField.Ops`), and most of what goes wrong in one can go
+wrong in the other. `test/brando_admin/live/entry_places_test.exs` has two editors
+do the same in every place an entry has (`Brando.Test.EntryPlaces`): test a fault
+in what several editors do there, where its other places are tested too.
+
 A form's page in the tests is without the views nested in every page of the
 admin (`Brando.LiveCase`), which take most of a test's time. A test about one
 of them, or one that finds a view by them, has the tag `admin_views: true`.

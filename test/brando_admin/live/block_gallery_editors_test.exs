@@ -248,6 +248,40 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     for view <- [a, b], do: await(fn -> shown(view, c) == [b: "1", c: ""] end)
   end
 
+  # Known: what the page posts is stored. An entry's gallery takes no word for it
+  # (`BrandoAdmin.GalleryPlacementsTest`).
+  @tag album: "ab"
+  test "who put a picture in is what the browser says", c do
+    {a, _b} = editors(c)
+    other = Factory.insert(:random_user)
+    path = ~w(gallery_objects 0 creator_id)
+    post(a, c, put_in(params(a, c), @gallery ++ path, to_string(other.id)), path)
+    submit(a)
+    assert_redirect(a)
+    [%{block: %{refs: [%{gallery: %{gallery_objects: objects}}]}}] = EditSession.saved_rows(Page, c.page.id).blocks
+    assert Enum.map(objects, & &1.creator_id) == [other.id, c.current_user.id]
+  end
+
+  # Known: a colleague's gallery doesn't follow it (`ProcessingWatch`)
+  @tag album: "ab"
+  test "an image that is processed late is waited for by a colleague until the block is drawn anew", c do
+    raw = Factory.insert(:image, creator_id: c.current_user.id, status: :unprocessed)
+    {a, b} = editors(c)
+    BlockMedia.deliver(a, c.uid, "block_ref_gallery", raw)
+    await(fn -> length(shown(b, c)) == 3 end)
+    waits? = &has_element?(&1, "#block-#{c.uid} .gallery-object .spin")
+    assert waits?.(b)
+
+    sizes = Map.new(~w(small thumb xlarge), &{&1, "images/#{&1}/raw.jpg"})
+    processed = raw |> Ecto.Changeset.change(status: :processed, sizes: sizes) |> Repo.update!()
+    Brando.Assets.ProcessingStatus.broadcast(:image, processed, :done)
+    settle(b)
+    assert waits?.(b)
+    b |> with_target(cid_of(b, "#page_form-el")) |> render_hook("save_redirect_target", %{})
+    submit(b)
+    await(fn -> not waits?.(b) end)
+  end
+
   # The image of a picture block goes by the same rule
   for {theirs, stays} <- [{:none, false}, {:other, true}] do
     @tag picture: true, theirs: theirs, stays: stays
