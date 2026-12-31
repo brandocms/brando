@@ -429,7 +429,7 @@ defmodule Brando.Drafts.StoreTest do
     end
 
     defp save(c, copy, edits, changes \\ [title: "A"]),
-      do: c.page |> Ecto.Changeset.change(changes) |> Drafts.collect([flush(copy, edits)]) |> Repo.update()
+      do: c.page |> Ecto.Changeset.change(changes) |> Drafts.collect([flush(copy, edits)], copy) |> Repo.update()
 
     defp activate(copy), do: Repo.transaction(fn -> Drafts.end_copy(copy) end) |> elem(1)
 
@@ -488,10 +488,18 @@ defmodule Brando.Drafts.StoreTest do
       assert %{status: :settled, copy_id: nil} = header(c.copy)
 
       refuse = &Ecto.Changeset.prepare_changes(&1, fn changeset -> Ecto.Changeset.add_error(changeset, :title, "no") end)
-      failed = c.page |> Ecto.Changeset.change(title: "A") |> refuse.() |> Drafts.collect([flush(c.copy, [])])
+      failed = c.page |> Ecto.Changeset.change(title: "A") |> refuse.() |> Drafts.collect([flush(c.copy, [])], c.copy)
       assert {:error, refused} = Repo.update(failed)
       refute Drafts.copy_over?(refused)
       assert {:ok, _} = save(c, c.copy, [])
+    end
+
+    # Its session was gone, or too busy to answer
+    test "is saved once, also when nothing says what the save collected", c do
+      save = fn title -> c.page |> Ecto.Changeset.change(title: title) |> Drafts.collect([], c.copy) |> Repo.update() end
+      assert {:ok, _} = save.("A")
+      assert {:error, refused} = save.("B")
+      assert Drafts.copy_over?(refused)
     end
 
     test "isn't over by the same name in another entry", c do

@@ -259,12 +259,12 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
     for way <- [:saved, :activated] do
       test "of two that end a working copy the second waits and is refused, when it is #{way}", c do
         copy = %{c.draft | copy_id: Ecto.UUID.generate()}
-        first = hold(fn -> update(c, [flush(copy, [])]) end)
+        first = hold(fn -> update(c, [flush(copy, [])], copy) end)
 
         second =
           waiter(fn ->
             if unquote(way) == :saved,
-              do: update(c, [flush(copy, [])]),
+              do: update(c, [flush(copy, [])], copy),
               else:
                 Repo.transaction(fn ->
                   Drafts.Store.hold_entry(Page, c.page.id, :update, copy.scope) && Drafts.end_copy(copy)
@@ -367,11 +367,11 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert possibly_saved(c.draft) == %{"title" => true}
     end
 
-    defp update(c, flushes) do
+    defp update(c, flushes, copy \\ nil) do
       # A changed URI needs the lock a deletion takes
       c.page
       |> Ecto.Changeset.change(title: "Collected", uri: "moved-#{c.unique}")
-      |> Drafts.collect(flushes)
+      |> Drafts.collect(flushes, copy)
       |> Repo.update()
     end
 

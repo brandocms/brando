@@ -94,9 +94,11 @@ area in [the section map](form-map.md) and grep for the names it lists.
 - A working copy is written over the entry once. Its ID (`:copy_id`) is in its drafts
   (`RecoveryDraft.copy_id`), and goes on when it is opened again from one. The save, or
   the activation of a revision from it, ends it in its own transaction
-  (`Drafts.end_copy/1`): the receipt it leaves refuses another (`:copy_over`), and
+  (`Drafts.Store.end_copy/2`): the receipt it leaves refuses another (`:copy_over`), and
   decides what a write that comes late is of, the entry's after a save and nothing
-  after an activation. The processes that show it are told (`EditSession.copy_saved/1`),
+  after an activation. The write learns from the form's assigns which copy it is of
+  (`SharedText.shown_copy/1`), never from the copy's session: that one can be gone or
+  busy, and no answer is no permission. The processes that show it are told (`EditSession.copy_saved/1`),
   but never rely on that message.
 - A block field without a session (`edit_session: :failed`) takes nothing, is
   inert, and stops a save. It tries again when something is to go in it or it is to

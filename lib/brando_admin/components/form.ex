@@ -5027,6 +5027,7 @@ defmodule BrandoAdmin.Components.Form do
               has_revisioning?={@has_revisioning?}
               status_revisions={@status_revisions}
               working_copy={@working_copy}
+              copy_id={@copy_id}
               has_scheduled_publishing?={@has_scheduled_publishing?}
               has_alternates?={@has_alternates?}
               body_tabs={@body_tabs}

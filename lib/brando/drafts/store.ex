@@ -696,14 +696,16 @@ defmodule Brando.Drafts.Store do
   the save is refused, with a changeset that `content_replaced?/1`. Name the
   saving account's draft also when nothing of it was collected.
 
-  The save of a working copy ends it (`end_copy/2`), also one that changes
-  nothing in the entry. One that is over is refused: `copy_over?/1`.
+  The save of the working copy `copy` ends it (`end_copy/2`), also one that changes
+  nothing in the entry. `copy` is what its form says it shows, in a draft's header, and
+  not what `flushes` say: a session that is gone names none. The save of one that is
+  over is refused: `copy_over?/1`.
   """
-  @spec collect(Changeset.t(), [flush()]) :: Changeset.t()
-  def collect(changeset, []), do: changeset
+  @spec collect(Changeset.t(), [flush()], RecoveryDraft.t() | nil) :: Changeset.t()
+  def collect(changeset, flushes, copy \\ nil)
+  def collect(changeset, [], nil), do: changeset
 
-  def collect(changeset, flushes) do
-    copy = Enum.find_value(flushes, &(&1.draft.copy_id && &1.draft))
+  def collect(changeset, flushes, copy) do
     # Without changes an update has no transaction of its own to end it in
     changeset = if copy, do: %{changeset | repo_opts: [force: true] ++ changeset.repo_opts}, else: changeset
 
@@ -712,19 +714,19 @@ defmodule Brando.Drafts.Store do
       # this lock (a changed slug), and would wait for a flush waiting for us.
       hold_entry(schema, id, :update, Brando.Drafts.scope())
 
-      cond do
-        not Enum.all?(flushes, &hold_content(&1.draft)) ->
-          refuse_replaced(changeset)
-
-        copy && end_copy(copy, :settled) != :ok ->
-          Changeset.add_error(changeset, :id, "is a working copy that is over", validation: :copy_over)
-
-        true ->
-          mark_collected(id, flushes)
-          changeset
+      with true <- Enum.all?(flushes, &hold_content(&1.draft)) || {:error, :content_replaced},
+           :ok <- end_collected_copy(copy) do
+        mark_collected(id, flushes)
+        changeset
+      else
+        {:error, :content_replaced} -> refuse_replaced(changeset)
+        {:error, reason} -> Changeset.add_error(changeset, :id, "can't be saved from this copy", validation: reason)
       end
     end)
   end
+
+  defp end_collected_copy(nil), do: :ok
+  defp end_collected_copy(copy), do: end_copy(copy, :settled)
 
   @doc """
   Ends the working copy `draft` is of, `draft.copy_id`, for its owner, in the
@@ -733,13 +735,9 @@ defmodule Brando.Drafts.Store do
 
   What a save didn't take is unsaved work on the entry from then on (`:settled`).
   Activating a revision from the copy puts away all that is in it (`:discarded`).
-  One of an entry that has no drafts, as its key isn't a number, leaves no receipt.
   """
   @spec end_copy(RecoveryDraft.t(), :settled | :discarded) :: :ok | {:error, :copy_over}
-  def end_copy(draft, status \\ :discarded)
-  def end_copy(%RecoveryDraft{entry_id: nil}, _status), do: :ok
-
-  def end_copy(%RecoveryDraft{copy_id: id} = draft, status) when id != nil do
+  def end_copy(%RecoveryDraft{copy_id: id} = draft, status \\ :discarded) when id != nil do
     if ended(draft), do: {:error, :copy_over}, else: write_end(draft, status)
   end
 

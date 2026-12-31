@@ -589,7 +589,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
       revision_number,
       socket.assigns.current_user,
       form: socket.assigns.form_blueprint,
-      copy: SharedText.shown_copy(socket.assigns.form_id)
+      copy: SharedText.shown_copy(socket)
     )
   rescue
     error in Postgrex.Error ->

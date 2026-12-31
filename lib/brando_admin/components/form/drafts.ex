@@ -790,9 +790,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   """
   def collect(%{assigns: %{current_user: user}} = socket, changeset, mutation_type, keys) do
     case SharedText.collected(socket, keys) do
-      [] -> changeset
-      flushes when mutation_type != :create -> Drafts.collect(changeset, flushes)
-      flushes -> Drafts.first_save(changeset, Enum.find(flushes, &(&1.draft.owner_id == user.id)))
+      [_ | _] = flushes when mutation_type == :create ->
+        Drafts.first_save(changeset, Enum.find(flushes, &(&1.draft.owner_id == user.id)))
+
+      # Without an answer from the session there are none to mark. A working copy is
+      # ended all the same.
+      flushes ->
+        Drafts.collect(changeset, flushes, SharedText.shown_copy(socket))
     end
   end
 

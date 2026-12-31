@@ -37,7 +37,7 @@ defmodule Brando.Drafts do
   defdelegate streams(identity, id), to: Store
   defdelegate discard(offered), to: Store
   defdelegate dismiss(offered), to: Store
-  defdelegate collect(changeset, flushes), to: Store
+  defdelegate collect(changeset, flushes, copy \\ nil), to: Store
   defdelegate first_save(changeset, flush), to: Store
   defdelegate end_copy(draft), to: Store
   defdelegate content_replaced?(changeset), to: Store

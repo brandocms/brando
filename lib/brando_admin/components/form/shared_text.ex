@@ -102,19 +102,25 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc """
-  The working copy the form `form_id` shows, as its editor's draft says it, for a
-  revision that is activated from it (`Brando.Revisions.set_entry_to_revision/5`). Nil
-  when it shows none.
+  The working copy a form shows, or the drawer of it (`:copy_id`), as a draft of its
+  editor's says it: for the write that ends it (`Brando.Drafts.Store.end_copy/2`). It is told
+  from what the form knows, never from an answer of the copy's session, which can be
+  gone or too busy to give one. Nil when the form shows none.
   """
-  def shown_copy(form_id) do
-    case Process.get({__MODULE__, form_id}) do
-      %{copy: %{id: id}} = member ->
-        editor = %{owner_id: member.user.id, form_name: to_string(member.form.name), copy_id: id}
-        struct!(RecoveryDraft, (member.header || %{}) |> Map.merge(member.draft || %{}) |> Map.merge(editor))
+  def shown_copy(%{assigns: %{copy_id: nil}}), do: nil
 
-      _ ->
-        nil
-    end
+  def shown_copy(%{assigns: %{copy_id: id, form: %{source: %{data: %schema{} = entry}}} = assigns}) do
+    identity = Brando.Drafts.identity(schema, entry.id, assigns.current_user.id, assigns.form_blueprint.name)
+    names = %{id: Ecto.UUID.generate(), writer: Ecto.UUID.generate(), copy_id: id}
+
+    # In a schema that no environment has the content is without a name
+    content =
+      case content() do
+        {:ok, content_id} -> %{content_id: content_id}
+        :error -> %{}
+      end
+
+    struct!(RecoveryDraft, identity |> Map.merge(names) |> Map.merge(content))
   end
 
   @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
@@ -152,8 +158,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          opts = [copy: copy(socket)] ++ opts ++ recovery(socket, member, old),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
-      stored = %{header: opts[:recovery][:header], draft: if(opts[:recovery], do: EditSession.draft(pid))}
-      member = member |> after_member(old, socket) |> Map.merge(stored)
+      member = member |> after_member(old, socket) |> Map.put(:draft, if(opts[:recovery], do: EditSession.draft(pid)))
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}

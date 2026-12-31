@@ -383,6 +383,34 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       assert shown_text(a, "two") == "<p>In the copy</p>"
       assert c.ann |> drafts() |> Enum.map(& &1.copy_id) |> Enum.uniq() == [nil]
     end
+
+    # The session was gone, or too busy to answer, when the form joined or saves
+    test "also when nothing says what is in it", c do
+      {a, number} = shown_twice(c)
+
+      forget = fn view ->
+        :sys.replace_state(view.pid, fn state ->
+          Process.put({SharedText, "article_form"}, %{Process.get({SharedText, "article_form"}) | draft: nil})
+          state
+        end)
+      end
+
+      forget.(a)
+      save(a)
+      forget.(c.a)
+      type_title(c.b, "By Bob, since")
+      save(c.b)
+      save(c.a)
+      await(fn -> form_assigns(c.a).working_copy == nil end)
+      assert Repo.reload!(c.article).title == "By Bob, since"
+
+      load_revision(c.a, number)
+      forget.(c.a)
+      %{copy_id: copy} = form_assigns(c.a)
+      drawer(c.a, "activate_revision", %{"value" => number})
+      await(fn -> form_assigns(c.a).working_copy == nil end)
+      assert %{status: :discarded} = Repo.get_by!(Brando.Drafts.RecoveryDraft, copy_id: copy)
+    end
   end
 
   # Whose work it is can't be told from what was done since
