@@ -218,10 +218,11 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       page = page(user)
       view = mount(conn, path(page))
       type(view, %{"title" => "Mine"})
-      view = conn |> come_back(view, path(page)) |> deaf_to_permissions()
+      view = come_back(conn, view, path(page))
       open_notice(view)
       assert panel(view) =~ "Mine"
 
+      ignore_authority_news(view)
       user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "page_form", event: "recheck_reads")
       settle(view)

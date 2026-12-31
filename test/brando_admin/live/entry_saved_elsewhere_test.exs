@@ -309,7 +309,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       html = render(c.b)
       # First: a form that is still open gives B's pick to the next session
       for view <- [c.b, c.a], do: kill_live(view)
-      stop_session(ModuleSet, c.set.id)
 
       {a, _} = live_form(c.a_conn, c.path, "module_set_form")
       pick(a, c.hero)
@@ -319,22 +318,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
       b = reconnect(c, html)
       settle(b)
       b
-    end
-
-    # The session of the entry is gone, and with it what only it held. It stops
-    # by itself once its last editor has left, so it may be gone by now.
-    defp stop_session(schema, id) do
-      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(schema, id)) do
-        ref = Process.monitor(pid)
-
-        try do
-          GenServer.stop(pid)
-        catch
-          :exit, {:noproc, _} -> :ok
-        end
-
-        assert_receive {:DOWN, ^ref, _, _, _}
-      end
     end
 
     test "B's pick goes beside the ones A saved while B was away", c do
