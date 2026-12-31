@@ -1721,6 +1721,27 @@ defmodule Brando.EditSessionTest do
       assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id)) == nil
     end
 
+    test "a block that two working copies bring back is each one's own" do
+      put_test_env(EditSession, rescue_timeout: 500)
+
+      kept =
+        for content <- [nil, Ecto.UUID.generate()], _copy <- 1..2 do
+          open_site("tenant_acme_production")
+          EditSession.put_content({:ok, content})
+          ref = EditSession.copy_ref(%Brando.Pages.Page{id: 1}, 2, Ecto.UUID.generate())
+          Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
+          {editor, %{session: session}} = editor(ref)
+          send(editor, {:local, anchor("b", "In the copy")})
+          assert_receive {:edit_session, @field, %{kind: :op, origin: {^editor, _}}}
+          rows = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+          {:ok, _} = EditSession.rebase(session, @field, rows, :carry)
+          assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{kept: "b-kept" <> _ = kept}]}}
+          kept
+        end
+
+      assert length(Enum.uniq(kept)) == 4
+    end
+
     test "the starting process's site is part of the key and set in the session" do
       id = Ecto.UUID.generate()
 

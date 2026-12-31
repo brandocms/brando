@@ -1184,8 +1184,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp join_options(%{assigns: %{current_user: user} = assigns} = socket),
     do: [user_id: user.id, form: assigns[:named_form], read_only: read_only?(socket), private: copy?(socket)]
 
-  defp copy?(%{assigns: %{private_session: "copy-" <> _}}), do: true
-  defp copy?(_socket), do: false
+  defp copy?(%{assigns: assigns}), do: EditSession.copy?(assigns.private_session)
 
   # The replica is let go first, so the field never rejoins with what it showed.
   defp leave_session(%{assigns: %{edit_session: %Replica{session: session, monitor: monitor}}} = socket) do
@@ -2673,9 +2672,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # `SharedText.changed_since/3` for a block's input. In a working copy its editor is alone.
-  defp changed_since(%{assigns: %{private_session: "copy-" <> _}}, _uid, _path, _there, _shown), do: nil
+  defp changed_since(socket, uid, path, there, shown),
+    do: if(not copy?(socket), do: changed_in_entry(socket.assigns, uid, path, there, shown))
 
-  defp changed_since(%{assigns: %{block_ops: ops, current_user: user}}, uid, path, there, shown) do
+  defp changed_in_entry(%{block_ops: ops, current_user: user}, uid, path, there, shown) do
     value = if match?({:ok, _value}, there), do: elem(there, 1)
     path = if uid in ops.order, do: ["block" | path], else: path
     operations = Ops.marks(ops, uid)[Authors.address(path)] || []

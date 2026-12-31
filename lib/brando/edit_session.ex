@@ -192,6 +192,11 @@ defmodule Brando.EditSession do
   @spec copy_name(term(), term(), Ecto.UUID.t()) :: String.t()
   def copy_name(entry_id, user_id, id), do: "copy-#{entry_id}-#{user_id}-#{id}"
 
+  @doc "Whether what a session goes by, in `ref/3` or with the content it is of, is a working copy's."
+  @spec copy?(term()) :: boolean()
+  def copy?({name, _content}), do: copy?(name)
+  def copy?(name), do: match?("copy-" <> _, name)
+
   @doc "The session of `user_id`'s working copy `id` of an entry."
   @spec copy_ref(struct(), term(), Ecto.UUID.t()) :: ref()
   def copy_ref(%schema{id: entry_id}, user_id, id), do: ref(schema, copy_name(entry_id, user_id, id))
@@ -1428,8 +1433,10 @@ defmodule Brando.EditSession do
     |> then(&(group <> &1))
   end
 
-  defp copy_suffix({_prefix, _schema, "copy-" <> copy, _language}), do: "-" <> String.slice(copy, -36, 8)
-  defp copy_suffix(_key), do: ""
+  defp copy_suffix({_prefix, _schema, id, _language}) do
+    name = with {name, _content} <- id, do: name
+    if copy?(name), do: "-" <> String.slice(name, -36, 8), else: ""
+  end
 
   # The top-most block above `uid` (or `uid`) that the write removed.
   defp removed_top(%Ops{} = old, %Ops{} = new, uid) do
