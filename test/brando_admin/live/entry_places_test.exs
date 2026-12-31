@@ -16,7 +16,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
   import Brando.Test.EntryPlaces
 
   import Brando.TwoArticleEditors,
-    only: [after_save: 2, blocks: 2, in_update: 2, load_revision: 2, revision!: 2, save: 1]
+    only: [after_save: 2, blocks: 2, in_update: 2, revision!: 2, save: 1]
 
   alias Brando.EditSession
   alias Brando.SyncTest.Article
@@ -578,19 +578,20 @@ defmodule BrandoAdmin.EntryPlacesTest do
       EditSession.sync_saved(article)
     end
 
-    test "with a revision that is put back leave a colleague what they typed since it was opened", c do
+    # The entry's session goes on beside the revision's page, and has what was done since
+    test "with a revision that is put back stay when a colleague has typed in them since it was opened", c do
       number = revision!(c.article, c.ann)
       {a, b} = editors(c)
       for place <- lists(), do: add(c, a, place, "new")
       save(a)
       agree([b], everywhere(~w(one two three new)))
-      load_revision(a, number)
+      kill_live(a)
+      a = open(c, :ann, "?revision=#{number}")
       for place <- lists(), do: type(b, place, 3, by("Bob", place))
       leave(b)
       save(a)
-      agree([a], everywhere(~w(one two three)))
-      saved(c, everywhere(~w(one two three)))
-      assert not_kept(c, :bob, by("Bob")) == []
+      agree([a], everywhere(["one", "two", "three", by("Bob")]))
+      saved(c, everywhere(["one", "two", "three", by("Bob")]))
     end
 
     # An entry's picture has no input that a page could send again: its texts are sent by

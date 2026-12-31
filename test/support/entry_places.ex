@@ -147,8 +147,9 @@ defmodule Brando.Test.EntryPlaces do
 
   ## The browser
 
-  def open(c, who) do
-    {view, _html} = live_form(c.conns[who], "/admin/articles/update/#{c.article.id}/places", "article_form")
+  @doc "The entry's page, or with `query` that of a revision, for one of the two."
+  def open(c, who, query \\ "") do
+    {view, _html} = live_form(c.conns[who], "/admin/articles/update/#{c.article.id}/places#{query}", "article_form")
     await_selector(view, "[data-block-uid]")
     view
   end
