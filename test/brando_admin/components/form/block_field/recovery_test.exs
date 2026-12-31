@@ -875,6 +875,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [{nil, "40", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
     end
 
+    # The draft has the gallery it began too, without a picture in it
+    test "the first one of a gallery comes back when a colleague has taken it out", %{rows: rows} do
+      rows = List.update_at(rows, 0, &update_in(&1.block.refs, fn [ref] -> [%{ref | gallery: nil, gallery_id: nil}] end))
+      begun = %Gallery{config_target: "default", gallery_objects: [object(nil, 40, "Ann's")]}
+      ops = [{pictures(rows, nil, begun), by(@ann)}, {pictures(rows, begun, %{begun | gallery_objects: []}), by(@bob)}]
+      {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+      assert [{nil, "40", "Ann's"}] = shown(state)
+    end
+
     test "one that is taken out and picked again is the new one, whole", %{
       rows: rows,
       gallery: %{gallery_objects: saved} = gallery

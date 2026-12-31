@@ -893,7 +893,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   # Each field with where its parts go in the block `shown`, by the names the rows
   # have there, or `nil` when it has no place. What was typed first comes first: in
-  # a ref that was saved, in one somebody else took out since, and then the rest.
+  # a ref that was saved, in one somebody else took out since, and then the rest. What
+  # is in another field, a picture in a gallery that was begun, comes after that.
   defp placed(fields, shown) do
     # A block has a ref of a name once, unless the draft takes that out
     out = for %{"at" => ["refs"], "was" => was, "value" => value} <- fields, ref <- was -- List.wrap(value), do: ref
@@ -905,8 +906,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           into: %{},
           do: {{field, id}, twin}
 
+    in_another? = fn at -> Enum.any?(fields, &(&1["at"] != at and List.starts_with?(at, &1["at"]))) end
+    first? = &(&1["taken"] == true and not in_another?.(&1["at"]))
+
     fields
-    |> Enum.sort_by(&{&1["taken"] != true, not match?([["refs", "id", _id], _ | _], &1["at"])})
+    |> Enum.sort_by(&{not first?.(&1), not match?([["refs", "id", _id], _ | _], &1["at"])})
     |> Enum.map(&{&1, &1 |> as_listed() |> parts(shown, twins)})
   end
 
