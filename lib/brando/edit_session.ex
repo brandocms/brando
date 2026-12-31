@@ -458,7 +458,9 @@ defmodule Brando.EditSession do
   defp ask_to_seed(session, part) do
     GenServer.call(session, {:seed, part}, 30_000)
   catch
-    :exit, _ -> {:error, :no_session}
+    :exit, _ ->
+      GenServer.cast(session, {:not_seeded, self(), part})
+      {:error, :no_session}
   end
 
   @doc "`part` is there: the caller has brought it, as it was in a session that died."
@@ -1035,8 +1037,7 @@ defmodule Brando.EditSession do
     {:noreply, put_in(session.seeds[part], :done)}
   end
 
-  def handle_cast({:not_seeded, pid, part}, session),
-    do: {:noreply, %{session | seeds: Map.replace_lazy(session.seeds, part, &reassign_seed(&1, pid))}}
+  def handle_cast({:not_seeded, pid, part}, session), do: {:noreply, reassign_seed(session, part, pid)}
 
   def handle_cast({:received, pid, number}, session), do: {:noreply, Flush.received(session, pid, number)}
 
@@ -2191,18 +2192,27 @@ defmodule Brando.EditSession do
   end
 
   # It left before it was done
-  defp reassign_seeds_of(session, pid) do
-    %{session | seeds: Map.new(session.seeds, fn {part, seed} -> {part, reassign_seed(seed, pid)} end)}
+  defp reassign_seeds_of(session, pid),
+    do: Enum.reduce(session.seeds, session, fn {part, _seed}, session -> reassign_seed(session, part, pid) end)
+
+  # Whoever waits may have gone, or no longer ask
+  defp reassign_seed(session, part, pid) do
+    case session.seeds[part] do
+      {seeding, waiting} ->
+        waiting = Enum.filter(waiting, fn {waiting, _tag} -> waiting != pid and Process.alive?(waiting) end)
+        if seeding == pid, do: seed_next(session, part, waiting), else: put_in(session.seeds[part], {seeding, waiting})
+
+      _done_or_nobody ->
+        session
+    end
   end
 
-  defp reassign_seed({pid, []}, pid), do: nil
+  defp seed_next(session, part, []), do: put_in(session.seeds[part], nil)
 
-  defp reassign_seed({pid, [{next, _tag} = from | waiting]}, pid) do
+  defp seed_next(session, part, [{next, _tag} = from | waiting]) do
     GenServer.reply(from, :seed)
-    {next, waiting}
+    put_in(seeds(session, next, part).seeds[part], {next, waiting})
   end
-
-  defp reassign_seed(seed, _pid), do: seed
 
   defp maybe_schedule_stop(%{clients: clients, stop_timer: nil} = session) when map_size(clients) == 0 do
     token = make_ref()
