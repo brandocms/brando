@@ -123,33 +123,34 @@ defmodule Brando.EditSessionRejoin do
   def release(view), do: :sys.resume(view.pid)
 
   @doc """
-  Has `first` done before `then`, which `view` writes to the entry's session without
-  having heard of it.
+  Has `first`, somebody else's change, reach the entry's session before what `view`
+  writes to it in `then`, without having heard of the other.
   """
   def before_it_writes(view, entry, first, then) do
     session = session(entry)
     :sys.suspend(session)
     first.()
+    await_written(session, &(&1 != view.pid))
     writing = Task.async(then)
-    await_written(session, view.pid)
+    await_written(session, &(&1 == view.pid))
     :sys.resume(session)
     Task.await(writing)
   end
 
-  defp await_written(session, pid, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 5)) do
+  defp await_written(session, by?, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 5)) do
     {:messages, messages} = Process.info(session, :messages)
 
     written? =
       Enum.any?(messages, fn
-        {:"$gen_cast", {:op, ^pid, _, _, _, _}} -> true
-        {:"$gen_call", {^pid, _}, _} -> true
+        {:"$gen_cast", {:op, pid, _, _, _, _}} -> by?.(pid)
+        {:"$gen_call", {pid, _}, _} -> by?.(pid)
         _ -> false
       end)
 
     cond do
       written? -> :ok
       tries == 0 -> flunk("it wrote nothing")
-      true -> Process.sleep(5) && await_written(session, pid, tries - 1)
+      true -> Process.sleep(5) && await_written(session, by?, tries - 1)
     end
   end
 
