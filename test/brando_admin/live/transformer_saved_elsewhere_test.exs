@@ -1,9 +1,9 @@
 defmodule BrandoAdmin.TransformerSavedElsewhereTest do
   # Two editors in one entry with a transformer subform; A saves. B's
   # transformer takes the rows A saved, keeping B's own unsaved changes to
-  # them, so B's next save leaves A's rows as A saved them. Before, B's
-  # transformer kept the rows it loaded at mount, and B's save put them back:
-  # it deleted the rows A added and inserted again the rows A removed.
+  # them, so B's next save leaves A's rows as A saved them. The sequences of
+  # the rows themselves are in EmbeddedRowSequencesTest and
+  # AssociationRowSequencesTest: a transformer's rows are the form's.
   #
   # Each save is the browser's, as in TransformerSavesTest: a first
   # `save_form` collects the rows (and blocks), the second, with the token
@@ -56,12 +56,10 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     %{article: article, a_conn: conn, b_conn: other_conn}
   end
 
-  @forms %{
-    "with blocks" => {"/admin/articles/update/:id/transformer_rich_items", "article_form", "article"},
-    "without blocks" => {"/admin/albums/update/:id", "album_form", "album"}
-  }
+  @form {"/admin/articles/update/:id/transformer_rich_items", "article_form", "article"}
+  @without_blocks {"/admin/albums/update/:id", "album_form", "album"}
 
-  defp open(conn, article, kind, tab), do: open_tab(conn, article, Map.fetch!(@forms, kind), tab)
+  defp open(conn, article, tab, form \\ @form), do: open_tab(conn, article, form, tab)
 
   # The sticky UploadManager hands a finished upload to the transformer
   defp deliver_upload(%{view: view} = form, ref, asset) do
@@ -166,11 +164,11 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
 
   # B's connection drops; the reopened form has B's work, or offers it when
   # nobody else kept the session
-  defp reconnect_and_restore(form, conn, article, kind, tab) do
+  defp reconnect_and_restore(form, conn, article, tab) do
     drafts = drafts(form_assigns(form.view, form.id).current_user)
     assert [draft] = drafts
     kill_live(form.view)
-    form = open(conn, article, kind, tab)
+    form = open(conn, article, tab)
 
     if has_element?(form.view, "[data-testid=draft-notice]"),
       do: form |> form_target() |> render_hook("draft_restore", %{"id" => draft.id})
@@ -181,8 +179,8 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
 
   # B's other tab presses Edit here; the editing tab's browser answers with
   # what it has typed and not heard is stored
-  defp take_over(form, conn, article, kind, tab) do
-    {path, id, singular} = Map.fetch!(@forms, kind)
+  defp take_over(form, conn, article, tab) do
+    {path, id, singular} = @form
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
 
     {view, _} =
@@ -199,215 +197,91 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
   # B has taken A's save once its transformer shows the rows A saved
   defp await_taken(b, rows), do: await(fn -> shown(b) == rows end)
 
-  for kind <- ["with blocks", "without blocks"] do
-    describe "#{kind}, B with no unsaved change in the transformer" do
-      test "keeps a row A added, with its id", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
+  describe "B's edit restored from a draft" do
+    # What is restored is B's unsaved edit as any other: A's save of
+    # another field leaves it in B's row, and B's save writes it.
+    test "stays B's after A saves another field", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      set_field(b, dom_id_of(b, "A"), "label", "A, by B")
+      b = reconnect_and_restore(b, b_conn, article, "b")
+      [{"A", a_id}, {"B", b_id}, {"C", c_id}] = rows(article)
+      await_taken(b, [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}])
 
-        add_row(a, "D")
-        save(a)
-        saved = rows(article)
-        assert [{"A", _}, {"B", _}, {"C", _}, {"D", _}] = saved
+      save_title(a, article, "Saved by A")
+      await(fn -> form_title(b) == "Saved by A" end)
+      settle(b.view)
+      assert shown(b) == [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}]
 
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
-
-      test "leaves a row A removed gone", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-
-        remove_row(a, "B")
-        save(a)
-        saved = rows(article)
-        assert [{"A", _}, {"C", _}] = saved
-
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
-
-      test "keeps A's order and values", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-
-        set_field(a, dom_id_of(a, "A"), "label", "A, by A")
-        reorder(a, ["C", "A, by A", "B"])
-        save(a)
-        saved = rows(article)
-        assert [{"C", _}, {"A, by A", _}, {"B", _}] = saved
-
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
+      save_title(b, article, "Saved by B")
+      assert rows(article) == [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}]
     end
 
-    # The rows are the entry's: what both editors did to them is in both
-    # forms, and in whichever save comes first
-    describe "#{kind}, both editors changing the transformer's rows" do
-      test "keeps each editor's new row, and saves both", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(b, "From B")
-        await_taken(a, shown(b))
-        add_row(a, "From A")
-        await_taken(b, shown(a))
-        save(a)
+    test "brings back B's new row with its picture, and saves it once", %{b_conn: b_conn, article: article} do
+      b = open(b_conn, article, "b")
+      image = Factory.insert(:image, status: :processed)
+      add_row(b, "New")
+      pick_image(b, "New", image)
 
-        saved = rows(article)
-        assert [{"A", _}, {"B", _}, {"C", _}, {"From B", _}, {"From A", _}] = saved
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
+      b = reconnect_and_restore(b, b_conn, article, "b")
+      assert Enum.map(shown(b), &elem(&1, 0)) == ["A", "B", "C", "New"]
+      assert shown_cover(b, "New") == image.id
 
-      test "keeps B's edit and removal, A's new row, and drops the row A removed",
-           %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        set_field(b, dom_id_of(b, "A"), "label", "A, by B")
-        remove_row(b, "C")
-
-        remove_row(a, "B")
-        add_row(a, "From A")
-        save(a)
-        saved = rows(article)
-        assert [{"A, by B", _}, {"From A", _}] = saved
-
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
-
-      test "keeps B's order, with A's new row after the row it follows",
-           %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        reorder(b, ["C", "B", "A"])
-
-        await(fn -> Enum.map(shown(a), &elem(&1, 0)) == ["C", "B", "A"] end)
-        set_field(a, dom_id_of(a, "B"), "label", "B, by A")
-        add_row(a, "From A")
-        save(a)
-        saved = rows(article)
-        assert [{"C", _}, {"B, by A", _}, {"A", _}, {"From A", _}] = saved
-
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
-
-      # As a field both editors changed: the one who wrote it last has it
-      test "keeps the later value in a field both changed", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        set_field(a, dom_id_of(a, "A"), "label", "A, by A")
-        set_field(a, dom_id_of(a, "B"), "label", "B, by A")
-        await(fn -> Enum.map(shown(b), &elem(&1, 0)) == ["A, by A", "B, by A", "C"] end)
-        set_field(b, dom_id_of(b, "A, by A"), "label", "A, by B")
-
-        await_taken(a, shown(b))
-        save(a)
-        saved = rows(article)
-        assert [{"A, by B", _}, {"B, by A", _}, {"C", _}] = saved
-
-        await_taken(b, saved)
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-      end
+      save_title(b, article, "Saved by B")
+      save_title(b, article, "Saved again")
+      assert Enum.map(rows(article), &elem(&1, 0)) == ["A", "B", "C", "New"]
+      assert saved_cover(article, "New") == image.id
     end
-  end
 
-  for kind <- ["with blocks", "without blocks"] do
-    describe "#{kind}, B's edit restored from a draft" do
-      # What is restored is B's unsaved edit as any other: A's save of
-      # another field leaves it in B's row, and B's save writes it.
-      test "stays B's after A saves another field", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        set_field(b, dom_id_of(b, "A"), "label", "A, by B")
-        b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
-        [{"A", a_id}, {"B", b_id}, {"C", c_id}] = rows(article)
-        await_taken(b, [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}])
+    # The draft holds the removed row as B's removal: it is not a row after
+    # the restore, and B's save deletes it.
+    test "leaves out a row B removed, in their order", %{b_conn: b_conn, article: article} do
+      b = open(b_conn, article, "b")
+      [{"A", a_id}, {"B", b_id}, {"C", _}] = rows(article)
+      reorder(b, ["B", "C", "A"])
+      remove_row(b, "C")
 
-        save_title(a, article, "Saved by A")
-        await(fn -> form_title(b) == "Saved by A" end)
-        settle(b.view)
-        assert shown(b) == [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}]
+      b = reconnect_and_restore(b, b_conn, article, "b")
+      assert shown(b) == [{"B", b_id}, {"A", a_id}]
 
-        save_title(b, article, "Saved by B")
-        assert rows(article) == [{"A, by B", a_id}, {"B", b_id}, {"C", c_id}]
-      end
+      save_title(b, article, "Saved by B")
+      assert rows(article) == [{"B", b_id}, {"A", a_id}]
+    end
 
-      test "brings back B's new row with its picture, and saves it once", %{b_conn: b_conn, article: article} do
-        b = open(b_conn, article, unquote(kind), "b")
-        image = Factory.insert(:image, status: :processed)
-        add_row(b, "New")
-        pick_image(b, "New", image)
+    # The draft names a row another save has deleted since (#3807): the
+    # restore leaves it out, as that save did, and B's save neither fails
+    # nor writes it again.
+    test "leaves out a row deleted since", %{b_conn: b_conn, article: article} do
+      b = open(b_conn, article, "b")
+      [{"A", a_id}, {"B", b_id}, {"C", c_id}] = rows(article)
+      set_field(b, dom_id_of(b, "C"), "label", "C, by B")
+      Repo.delete!(Repo.get!(ArticleItem, c_id))
 
-        b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
-        assert Enum.map(shown(b), &elem(&1, 0)) == ["A", "B", "C", "New"]
-        assert shown_cover(b, "New") == image.id
+      b = reconnect_and_restore(b, b_conn, article, "b")
+      assert shown(b) == [{"A", a_id}, {"B", b_id}]
 
-        save_title(b, article, "Saved by B")
-        save_title(b, article, "Saved again")
-        assert Enum.map(rows(article), &elem(&1, 0)) == ["A", "B", "C", "New"]
-        assert saved_cover(article, "New") == image.id
-      end
+      save_title(b, article, "Saved by B")
+      assert rows(article) == [{"A", a_id}, {"B", b_id}]
+    end
 
-      # The draft holds the removed row as B's removal: it is not a row after
-      # the restore, and B's save deletes it.
-      test "leaves out a row B removed, in their order", %{b_conn: b_conn, article: article} do
-        b = open(b_conn, article, unquote(kind), "b")
-        [{"A", a_id}, {"B", b_id}, {"C", _}] = rows(article)
-        reorder(b, ["B", "C", "A"])
-        remove_row(b, "C")
+    test "a tab taking over leaves out a row B removed", %{b_conn: b_conn, article: article} do
+      b = open(b_conn, article, "b")
+      [{"A", a_id}, {"B", b_id}, {"C", _}] = rows(article)
+      reorder(b, ["B", "C", "A"])
+      remove_row(b, "C")
 
-        b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
-        assert shown(b) == [{"B", b_id}, {"A", a_id}]
+      other = take_over(b, b_conn, article, "b2")
+      assert shown(other) == [{"B", b_id}, {"A", a_id}]
 
-        save_title(b, article, "Saved by B")
-        assert rows(article) == [{"B", b_id}, {"A", a_id}]
-      end
-
-      # The draft names a row another save has deleted since (#3807): the
-      # restore leaves it out, as that save did, and B's save neither fails
-      # nor writes it again.
-      test "leaves out a row deleted since", %{b_conn: b_conn, article: article} do
-        b = open(b_conn, article, unquote(kind), "b")
-        [{"A", a_id}, {"B", b_id}, {"C", c_id}] = rows(article)
-        set_field(b, dom_id_of(b, "C"), "label", "C, by B")
-        Repo.delete!(Repo.get!(ArticleItem, c_id))
-
-        b = reconnect_and_restore(b, b_conn, article, unquote(kind), "b")
-        assert shown(b) == [{"A", a_id}, {"B", b_id}]
-
-        save_title(b, article, "Saved by B")
-        assert rows(article) == [{"A", a_id}, {"B", b_id}]
-      end
-
-      test "a tab taking over leaves out a row B removed", %{b_conn: b_conn, article: article} do
-        b = open(b_conn, article, unquote(kind), "b")
-        [{"A", a_id}, {"B", b_id}, {"C", _}] = rows(article)
-        reorder(b, ["B", "C", "A"])
-        remove_row(b, "C")
-
-        other = take_over(b, b_conn, article, unquote(kind), "b2")
-        assert shown(other) == [{"B", b_id}, {"A", a_id}]
-
-        save_title(other, article, "Saved by B")
-        assert rows(article) == [{"B", b_id}, {"A", a_id}]
-      end
+      save_title(other, article, "Saved by B")
+      assert rows(article) == [{"B", b_id}, {"A", a_id}]
     end
   end
 
   describe "B replacing the file of a row A removed" do
     test "stops the upload, and the file that lands adds no row", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-      a = open(a_conn, article, "without blocks", "a")
-      b = open(b_conn, article, "without blocks", "b")
+      a = open(a_conn, article, "a", @without_blocks)
+      b = open(b_conn, article, "b", @without_blocks)
       file = %{"ref" => "tf-replaceb", "filename" => "new.jpg", "size" => 10, "kind" => "image"}
       b |> transformer_target() |> render_hook("register_replacement", %{"dom_id" => dom_id_of(b, "B"), "file" => file})
 
@@ -427,214 +301,210 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     end
   end
 
-  for kind <- ["with blocks", "without blocks"] do
-    describe "#{kind}, A saving another field" do
-      # A redraw would wipe what the browser put on B's cards (a drag in
-      # progress, a drop highlight).
-      test "leaves B's listing as it is drawn", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        image = Factory.insert(:image)
+  describe "A saving another field" do
+    # A redraw would wipe what the browser put on B's cards (a drag in
+    # progress, a drop highlight).
+    test "leaves B's listing as it is drawn", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      image = Factory.insert(:image)
 
-        Repo.update_all(from(i in ArticleItem, where: i.article_id == ^article.id and i.label == "B"),
-          set: [cover_id: image.id]
-        )
+      Repo.update_all(from(i in ArticleItem, where: i.article_id == ^article.id and i.label == "B"),
+        set: [cover_id: image.id]
+      )
 
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        set_field(b, dom_id_of(b, "A"), "label", "A, by B")
-        settle(b.view)
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      set_field(b, dom_id_of(b, "A"), "label", "A, by B")
+      settle(b.view)
 
-        streams =
-          watch_streams(b, fn ->
-            save_title(a, article, "Saved by A")
-            await(fn -> form_title(b) == "Saved by A" end)
-          end)
+      streams =
+        watch_streams(b, fn ->
+          save_title(a, article, "Saved by A")
+          await(fn -> form_title(b) == "Saved by A" end)
+        end)
 
-        assert Enum.filter(streams, &drawn?/1) == []
-        assert Enum.map(shown(b), &elem(&1, 0)) == ["A, by B", "B", "C"]
-        assert Enum.map(transformer(b).items, &(&1.assets.cover && &1.assets.cover.id)) == [nil, image.id, nil]
-      end
+      assert Enum.filter(streams, &drawn?/1) == []
+      assert Enum.map(shown(b), &elem(&1, 0)) == ["A, by B", "B", "C"]
+      assert Enum.map(transformer(b).items, &(&1.assets.cover && &1.assets.cover.id)) == [nil, image.id, nil]
     end
   end
 
-  for kind <- ["with blocks", "without blocks"] do
-    describe "#{kind}, A saving inside B's save" do
-      # A's save lands after B's form collected its rows and before it
-      # writes them: B's rows read back after its save hold A's row too.
-      # B's own new row is B's saved row once, and A's row is B's to keep,
-      # not a row B removed.
-      test "keeps A's new row through B's saves, and B's new row once",
-           %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(b, "From B")
-        add_row(a, "From A")
+  describe "A saving inside B's save" do
+    # A's save lands after B's form collected its rows and before it
+    # writes them: B's rows read back after its save hold A's row too.
+    # B's own new row is B's saved row once, and A's row is B's to keep,
+    # not a row B removed.
+    test "keeps A's new row through B's saves, and B's new row once",
+         %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      add_row(b, "From B")
+      await(fn -> List.last(Enum.map(shown(a), &elem(&1, 0))) == "From B" end)
+      add_row(a, "From A")
 
-        token = collect(b)
-        save(a)
-        write(b, token)
+      token = collect(b)
+      save(a)
+      write(b, token)
 
-        saved = Enum.sort(rows(article))
-        assert [{"A", _}, {"B", _}, {"C", _}, {"From A", _}, {"From B", _}] = saved
+      saved = Enum.sort(rows(article))
+      assert [{"A", _}, {"B", _}, {"C", _}, {"From A", _}, {"From B", _}] = saved
 
-        save_title(b, article, "Saved by B")
-        assert Enum.sort(rows(article)) == saved
-        assert Enum.sort(shown(b)) == saved
-      end
+      save_title(b, article, "Saved by B")
+      assert Enum.sort(rows(article)) == saved
+      assert Enum.sort(shown(b)) == saved
+    end
 
-      # Every row B shows is saved after its write: B's form has nothing
-      # left to recover.
-      test "leaves B's form without unsaved changes", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(b, "From B")
-        add_row(a, "From A")
+    # Every row B shows is saved after its write: B's form has nothing
+    # left to recover.
+    test "leaves B's form without unsaved changes", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      add_row(b, "From B")
+      await(fn -> List.last(Enum.map(shown(a), &elem(&1, 0))) == "From B" end)
+      add_row(a, "From A")
 
-        token = collect(b)
-        save(a)
-        write(b, token)
+      token = collect(b)
+      save(a)
+      write(b, token)
 
-        assert Enum.sort(shown(b)) == Enum.sort(rows(article))
-        assert drafts(form_assigns(b.view, b.id).current_user) == []
-        await(fn -> b.view |> render() |> String.contains?(~s(draft-save-state" data-state="clean")) end)
-      end
+      assert Enum.sort(shown(b)) == Enum.sort(rows(article))
+      assert drafts(form_assigns(b.view, b.id).current_user) == []
+      await(fn -> b.view |> render() |> String.contains?(~s(draft-save-state" data-state="clean")) end)
+    end
 
-      # The write takes the rows there are when it runs
-      test "saves a row B added after collecting", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(a, "From A")
+    # The write takes the rows there are when it runs
+    test "saves a row B added after collecting", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      add_row(a, "From A")
 
-        token = collect(b)
-        save(a)
-        add_row(b, "From B")
-        write(b, token)
+      token = collect(b)
+      save(a)
+      add_row(b, "From B")
+      write(b, token)
 
-        saved = rows(article)
-        assert [{"A", _}, {"B", _}, {"C", _}, {"From A", _}, {"From B", _}] = saved
-        assert shown(b) == saved
-      end
+      saved = rows(article)
+      assert [{"A", _}, {"B", _}, {"C", _}, {"From A", _}, {"From B", _}] = saved
+      assert shown(b) == saved
+    end
 
-      # A changes a row B holds and doesn't change: B's write leaves A's
-      # value, and B's form shows it, not the value B collected.
-      test "shows A's value in a row B didn't change", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(b, "From B")
-        set_field(a, dom_id_of(a, "A"), "label", "A, by A")
+    # A changes a row B holds and doesn't change: B's write leaves A's
+    # value, and B's form shows it, not the value B collected.
+    test "shows A's value in a row B didn't change", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      add_row(b, "From B")
+      set_field(a, dom_id_of(a, "A"), "label", "A, by A")
 
-        token = collect(b)
-        save(a)
-        write(b, token)
+      token = collect(b)
+      save(a)
+      write(b, token)
 
-        saved = rows(article)
-        assert [{"A, by A", _}, {"B", _}, {"C", _}, {"From B", _}] = saved
-        assert shown(b) == saved
+      saved = rows(article)
+      assert [{"A, by A", _}, {"B", _}, {"C", _}, {"From B", _}] = saved
+      assert shown(b) == saved
 
-        save_title(b, article, "Saved by B")
-        assert rows(article) == saved
-        assert shown(b) == saved
-      end
+      save_title(b, article, "Saved by B")
+      assert rows(article) == saved
+      assert shown(b) == saved
+    end
 
-      test "leaves a row B removed gone, and A's new row in B's form once",
-           %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        remove_row(b, "C")
-        add_row(a, "From A")
+    test "leaves a row B removed gone, and A's new row in B's form once",
+         %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      remove_row(b, "C")
+      add_row(a, "From A")
 
-        token = collect(b)
-        save(a)
-        write(b, token)
+      token = collect(b)
+      save(a)
+      write(b, token)
 
-        saved = Enum.sort(rows(article))
-        assert [{"A", _}, {"B", _}, {"From A", _}] = saved
-        assert Enum.sort(shown(b)) == saved
+      saved = Enum.sort(rows(article))
+      assert [{"A", _}, {"B", _}, {"From A", _}] = saved
+      assert Enum.sort(shown(b)) == saved
 
-        save_title(b, article, "Saved by B")
-        assert Enum.sort(rows(article)) == saved
-        assert Enum.sort(shown(b)) == saved
-      end
+      save_title(b, article, "Saved by B")
+      assert Enum.sort(rows(article)) == saved
+      assert Enum.sort(shown(b)) == saved
+    end
 
-      # A's image in a row B didn't change is the row's: B's card and its
-      # next save show it, not the image B collected.
-      test "shows the image A put on a row B didn't change", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        image = Factory.insert(:image)
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(b, "From B")
+    # A's image in a row B didn't change is the row's: B's card and its
+    # next save show it, not the image B collected.
+    test "shows the image A put on a row B didn't change", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      image = Factory.insert(:image)
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      add_row(b, "From B")
 
-        token = collect(b)
-        pick_image(a, "B", image)
-        save(a)
-        write(b, token)
+      token = collect(b)
+      pick_image(a, "B", image)
+      save(a)
+      write(b, token)
 
-        assert saved_cover(article, "B") == image.id
-        assert shown_cover(b, "B") == image.id
+      assert saved_cover(article, "B") == image.id
+      assert shown_cover(b, "B") == image.id
 
-        save_title(b, article, "Saved by B")
-        assert saved_cover(article, "B") == image.id
-        assert shown_cover(b, "B") == image.id
-      end
+      save_title(b, article, "Saved by B")
+      assert saved_cover(article, "B") == image.id
+      assert shown_cover(b, "B") == image.id
+    end
 
-      # B picks an image after its form asked for the blocks: the write has it
-      test "keeps the image B picked after collecting", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        [image, own] = Factory.insert_list(2, :image)
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
+    # B picks an image after its form asked for the blocks: the write has it
+    test "keeps the image B picked after collecting", %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      [image, own] = Factory.insert_list(2, :image)
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
 
-        token = collect(b)
-        pick_image(a, "B", image)
-        save(a)
-        pick_image(b, "B", own)
-        write(b, token)
+      token = collect(b)
+      pick_image(a, "B", image)
+      save(a)
+      pick_image(b, "B", own)
+      write(b, token)
 
-        assert saved_cover(article, "B") == own.id
-        assert shown_cover(b, "B") == own.id
+      assert saved_cover(article, "B") == own.id
+      assert shown_cover(b, "B") == own.id
 
-        save_title(b, article, "Saved by B")
-        assert saved_cover(article, "B") == own.id
-        assert shown_cover(b, "B") == own.id
-      end
+      save_title(b, article, "Saved by B")
+      assert saved_cover(article, "B") == own.id
+      assert shown_cover(b, "B") == own.id
+    end
 
-      test "drops a row A removed that B held and didn't change",
-           %{a_conn: a_conn, b_conn: b_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        b = open(b_conn, article, unquote(kind), "b")
-        add_row(b, "From B")
-        remove_row(a, "B")
+    test "drops a row A removed that B held and didn't change",
+         %{a_conn: a_conn, b_conn: b_conn, article: article} do
+      a = open(a_conn, article, "a")
+      b = open(b_conn, article, "b")
+      add_row(b, "From B")
+      remove_row(a, "B")
 
-        token = collect(b)
-        save(a)
-        write(b, token)
+      token = collect(b)
+      save(a)
+      write(b, token)
 
-        saved = Enum.sort(rows(article))
-        assert [{"A", _}, {"C", _}, {"From B", _}] = saved
-        assert Enum.sort(shown(b)) == saved
+      saved = Enum.sort(rows(article))
+      assert [{"A", _}, {"C", _}, {"From B", _}] = saved
+      assert Enum.sort(shown(b)) == saved
 
-        save_title(b, article, "Saved by B")
-        assert Enum.sort(rows(article)) == saved
-        assert Enum.sort(shown(b)) == saved
-      end
+      save_title(b, article, "Saved by B")
+      assert Enum.sort(rows(article)) == saved
+      assert Enum.sort(shown(b)) == saved
     end
   end
 
-  for kind <- ["with blocks", "without blocks"] do
-    describe "#{kind}, one editor saving" do
-      # A redraw drops what the browser put on a card (a drag in progress, a
-      # drop highlight): a row's card is drawn again only when it was new.
-      test "draws again only the card of the row it added", %{a_conn: a_conn, article: article} do
-        a = open(a_conn, article, unquote(kind), "a")
-        set_field(a, dom_id_of(a, "A"), "label", "A, by A")
-        new = add_row(a, "D")
-        settle(a.view)
-        assert redrawn(a, fn -> save(a) end) == [new]
+  describe "one editor saving" do
+    # A redraw drops what the browser put on a card (a drag in progress, a
+    # drop highlight): a row's card is drawn again only when it was new.
+    test "draws again only the card of the row it added", %{a_conn: a_conn, article: article} do
+      a = open(a_conn, article, "a")
+      set_field(a, dom_id_of(a, "A"), "label", "A, by A")
+      new = add_row(a, "D")
+      settle(a.view)
+      assert redrawn(a, fn -> save(a) end) == [new]
 
-        reorder(a, ["C", "A, by A", "B", "D"])
-        remove_row(a, "B")
-        settle(a.view)
-        assert redrawn(a, fn -> save(a) end) == []
-        assert Enum.map(rows(article), &elem(&1, 0)) == ["C", "A, by A", "D"]
-      end
+      reorder(a, ["C", "A, by A", "B", "D"])
+      remove_row(a, "B")
+      settle(a.view)
+      assert redrawn(a, fn -> save(a) end) == []
+      assert Enum.map(rows(article), &elem(&1, 0)) == ["C", "A, by A", "D"]
     end
   end
 
@@ -642,8 +512,8 @@ defmodule BrandoAdmin.TransformerSavedElsewhereTest do
     # A value B saved stays in the item's changes after the save; A's later
     # change to it is not B's to undo.
     test "does not undo A's later change to it", %{a_conn: a_conn, b_conn: b_conn, article: article} do
-      a = open(a_conn, article, "without blocks", "a")
-      b = open(b_conn, article, "without blocks", "b")
+      a = open(a_conn, article, "a", @without_blocks)
+      b = open(b_conn, article, "b", @without_blocks)
 
       set_field(b, dom_id_of(b, "A"), "label", "A, by B")
       save(b)

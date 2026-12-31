@@ -27,6 +27,11 @@ trace when the failure is CI-only; a different local failure is not confirmation
 Do not repair a test by hiding errors, skipping its assertion when the control is
 missing, forcing a click through an overlay, or increasing retries.
 
+What the fixture (`test-support/setupAuth.js`) takes out of the pointer's way in
+every page is not such an overlay: the admin's toasts, and in a preview the site's
+fixed header, which a short page can't scroll out from under. Point at the content
+of a preview with `clickPreviewContent`, whatever its place.
+
 ## Wait for the result the next action needs
 
 E2E pages move nothing: CSS motion is cut to 1ms and `prefersReducedMotion()`

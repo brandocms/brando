@@ -35,6 +35,16 @@ async function buildUserPage(browser, userAgentString, email) {
     else document.addEventListener('DOMContentLoaded', inject)
   })
 
+  // The site's page has a fixed header, which slides in over the top of what a
+  // preview shows. A page as short as those of the tests can't scroll out from
+  // under it, so in a preview the pointer goes through it.
+  await context.addInitScript(() => {
+    if (location.pathname !== '/__livepreview') return
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('header[data-nav], header[data-nav] * { pointer-events: none !important; }')
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+  })
+
   const page = await context.newPage()
   return { context, page }
 }

@@ -35,7 +35,7 @@ defmodule BrandoAdmin.RowEditCostTest do
     for _ <- 1..2 do
       conn = log_in_user(Phoenix.ConnTest.build_conn(), Users.insert_user(role: :superuser))
       {view, _} = live_form(conn, "/admin/tours/update/#{entry.id}", "tour_form")
-      for told <- [view | live_children(view)], do: :sys.replace_state(told.pid, &leave_news/1)
+      :sys.replace_state(view.pid, &leave_news/1)
       view
     end
   end
@@ -45,9 +45,7 @@ defmodule BrandoAdmin.RowEditCostTest do
     state
   end
 
-  # LiveViewTest's own parser reads a page this long 20 times as fast
-  defp params(view),
-    do: view |> render() |> LazyHTML.from_document() |> LazyHTML.query(@form) |> LazyHTML.to_tree() |> form_params(@form)
+  defp params(view), do: view |> render() |> form_params(@form)
 
   defp labels(view), do: for(row <- FormRows.rows(params(view)["tour"], "stops"), do: row["label"])
 

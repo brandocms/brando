@@ -49,7 +49,7 @@ defmodule Brando.Test.ScopedEnv do
           [:collaborative_text, :form_load_gate, :translation_apply_gate, :ai_blocks_collect_ms] ++
           [:site_frontends, :default_site_frontend, :page_html_module, :media_url, :villain_query_cache] ++
           [:mailer, :"Elixir.Brando.Mailer", :"Elixir.Brando.Forms", :"Elixir.Brando.FrontendEdit"] ++
-          [:store_entry_documents]
+          [:store_entry_documents, :form_page_alone]
 
   @doc "The keys `put/2` takes."
   @spec keys() :: [atom()]

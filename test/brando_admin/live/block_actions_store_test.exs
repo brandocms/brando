@@ -5,6 +5,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2, rows: 1]
+  import Brando.Test.Combinations
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
@@ -905,8 +906,8 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   # Typed on through a save: the page sends the block as it was before the save
   # gave its rows ids, once or more, and then as it is after
-  for level <- [:root, :child], times <- [1, 2] do
-    @tag level: level, times: times
+  for {[level, times], more?} <- combinations([[:root, :child], [1, 2]]) do
+    @tag level: level, times: times, every_combination: more?
     test "a new #{level} typed in all through its first save keeps one of each ref (#{times} sent before)", c do
       view = open(c)
       list = if c.level == :root, do: ".blocks-content", else: "#block-#{c.uids.box}"
@@ -971,8 +972,8 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   # The page sends the block with the refs it had, once before it hears that one
   # is gone and once after
-  for level <- [:root, :child], by <- [:editor, :colleague, :colleague_who_saved] do
-    @tag level: level, by: by, shared: true
+  for {[level, by], more?} <- combinations([[:root, :child], [:editor, :colleague, :colleague_who_saved]]) do
+    @tag level: level, by: by, shared: true, every_combination: more?
     test "a ref its module dropped stays away from a #{level} once it is reset by the #{by}", c do
       %{uid: uid, module: module} = sometimes!(c, c.level == :child)
       view = open(c)
@@ -996,8 +997,8 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
-  for level <- [:root, :child], shared <- [true, false] do
-    @tag level: level, shared: shared
+  for {[level, shared], more?} <- combinations([[:root, :child], [true, false]]) do
+    @tag level: level, shared: shared, every_combination: more?
     test "refs taken from the module again are a #{level}'s own, shared text #{if shared, do: "on", else: "off"}", c do
       refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "More"}})]
       module = Fixtures.module!(c.current_user, "Two texts", "{% ref refs.body %}{% ref refs.more %}", refs: refs)
@@ -1031,8 +1032,8 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     end
   end
 
-  for level <- [:root, :child], event <- ["reset_refs", "fetch_missing_refs"] do
-    @tag level: level, event: event
+  for {[level, event], more?} <- combinations([[:root, :child], ["reset_refs", "fetch_missing_refs"]]) do
+    @tag level: level, event: event, every_combination: more?
     test "a #{level} has each ref once when two editors ask for #{event} at once", c do
       refs = [body_ref(), Fixtures.ref("more", %{type: "text", data: %{text: "More"}})]
       module = Fixtures.module!(c.current_user, "Two texts", "{% ref refs.body %}{% ref refs.more %}", refs: refs)

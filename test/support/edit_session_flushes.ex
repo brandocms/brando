@@ -61,17 +61,27 @@ defmodule Brando.Test.EditSessionFlushes do
 
   @doc "Ends the sessions that `test` or a view of its own has joined."
   def stop(test) do
-    for pid <- sessions(test) do
-      monitor = Process.monitor(pid)
-
-      receive do
-        {:DOWN, ^monitor, _, _, _} -> :ok
-      after
-        2_000 -> Process.exit(pid, :kill)
-      end
-    end
-
+    for pid <- sessions(test), do: await_end(pid, Process.monitor(pid), 100)
     :ok
+  end
+
+  defp await_end(pid, _monitor, 0), do: Process.exit(pid, :kill)
+
+  defp await_end(pid, monitor, tries) do
+    receive do
+      {:DOWN, ^monitor, _, _, _} -> :ok
+    after
+      20 ->
+        # It has stored their work, and waits for its last editor to come back
+        with %{stop_timer: {token, _}} <- state(pid), do: send(pid, {:stop_if_idle, token})
+        await_end(pid, monitor, tries - 1)
+    end
+  end
+
+  defp state(pid) do
+    :sys.get_state(pid, 20)
+  catch
+    :exit, _ -> nil
   end
 
   defp joined_by?(pid, test) do

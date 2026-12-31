@@ -18,6 +18,7 @@ defmodule Brando.TwoArticleEditors do
   alias Brando.ProposalFixtures
   alias Brando.Repo
   alias Brando.SyncTest.Article
+  alias Brando.TransformerForms
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -290,7 +291,7 @@ defmodule Brando.TwoArticleEditors do
   @doc "Loads a revision as a working copy, from the revisions drawer."
   def load_revision(view, number) do
     drawer(view, "select_revision", %{"revision" => number})
-    await(fn -> render(view) =~ ~r/draft-save-state" data-state="(dirty|saving|saved)"/ end)
+    await(fn -> TransformerForms.form_assigns(view, "article_form").working_copy == number end)
     settle(view)
   end
 

@@ -16,8 +16,15 @@ defmodule Brando.Test.GatedSuites do
   (`.github/scripts/gated-suites-needed.sh`) and on every push to `main`.
 
   The suites are excluded by their files' path, matched against the `:file`
-  tag every test carries, so no test file needs a tag of its own. When it
-  excludes any of their tests, the run ends with one line that says how many
+  tag every test carries, so no test file needs a tag of its own.
+
+  It also leaves out the tests tagged `every_combination: true`, further
+  combinations of settings that the same test has run with
+  (`Brando.Test.Combinations`), also in a file the command line names. A run
+  includes those with `mix test --include every_combination`, and with
+  `--failed` or `--stale`.
+
+  When any of these are left out, the run ends with a line that says how many
   and how to run them.
   """
 
@@ -25,34 +32,32 @@ defmodule Brando.Test.GatedSuites do
 
   @doc """
   Excludes each suite the command line (`System.argv/0`) does not name, unless
-  the run includes `gated`. Call it from `test_helper.exs`: Mix has
-  configured ExUnit from the command line by then.
+  the run includes `gated`, and the further combinations. Call it from
+  `test_helper.exs`: Mix has configured ExUnit from the command line by then.
   """
   @spec configure([String.t()]) :: :ok
   def configure(argv \\ System.argv()) do
-    case left_out(argv, ExUnit.configuration()[:include] || []) do
-      [] ->
-        :ok
+    # --failed and --stale already narrow the run to the tests they choose
+    if not Enum.any?(argv, &(&1 in ["--failed", "--stale"])) do
+      suites = left_out(argv, ExUnit.configuration()[:include] || [])
+      pattern = ~r/^#{Regex.escape(File.cwd!())}\/(#{Enum.map_join(suites, "|", &Regex.escape/1)})\//
+      :persistent_term.put(__MODULE__, suites)
 
-      suites ->
-        pattern = ~r/^#{Regex.escape(File.cwd!())}\/(#{Enum.map_join(suites, "|", &Regex.escape/1)})\//
-        :persistent_term.put(__MODULE__, %{suites: suites, pattern: pattern})
+      ExUnit.configure(
+        exclude: [every_combination: true] ++ if(suites == [], do: [], else: [file: pattern]),
+        formatters: ExUnit.configuration()[:formatters] ++ [__MODULE__.Count]
+      )
 
-        ExUnit.configure(
-          exclude: [file: pattern],
-          formatters: ExUnit.configuration()[:formatters] ++ [__MODULE__.Count]
-        )
-
-        ExUnit.after_suite(fn _result -> report() end)
+      ExUnit.after_suite(fn _result -> report() end)
     end
+
+    :ok
   end
 
   @doc false
   @spec left_out([String.t()], list()) :: [String.t()]
   def left_out(argv, include) do
-    # --failed and --stale already narrow the run to the tests they choose
-    if Enum.any?(include, &(&1 == :gated or match?({:gated, _}, &1))) or
-         Enum.any?(argv, &(&1 in ["--failed", "--stale"])) do
+    if Enum.any?(include, &(&1 == :gated or match?({:gated, _}, &1))) do
       []
     else
       named = for arg <- argv, do: Path.expand(String.replace(arg, ~r/(:\d+)+$/, ""))
@@ -63,36 +68,37 @@ defmodule Brando.Test.GatedSuites do
   defp inside?(path, dir), do: path == dir or String.starts_with?(path, dir <> "/")
 
   defp report do
-    %{suites: suites} = :persistent_term.get(__MODULE__)
+    count = :persistent_term.get({__MODULE__, :count}, %{})
 
-    case :persistent_term.get({__MODULE__, :count}, 0) do
-      0 ->
-        :ok
+    if gated = count["file"] do
+      IO.puts(
+        "Left out #{gated} tests of #{Enum.join(:persistent_term.get(__MODULE__), " and ")} (the installer and " <>
+          "upgrade-replay suites). Run them with `mix test --include gated`, or name their files or directories " <>
+          "(CONTRIBUTING.md says when they are needed)."
+      )
+    end
 
-      count ->
-        IO.puts(
-          "Left out #{count} tests of #{Enum.join(suites, " and ")} (the installer and upgrade-replay suites). " <>
-            "Run them with `mix test --include gated`, or name their files or directories " <>
-            "(CONTRIBUTING.md says when they are needed)."
-        )
+    if combinations = count["every_combination"] do
+      IO.puts(
+        "Left out #{combinations} further combinations of the settings that tests here ran with. " <>
+          "Run them with `mix test --include every_combination`, as a weekly workflow does."
+      )
     end
   end
 
   defmodule Count do
     @moduledoc false
-    # An ExUnit formatter that counts the tests the path filter excluded. The
+    # An ExUnit formatter that counts the tests the filters above excluded. The
     # after_suite callback reads the count: ExUnit stops the formatters, after
     # they handled every event, before it calls the callbacks.
     use GenServer
 
     @impl true
-    def init(_opts), do: {:ok, 0}
+    def init(_opts), do: {:ok, %{}}
 
     @impl true
-    def handle_cast({:test_finished, %ExUnit.Test{state: {:excluded, _}, tags: %{file: file}}}, count) do
-      %{pattern: pattern} = :persistent_term.get(Brando.Test.GatedSuites)
-      {:noreply, if(file =~ pattern, do: count + 1, else: count)}
-    end
+    def handle_cast({:test_finished, %ExUnit.Test{state: {:excluded, "due to " <> filter}}}, count),
+      do: {:noreply, Map.update(count, String.replace_suffix(filter, " filter", ""), 1, &(&1 + 1))}
 
     def handle_cast({:suite_finished, _times}, count) do
       :persistent_term.put({Brando.Test.GatedSuites, :count}, count)

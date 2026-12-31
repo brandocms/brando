@@ -8,6 +8,8 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
 
   @moduletag :capture_log
 
+  import Brando.Test.Combinations
+
   import Brando.TransformerForms,
     only: [add_row: 2, await: 1, open_tab: 4, save: 1, save: 2, transformer: 1, transformer_target: 1]
 
@@ -102,8 +104,8 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
   end
 
   describe "a card saved for the first time while a file replaces its asset" do
-    for saver <- [:a, :b], kind <- [:image, :video], again? <- [false, true] do
-      @tag saver: saver, kind: kind, again?: again?
+    for {[saver, kind, again?], more?} <- combinations([[:a, :b], [:image, :video], [false, true]]) do
+      @tag saver: saver, kind: kind, again?: again?, every_combination: more?
       test "gets the #{kind} when it lands, saved by #{saver}#{if again?, do: ", in a form mounted again"}", c do
         [a, b] = [open(c.a_conn, c.article, "a"), open(c.b_conn, c.article, "b")]
         add_row(a, "New")
@@ -223,8 +225,8 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
   describe "a file for a card that has been changed" do
     @changed "The upload is in the library. Its card was changed while it uploaded, so it was not added to the form."
 
-    for kind <- [:image, :video], chosen <- [:another, :nothing] do
-      @tag kind: kind, chosen: chosen
+    for {[kind, chosen], more?} <- combinations([[:image, :video], [:another, :nothing]]) do
+      @tag kind: kind, chosen: chosen, every_combination: more?
       test "to #{chosen}, by a colleague, stays in the library as the #{kind} it is, and says so", c do
         [a, b] = [open(c.a_conn, c.article, "a"), open(c.b_conn, c.article, "b")]
         key = replace(a, "A", "tf-a", to_string(c.kind))
@@ -252,7 +254,7 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
         ends_with(c, [a, b], rows)
       end
 
-      @tag kind: kind, chosen: chosen
+      @tag kind: kind, chosen: chosen, every_combination: more?
       test "to #{chosen}, by its own editor, was given up then: the #{kind} changes nothing", c do
         a = open(c.a_conn, c.article, "a")
         key = replace(a, "A", "tf-a", to_string(c.kind))
@@ -383,7 +385,7 @@ defmodule BrandoAdmin.TransformerUploadStatesTest do
 
   describe "files dropped together" do
     for order <- [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], together? <- [true, false] do
-      @tag order: order, together?: together?
+      @tag order: order, together?: together?, every_combination: order != [1, 2, 0]
       test "are rows in the order they were dropped, landing #{inspect(order)}#{if together?, do: " at once"}", c do
         a = open(c.a_conn, c.article, "a")
         refs = for name <- ~w(a b c), do: "tf-#{name}"
