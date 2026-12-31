@@ -27,6 +27,12 @@ defmodule BrandoAdmin.LateRejoinTest do
     let_in(refusing)
   end
 
+  # The session ends, as nobody else is in it
+  defp leave(view, article) do
+    GenServer.stop(view.pid)
+    await(fn -> EditSession.whereis(EditSession.ref_for(article)) == nil end)
+  end
+
   # A save that finds the field closed, and can't get it in either
   defp try_in_vain(c) do
     kept_out = keep_out(EditSession.ref_for(c.article))
@@ -73,8 +79,7 @@ defmodule BrandoAdmin.LateRejoinTest do
     save(c.b)
     type(c.b, "two", "<p>Bob's second</p>")
     save(c.b)
-    GenServer.stop(c.b.pid)
-    kill_session(c.article)
+    leave(c.b, c.article)
 
     save(c.a)
 
@@ -102,8 +107,7 @@ defmodule BrandoAdmin.LateRejoinTest do
     save(c.b)
     type(c.b, "two", "<p>Bob's second</p>")
     save(c.b)
-    GenServer.stop(c.b.pid)
-    kill_session(c.article)
+    leave(c.b, c.article)
 
     try_in_vain(c)
     save(c.a)
@@ -194,7 +198,9 @@ defmodule BrandoAdmin.LateRejoinTest do
       hold(c.a)
       kill_session(c.article)
       other = viewer || open(conn, c.article)
-      await_joined(other, c.article)
+      # The form joins first, and its blocks after it
+      session = await_joined(other, c.article)
+      await(fn -> match?({:ok, _}, EditSession.fetch(session, :blocks)) end)
       assert unsaved(c.article, "two") == []
 
       release(c.a)
