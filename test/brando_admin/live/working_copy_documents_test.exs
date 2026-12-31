@@ -641,9 +641,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp document(w, :entry), do: put_parts(w.saved, Map.new(w.ops, fn {part, op} -> {part, op.value} end))
 
   defp document(w, copy) do
-    %{own: own, before: before} = w.copies[copy]
+    %{own: own, before: before, moved?: moved?} = w.copies[copy]
     document = put_parts(w.saved, own)
-    moved? = before.order != w.saved.order and before.order != document.order
+    moved? = moved? and before.order != document.order
     if moved? or List.keymember?(w.copies[copy].perhaps, :order, 0), do: %{document | order: nil}, else: document
   end
 
@@ -761,7 +761,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     if edits?(tab, "#{w.c.form}_form") do
       {number, revision} = revision(w, n)
       seen = seen(w, w.shows[who])
-      copy = %{number: number, own: diff(w.saved, revision), before: w.saved, seen: seen, over?: false, sure?: true}
+      copy = %{number: number, own: diff(w.saved, revision), before: w.saved, moved?: false, seen: seen}
+      copy = Map.merge(copy, %{over?: false, sure?: true})
+      # Blocks with one text are called in the order the revision has them
+      Process.put(:names, Enum.uniq((revision.order || []) ++ Process.get(:names)))
       tab = to_revision(tab, number)
       %{"copy" => id} = address(tab)
       w = put_in(w.copies[{:copy, w.n}], Map.merge(copy, %{id: id, typed?: false, closed?: false, same: [], perhaps: []}))
@@ -948,6 +951,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         copy = %{
           copy
           | typed?: copy.typed? or back?(w, copy, document),
+            # Though it is what it was by now
+            moved?: copy.moved? or copy.before.order != document.order,
             perhaps: copy.perhaps ++ perhaps(w, of, document)
         }
 
@@ -975,7 +980,14 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           name in (own[:order] || []),
           do: {part, w.saved.texts[name]}
 
-    lost ++ kept ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
+    # One that the copy hadn't is another block when somebody brings it back
+    back =
+      for {{:gone, name}, _} <- own,
+          text = document.texts[name],
+          not is_map_key(w.saved.texts, name),
+          do: {{:text, name}, text}
+
+    lost ++ kept ++ back ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
   end
 
   defp gone(w, document), do: for(name <- Map.keys(w.saved.texts) -- Map.keys(document.texts), do: {:text, name})
@@ -1010,6 +1022,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     ops = if List.keymember?(unsure, :order, 0), do: Map.put(ops, :order, op(w, nil)), else: ops
     w = %{stored_now(w, document) | ops: any_order(ops), shows: shows}
     w = %{w | focus: Map.reject(w.focus, fn {who, _in} -> shown[who] == copy end)}
+    over = fn {who, left} -> {who, if(shown[who] == copy, do: Map.put(left, :over?, true), else: left)} end
+    w = %{w | offline: Map.new(w.offline, over)}
     put_in(%{w | unsure: List.keydelete(unsure, :order, 0) ++ still}.copies[copy].over?, true)
   end
 
@@ -1094,9 +1108,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         shown.texts[name] != expected.texts[name],
         do: {name, shown.texts[name], expected.texts[name]}
       ) ++
-      if(expected.order in [nil, shown.order], do: [], else: [{:order, shown.order, expected.order}]) ++
+      if(expected.order == nil or in_order(expected) == in_order(shown),
+        do: [],
+        else: [{:order, shown.order, expected.order}]
+      ) ++
       for name <- shown.twice -- twice(w.saved.order), of == :entry, do: {name, :twice}
   end
+
+  # Two blocks with one text can't be told apart
+  defp in_order(%{order: order, texts: texts}), do: Enum.map(order, &texts[&1])
 
   # The document, with what of the page can be there or not
   defp expected(w, who, was, of, shown) do
@@ -1126,9 +1146,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     %{typed: typed, was: was} = w.offline[who] || %{typed: %{}, was: nil}
     edits? = typed != %{} and edits?(w.tabs[who], "#{w.c.form}_form")
 
+    # What was typed in a copy that another tab has saved is on offer in the entry
+    over? = w.offline[who][:over?] == true
+
     for {part, value} <- typed,
         edits?,
-        comes = comes?(w, who, of, part, value(expected, part), was),
+        comes = if(over?, do: :perhaps, else: comes?(w, who, of, part, value(expected, part), was)),
         comes == :now or (comes == :perhaps and value(shown, part) == value),
         do: {part, value}
   end
@@ -1303,7 +1326,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     open? = EditSession.whereis(EditSession.ref(w.c.schema, EditSession.copy_name(w.c.id, w.c.ann.id, copy.id))) != nil
 
     if copy.closed? and open? and not copy.typed?,
-      do: %{copy | own: diff(w.saved, w.revisions[copy.number]), before: w.saved, same: [], closed?: false},
+      do: %{copy | own: diff(w.saved, w.revisions[copy.number]), before: w.saved, moved?: false, same: [], closed?: false},
       else: %{copy | closed?: not open?}
   end
 
@@ -1366,7 +1389,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp input(w, _who, field) when is_binary(field), do: {{:field, field}, "#{w.c.form}_form", [w.c.singular, field]}
 
   defp input(w, who, n) do
-    with uid when uid != nil <- Enum.at(uids(w, who), n - 1),
+    with uid when uid != nil <- Enum.at(own_uids(w, who), n - 1),
          do: {{:text, name(uid)}, "entry_block_form-#{uid}", text_path()}
   end
 
