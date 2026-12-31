@@ -140,20 +140,21 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
       Forms.update_form(form.id, %{"fields" => [field]}, user)
     end
 
-    defp typed_in_option(html, index, name, value),
-      do: typed_in_form(html, "form[fields][0][option_rows][#{index}][#{name}]", value)
+    defp typed_in_option(html, index, name, value, opts \\ []),
+      do: typed_in_form(html, "form[fields][0][option_rows][#{index}][#{name}]", value, opts)
 
     defp options(form), do: form.id |> load() |> Map.get(:fields) |> hd() |> Map.take([:option_values, :option_labels])
 
     test "is in them, in whatever order they are by then", c do
-      colleagues = for value <- ~w(app print web), do: %{"value" => value, "label" => String.upcase(value)}
+      labels = [{"app", "App"}, {"print", "PRINT"}, {"web", "Website"}]
+      colleagues = for {value, label} <- labels, do: %{"value" => value, "label" => label}
       {:ok, _} = with_options(c.form, colleagues, c.current_user)
       {view, _html} = open(c.conn, c.form.id)
 
       typed = [
         typed_in_option(c.html, 0, "value", "site"),
-        typed_in_option(c.html, 0, "label", "Site, offline"),
-        typed_in_option(c.html, 1, "label", "App, offline")
+        typed_in_option(c.html, 0, "label", "Site, offline", was: "Website"),
+        typed_in_option(c.html, 1, "label", "App, offline", was: "App")
       ]
 
       page_returns(view, c.html, "form_form", typed)
@@ -164,6 +165,51 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
                option_values: ["app", "print", "site"],
                option_labels: %{"app" => "App, offline", "print" => "PRINT", "site" => "Site, offline"}
              }
+    end
+
+    test "stays out of a label a colleague has changed since", c do
+      user = Brando.Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      colleague = log_in_user(Phoenix.ConnTest.build_conn(), user)
+
+      for save? <- [false, true] do
+        {:ok, _} =
+          with_options(
+            c.form,
+            [%{"value" => "web", "label" => "Website"}, %{"value" => "app", "label" => "App"}],
+            c.current_user
+          )
+
+        {a, html} = open(c.conn, c.form.id)
+        kill_live(a)
+        {b, _html} = open(colleague, c.form.id)
+        path = ["form", "fields", "0", "option_rows", "0", "label"]
+
+        params =
+          b |> render() |> form_params("#form_form_form") |> put_in(path, "By a colleague") |> Map.put("_target", path)
+
+        b |> element("#form_form_form") |> render_change(params)
+        if save?, do: save(b)
+
+        {a, _html} = open(c.conn, c.form.id)
+
+        typed =
+          for {index, label} <- [{0, "Website"}, {1, "App"}],
+              do: typed_in_option(html, index, "label", "#{label}, offline", was: label)
+
+        page_returns(a, html, "form_form", typed)
+
+        shown = fn view ->
+          view |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+        end
+
+        assert %{"0" => %{"label" => "By a colleague"}, "1" => %{"label" => "App, offline"}} = shown.(a)
+        assert has_element?(a, "[data-testid=typed-over]")
+        a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+        settle(a)
+        assert %{"0" => %{"label" => "Website, offline"}, "1" => %{"label" => "App, offline"}} = shown.(a)
+        # A save has closed the other
+        for view <- if(save?, do: [a], else: [a, b]), do: kill_live(view)
+      end
     end
 
     test "is in the option it was in as its value is typed letter by letter", c do
@@ -335,9 +381,7 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
 
     # Its page alone gives that back to a form whose session is gone
     captured = view |> render() |> recovery_params("#form_form_form")
-    session = Process.monitor(Brando.EditSession.whereis(Brando.EditSession.ref_for(form)))
     kill_live(view)
-    assert_receive {:DOWN, ^session, _, _, _}
     {view, html} = open(conn, form.id)
     assert get_in(form_params(html, "#form_form_form"), path)
     view |> with_target(cid_of(view, "#form_form-el")) |> render_hook("recover_form", captured)

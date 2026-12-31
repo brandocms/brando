@@ -266,9 +266,9 @@ defmodule E2eProject.Projects.Client do
             input :email, :email, label: "Email"
             input :phone, :phone, label: "Phone"
             input :amount, :number, label: "Amount"
-            input :starts_on, :date, label: "Date"
-            input :starts_at, :datetime, label: "Date and time"
-            input :color, :color, label: "Colour"
+            input :starts_on, :date, label: "Date", default: ~D[2027-01-01]
+            input :starts_at, :datetime, label: "Date and time", default: ~U[2027-01-01 12:00:00Z]
+            input :color, :color, label: "Colour", default: "#112233"
             input :kind, :select, label: "Kind", options: &__MODULE__.kind_options/2
 
             input :size, :radios,

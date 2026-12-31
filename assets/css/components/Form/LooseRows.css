@@ -24,6 +24,9 @@
     padding: 12px 0 0;
     list-style: none;
   }
+  > .btn {
+    margin-top: 12px;
+  }
   li {
     display: flex;
     align-items: flex-start;

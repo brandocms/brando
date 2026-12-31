@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   alias BrandoAdmin.Components.Form.Rows.Grants
   alias BrandoAdmin.Components.Form.Rows.Recovery
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.Visibility
   alias Ecto.Changeset
 
@@ -660,19 +661,96 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   end
 
   @doc "Whether the input at `address`, a row's, holds `value` now, unsaved or saved."
-  def holds?(socket, ["rows", "leaf" | path], value) do
+  def holds?(socket, address, value) do
+    case held(socket, address) do
+      {_key, spec, leaf, held} -> same?(spec, leaf, held, value)
+      nil -> false
+    end
+  end
+
+  @doc "`SharedText.author/2` for a row's input."
+  def author(socket, address) do
+    case held(socket, address) do
+      {_key, _spec, _leaf, %{operation: %{author_id: id}}} -> id
+      _ -> nil
+    end
+  end
+
+  @doc "`SharedText.value/2` for a row's input."
+  def value(socket, address), do: with({_key, _spec, _leaf, held} <- held(socket, address), do: held[:value])
+
+  @doc "The register of the input at `address`, a row's. Nil when it has none."
+  def register(socket, address), do: with({key, _spec, _leaf, _held} <- held(socket, address), do: key)
+
+  @doc "`SharedText.changed_since/3` for a row's input. What was typed in a row that is gone has a place of its own."
+  def changed_since(socket, address, was) do
+    with {{:leaf, list, row, _name}, spec, leaf, held} <- held(socket, address) do
+      if Recovery.shown?(context(socket), list, row),
+        do: Entry.changed_since(held, user_id(socket), was, &same?(spec, leaf, held, &1))
+    end
+  end
+
+  @doc "The same for `part` of that, which is all that the input shows."
+  def changed_since(socket, address, part, was) do
+    with {_key, _spec, _leaf, held} <- held(socket, address),
+         {:by, author, _value} <- Entry.changed_since(held, user_id(socket), was, &TypedInput.shows?(part, &1)),
+         do: {:by, author, part}
+  end
+
+  @doc """
+  The row at `address`, `["rows", "member" | list and row]`, as it is now: who has
+  unsaved work in it but this editor, and all it has. Nil when it isn't there.
+  """
+  def row(socket, ["rows", "member" | path]) do
+    ctx = context(socket)
+    {list, [row]} = Enum.split(path, -1)
+
+    with {:member, list, row, _} <- Recovery.key(ctx, %{"op" => "remove", "list" => list, "row" => row}),
+         true <- Recovery.shown?(ctx, list, row) do
+      within = list ++ [row]
+
+      authors =
+        for {{:leaf, in_list, in_row, _name}, %{pending?: true, operation: %{author_id: id}}} <- ctx.registers,
+            List.starts_with?(in_list ++ [in_row], within),
+            id != user_id(socket),
+            uniq: true,
+            do: id
+
+      %{list: list, row: row, authors: authors, values: Rows.whole(ctx, list, row)}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "`SharedText.compared/2` for a row's input."
+  def compared(socket, address) do
+    case held(socket, address) do
+      {key, _spec, _leaf, held} ->
+        held = if is_map_key(state(socket).private, key), do: shared(socket)[key], else: held
+        Entry.compared(nil, key, held)
+
+      nil ->
+        %{}
+    end
+  end
+
+  @doc "The registers that the session has too: without what this form alone holds (`Rows`, `:private`)."
+  def shared(socket), do: socket |> put_state(%{state(socket) | private: %{}}) |> context() |> Map.fetch!(:registers)
+
+  defp same?(spec, leaf, held, value),
+    do: TypedInput.shows?(held[:value], value) or (not is_map(value) and Changes.same?(spec, leaf, held[:value], value))
+
+  # What an input has, with the list it is in and its name there
+  defp held(socket, ["rows", "leaf" | path]) do
     ctx = context(socket)
     {list, [row, column | language]} = Enum.split(path, if(rem(length(path), 2) == 1, do: -2, else: -3))
     name = if language == [], do: column, else: [column | language]
 
-    case Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
-      nil ->
-        false
-
-      key ->
-        held = with nil <- ctx.registers[key], do: %{value: Registers.stored(ctx.read, key)}
-        {:leaf, address, _, leaf} = key
-        Changes.same?(Rows.spec(ctx, address), leaf, held[:value], value)
+    with {:leaf, address, _, leaf} = key <-
+           Recovery.key(ctx, %{"op" => "type", "list" => list, "row" => row, "name" => name}) do
+      # There is nothing yet in a row that isn't stored
+      held = ctx.registers[key] || %{value: with(:unloaded <- Registers.stored(ctx.read, key), do: nil)}
+      {key, Rows.spec(ctx, address), leaf, held}
     end
   end
 

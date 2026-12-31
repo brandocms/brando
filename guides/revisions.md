@@ -247,7 +247,15 @@ first.
 
 A copy names its entry by a number, so an entry with `primary_key :uuid` has none.
 A page that is open gets back what was typed while it was disconnected, and
-closing it lets go of the rest.
+closing it lets go of the rest. What a colleague has changed in the same place
+meanwhile stays, and yours is kept. A notice above the form says who changed what:
+**Use mine** puts yours in, **Keep theirs** puts it away among the recovery copies,
+and **Compare** shows both, where you can choose field by field. When something else
+has come there by the time you answer, that stays, and you are asked again.
+The same goes for a row you took out while you were offline: it stays when a
+colleague has changed something in it, and **Use mine** takes it out.
+In an entry that has no recovery copies, the form shows your text instead, for you
+to copy.
 
 A copy holds your own changes: the fields, rows and blocks you edited, added,
 moved or removed, values that failed validation included. What a colleague

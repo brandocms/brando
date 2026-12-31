@@ -117,21 +117,25 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
   alias Brando.Content.Ref
   alias Brando.EditSession
+  alias Brando.EditSession.Entry
   alias Brando.Galleries
   alias Brando.Tracing
   alias BrandoAdmin.Components.AIAction
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.BlockField.AssistantHint
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.LateWork
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Outline
+  alias BrandoAdmin.Components.Form.BlockField.PageInput
   alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.BlockField.TextFill
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TypedInput
+  alias BrandoAdmin.Components.Form.TypedOver
   alias Ecto.Changeset
   alias Phoenix.PubSub
 
@@ -632,14 +636,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     session = session(socket)
     field = to_string(socket.assigns.block_field)
     {values, issues} = fitting(edits, message.modules)
-    account = {socket.assigns.current_user.id, to_string(socket.assigns[:named_form] || :default)}
     rows = socket.assigns.entry_blocks || []
     {values, missing} = Recovery.without_missing_media(values, rows, &Brando.Drafts.Media.filter_block/2)
-    opts = [account: account, unasked: message[:unasked] == true]
-    {ops, left} = Recovery.restore_parts(values, rows, socket.assigns.block_ops, opts)
+    opts = [account: account(socket.assigns), unasked: message[:unasked] == true]
+    in_place = in_place(edits, message[:beside])
+
     # Without a session all of it stays in the draft
-    socket =
-      if read_only?(socket) or is_nil(session), do: socket, else: make_again(socket, Enum.map(ops, &elem(&1, 1)))
+    {socket, left} =
+      if read_only?(socket) or is_nil(session) do
+        {socket, values}
+      else
+        write_late(socket, &make_again/2, fn
+          _socket, :aside ->
+            {[], values}
+
+          %{assigns: assigns} = socket, _ ->
+            {values, another} = Map.split(values, in_place.(socket))
+            {ops, left} = Recovery.restore_parts(values, assigns.entry_blocks || [], assigns.block_ops, opts)
+            {Enum.map(ops, &elem(&1, 1)), Map.merge(another, left)}
+        end)
+      end
 
     if session, do: EditSession.restored(session, source, Recovery.made_again(field, values, left))
 
@@ -654,6 +670,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     )
 
     {:ok, socket}
+  end
+
+  # What this editor typed where a colleague's change stays, by offer
+  # (`Form.TypedOver`): the form's notice follows what is there
+  def update(%{event: "typed_over", offers: offers}, socket) do
+    offers = Map.reject(offers, fn {_offer, values} -> values == %{} end)
+    # There is something to say of what is asked about, though it is nothing
+    socket = socket |> assign(:typed_over, offers) |> assign(:typed_over_told, %{})
+    {:ok, tell_typed_over(socket)}
   end
 
   # The form goes into the working copy `copy` (`Form.enter_copy/3`), and the field
@@ -697,21 +722,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket = open_again(socket)
     shown = socket.assigns.block_ops
     # Without a session it would be in this form alone
-    take = if session(socket), do: &take_input/2, else: fn _socket, _input -> :gone end
+    take = if session(socket), do: &take_input/2, else: fn socket, _input -> {socket, :gone} end
 
     {socket, apart} =
       Enum.reduce(inputs, {socket, []}, fn input, {socket, apart} ->
         case take.(socket, input) do
-          {:ok, socket} -> {socket, apart}
-          {:apart, edit} -> {socket, [{input, [edit]} | apart]}
-          :gone -> {socket, [{input, [Recovery.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
+          {socket, :ok} -> {socket, apart}
+          {socket, {:apart, input, edit}} -> {socket, [{input, [edit]} | apart]}
+          {socket, :gone} -> {socket, [{input, [PageInput.apart(socket.assigns.block_field, input.uid, input)]} | apart]}
         end
       end)
 
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
       event: "block_inputs_taken",
-      apart: Enum.reverse(apart)
+      apart: apart |> Enum.reverse() |> Enum.map(&with_item(socket, &1))
     )
 
     # Once each: a container is shown with all that was typed in it
@@ -1017,11 +1042,18 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp ask(socket, ref, {base, held, loaded}, opts) do
     join_opts =
       join_options(socket) ++
-        [changed: Keyword.get(opts, :changed, []), wrote: Keyword.get(opts, :wrote, [])]
+        [wrote: Keyword.get(opts, :wrote, [])]
 
-    if unconfirmed = opts[:unconfirmed],
-      do: ask_to_rejoin(socket, ref, {base, held, loaded}, unconfirmed, join_opts),
-      else: ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
+    if seen = opts[:seen] do
+      ask_to_rejoin(
+        socket,
+        ref,
+        {base, held, loaded},
+        [seen: seen, confirmed: Ops.operation_ids(opts[:confirmed])] ++ join_opts
+      )
+    else
+      ask_to_join(socket, ref, {base, held}, [rebase: opts[:rebase] == true] ++ join_opts)
+    end
   end
 
   defp ask_to_join(%{assigns: %{block_field: field}} = socket, ref, {base, held}, join_opts) do
@@ -1043,17 +1075,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # A field without a session hears of no save, and what it holds of the others'
   # is old after one, as are the rows it shows. Before one, a session in which
-  # nobody has begun on the field takes everybody's. One that went on without it
-  # takes this editor's own, and what nobody has brought of a pending version.
-  # `unconfirmed`: the ops no session has taken, and what they are named.
-  defp ask_to_rejoin(%{assigns: assigns} = socket, ref, {base, held, loaded}, {pending, ids}, join_opts) do
+  # nobody has begun on the field takes everybody's work. One that went on without
+  # it takes what nobody has brought of a pending version, and this editor's own
+  # follows (`bring_own/4`).
+  defp ask_to_rejoin(%{assigns: assigns} = socket, ref, {base, held, loaded}, join_opts) do
     with_stored(socket, fn rows ->
-      [own, with_version] =
-        for authors <- [[assigns.current_user.id], [assigns.current_user.id, nil]],
-            do: Settlement.work_of(held, authors, {loaded, rows}, ids)
-
-      held = if content(rows) == content(loaded), do: held, else: with_version
-      join_opts = [rebase: true, held_base: base, own: {own, with_version}, unconfirmed: {own, pending}] ++ join_opts
+      late = %{version: Settlement.of_version(held, loaded, rows), saved?: content(rows) != content(loaded)}
+      join_opts = [rebase: true, held_base: base, late: late] ++ join_opts
       EditSession.join(ref, assigns.block_field, {Ops.from_entry_blocks(rows), held}, join_opts)
     end)
   end
@@ -1094,7 +1122,73 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
     |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
     |> rescue_own(rescues, payloads)
+    |> bring_own(info, loaded, opts)
     |> announce_join()
+  end
+
+  # This editor's work, for a session that went on without them. What somebody has
+  # done over since stays, and the form keeps the editor's, for them to look at.
+  defp bring_own(%{assigns: assigns} = socket, %{late: %{seen: seen, began: began}, rescues: rescues}, loaded, opts) do
+    joiner = %{
+      account: account(assigns),
+      held: opts[:held],
+      loaded: loaded,
+      confirmed: opts[:confirmed],
+      pending: opts[:pending],
+      seen: opts[:seen],
+      apart: Enum.flat_map(rescues, & &1.uids)
+    }
+
+    {socket, left} =
+      write_late(socket, &make_again/2, fn %{assigns: assigns}, how ->
+        now = %{state: assigns.block_ops, rows: assigns.entry_blocks || [], seen: seen, began: began}
+        {late, whole?} = Settlement.complete(fn -> LateWork.bring(Map.put(joiner, :aside?, how == :aside), now) end)
+        unless whole?, do: tell_unread(socket)
+        late
+      end)
+
+    field = to_string(assigns.block_field)
+    edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
+
+    if edits != [] do
+      update = [id: assigns.form_id, event: "late_work", edits: edits, titles: items(socket, left)]
+      send_update(BrandoAdmin.Components.Form, update)
+    end
+
+    socket
+  end
+
+  defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  # The blocks of a restore. One that its editor was `asked` about goes in the place of
+  # what stood there then (`TypedOver.in_place/2`), and stays on offer when that is
+  # another by now, or they have typed there themselves.
+  defp in_place(edits, nil), do: fn _socket -> Map.keys(edits) end
+
+  defp in_place(edits, asked) do
+    edits = Map.new(edits, fn {uid, edit} -> {uid, edit.value} end)
+
+    fn %{assigns: %{block_ops: ops, current_user: user}} = socket ->
+      %{asked: edits} = unsettled(%{asked: edits}, ops, user.id)
+      socket |> items(edits) |> Map.values() |> TypedOver.in_place(asked)
+    end
+  end
+
+  # What the form's notice names, by block, of the work in them that stays out
+  defp items(%{assigns: %{block_ops: ops, entry_blocks: rows, current_user: user}}, values),
+    do: Map.new(TypedOver.in_blocks(values, rows || [], ops, user.id), &{&1.address, &1})
+
+  defp with_item(socket, {%{over: _, uid: uid} = input, [{_address, value, _streams}] = edits}),
+    do: {Map.put(input, :item, items(socket, %{uid => value})[uid]), edits}
+
+  defp with_item(_socket, typed), do: typed
+
+  defp tell_unread(socket) do
+    BrandoAdmin.Toast.send_to(
+      socket.assigns.current_user,
+      gettext("Some of what you changed in the blocks while you were away could not be read. Look over your blocks."),
+      %{level: :error, type: :notification}
+    )
   end
 
   # Without its session a field takes nothing and stores nothing: nobody would hear
@@ -1102,14 +1196,24 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # none of it (`Form`, `"block_session"`). What it has is kept for the next try.
   defp without_session(%{assigns: %{block_field: field}} = socket, reason) do
     Logger.warning("BlockField (#{field}) could not join its edit session: #{inspect(reason)}")
-    socket |> tell_closed(true) |> assign(edit_session: :failed, rejoin: held_work(socket, {[], []}))
+    socket |> tell_closed(true) |> assign(edit_session: :failed, rejoin: held_work(socket, nil))
   end
 
-  # What the field shows, the rows it was built on, and the ops in it that no session has
-  # confirmed: what a rejoin brings, however often it is tried. The form can have other
-  # rows for a closed field by then.
-  defp held_work(%{assigns: %{block_ops: held, entry_blocks: loaded}}, unconfirmed),
-    do: [held: held, loaded: loaded || [], unconfirmed: unconfirmed]
+  # What the field shows, the rows it was built on, what it has seen of the session it
+  # was in and has of that, and the ops that one hasn't confirmed: what a rejoin brings,
+  # however often it is tried. The form can have other rows for a closed field by then.
+  defp held_work(%{assigns: %{block_ops: held, entry_blocks: loaded}}, replica) do
+    in_session =
+      if replica,
+        do: [
+          seen: Replica.seen(replica),
+          confirmed: replica.confirmed,
+          pending: Enum.map(replica.pending, &elem(&1, 1))
+        ],
+        else: [seen: [], confirmed: held, pending: []]
+
+    [held: held, loaded: loaded || []] ++ in_session
+  end
 
   defp tell_closed(%{assigns: %{closed?: closed?}} = socket, closed?), do: socket
 
@@ -1121,7 +1225,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A field that couldn't join tries again when something is to go in it, or when it
   # is to be saved
   defp open_again(%{assigns: %{edit_session: :failed}} = socket) do
-    opts = socket.assigns[:rejoin] || held_work(socket, {[], []})
+    opts = socket.assigns[:rejoin] || held_work(socket, nil)
 
     socket =
       if connected?(socket),
@@ -1258,6 +1362,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp own_operation(%{assigns: %{current_user: user} = assigns}),
     do: Authors.operation(user.id, assigns[:named_form], Ecto.UUID.generate())
 
+  # Whose the work of this form is, in a draft
+  defp account(%{current_user: user} = assigns), do: {user.id, to_string(assigns[:named_form] || :default)}
+
   # A change by someone who may not change the entry goes to the session all the
   # same. It refuses it, and the blocks go back to what the others have
   # (`rejected/4`). What is only this editor's view of the entry, a version or a
@@ -1266,7 +1373,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     replica = %{replica | read_only: replica.read_only or demoted?(socket)}
     {replica, seq} = Replica.local(replica, op)
 
-    unless replica.read_only and view_only?(op),
+    unless socket.assigns[:submitted?] == true or (replica.read_only and view_only?(op)),
       do: EditSession.submit(session, socket.assigns.block_field, op, seq, socket.assigns[:input_stamp])
 
     assign(socket, :edit_session, replica)
@@ -1321,11 +1428,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         assign(socket, :edit_session, replica)
 
       {:remote, replica, displayed} ->
-        socket
-        |> tell_saved_parts_of_text(message, displayed)
-        |> assign(:edit_session, replica)
-        |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
-        |> forget_undo(message.op, :remote)
+        typed_here? = own_text?(socket, message)
+        if typed_here?, do: tell_saved_parts(socket, socket.assigns.block_ops, displayed)
+
+        socket =
+          socket
+          |> assign(:edit_session, replica)
+          |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
+          |> forget_undo(message.op, :remote)
+
+        if typed_here?, do: typed_over_again(socket), else: socket
 
       :stale ->
         socket
@@ -1386,14 +1498,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp handle_session_message(socket, _message), do: socket
 
-  # Text goes to the session from the input's own binding, and comes here as
-  # any op does. Its author has the rows it was typed over.
-  defp tell_saved_parts_of_text(%{assigns: %{current_user: %{id: id}}} = socket, message, displayed) do
-    case message do
-      %{origin: :text, by: {:merged, %{author_id: ^id}}} -> tell_saved_parts(socket, socket.assigns.block_ops, displayed)
-      _ -> socket
-    end
-  end
+  # Text goes to the session from the input's own binding, also when nobody else is
+  # there, and comes here as any op does. Its author has the rows it was typed over,
+  # and may have been asked about what it is typed over (`typed_over_again/1`).
+  defp own_text?(%{assigns: %{current_user: %{id: id}}}, message),
+    do: match?(%{origin: :text, by: {:merged, %{author_id: ^id}}}, message)
 
   # The new entry this page still shows has been saved: by the process its page
   # had before a lost connection, which the server hadn't noticed was gone. There
@@ -1460,25 +1569,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # as `-kept` shells holding only the way to them: a child block is made
   # for its parent (a multi module's entry, a container's child) and would
   # not read, or render, as a root of its own.
-  # A copy of a new block the session has in another version (`copy?`)
-  # goes right after it, whole: the session's block stays as it is.
   #
   # The copy is the work of those whose work it holds, not of the editor who
   # brings it back (`Ops.copied_authors/4`).
-  defp rescue_payload(socket, %Ops{} = old, %Ops{} = new, %{copy?: true, group: group, kept: kept}, _worked) do
-    with true <- Ops.known?(old, group) and Ops.known?(new, group),
-         %{} = block <- rescued_block(socket, old, group) do
-      # where it is when the copy goes in: copies before it move it
-      place_rescued(socket, old, group, block, Map.get(new.parents, group), kept, {:after, group})
-    else
-      _ -> nil
-    end
-  rescue
-    error ->
-      Logger.error("BlockField could not keep its version of a new block: " <> Exception.message(error))
-      nil
-  end
-
   defp rescue_payload(socket, %Ops{} = old, %Ops{} = new, %{group: group, uids: uids, kept: kept}, worked) do
     whole =
       uids
@@ -1528,14 +1621,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  defp place_rescued(socket, old, group, block, parent, kept, at \\ :end)
+  defp place_rescued(socket, old, group, block, parent, kept) when is_binary(parent),
+    do: {:child, parent, block, rescued_authors(socket, old, group, block), kept}
 
-  defp place_rescued(socket, old, group, block, parent, kept, at) when is_binary(parent),
-    do: {:child, parent, block, rescued_authors(socket, old, group, block), at, kept}
-
-  defp place_rescued(socket, old, group, block, nil, kept, at) do
+  defp place_rescued(socket, old, group, block, nil, kept) do
     with %{} = entry_block <- rescued_params(socket, old, group),
-         do: {:root, Map.put(entry_block, "block", block), rescued_authors(socket, old, group, block), at, kept}
+         do: {:root, Map.put(entry_block, "block", block), rescued_authors(socket, old, group, block), kept}
   end
 
   defp rescued_authors(socket, old, group, block),
@@ -1594,28 +1685,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp rescue_own(socket, rescues, payloads) do
-    Enum.reduce(rescues, socket, fn %{group: group} = asked, socket ->
+    Enum.reduce(rescues, socket, fn %{group: group}, socket ->
       {socket, ok?} = reinsert_payload(socket, payloads[group])
-      if asked[:copy?], do: tell_copied(ok?), else: tell_rescued(ok?, true, false)
+      tell_rescued(ok?, true, false)
       socket
     end)
-  end
-
-  defp tell_copied(true) do
-    send(
-      self(),
-      {:toast,
-       gettext(
-         "Another editor kept their version of a new block you had changed too. Your version is kept as a copy next to it."
-       )}
-    )
-  end
-
-  defp tell_copied(false) do
-    send(
-      self(),
-      {:toast, gettext("Another editor kept their version of a new block you had changed too. Yours could not be kept.")}
-    )
   end
 
   # Every editor hears how the session's rescue went: one whose work it
@@ -1755,7 +1829,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
   end
 
-  defp reinsert(socket, {:root, params, authors, at, kept}) do
+  defp reinsert(socket, {:root, params, authors, kept}) do
     {block, authors} = rename_copy(params["block"], authors, kept)
     params = Map.put(params, "block", block)
     uid = block["uid"]
@@ -1771,16 +1845,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket =
       socket
       |> put_seed_form(uid, form)
-      |> apply_block_op({:insert, uid, position(socket, nil, at), params, authors}, :replay)
+      |> apply_block_op({:insert, uid, :end, params, authors}, :replay)
 
     {socket, uid}
   end
 
   # Under a block that is still there: its root shows it once it has it.
-  defp reinsert(socket, {:child, parent, block, authors, at, kept}) do
+  defp reinsert(socket, {:child, parent, block, authors, kept}) do
     {block, authors} = rename_copy(block, authors, kept)
     uid = block["uid"]
-    socket = apply_block_op(socket, {:insert_child, parent, uid, position(socket, parent, at), block, authors}, :replay)
+    socket = apply_block_op(socket, {:insert_child, parent, uid, :end, block, authors}, :replay)
 
     socket =
       if Ops.known?(socket.assigns.block_ops, uid),
@@ -1789,15 +1863,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     {socket, uid}
   end
-
-  defp position(socket, parent, {:after, sibling}) do
-    case Enum.find_index(siblings(socket, parent), &(&1 == sibling)) do
-      nil -> :end
-      index -> index + 1
-    end
-  end
-
-  defp position(_socket, _parent, at), do: at
 
   # A block whose deletion was refused is there again: there is none to undo
   defp out_of_bin(socket, {:delete, uid}) do
@@ -1867,12 +1932,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # copies stay the safety net if every editor went away too.
   defp rejoin_session(%{assigns: %{edit_session: %Replica{} = replica}} = socket) do
     Process.delete({:brando_edit_session_monitor, replica.monitor})
-
-    # The blocks this editor's unconfirmed ops changed: a new block it
-    # holds in another version than the session's comes back as a copy
-    # only if it changed it itself (`Brando.EditSession.join/4`).
-    changed = Replica.changed(replica)
-    opts = [changed: changed] ++ held_work(socket, Replica.unconfirmed(replica))
+    opts = held_work(socket, replica)
     socket |> assign(:edit_session, nil) |> join_session(opts) |> keep_for_later(opts)
   end
 
@@ -2529,17 +2589,50 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {key, if(at, do: at + 1, else: index), Map.merge(known, row)}
   end
 
-  defp make_again(socket, []), do: socket
+  # Work that isn't being done in the page now is compared with what the field has, which
+  # a colleague can change before it is written. The session takes it if nobody has, and
+  # says what there is otherwise, which it is compared with again. `compare` gives the ops
+  # and what it says of the rest. After some tries it puts all of it `:aside`.
+  @tries 10
+  defp write_late(socket, make, compare, tries \\ @tries) do
+    {ops, rest} = compare.(socket, if(tries > 0, do: :compare, else: :aside))
+    {ops, _state} = keyed_in_turn(ops, socket)
+
+    case if(ops != [], do: submit_late(socket, ops)) do
+      nil ->
+        {socket, rest}
+
+      {:stale, message} ->
+        socket |> apply_rebase(socket.assigns.edit_session, message) |> write_late(make, compare, tries - 1)
+
+      # Without its session the field has the ops for the next one
+      _ ->
+        {socket |> assign(:submitted?, true) |> make.(ops) |> assign(:submitted?, false), rest}
+    end
+  end
+
+  defp submit_late(%{assigns: %{edit_session: %Replica{} = replica} = assigns}, ops) do
+    %{session: session, epoch: epoch, rev: rev, seq: seq} = replica
+    numbered = Enum.with_index(ops, seq + 1)
+    EditSession.submit_late(session, assigns.block_field, {epoch, rev}, numbered, assigns[:input_stamp])
+  end
+
+  defp submit_late(_socket, _ops), do: :ok
+
+  defp keyed_in_turn(ops, socket) do
+    Enum.map_reduce(ops, socket.assigns.block_ops, fn op, state ->
+      op = Ops.keyed(state, op)
+
+      case Ops.apply_op(state, op, own_operation(socket)) do
+        {:ok, state} -> {op, state}
+        {:error, _reason} -> {op, state}
+      end
+    end)
+  end
 
   defp make_again(socket, ops) do
     shown = socket.assigns.block_ops
-
-    {ops, restored} =
-      Enum.map_reduce(ops, shown, fn op, state ->
-        op = Ops.keyed(state, op)
-        {:ok, state} = Ops.apply_op(state, op, own_operation(socket))
-        {op, state}
-      end)
+    {ops, restored} = keyed_in_turn(ops, socket)
 
     release_leaving(
       shown,
@@ -2555,38 +2648,79 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> tap(fn socket -> send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "draft_dirty") end)
   end
 
+  defp take_input(socket, input) do
+    {socket, rest} =
+      socket
+      |> assign(:input_stamp, input.stamp)
+      |> write_late(fn socket, [op] -> apply_block_op(socket, op, :replay) end, &placed_input(&1, input, &2))
+
+    {assign(socket, :input_stamp, nil), rest}
+  end
+
   # The rows a page took out of a block's table, or moved
-  defp take_input(socket, %{uid: uid, list: {list, _drawn}} = input) do
+  defp placed_input(socket, %{uid: uid, list: {list, _drawn}} = input, how) do
     with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
          {:ok, params} <- block_params(socket, uid) do
-      change = input |> TypedInput.rows_left() |> Recovery.rows_left(params)
-      {:ok, put_input(socket, uid, [list], Recovery.rows_change(change, params), input)}
+      # A row a colleague has typed in since stays
+      if how == :aside or Enum.any?(input.holds, &changed_in_block?(socket, uid, &1, params)) do
+        input = Map.put(input, :over, nil)
+        {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, [list], input, params)}}
+      else
+        change = input |> TypedInput.rows_left() |> PageInput.rows_left(params)
+        {[set_input(socket, uid, [list], PageInput.rows_change(change, params))], :ok}
+      end
     else
-      true -> {:ok, socket}
-      _ -> :gone
+      true -> {[], :ok}
+      _ -> {[], :gone}
     end
   end
 
   # An input of a page that is back: the field it names, and its value there
-  defp take_input(socket, %{uid: uid} = input) do
+  defp placed_input(socket, %{uid: uid} = input, how) do
     with {:ok, params} <- block_params(socket, uid),
-         {:ok, address, path} <- Recovery.input_path(input.path, input.rows, params) do
+         {:ok, address, path} <- PageInput.input_path(input.path, input.rows, params) do
+      apart = &{[], {:apart, &1, PageInput.apart(socket.assigns.block_field, uid, address, input, params)}}
+
       cond do
         Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
-          {:ok, socket}
+          {[], :ok}
 
         Ops.fetch_part(params, address) == {:ok, input.value} ->
-          {:ok, socket}
+          {[], :ok}
 
-        shared_text?(socket, uid, path) ->
-          {:apart, Recovery.apart(socket.assigns.block_field, uid, address, input, params)}
+        # What a colleague has typed since the page went away stays there
+        over = changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) ->
+          apart.(TypedInput.over(input, over))
+
+        how == :aside or shared_text?(socket, uid, path) ->
+          apart.(input)
 
         true ->
-          {:ok, put_input(socket, uid, path, input.value, input)}
+          {[set_input(socket, uid, path, input.value)], :ok}
       end
     else
-      _ -> :gone
+      _ -> {[], :gone}
     end
+  end
+
+  # What names a row or places it is nobody's typing
+  defp changed_in_block?(socket, uid, input, params) do
+    with false <- List.last(input.path) in Ops.not_input(),
+         {:ok, address, path} <- PageInput.input_path(input.path, input.rows, params) do
+      changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) != nil
+    else
+      _ -> false
+    end
+  end
+
+  # `SharedText.changed_since/3` for a block's input
+  defp changed_since(%{assigns: %{block_ops: ops, current_user: user}}, uid, path, there, was) do
+    value = if match?({:ok, _value}, there), do: elem(there, 1)
+    path = if uid in ops.order, do: ["block" | path], else: path
+    operations = Ops.marks(ops, uid)[Authors.address(path)] || []
+
+    held = %{value: value, operation: List.first(operations), pending?: operations != []}
+    Entry.changed_since(held, user.id, was, &TypedInput.shows?(value, &1))
   end
 
   # The draft the page had says what of its typing was stored
@@ -2606,13 +2740,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          else: (_ -> :error)
   end
 
-  defp put_input(socket, uid, path, value, input) do
+  defp set_input(socket, uid, path, value) do
     path = if uid in socket.assigns.block_ops.order, do: ["block" | path], else: path
-
-    socket
-    |> assign(:input_stamp, input.stamp)
-    |> apply_block_op({:set_field, uid, path, value, nil}, :replay)
-    |> assign(:input_stamp, nil)
+    {:set_field, uid, path, value, nil}
   end
 
   defp restore_into_session(socket, ops, base) do
@@ -3336,6 +3466,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
         socket
         |> assign_ops(ops_state)
+        |> typed_over_again()
         |> blocks_changed(true)
         |> forget_undo(op, mode)
         |> submit_to_session(op)
@@ -3399,7 +3530,55 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:root_order, ops_state.order)
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
+    |> tell_typed_over()
   end
+
+  # What a colleague has in the place of what the form asks its editor about
+  defp tell_typed_over(%{assigns: %{typed_over: offers, typed_over_told: told} = assigns} = socket) when offers != %{} do
+    %{block_ops: ops, current_user: %{id: user_id}} = assigns
+
+    items =
+      for {offer, values} <- unsettled(offers, ops, user_id), into: %{} do
+        items = TypedOver.in_blocks(values, assigns.entry_blocks || [], ops, user_id)
+        {offer, for(item <- items, do: %{item | address: block_address(socket, item.address)})}
+      end
+
+    if items != told do
+      message = [event: "typed_over", field: assigns.block_field, items: items]
+      send_update(BrandoAdmin.Components.Form, [{:id, assigns.form_id} | message])
+    end
+
+    assign(socket, :typed_over_told, items)
+  end
+
+  defp tell_typed_over(socket), do: socket
+
+  # Its editor has just made the change that says what they mean now
+  defp typed_over_again(%{assigns: %{typed_over: offers} = assigns} = socket) when offers != %{} do
+    left = unsettled(offers, assigns.block_ops, assigns.current_user.id)
+
+    settled =
+      for {offer, values} <- offers,
+          {uid, value} <- values,
+          value != left[offer][uid],
+          do: {offer, block_address(socket, uid), left[offer][uid]}
+
+    if settled != [],
+      do: send_update(BrandoAdmin.Components.Form, id: assigns.form_id, event: "typed_over_again", settled: settled)
+
+    assign(socket, :typed_over, left)
+  end
+
+  defp typed_over_again(socket), do: socket
+
+  defp unsettled(offers, ops, user_id) do
+    Map.new(offers, fn {offer, values} ->
+      {offer,
+       for({uid, value} <- values, left = TypedOver.unsettled(value, uid, ops, user_id), into: %{}, do: {uid, left})}
+    end)
+  end
+
+  defp block_address(socket, uid), do: ["blocks", to_string(socket.assigns.block_field), uid]
 
   # A dropped file waits in the browser for the child made for it to be drawn
   # (`Brando.MediaDrop`). One that is gone never is.

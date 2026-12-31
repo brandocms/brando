@@ -105,55 +105,43 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   @doc """
-  What `authors` have unsaved in `state`, built on the entry blocks `loaded`,
-  for a session that went on without it. `rows` are the entry blocks as they are
-  stored now. `nil` among the authors is nobody: what a pending version changed.
+  What nobody has changed in `state`, built on the entry blocks `loaded`, for a
+  session that went on without it: a pending version did. `rows` are the entry
+  blocks as they are stored now.
 
-  The others' work is left out: they can have changed it since. So is what
-  somebody has saved over since, unless it is among the `unconfirmed` operations,
-  by id: whoever saved had any other in front of them. Text several typed in
-  together is the work of each. A new block, or an added
-  row, is everybody's who has work in it, and is there whole: the session would
-  take a hollow one (`OwnWork`) for the block. What is kept of removed blocks and
-  rows is not told apart.
+  The editors' work is left out: they bring their own (`LateWork`). So is what
+  somebody has saved over since. A new block, or an added row, that has something of
+  a version's is there whole: the session would take a hollow one for the block.
   """
-  @spec work_of(Ops.t(), [term()], {[struct()], [struct()]}, [term()]) :: Ops.t()
-  def work_of(%Ops{} = state, authors, {loaded, rows}, unconfirmed) do
+  @spec of_version(Ops.t(), [struct()], [struct()]) :: Ops.t()
+  def of_version(%Ops{} = state, loaded, rows) do
     uids = MapSet.new(Map.keys(state.authors))
     before = Ops.from_entry_blocks(loaded)
     {then, now} = {blocks(loaded, uids), blocks(rows, uids)}
     # As `left/5` names the rows
     named = Ops.with_lasting_names(state, before)
-
-    whose = %{
-      marks: &(named |> Ops.marks(&1) |> Authors.from_block()),
-      theirs?: fn operations -> Enum.any?(operations, &(&1.author_id in authors)) end,
-      unconfirmed: unconfirmed
-    }
-
-    settled? = &(not own?(whose, &1, &2, &3) or saved_since?(whose, then[&1], now[&1], &2, &3))
-    left = left(state, {before, loaded}, loaded, %{stored: then}, settled?)
-    %{state(loaded, left) | bins: state.bins, row_bins: state.row_bins}
+    marks = &(named |> Ops.marks(&1) |> Authors.from_block())
+    settled? = &(not nobodys?(marks.(&1), &2, &3) or saved_since?(then[&1], now[&1], &2))
+    state(loaded, left(state, {before, loaded}, loaded, %{stored: then}, settled?))
   end
 
-  defp own?(whose, uid, part, operations) do
-    whose.theirs?.(operations) or
+  defp nobodys?(marks, part, operations) do
+    nobody? = fn operations -> Enum.any?(operations, &is_nil(&1.author_id)) end
+    in_part? = &(part == :inserted or Authors.under?(&1, part))
+
+    nobody?.(operations) or
       ((part == :inserted or added_row?(part)) and
-         Enum.any?(whose.marks.(uid), fn {below, by} ->
-           whose.theirs?.(by) and (part == :inserted or Authors.under?(below, part))
-         end))
+         Enum.any?(marks, fn {below, by} -> nobody?.(by) and in_part?.(below) end))
   end
 
   # A block that is gone has not been: its work comes back
-  defp saved_since?(_whose, _then, nil, _part, _operations), do: false
-  defp saved_since?(_whose, _then, _now, part, _operations) when is_atom(part), do: false
+  defp saved_since?(_then, nil, _part), do: false
+  defp saved_since?(_then, _now, part) when is_atom(part), do: false
 
-  defp saved_since?(whose, then, now, part, operations) do
+  defp saved_since?(then, now, part) do
     if added_row?(part),
       do: Ops.fetch_part(now, part) != :error,
-      else:
-        not Enum.any?(operations, &(&1.id in whose.unconfirmed)) and
-          Ops.fetch_part(then || %{}, part) != Ops.fetch_part(now, part)
+      else: Ops.fetch_part(then || %{}, part) != Ops.fetch_part(now, part)
   end
 
   defp added_row?(part), do: is_list(part) and is_tuple(List.last(part))
@@ -231,9 +219,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end)
   end
 
-  @doc "`state` with `op`, or as it is when `op` has no place in it."
-  @spec put(Ops.op(), Ops.t()) :: Ops.t()
-  def put(op, state) do
+  # `state` with `op`, or as it is when `op` has no place in it
+  defp put(op, state) do
     case apply_op(state, op) do
       {:ok, state} -> state
       {:error, _} -> state
@@ -418,9 +405,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       else: {beside(now, asked, Map.keys(all)), all}
   end
 
-  @doc "The order `now`, with the blocks `uids` after the ones they come after in `asked`."
-  @spec beside([Ops.uid()], [Ops.uid()], [Ops.uid()]) :: [Ops.uid()]
-  def beside(now, asked, uids) do
+  # The order `now`, with the blocks `uids` after the ones they come after in `asked`
+  defp beside(now, asked, uids) do
     here = Enum.filter(asked, &(&1 in uids and &1 in now))
 
     Enum.reduce(here, now -- here, fn uid, order ->
@@ -435,8 +421,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     (same_place?(asked, before, uid) or not same_place?(returned, before, uid)) and same_place?(stored, returned, uid)
   end
 
-  # Under one parent, in one order with the blocks both have there
-  defp same_place?(one, other, uid) do
+  @doc "Whether both have the block under one parent, in one order with the blocks both have there."
+  @spec same_place?(Ops.t(), Ops.t(), Ops.uid()) :: boolean()
+  def same_place?(one, other, uid) do
     case {Ops.known?(one, uid), Ops.known?(other, uid)} do
       {true, true} -> one.parents[uid] == other.parents[uid] and same_order?(one, other, one.parents[uid])
       {one?, other?} -> one? == other?
@@ -563,7 +550,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       for list <- Enum.sort_by(lists, &length/1),
           {:ok, path} <- [path(list, stored)],
           do:
-            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, is_map_key(left, list)),
+            {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, left),
              for(part <- left, in_list?.(elem(part, 0), list), into: %{}, do: stored_name(part, left, stored))}
 
     from_fields =
@@ -612,16 +599,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       (is_map_key(left, row) or Ops.fetch_part(stored, row) == :error)
   end
 
-  # When only a row was added (`whole?`), the others there are not theirs to say
-  # anything of
-  defp list_change(list, diff, was, stored, whole?) do
-    key = List.last(list)
+  # When only a row was added, the others there are not theirs to say anything of
+  defp list_change(list, diff, was, stored, left) do
+    {key, above} = List.pop_at(list, -1)
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
     # Rows that can't be told apart, as a picture added twice, were set whole and are again
     if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
-      do: if(whole?, do: rows, else: now ++ rows),
+      do:
+        if(is_map_key(left, list),
+          do: rows,
+          else: now ++ Enum.filter(rows, &is_map_key(left, above ++ [{key, Ops.row_key(&1, key)}]))
+        ),
       else: changed_rows(rows, was, now, key)
   end
 

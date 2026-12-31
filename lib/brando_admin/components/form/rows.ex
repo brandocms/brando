@@ -221,6 +221,12 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end
   end
 
+  @doc "What the row has, in all of its inputs and in the rows of its lists, or nil when it isn't there."
+  def whole(%Context{} = ctx, list, row) do
+    with {_, _} = held <- List.keyfind(rows(ctx, list), row, 0),
+         do: row_params(ctx, spec(ctx, list), list, held, :collect, true)
+  end
+
   @doc """
   Whether the entry was read without the rows of `list`, which this form then
   can't edit. A row, or an entry, that isn't stored has none yet.

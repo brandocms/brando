@@ -41,6 +41,18 @@ test('delayed updates wait for IME, preserve the caret and survive local undo', 
   assert.equal(a.input.value, '🙂ab')
 })
 
+test("a colleague's typing is what the server has in the input, also in the one with the focus", () => {
+  const left = new Y.Doc(), right = new Y.Doc()
+  left.getText('title').insert(0, 'ab')
+  Y.applyUpdate(right, Y.encodeStateAsUpdate(left))
+  const a = editor(left), b = editor(right)
+  b.type('ab by a colleague')
+  a.receive(Y.encodeStateAsUpdate(right))
+  assert.deepEqual([a.input.value, a.input.defaultValue], ['ab by a colleague', 'ab by a colleague'])
+  a.type('ab by a colleague, and hers')
+  assert.equal(a.input.defaultValue, 'ab by a colleague')
+})
+
 test('concurrent randomized edits converge under reordered and duplicate delivery', () => {
   let seed = 2992
   const random = max => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % max

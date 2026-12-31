@@ -524,7 +524,7 @@ defmodule Brando.EditSession.RowsTest do
   end
 
   test "a leaf's text binding follows the row through a removal, its undo and the first save" do
-    ref = EditSession.ref(Article, System.unique_integer([:positive]))
+    ref = EditSession.ref(Article, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main)
     {:ok, _} = EditSession.text(pid, {:fields, insert("new-a", nil, []) ++ type("new-a", "Amber")})
     bind = &{:bind, {:entry, Rows.leaf(@quotes, &1, :text)}, :plain, "stale"}
@@ -539,7 +539,7 @@ defmodule Brando.EditSession.RowsTest do
   end
 
   test "a value no editor may share is refused in a row as elsewhere" do
-    ref = EditSession.ref(Article, System.unique_integer([:positive]))
+    ref = EditSession.ref(Article, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main, rich: [{:leaf, [:quotes], :text}])
     unsafe = type("id-1", ~s|<a href="javascript:alert(1)">x</a>|)
     assert {:ok, changes} = EditSession.text(pid, {:fields, unsafe})
@@ -550,7 +550,7 @@ defmodule Brando.EditSession.RowsTest do
 
   describe "the turn to write a list" do
     setup do
-      ref = EditSession.ref(Article, System.unique_integer([:positive]))
+      ref = EditSession.ref(Article, Ecto.UUID.generate())
       {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main)
       %{ref: ref, pid: pid}
     end
@@ -596,7 +596,7 @@ defmodule Brando.EditSession.RowsTest do
     end
 
     test "is free when nobody else has the entry open" do
-      assert EditSession.take_turn(EditSession.ref(Article, System.unique_integer([:positive]))) == :ok
+      assert EditSession.take_turn(EditSession.ref(Article, Ecto.UUID.generate())) == :ok
     end
   end
 
@@ -624,5 +624,45 @@ defmodule Brando.EditSession.RowsTest do
     {_, text, _} = Brando.EditSession.Text.saved(text, asked, {:save, versions, %{}})
     assert Enum.map(shown(text, asked), &elem(&1, 0)) == ["id-3", "id-1", "id-2", "new-a"]
     assert Enum.map(shown(text, entry), &elem(&1, 0)) == ["id-1", "id-2", "new-a", "id-3"]
+  end
+
+  # What an editor takes a row out with is all they have seen in it
+  describe "a row that is taken out as it was" do
+    defp remove_as_seen(row, seen) do
+      [remove] = remove(row, row == "id-1")
+      [%{remove | identity: Entry.compared_row(%{restore: 1}, @quotes, row, seen)}]
+    end
+
+    test "stays when somebody has changed anything in it since, and says what that is" do
+      text = edit(nil, type("id-1", "Seen", initial: "One"), @bob)
+      seen = Entry.project(text)
+
+      for {change, key} <- [
+            {type("id-1", "Typed since"), Rows.leaf(@quotes, "id-1", :text)},
+            {type("id-1", "Another input", name: :author), Rows.leaf(@quotes, "id-1", :author)},
+            {type("id-9", "In a list of its own", list: @quotes ++ ["id-1", :links]),
+             Rows.leaf(@quotes ++ ["id-1", :links], "id-9", :text)}
+          ] do
+        text = edit(text, change, @bob)
+        assert {%{^key => %{pending?: true}}, _names, ^text} = Entry.edit(text, remove_as_seen("id-1", seen), @alice, 1)
+      end
+
+      elsewhere = edit(text, type("id-2", "Elsewhere"), @bob)
+      member = Rows.member(@quotes, "id-1")
+      assert {%{^member => %{value: :absent}}, _, _} = Entry.edit(elsewhere, remove_as_seen("id-1", seen), @alice, 1)
+    end
+
+    test "is told by the name the session has for it" do
+      text = edit(nil, insert("new-a", nil, []), @bob)
+      {_, text} = Entry.reserve(text, %{{@quotes, "new-a"} => "7"}, @bob, 1)
+
+      seen =
+        text
+        |> Entry.project()
+        |> Map.new(fn {{kind, list, row, name}, held} -> {{kind, list, row && "id-7", name}, held} end)
+
+      text = edit(text, type("new-a", "Typed since"), @bob)
+      assert {_, _, ^text} = Entry.edit(text, remove_as_seen("id-7", seen), @alice, 1)
+    end
   end
 end

@@ -25,6 +25,8 @@ defmodule Brando.EditSessionRejoin do
   * `hold_session/1` — keep the session from handling messages: ops the
     editors cast meanwhile stay unconfirmed, and are lost with it when
     `kill_session/1` follows.
+  * `before_it_writes/4`, `after_answer/3` — have somebody else's change come between what
+    an editor's page compares and what it writes.
   * `kill_session/1` — kill the session as a crash would; returns once the
     process is gone.
   * `await_joined/2` — wait until a LiveView's block field has joined the
@@ -119,6 +121,91 @@ defmodule Brando.EditSessionRejoin do
 
   @doc "Let `view` handle what reached it while it was held."
   def release(view), do: :sys.resume(view.pid)
+
+  @doc """
+  Has `first`, somebody else's change, reach the entry's session before what `view`
+  writes to it in `then`, without having heard of the other.
+  """
+  def before_it_writes(view, entry, first, then) do
+    session = session(entry)
+    :sys.suspend(session)
+    first.()
+    await_written(session, &(&1 != view.pid))
+    writing = Task.async(then)
+    await_written(session, &(&1 == view.pid))
+    :sys.resume(session)
+    Task.await(writing)
+  end
+
+  defp await_written(session, by?, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 5)) do
+    {:messages, messages} = Process.info(session, :messages)
+
+    written? =
+      Enum.any?(messages, fn
+        {:"$gen_cast", {:op, pid, _, _, _, _}} -> by?.(pid)
+        {:"$gen_call", {pid, _}, _} -> by?.(pid)
+        _ -> false
+      end)
+
+    cond do
+      written? -> :ok
+      tries == 0 -> flunk("it wrote nothing")
+      true -> Process.sleep(5) && await_written(session, by?, tries - 1)
+    end
+  end
+
+  @doc """
+  Has the test process, which has joined it, make `request` of `session` right after
+  that has answered a call like `call?` says.
+  """
+  def after_answer(session, call?, request) do
+    message =
+      case request do
+        {:text, _} -> {:"$gen_call", {self(), make_ref()}, Tuple.insert_at(request, 1, self())}
+        {:op, field, op} -> {:"$gen_cast", {:op, self(), field, op, 1, nil}}
+      end
+
+    :sys.install(
+      session,
+      {fn
+         :waits, {:in, {:"$gen_call", _from, request}}, _state ->
+           if call?.(request) do
+             send(self(), message)
+             :done
+           else
+             :waits
+           end
+
+         waits, _event, _state ->
+           waits
+       end, :waits}
+    )
+  end
+
+  @doc """
+  Has the test process, which has joined it, make the `n`th `{:op, field, op}` that `op`
+  gives of `session` right after each call like `call?` says, for a colleague who never rests.
+  """
+  def every_time(session, call?, op) do
+    me = self()
+
+    :sys.install(
+      session,
+      {fn
+         n, {:in, {:"$gen_call", _from, request}}, _state ->
+           if call?.(request) do
+             {:op, field, op} = op.(n)
+             send(self(), {:"$gen_cast", {:op, me, field, op, n, nil}})
+             n + 1
+           else
+             n
+           end
+
+         n, _event, _state ->
+           n
+       end, 1}
+    )
+  end
 
   @doc "Keep the entry's session from handling messages until it is killed."
   def hold_session(entry), do: entry |> session() |> :sys.suspend()

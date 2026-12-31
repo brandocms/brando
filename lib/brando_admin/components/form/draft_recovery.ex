@@ -2,6 +2,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   @moduledoc false
   use Phoenix.Component
   use Gettext, backend: Brando.Gettext
+  alias BrandoAdmin.Components.Form.TypedOver
   alias BrandoAdmin.Components.TextDiff
   alias Phoenix.LiveView.JS
 
@@ -39,13 +40,20 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   def render(assigns) do
     ~H"""
-    <section id={@id} class="draft-recovery" aria-label={gettext("Recovery copies")} data-testid="draft-recovery">
+    <section
+      id={@id}
+      class={["draft-recovery", over?(@state) && "draft-recovery--over"]}
+      aria-label={gettext("Recovery copies")}
+      data-testid="draft-recovery"
+    >
       <div :if={@part == :all} class="draft-save-state" data-state={save_state(@state, @saved_at)} title={status(@state)}>
         <.save_status state={@state} saved_at={@saved_at} target={@target} />
       </div>
 
+      <.typed_over :if={over?(@state)} notice={@state.notice} target={@target} />
+
       <div
-        :if={@state && !@state.open? && Enum.any?(@state.offers, &is_nil(&1.dismissed_at))}
+        :if={@state && !@state.open? && Enum.any?(@state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?]))}
         class="draft-recovery-notice"
         data-testid="draft-notice"
       >
@@ -158,7 +166,10 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             <div class="draft-preview-heading">
               <div>
                 <h3>{gettext("Content changes")}</h3>
-                <p>{gettext("Compare the saved entry with this recovery copy before restoring.")}</p>
+                <p :if={!@state.selected[:over?]}>
+                  {gettext("Compare the saved entry with this recovery copy before restoring.")}
+                </p>
+                <p :if={@state.selected[:over?]}>{gettext("What is in the entry now, and what you typed.")}</p>
                 <p :if={@state.selected.typed_in} data-testid="draft-typed-in">
                   {gettext(
                     "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself.",
@@ -214,7 +225,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                 </p>
               </div>
             </div>
-            <.content_preview id={"#{@id}-preview"} sections={@state.preview} />
+            <.pick_list :if={picks(@state) != []} items={picks(@state)} passed={@state.passed} target={@target} />
+            <.content_preview id={"#{@id}-preview"} sections={@state.preview} over?={@state.selected[:over?]} />
             <details
               id={"#{@id}-inspector"}
               class="draft-inspector draft-raw-content"
@@ -288,10 +300,12 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               class="btn btn--primary"
               phx-click="draft_restore"
               phx-value-id={@state.selected.id}
+              phx-value-shown={@state.in_review && TypedOver.print(@state.in_review)}
               phx-target={@target}
               phx-disable-with={gettext("Checking copy…")}
+              disabled={none_picked?(@state)}
             >
-              {gettext("Restore recovery copy")}
+              {restore_label(@state)}
             </button>
           </div>
         </footer>
@@ -299,6 +313,122 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     </section>
     """
   end
+
+  defp over?(state), do: state != nil and not state.open? and state[:notice] != nil
+
+  attr :notice, :map, required: true
+  attr :target, :any, required: true
+
+  # What this editor typed where a colleague's change stays (`TypedOver`)
+  defp typed_over(assigns) do
+    # The names go to their places, so the sentence is drawn around them
+    sentence =
+      if name = assigns.notice.name,
+        do: gettext("%{name} changed %{fields} while you were away", name: name, fields: "\0"),
+        else: gettext("Somebody else changed %{fields} while you were away", fields: "\0")
+
+    [before, rest] = String.split(sentence, "\0")
+    {items, more} = Enum.split(assigns.notice.items, 3)
+    assigns = assign(assigns, before: before, rest: rest, items: items, more: length(more))
+
+    ~H"""
+    <div class="draft-recovery-notice draft-typed-over" role="status" data-testid="typed-over">
+      <div class="draft-notice-content">
+        <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="users" class="draft-icon" /></span>
+        <div>
+          <h2 phx-no-format>{@before}<%= for {item, index} <- Enum.with_index(@items) do %>{separator(index, length(@items), @more)}<a href="#" class="draft-typed-over-field" phx-click={visit(item.to)}>{label(item, @notice.items)}</a><% end %><%= if @more > 0 do %>{" " <> gettext("and %{count} more", count: @more)}<% end %>{@rest}</h2>
+          <p>{gettext("Their version is in the entry now, and yours is kept.")}</p>
+        </div>
+      </div>
+      <div class="draft-actions">
+        <button
+          type="button"
+          class="btn btn--primary"
+          phx-click="typed_over_use"
+          phx-value-shown={@notice.shown}
+          phx-target={@target}
+          phx-disable-with={gettext("Use mine")}
+          data-action="use"
+        >
+          {gettext("Use mine")}
+        </button>
+        <button
+          type="button"
+          class="btn"
+          phx-click="typed_over_keep"
+          phx-value-shown={@notice.shown}
+          phx-target={@target}
+          data-action="keep"
+        >
+          {gettext("Keep theirs")}
+        </button>
+        <button
+          type="button"
+          class={["btn", length(@notice.items) == 1 && "btn--quiet"]}
+          phx-click="draft_review"
+          phx-value-id={hd(@notice.items).offer}
+          phx-target={@target}
+          data-action="compare"
+        >
+          {gettext("Compare")}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  # Two blocks of one module have the same name
+  defp label(%{label: label, place: place}, items) do
+    if place && Enum.count(items, &(&1.label == label)) > 1, do: "#{place} › #{label}", else: label
+  end
+
+  defp separator(0, _count, _more), do: ""
+  defp separator(index, count, 0) when index == count - 1, do: " #{gettext("and")} "
+  defp separator(_index, _count, _more), do: ", "
+
+  defp visit(%{uid: uid}), do: JS.dispatch("brando:visit-block", detail: %{uid: uid})
+  defp visit(%{name: name, row: row}), do: JS.dispatch("brando:visit-field", detail: %{name: name, row: row})
+
+  # The parts of the copy in review that a colleague has changed, when there is a choice:
+  # there are several, or the one that is left isn't picked
+  defp picks(%{in_review: [_, _ | _] = items}), do: items
+
+  defp picks(%{in_review: [%{address: address}] = items, passed: passed}),
+    do: if(TypedOver.key(address) in passed, do: items, else: [])
+
+  defp picks(_state), do: []
+
+  defp none_picked?(state) do
+    items = picks(state)
+    items != [] and Enum.all?(items, &(TypedOver.key(&1.address) in state.passed))
+  end
+
+  attr :items, :list, required: true
+  attr :passed, :list, required: true
+  attr :target, :any, required: true
+
+  defp pick_list(assigns) do
+    ~H"""
+    <fieldset class="draft-picks" data-testid="typed-over-picks">
+      <legend>{gettext("Use mine for")}</legend>
+      <label
+        :for={item <- @items}
+        phx-click="typed_over_pick"
+        phx-value-item={TypedOver.key(item.address)}
+        phx-target={@target}
+      >
+        <input type="checkbox" checked={TypedOver.key(item.address) not in @passed} />
+        <span>{Enum.join(List.wrap(item.place) ++ [item.label], " › ")}</span>
+      </label>
+    </fieldset>
+    """
+  end
+
+  defp restore_label(%{selected: %{over?: true}} = state) do
+    if picks(state) == [], do: gettext("Use mine"), else: gettext("Use the chosen ones")
+  end
+
+  defp restore_label(_state), do: gettext("Restore recovery copy")
 
   attr :id, :string, required: true
   attr :source, :string, required: true
@@ -317,6 +447,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   attr :id, :string, required: true
   attr :sections, :list, required: true
+  attr :over?, :boolean, default: false
 
   defp content_preview(assigns) do
     ~H"""
@@ -356,7 +487,11 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             label={section.title}
             before={section.before}
             after={section.after}
-            description={gettext("Saved entry") <> " → " <> gettext("Recovery copy")}
+            description={
+              if @over?,
+                do: gettext("Theirs") <> " → " <> gettext("Yours"),
+                else: gettext("Saved entry") <> " → " <> gettext("Recovery copy")
+            }
           />
         <% end %>
       </div>

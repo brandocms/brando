@@ -107,6 +107,7 @@ defmodule Brando.EditSession do
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Phoenix.PubSub
 
@@ -238,18 +239,17 @@ defmodule Brando.EditSession do
       rows again before joining;
     * `:read_only` — the editor may look but not change the entry: the
       session rejects its ops.
-    * `:changed` — the blocks the caller's unconfirmed ops named. A new
-      block the caller holds in another version than the session's comes
-      back to it as a copy (`rescues` with `copy?: true`) only if it is
-      among them.
-    * `:unconfirmed` — `{confirmed, ops}`: the state the last session had
-      confirmed to the caller, and the ops of the caller it had not. They
-      say what `state` changes in a table (`Ops.carry/4`).
-    * `:own` — `{own, with_version}`: `state` with only the caller's own
-      unsaved work, where it holds other editors' too, and that with what the
-      pending version it loaded changed, which is nobody's. A session in which
-      somebody has begun on the field takes one of these: it can have newer
-      from the others. It takes the second until it has a version.
+    * `:seen`, `:confirmed` — the revisions the caller has had
+      (`Replica.seen/1`), and the ids of the operations that a session has
+      confirmed of those in `state`.
+    * `:late` — `%{version: state, saved?: boolean}`, for a caller that comes
+      back with other editors' work too. A session in which somebody has begun
+      on the field can have newer from all of them, and takes nothing of
+      `state`. Nor does any when the entry has been saved since (`:saved?`).
+      The reply has `late: %{seen: _, began: _}` then, by which the caller
+      brings what is their own (`BlockField.LateWork`). `:version` is `state`
+      with only what a pending version changed, which is nobody's: the session
+      takes that until it has a version.
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
   """
@@ -362,6 +362,20 @@ defmodule Brando.EditSession do
     do: GenServer.cast(session, {:op, self(), field, op, seq, stamp})
 
   @doc """
+  Submits `ops`, each with its `seq`, as one, if the blocks they are about are still as
+  the caller has compared them with: at `rev` in `epoch`, but for its own ops since
+  (`Data.changed_since/5`). Otherwise nothing of them is taken, and the answer is what
+  there is, as a rebase says it (`:reason` is `:saved` when rows were written since).
+  """
+  @spec submit_late(pid(), term(), {integer(), non_neg_integer()}, [{Ops.op(), non_neg_integer()}], map() | nil) ::
+          :ok | {:stale, map()} | {:error, term()}
+  def submit_late(session, field, {_epoch, _rev} = at, ops, stamp \\ nil) do
+    GenServer.call(session, {:late, self(), field, at, ops, stamp})
+  catch
+    :exit, _ -> {:error, :no_session}
+  end
+
+  @doc """
   What the saved rows of `field` have where the caller has changed them
   (`BlockField.Recovery.saved_parts/2`), sent before the op that does.
   """
@@ -377,7 +391,10 @@ defmodule Brando.EditSession do
   @spec received(pid(), pos_integer() | nil) :: :ok
   def received(session, number), do: GenServer.cast(session, {:received, self(), number})
 
-  @doc "The caller's draft in this session, and the token that may write to it: `%{id: _, writer: _}`, nil when nothing is stored."
+  @doc """
+  The caller's draft in this session, the token that may write to it, and whether they
+  have unsaved work here: `%{id: _, writer: _, unsaved?: _}`, nil when nothing is stored.
+  """
   @spec draft(pid()) :: map() | nil
   def draft(session) do
     GenServer.call(session, {:draft, self()})
@@ -799,9 +816,6 @@ defmodule Brando.EditSession do
        # blocks with unsaved work a write removed, waiting for the editor
        # asked to bring them back (`assign_rescues/6`)
        rescues: %{},
-       # the uids of the copies joiners were told to make (`copies/5`):
-       # taken, though not in the state until their inserts arrive
-       copy_uids: MapSet.new(),
        grace_ms: grace_period(key, settings),
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
@@ -866,6 +880,23 @@ defmodule Brando.EditSession do
         info = info(session, field, pid, false)
         info = if purpose == :settle, do: Map.put(info, :base, Data.base(data, field)), else: info
         {:reply, {:ok, info}, session}
+    end
+  end
+
+  def handle_call({:late, pid, field, at, ops, stamp}, _from, %{data: data} = session) do
+    cond do
+      Data.state(data, field) == nil ->
+        {:reply, {:error, :unknown_field}, session}
+
+      reason = Data.changed_since(data, field, at, Enum.map(ops, &elem(&1, 0)), pid) ->
+        {:reply, {:stale, state_message(session, field, nil, reason)}, session}
+
+      true ->
+        {:reply, :ok,
+         Enum.reduce(ops, session, fn {op, seq}, session ->
+           {:noreply, session} = handle_cast({:op, pid, field, op, seq, stamp}, session)
+           session
+         end)}
     end
   end
 
@@ -1178,9 +1209,7 @@ defmodule Brando.EditSession do
 
   # The join's reply, with the joiner's own work the session could not take
   # (`rescues`, for it alone): its blocks another write removed meanwhile.
-  # `before`: the session's state before the join carried the joiner's
-  # work onto it. A new block the joiner brought in is the joiner's.
-  defp joiner_info(session, field, pid, held, conflicts, before, opts) do
+  defp joiner_info(session, field, pid, held, conflicts) do
     new = Data.state(session.data, field)
 
     rescues =
@@ -1197,41 +1226,8 @@ defmodule Brando.EditSession do
         }
       end)
 
-    {copies, session} = copies(session, field, pid, held, {before, new}, MapSet.new(opts[:changed] || []))
-    {Map.put(info(session, field, pid, false), :rescues, rescues ++ copies), session}
+    Map.put(info(session, field, pid, false), :rescues, rescues)
   end
-
-  # New blocks the joiner held that the session has in another version (an
-  # editor who came back first seeded it with theirs): the session keeps
-  # its own, and the joiner brings its version back as a copy beside it.
-  # Only a version the joiner's own changes made (`changed`, the blocks its
-  # unconfirmed ops named): every op the session confirmed reached every
-  # editor before it went, so a joiner without changes holds an older one.
-  defp copies(session, field, pid, %Ops{} = held, {%Ops{} = before, new}, changed) do
-    held
-    |> Ops.diverged_inserts(before)
-    |> Enum.filter(fn group -> Enum.any?([group | Ops.descendants(held, group)], &MapSet.member?(changed, &1)) end)
-    |> Enum.map_reduce(session, fn group, session ->
-      kept = kept_uid(session, field, held, new, group)
-
-      copy = %{
-        group: group,
-        kept: kept,
-        uids: [group | Ops.descendants(held, group)],
-        rescuer: pid,
-        owners: [pid],
-        orphan?: false,
-        copy?: true
-      }
-
-      # the blocks under it take the same suffix
-      suffix = String.replace_prefix(kept, group, "")
-      taken = Enum.map(copy.uids, &{field, &1 <> suffix})
-      {copy, %{session | copy_uids: Enum.into(taken, session.copy_uids)}}
-    end)
-  end
-
-  defp copies(session, _field, _pid, _held, _new, _changed), do: {[], session}
 
   # `exclude`: an editor whose replica moves on with the reply of the call
   # that caused this rebase (a join, the replica's own rebase), and never
@@ -1261,11 +1257,15 @@ defmodule Brando.EditSession do
   # joiner carried work onto it. `seqs` tells each replica which of its
   # pending ops the state already holds. `worked` are the blocks somebody had
   # unsaved work in, for the ones asked to bring theirs back.
-  defp broadcast_state(session, field, origin, reason, conflicts, rescues \\ [], worked \\ nil) do
-    data = session.data
+  defp broadcast_state(session, field, origin, reason, conflicts, rescues \\ [], worked \\ MapSet.new()) do
+    message = state_message(session, field, origin, reason)
+    broadcast(session, field, %{message | conflicts: conflicts, rescues: rescues, worked: worked || MapSet.new()})
+  end
+
+  defp state_message(%{data: data}, field, origin, reason) do
     entry = Map.fetch!(data.fields, field)
 
-    broadcast(session, field, %{
+    %{
       kind: :rebase,
       epoch: data.epoch,
       rev: entry.rev,
@@ -1273,13 +1273,14 @@ defmodule Brando.EditSession do
       # (`Data.merge_held/4`); replicas compare rows by structure alone
       base: Ops.keep_rel_ids(entry.base),
       state: entry.state,
+      began: entry.began.seen,
       seqs: entry.seqs,
       origin: origin,
       reason: reason,
-      conflicts: conflicts,
-      rescues: rescues,
-      worked: worked || MapSet.new()
-    })
+      conflicts: [],
+      rescues: [],
+      worked: MapSet.new()
+    }
   end
 
   ## Rescues
@@ -1348,7 +1349,6 @@ defmodule Brando.EditSession do
   # theirs is taken either.
   defp kept_uid(session, field, old, new, group) do
     claimed = for {{^field, _group}, %{kept: kept}} <- session.rescues, into: MapSet.new(), do: kept
-    claimed = for {^field, kept} <- session.copy_uids, into: claimed, do: kept
     uids = [group | if(match?(%Ops{}, old), do: Ops.descendants(old, group), else: [])]
     taken? = fn uid -> uid in claimed or (match?(%Ops{}, new) and Ops.known?(new, uid)) end
 
@@ -1446,6 +1446,7 @@ defmodule Brando.EditSession do
       state: Data.state(session.data, field),
       seq: Data.seq(session.data, field, pid),
       by: by(session, field, pid),
+      began: Data.began(session.data, field).seen,
       seeded?: seeded?
     }
   end
@@ -2015,56 +2016,81 @@ defmodule Brando.EditSession do
   end
 
   defp do_join(session, pid, field, base, held, opts) do
-    rebase? = opts[:rebase] == true
-    before = Data.state(session.data, field)
-    {held, held_base, opts} = brought(session.data, field, {base, held}, opts)
+    late? = late?(session.data, field, opts)
+    {brought, held_base} = brought(session.data, field, {base, held}, late?, opts)
+    # Only what is brought whole says what the field begins with
+    data_opts = if late?, do: Keyword.delete(opts, :seen), else: opts
 
-    case Data.join(session.data, field, base, held, held_base, opts) do
-      {result, data} when result in [:seeded, :joined] ->
-        session = %{session | data: data}
-        {{:ok, info(session, field, pid, result == :seeded)}, session}
+    case Data.join(session.data, field, base, brought, held_base, data_opts) do
+      {:mismatch, data} ->
+        if opts[:rebase] == true do
+          # the joiner read the rows again and they are not the ones the
+          # session was built on: every editor reads them (`:rows_read`)
+          session = do_rebase(%{session | data: data}, field, base, :carry, pid, :rows_read, pid)
+          {session, conflicts} = merge_held(session, field, brought, held_base, pid, data_opts)
+          {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
+        else
+          {{:error, :base_mismatch}, %{session | data: data}}
+        end
 
       {{:merged, conflicts}, data} ->
         session = %{session | data: data}
         broadcast_state(session, field, pid, :joined, conflicts)
-        {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
-        {{:ok, info}, session}
+        {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
 
-      {:mismatch, data} when rebase? ->
-        # the joiner read the rows again and they are not the ones the
-        # session was built on: every editor reads them (`:rows_read`)
-        session = do_rebase(%{session | data: data}, field, base, :carry, pid, :rows_read, pid)
-        before = Data.state(session.data, field)
-        {session, conflicts} = merge_held(session, field, held, held_base, pid, opts)
-
-        {info, session} = joiner_info(session, field, pid, held, conflicts, before, opts)
-        {{:ok, info}, session}
-
-      {:mismatch, data} ->
-        {{:error, :base_mismatch}, %{session | data: data}}
+      {result, data} ->
+        session = %{session | data: data}
+        {{:ok, %{joined(session, field, pid, held, [], late?, opts) | seeded?: result == :seeded}}, session}
     end
   end
 
+  defp joined(session, field, pid, held, conflicts, false, _opts), do: joiner_info(session, field, pid, held, conflicts)
+
+  defp joined(session, field, pid, held, conflicts, true, opts) do
+    seen = seen(session.data, field)
+
+    gone =
+      gone(
+        session,
+        field,
+        session.clients[pid].user_id,
+        held,
+        if(Replica.covers?(seen, opts[:seen]), do: opts[:confirmed], else: [])
+      )
+
+    info = joiner_info(session, field, pid, held, conflicts ++ gone)
+    Map.put(info, :late, %{seen: seen, began: Data.began(session.data, field)})
+  end
+
+  defp seen(data, field), do: [{data.epoch, Data.rev(data, field)} | Data.began(data, field).seen]
+
+  # The blocks another write has removed with work of the joiner's in them, beside the
+  # operations this session `had`: it has dealt with those.
+  defp gone(session, field, user_id, held, had) do
+    [now, base] = [Data.state(session.data, field), Data.base(session.data, field)]
+
+    for {uid, marks} <- held.authors,
+        held.statuses[uid] == :persisted,
+        not Ops.known?(now, uid) and not Ops.known?(base, uid),
+        Enum.any?(marks, fn {_part, by} -> Enum.any?(by, &(&1.author_id == user_id and &1.id not in had)) end),
+        do: uid
+  end
+
+  # Everybody's work is for a field nobody has begun on, on the rows it was made
+  # on: a session that went on without the joiner can have newer from the others.
+  defp late?(data, field, opts),
+    do: opts[:late] != nil and opts[:read_only] != true and (opts[:late].saved? or Data.begun?(data, field))
+
   # Someone who may not change the entry brings nothing into the session,
-  # not even through a rejoin with work it holds. Everybody's work is for a
-  # field nobody has begun on: a session that went on without the joiner can
-  # have newer from the others.
-  defp brought(data, field, {base, held}, opts) do
+  # not even through a rejoin with work it holds.
+  defp brought(data, field, {base, held}, late?, opts) do
     held_base = opts[:held_base] || base
 
     cond do
-      opts[:read_only] ->
-        {base, base, opts}
-
-      opts[:own] == nil ->
-        {held, held_base, opts}
-
-      Data.begun?(data, field) ->
-        own = elem(opts[:own], if(Data.version(data) == :unset, do: 1, else: 0))
-        {own, held_base, Keyword.update(opts, :unconfirmed, nil, fn {_own, ops} -> {own, ops} end)}
-
-      true ->
-        {held, held_base, Keyword.delete(opts, :unconfirmed)}
+      opts[:read_only] -> {base, base}
+      not late? -> {held, held_base}
+      Data.begun?(data, field) and Data.version(data) != :unset -> {held_base, held_base}
+      true -> {opts[:late].version, held_base}
     end
   end
 

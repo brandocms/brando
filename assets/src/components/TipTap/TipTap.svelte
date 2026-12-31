@@ -8,6 +8,7 @@
   import { resolveCapabilities, normalizeStyles, headingLevelForElement } from './config'
   import { defaultLabels } from './labels'
   import { isButtonLink } from './extensions/Link'
+  import { write } from '../../Presence/drawn'
   import { defaultFootnoteLabels, renumberFootnotes } from './extensions/Footnote'
   import HTMLInputParser from './extensions/PasteCleaner/HTMLInputParser'
   import Icon from '../Icon/Icon.svelte'
@@ -211,7 +212,7 @@
         // ySync installs the initial fragment during construction. Leave the
         // original HTML alone until there is an edit to project.
         if (collaboration && !editor) return
-        tiptapInput.value = current.getHTML()
+        write(tiptapInput, current.getHTML())
         tiptapInput.dispatchEvent(new Event('input', { bubbles: true }))
         renumberFootnotes(element)
       },

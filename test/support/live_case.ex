@@ -203,6 +203,12 @@ defmodule Brando.LiveCase do
   Each exit gets `within:` ms (5 s by default) before it counts as a hang:
   both usually arrive within milliseconds, but a loaded CI runner missed a
   500 ms deadline (PR #3290). A hung process fails all the same.
+
+  The edit sessions the page was alone in have ended by then too. They store its
+  editor's work first, and outlive the page by that much: a page that opens the
+  entry before they are done has the work in its form, as after a reload, and is
+  offered none of it. For such a reload a test gives the session a grace period
+  (`grace_ms`), or has a colleague's page in it.
   """
   def kill_live(view, opts \\ []) do
     within = Keyword.get(opts, :within, 5_000)
@@ -231,6 +237,7 @@ defmodule Brando.LiveCase do
       # dropped, and the test's own next query exits with "client … exited"
       # (seen in CI on "preview recovery keeps unsaved input").
       suspend(pid, within)
+      sessions = for session <- ending_with(pid), do: {session, Process.monitor(session)}
       Process.exit(pid, :kill)
 
       receive do
@@ -240,9 +247,30 @@ defmodule Brando.LiveCase do
       end
 
       await_proxy_exit(proxy_pid, within)
+      for {session, ref} <- sessions, do: await_session_end(session, ref, within)
       :ok
     after
       Process.flag(:trap_exit, prior_trap?)
+    end
+  end
+
+  # The edit sessions that end with `pid`: they watch those who are in them
+  defp ending_with(pid) do
+    watching = with {:monitored_by, watching} <- Process.info(pid, :monitored_by), do: watching
+
+    for watcher <- List.wrap(watching),
+        is_pid(watcher),
+        {:dictionary, dictionary} <- [Process.info(watcher, :dictionary)],
+        match?({Brando.EditSession, _init, _arity}, dictionary[:"$initial_call"]),
+        match?(%{clients: clients, grace_ms: 0} when map_size(clients) == 1, :sys.get_state(watcher)),
+        do: watcher
+  end
+
+  defp await_session_end(session, ref, within) do
+    receive do
+      {:DOWN, ^ref, :process, ^session, _reason} -> :ok
+    after
+      within -> flunk("the edit session #{inspect(session)} did not end within #{within}ms")
     end
   end
 
@@ -687,6 +715,7 @@ defmodule Brando.LiveCase do
       moved: keys}}` or `{field, %{taken: key}}`, and in a block `{field, %{drawn:
       keys}}`, the rows that the value has positions of;
     * `:follows` — the slugs the page made from it, by name;
+    * `:was` — what the page showed in it before that, when it says so;
     * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
   """
   def typed_input(name, value, opts \\ []) do
@@ -703,6 +732,7 @@ defmodule Brando.LiveCase do
       "value" => value,
       "rows" => opts[:rows] || [],
       "follows" => opts[:follows] || %{},
+      "was" => opts[:was],
       "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
       "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
     })
@@ -755,6 +785,19 @@ defmodule Brando.LiveCase do
     Phoenix.LiveViewTest.render_hook(form, "recover_form", recovery_params(html, "##{id}_form"))
     hand_typing(view, id, typed)
     settle(view)
+  end
+
+  @doc """
+  Has the form of `view` store no drafts, as that of an entry whose key isn't a
+  number, or on a site without an environment.
+  """
+  def stores_nothing(view) do
+    :sys.replace_state(view.pid, fn state ->
+      Process.put({BrandoAdmin.Components.Form.SharedText, :content, Brando.Drafts.scope()}, :error)
+      state
+    end)
+
+    view
   end
 
   @doc """
