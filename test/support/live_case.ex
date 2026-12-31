@@ -553,13 +553,21 @@ defmodule Brando.LiveCase do
   def cid_of(view, selector) do
     view
     |> Phoenix.LiveViewTest.render()
-    |> Floki.parse_document!()
-    |> Floki.find("[data-phx-component]")
-    |> Enum.filter(&(Floki.find(&1, selector) != []))
-    |> Enum.min_by(&(&1 |> Floki.raw_html() |> byte_size()))
-    |> Floki.attribute("data-phx-component")
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(selector)
+    |> Enum.map(&component_around/1)
+    |> Enum.min_by(&(&1 |> LazyHTML.to_html() |> byte_size()))
+    |> LazyHTML.attribute("data-phx-component")
     |> hd()
     |> String.to_integer()
+  end
+
+  defp component_around(node) do
+    cond do
+      Enum.empty?(node) -> raise ArgumentError, "it is in no LiveComponent"
+      LazyHTML.attribute(node, "data-phx-component") == [] -> node |> LazyHTML.parent_node() |> component_around()
+      true -> node
+    end
   end
 
   @doc """
@@ -591,18 +599,24 @@ defmodule Brando.LiveCase do
   Follows the browser rules that matter here: skips disabled inputs, unchecked
   checkboxes and radios, and file inputs (a browser never sends their value).
   """
-  def form_params(html, form_selector) when is_binary(html),
-    do: html |> Floki.parse_document!() |> form_params(form_selector)
+  def form_params(html, form_selector) when is_binary(html) do
+    html
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(form_selector)
+    |> LazyHTML.query("input, select, textarea")
+    |> LazyHTML.to_tree()
+    |> params()
+  end
 
   # Already parsed, to read many forms of a long page
   def form_params(document, form_selector) do
     document
     |> Floki.find(form_selector)
     |> Floki.find("input, select, textarea")
-    |> Enum.flat_map(&serialize_field/1)
-    |> URI.encode_query()
-    |> Plug.Conn.Query.decode()
+    |> params()
   end
+
+  defp params(fields), do: fields |> Enum.flat_map(&serialize_field/1) |> URI.encode_query() |> Plug.Conn.Query.decode()
 
   defp serialize_field({tag, attrs, children}) do
     attrs = Map.new(attrs)

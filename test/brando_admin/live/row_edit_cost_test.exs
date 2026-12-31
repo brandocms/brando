@@ -45,9 +45,7 @@ defmodule BrandoAdmin.RowEditCostTest do
     state
   end
 
-  # LiveViewTest's own parser reads a page this long 20 times as fast
-  defp params(view),
-    do: view |> render() |> LazyHTML.from_document() |> LazyHTML.query(@form) |> LazyHTML.to_tree() |> form_params(@form)
+  defp params(view), do: view |> render() |> form_params(@form)
 
   defp labels(view), do: for(row <- FormRows.rows(params(view)["tour"], "stops"), do: row["label"])
 
