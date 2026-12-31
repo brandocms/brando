@@ -91,7 +91,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
 
       {{:rows, has, _}, {:rows, had, known}} ->
         rows = caught_up_rows(Enum.zip(has, elem(now, 1)), known, inside, target)
-        behind? = has != had and target not in [:moved, []] and print({:order, has}) in prints
+        ordered? = target in [:moved, []] or renames?(target, has)
+        behind? = has != had and not ordered? and print({:order, has}) in prints
         {:ok, if(behind?, do: in_place(rows, had, known), else: Enum.map(rows, &elem(&1, 1)))}
 
       _ ->
@@ -115,6 +116,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
       {name, row}
     end
   end
+
+  # Whether the event names the input that has a row's name
+  defp renames?([_row, input], names), do: List.keymember?(names, input, 0)
+  defp renames?(_target, _names), do: false
 
   # The rows there are, with what the page has in them
   defp in_place(rows, names, known) do

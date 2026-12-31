@@ -63,6 +63,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.BehindTest do
     assert texts(Behind.catch_up(typed, two, behind, ["sort_table_row_ids"])) == [{"a", "typed"}, {"b", "b"}]
   end
 
+  # A parameter of an HTML block has no name but the one that is typed in it
+  test "takes the name of a row that is typed back, and not one that the page still had" do
+    [one, two] = for key <- ~w(foo bar), do: %{"values" => [%{"key" => key, "value" => "1"}]}
+    behind = noted([one, two])
+    assert Behind.catch_up(one, two, behind, ~w(values 0 key)) == one
+    assert Behind.catch_up(one, two, behind, ~w(description)) == two
+  end
+
   # The texts of an image's uses are numbered by the order of the pictures
   test "takes the numbers of a gallery's texts with the order that its editor gives it, and nothing else of them" do
     gallery = fn numbers ->
