@@ -7,3 +7,5 @@
 - A recovery copy that an earlier version of Brando made in a revision open as a working copy is there to compare, copy and download, and is no longer restored into the entry with all that the revision has.
 
 - After a first save, or the save of a working copy, right after you typed, the page no longer goes on as if that text wasn't stored, asking before you leave.
+
+- Text typed in a block right after a revision was activated is no longer lost while the blocks are read again.
