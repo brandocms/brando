@@ -136,7 +136,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
     }
 
     send(view.pid, {:asset_ready, target, c.image})
-    render(view)
+    settle(view)
   end
 
   # The row's variable sets its input in the browser (`b:validate`), which
@@ -154,6 +154,8 @@ defmodule BrandoAdmin.TableRowUploadTest do
     view |> form("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> form("#page_form_form") |> render_submit()
+    # The block takes the saved rows
+    settle(view)
   end
 
   defp saved_portraits(c) do
