@@ -431,6 +431,14 @@ defmodule Brando.EditSession do
     :exit, _ -> nil
   end
 
+  @doc "Whether anybody has changed something in `session` since it began, or since the draft it goes on from did."
+  @spec worked_on?(pid()) :: boolean()
+  def worked_on?(session) do
+    GenServer.call(session, :worked_on?)
+  catch
+    :exit, _ -> false
+  end
+
   @doc """
   Has `fun` put a working copy's `part` in the session `ref`, which it joins, when it
   isn't there yet: the entry's own fields (`:form`) or a block field. The first form to
@@ -975,6 +983,8 @@ defmodule Brando.EditSession do
       do: {:reply, :ok, session},
       else: {:reply, :ok, put_version(session, Data.release_version(session.data, version), pid)}
   end
+
+  def handle_call(:worked_on?, _from, session), do: {:reply, session.recovery.worked_on?, session}
 
   def handle_call({:draft, pid}, _from, session) do
     case session.clients do

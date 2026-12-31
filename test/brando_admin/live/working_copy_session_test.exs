@@ -571,6 +571,37 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
   end
 
+  # Whether anything is stored of it or not
+  for stores? <- [true, false] do
+    test "an activation asks before it discards what is changed in a copy, stored #{stores?}", c do
+      asks? = &(render(&1) =~ "What you have changed in this working copy is discarded.")
+      opened = if unquote(stores?), do: & &1.(), else: &storing_nothing/1
+
+      # The address of the copy too, in another tab
+      a =
+        opened.(fn ->
+          kill_live(c.a)
+          c.conn |> open(c.article) |> open_revision(revision!(c.article, c.ann))
+        end)
+
+      b = opened.(fn -> in_tab(c, "ann-2", address(a)) end)
+
+      for view <- [a, b] do
+        view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("toggle_revisions_drawer_status", %{})
+        in_drawer(view, "tab", %{"tab" => "revisions"})
+        in_drawer(view, "fetch_revisions", %{})
+        await(fn -> render(view) =~ "This immediately replaces the saved entry." end)
+        refute asks?.(view)
+      end
+
+      type(a, "one", "<p>In the copy</p>")
+      await(fn -> asks?.(a) end)
+
+      take_over(b, a, [], render(a))
+      await(fn -> asks?.(b) end)
+    end
+  end
+
   # An entry that many revisions are opened from is told of the latest ones, and of those
   # that are open
   test "what copies replace is forgotten once it is gone, and for all but the latest that were left", c do

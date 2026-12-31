@@ -7,7 +7,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   use Gettext, backend: Brando.Gettext
   import Brando.EditSession.RowKey
-  import Phoenix.Component, only: [assign: 2, assign: 3]
+  import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3]
 
   alias Brando.Authorization.Boundary
@@ -147,6 +147,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       came_along(member, old, pid)
       member = member |> after_member(old, socket) |> Map.put(:draft, if(opts[:recovery], do: EditSession.draft(pid)))
       if member.copy && is_nil(old), do: follow_copy(member)
+      socket = if member.copy, do: update(socket, :copy_changed?, &(&1 or EditSession.worked_on?(pid))), else: socket
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}

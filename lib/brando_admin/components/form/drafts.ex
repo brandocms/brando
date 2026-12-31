@@ -213,15 +213,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "The form has changed something, which the session is about to store. It says when it has."
   def dirty(%{assigns: %{tab_editing?: false}} = socket), do: socket
 
-  def dirty(%{assigns: %{draft: %{}}} = socket) do
+  # Not what a working copy gets from its revision
+  def dirty(socket), do: socket |> copy_changed(not SharedText.seeding?()) |> saving()
+
+  defp saving(%{assigns: %{draft: %{}}} = socket) do
     %{assigns: %{draft: %{status: status} = draft}} = socket = socket |> look_again() |> typed_over_again()
     SharedText.received(socket, nil)
-    # Not what a working copy gets from its revision
-    socket = copy_changed(socket, not SharedText.seeding?())
     if status in [:saving, :error, :refused], do: socket, else: put_draft(socket, %{draft | status: :saving})
   end
 
-  def dirty(socket), do: socket
+  defp saving(socket), do: socket
 
   defp copy_changed(%{assigns: %{copy: %{}}} = socket, true), do: assign(socket, :copy_changed?, true)
   defp copy_changed(socket, _changed?), do: socket
