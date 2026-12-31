@@ -327,7 +327,12 @@ defmodule Brando.EditSession.FlushTest do
     {ann, session} = editor(page, alice)
     {ben, ^session} = editor(page, bob)
     pause = QueryPause.pause(Repo, "entry_recovery_edits")
-    run(ann, fn -> type(session, :title, "Alice") end)
+
+    run(ann, fn ->
+      type(session, :title, "Alice")
+      EditSession.received(session, 1)
+    end)
+
     writer = QueryPause.await(pause)
 
     # As when the database goes away under the write
@@ -349,7 +354,7 @@ defmodule Brando.EditSession.FlushTest do
 
     # What is asked for is tried at once
     assert stored(ref, alice) == %{["title"] => %{"title" => "Alice"}}
-    assert_receive {:told, ^ann, %{status: :stored}}
+    assert_receive {:told, ^ann, %{status: :stored, number: 1}}
   end
 
   test "a session whose account has nothing left to write after a failure rests", ctx do
