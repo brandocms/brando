@@ -74,6 +74,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     insert_root!(c, 0, c.content.())
     insert_root!(c, 1, container([c.content.(), text_block(c, "saved")]))
     insert_root!(c, 2, container([text_block(c, "saved")]))
+    # As they are stored since before they had names
+    Repo.update_all(GalleryObject, set: [uid: nil])
     %{blocks: rows} = EditSession.saved_rows(Page, page.id)
     {:ok, Map.merge(c, %{rows: rows, first_rows: rows, galleries: galleries(rows)})}
   end
@@ -2419,7 +2421,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp album(images) do
-    objects = in_sequence(for id <- images, do: %{"image_id" => id})
+    objects = in_sequence(for id <- images, do: %{"uid" => uid(), "image_id" => id})
 
     texts =
       for {id, n} <- Enum.with_index(images) do
