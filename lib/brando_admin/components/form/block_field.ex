@@ -2053,7 +2053,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # remove blocks compare every root. A child moved to another parent
   # (`move_child`) changes the root it left too, which `shown` still has it
   # under.
-  defp hint_uids({:move_to_parent, uid, parent_uid, _at, _names}, %Ops{} = shown),
+  defp hint_uids({:move_to_parent, uid, parent_uid, _at}, %Ops{} = shown),
     do: Enum.uniq([parent_uid | List.wrap(shown.parents[uid])])
 
   defp hint_uids(op, _shown), do: hint_uids(op)
