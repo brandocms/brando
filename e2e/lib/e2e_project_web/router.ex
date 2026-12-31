@@ -112,6 +112,7 @@ defmodule E2eProjectWeb.Router do
       live "/projects/locked/:entry_id", LockedProjectFormLive, :update
       live "/inline_rows/update/:entry_id", InlineRowFormLive, :update
       live "/inline_rows/client/:entry_id", InlineRowClientFormLive, :update
+      live "/inline_rows/create/defaults", InlineRowDefaultsFormLive, :create
     end
 
     scope "/sync_test", E2eProjectAdmin.SyncTest do

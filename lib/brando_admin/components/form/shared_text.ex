@@ -1329,12 +1329,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   Whether somebody else has changed the entry's field at `address` since a page
   showed `was` there (`TypedInput`): `{:by, author_id, value}`, without the author when
   a save leaves no word of whose it was, or nil when nobody has. Without `was` it is so
-  when their change isn't saved.
+  when their change isn't saved. A new entry's field that nobody has been in has nobody's:
+  its input can show what the entry starts with, which the session hasn't.
   """
   def changed_since(socket, [field | language], was) do
-    with %{} = member <- membership(socket),
-         key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
-      held = with nil <- member.operations[key], do: %{value: Text.stored(member.entry, key)}
+    with %{entry: %{id: id}} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)),
+         operation = member.operations[key],
+         true <- id != nil or operation != nil do
+      held = operation || %{value: Text.stored(member.entry, key)}
       Entry.changed_since(held, member.user.id, was, &holds?(socket, [field | language], &1))
     else
       _ -> nil

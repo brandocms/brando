@@ -128,18 +128,40 @@ test('a row an editor who is alone takes out goes, whatever is in it', async ({ 
   await expect(rows.locator('input[name$="[title]"]')).toHaveValue('Stays')
 })
 
-// A `default:` is drawn, and the server has nothing there yet
-for (const saved of [true, false]) {
-  test(`pickers in a new row of an editor who is alone go in over their defaults, in ${saved ? 'a saved' : 'a new'} entry`, async ({ page }) => {
+// A `default:` is drawn, and the server has nothing there yet. What is typed in another
+// input posts the form with it, and the session has what was typed alone.
+const newRow = async page => {
+  await page.getByRole('button', { name: 'Inline fields' }).click()
+  await page.locator('#client_inline_rows-table .add-entry-button').click()
+  await expect(inlineRows(page)).toHaveCount(1)
+  return inlineRows(page)
+}
+
+const withDefaults = {
+  'a new row of a saved entry': async page => {
+    await openClient(page, [])
+    return newRow(page)
+  },
+  'a new row of a new entry': async page => {
+    await openAll('/admin/projects/clients/create', page)
+    return newRow(page)
+  },
+  'a new entry': async page => {
+    await openAll('/admin/projects/inline_rows/create/defaults', page)
+    return page.locator('form.main-form')
+  },
+}
+
+for (const [where, open] of Object.entries(withDefaults)) for (const typed of [false, true]) {
+  test(`pickers in ${where} go in over their defaults for an editor who is alone${typed ? ', also once they have typed there' : ''}`, async ({ page }) => {
     test.setTimeout(60000)
-    if (saved) await openClient(page, [])
-    else await openAll('/admin/projects/clients/create', page)
-    await page.getByRole('button', { name: 'Inline fields' }).click()
-    const row = inlineRows(page)
-    await page.locator('#client_inline_rows-table .add-entry-button').click()
-    await expect(row).toHaveCount(1)
+    const row = await open(page)
     await syncLV(page)
     const input = name => row.locator(`input[name$="[${name}]"]`)
+    if (typed) {
+      await input('title').fill('Typed')
+      await workStored(page)
+    }
     await expect(input('starts_on')).toHaveValue('2027-01-01')
     await expect(input('color')).toHaveValue('#112233')
 
