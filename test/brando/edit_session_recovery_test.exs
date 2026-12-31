@@ -149,6 +149,16 @@ defmodule Brando.EditSession.RecoveryTest do
       assert stored(flushes) == [{@a, ["rows", "member", "quotes", "id-1"], %{"op" => "remove"}}]
     end
 
+    test "text in a row of a row that a colleague has removed stays its author's when the outer row goes too" do
+      links = @quotes ++ ["id-1", :links]
+      text = edit(nil, type(Rows.leaf(links, "id-9", :label), "Hers", initial: "Old"), @alice)
+
+      gone = fn list, row -> %{remove(row) | key: Rows.member(list, row)} end
+      text = text |> edit(gone.(links, "id-9"), @bob) |> edit(gone.(@quotes, "id-1"), @bob)
+      {flushes, _} = plan(Recovery.new(), text)
+      assert {@a, ["rows", "leaf", "quotes", "id-1", "links", "id-9", "label"], %{"label" => "Hers"}} in stored(flushes)
+    end
+
     test "a move is stored by who made it" do
       seen = ["id-1", "id-2", "id-3"]
       text = nil |> edit(move("id-1", "id-2", seen), @alice) |> edit(move("id-3", nil, ["id-2", "id-1", "id-3"]), @bob)
