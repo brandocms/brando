@@ -27,9 +27,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     a copy nobody is ever asked. When the block is taken out since, or the page only
   #     shows, a draft will do;
   #   * a page that is back can bring what is in a draft of its editor's from the entry;
-  #   * a copy hasn't a block of its own any more when a colleague took it out while only
+  #   * a copy can be without a block of its own when a colleague took it out while only
   #     the process of a page that was left had the copy: nobody can bring it back then,
-  #     and its editor is told;
+  #     and its editor is told. One that the revision only has in another place can be there
+  #     again when the copy is opened anew;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
   #   * a translation has or hasn't taken what its source has got since. It refuses a
@@ -472,8 +473,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     (`seen`) in the entry when it was opened, and whether it is `over`. One in which
   #     nobody has typed is its revision again once its session has ended (`closed?`). What
   #     has been saved with the same in it as the copy (`same`) follows the entry since,
-  #     and a block can be `lost`;
+  #     and `perhaps` has what it can have or not;
   #   * `typed`: the texts that must be somewhere, and `texts` all there were;
+  #   * `focus`: the input each is in, by its part, and what they have typed there. LiveView
+  #     leaves it as it is, so it doesn't show what a colleague types in it meanwhile;
   #   * `offline`, `offered`: what a page was given without a connection, and what can
   #     come of a draft;
   #   * `unsure`: what the entry can still have after a save, or not.
@@ -494,6 +497,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       texts: %{},
       offline: %{},
       offered: %{},
+      focus: %{},
       unsure: []
     }
 
@@ -577,7 +581,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp document(w, copy) do
     %{own: own, before: before} = w.copies[copy]
     document = put_parts(w.saved, own)
-    if before.order != w.saved.order and before.order != document.order, do: %{document | order: nil}, else: document
+    moved? = before.order != w.saved.order and before.order != document.order
+    if moved? or List.keymember?(w.copies[copy].perhaps, :order, 0), do: %{document | order: nil}, else: document
   end
 
   # A document's parts are its fields, its texts, the blocks it hasn't and its order
@@ -665,6 +670,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       value = if match?({:text, _}, part), do: "<p>#{text}</p>", else: text
       if heard == :unheard and tab.online?, do: write_later(session_of(tab))
       w = w |> put_tab(who, EditorTab.type(tab, form, path, value)) |> typed(who, part, value)
+      w = put_in(w.focus[who], {part, value})
       if tab.online?, do: edited(w, who, part, value), else: put_in(w.offline[who].typed[part], value)
     else
       _ -> nil
@@ -675,7 +681,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp act(w, who, tab, :offline, server) do
     ghosts = if server == :unnoticed, do: [tab.view | w.ghosts], else: w.ghosts
-    w = put_in(w.offline[who], %{typed: %{}, was: document(w, w.shows[who])})
+    was = put_parts(document(w, w.shows[who]), List.wrap(w.focus[who]))
+    w = put_in(w.offline[who], %{typed: %{}, was: was})
     left(put_tab(%{w | ghosts: ghosts}, who, EditorTab.lose(tab, server)))
   end
 
@@ -689,8 +696,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       copy = %{number: number, own: diff(w.saved, revision), before: w.saved, seen: seen, over?: false, sure?: true}
       tab = to_revision(tab, number)
       %{"copy" => id} = address(tab)
-      w = put_in(w.copies[{:copy, w.n}], Map.merge(copy, %{id: id, typed?: false, closed?: false, same: [], lost: []}))
-      w |> put_tab(who, tab) |> put_in([:shows, who], {:copy, w.n})
+      w = put_in(w.copies[{:copy, w.n}], Map.merge(copy, %{id: id, typed?: false, closed?: false, same: [], perhaps: []}))
+      %{w | focus: Map.delete(w.focus, who)} |> put_tab(who, tab) |> put_in([:shows, who], {:copy, w.n})
     end
   end
 
@@ -698,7 +705,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     if edits?(tab, "#{w.c.form}_form") do
       {number, revision} = revision(w, n)
       drawer(EditorTab.blur(tab), "activate_revision", %{"value" => number})
-      activated(w, w.shows[who], revision)
+      activated(%{w | focus: Map.delete(w.focus, who)}, w.shows[who], revision)
     end
   end
 
@@ -780,7 +787,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           problem("#{who} saved, and the page still holds what was typed")
 
         stored == shown ->
-          written(w, w.shows[who], stored)
+          # The page stays, and its editor where they are
+          %{written(w, w.shows[who], stored) | focus: w.focus}
 
         stored == w.saved and refusable?(w, who, shown) ->
           w
@@ -867,13 +875,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
     copies =
       Map.new(w.copies, fn {of, copy} ->
-        lost =
-          if left_alone?(w, of),
-            do: for({:text, name} = part <- gone(w, document), is_map_key(copy.own, part), do: {{:gone, name}, true}),
-            else: []
+        copy = %{
+          copy
+          | typed?: copy.typed? or back?(w, copy, document),
+            perhaps: copy.perhaps ++ perhaps(w, of, document)
+        }
 
-        typed? = copy.typed? or back?(w, copy, document)
-        {of, %{copy | same: copy.same ++ same(copy.own, document), typed?: typed?, lost: copy.lost ++ lost}}
+        {of, %{copy | same: copy.same ++ same(copy.own, document)}}
       end)
 
     know_revisions(%{w | saved: document, saved_uids: saved_uids(w.c), ever: ever, unsure: [], copies: copies})
@@ -882,6 +890,22 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # A block it had something in, and that was taken out now, is back in it as its editor's work
   defp back?(w, copy, document) do
     not copy.closed? and Enum.any?(gone(w, document), &is_map_key(copy.own, &1))
+  end
+
+  # What a copy can have or not, now that `document` is stored
+  defp perhaps(w, of, document) do
+    %{own: own, closed?: closed?} = w.copies[of]
+    gone = gone(w, document)
+    lost = for {:text, name} = part <- gone, left_alone?(w, of), is_map_key(own, part), do: {{:gone, name}, true}
+
+    kept =
+      for {:text, name} = part <- gone,
+          closed?,
+          not is_map_key(own, part),
+          name in (own[:order] || []),
+          do: {part, w.saved.texts[name]}
+
+    lost ++ kept ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
   end
 
   defp gone(w, document), do: for(name <- Map.keys(w.saved.texts) -- Map.keys(document.texts), do: {:text, name})
@@ -893,7 +917,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     do: for({{kind, _} = part, value} <- own, kind != :gone, value(document, part) == value, do: part)
 
   # From the entry it leaves what is unsaved there. What was typed in a copy is discarded.
-  defp activated(w, :entry, revision), do: %{stored_now(w, revision) | ops: any_order(w.ops)}
+  defp activated(w, :entry, revision), do: %{stored_now(w, revision) | ops: any_order(w.ops), unsure: w.unsure}
   defp activated(w, copy, revision), do: w |> let_go(fn _value, typed -> typed.of == copy end) |> written(copy, revision)
 
   # `document` is stored by a page that shows the entry, or a copy. That is over then,
@@ -901,17 +925,20 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp written(w, :entry, document), do: %{stored_now(w, document) | ops: %{}}
 
   defp written(w, copy, document) do
+    %{unsure: still} = w
     %{seen: seen, sure?: sure?} = w.copies[copy]
     {replaced, ops} = Enum.split_with(w.ops, fn {_part, op} -> op.id in seen end)
     {perhaps, ops} = Enum.split_with(ops, fn {part, op} -> {part, op.value} in seen end)
     gone = for {part, op} <- replaced ++ perhaps, do: {part, op.value}
     unsure = for {part, op} <- if(sure?, do: perhaps, else: replaced ++ perhaps), do: {part, op.value}
     w = let_go(w, fn value, typed -> typed.of == :entry and {typed.part, value} in gone end)
-    shows = Map.new(w.shows, fn {who, shows} -> {who, if(shows == copy, do: :entry, else: shows)} end)
+    shown = w.shows
+    shows = Map.new(shown, fn {who, shows} -> {who, if(shows == copy, do: :entry, else: shows)} end)
     ops = Map.new(ops)
     ops = if List.keymember?(unsure, :order, 0), do: Map.put(ops, :order, op(w, nil)), else: ops
     w = %{stored_now(w, document) | ops: any_order(ops), shows: shows}
-    put_in(%{w | unsure: List.keydelete(unsure, :order, 0)}.copies[copy].over?, true)
+    w = %{w | focus: Map.reject(w.focus, fn {who, _in} -> shown[who] == copy end)}
+    put_in(%{w | unsure: List.keydelete(unsure, :order, 0) ++ still}.copies[copy].over?, true)
   end
 
   ## Looking
@@ -979,6 +1006,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp differs(w, who, was, of, shown) do
     expected = document(w, of)
     there = for {part, value} <- maybe(w, of) ++ (w.offered[who] || []), value(shown, part) == value, do: {part, value}
+    expected = put_parts(expected, there)
     there = there ++ if(of == was, do: back(w, who, of, expected, shown), else: [])
     expected = put_parts(expected, there)
     # A block of its own beside the saved one goes by the same name
@@ -1001,7 +1029,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     do: [{{:field, "year"}, "2024"}, {{:text, "new"}, "<p>new</p>"} | w.unsure]
 
   defp maybe(w, :entry), do: w.unsure
-  defp maybe(w, copy), do: w.copies[copy].lost ++ for(part <- w.copies[copy].same, do: {part, value(w.saved, part)})
+
+  defp maybe(w, copy) do
+    %{perhaps: perhaps, same: same} = w.copies[copy]
+    Enum.reject(perhaps, &match?({:order, _}, &1)) ++ for(part <- same, do: {part, value(w.saved, part)})
+  end
 
   defp back(w, who, of, expected, shown) do
     %{typed: typed, was: was} = w.offline[who] || %{typed: %{}, was: nil}
@@ -1032,9 +1064,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp taken_out?(w, {:text, name}), do: not is_map_key(w.saved.texts, name)
   defp taken_out?(_w, _field), do: false
 
+  defp theirs?(_shown, nil), do: false
+  defp theirs?(shown, {part, value}), do: value(shown, part) != value
+
   # What came of what the page has brought
   defp learnt(w, who, shown) do
     brought = Map.to_list((w.offline[who] || %{typed: %{}}).typed) ++ (w.offered[who] || [])
+    # What a colleague has there instead is shown, in the input its editor is in too
+    left? = is_map_key(w.offline, who) and theirs?(shown, w.focus[who])
+    w = if left?, do: %{w | focus: Map.delete(w.focus, who)}, else: w
     w = %{w | offline: Map.delete(w.offline, who), offered: Map.delete(w.offered, who)}
 
     had = document(w, w.shows[who])
@@ -1143,6 +1181,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp open(w, who, path \\ nil) do
     tab = EditorTab.open(w.c.conns[who], who, w.c.form, path || w.c.path, script: who != :bob)
     remember(tab)
+    w = %{w | focus: Map.delete(w.focus, who)}
     w |> put_tab(who, tab) |> put_in([:shows, who], if(who == :bob, do: :entry, else: {:anew, :entry}))
   end
 
