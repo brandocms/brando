@@ -257,7 +257,7 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   test "is over for content that has been replaced since, whatever is typed", c do
     a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
     Brando.Test.EditSessionFlushes.flush_all()
-    close_live(a)
+    kill_live(a)
     Repo.update_all(Brando.Drafts.RecoveryDraft, set: [content_id: Ecto.UUID.generate()])
 
     a = open(c.conn, c.article)

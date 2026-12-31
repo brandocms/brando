@@ -203,6 +203,12 @@ defmodule Brando.LiveCase do
   Each exit gets `within:` ms (5 s by default) before it counts as a hang:
   both usually arrive within milliseconds, but a loaded CI runner missed a
   500 ms deadline (PR #3290). A hung process fails all the same.
+
+  The edit sessions the page was alone in have ended by then too. They store its
+  editor's work first, and outlive the page by that much: a page that opens the
+  entry before they are done has the work in its form, as after a reload, and is
+  offered none of it. For such a reload a test gives the session a grace period
+  (`grace_ms`), or has a colleague's page in it.
   """
   def kill_live(view, opts \\ []) do
     within = Keyword.get(opts, :within, 5_000)
@@ -231,6 +237,7 @@ defmodule Brando.LiveCase do
       # dropped, and the test's own next query exits with "client … exited"
       # (seen in CI on "preview recovery keeps unsaved input").
       suspend(pid, within)
+      sessions = for session <- ending_with(pid), do: {session, Process.monitor(session)}
       Process.exit(pid, :kill)
 
       receive do
@@ -240,39 +247,31 @@ defmodule Brando.LiveCase do
       end
 
       await_proxy_exit(proxy_pid, within)
+      for {session, ref} <- sessions, do: await_session_end(session, ref, within)
       :ok
     after
       Process.flag(:trap_exit, prior_trap?)
     end
   end
 
-  @doc """
-  `kill_live/1`, and the edit sessions the page was alone in have ended. A page that
-  opens the entry before they have finds the unsaved work in its form, as after a reload,
-  and is offered none of it.
-  """
-  def close_live(view) do
-    {:monitored_by, watching} = Process.info(view.pid, :monitored_by)
+  # The edit sessions that end with `pid`: they watch those who are in them
+  defp ending_with(pid) do
+    watching = with {:monitored_by, watching} <- Process.info(pid, :monitored_by), do: watching
 
-    sessions =
-      for pid <- watching,
-          is_pid(pid),
-          {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
-          match?({Brando.EditSession, _init, _arity}, dictionary[:"$initial_call"]),
-          map_size(:sys.get_state(pid).clients) == 1,
-          do: {pid, Process.monitor(pid)}
+    for watcher <- List.wrap(watching),
+        is_pid(watcher),
+        {:dictionary, dictionary} <- [Process.info(watcher, :dictionary)],
+        match?({Brando.EditSession, _init, _arity}, dictionary[:"$initial_call"]),
+        match?(%{clients: clients, grace_ms: 0} when map_size(clients) == 1, :sys.get_state(watcher)),
+        do: watcher
+  end
 
-    kill_live(view)
-
-    for {pid, ref} <- sessions do
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-      after
-        5_000 -> flunk("The edit session #{inspect(pid)} did not end")
-      end
+  defp await_session_end(session, ref, within) do
+    receive do
+      {:DOWN, ^ref, :process, ^session, _reason} -> :ok
+    after
+      within -> flunk("the edit session #{inspect(session)} did not end within #{within}ms")
     end
-
-    :ok
   end
 
   # A view that is already gone, or dies before it answers, needs no suspending
