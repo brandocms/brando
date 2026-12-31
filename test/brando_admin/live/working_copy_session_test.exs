@@ -6,7 +6,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, await: 2, shown_text: 2, text_path: 0, type: 3]
   import Brando.EditSessionRejoin, only: [await_joined: 2, kill_session: 1, let_in: 1, shut_out: 2]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
@@ -499,6 +499,28 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     await(fn -> title(c.b) == "Written after save, by Ann" end)
     assert unsaved_title(c.article) == nil
+  end
+
+  # No answer isn't that it replaces nothing. Whoever settles it next has the note.
+  test "what a copy replaced goes with the next settle when the entry's session was too busy to say", c do
+    opened(c)
+    %{copy_id: copy} = form_assigns(c.a)
+    session = c.article |> EditSession.ref_for() |> EditSession.whereis()
+    :sys.suspend(session)
+    settling = Task.async(fn -> SharedText.settle_copy(c.article, copy) end)
+
+    # It has given up the first question by the time it asks another
+    asked = fn ->
+      for {:"$gen_call", _from, request} <- elem(Process.info(session, :messages), 1), do: elem(request, 0)
+    end
+
+    await(fn -> :text in asked.() end, 400)
+    :sys.resume(session)
+    Task.await(settling, 10_000)
+    assert discarded?(c.article)
+
+    SharedText.settle_copy(c.article, copy)
+    refute discarded?(c.article)
   end
 
   # An entry that many revisions are opened from is told of the latest ones

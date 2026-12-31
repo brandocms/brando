@@ -394,10 +394,13 @@ defmodule Brando.EditSession do
 
   @doc "What the working copy `id` replaces in the entry's `session`: nothing when that isn't the one that noted it."
   @spec replaces(pid() | nil, Ecto.UUID.t()) :: Replaced.t()
-  def replaces(session, id) do
-    (session && GenServer.call(session, {:copy, id})) || %Replaced{}
+  def replaces(session, id), do: (session && noted(session, id)) || %Replaced{}
+
+  # Nil is no answer, and not that there is no note
+  defp noted(session, id) do
+    GenServer.call(session, {:copy, id}) || %Replaced{}
   catch
-    :exit, _ -> %Replaced{}
+    :exit, _ -> nil
   end
 
   @doc """
@@ -536,14 +539,33 @@ defmodule Brando.EditSession do
   def sync_saved(%_{} = entry, copy \\ nil),
     do: Brando.Repo.after_commit(Tenant.capture_context(fn -> rebase_all(entry, {:carry, copy}) end))
 
+  # The note goes when all of it has gone through. Where the session was gone, or too busy
+  # to answer, whoever settles the copy next has it still.
+  defp settle_replaced(pid, %schema{id: id} = entry, copy, replaces) do
+    note = noted(pid, copy)
+    %Replaced{fields: fields, blocks: blocks} = replaces.(note || %Replaced{})
+    dropped = sync_outside_text(pid, entry, {:working_copy, fields})
+    # The other forms hear of it as of any outside write
+    sync_outside_text(pid, entry, :outside)
+    settled = [dropped | drop_replaced(pid, schema, id, blocks)]
+    if note && :error not in settled, do: GenServer.cast(pid, {:forget_copy, copy})
+  end
+
   # The operations in the blocks go, by id (`Ops.operation_ids/1`), and what editors have
   # done since stays, on the rows as they are now (`Settlement.after_copy/4`).
   defp drop_replaced(pid, schema, id, operations) do
-    if schema.has_trait(Brando.Trait.Blocks) do
-      for {field, rows} <- saved_rows(schema, id),
-          {:ok, %{state: state, base: base}} <- [fetch(pid, field, purpose: :settle)],
-          left = Settlement.after_copy(state, operations, base, rows),
-          do: rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left, rows: rows)
+    rows = if schema.has_trait(Brando.Trait.Blocks), do: saved_rows(schema, id), else: %{}
+
+    for {field, rows} <- rows do
+      with {:ok, %{state: state, base: base}} <- fetch(pid, field, purpose: :settle),
+           left = Settlement.after_copy(state, operations, base, rows),
+           {:ok, _info} <- rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left, rows: rows) do
+        :ok
+      else
+        # Nobody has begun on it
+        {:error, :unknown_field} -> :ok
+        {:error, _reason} -> :error
+      end
     end
   end
 
@@ -654,12 +676,7 @@ defmodule Brando.EditSession do
     if pid do
       case mode do
         {:carry, {copy, replaces}} ->
-          %Replaced{fields: fields, blocks: blocks} = pid |> replaces(copy) |> replaces.()
-          sync_outside_text(pid, entry, {:working_copy, fields})
-          # The other forms hear of it as of any outside write
-          sync_outside_text(pid, entry, :outside)
-          drop_replaced(pid, schema, id, blocks)
-          GenServer.cast(pid, {:forget_copy, copy})
+          settle_replaced(pid, entry, copy, replaces)
 
         {:carry, nil} ->
           sync_outside_text(pid, entry, :outside)
