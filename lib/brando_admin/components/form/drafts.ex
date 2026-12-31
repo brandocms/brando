@@ -130,10 +130,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def dirty(%{assigns: %{draft: %{status: status} = draft}} = socket) do
     SharedText.received(socket, nil)
+    # Not what a working copy gets from its revision
+    socket = copy_changed(socket, not SharedText.seeding?())
     if status in [:saving, :error, :refused], do: socket, else: put_draft(socket, %{draft | status: :saving})
   end
 
   def dirty(socket), do: socket
+
+  defp copy_changed(%{assigns: %{copy: %{}}} = socket, true), do: assign(socket, :copy_changed?, true)
+  defp copy_changed(socket, _changed?), do: socket
 
   @doc """
   The form has joined a session, another than the one its status is about: the
@@ -182,7 +187,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         status = if unsaved?, do: :saved, else: :ready
         saved_at = if unsaved?, do: DateTime.utc_now()
         socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at})
-        socket |> offer_kept(event[:kept?] == true) |> moved(moving)
+        socket |> copy_changed(unsaved?) |> offer_kept(event[:kept?] == true) |> moved(moving)
 
       %{status: :restored, source: source, moving: moving} ->
         restored(socket, source, moving)
@@ -232,8 +237,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     draft = SharedText.draft(socket)
-    name = SharedText.copy_name(socket)
-    copy = if name, do: %{name: name, id: assigns.copy_id, revision: assigns.working_copy, entry_id: assigns.entry.id}
+    copy = assigns[:copy]
 
     if draft || copy,
       do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
@@ -245,6 +249,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     account = account(assigns)
 
     case Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
+      # A copy an earlier build named: no form shows that
+      {:ok, {^account, id, content, {name, revision}}} -> {id, content, %{id: name, revision: revision}}
       {:ok, {^account, id, content, copy}} -> {id, content, copy}
       _ -> nil
     end
@@ -266,37 +272,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  @doc """
-  Whether the form shows what a page did by the name of its draft: the entry, or
-  the same working copy, which can go on in another session by now.
-  """
-  def shows?(socket, token) do
-    copy = SharedText.copy_name(socket)
-
+  @doc "Whether the form shows what a page did by the name of its draft: the entry, or the same working copy."
+  def shows?(%{assigns: assigns} = socket, token) do
     case named(socket, token) do
-      nil -> is_nil(copy)
-      {_id, _content, nil} -> is_nil(copy)
-      {_id, _content, %{name: ^copy}} -> true
-      {id, _content, _another} -> id != nil and copy != nil and goes_on?(socket, id)
+      {_id, _content, copy} -> copy[:id] == assigns[:copy][:id]
+      nil -> is_nil(assigns[:copy])
     end
   end
-
-  defp goes_on?(socket, id) do
-    with %{} = held <- SharedText.draft(socket),
-         %{} = draft <- Drafts.follow(identity(socket), id),
-         do: draft.id == held.id or draft.writer == held.writer,
-         else: (_ -> false)
-  end
-
-  defp not_shown(%{assigns: %{entry: %{id: id}}} = socket, %{name: name, entry_id: id} = copy),
-    do: if(name != SharedText.copy_name(socket), do: copy)
-
-  defp not_shown(_socket, _none_or_of_another), do: nil
 
   # The revision a page had open as a working copy
   defp revision(socket, token) do
     case named(socket, token) do
-      {_id, _content, %{revision: revision}} -> revision
+      {_id, _content, copy} -> copy[:revision]
       _ -> nil
     end
   end
@@ -339,22 +326,20 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     * `:draft` — the draft, when no session works on it any more: its editor
       gets it back (`unasked/2`). What this form's own session goes on holding
       for its editor stays on offer;
-    * `:copy` — the working copy the page showed, when its old process does so
-      still: the form goes on in it (`SharedText.take_copy/2`);
     * `:created` — the entry's ID, when the new entry it was for is saved;
     * `:streams` — what of the page's typing was stored
       (`Brando.Drafts.Store.streams/2`).
   """
   def returned(%{assigns: assigns} = socket, token) do
     with true <- SharedText.stores?(socket),
-         {id, content, copy} when id != nil <- named(socket, token),
+         {id, content, _copy} when id != nil <- named(socket, token),
          true <- content == content(socket) do
       draft = Drafts.follow(identity(socket), id)
       created = if draft && is_nil(assigns.entry.id), do: draft.entry_id
       open? = draft && draft.status == :open && is_nil(created) && draft.id != held(socket)
       left? = open? && not SharedText.writes?(socket, draft)
       streams = Drafts.streams(identity(socket), id)
-      %{draft: if(left?, do: draft), copy: not_shown(socket, copy), created: created, streams: streams}
+      %{draft: if(left?, do: draft), created: created, streams: streams}
     else
       _ -> nil
     end
@@ -365,13 +350,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   saved or changed since, or a save may have taken already, and a new block that
   somebody took out. A new row that somebody took out of a block is left by
   `BlockField.Recovery.restore/4`.
-
-  A working copy goes on as it was, whatever others have done in the entry: its
-  save replaces that anyway, as it would have if the page had never been away.
   """
-  def unasked(_socket, %RecoveryDraft{copy_id: id} = draft) when id != nil,
-    do: %{draft | edits: Enum.reject(draft.edits, & &1.possibly_saved)}
-
   def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
     overtaken = UnsavedRows.overtaken(socket, edits, draft.payload)
     gone = for [field, uid] <- List.wrap((draft.payload || %{})["gone"]), do: ["blocks", field, uid]
@@ -420,7 +399,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     mine = SharedText.draft(socket)
     held = if mine && SharedText.writes?(socket, mine), do: mine.id
     %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held)
-    drafts = Enum.reject(drafts, &SharedText.writes?(socket, &1))
+    drafts = Enum.reject(drafts, &(SharedText.writes?(socket, &1) or not belongs?(socket, &1)))
+    copies = if socket.assigns[:copy], do: [], else: copies
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
     (Enum.map(drafts, &settle_saved(socket, &1)) ++ copies)
@@ -433,6 +413,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       Logger.error("Recovery copies unavailable: #{inspect(error.__struct__)}")
       []
   end
+
+  # On the page of a working copy, what is left of that. Another copy's has a page of
+  # its own, which the entry's leads to (`restore/3`).
+  defp belongs?(%{assigns: %{copy: %{id: id}}}, draft), do: draft.copy_id == id
+  defp belongs?(_socket, _draft), do: true
 
   # The session's own draft is written on in this form. What it goes on having is
   # asked about once here.
@@ -546,8 +531,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   others stay, without being asked about again.
 
   Returns `{:draft, socket, draft}`, for the form to make its edits again,
-  `{:copy, socket, changeset, unavailable}` for a whole copy, or `{:error,
-  socket}`.
+  `{:page, socket, copy}` when that is a working copy's, `{:copy, socket, changeset,
+  unavailable}` for a whole copy, or `{:error, socket}`.
   """
   def restore(%{assigns: %{draft: draft}} = socket, id, opts) do
     socket = put_draft(socket, %{draft | unavailable: []})
@@ -560,18 +545,26 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       worked_on?(socket, offer) ->
         {:error, no_longer_available(refresh(socket))}
 
-      match?(%RecoveryDraft{}, offer.original) ->
-        socket = dismiss_all(socket)
-
-        case take(offer.original) do
-          {:ok, taken} -> {:draft, close(socket), taken}
-          :error -> {:error, no_longer_available(refresh(socket))}
-        end
-
       true ->
-        restore_copy(socket, offer, opts)
+        restore_offer(socket, offer, opts)
     end
   end
+
+  # A working copy's has a page of its own
+  defp restore_offer(%{assigns: %{copy: nil}} = socket, %{original: %RecoveryDraft{copy_id: id} = draft}, _opts)
+       when id != nil,
+       do: {:page, socket, %{id: id, revision: draft.payload["working_copy"]["revision"]}}
+
+  defp restore_offer(socket, %{original: %RecoveryDraft{} = draft}, _opts) do
+    socket = dismiss_all(socket)
+
+    case take(draft) do
+      {:ok, taken} -> {:draft, close(socket), taken}
+      :error -> {:error, no_longer_available(refresh(socket))}
+    end
+  end
+
+  defp restore_offer(socket, offer, opts), do: restore_copy(socket, offer, opts)
 
   @doc "Takes `draft` for this form. The first of several wins."
   def take(%RecoveryDraft{} = draft) do
@@ -579,8 +572,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   @doc """
-  Gives a draft that was taken to the session the form is in by now, a working
-  copy's its own, which moves its edits as it stores them.
+  Gives a draft that was taken to the session the form is in, which moves its edits as
+  it stores them.
   """
   def hand_to_session(socket, %RecoveryDraft{} = taken) do
     with %{writer: writer} <- SharedText.draft(socket), do: Drafts.take(taken, writer)

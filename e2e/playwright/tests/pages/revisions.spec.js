@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { syncLV, workStored } from '../../utils'
 
 test.describe('Entry revisions', () => {
   test.setTimeout(90000)
@@ -69,21 +69,43 @@ test.describe('Entry revisions', () => {
     await expect(before.locator('body')).toContainText('Base block')
     await review.getByRole('button', { name: 'Continue editing' }).click()
     await expect(page.locator('.entry-block textarea').first()).toHaveValue('Discard this block')
+    const entry = page.url()
     await drawer.locator('#preview-revision-1').click()
     await page.getByRole('button', { name: 'OK' }).click()
 
+    // A page of its own, with the drawer open as it was
+    await expect(page).toHaveURL(/\?revision=1&copy=[0-9a-f-]{36}$/)
+    const notice = page.getByTestId('working-copy-notice')
+    await expect(notice).toContainText('Revision 1 is open as a working copy.')
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Revision working copy')
     await expect(page.locator('.entry-block textarea').first()).toHaveValue('Working-copy block')
-    await expect(drawer.getByText('Revision 1 is loaded as an unsaved working copy.')).toBeVisible()
+    await expect(drawer.locator('#preview-revision-1')).toBeVisible()
+
+    await page.getByLabel('Title', { exact: true }).fill('Changed in the copy')
+    await workStored(page)
+
+    // Back is the entry. No editor was left in it, so what was unsaved is on offer.
+    await page.goBack()
+    await expect(notice).toHaveCount(0)
+    await expect(page.getByTestId('draft-notice')).toBeVisible()
+    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Revision base')
+
+    // Forward is the same copy, with what was changed in it
+    await page.goForward()
+    await expect(notice).toBeVisible()
+    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Changed in the copy')
+    await expect(drawer.locator('#preview-revision-1')).toBeVisible()
 
     const revisionRow = drawer.locator('#revision-line-1')
     await revisionRow.getByTestId('circle-dropdown-button').click()
     await revisionRow.getByRole('button', { name: 'Activate revision' }).click()
+    await expect(page.getByText('What you have changed in this working copy is discarded.')).toBeVisible()
     await page.getByRole('button', { name: 'OK' }).click()
-    // The editor already shows the working copy, so its values can't tell
-    // whether the activation reached the server. The row turning active can;
-    // reloading before then reads the entry as it was.
+    // The page goes to the entry, whose values can't tell whether the activation
+    // reached the server. The row turning active can.
     await expect(revisionRow).toHaveClass(/\bactive\b/)
+    await expect(page).toHaveURL(entry)
+    await expect(notice).toHaveCount(0)
     await syncLV(page)
 
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Revision working copy')

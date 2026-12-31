@@ -59,11 +59,14 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert shown_text(view, "note") == "<p>Noted since</p>"
   end
 
-  # What the open drawer says of the revision that is loaded
-  defp notice(view) do
-    drawer = "#article_form-revisions-drawer"
-    unless has_element?(view, "#{drawer} .activity-timeline"), do: form_event(view, "toggle_revisions_drawer_status")
-    view |> element("#{drawer} .revision-preview-notice") |> render()
+  # What the page says of the revision it shows
+  @notice "[data-testid=working-copy-notice]"
+  defp notice(view), do: view |> element(@notice) |> render()
+
+  # Activated from the copy that `view` shows. The page goes to the entry.
+  defp activated(view) do
+    drawer(view, "activate_revision", %{"value" => 0})
+    follow(view)
   end
 
   defp form_event(view, event, params \\ %{}),
@@ -85,10 +88,10 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
       test "what the revision lacks is shown, stored and saved as the entry has it", c do
         note = older!(c)
-        load_revision(c.a, 0)
+        c = %{c | a: open_revision(c.a, 0)}
         shows_older(c.a)
         type(c.a, "two", "<p>In the copy</p>")
-        assert notice(c.a) =~ "Revision 0 is loaded"
+        assert notice(c.a) =~ "Revision 0 is open as a working copy"
         assert notice(c.a) =~ "from before these fields, which keep what the entry has now: subtitle and notes."
 
         form_event(c.a, "store_revision")
@@ -106,7 +109,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
   test "what the revision lacks is edited in the copy alone", c do
     older!(c)
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     type(c.a, "note", "<p>In the copy</p>")
     refute inspect(state(c.article, :notes)) =~ "In the copy"
     type(c.b, "note", "<p>By Bob</p>")
@@ -123,8 +126,9 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     type_field(c.b, "subtitle", "<p>By Bob</p>")
     describe(c.b, "one", "By Bob")
     await(fn -> {shown_text(c.a, "note"), field(c.a, "subtitle")} == {"<p>By Bob</p>", "<p>By Bob</p>"} end)
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     shows_older(c.a)
+    c
   end
 
   # Nothing of it is saved, and it is still unsaved in the forms
@@ -145,30 +149,29 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   end
 
   test "saving the copy leaves what a colleague had unsaved in what the revision lacks", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     type(c.a, "two", "<p>In the copy</p>")
     save(c.a)
     keeps_bobs_work(c, [c.a, c.b])
   end
 
   test "so does activating the revision while the copy is open", c do
-    opened_over_bobs_work(c)
-    drawer(c.a, "activate_revision", %{"value" => 0})
-    await(fn -> Repo.reload!(c.article).title == "Blocks" end)
-    await(fn -> has_element?(c.a, "#entry_block_form-note") end)
+    c = opened_over_bobs_work(c)
+    c = %{c | a: activated(c.a)}
+    assert Repo.reload!(c.article).title == "Blocks"
     keeps_bobs_work(c, [c.a, c.b])
   end
 
   test "so does saving a copy that is restored after a reload", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     type(c.a, "two", "<p>In the copy</p>")
     assert [draft] = drafts(c.ann)
     kill_live(c.a)
 
     a = open(c.conn, c.article, "/notes")
     form_event(a, "draft_restore", %{"id" => draft.id})
-    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
-    settle(a)
+    a = follow(a)
+    assert shown_text(a, "two") == "<p>In the copy</p>"
     shows_older(a)
     save(a)
     keeps_bobs_work(c, [a, c.b])
@@ -176,17 +179,17 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
   # The copy comes back whole, and with what was typed in it meanwhile
   test "so does saving a copy whose page is back after a lost connection", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     type(c.a, "two", "<p>In the copy</p>")
     a = come_back(c, c.a, "/notes")
     shows_older(a)
-    assert notice(a) =~ "Revision 0 is loaded"
+    assert notice(a) =~ "Revision 0 is open as a working copy"
     save(a)
     keeps_bobs_work(c, [a, c.b])
   end
 
   test "what is typed offline in what the revision lacks is the copy's, and leaves a colleague's work on it", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     type(c.a, "two", "<p>In the copy</p>")
     html = render(c.a)
     a = come_back(c, c.a, "/notes", [typed_in_block(html, "note", "notes", text_path(), "<p>Offline</p>")])
@@ -202,9 +205,9 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   # Gives the view it is in.
   defp come_back(c, a, form, typed \\ []) do
     drafts(c.ann)
-    html = render(a)
+    {html, address} = {render(a), form <> address(a)}
     kill_live(a)
-    a = open(c.conn, c.article, form)
+    a = open(c.conn, c.article, address)
     page_returns(a, html, "article_form", typed)
     await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
     settle(a)
@@ -213,7 +216,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
   test "what a colleague saves in what the revision lacks stays when the copy is saved", c do
     older!(c)
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     type(c.a, "two", "<p>In the copy</p>")
     type(c.b, "note", "<p>Saved by Bob</p>")
     type_field(c.b, "subtitle", "<p>Saved by Bob</p>")
@@ -235,8 +238,8 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     type(c.b, "note", "<p>By Bob</p>")
     type_field(c.b, "subtitle", "<p>By Bob</p>")
     await(fn -> {shown_text(c.a, "note"), field(c.a, "subtitle")} == {"<p>By Bob</p>", "<p>By Bob</p>"} end)
-    load_revision(c.a, 0)
-    load_revision(c.a, number)
+    c = %{c | a: open_revision(c.a, 0)}
+    c = %{c | a: open_revision(c.a, number)}
     assert title(c.a) == "Since"
     save(c.a)
     for view <- [c.a, c.b], do: await(fn -> shown_text(view, "note") == "<p>Noted since</p>" end)
@@ -251,10 +254,10 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     save(c.a)
     type(c.b, "note", "<p>By Bob</p>")
     await(fn -> shown_text(c.a, "note") == "<p>By Bob</p>" end)
-    load_revision(c.a, number)
-    await(fn -> shown_text(c.a, "note") == "<p>Noted since</p>" end)
-    drawer(c.a, "activate_revision", %{"value" => 0})
-    await(fn -> Repo.reload!(c.article).title == "Blocks" end)
+    c = %{c | a: open_revision(c.a, number)}
+    assert shown_text(c.a, "note") == "<p>Noted since</p>"
+    c = %{c | a: activated(c.a)}
+    assert Repo.reload!(c.article).title == "Blocks"
     for view <- [c.a, c.b], do: await(fn -> shown_text(view, "note") == "<p>By Bob</p>" end)
   end
 
@@ -262,7 +265,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     older!(c)
     type(c.a, "note", "<p>By Ann, before</p>")
     type_field(c.a, "subtitle", "<p>By Ann, before</p>")
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     shows_older(c.a)
     save(c.a)
     assert stored(c.article, :notes) == [{"note", nil, "<p>Noted since</p>"}]
@@ -280,16 +283,16 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     older!(c)
     type(c.a, "note", "<p>By Ann, before</p>")
     type_field(c.a, "subtitle", "<p>By Ann, before</p>")
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     shows_older(c.a)
-    drawer(c.a, "activate_revision", %{"value" => 0})
-    await(fn -> Repo.reload!(c.article).title == "Blocks" end)
-    await(fn -> has_element?(c.a, "#entry_block_form-note") and shown_text(c.a, "note") == "<p>By Ann, before</p>" end)
+    c = %{c | a: activated(c.a)}
+    assert Repo.reload!(c.article).title == "Blocks"
+    await(fn -> shown_text(c.a, "note") == "<p>By Ann, before</p>" end)
     assert field(c.a, "subtitle") == "<p>By Ann, before</p>"
   end
 
   test "what the copy's editor saves there leaves a colleague's unsaved work on it", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     type(c.a, "note", "<p>In the copy</p>")
     describe(c.a, "note", "In the copy")
     type_field(c.a, "subtitle", "<p>In the copy</p>")
@@ -304,7 +307,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   end
 
   test "a block the copy's editor takes out there comes back with a colleague's unsaved work in it", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     Phoenix.LiveView.send_update(c.a.pid, BlockField, id: "article_form-blocks-notes", event: "delete_block", uid: "note")
     await(fn -> not has_element?(c.a, "#entry_block_form-note") end)
     save(c.a)
@@ -315,7 +318,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
   test "restored after a reload, the copy still leaves it, and keeps to itself", c do
     note = older!(c)
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     type(c.a, "two", "<p>In the copy</p>")
     assert [draft] = drafts(c.ann)
     kill_live(c.a)
@@ -323,8 +326,8 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
     a = open(c.conn, c.article, "/notes")
     form_event(a, "draft_restore", %{"id" => draft.id})
-    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
-    settle(a)
+    a = follow(a)
+    assert shown_text(a, "two") == "<p>In the copy</p>"
     shows_older(a)
     await(fn -> description(a, "three") == "" end)
 
@@ -343,7 +346,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
   test "a translation keeps what the source's revision lacks", c do
     older!(c)
     {:ok, target} = Translations.create_target(Article, c.article.id, :no, c.ann)
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     save(c.a)
     assert Repo.reload!(c.article).title == "Blocks"
 
@@ -356,66 +359,38 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     assert %{title: "Blokker", subtitle: "<p>Since</p>"} = Repo.get!(Article, target.id)
   end
 
-  defp noticed?(view), do: has_element?(view, "#article_form-revisions-drawer .revision-preview-notice")
-
-  test "the drawer speaks of a copy for as long as the form shows it", c do
+  test "the page speaks of a copy for as long as it shows one", c do
     older!(c)
-    load_revision(c.a, 0)
+    c = %{c | a: open_revision(c.a, 0)}
     type(c.a, "two", "<p>In the copy</p>")
     assert notice(c.a) =~ "keep what the entry has now: subtitle and notes."
-    assert [draft] = drafts(c.ann)
     save(c.a)
-    refute noticed?(c.a)
+    refute has_element?(c.a, @notice)
 
-    load_revision(c.a, 0)
-    assert notice(c.a) =~ "Revision 0 is loaded"
-    drawer(c.a, "activate_revision", %{"value" => 0})
-    settle(c.a)
-    refute noticed?(c.a)
-    assert draft.payload["working_copy"]["revision"]
-  end
-
-  test "and of one that is restored, until other work is", c do
-    older!(c)
-    type(c.a, "three", "<p>In the entry</p>")
-    load_revision(c.a, 0)
-    type(c.a, "two", "<p>In the copy</p>")
-    {[copy], [work]} = c.ann |> drafts() |> Enum.split_with(& &1.payload["working_copy"])
-    for view <- [c.a, c.b], do: kill_live(view)
-    await(fn -> c.article |> EditSession.ref_for() |> EditSession.whereis() == nil end)
-
-    a = open(c.conn, c.article, "/notes")
-    form_event(a, "draft_restore", %{"id" => copy.id})
-    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
-    settle(a)
-    assert notice(a) =~ "Revision 0 is loaded"
-    assert notice(a) =~ "keep what the entry has now: subtitle and notes."
-
-    form_event(a, "draft_restore", %{"id" => work.id})
-    await(fn -> shown_text(a, "three") == "<p>In the entry</p>" end)
-    settle(a)
-    refute noticed?(a)
+    c = %{c | a: open_revision(c.a, 0)}
+    assert notice(c.a) =~ "Revision 0 is open as a working copy"
+    refute has_element?(activated(c.a), @notice)
   end
 
   # Ann's other tab goes on in the copy. Bob's work from before it was opened is
   # as safe there
   test "a copy that moves to another tab leaves the same, and is spoken of there", c do
-    opened_over_bobs_work(c)
+    c = opened_over_bobs_work(c)
     type(c.a, "two", "<p>In the copy</p>")
     b = take_over(c, c.a, "/notes")
     shows_older(b)
-    assert notice(b) =~ "Revision 0 is loaded"
+    assert notice(b) =~ "Revision 0 is open as a working copy"
     assert notice(b) =~ "keep what the entry has now: subtitle and notes."
 
     save(b)
-    refute noticed?(b)
+    refute has_element?(b, @notice)
     keeps_bobs_work(c, [b, c.b])
   end
 
   # Gives the other tab
   defp take_over(c, a, form) do
     tab = Phoenix.LiveViewTest.put_connect_params(c.conn, %{"brando_tab" => "tab-b", "brando_tab_seq" => 1})
-    b = open(tab, c.article, form)
+    b = open(tab, c.article, form <> address(a))
     b |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
     assert_push_event(a, "b:recovery", %{release: true}, 5_000)
     hand_typing(a, "article_form", [])
@@ -424,12 +399,12 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     b
   end
 
-  # The release before this one opened such a field empty, and its whole copies
-  # say so. Nobody emptied it.
-  test "a whole copy from an earlier release leaves it too", c do
-    note = older!(c)
+  # 0.54 kept what was typed in a working copy with all of the revision. Put in the
+  # entry, that would be everybody's unsaved work there.
+  test "a whole copy that an earlier release made in a working copy is for review only", c do
+    older!(c)
     entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
-    older = %{(revision(c, 0) |> EntryDocument.fill(entry)) | entry_notes: []}
+    older = %{(revision(c, 0) |> EntryDocument.fill(entry)) | title: "Typed in the copy", entry_notes: []}
     blueprint = Article.__form__(:notes)
 
     payload =
@@ -443,12 +418,15 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
 
     kill_live(c.a)
     a = open(c.conn, c.article, "/notes")
+    form_event(a, "draft_open")
+    panel = a |> element("[data-testid=draft-panel]") |> render()
+    assert panel =~ "Typed in the copy" and panel =~ "Made in revision 0"
+    refute has_element?(a, "[data-testid=draft-panel] button[phx-click=draft_restore]")
     form_event(a, "draft_restore", %{"id" => copy.id})
     settle(a)
-    shows_older(a)
-    save(a)
-    assert stored(c.article, :notes) == [{"note", nil, "<p>Noted since</p>"}]
-    assert note() == note
+    assert title(a) == "Since"
+    assert unsaved_title(c.article) == nil
+    refute inspect(state(c.article)) =~ "Typed in the copy"
   end
 
   # `quotes` are embeds and `items` rows of their own. Revision 0 is from before
@@ -479,20 +457,16 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     a
   end
 
-  defp finish(_c, a, :activated) do
-    drawer(a, "activate_revision", %{"value" => 0})
-    settle(a)
-    a
-  end
+  defp finish(_c, a, :activated), do: activated(a)
 
   defp finish(c, a, :restored) do
-    [draft] = c.ann |> drafts() |> Enum.filter(& &1.payload["working_copy"])
+    kept = fn -> c.ann |> drafts() |> Enum.filter(& &1.payload["working_copy"]) end
+    await(fn -> kept.() != [] end)
+    [draft] = kept.()
     kill_live(a)
     a = open(c.conn, c.article)
     form_event(a, "draft_restore", %{"id" => draft.id})
-    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
-    settle(a)
-    finish(c, a, :saved)
+    finish(c, follow(a), :saved)
   end
 
   defp finish(c, a, :returned), do: finish(c, come_back(c, a, ""), :saved)
@@ -508,7 +482,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
       type_row(b, "items", "label", "By Bob")
       type_row(b, "quotes", "text", "By Bob")
       await(fn -> lists(a) == ["By Bob", "By Bob"] end)
-      load_revision(a, 0)
+      a = open_revision(a, 0)
       assert lists(a) == ["Since", "Since"]
       type(a, "two", "<p>In the copy</p>")
 
@@ -545,7 +519,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
       for {index, key} <- [{"0", "label"}, {"0", "link"}, {"1", "link"}], do: type_row(b, "items", index, key, "By Bob")
       await(fn -> {row(a, "0"), row(a, "1")} == {{"By Bob", "By Bob"}, {"Later", "By Bob"}} end)
 
-      load_revision(a, 0)
+      a = open_revision(a, 0)
       assert {row(a, "0"), row(a, "1")} == {{"Then", "/0"}, nil}
       type(a, "two", "<p>In the copy</p>")
       a = finish(c, a, unquote(way))
@@ -572,7 +546,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
       for index <- ["0", "1"], do: set_fact(c.b, ["vars", index, "value"], "By Bob")
       await(fn -> facts(c.a) == {"By Bob", "by-bob", ["<p>By Bob</p>", "<p>By Bob</p>"], ["By Bob", "By Bob"]} end)
 
-      load_revision(c.a, 0)
+      c = %{c | a: open_revision(c.a, 0)}
       assert facts(c.a) == {"Stored", "stored", ["<p>Stored</p>"], ["Stored"]}
       type(c.a, "two", "<p>In the copy</p>")
       a = finish(c, c.a, unquote(way))
@@ -650,7 +624,7 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     kill_live(c.a)
     item = older_lists!(c)
     a = open(c.conn, c.article)
-    load_revision(a, 0)
+    a = open_revision(a, 0)
     assert title(a) == "Blocks"
     assert lists(a) == ["Since", "Since"]
 
@@ -665,9 +639,9 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
     StoredVersions.revision!(%{entry | entry_notes: [], subtitle: nil}, 9)
     assert EntryDocument.held?(revision(c, 9), :entry_notes)
-    load_revision(c.a, 9)
+    c = %{c | a: open_revision(c.a, 9)}
     await(fn -> not has_element?(c.a, "#entry_block_form-note") end)
-    assert notice(c.a) =~ "Revision 9 is loaded"
+    assert notice(c.a) =~ "Revision 9 is open as a working copy"
     refute notice(c.a) =~ "from before"
     save(c.a)
     assert stored(c.article, :notes) == []

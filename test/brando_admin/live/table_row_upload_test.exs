@@ -695,8 +695,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
     save_and_stay(view)
     assert saved_portraits(c) == [{"Alice", nil}]
 
-    drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
-    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    view = open_revision(view, 0)
     shows(view, c, ~w(Alice Bob))
     set(view, c.uid, name_path(1), "Bobby")
     shows(view, c, ~w(Alice Bobby))

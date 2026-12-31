@@ -120,15 +120,14 @@ defmodule BrandoAdmin.DraftRecoveryEnvironmentTest do
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{page.id}")
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("store_revision", %{})
     await(fn -> match?({:ok, [_]}, Brando.Revisions.list_revision_metadata(Brando.Pages.Page, page.id)) end)
-    drawer = with_target(view, cid_of(view, "#page_form-revisions-drawer-tab-activity"))
-    render_hook(drawer, "select_revision", %{"revision" => 0})
+    view = open_revision(view, 0)
     type(view, "Typed in the copy")
     assert [%{id: id, copy_id: copy}] = drafts(c.current_user)
     assert copy
 
     :ok = Registry.put_content_id(prefix, Ecto.UUID.generate())
     Repo.update!(Ecto.Changeset.change(page, title: "Copied over"))
-    render_hook(drawer, "activate_revision", %{"value" => 0})
+    in_drawer(view, "activate_revision", %{"value" => 0})
     assert_push_event(view, "b:alert", %{message: "This environment's content was replaced" <> _})
     assert Repo.reload!(page).title == "Copied over"
     assert [%{id: ^id, copy_id: ^copy} = draft] = drafts(c.current_user)

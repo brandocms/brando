@@ -571,9 +571,6 @@ defmodule Brando.EditSession.Recovery do
 
   defp known(authors), do: Enum.reject(authors, &is_nil/1)
 
-  @doc "Where a working copy's draft says which fields are as its revision has them. They come back with the revision."
-  def revised_address, do: ["working_copy", "revision", "fields"]
-
   @doc "The name a draft has for the form `author` made `operation` in."
   def form_name(author, operation, forms) do
     form = if operation[:author_id] == author, do: operation[:form]

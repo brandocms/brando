@@ -25,7 +25,13 @@ const MAX_RETRY_MS = 10 * 60000
 // after a lost connection, or another of the editor's tabs takes over, what is
 // still held is sent once more.
 export default function draftRecovery(hook) {
-  const address = (path = window.location.pathname) => `${path}#${hook.el.id}`
+  // An address names one document: the entry, or with `copy` a working copy of one of
+  // its revisions
+  const documentAt = href => {
+    const { pathname, searchParams } = new URL(href, window.location.href)
+    return [pathname, searchParams.get('copy')].filter(Boolean).join('?')
+  }
+  const address = (href = window.location.href) => `${documentAt(href)}#${hook.el.id}`
   let page = address()
   const buffer = unstoredOn(page, () => hook.$form)
   // A new entry that is saved is the same one, with an ID. A settings screen goes
@@ -43,9 +49,9 @@ export default function draftRecovery(hook) {
   // From a lost connection until everything held is sent again, and once the
   // page is left: nothing goes by itself
   let away = false
-  // Where the entry is that this new one was saved as, when the server leads the
-  // page there
-  let created = null
+  // Where the server leads the page: to the entry this new one was saved as, or the
+  // one this working copy is over in
+  let leadsTo = null
   // The server has asked for all that is held, and has not answered yet
   let asked = false
   const enabled = () => hook.el.dataset.draftEnabled === 'true'
@@ -130,7 +136,7 @@ export default function draftRecovery(hook) {
     const link = leaves ? null : event.target.closest('a[data-phx-link]')
     if (!leaves && (!link || link.hasAttribute('download') || link.target === '_blank')) return
     if (link && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return
-    if (link && new URL(link.href).pathname === window.location.pathname) return
+    if (link && address(link.href) === page) return
     if (window.confirm(hook.el.dataset.draftLeaveMessage)) buffer.clear()
     else {
       event.preventDefault()
@@ -143,12 +149,12 @@ export default function draftRecovery(hook) {
     moved(page, address())
     page = address()
   }
-  // Another page has nothing to do with what this one holds, but for the page of
-  // the entry it was saved as: that is where it goes on
+  // Another page has nothing to do with what this one holds, but for the one the
+  // server leads it to: that is where it goes on
   const onLoading = ({ detail }) => {
     if (detail?.kind !== 'redirect') return
     away = true
-    if (created && new URL(detail.to).pathname === created) moved(page, address(created))
+    if (leadsTo && address(detail.to) === address(leadsTo)) moved(page, address(leadsTo))
     else forget(page)
   }
 
@@ -201,7 +207,7 @@ export default function draftRecovery(hook) {
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget, event.stamps)
     if (event.hold) buffer.hold(event.hold)
-    if (event.created) created = event.created
+    if (event.leads_to) leadsTo = event.leads_to
     // Another of the editor's tabs takes over editing, or the page is led to the
     // entry it made: the server asks for all that is typed, also what a widget
     // still holds back, and takes no change after that. A page that is just back
@@ -209,7 +215,7 @@ export default function draftRecovery(hook) {
     if (event.release) flushChanges(hook.el)
     if (!away) {
       if (event.release) send()
-      else sendLeft(asked && event.forget && !created)
+      else sendLeft(asked && event.forget && !leadsTo)
     }
     if (event.release || event.forget) asked = !!event.release
     tryAgain()

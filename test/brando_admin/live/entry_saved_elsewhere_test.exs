@@ -698,16 +698,15 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
       c.page |> Ecto.Changeset.change(title: "Om oss") |> Repo.update!()
 
-      drawer = cid_of(c.b, "#page_form-revisions-drawer-tab-activity")
-      c.b |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      await(fn -> params(c.b, "page")["title"] == "Revision title" end)
+      c = %{c | b: open_revision(c.b, revision.revision)}
+      assert params(c.b, "page")["title"] == "Revision title"
 
       type(c.a, "page", "uri", "#{c.page.uri}-a")
       save_and_stay(c.a, "page", true)
       await(fn -> Repo.get!(Page, c.page.id).uri == "#{c.page.uri}-a" end)
       settle(c.b)
 
-      assert form_assigns(c.b).working_copy
+      assert form_assigns(c.b).copy
       assert params(c.b, "page")["title"] == "Revision title"
     end
   end

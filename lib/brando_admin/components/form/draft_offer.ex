@@ -57,7 +57,11 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
             updated_at: copy.updated_at,
             attempted_at: copy.attempted_at,
             title: title([payload["main"]["title"]], socket),
-            blocks: count(payload["blocks"])
+            blocks: count(payload["blocks"]),
+            # Made in a working copy, it has all of that revision: restored here, it
+            # would be unsaved work in the entry, for everybody in it
+            made_in: get_in(copy.payload, ["working_copy", "revision"]),
+            review_only?: is_map(copy.payload["working_copy"])
           })
         ]
 
@@ -75,6 +79,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # The revision that was open as a working copy, for work that can't go in
         # that any more (`Drafts.keep_apart/2`)
         typed_in: (Map.get(original, :payload) || %{})["typed_in"],
+        made_in: nil,
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         saved_since: [],
@@ -194,19 +199,10 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         possibly_saved?: Enum.any?(offer.edits, & &1.possibly_saved)
     }
 
-    rest = DraftPreview.loose(loose) ++ DraftPreview.gone_blocks(gone) ++ revised(offer, schema, blueprint)
+    rest = DraftPreview.loose(loose) ++ DraftPreview.gone_blocks(gone)
     {:ok, %{offer: offer, preview: preview ++ rest}}
   rescue
     _ -> :error
-  end
-
-  defp revised(%{edits: edits, original: %{payload: payload}}, schema, blueprint) do
-    address = Recovery.revised_address()
-    labels = Brando.Translations.Labels.field_labels(schema, blueprint)
-
-    for %{address: ^address, value: %{"fields" => fields}} <- edits,
-        do:
-          DraftPreview.revised(get_in(payload, ["working_copy", "revision"]), Enum.map(fields, &field_label(labels, &1)))
   end
 
   defp put_field({_address, field, nil, value}, main), do: Map.put(main, field, value)

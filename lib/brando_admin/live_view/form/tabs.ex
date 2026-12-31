@@ -1,11 +1,13 @@
 defmodule BrandoAdmin.LiveView.Form.Tabs do
   @moduledoc """
-  One tab per user edits an entry.
+  One tab per user edits an entry, or a working copy of one.
 
   An editor with the entry open in two of their own tabs would edit it in
   both: the stale tab misses what the other saved, and its save or recovery
   copy can put old values back. Other editors' tabs are not concerned: they
-  sync as editors do (`Brando.EditSession`).
+  sync as editors do (`Brando.EditSession`). The entry and a working copy of a
+  revision are two documents (`BrandoAdmin.Components.Form.WorkingCopy`), each
+  with a topic of its own: one tab can edit the entry beside another in a copy.
 
   ## Claims
 
@@ -56,14 +58,16 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, send_update: 2]
 
   alias Brando.Tenant.Topic
+  alias BrandoAdmin.Components.Form.WorkingCopy
   alias Phoenix.PubSub
 
   require Logger
 
   @key {__MODULE__, :access}
 
-  @doc "The presence topic of an entry's tabs."
-  def topic(schema, entry_id), do: Topic.entry("tabs", schema, entry_id)
+  @doc "The presence topic of an entry's tabs, or of those on the working copy with the ID `copy`."
+  def topic(schema, entry_id, copy \\ nil),
+    do: Topic.entry("tabs", schema, if(copy, do: "#{entry_id}:#{copy}", else: entry_id))
 
   @doc """
   The tab state the form component starts with: what `arm/3` and later
@@ -118,7 +122,8 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   end
 
   defp do_arm(socket, schema, entry_id) do
-    topic = topic(schema, entry_id)
+    copy = WorkingCopy.found(schema, entry_id)[:copy][:id]
+    topic = topic(schema, entry_id, copy)
     key = to_string(socket.assigns.current_user.id)
     %{tab: tab, seq: seq} = socket.assigns[:tab_connect] || %{tab: Ecto.UUID.generate(), seq: 0}
     metas = metas(topic, key)
@@ -145,6 +150,8 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
       key: key,
       meta: meta,
       schema: schema,
+      entry_id: entry_id,
+      copy: copy,
       mode: if(edited?, do: :released, else: :waiting),
       edited?: edited?,
       others?: others != [],
@@ -161,6 +168,21 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
     socket
     |> assign(:tab_access, state)
     |> publish(state)
+  end
+
+  @doc """
+  The working copy this tab edited is saved, and is the entry now: the tab goes on in
+  that, and takes editing from another of the user's that did.
+  """
+  def move(%{assigns: %{tab_access: %{topic: topic, key: key} = state}} = socket) do
+    PubSub.unsubscribe(Brando.pubsub(), topic)
+    Brando.presence().untrack(self(), topic, key)
+    topic = topic(state.schema, state.entry_id)
+    meta = %{state.meta | claim: next_claim(metas(topic, key))}
+    PubSub.subscribe(Brando.pubsub(), topic)
+    {:ok, _} = Brando.presence().track(self(), topic, key, meta)
+    Process.put({__MODULE__, :topic}, topic)
+    assign(socket, :tab_access, %{state | topic: topic, copy: nil, meta: meta, others?: false, closed?: false})
   end
 
   # The claim a tab opens with: its old process's, none while another of the

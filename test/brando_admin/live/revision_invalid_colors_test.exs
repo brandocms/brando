@@ -45,10 +45,8 @@ defmodule BrandoAdmin.RevisionInvalidColorsTest do
   end
 
   test "loading it as a working copy warns too", c do
-    {view, drawer} = drawer(c)
-
-    drawer |> render_hook("select_revision", %{"revision" => to_string(c.revision.revision)})
-
+    {view, _drawer} = drawer(c)
+    view = open_revision(view, c.revision.revision)
     assert_push_event(view, "b:alert", %{type: "warning"})
   end
 

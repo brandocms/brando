@@ -345,11 +345,9 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
 
       {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
       a = open_tab(conn, article, "notes", "tab-a")
-      b = open_tab(conn, article, "notes", "tab-b")
-
-      drawer = cid_of(a, "#article_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      settle(a)
+      a = open_revision(a, revision.revision)
+      [_, copy] = String.split(opened_at(a), "?")
+      b = open_tab(conn, article, "notes?#{copy}", "tab-b")
       type(a, "title", "Safe edit")
       type(a, "subtitle", @unsafe)
       assert [_ | _] = shown_errors(a, "article_subtitle")

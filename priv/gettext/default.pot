@@ -3790,11 +3790,6 @@ msgstr ""
 msgid "As above"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_preview.ex
-#, elixir-autogen, elixir-format
-msgid "As in version %{number}"
-msgstr ""
-
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "As scheduled"
@@ -4036,6 +4031,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
 msgid "Back to publishing"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Back to the entry"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -4417,6 +4417,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Brando keeps no SSH key for this site: the path of its deploy directory has characters ssh reads specially. Set :sites_path in the config to a path of letters, digits and . _ + @ - /."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Brando was updated while that revision was open as a working copy, and this can't be restored. Open the revision again, and copy or download what you need from here."
 msgstr ""
 
 #: lib/brando_admin/components/form/entry_header.ex
@@ -5795,7 +5800,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Compare revisions without changing your work. Select a revision number to load it and replace unsaved edits."
+msgid "Compare revisions without changing your work. Select a revision number to open it as a working copy, beside the entry."
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
@@ -11597,7 +11602,7 @@ msgid_plural "They hold references or variables this module no longer defines, s
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/brando_admin/components/form/revisions_drawer.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "It is from before these fields, which keep what the entry has now: %{fields}."
 msgstr ""
@@ -12569,11 +12574,6 @@ msgstr ""
 msgid "Load older events"
 msgstr ""
 
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Load revision %{revision} into the editor? Unsaved editor changes will be replaced."
-msgstr ""
-
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
 msgid "Load the newer changes"
@@ -12889,6 +12889,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Made by"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Made in revision %{number}"
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex
@@ -16003,6 +16008,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open proposal"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Open revision %{revision} as a working copy? What is unsaved in the entry stays there until the working copy is saved."
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
@@ -19259,9 +19269,9 @@ msgstr ""
 msgid "Revision #%{revision} was not published as scheduled: the entry was in the trash"
 msgstr ""
 
-#: lib/brando_admin/components/form/revisions_drawer.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
-msgid "Revision %{revision} is loaded as an unsaved working copy."
+msgid "Revision %{revision} is open as a working copy. The entry is as it was until you save."
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -22857,11 +22867,6 @@ msgstr ""
 msgid "The form has no recipients."
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "The form shows the entry as it is saved. Try again, or reload the page."
-msgstr ""
-
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "The form's default markup, live from the fields beside it."
@@ -23376,11 +23381,6 @@ msgstr ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated: a block it holds is gone, or belongs to another entry by now. Nothing was changed."
-msgstr ""
-
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "The revision could not be opened"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -24676,6 +24676,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "This revision no longer exists."
 msgstr ""
@@ -24841,10 +24842,9 @@ msgstr ""
 msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
-#: lib/brando_admin/components/form/revisions_drawer.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
-msgid "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
+msgid "This working copy has been saved, or a revision was activated from it. You see the entry as it is now."
 msgstr ""
 
 #: lib/brando_admin/live/sites/utils_live.ex
@@ -26771,6 +26771,11 @@ msgstr ""
 #: lib/brando_admin/live/nav.ex
 #, elixir-autogen, elixir-format
 msgid "What will go out"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "What you have changed in this working copy is discarded."
 msgstr ""
 
 #: lib/brando/forms/notification.ex

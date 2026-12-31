@@ -18,7 +18,6 @@ defmodule Brando.TwoArticleEditors do
   alias Brando.ProposalFixtures
   alias Brando.Repo
   alias Brando.SyncTest.Article
-  alias Brando.TransformerForms
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -288,11 +287,21 @@ defmodule Brando.TwoArticleEditors do
     revision.revision
   end
 
-  @doc "Loads a revision as a working copy, from the revisions drawer."
-  def load_revision(view, number) do
-    drawer(view, "select_revision", %{"revision" => number})
-    await(fn -> TransformerForms.form_assigns(view, "article_form").working_copy == number end)
-    settle(view)
+  @doc "What the address of `view` has after the entry's, for `open/3`: which working copy it shows."
+  def address(view) do
+    {components, _ids, _next} = :sys.get_state(view.pid).components
+    %{copy: copy} = components |> Map.fetch!(cid_of(view, "#article_form-el")) |> elem(2)
+    if copy, do: "?revision=#{copy.revision}&copy=#{copy.id}", else: ""
+  end
+
+  @doc """
+  Follows `view` to the entry when its working copy is over. It is asked first for what
+  it holds, and says `typed`.
+  """
+  def led_away(view, typed \\ []) do
+    assert_push_event(view, "b:recovery", %{release: true}, 5_000)
+    hand_typing(view, "article_form", typed)
+    follow(view)
   end
 
   def drawer(view, event, params),

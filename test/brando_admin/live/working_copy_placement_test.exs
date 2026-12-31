@@ -102,21 +102,9 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     view
   end
 
-  defp load_working_copy(view, revision) do
-    drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
-    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-    await(fn -> working_copy(view) == revision end)
-    settle(view)
-  end
-
-  defp working_copy(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == BrandoAdmin.Components.Form and &1.id == "page_form")).assigns[:working_copy]
-  end
-
   defp restore(view, draft) do
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
-    await(fn -> render(view) =~ ~r/draft-save-state" data-state="dirty"/ end)
+    follow(view)
   end
 
   defp save(view) do
@@ -126,31 +114,22 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     view |> form("#page_form_form") |> render_submit()
   end
 
-  # The revision loaded as a working copy, which its session stores; then the
-  # page is loaded again, and the draft restored and saved.
+  # The revision opened as a working copy, and typed in, so that it is stored; then
+  # the entry is loaded again, and the draft restored and saved.
   defp recover_and_save(c, revision, before_restore \\ fn -> :ok end) do
-    view = open(c)
-    load_working_copy(view, revision)
+    view = c |> open() |> open_revision(revision)
+    view |> form("#page_form_form", %{"page" => %{"title" => "Typed in the copy"}}) |> render_change()
     assert [draft] = drafts(c.current_user)
     before_restore.()
 
     # Loaded again: the first tab is gone, or it would edit (one tab per user)
     kill_live(view)
-    view = open(c)
-    restore(view, draft)
-    save(view)
+    c |> open() |> restore(draft) |> save()
   end
 
   defp load_and_save(c, revision) do
-    view = open(c)
-    drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
-    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-    await(fn -> render(view) =~ ~r/draft-save-state" data-state="dirty"/ end)
-
-    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("save_redirect_target", %{})
-    view |> form("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> form("#page_form_form") |> render_submit()
+    view = c |> open() |> open_revision(revision)
+    save(view)
     view
   end
 
@@ -377,26 +356,23 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     assert Enum.sort(syncs.()) == ["row-gone", "row-kept"]
   end
 
-  # An ordinary draft restored over a working copy must not leave the form
-  # saying it is one, nor what is stored of it next.
-  test "a draft of the entry restored over a working copy is not one", c do
+  # The entry's own work has no place in a copy of a revision
+  test "a draft of the entry isn't offered on the page of a working copy, and stays", c do
     roots!(c, [container(c, "boxA", [module_block(c, "keepA", "Stays in A")])])
     revision = revision!(c)
 
     view = open(c)
     view |> form("#page_form_form", %{"page" => %{"title" => "Typed"}}) |> render_change()
     [ordinary] = drafts(c.current_user)
-
     kill_live(view)
-    view = open(c)
-    load_working_copy(view, revision)
-    restore(view, ordinary)
-    assert working_copy(view) == nil
-    view |> form("#page_form_form", %{"page" => %{"title" => "Typed again"}}) |> render_change()
 
-    assert [draft] = Enum.filter(drafts(c.current_user), &edits(&1)[["title"]])
-    assert edits(draft)[["title"]] == %{"title" => "Typed again"}
-    refute Map.has_key?(draft.payload, "working_copy")
+    view = c |> open() |> open_revision(revision)
+    refute has_element?(view, "[data-testid=draft-notice]")
+    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => ordinary.id})
+    assert has_element?(view, "[data-testid=working-copy-notice]")
+    refute (view |> render() |> form_params("#page_form_form"))["page"]["title"] == "Typed"
+    assert [%{id: id}] = drafts(c.current_user)
+    assert id == ordinary.id
   end
 
   # A revision purged since its working copy was opened: the draft still puts
@@ -428,8 +404,7 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     roots!(c, [container(c, "boxA", [module_block(c, "keepA", "Stays in A")])])
     revision = revision!(c)
 
-    view = open(c)
-    load_working_copy(view, revision)
+    view = c |> open() |> open_revision(revision)
     save(view)
     await(fn -> render(view) =~ ~r/draft-save-state" data-state="(clean|new)"/ end)
 
@@ -439,17 +414,14 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     refute Map.has_key?(draft.payload, "working_copy")
   end
 
-  # Which revision a copy is a working copy of is not content. One
-  # that holds what is saved (the revision the entry is at, loaded and left
-  # as it is) is no change, and nothing is stored of it.
-  test "a working copy that holds what is saved is not a change to recover", c do
+  # Nor is anything in one that was only looked at
+  test "a working copy that nobody has changed is nothing to recover", c do
     # as the form submits it (the factory leaves it nil)
     Repo.update_all(from(p in Page, where: p.id == ^c.page.id), set: [is_homepage: false])
     roots!(c, [container(c, "boxA", [module_block(c, "keepA", "Stays in A")])])
     revision = revision!(c)
 
-    view = open(c)
-    load_working_copy(view, revision)
+    view = c |> open() |> open_revision(revision)
     assert drafts(c.current_user) == []
     await(fn -> render(view) =~ ~r/draft-save-state" data-state="clean"/ end)
   end
@@ -467,8 +439,7 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     revision = revision!(c)
     Repo.update_all(from(p in Page, where: p.id == ^c.page.id), set: [title: "Edited since"])
 
-    view = open(c)
-    load_working_copy(view, revision)
+    view = c |> open() |> open_revision(revision)
 
     params = view |> render() |> form_params("#page_form_form")
     assert params["page"]["title"] == "As in the revision"

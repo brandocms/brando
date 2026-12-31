@@ -10,7 +10,7 @@ import publishInput from '../../assets/src/hooks/PublishInput/index.js'
 
 let pages = 0
 
-function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled = true, id = '1' } = {}) {
+function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled = true, id = '1', search = '' } = {}) {
   const pathname = id ? `/admin/pages/update/${id}` : '/admin/pages/create'
   const listeners = new Map()
   const handlers = new Map()
@@ -19,7 +19,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
   const source = Object.assign(new EventTarget(), {})
   const previous = { window: globalThis.window, document: globalThis.document }
   globalThis.window = {
-    location: { pathname, href: `https://example.com${pathname}` },
+    location: { pathname, href: `https://example.com${pathname}${search}` },
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
     dispatchEvent: event => sent.push({ window: event.type, ...event.detail }),
@@ -81,7 +81,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
       el.dataset.entryId = id
       recovery.updated()
       const href = `/admin/pages/update/${id}`
-      Object.assign(window.location, { pathname: href })
+      Object.assign(window.location, { pathname: href, href: `https://example.com${href}` })
       listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
     },
     patched: () => listeners.get('phx:update')?.(),
@@ -491,13 +491,33 @@ test('a page that goes on to the entry it made takes along what was typed until 
   e.recovery.reconnected()
   const { inputs } = e.sent.at(-1)
   e.type(title, 'Offline, and on')
-  e.tell({ forget: inputs.map(({ key }) => key), stamps: inputs.map(({ stamp }) => stamp), created: '/admin/pages/update/7' })
+  e.tell({ forget: inputs.map(({ key }) => key), stamps: inputs.map(({ stamp }) => stamp), leads_to: '/admin/pages/update/7' })
   assert.equal(e.unloads(), true)
   e.leave('redirect', 'https://example.com/admin/pages/update/7')
   e.recovery.destroy()
 
   assert.deepEqual(editor(t, { page, id: '7' }).again(), [[['page[title]', 'Offline, and on']]])
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+// The entry and a revision of it opened as a working copy have the same form and path
+test('a working copy and the entry each hold what was typed in them', t => {
+  const page = 'copied_form'
+  const main = form('main')
+  const search = '?revision=1&copy=c1'
+  const copy = editor(t, { page, main, search })
+  copy.type(input(main, 'page[title]'), 'In the copy')
+  copy.recovery.destroy()
+  assert.deepEqual(editor(t, { page }).again(), [])
+  assert.deepEqual(editor(t, { page, search: '?revision=1&copy=c2' }).again(), [])
+
+  // Saved in another tab, it is the entry
+  const again = editor(t, { page, search })
+  assert.deepEqual(again.again(), [[['page[title]', 'In the copy']]])
+  again.tell({ forget: [], stamps: [], leads_to: '/admin/pages/update/1' })
+  again.leave('redirect', 'https://example.com/admin/pages/update/1')
+  again.recovery.destroy()
+  assert.deepEqual(editor(t, { page }).again(), [[['page[title]', 'In the copy']]])
 })
 
 // A secret, or markup a rich text refuses: no draft may hold it
@@ -509,7 +529,7 @@ test('what the server could keep nowhere is no longer refused once a form has it
   e.recovery.disconnected()
   e.type(code, 'Secret')
   e.recovery.reconnected()
-  e.tell({ forget: [], stamps: [], hold: e.sent.at(-1).inputs, created: '/admin/pages/update/7' })
+  e.tell({ forget: [], stamps: [], hold: e.sent.at(-1).inputs, leads_to: '/admin/pages/update/7' })
   e.leave('redirect', 'https://example.com/admin/pages/update/7')
   e.recovery.destroy()
 

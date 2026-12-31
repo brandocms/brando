@@ -307,15 +307,14 @@ defmodule BrandoAdmin.MovedBlockContentTest do
       gallery = gallery_id(c)
       entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
       {:ok, %{revision: revision}} = Brando.Revisions.create_revision(entry, c.current_user)
-      view = open(c)
-      drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
-      view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-      settle(view)
+      view = c |> open() |> open_revision(revision)
       move(view, c)
       assert album_shown(view, c) == [a: "First", b: ""]
       draft = stored_draft(view, c)
 
-      view = restore(c, draft)
+      view = open(c)
+      view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft})
+      view = follow(view)
       assert c.uid in shown_children(view, c.to)
       assert album_shown(view, c) == [a: "First", b: ""]
       describe_block(view, c.uid)

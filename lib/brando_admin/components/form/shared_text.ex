@@ -27,6 +27,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
+  @seeding {__MODULE__, :seeding}
+
   @doc """
   The edit session of what the form shows. The entry's, unless the form has one
   for itself (`:private_session`): a new entry has no primary key yet, and a
@@ -61,56 +63,39 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   def recover_creation(_, _), do: :unchanged
 
-  @doc "Whether the form shows a revision's working copy, in a session of its own (`open_copy/4`)."
-  def copy?(socket), do: copy_name(socket) != nil
-
-  @doc "What the session of the working copy the form shows is called, which `take_copy/2` takes. Nil when it shows none."
-  def copy_name(%{assigns: %{private_session: "copy-" <> _ = name}}), do: name
-  def copy_name(_socket), do: nil
-
   @doc """
-  The form shows a revision's working copy from here on. It leaves the entry's
-  session for one of its own, where its edits have an author and an order as
-  any do.
-
-  The copy has an ID (`:copy_id`), which its drafts say. It is the same one when it is
-  opened again from a draft (`id`), until it is saved over the entry or a revision is
-  activated from it: that ends it (`Brando.Drafts.end_copy/1`).
-
-  The entry's session notes under that ID what the copy replaces there
-  (`Brando.EditSession.Replaced`): the operations this editor had seen in the
-  entry's fields, and those the blocks held, when the copy was opened. One that is
-  opened from another copy replaces what there was then.
+  The entry's session notes what the working copy `id` of the `revision` that `params`
+  restore replaces there (`Brando.EditSession.Replaced`): the operations this editor
+  had seen in the entry's fields, and those the blocks held. A copy opened from another
+  one replaces what there was when that was opened.
   """
-  def open_copy(%{assigns: %{entry: entry, current_user: user}} = socket, revision, params, id \\ nil) do
-    session = EditSession.whereis(EditSession.ref_for(entry))
-    before = id || socket.assigns.copy_id
-    seen = if before, do: EditSession.replaces(session, before).seen, else: seen(socket, session)
-    id = id || Ecto.UUID.generate()
-    name = "copy-" <> Ecto.UUID.generate()
-    EditSession.note_copy(session, id, EditSession.ref(entry.__struct__, name), Replaced.by(seen, revision, params, user))
-    socket |> detach() |> assign(copy_id: id, private_session: name)
+  def note_copy(form_id, id, revision, params) do
+    with %{entry: %schema{} = entry, user: user} = member <- Process.get({__MODULE__, form_id}) do
+      session = EditSession.whereis(EditSession.ref_for(entry))
+      seen = if member.copy, do: EditSession.replaces(session, member.copy.id).seen, else: seen(member)
+      ref = EditSession.ref(schema, EditSession.copy_name(entry.id, user.id, id))
+      EditSession.note_copy(session, id, ref, Replaced.by(seen, revision, params, user))
+    end
+
+    :ok
   end
 
-  defp seen(%{assigns: %{form_blueprint: blueprint}} = socket, session) do
+  defp seen(%{pid: session, form: form, operations: operations}) do
     blocks =
-      for %{name: field} <- blueprint.blocks,
-          session != nil,
-          {:ok, %{state: state}} <- [EditSession.fetch(session, field)],
-          do: {field, state}
+      for %{name: field} <- form.blocks, {:ok, %{state: state}} <- [EditSession.fetch(session, field)], do: {field, state}
 
-    Replaced.seen(operations(socket), Map.new(blocks))
+    Replaced.seen(operations, Map.new(blocks))
   end
 
   @doc """
-  The working copy a form shows, or the drawer of it (`:copy_id`), as a draft of its
+  The working copy a form shows, or the drawer of it (`:copy`), as a draft of its
   editor's says it: for the write that ends it (`Brando.Drafts.Store.end_copy/2`). It is told
   from what the form knows, never from an answer of the copy's session, which can be
   gone or too busy to give one. Nil when the form shows none.
   """
-  def shown_copy(%{assigns: %{copy_id: nil}}), do: nil
+  def shown_copy(%{assigns: %{copy: nil}}), do: nil
 
-  def shown_copy(%{assigns: %{copy_id: id, form: %{source: %{data: %schema{} = entry}}} = assigns}) do
+  def shown_copy(%{assigns: %{copy: %{id: id}, form: %{source: %{data: %schema{} = entry}}} = assigns}) do
     identity = Brando.Drafts.identity(schema, entry.id, assigns.current_user.id, assigns.form_blueprint.name)
     names = %{id: Ecto.UUID.generate(), writer: Ecto.UUID.generate(), copy_id: id}
 
@@ -124,15 +109,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     struct!(RecoveryDraft, identity |> Map.merge(names) |> Map.merge(content))
   end
 
-  @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved, or the copy was let go."
-  def show_entry(socket),
-    do: assign(socket, private_session: nil, copy_id: nil, working_copy: nil, entering_copy: nil)
-
-  @doc "The block fields are taken out of the form, without a chance to leave the session of its working copy."
-  def leave_blocks(%{assigns: assigns} = socket) do
-    session = if copy?(socket), do: EditSession.whereis(session_ref(assigns))
-    if session, do: for(%{name: field} <- assigns.form_blueprint.blocks, do: EditSession.leave(session, field))
-    socket
+  @doc "What the form shows is the entry's from here on: a new entry or a working copy is saved."
+  def show_entry(socket) do
+    put_block_seeds(socket.assigns.id, %{})
+    assign(socket, private_session: nil, copy: nil, copy_notice: nil, copy_changed?: false)
   end
 
   defp creation_scope(%{assigns: assigns}),
@@ -156,9 +136,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          {:ok, member} <- authorized(socket, new_member(socket, entry)),
          writable = can_edit?(member),
          opts = join_options(member, creation, writable, held(member, old)),
-         opts = [copy: copy(socket)] ++ opts ++ recovery(socket, member, old),
+         opts = opts ++ recovery(socket, member, old),
          {:ok, pid, epoch, projection} <- EditSession.join_text(member.ref, opts) do
       if old && old.pid != pid, do: detach(socket)
+      came_along(member, old, pid)
       member = member |> after_member(old, socket) |> Map.put(:draft, if(opts[:recovery], do: EditSession.draft(pid)))
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
@@ -167,6 +148,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def join(socket), do: {socket, []}
+
+  # What there was of a working copy when its session died
+  defp came_along(%{copy: %{}, ref: ref}, %{ref: ref}, pid), do: EditSession.seeded(pid, :form)
+  defp came_along(_member, _old, _pid), do: :ok
 
   defp after_member(member, old, socket) do
     sequences = if old && old.ref == member.ref, do: old.local_sequences, else: %{}
@@ -184,17 +169,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         # The one after a session that died, or after the new entry's own, goes
         # on from its drafts
         same? = old && (old.ref == member.ref or (is_nil(old.entry.id) and old[:saved_ref] == member.ref))
-        [recovery: %{header: header, copy: copy(socket), before: if(same?, do: old[:draft][:writer])}]
+        before = if same?, do: old[:draft][:writer]
+
+        [
+          recovery: %{
+            header: header,
+            copy: socket.assigns[:copy],
+            before: before,
+            worked_on?: socket.assigns[:copy_changed?]
+          }
+        ]
     end
-  end
-
-  defp copy(%{assigns: assigns} = socket),
-    do: if(copy?(socket), do: %{id: assigns.copy_id, revision: assigns.working_copy, entry_id: assigns.entry.id})
-
-  @doc "The working copy has these `fields` from its revision, beside what its session has."
-  def revised(socket, fields) do
-    with %{pid: pid} <- membership(socket), do: EditSession.revised(pid, Enum.map(fields, &to_string/1))
-    socket
   end
 
   @doc "What this form's drafts have in common with the others' (`Brando.Drafts.RecoveryDraft`), nil when nothing can be stored."
@@ -206,7 +191,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           entry_type: to_string(schema),
           entry_id: id,
           creation_id: if(is_nil(id), do: assigns[:creation_id]),
-          copy_id: assigns[:copy_id],
+          copy_id: assigns[:copy][:id],
           content_id: content_id
         }
 
@@ -274,49 +259,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc """
-  The form goes on in the working copy whose session is called `name` (`copy_name/1`),
-  which another process of this editor's shows: another tab's, or the one its page had
-  before a lost connection. `:gone` when nobody does, it is saved, or it is one of
-  another entry.
-  """
-  def take_copy(%{assigns: %{entry: %schema{id: entry_id}}} = socket, name) do
-    with session when is_pid(session) <- EditSession.whereis(EditSession.ref(schema, name)),
-         %{id: id, revision: revision, entry_id: ^entry_id} <- EditSession.working_copy(session) do
-      {:ok, socket |> detach() |> assign(private_session: name, copy_id: id, working_copy: revision)}
-    else
-      _ -> :gone
-    end
-  end
-
-  @doc """
   What the working copy `id` replaced goes from the entry's session, when the copy is
   written over the entry, and the session moves onto the rows there are. By operation, so
   more than once does no harm: nothing goes then, and what others have done since stays.
   """
   def settle_copy(entry, id), do: EditSession.sync_saved(entry, {id, &Function.identity/1})
 
-  @doc "Stores what is unsaved in the working copy, before the form leaves its session."
-  def store_copy(socket) do
-    with %{pid: session, draft: %{}} <- membership(socket), do: EditSession.flush(session)
-    socket
-  end
-
-  @doc "The working copy goes on over the rows the entry has now (`EditSession.saved_elsewhere/2`)."
-  def follow_saves(%{assigns: %{entry: entry}} = socket) do
-    with session when is_pid(session) <- copy_session(socket), do: EditSession.saved_elsewhere(session, entry)
-    socket
-  end
-
   @doc """
   The working copy the form `form_id` shows is over: it is saved, or a revision was
   activated from it. The other forms that show it hear so.
   """
   def copy_over(form_id) do
-    with %{copy: %{}, pid: session} <- Process.get({__MODULE__, form_id}), do: EditSession.copy_saved(session)
+    with %{copy: %{}, ref: ref} <- Process.get({__MODULE__, form_id}), do: EditSession.copy_over(ref)
     :ok
   end
-
-  defp copy_session(socket), do: if(copy?(socket), do: EditSession.whereis(session_ref(socket.assigns)))
 
   @doc "The number of the push `params` came in."
   def push_number(%{"__entry_push" => number}) when is_binary(number) do
@@ -364,7 +320,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       form: socket.assigns.form_blueprint,
       frontend: socket.assigns[:frontend_edit],
       fields: Inputs.describe(socket),
-      copy: copy(socket),
+      copy: socket.assigns[:copy],
       bound?: bound?,
       operations: %{}
     }
@@ -515,7 +471,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def interrupted(_, _, _, _, _), do: {nil, %{}}
 
   # Re-read values in the recipient's scope. A later private baseline
-  # retires the confirmed input without retaining its replacement.
+  # retires the confirmed input without retaining its replacement. What was saved in the
+  # entry is nothing of a working copy's session.
+  def confirmed(%{assigns: %{copy: %{}}}, _entry, _notice), do: :ok
+
   def confirmed(socket, entry, notice) when map_size(notice) > 0 do
     with %{} = member <- membership(socket),
          {:ok, current} <- authorized(socket, member, entry) do
@@ -691,7 +650,32 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  defp can_edit?(member), do: Tabs.editing?() and member.access.write?
+  defp can_edit?(member), do: (Tabs.editing?() and member.access.write?) or seeding?()
+
+  @doc """
+  What `fun` puts in the session of a working copy is what the copy is
+  (`EditSession.seed/3`), and nobody's change. It may, also in a tab that only shows the
+  copy and for an editor who may only read.
+  """
+  def seeding(fun) do
+    Process.put(@seeding, true)
+    fun.()
+  after
+    Process.delete(@seeding)
+  end
+
+  @doc "Whether that is what the form does now."
+  def seeding?, do: Process.get(@seeding) == true
+
+  @doc """
+  What a working copy has in each block field, for those to put in its session as they
+  join it (`BlockField`): the `:revision`'s blocks, and the edits of the `:drafts`, nil
+  when the copy has no drafts.
+  """
+  def put_block_seeds(form_id, seeds), do: Process.put({__MODULE__, :block_seeds, form_id}, seeds)
+
+  @doc "What there is for `field` (`put_block_seeds/2`), nil in a form that shows the entry."
+  def block_seed(form_id, field), do: Process.get({__MODULE__, :block_seeds, form_id}, %{})[field]
 
   # Both sides of a plain/rich field can echo an earlier public value.
   # Compute its fingerprint when the keyed input itself renders, including

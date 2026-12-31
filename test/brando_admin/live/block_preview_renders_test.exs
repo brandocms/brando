@@ -194,7 +194,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       change_entry(view, "language", "no")
       assert has_element?(view, heading, "New title 2 av 2")
 
-      restore_revision(view, %{c.page | title: "Restored"})
+      view = open_revision(view, with_blocks(%{c.page | title: "Restored"}))
       assert has_element?(view, heading, "Restored 1 of 2")
     end
 
@@ -205,22 +205,11 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       change_entry(view, "language", "no")
       change_entry(view, "title", "New title")
       assert has_element?(view, heading, "New title 1 av 2")
-      restore_revision(view, c.page)
+      view = open_revision(view, with_blocks(c.page))
       assert has_element?(view, heading, "Preview page 1 of 2")
     end
 
-    defp restore_revision(view, page) do
-      revision = %{page | entry_blocks: Brando.EditSessionEditors.rows(page)}
-
-      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form,
-        id: "page_form",
-        action: :load_working_copy,
-        revision: 1,
-        revision_entry: revision
-      )
-
-      await_selector(view, ~s(input[name="page[title]"][value="#{page.title}"]))
-    end
+    defp with_blocks(page), do: %{page | entry_blocks: Brando.EditSessionEditors.rows(page)}
 
     test "a translated dynamic block lookup alone follows a move", c do
       code = "<h3>{{ t.position | interpolate: index: block[field_name] }}</h3>"

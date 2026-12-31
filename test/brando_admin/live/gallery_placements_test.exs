@@ -258,7 +258,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     {a, b} = editors(c)
     author_name(b, "Replaced by the copy")
     await(fn -> author_input(a, "name") == "Replaced by the copy" end)
-    working_copy(a, shown_gallery(c.entry))
+    a = working_copy(a, shown_gallery(c.entry))
     author_name(a, "Ann")
     save(a)
     assert %{name: "Ann", portrait_id: nil} = author(c.entry)
@@ -288,7 +288,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     {a, b} = editors(c)
     pick(b, reef)
     await(fn -> pictures(a) == [{reef.id, nil}] end)
-    working_copy(a, nil)
+    a = working_copy(a, nil)
     assert pictures(a) == []
     pick(a, quay)
     pick(b, ferry)
@@ -519,7 +519,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       [quay, ferry, reef] = c.images
       copy = image(hd(c.users), "images/copy.jpg")
       {a, b} = editors(c)
-      if c.saver == :working_copy, do: working_copy(a, shown_gallery(c.entry))
+      a = if c.saver == :working_copy, do: working_copy(a, shown_gallery(c.entry)), else: a
       for ref <- ~w(u1 u2 u3), do: deliver(a, ref, reef)
       await(fn -> length(keys(if c.saver == :working_copy, do: a, else: b)) == 6 end)
       new = [captioned, configured, copied] = a |> keys() |> Enum.drop(3)
@@ -844,7 +844,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     test "stays with it when this entry has none any more, and starts anew here", c do
       [quay, ferry, reef] = c.images
       a = open(c.conns.a, c.entry)
-      working_copy(a, nil)
+      a = working_copy(a, nil)
       assert pictures(a) == []
       save(a)
       assert Repo.reload!(c.entry).photos_id == nil
@@ -862,7 +862,12 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     a = open(c.conns.a, c.entry)
     [%{id: kept} = first | _] = stored(c.entry)
 
-    working_copy(a, %Gallery{id: 0, config_target: "default", gallery_objects: [first, %GalleryObject{image_id: reef.id}]})
+    a =
+      working_copy(a, %Gallery{
+        id: 0,
+        config_target: "default",
+        gallery_objects: [first, %GalleryObject{image_id: reef.id}]
+      })
 
     expected = [{first.image_id, "First"}, {reef.id, nil}]
     assert pictures(a) == expected
@@ -871,7 +876,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert Repo.reload!(c.entry).photos_id == c.entry.photos_id
     assert [%{id: ^kept}, _] = stored(c.entry)
 
-    working_copy(a, nil)
+    a = working_copy(a, nil)
     save(a)
     assert Repo.reload!(c.entry).photos_id == nil
     assert Repo.aggregate(Gallery, :count) == 0
@@ -881,16 +886,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
 
   defp working_copy(view, gallery) do
     entry = Repo.preload(component(view, Form).entry, photos: [gallery_objects: :image])
-    revision = %{entry | photos: gallery, photos_id: gallery && gallery.id}
-
-    Phoenix.LiveView.send_update(view.pid, Form,
-      id: "article_form",
-      action: :load_working_copy,
-      revision: 1,
-      revision_entry: revision
-    )
-
-    settle(view)
+    open_revision(view, %{entry | photos: gallery, photos_id: gallery && gallery.id})
   end
 
   describe "a locked gallery" do
@@ -1068,7 +1064,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       [one | _] = stops(c.tour)
       Repo.update!(Ecto.Changeset.change(one, photos_id: id, plans_id: id))
       a = open_tour(c.conns.a, c.tour)
-      clear_photos(a)
+      a = clear_photos(a)
       save_tour(a)
       assert %{photos_id: nil, plans_id: ^id} = Repo.reload!(one)
       assert length(objects(id)) == 2
@@ -1080,7 +1076,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       [one | _] = stops(c.tour)
       Repo.update!(Ecto.Changeset.change(one, photos_id: id))
       a = open_tour(c.conns.a, c.tour)
-      clear_photos(a)
+      a = clear_photos(a)
 
       begin = fn changeset ->
         Repo.update!(Ecto.Changeset.change(c.entry, photos_id: id))
@@ -1099,11 +1095,9 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
 
     defp clear_photos(view) do
       entry = component(view, Form).entry
-      revision = %{entry | stops: Enum.map(entry.stops, &%{&1 | photos: nil, photos_id: nil})}
-      load = [id: "tour_form", action: :load_working_copy, revision: 1, revision_entry: revision]
-      Phoenix.LiveView.send_update(view.pid, Form, load)
-      settle(view)
+      view = open_revision(view, %{entry | stops: Enum.map(entry.stops, &%{&1 | photos: nil, photos_id: nil})})
       assert at(view, 0) == []
+      view
     end
 
     test "locked, takes nothing and is saved as it was", c do

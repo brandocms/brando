@@ -13,10 +13,11 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   alias Brando.Tenant.Topic
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.Input.OptionReads
+  alias BrandoAdmin.Components.Form.WorkingCopy
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Phoenix.PubSub
 
-  def on_mount({:setup, schema}, %{"entry_id" => entry_id}, _session, socket) do
+  def on_mount({:setup, schema}, %{"entry_id" => entry_id} = params, _session, socket) do
     if connected?(socket) do
       socket =
         socket
@@ -28,6 +29,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
         |> assign_title()
         |> assign_language_entry()
         |> assign(:mutation_listeners, %{})
+        |> WorkingCopy.mount(schema, entry_id, params)
         |> attach_translate_with_ai()
 
       subscribe_entry_topics(socket.assigns.schema, entry_id)
@@ -59,6 +61,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
         |> assign_title()
         |> assign(:mutation_listeners, %{})
         |> assign(:current_focused_block_uid, nil)
+        |> WorkingCopy.mount(schema, nil, %{})
         # create + save-and-continue push_patches to the update route without
         # remounting — arm entry-scoped collaboration (entry_id + presence/
         # sync topics) when the patched params first carry an entry_id, or
@@ -1479,15 +1482,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
-  # Another of this editor's processes saved the working copy it is edited in
-  defp handle_hooks_block_sync_info({:edit_session_copy_saved, id}, socket) do
-    if schema = socket.assigns[:schema] do
-      send_update(BrandoAdmin.Components.Form,
-        id: "#{schema.__naming__().singular}_form",
-        event: "copy_saved",
-        copy: id
-      )
-    end
+  # Another tab of this editor's saved the working copy, or activated a revision from it
+  defp handle_hooks_block_sync_info(:edit_session_copy_over, socket) do
+    if schema = socket.assigns[:schema],
+      do: send_update(BrandoAdmin.Components.Form, id: "#{schema.__naming__().singular}_form", event: "copy_over")
 
     {:halt, socket}
   end

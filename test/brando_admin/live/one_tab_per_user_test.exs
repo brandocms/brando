@@ -169,44 +169,36 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     assert Keyword.has_key?(form_assigns(b).form.source.errors, :title)
   end
 
-  # A revision loaded as a working copy is in a session of its own, which the
-  # tab that takes over goes on in.
-  test "a revision's working copy goes over as a working copy", c do
+  # The entry and a working copy of it are two documents, and one tab edits each
+  test "a revision is edited beside the entry in another tab, and taken over by itself", c do
     entry = Page |> Brando.Repo.get!(c.page.id) |> Brando.Repo.preload(Brando.Blueprint.preloads_for(Page))
-    {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
-    b = open(c.conn, c.path, "tab-b")
+    {:ok, %{revision: number}} = Brando.Revisions.create_revision(entry, c.current_user)
+    b = c.conn |> open(c.path, "tab-b") |> open_revision(number)
+    assert form_assigns(b).copy.revision == number
+    for view <- [c.a, b], do: await_mode(view, :editing)
 
-    drawer = cid_of(c.a, "#page_form-revisions-drawer-tab-activity")
-    c.a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-    await(fn -> form_assigns(c.a).working_copy == revision.revision end)
-
-    take_over(b, c.a)
-
-    await(fn -> form_assigns(b).working_copy == revision.revision end)
-    assert "copy-" <> _ = form_assigns(b).private_session
-    assert form_assigns(b).private_session == form_assigns(c.a).private_session
+    d = open(c.conn, "#{c.path}?revision=#{number}&copy=#{form_assigns(b).copy.id}", "tab-c")
+    page = b |> render() |> form_params("#page_form_form") |> Map.get("__entry_draft")
+    take_over(d, b, [Map.put(typed_input("page[title]", "In the copy"), "draft", page)])
+    await(fn -> field(d, :title) == "In the copy" end)
+    assert form_assigns(d).private_session == form_assigns(b).private_session
+    assert form_assigns(c.a).tab_access.mode == :editing
+    assert field(c.a, :title) == "Om oss"
   end
 
-  test "what was typed in a working copy that comes too late goes in no entry", c do
+  test "the tab that saves a working copy edits the entry from then on", c do
     entry = Page |> Brando.Repo.get!(c.page.id) |> Brando.Repo.preload(Brando.Blueprint.preloads_for(Page))
-    {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
-    b = open(c.conn, c.path, "tab-b")
-    drawer = cid_of(c.a, "#page_form-revisions-drawer-tab-activity")
-    c.a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-    await(fn -> form_assigns(c.a).working_copy == revision.revision end)
-
-    claim(b)
-    assert_released(c.a)
-    # it has waited long enough
-    timer = :sys.get_state(b.pid).socket.assigns.tab_access.timer
-    send(b.pid, {BrandoAdmin.LiveView.Form.Tabs, :handover_timeout, timer})
+    {:ok, %{revision: number}} = Brando.Revisions.create_revision(%{entry | title: "Then"}, c.current_user)
+    b = c.conn |> open(c.path, "tab-b") |> open_revision(number)
+    push_save(b, "page_form", %{"stay" => true})
+    assert_push_event(b, "b:submit", %{token: token}, 5_000)
+    push_save(b, "page_form", %{"token" => token})
+    assert_patch(b, c.path)
     await_mode(b, :editing)
-
-    page = c.a |> render() |> form_params("#page_form_form") |> Map.get("__entry_draft")
-    hand_typing(c.a, "page_form", [typed_input("page[title]", "In the copy")], page)
-    Brando.Test.await_selector(b, "[data-testid=draft-notice]")
-    assert form_assigns(b).working_copy == nil
-    assert field(b, :title) == "Om oss"
+    assert_released(c.a)
+    answer(c.a)
+    await_mode(c.a, :released)
+    assert {form_assigns(b).copy, field(b, :title)} == {nil, "Then"}
   end
 
   test "Take editing back goes the other way", c do

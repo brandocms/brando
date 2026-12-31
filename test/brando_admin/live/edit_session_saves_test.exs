@@ -1388,13 +1388,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
       moved_on = content(c.work)
       assert moved_on != before
 
-      # the revision, loaded and saved
-      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-      title = fn -> a |> render() |> form_params("#page_form_form") |> get_in(["page", "title"]) end
-      await(fn -> title.() == "Work" end)
-      # the editor says it has unsaved changes
-      assert render(a) =~ ~r/draft-save-state" data-state="dirty"/
+      # the revision, opened and saved
+      a = open_revision(a, revision)
+      assert a |> render() |> form_params("#page_form_form") |> get_in(["page", "title"]) == "Work"
 
       stay(a)
       save_read(a)
@@ -1465,11 +1461,10 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
     end
   end
 
-  # The revisions drawer's preview loads a revision as an unsaved working
-  # copy, replacing the editor's unsaved changes. Those must not stay in the
-  # edit session as unsaved work, or a replica would rejoin with them when the
-  # session stopped, or the session, still running for others, would carry
-  # them back over the revision when it was activated or saved.
+  # A revision replaces the editor's unsaved changes when it is activated or saved.
+  # Those must not stay in the edit session as unsaved work, or a replica would rejoin
+  # with them when the session stopped, or the session, still running for others, would
+  # carry them back over the revision.
   describe "a revision loaded as a working copy" do
     setup c do
       previous = Application.get_env(:brando, EditSession, [])
@@ -1479,23 +1474,29 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       Map.merge(c, %{first: first, second: second})
     end
 
-    # Revision: the working copy, stored from the editor's unsaved state.
-    # Then an edit the preview discards, and the preview.
-    defp load_working_copy(a, c) do
-      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
+    # Stored from the editor's unsaved state, before an edit that it discards
+    defp store_revision(a, c) do
       type(a, c.first, "<p>Working-copy block</p>")
       a |> with_target(form_cid(a)) |> render_hook("store_revision", %{})
       await(fn -> revisions(c.identity) != nil end)
-      revision = revisions(c.identity)
-
       type(a, c.first, "<p>Discard this block</p>")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-      await(fn -> shown_text(a, c.first) == "<p>Working-copy block</p>" end)
-      {drawer, revision}
+      revisions(c.identity)
     end
 
-    # the block fields mount again from the written entry, and join the
-    # entry's edit session
+    defp load_working_copy(a, c) do
+      revision = store_revision(a, c)
+      a = open_revision(a, revision)
+      assert shown_text(a, c.first) == "<p>Working-copy block</p>"
+      {a, revision}
+    end
+
+    # The page goes to the entry
+    defp activated(a, revision) do
+      in_drawer(a, "activate_revision", %{"value" => revision})
+      follow(a)
+    end
+
+    # the block fields join the entry's edit session
     defp await_remount(a, c) do
       await_joined(a, c.identity)
       await(fn -> shown_text(a, c.first) == "<p>Working-copy block</p>" end)
@@ -1508,9 +1509,8 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
         # The session's server, which no test owns, took the grace period set here
         session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
         assert :sys.get_state(session).grace_ms == unquote(grace)
-        {drawer, revision} = load_working_copy(a, c)
-
-        a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => revision})
+        {a, revision} = load_working_copy(a, c)
+        a = activated(a, revision)
         await(fn -> Map.new(texts(c.identity))[c.first] == "<p>Working-copy block</p>" end)
         await_remount(a, c)
 
@@ -1525,10 +1525,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       {:ok, trashed} = Brando.Repo.soft_delete(Repo.get!(Page, c.identity.id))
       assert trashed.uri =~ "$$$"
 
-      a = open(c.conn, trashed)
-      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      settle(a)
+      a = c.conn |> open(trashed) |> open_revision(revision.revision)
 
       [uri] = a |> render() |> Floki.parse_document!() |> Floki.attribute(~s(#page_form_form [name$="[uri]"]), "value")
       assert uri == trashed.uri
@@ -1558,10 +1555,8 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       await(fn -> Map.new(texts(c.identity))[c.first] == "<p>Moved-on block</p>" end)
       await(fn -> shows_saved?(a, c.first) end)
 
-      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision})
-      await(fn -> shown_text(a, c.first) == "<p>Revision block</p>" end)
-      assert render(a) =~ ~r/draft-save-state" data-state="dirty"/
+      a = open_revision(a, revision)
+      assert shown_text(a, c.first) == "<p>Revision block</p>"
 
       stay(a)
       save_read(a)
@@ -1574,8 +1569,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       Application.put_env(:brando, EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)
       b = open(c.other_conn, c.identity)
-      load_working_copy(a, c)
-      assert render(a) =~ ~r/draft-save-state" data-state="dirty"/
+      {a, _revision} = load_working_copy(a, c)
 
       type(b, c.second, "<p>B, after the preview</p>")
       await(fn -> inspect(session_state(c.identity).diffs) =~ "B, after the preview" end)
@@ -1596,12 +1590,12 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       Application.put_env(:brando, EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)
       b = open(c.other_conn, c.identity)
-      {drawer, revision} = load_working_copy(a, c)
+      {a, revision} = load_working_copy(a, c)
 
       type(b, c.second, "<p>B, after the preview</p>")
       await(fn -> inspect(session_state(c.identity).diffs) =~ "B, after the preview" end)
 
-      a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => revision})
+      a = activated(a, revision)
       await(fn -> Map.new(texts(c.identity))[c.first] == "<p>Working-copy block</p>" end)
       await_remount(a, c)
 
@@ -1616,44 +1610,37 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
     # client has confirmed it gone, with its state. Here the client (the
     # test's proxy) is held from the moment the form resets until the block
     # field has been rendered again, so it comes back as it was.
-    test "activating it rejoins the session when the block field comes back before it was gone", c do
+    test "activating one in the entry rejoins the session when the block field comes back before it was gone", c do
       Application.put_env(:brando, EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)
       b = open(c.other_conn, c.identity)
-      {drawer, revision} = load_working_copy(a, c)
+      revision = store_revision(a, c)
       type(b, c.second, "<p>B, after the preview</p>")
       await(fn -> inspect(session_state(c.identity).diffs) =~ "B, after the preview" end)
 
       {_ref, _topic, proxy} = a.proxy
       hold_client_at_reset(a, proxy)
 
-      activation =
-        Task.async(fn -> a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => revision}) end)
+      drawer = with_target(a, cid_of(a, "#page_form-revisions-drawer-tab-activity"))
+      activation = Task.async(fn -> render_hook(drawer, "activate_revision", %{"value" => revision}) end)
 
       try do
-        await(fn ->
-          form = form_assigns(a)
-          form.working_copy == nil and form.block_map != []
-        end)
+        assert_receive :reset, 5_000
+        await(fn -> form_assigns(a).block_map != [] end)
       after
         :sys.resume(proxy)
       end
 
       Task.await(activation)
-      await_remount(a, c)
-      await(fn -> shown_text(b, c.first) == "<p>Working-copy block</p>" end)
+      await_joined(a, c.identity)
       await(fn -> shown_text(a, c.second) == "<p>B, after the preview</p>" end)
-
-      # The working copy's module versions went with it: a save from here
-      # writes the rows' own
-      assert Enum.all?(block_field_assigns(a), &(Map.get(&1, :restored_blocks, %{}) == %{}))
     end
 
     # Suspend `proxy` in the LiveView as its form takes the hard reset, so
     # the client sees nothing of the reset until it is resumed.
     defp hold_client_at_reset(view, proxy) do
       id = {__MODULE__, :hold_client, make_ref()}
-      lv = view.pid
+      {lv, test} = {view.pid, self()}
 
       :telemetry.attach(
         id,
@@ -1666,19 +1653,13 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
           if reset? do
             :telemetry.detach(id)
             :sys.suspend(proxy)
+            send(test, :reset)
           end
         end,
         nil
       )
 
       on_exit(fn -> :telemetry.detach(id) end)
-    end
-
-    defp block_field_assigns(view) do
-      {components, _, _} = :sys.get_state(view.pid).components
-
-      for {_cid, {BrandoAdmin.Components.Form.BlockField, _id, assigns, _private, _prints}} <- components,
-          do: assigns
     end
 
     defp form_assigns(view) do

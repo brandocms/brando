@@ -214,14 +214,18 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
       edit_dates(b, "unpublish_at", %{"publish_at" => "2026-01-01T10:00:00Z", "unpublish_at" => "2027-06-01T10:00:00Z"})
       await(fn -> {form_field(a, :unpublish_at), form_field(a, :parent_id)} == {~U[2027-06-01 10:00:00Z], other} end)
 
-      drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => number})
+      a = open_revision(a, number)
       await_shown(a, "title", "Then")
       assert {form_field(a, :unpublish_at), form_field(a, :parent_id)} == {~U[2027-03-01 10:00:00Z], nil}
 
-      if unquote(way) == "saved",
-        do: save_and_stay(a),
-        else: a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => number})
+      a =
+        if unquote(way) == "saved" do
+          save_and_stay(a)
+          a
+        else
+          in_drawer(a, "activate_revision", %{"value" => number})
+          follow(a)
+        end
 
       await(fn -> Repo.reload!(c.page).title == "Then" end)
       assert %{unpublish_at: ~U[2027-03-01 10:00:00Z], parent_id: nil} = Repo.reload!(c.page)

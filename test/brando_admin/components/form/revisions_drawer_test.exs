@@ -48,6 +48,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         id: "revisions-drawer",
         close: %JS{},
         form_cid: "form-target",
+        copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
         revision_data:
@@ -82,7 +83,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
     assert html =~ "Protected"
     assert html =~ ~s(datetime="2026-07-15T12:00:00Z")
     assert html =~ ~s(id="preview-revision-12")
-    assert html =~ "Unsaved editor changes will be replaced"
+    assert html =~ "as a working copy? What is unsaved in the entry stays there"
     assert html =~ "Cancel schedule"
     refute html =~ "Delete version"
   end
@@ -110,6 +111,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         id: "revisions-drawer",
         close: %JS{},
         form_cid: "form-target",
+        copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
         revision_data:
@@ -158,6 +160,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         id: "revisions-drawer",
         close: %JS{},
         form_cid: "form-target",
+        copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
         revision_data: failed_result,
@@ -210,6 +213,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         id: "revisions-drawer",
         close: %JS{},
         form_cid: "form-target",
+        copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
         revision_data: AsyncResult.ok(%{revisions: [], has_more: false}),
@@ -258,6 +262,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         id: "revisions-drawer",
         close: %JS{},
         form_cid: "form-target",
+        copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
         revision_data: AsyncResult.ok(%{revisions: [], has_more: false}),

@@ -45,10 +45,10 @@ defmodule Brando.EditSession.Flush do
             streams: %{},
             # the named form each account was last in
             forms: %{},
-            # the working copy it is
+            # the working copy it is, and whether anybody has changed something in it
+            # since it was opened
             copy: nil,
-            # the fields only that revision says are changed, and whose copy it is
-            revised: nil,
+            worked_on?: false,
             # the tokens of sessions this one goes on from, and the accounts
             # whose forms were in one, and brought what they had there
             before: [],
@@ -113,12 +113,19 @@ defmodule Brando.EditSession.Flush do
       | header: recovery.header || header,
         forms: Map.put(recovery.forms, client.user_id, client.form),
         copy: opts[:copy] || recovery.copy,
+        worked_on?: recovery.worked_on? or opts[:worked_on?] == true,
         before: Enum.uniq(recovery.before ++ before),
         came: if(before == [], do: recovery.came, else: MapSet.put(recovery.came, account(client)))
     })
   end
 
   def open(session, _client), do: session
+
+  @doc """
+  Somebody has changed something. A working copy is stored from then on, with what it
+  got from its revision: one that is only looked at is nothing to come back to.
+  """
+  def worked_on(session), do: put(session, %{session.recovery | worked_on?: true})
 
   @doc "Whether the draft `id` is an account's here, or its edits are on their way from it."
   def writes?(session, %{id: id, writer: writer}) do
@@ -229,19 +236,6 @@ defmodule Brando.EditSession.Flush do
     end
   end
 
-  @doc """
-  The working copy of `client` has `fields` from its revision that aren't in the
-  session: locked ones, and galleries. They are not its editor's work, but a
-  copy that has nothing else is kept too, until it is saved.
-  """
-  def revised(session, client, fields) do
-    revised = if fields != [], do: {account(client), fields}
-    changed(put(session, %{session.recovery | revised: revised}))
-  end
-
-  @doc "A save has written the entry, with what `revised/3` named."
-  def saved(session), do: put(session, %{session.recovery | revised: nil})
-
   @doc "What the saved rows of `field` have where the caller changed them (`BlockField.Recovery.saved_parts/2`)."
   def saved_parts(session, _field, parts) when parts == %{}, do: session
 
@@ -339,6 +333,7 @@ defmodule Brando.EditSession.Flush do
     session =
       put(session, %{session.recovery | state: Recovery.moved(session.recovery.state, account, source, addresses)})
 
+    session = worked_on(session)
     tell(session, pid, %{status: :restored, source: source, moving: moving(session, account)})
     changed(session)
   end
@@ -702,10 +697,10 @@ defmodule Brando.EditSession.Flush do
 
   ## The work
 
+  defp work(%{recovery: %{copy: %{}, worked_on?: false}}), do: %{}
+
   defp work(session) do
     entry = Recovery.entry_work(session.text, session.recovery.forms)
-
-    entry = revised_work(entry, session.recovery.revised)
 
     for {field, %{state: state, base: base}} <- session.data.fields, reduce: entry do
       work ->
@@ -713,14 +708,6 @@ defmodule Brando.EditSession.Flush do
         blocks = BlockField.Recovery.work(field, state, base, Map.get(session.recovery.saved, field, %{}), streams)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end
-  end
-
-  defp revised_work(work, nil), do: work
-
-  defp revised_work(work, {account, fields}) do
-    edit = %{mark: fields, streams: %{}, read: fn -> {%{"fields" => fields}, nil, nil} end}
-    edits = %{Recovery.revised_address() => edit}
-    Map.update(work, account, edits, &Map.merge(&1, edits))
   end
 
   # What a draft says beside its edits: the other names of its rows, the

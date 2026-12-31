@@ -159,8 +159,8 @@ one that replaced the editor's, whose change then stays unsaved.
 
 Edits made while a save is being written or after another editor opened
 a revision as a working copy stay in the editor for the next save. This
-also applies when the editor takes over the working copy in another tab
-or restores it after reloading.
+also applies when that working copy has been reloaded or moved to another
+tab in between.
 
 A row someone adds to a table in a block is there for everyone at once.
 Others can type in it, pick or upload an image, file or video for it, move
@@ -321,8 +321,8 @@ to share whole fields over LiveView without allocating a Yjs document.
   keeps field presence and the last value sent. So do controls in custom
   forms and the inputs on a transformer's cards.
 * The server checks access on every edit. Only the active editing tab can
-  write. Opening a revision as a working copy takes that form out of the
-  shared document until the editor returns to the saved entry.
+  write. A revision opened as a working copy is a document of its own, on
+  a page of its own.
 * Stored rich text that the shared editor cannot represent stays read-only.
   If someone restores such a value while the shared field is open, the
   editor shows the restored text. Saving other fields preserves the

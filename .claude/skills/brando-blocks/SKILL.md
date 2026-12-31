@@ -773,22 +773,17 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   read `EditSession.fetch/3`; after a save the BlockField hands the saved rows to
   `EditSession.rebase/5`, which replays the ops that arrived during the save, over what the
   save left (below), and moves every replica onto the new rows. A first save does the same in the
-  creation's session and then joins the entry's with what is left (`reload_state/4`). A revision loaded as a working copy (revisions drawer,
-  Form `:load_working_copy`) is unsaved CHANGES on top of the current rows — never the
-  form's data: the Form casts the revision's params (`Revisions.restore_params/3`) over the
-  saved entry, and each BlockField (`"load_working_copy"`) replays its blocks through
-  `restore_draft/4` (blocks the entry lost come back with fresh uids). A block field the
+  creation's session and then joins the entry's with what is left (`reload_state/4`). A working copy of a revision is a
+  page and a session of its own (`Form.WorkingCopy`), and what it has is unsaved CHANGES on top of
+  the current rows. The first BlockField to come to the session puts them in as it joins
+  (`join/2` → `EditSession.seed/3`, `copied/2`): what the copy's drafts say, or the revision's
+  blocks through `replacement/4` (blocks the entry lost come back with new uids, the same each
+  time). A block field the
   revision is from before comes as nil, and keeps the entry's rows: an empty list empties it. A copy's diffs hold only what
   the revision has otherwise than the rows (`only_changes/3`): a whole block would put the rest
-  back over what a colleague saves there. The Form takes ALL its BlockFields along when it leaves
-  the entry's session for the copy's (`enter_copy/3` → `"enter_copy"`, answered with
-  `"copy_entered"`), and leaves the copy when one can't follow. `open_copy/1` starts the copy's
-  session, and only a copy that is opened may: one that is open already is joined by
-  `join_session/2` as any session is, on the rows there are, and a session that begins with the
-  join has no copy in it. Who saves the entry tells its session of it, and no copy's. A copy's Form
-  passes it on (`SharedText.follow_saves/1` → `EditSession.saved_elsewhere/2`, a carry), when it
-  hears of a save and before its own. A saved copy is over for every form that shows it
-  (`EditSession.copy_saved/1`), also when a revision is activated from it. What the copy replaces in
+  back over what a colleague saves there. Whoever writes the entry tells its session and those of its
+  copies (`EditSession.tell_copies/2`, a carry). A saved copy is over for every form that shows it
+  (`EditSession.copy_over/1`), also when a revision is activated from it. What the copy replaces in
   the entry's session is noted there under the copy's ID (`EditSession.note_copy/4`,
   `EditSession.Replaced`), as the ids of those operations: a reload or another tab taking over has the
   same boundary, and a session that has died since took the note along, so nothing is replaced. Operations on what

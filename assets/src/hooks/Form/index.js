@@ -4,6 +4,7 @@ import saveForm, { guardCollection } from './saveForm'
 import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
+import carryOpen from './carryOpen'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
 import visitBlock, { expectVisit } from './visitBlock'
@@ -73,6 +74,7 @@ export default (app) => ({
       return { push, ...(stream && { operation: this.stamp() }) }
     }
     this.tabs = formTabs(this)
+    this.open = carryOpen(this)
     this.stopLocatingBlock = locateBlock(this)
     // The outline asks here, and the server for a block it has just added,
     // moved or put back. Its answer can come after a later move of this editor.
@@ -318,6 +320,7 @@ export default (app) => ({
     if (this.el.brandoSession) this.textSession()
     this.el.brandoSession?.updated()
     this.tabs.updated()
+    this.open.updated()
     this.draftRecovery?.updated()
     this.updateToolbarOffset()
     this.observeStuckToolbar()
@@ -334,6 +337,7 @@ export default (app) => ({
     this.el.removeEventListener('change', this.trackInput, true)
     this.stopTrimming()
     this.tabs?.destroy()
+    this.open?.destroy()
     this.follow?.destroy()
     this.presence?.destroy()
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
