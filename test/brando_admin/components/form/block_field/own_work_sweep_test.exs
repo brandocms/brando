@@ -1,23 +1,20 @@
 defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
-  # `OwnWork.of/3` over every kind of content a block can hold and every change
-  # an editor can make to it, by up to three accounts in any order, in saved
-  # blocks and in new ones. Each copy it gives is private to its account, and the
-  # only record there is of what a save left out, so for every state:
+  # The drafts of an edit session over every kind of content a block can hold and
+  # every change an editor can make to it, by up to three accounts in any order, in
+  # saved blocks and in new ones. A draft is private to its account, and the only
+  # record there is of what a save left out, so for every state:
   #
-  #   * it never raises, and the copy can be read, shown and restored;
-  #   * it holds every value the account was the last to change, every block it
-  #     added, removed or moved, and every row it added. A row it removed is out
-  #     of the copy when the account was the last to change which rows the list
-  #     has: after another change to that, the list is as it is saved;
+  #   * making one never raises, and it can be read, shown and restored;
   #   * it holds nothing somebody else did, whatever kind of value it is, except
   #     what says which row or block something is in and what kind that is;
-  #   * the copies together have everything, and so have the drafts the session
-  #     stores of them, whoever puts theirs back first. What was in a block, or
-  #     in a row of one, when somebody took it out is in the others' drafts, as if
-  #     it were there, and comes back with it or is refused;
+  #   * the drafts together have everything, whoever puts theirs back first. What
+  #     was in a block, or in a row of one, when somebody took it out is in the
+  #     others' drafts, as if it were there, and comes back with it or is refused;
   #   * a new block that was saved since is made as its draft has it, or refused;
   #   * what a save leaves is all of it, less what was stored, also when that is
-  #     some of the blocks, or a working copy with changes of its own.
+  #     some of the blocks, or a working copy with changes of its own;
+  #   * what an editor brings to a session that went on without them goes in where
+  #     nobody has done anything since, and the rest is on offer (`LateWork`).
   #
   # Who changed what last is kept here apart from `Ops`: by comparing the whole
   # field before and after each change. The changes are drawn by a fixed seed;
@@ -40,7 +37,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.LateWork
   alias BrandoAdmin.Components.Form.BlockField.Ops
-  alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Ecto.Changeset
@@ -83,7 +79,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   for kind <- @kinds do
     @tag kind: kind
-    test "#{kind}: each account's copy has its own work, all of it and nothing else", c do
+    test "#{kind}: each account's draft has its own work, all of it and nothing else", c do
       problems =
         for run <- 1..(@runs * Keyword.get(@more_runs, c.kind, 1)) do
           :rand.seed(:exsss, {:erlang.phash2(c.kind), run, 4})
@@ -679,12 +675,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp problems(c, state, run) do
     left = Settlement.after_copy(state.ops, [], state.base, c.rows)
     again = Settlement.state(c.rows, left)
-    copies = for who <- state.accounts, do: {who, Settlement.state(c.rows, OwnWork.of(left, c.rows, who))}
 
     found = [
       differ("the session's work made again", leaves(c, again), state.was),
-      for({who, copy} <- copies, do: copy_problems(c, state, who, copy)),
-      together_problems(c, state, again, Enum.map(copies, &elem(&1, 1))),
+      for(who <- state.accounts, do: alone_problems(c, state, who)),
       draft_problems(c, state),
       taken_out_problems(c, state),
       state.rows_lost,
@@ -702,43 +696,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for problem <- List.flatten(found), problem != nil, do: {problem, changes}
   end
 
-  defp copy_problems(c, state, who, copied) do
-    copy = leaves(c, copied)
-    own? = fn part -> who in Map.get(state.owners, part, []) end
-
-    lacks =
-      for {part, _owners} <- state.owners,
-          own?.(part),
-          not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
-          not slot?(state.was, part),
-          expected?(part, state, own?),
-          [now, there] =
-            for(rows <- [expected(part, state.was[part], state, own?), copy[part]], do: told_apart(state, part, rows)),
-          there != now and not entry_of_url?(part, copy),
-          do: "#{who} changed #{inspect(part)} to #{inspect(now)}, not #{inspect(there)}"
-
-    gone =
-      for {{uid, :parent}, _} <- state.saved, there?(state.was, uid), not there?(copy, uid), do: "#{who} loses #{uid}"
-
-    alone = if state.accounts == [who], do: differ("#{who} is the only editor", copy, state.was), else: []
-    restored = restored(c, Settlement.snapshot(copied, c.rows, Page.Blocks, :system))
-    # The module's own refs and variables are added where a copy has none
-    lost = for {part, value} <- copy, restored[part] != value, not listed?(part), do: {part, value, restored[part]}
-    lost = Enum.map(lost, &"#{who}'s copy is restored without #{inspect(&1)}")
-    [lacks, leaks(c, state, who, copied), gone, alone, lost]
-  end
-
   # A gallery with an image twice is one value here, and more than one account has
   # changed it. Saved, its pictures have ids, and each copy has the texts its own
   # account gave them (BlockField.OwnWorkTest).
   defp shared_pictures?(state, {_uid, address} = part), do: pictures?(address) and touched_by(state, part) > 1
-
-  # When one of two that showed the same is gone again, nothing here says which: the
-  # names of the pictures without that image
-  defp told_apart(state, {uid, address} = part, names) do
-    alike = if listed?(part), do: state.twice[{uid, Enum.drop(address, -1)}]
-    if alike && names, do: filled(names -- alike), else: names
-  end
 
   defp used_twice(rows) do
     names = pictures(rows)
@@ -764,29 +725,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp entry_of_url?(_part, _copy), do: false
 
-  # What is not the account's own is as it is saved or, in a block or a row that
-  # isn't, as it is when nobody has given it a value
-  defp leaks(c, state, who, copied, came_along? \\ fn _part, _value -> false end) do
+  # In an account's draft, put back by itself, what is not its own is as it is saved or, in
+  # a block or a row that isn't, as it is when nobody has given it a value. What was in
+  # something that is taken out is as if it were there (`taken_out_problems/2`).
+  defp alone_problems(c, state, who) do
     own? = fn part -> who in Map.get(state.owners, part, []) end
-    [copy, saved, bare] = for ops <- [copied, Ops.from_entry_blocks(c.rows), bare(copied)], do: leaves(c, ops)
+    here = c |> work(state, %{state.ops | row_bins: %{}}) |> stored(who, &(not Map.get(&1, :gone?, false)))
+    {alone, _refused, _lost} = put_back(c, [{who, here}], c.rows, state.base)
+    [copy, saved, bare] = for ops <- [alone, Ops.from_entry_blocks(c.rows), bare(alone)], do: leaves(c, ops)
 
     leaked =
       for {part, value} <- copy,
           not own?.(part) and not own?.(told_by(part)) and not shape?(part),
           not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
-          value not in [saved[part], bare[part]] and not came_along?.(part, value),
+          value not in [saved[part], bare[part]],
           do: "#{who} gets #{inspect(part)}: #{inspect(value)}"
 
-    # In a gallery that is one value, a text says who typed it
-    texts =
-      for {part, [%{} | _] = rows} <- copy,
-          shared_pictures?(state, part),
-          text <- Enum.flat_map(rows, &Map.values/1),
-          other <- state.accounts -- [who],
-          is_binary(text) and String.starts_with?(text, "#{other}! "),
-          do: "#{who} gets #{inspect(part)}: #{inspect(text)}"
-
-    leaked ++ texts
+    restored = restored(c, Settlement.snapshot(alone, c.rows, Page.Blocks, :system))
+    # The module's own refs and variables are added where a copy has none
+    lost = for {part, value} <- copy, restored[part] != value, not listed?(part), do: {part, value, restored[part]}
+    leaked ++ Enum.map(lost, &"#{who}'s draft is restored without #{inspect(&1)}")
   end
 
   # Whether a picture has its own title, or its default one, is told by the title
@@ -812,18 +770,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         true -> bare
       end
     end)
-  end
-
-  # Both copies on the saved rows, whichever comes first: neither has another
-  # value for what the other changed
-  defp together_problems(c, state, again, copies) do
-    whole = changes(c, again)
-
-    for copies <- [copies, Enum.reverse(copies)],
-        both = Enum.reduce(copies, %{}, &Map.merge(&2, changes(c, &1))),
-        {{uid, address} = part, value} <- whole,
-        there?(state.was, uid) and not listed?(part) and not pictures?(address) and both[part] != value,
-        do: "together: #{inspect(part)} is #{inspect(both[part])}, not #{inspect(value)}"
   end
 
   # What each account has stored, put back on the saved rows by one after the
@@ -1984,20 +1930,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp lasting_address(address, names), do: Enum.map(address, &(&1 |> lasting(names) |> named()))
 
   # What a state has otherwise than the saved rows, by address
-  defp changes(c, ops) do
-    saved =
-      for {uid, block} <- BlockIdentity.index(c.rows), leaf <- raw(uid, Ops.block_params(block)), into: %{}, do: leaf
-
-    for {uid, diff} <- Ops.with_lasting_names(ops, Ops.from_entry_blocks(c.rows)).diffs,
-        diff = if(uid in ops.order, do: diff["block"] || %{}, else: diff),
-        {part, value} <- raw(uid, diff),
-        Map.fetch(saved, part) != {:ok, value},
-        into: %{},
-        do: {part, value}
-  end
-
-  defp raw(uid, params), do: for({address, value} <- leaves_in(params, [], nil), do: {{uid, address}, value})
-
   # A save that stores all of it leaves nothing, and one whose context stores
   # nothing, or some of the blocks, leaves the rest.
   defp save_problems(c, state) do
@@ -2088,7 +2020,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for({uid, diff} <- ops.diffs, diff != %{}, :rand.uniform(2) == 1, do: uid)
     |> Enum.reduce(ops, fn uid, ops ->
       if ops.statuses[uid] == :inserted,
-        do: Settlement.put({:delete, uid}, ops),
+        do: ops |> Ops.apply_op({:delete, uid}) |> elem(1),
         else: %{ops | diffs: Map.delete(ops.diffs, uid)}
     end)
   end
@@ -2109,20 +2041,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [stored, now] = for ops <- [Ops.from_entry_blocks(rows), Settlement.state(rows, left)], do: leaves(there, ops)
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
-    changes =
-      for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
-          comparable?(c, state, stored, part),
-          expected <- [if(Map.get(state.last, part, 0) > opened, do: state.was[part], else: stored[part])],
-          now[part] != expected and not entry_of_url?(part, now) and not started_since?(state, opened, part, now[part]),
-          do: "on a copy's rows: #{inspect(part)} is #{inspect(now[part])}, not #{inspect(expected)}"
-
-    came_along? = &(started_since?(state, opened, &1, &2) or came_back?(state, stored, &1, &2))
-    changes ++ Enum.flat_map(state.accounts, &replaced_leaks(there, state, left, &1, came_along?))
-  end
-
-  defp replaced_leaks(there, state, left, who, came_along?) do
-    copied = Settlement.state(there.rows, OwnWork.of(left, there.rows, who))
-    for leak <- leaks(there, state, who, copied, came_along?), do: "on a copy's rows: #{leak}"
+    for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
+        comparable?(c, state, stored, part),
+        expected <- [if(Map.get(state.last, part, 0) > opened, do: state.was[part], else: stored[part])],
+        now[part] != expected and not entry_of_url?(part, now) and not started_since?(state, opened, part, now[part]),
+        do: "on a copy's rows: #{inspect(part)} is #{inspect(now[part])}, not #{inspect(expected)}"
   end
 
   # A gallery that was started since came with what it is for, which is as it was
@@ -2134,15 +2057,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp started_since?(_state, _opened, _part, _value), do: false
-
-  # The list of a gallery that somebody has changed since is as they had it, with
-  # a caption that the copy took out (`Settlement.known_rows/3`)
-  defp came_back?(state, stored, {uid, address} = part, value) when is_list(address) do
-    out? = &(is_map_key(state.saved, {uid, &1}) and not is_map_key(stored, {uid, &1}))
-    value == state.saved[part] and Enum.any?(rows_of(address), out?)
-  end
-
-  defp came_back?(_state, _stored, _part, _value), do: false
 
   # A value of a block and rows that are there in all three. In a slot, a change
   # brings along the kind of data it was made in. A block that was put in one the
@@ -2220,46 +2134,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # gone is told by the list. Where a new block is comes with the block. One that
   # was put in a block that used to be in it has no place without the work of the
   # colleague who took that out of it.
-  defp expected?({uid, :parent}, state, own?) do
-    out = uids_to(state.saved, state.was[{uid, :parent}], uid)
-    (there?(state.saved, uid) or own?.({uid, ["type"]})) and (out == [] or Enum.any?(out, &own?.({&1, :parent})))
-  end
-
-  defp expected?({uid, address}, state, _own?) do
-    there?(state.was, uid) and Enum.all?(rows_of(address), &is_map_key(state.was, {uid, &1}))
-  end
-
-  # The blocks from `from` up to the one it is in, `uid`, or none
-  defp uids_to(leaves, from, uid) do
-    up = from |> Stream.iterate(&leaves[{&1, :parent}]) |> Enum.take_while(&(&1 not in [nil, :root, uid]))
-    if up != [] and leaves[{List.last(up), :parent}] == uid, do: up, else: []
-  end
-
-  # A list has the rows somebody else added left out
-  defp expected({uid, address} = part, [{_, _} | _] = names, state, own?) when is_list(address) do
-    if listed?(part) do
-      {key, above} = address |> Enum.drop(-1) |> List.pop_at(-1)
-      saved = Map.get(state.saved, part, []) ++ pictures(state.saved[{uid, above ++ [key]}])
-      own? = &in_row?(state, {uid, above ++ [{key, &1}]}, own?)
-      names |> Enum.filter(&(&1 in saved or own?.(&1))) |> filled()
-    else
-      names
-    end
-  end
-
-  defp expected(_part, now, _state, _own?), do: now
-
   # The names of pictures that are one value
   defp pictures([%{} | _] = rows), do: for(%{["image_id"] => id} <- rows, do: {"image_id", id})
   defp pictures(_value), do: []
-
-  defp in_row?(state, {uid, row}, own?) do
-    Enum.any?(state.owners, fn {{at, address} = part, _} ->
-      at == uid and is_list(address) and List.starts_with?(address, row) and own?.(part)
-    end)
-  end
-
-  defp filled(names), do: if(names != [], do: names)
 
   defp differ(what, one, other) do
     twice = for {{uid, address}, _} <- Map.merge(one, other), pictures?(address), do: {uid, address}

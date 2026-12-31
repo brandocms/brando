@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   alias Brando.EditSession.Data
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
+  alias Brando.Pages.Page
   alias Brando.Villain.Blocks.GalleryBlock
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Brando.Villain.Blocks.TextBlock
@@ -711,6 +712,57 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
 
       assert rows(of_version(ops, table([@ann]))) == [{1, nil}, {"new", "By Ann"}]
       assert of_version(ops, table([@ann]), table([@ann, {3, "new", "By Bob, later"}])).authors == %{}
+    end
+  end
+
+  # None is known to be left. What one would cost is told here.
+  describe "a block that can't be copied" do
+    import ExUnit.CaptureLog
+
+    # `a` while it has a description, and `b` whatever it has
+    defmodule Unwritable do
+      @moduledoc false
+      def changeset(%{block: %{uid: "a"}}, %{"block" => %{"description" => text}}, _user, _recursive?), do: raise(text)
+      def changeset(%{block: %{uid: "b"}}, _params, _user, _recursive?), do: raise("no copy")
+      def changeset(row, params, user, recursive?), do: Page.Blocks.changeset(row, params, user, recursive?)
+    end
+
+    defp copied(ops, module) do
+      rows =
+        for {uid, id, opts} <- [{"a", 1, [children: [block("x", 40, [])]]}, {"b", 2, []}, {"c", 3, []}],
+            do: %Page.Blocks{id: id, block: block(uid, id * 10, opts)}
+
+      state = rows |> Ops.from_entry_blocks() |> apply_all(for {uid, path, value} <- ops, do: set(uid, path, value))
+      Settlement.complete(fn -> Settlement.snapshot(state, rows, module, :system) end)
+    end
+
+    defp set(uid, path, value), do: {{:set_field, uid, path, value, nil}, by(:ann)}
+    defp anchors(copied), do: for(%{"block" => block} <- copied, do: {block["uid"], block["anchor"]})
+
+    test "is there as it is saved, without its value in the log" do
+      ops = [{"a", ["block", "description"], "SECRET"}, {"x", ["anchor"], "ann"}, {"c", ["block", "anchor"], "ann"}]
+
+      log =
+        capture_log(fn ->
+          assert {[%{"block" => a} | _] = copied, false} = copied(ops, Unwritable)
+          assert anchors(copied) == [{"a", nil}, {"b", nil}, {"c", "ann"}]
+          assert a["description"] == nil
+          # the one below it has its own work
+          assert %{"uid" => "x", "anchor" => "ann"} = hd(a["children"])
+        end)
+
+      assert log =~ "could not be copied"
+      refute log =~ "SECRET"
+    end
+
+    # Left out, a restored copy would take the block out of the entry
+    @tag :capture_log
+    test "is there as it is saved when it can't be written without the work either" do
+      ops = for uid <- ~w(b c), do: {uid, ["block", "anchor"], "ann"}
+      assert {copied, true} = copied(ops, Page.Blocks)
+      assert anchors(copied) == [{"a", nil}, {"b", "ann"}, {"c", "ann"}]
+      assert {copied, false} = copied(ops, Unwritable)
+      assert anchors(copied) == [{"a", nil}, {"b", nil}, {"c", "ann"}]
     end
   end
 end

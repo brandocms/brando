@@ -111,8 +111,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   The editors' work is left out: they bring their own (`LateWork`). So is what
   somebody has saved over since. A new block, or an added row, that has something of
-  a version's is there whole: the session would take a hollow one (`OwnWork`) for
-  the block.
+  a version's is there whole: the session would take a hollow one for the block.
   """
   @spec of_version(Ops.t(), [struct()], [struct()]) :: Ops.t()
   def of_version(%Ops{} = state, loaded, rows) do
@@ -220,9 +219,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end)
   end
 
-  @doc "`state` with `op`, or as it is when `op` has no place in it."
-  @spec put(Ops.op(), Ops.t()) :: Ops.t()
-  def put(op, state) do
+  # `state` with `op`, or as it is when `op` has no place in it
+  defp put(op, state) do
     case apply_op(state, op) do
       {:ok, state} -> state
       {:error, _} -> state
@@ -407,9 +405,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       else: {beside(now, asked, Map.keys(all)), all}
   end
 
-  @doc "The order `now`, with the blocks `uids` after the ones they come after in `asked`."
-  @spec beside([Ops.uid()], [Ops.uid()], [Ops.uid()]) :: [Ops.uid()]
-  def beside(now, asked, uids) do
+  # The order `now`, with the blocks `uids` after the ones they come after in `asked`
+  defp beside(now, asked, uids) do
     here = Enum.filter(asked, &(&1 in uids and &1 in now))
 
     Enum.reduce(here, now -- here, fn uid, order ->
