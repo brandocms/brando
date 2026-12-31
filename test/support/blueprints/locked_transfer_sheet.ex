@@ -1,7 +1,6 @@
 # A content type to import whose rows are records of their own, with inputs that
-# are locked for anyone but a superuser (Transfer.LockedFieldsTest): in its items `cover`,
+# are locked for anyone but a superuser (TransferLockedFieldsTest): in its items `cover`,
 # the gallery `plans` and `minutes`, which may not be shown, and in its one author `phone`.
-# On the tables of `Brando.RowsTest.Tour`.
 defmodule Brando.LockedTransferTest.Sheet do
   @moduledoc false
   use Brando.Blueprint,
@@ -12,8 +11,7 @@ defmodule Brando.LockedTransferTest.Sheet do
     plural: "sheets",
     gettext_module: Brando.Gettext
 
-  table "rowstest_tours"
-  # The tours' table, not their permissions
+  table "lockedtest_sheets"
   authorization(key: "brando.locked_transfer_test.sheet")
 
   identifier "{{ entry.title }}"
@@ -25,7 +23,6 @@ defmodule Brando.LockedTransferTest.Sheet do
   relations do
     relation :items, :has_many,
       module: Brando.LockedTransferTest.Item,
-      foreign_key: :tour_id,
       on_replace: :delete,
       preload_order: [asc: :sequence],
       cast: true,
@@ -34,7 +31,6 @@ defmodule Brando.LockedTransferTest.Sheet do
 
     relation :author, :has_one,
       module: Brando.LockedTransferTest.Author,
-      foreign_key: :tour_id,
       on_replace: :delete,
       cast: true
   end
@@ -85,7 +81,7 @@ defmodule Brando.LockedTransferTest.Item do
     plural: "items",
     gettext_module: Brando.Gettext
 
-  table "rowstest_tour_stops"
+  table "lockedtest_items"
   trait :sequenced
 
   identifier false
@@ -103,7 +99,7 @@ defmodule Brando.LockedTransferTest.Item do
   end
 
   relations do
-    relation :tour, :belongs_to, module: Brando.LockedTransferTest.Sheet
+    relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
   end
 end
 
@@ -117,7 +113,7 @@ defmodule Brando.LockedTransferTest.Author do
     plural: "authors",
     gettext_module: Brando.Gettext
 
-  table "rowstest_tour_guides"
+  table "lockedtest_authors"
 
   identifier false
   persist_identifier false
@@ -128,7 +124,7 @@ defmodule Brando.LockedTransferTest.Author do
   end
 
   relations do
-    relation :tour, :belongs_to, module: Brando.LockedTransferTest.Sheet
+    relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
   end
 end
 
