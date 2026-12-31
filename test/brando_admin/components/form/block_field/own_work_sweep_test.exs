@@ -1638,7 +1638,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           confirmed: mine.had,
           pending: Enum.map(mine.unconfirmed, &elem(&1, 1)),
           seen: seen,
-          apart: copied
+          apart: copied,
+          aside?: false
         }
 
         {made, left} = LateWork.bring(joiner, %{state: info.state, rows: c.rows, seen: has, began: began})

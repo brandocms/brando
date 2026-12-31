@@ -32,7 +32,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   Who comes, and with what: `:account`, `:held`, the state their field has, on the
   entry blocks `:loaded`, the state of it that a session had `:confirmed`, the ops
   none has (`:pending`), and the revisions it has `:seen` (`Replica.seen/1`).
-  `:apart`, the blocks that come back in copies of their own.
+  `:apart`, the blocks that come back in copies of their own. `:aside?`, nothing is to
+  go in: the session never stood still for as long as it takes to compare.
   """
   @type joiner :: %{
           account: Stored.account(),
@@ -41,7 +42,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
           confirmed: Ops.t(),
           pending: [Ops.op()],
           seen: [Replica.view()],
-          apart: [Ops.uid()]
+          apart: [Ops.uid()],
+          aside?: boolean()
         }
 
   @typedoc """
@@ -64,8 +66,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   def bring(%{account: {author, form} = account} = joiner, %{state: now, rows: rows} = session) do
     ctx = context(joiner, session)
     by = Authors.operation(author, form, :late)
-    {pending, ctx} = Enum.flat_map_reduce(joiner.pending, %{ctx | hers: joiner.confirmed}, &on_what_was_seen/2)
-    sorted = for {uid, marks} <- ctx.authors, into: %{}, do: {uid, sort(uid, Authors.from_block(marks), ctx)}
+    aside? = joiner.aside?
+    pending = if aside?, do: [], else: joiner.pending
+    {pending, ctx} = Enum.flat_map_reduce(pending, %{ctx | hers: joiner.confirmed}, &on_what_was_seen/2)
+
+    sorted =
+      for {uid, marks} <- ctx.authors, into: %{} do
+        parts = sort(uid, Authors.from_block(marks), ctx)
+        {uid, if(aside?, do: Map.new(parts, fn {part, where} -> {part, where && :late} end), else: parts)}
+      end
 
     {ops, left} = ctx |> work(sorted, :in) |> Recovery.restore_parts(rows, now, account: account)
     ops = Enum.map(ops, &elem(&1, 1))

@@ -125,6 +125,9 @@ defmodule Brando.EditSession.Entry do
   # The edits of one event have one identity between them, also when several
   # are to one register (the moves of a drag). Whether it was delivered before
   # is told from what the registers held when it came.
+  #
+  # An edit that was compared with what the register had (`compared/3`) isn't made when
+  # that is another by now. What there is comes back in its place.
   def edit(before, edits, client, epoch) do
     names = if before && Enum.any?(edits, &is_row_key(&1.key)), do: before.fields |> Rows.registers() |> Rows.names()
 
@@ -136,17 +139,35 @@ defmodule Brando.EditSession.Entry do
       op = operation(client, edit.key, edit.identity, edit.source)
       edit = placed(edit, previous, client)
 
-      with true <- current?(previous, edit, client),
+      with :ok <- as_compared(previous || retired, edit),
+           true <- current?(previous, edit, client),
            true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
         field = next.fields[id] |> moved(edit, previous, op) |> located(edit) |> accept(op, epoch, retired)
         field = mark_discarded(field, edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
+        :another -> {Map.put(changes, edit.key, if(previous, do: replica(previous), else: retired)), resets, text}
         _ -> acc
       end
     end)
   end
+
+  @doc "`identity`, for an edit to `key` that was compared with `held`, what the editor's replica has of it."
+  @spec compared(map() | nil, term(), map() | nil) :: map()
+  def compared(identity, key, held), do: Map.put(identity || %{}, :compared, %{key => held[:order]})
+
+  @doc "Whether what is `held` came from the event with `identity`."
+  def from?(held, identity), do: match?(%{operation: %{id: _}}, held) and held.operation.id == event_id(identity)
+
+  # A register that is gone has nothing to say
+  defp as_compared(held, %{key: key, identity: %{compared: compared}}) when is_map_key(compared, key),
+    do: if(held[:order] in [nil, compared[key]], do: :ok, else: :another)
+
+  defp as_compared(_held, _edit), do: :ok
+
+  defp event_id(%{compared: _} = identity), do: with(id when id == %{} <- Map.delete(identity, :compared), do: nil)
+  defp event_id(identity), do: identity
 
   defp located(field, %{where: where}), do: Map.put(field, :where, where)
   defp located(field, _edit), do: field
@@ -269,7 +290,7 @@ defmodule Brando.EditSession.Entry do
 
   defp operation(client, key, identity, source) do
     %{
-      id: identity || Ecto.UUID.generate(),
+      id: event_id(identity) || Ecto.UUID.generate(),
       path: path(key),
       author_id: client.user_id,
       form: client[:form],

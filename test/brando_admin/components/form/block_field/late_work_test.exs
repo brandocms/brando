@@ -49,7 +49,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       confirmed: held,
       pending: pending,
       seen: @seen,
-      apart: []
+      apart: [],
+      aside?: opts[:aside?] == true
     }
 
     began = %{seen: opts[:began] || @seen, known: opts[:known] || []}
@@ -170,6 +171,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: pending, loaded: rows)
       assert shown(after_it, "a")["description"] == "Ann"
       assert values(left) == %{"b" => "Ann"}
+    end
+
+    test "is left as a whole when the session never stands still" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      held = state(rows, [{described("a", "Ann"), by(:ann, 1)}])
+      pending = [described("b", "Ann"), {:insert, "n", 0, %{"block" => %{"uid" => "n", "description" => "New"}}}]
+
+      # The session has had what is confirmed
+      {^held, left} = late(held, held, rows, pending: pending, aside?: true)
+      assert Map.keys(left) == ["b", "n"]
+      assert values(left) == %{"b" => "Ann"}
+      assert %{"inserted" => %{"description" => "New"}} = left["n"]
+
+      now = Ops.from_entry_blocks(rows)
+      assert {^now, %{"a" => _, "b" => _, "n" => _}} = late(held, now, rows, pending: pending, aside?: true, began: [])
     end
 
     test "leaves a block somebody has worked in, and the order they gave the others" do

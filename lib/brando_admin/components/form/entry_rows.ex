@@ -687,6 +687,14 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end
   end
 
+  @doc "`SharedText.compared/2` for a row's input."
+  def compared(socket, address) do
+    case held(socket, address) do
+      {key, _spec, _leaf, held} -> Entry.compared(nil, key, held)
+      nil -> %{}
+    end
+  end
+
   defp same?(spec, leaf, held, value),
     do: TypedInput.shows?(held[:value], value) or (not is_map(value) and Changes.same?(spec, leaf, held[:value], value))
 

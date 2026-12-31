@@ -9,6 +9,8 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   import Brando.EditSessionRejoin
   import Brando.TwoArticleEditors
 
+  alias Brando.EditSession
+
   setup :two_editors
 
   @block ["entry_block", "block"]
@@ -143,6 +145,63 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     params = view |> render() |> form_params("#article_form_form") |> put_in(~w(article year), year)
     view |> element("#article_form_form") |> render_change(Map.put(params, "_target", ~w(article year)))
   end
+
+  # Bob's change is in the session, and hasn't come to Ann's page
+  test "tells of what a colleague changed while the page was compared", c do
+    html = render(c.a)
+    kill_live(c.a)
+    a = open(c.conn, c.article)
+    typed = [input(html, {"one", "description"}, "Ann's", "")]
+
+    before_it_writes(a, c.article, fn -> describe(c.b, "one", "Bob's") end, fn ->
+      hand_typing(a, "article_form", typed)
+    end)
+
+    await(fn -> notice(c, a) != [] end)
+    for view <- [a, c.b], do: await(fn -> description(view, "one") == "Bob's" end)
+    click(a, "use")
+    for view <- [a, c.b], do: await(fn -> description(view, "one") == "Ann's" end)
+  end
+
+  test "tells of what a colleague changed in a field while the page was compared", c do
+    kill_live(c.a)
+    a = open(c.conn, c.article)
+    {:ok, session, _, _} = EditSession.join_text(EditSession.ref_for(c.article), user_id: c.bob.id, form: :article_form)
+    bobs = %{key: :title, value: "Bob's", initial: "Blocks", source: :input, identity: nil}
+    after_answer(session, &match?({:text, pid, {:validate, _, _}} when pid == a.pid, &1), {:text, {:fields, [bobs]}})
+    hand_typing(a, "article_form", [typed_input("article[title]", "Ann's", was: "Blocks")])
+
+    await(fn -> notice(c, a) != [] end)
+    for view <- [a, c.b], do: await(fn -> title(view) == "Bob's" end)
+    click(a, "use")
+    for view <- [a, c.b], do: await(fn -> title(view) == "Ann's" end)
+  end
+
+  test "tells of what a colleague changed while the work of a late page was compared", c do
+    # The session goes before it has heard of hers
+    hold_session(c.article)
+    describe(c.a, "one", "Ann's")
+    hold(c.a)
+    kill_session(c.article)
+    session = await_joined(c.b, c.article)
+    # What is done there first makes hers late. The form joins before its block field.
+    await(fn -> base(session) != nil end)
+    describe(c.b, "two", "Bob's")
+    await(fn -> match?(%{"two" => _}, state(c.article).diffs) end)
+
+    {:ok, info} =
+      EditSession.join(EditSession.ref_for(c.article), :blocks, {base(session), base(session)}, user_id: c.bob.id)
+
+    late? = &match?({:join, pid, :blocks, _, _, _} when pid == c.a.pid, &1)
+    after_answer(info.session, late?, {:op, :blocks, {:set_field, "one", ["block", "description"], "Bob's", nil}})
+    release(c.a)
+    await_joined(c.a, c.article)
+
+    await(fn -> notice(c, c.a) != [] end)
+    for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Bob's" end)
+  end
+
+  defp base(session), do: Brando.EditSession.Data.base(:sys.get_state(session).data, :blocks)
 
   # The session ended without Ann's page, and Bob went on
   test "tells of what a page that was only late has too", c do

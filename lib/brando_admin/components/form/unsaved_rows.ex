@@ -97,15 +97,27 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   end
 
   @doc """
-  This editor goes back to a draft's work, on the rows there are now. Returns
-  where media that is gone since was too (`Brando.Drafts.Media`).
+  This editor goes back to a draft's work, on the rows there are now. Returns the
+  addresses of what is made, and where media that is gone since was
+  (`Brando.Drafts.Media`).
   """
   def restore(socket, work) do
     ctx = socket |> EntryRows.context() |> Recovery.naming(work)
     {own, gone} = available(ctx, List.wrap(work["own"]))
     work = %{work | "own" => own}
-    edits = Recovery.edits(ctx, work, source: :restore, author: EntryRows.user_id(socket))
-    {socket |> remember_places(ctx, work) |> EntryRows.submit(edits), Enum.map(gone, &location(ctx, &1))}
+    author = EntryRows.user_id(socket)
+    edits = Recovery.edits(ctx, work, source: :restore, author: author)
+    edits = for edit <- edits, do: %{edit | identity: Entry.compared(edit.identity, edit.key, ctx.registers[edit.key])}
+    socket = socket |> remember_places(ctx, work) |> EntryRows.submit(edits)
+
+    # One that a colleague has just changed isn't made (`Entry.edit/4`)
+    made =
+      for %{"address" => address} = operation <- gone ++ own,
+          operation in gone or operation["op"] != "type" or EntryRows.author(socket, address) in [nil, author],
+          uniq: true,
+          do: address
+
+    {socket, made, Enum.map(gone, &location(ctx, &1))}
   end
 
   @doc """

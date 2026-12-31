@@ -8095,11 +8095,10 @@ defmodule BrandoAdmin.Components.Form do
 
   defp restore_rows(socket, rows) do
     drawn = socket.assigns[:rows]
-    {socket, unavailable} = UnsavedRows.restore(socket, rows)
+    {socket, addresses, unavailable} = UnsavedRows.restore(socket, rows)
     fields = EntryRows.fields(socket)
-    addresses = Enum.map(rows["own"], & &1["address"])
     socket = socket |> follow_changed_rows(drawn) |> Drafts.unavailable_assets(unavailable)
-    {socket, Enum.uniq(addresses), SharedText.row_changes(socket, fields)}
+    {socket, addresses, SharedText.row_changes(socket, fields)}
   end
 
   # A picked asset can be in the trash, or gone, since. The field keeps what it
@@ -8446,7 +8445,10 @@ defmodule BrandoAdmin.Components.Form do
       Enum.chunk_by(Enum.sort_by(rows ++ changes, & &1.stamp.sequence), &if(&1.list, do: &1.key, else: hd(&1.path)))
   end
 
-  defp take_inputs(inputs, {socket, apart}, streams) do
+  # The session makes nothing of one that a colleague has changed since it was compared
+  # (`compared/2`). It is compared again then.
+  @tries 10
+  defp take_inputs(inputs, {socket, apart}, streams, tries \\ @tries) do
     drawn = socket.assigns[:rows]
     {socket, apart, taken} = Enum.reduce(inputs, {socket, apart, []}, &take_input(&1, &2, streams))
 
@@ -8458,11 +8460,27 @@ defmodule BrandoAdmin.Components.Form do
         {:noreply, socket} = event |> with_shown(socket) |> validate(socket, drawn)
         # The last input that is a part of a value has the others' parts too
         lasts = Enum.uniq_by(taken, fn {_input, placed, _event} -> placed.address end)
-        lost = for {_input, placed, _event} <- lasts, not typed_in?(socket, placed), do: placed.address
-        lost = for {input, placed, _event} <- Enum.reverse(taken), placed.address in lost, do: input
-        {socket, apart ++ apart(socket, lost)}
+        lost = for {_input, placed, event} <- lasts, not typed_in?(socket, placed), do: {placed.address, event}
+
+        lost =
+          for {input, placed, _event} <- Enum.reverse(taken),
+              {address, event} <- lost,
+              address == placed.address,
+              do: {input, placed, event}
+
+        {again, lost} =
+          Enum.split_with(lost, fn {_input, placed, event} -> tries > 0 and event.compared != compared(socket, placed) end)
+
+        lost = for {input, _placed, _event} <- lost, do: input
+        again = for {input, _placed, _event} <- again, do: input
+        socket = {socket, apart ++ apart(socket, lost)}
+        if again == [], do: socket, else: take_inputs(again, socket, streams, tries - 1)
     end
   end
+
+  defp compared(_socket, %{column?: false}), do: %{}
+  defp compared(socket, %{address: ["rows" | _] = address}), do: EntryRows.compared(socket, address)
+  defp compared(socket, %{address: address}), do: SharedText.compared(socket, address)
 
   defp take_input(input, {socket, apart, taken}, streams) do
     placed = placed(socket, input)
@@ -8485,7 +8503,7 @@ defmodule BrandoAdmin.Components.Form do
         {socket, apart ++ apart(socket, [Map.put(input, :over, shown)]), taken}
 
       true ->
-        event = TypedInput.event(placed, socket.assigns.singular)
+        event = placed |> TypedInput.event(socket.assigns.singular) |> Map.put(:compared, compared(socket, placed))
         {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, placed, event} | taken]}
     end
   end

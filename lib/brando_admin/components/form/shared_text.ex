@@ -222,6 +222,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp creation_scope(%{assigns: assigns}),
     do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
 
+  # An event made here can say what it was compared with (`compared/3`)
+  def identity(%{compared: compared} = params),
+    do: Map.merge(params |> Map.delete(:compared) |> identity() || %{}, compared)
+
   def identity(%{"__entry_operation" => <<stream::binary-size(36), ":", digits::binary>>}) when byte_size(digits) <= 16 do
     with {:ok, id} <- Ecto.UUID.cast(stream), {n, ""} when n > 0 <- Integer.parse(digits) do
       %{stream: id, sequence: n}
@@ -1281,16 +1285,30 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     if can_edit?(member) and is_map(edit.entry_params) do
       edits = Inputs.edits(member, edit.previous, changeset, Map.merge(edit, snapshot))
 
-      member
-      |> track_literals(changeset, Map.keys(snapshot.targets) -- snapshot.overlaid, edit.identity)
-      |> submit(edits)
-      |> reveal(changeset)
+      member =
+        member
+        |> track_literals(changeset, Map.keys(snapshot.targets) -- snapshot.overlaid, edit.identity)
+        |> submit(edits)
+
+      reveal(member, changeset) ++ kept(member, changeset, edits)
     else
       []
     end
   end
 
   def accept(_, _, _), do: []
+
+  # What a colleague has in the place of an edit that was compared with something else
+  defp kept(member, changeset, edits) do
+    values =
+      for %{key: key, identity: %{compared: _} = identity} <- edits,
+          %{value: value} = held <- [member.operations[key]],
+          not Entry.from?(held, identity),
+          into: %{},
+          do: {key, value}
+
+    scalar_changes(changeset, values)
+  end
 
   # A change to a controlling input can arrive from either editor. Once
   # its sibling is visible, show that field's current session value too.
@@ -1337,7 +1355,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         for {address, field, language, value} <- fields,
             key = entry_key(member, field, language),
             source = source(member, key, field in actions and not another?(hidden[key], member)),
-            do: {address, %{key: key, value: value, initial: initial(member, key), source: source, identity: nil}}
+            identity = Entry.compared(nil, key, member.operations[key]),
+            do: {address, %{key: key, value: value, initial: initial(member, key), source: source, identity: identity}}
 
       member = submit(member, Enum.map(edits, &elem(&1, 1)))
 
@@ -1389,6 +1408,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     else
       _ -> nil
     end
+  end
+
+  @doc """
+  What the entry's field at `address` has here, for an event that is made from what it
+  was compared with (`identity/1`): the session makes nothing of it when that has changed.
+  """
+  def compared(socket, [field | language]) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)),
+         do: Entry.compared(nil, key, member.operations[key]),
+         else: (_ -> %{})
   end
 
   @doc "What the session has of the block field `field`, or nil."
