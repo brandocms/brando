@@ -51,6 +51,34 @@ defmodule Brando.Galleries.GalleryObject do
   @spec named(object) :: object when object: struct() | map()
   def named(object), do: Map.put(object, :uid, name(object))
 
+  @doc """
+  `changeset`, a gallery's, in which a name is of one picture. A new one with the name
+  of another, as a site's own code can give it, has none until it is saved, and goes by
+  its ID then. The ones that are saved keep theirs, wherever they are in the list.
+  """
+  @spec own_names(Ecto.Changeset.t()) :: Ecto.Changeset.t()
+  def own_names(%{changes: %{gallery_objects: objects}} = changeset) do
+    saved = for %{data: %{id: id} = object} = row when id != nil <- objects, kept?(row), do: object
+    # The first of a name has it, but for one that goes by its ID, which has no other
+    taken = saved |> Enum.reverse() |> Enum.sort_by(&(&1.uid == nil)) |> Map.new(&{name(&1), &1.id})
+    {objects, _taken} = Enum.map_reduce(objects, taken, &own_name/2)
+    put_in(changeset.changes.gallery_objects, objects)
+  end
+
+  def own_names(changeset), do: changeset
+
+  defp own_name(%{data: %{id: id}} = object, taken) do
+    uid = Ecto.Changeset.get_field(object, :uid)
+
+    cond do
+      uid == nil or not kept?(object) -> {object, taken}
+      is_map_key(taken, uid) and taken[uid] != id -> {Ecto.Changeset.force_change(object, :uid, nil), taken}
+      true -> {object, Map.put(taken, uid, id || :new)}
+    end
+  end
+
+  defp kept?(row), do: row.action not in [:replace, :delete]
+
   defp value(object, key) do
     value = Map.get(object, key) || Map.get(object, to_string(key))
     if value != "", do: value

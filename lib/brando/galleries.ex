@@ -78,6 +78,7 @@ defmodule Brando.Galleries do
   defp insert_gallery(params, user) do
     %Gallery{}
     |> Gallery.changeset(params, user)
+    |> GalleryObject.own_names()
     |> Brando.Repo.insert()
   end
 
@@ -96,7 +97,7 @@ defmodule Brando.Galleries do
 
   def save_gallery(%Gallery{} = gallery, params, user) do
     Boundary.run(user, :update, Gallery, fn user ->
-      changeset = Gallery.changeset(gallery, params, user)
+      changeset = gallery |> Gallery.changeset(params, user) |> GalleryObject.own_names()
 
       with :ok <- Boundary.change(user, :update, changeset),
            {:ok, gallery} <- Brando.Repo.update(changeset) do

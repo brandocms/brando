@@ -23,12 +23,13 @@ defmodule Brando.Galleries.GalleryObjectTest do
   end
 
   # A site's own code can give a picture any name, that of one beside it too
-  test "of two pictures with one name in a block's gallery, the new one goes by its ID" do
-    user = Factory.insert(:random_user)
-    images = for _ <- 1..3, do: Factory.insert(:image, creator_id: user.id).id
-    [one, two, three] = for image <- images, do: %{"image_id" => image}
+  describe "of two pictures with one name in a gallery, the new one goes by its ID" do
+    setup do
+      user = Factory.insert(:random_user)
+      {:ok, user: user, pictures: for(_ <- 1..3, do: %{"image_id" => Factory.insert(:image, creator_id: user.id).id})}
+    end
 
-    save = fn ref, pictures ->
+    defp save(ref, pictures, user) do
       gallery = %{"config_target" => "default", "gallery_objects" => pictures}
       gallery = if match?(%{gallery: %{id: _}}, ref), do: Map.put(gallery, "id", ref.gallery.id), else: gallery
       data = %{"type" => "gallery", "data" => %{}}
@@ -36,14 +37,44 @@ defmodule Brando.Galleries.GalleryObjectTest do
       ref |> Brando.Content.Block.ref_changeset(params, user) |> Repo.insert_or_update!()
     end
 
-    ref = save.(%Ref{}, [one])
-    [%{id: id}] = ref.gallery.gallery_objects
-    pictures = [Map.put(two, "uid", "g#{id}"), %{"id" => id}, Map.put(three, "uid", "b"), Map.put(two, "uid", "b")]
+    defp named_once?(objects) do
+      names = Enum.map(objects, &GalleryObject.name/1)
+      names == Enum.uniq(names)
+    end
 
-    objects = save.(ref, pictures).gallery.gallery_objects
-    assert Enum.map(objects, & &1.uid) == [nil, nil, "b", nil]
-    assert Enum.at(objects, 1).id == id
-    names = Enum.map(objects, &GalleryObject.name/1)
-    assert names == Enum.uniq(names)
+    test "beside a saved one without a name", %{user: user, pictures: [one, two, three]} do
+      ref = save(%Ref{}, [one], user)
+      [%{id: id}] = ref.gallery.gallery_objects
+      pictures = [Map.put(two, "uid", "g#{id}"), %{"id" => id}, Map.put(three, "uid", "b"), Map.put(two, "uid", "b")]
+
+      objects = save(ref, pictures, user).gallery.gallery_objects
+      assert Enum.map(objects, & &1.uid) == [nil, nil, "b", nil]
+      assert Enum.at(objects, 1).id == id
+      assert named_once?(objects)
+    end
+
+    # The name it goes by is stored with it once it is saved from the editor
+    test "before a saved one with that name", %{user: user, pictures: [one, two, three]} do
+      ref = save(%Ref{}, [Map.put(one, "uid", "x"), two], user)
+      [%{id: named}, %{id: id}] = ref.gallery.gallery_objects
+      ref = save(ref, [%{"id" => named}, %{"id" => id, "uid" => "g#{id}"}], user)
+      copies = [Map.put(three, "uid", "g#{id}"), Map.put(one, "uid", "x")]
+
+      objects = save(ref, copies ++ [%{"id" => named}, %{"id" => id}], user).gallery.gallery_objects
+      assert Enum.map(objects, & &1.uid) == [nil, nil, "x", "g#{id}"]
+      assert named_once?(objects)
+    end
+
+    test "in a gallery made by itself", %{user: user, pictures: [one, two, three]} do
+      pictures = [Map.put(one, "uid", "x"), Map.put(two, "uid", "x")]
+      {:ok, gallery} = Brando.Galleries.create_gallery(%{config_target: "default", gallery_objects: pictures}, user)
+      assert Enum.map(gallery.gallery_objects, & &1.uid) == ["x", nil]
+
+      [%{id: named}, %{id: id}] = gallery.gallery_objects
+      copies = [Map.put(three, "uid", "g#{id}"), Map.put(three, "uid", "x"), %{"id" => named}, %{"id" => id}]
+      {:ok, gallery} = Brando.Galleries.save_gallery(gallery, %{gallery_objects: copies}, user)
+      assert Enum.map(gallery.gallery_objects, & &1.uid) == [nil, nil, "x", nil]
+      assert named_once?(gallery.gallery_objects)
+    end
   end
 end
