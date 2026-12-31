@@ -45,7 +45,7 @@ defmodule Brando.EditSession.Flush do
             streams: %{},
             # the named form each account was last in
             forms: %{},
-            # the revision a working copy is of, and what it replaced
+            # the working copy it is
             copy: nil,
             # the fields only that revision says are changed, and whose copy it is
             revised: nil,
@@ -100,7 +100,7 @@ defmodule Brando.EditSession.Flush do
   @doc """
   A form joined that says where its work is stored: the `:header` its drafts
   share, the token of the session it was in before this one (`:before`), and
-  what a working copy is of (`:copy`).
+  the working copy it shows (`:copy`).
   """
   def open(session, %{recovery: %{header: %{} = header} = opts} = client) do
     recovery = session.recovery
@@ -725,8 +725,8 @@ defmodule Brando.EditSession.Flush do
 
   # What a draft says beside its edits: the other names of its rows, the
   # fields its editor set through a control beside them, the modules its
-  # blocks follow, the blocks somebody else has taken out and the working copy
-  # it is of
+  # blocks follow, the blocks somebody else has taken out and the revision its
+  # working copy is of
   defp payloads(session) do
     names = Recovery.names(session.text)
     actions = Recovery.actions(session.text)
@@ -737,7 +737,7 @@ defmodule Brando.EditSession.Flush do
         "actions" => Map.get(actions, account, []),
         "modules" => modules(edits),
         "gone" => Enum.sort(for {["blocks", field, uid], %{gone?: true}} <- edits, do: [field, uid]),
-        "working_copy" => session.recovery.copy
+        "working_copy" => with(%{revision: revision} <- session.recovery.copy, do: %{"revision" => revision})
       }
       |> Map.reject(fn {_key, value} -> value in [nil, []] end)
     end

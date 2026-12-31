@@ -30,6 +30,8 @@ defmodule Brando.Revisions do
   alias Brando.Content.BlockIdentity
   alias Brando.Content.BlockReferences
   alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Drafts
+  alias Brando.EditSession.Replaced
   alias Brando.EntryDocument
   alias Brando.Query
   alias Brando.Repo
@@ -487,10 +489,11 @@ defmodule Brando.Revisions do
   still the revision's schedule. When it answers false the restore changes
   nothing and returns `{:error, :replaced}`.
 
-  `replaced:`, for an editor who has a working copy open, gives what the restore
-  replaces in the entry's edit session (`Brando.EditSession.sync_saved/2`), from
-  the revision and the params that restore it
-  (`BrandoAdmin.Components.Form.SharedText.replaced_by/1`).
+  `copy:` is the working copy that is open where the revision is activated, as a
+  draft names it (`BrandoAdmin.Components.Form.SharedText.shown_copy/1`). The restore
+  ends it (`Brando.Drafts.end_copy/1`), and drops what the revision replaces in the
+  entry's edit session (`Brando.EditSession.Replaced`). For one that is over already it
+  changes nothing and returns `{:error, :copy_over}`.
   """
   @decorate span("brando.revisions.restore", schema: :entry_schema, entry_id: :entry_id, revision: :revision_number)
   def set_entry_to_revision(entry_schema, entry_id, revision_number, user, opts \\ []) do
@@ -556,6 +559,7 @@ defmodule Brando.Revisions do
     result =
       Repo.transaction(fn ->
         lock_for_restore!(entry_schema, entry_id, opts)
+        end_copy!(opts[:copy])
 
         {target_entry, revision} = fetch.()
 
@@ -607,7 +611,7 @@ defmodule Brando.Revisions do
             changeset: changeset,
             entry: updated_entry,
             identifier_id: identifier_id(identifier_result),
-            replaced: replaced(opts[:replaced], target_entry, restore_params)
+            copy: replaces(opts[:copy], target_entry, restore_params, user)
           }
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -615,7 +619,7 @@ defmodule Brando.Revisions do
       end)
 
     case result do
-      {:ok, %{changeset: changeset, entry: entry, identifier_id: identifier_id, replaced: replaced}} ->
+      {:ok, %{changeset: changeset, entry: entry, identifier_id: identifier_id, copy: copy}} ->
         # Restoring writes past the context mutations, which queue this for
         # ordinary saves.
         Brando.Translations.source_saved(entry)
@@ -623,7 +627,7 @@ defmodule Brando.Revisions do
         Content.Blocks.enqueue_entry_for_render(%{schema: to_string(entry_schema), entry_id: entry.id})
         Cache.Query.evict({:ok, entry})
         Brando.MarkdownSources.Publication.entry_saved(entry, user)
-        announce_restored(entry_schema, entry, changeset, user, replaced)
+        announce_restored(entry_schema, entry, changeset, user, copy)
         {:ok, entry}
 
       {:error, reason} ->
@@ -631,8 +635,12 @@ defmodule Brando.Revisions do
     end
   end
 
-  defp replaced(nil, _revision, _params), do: nil
-  defp replaced(replaced, revision, params), do: replaced.(revision, params)
+  defp end_copy!(nil), do: :ok
+  defp end_copy!(copy), do: with({:error, over} <- Drafts.end_copy(copy), do: Repo.rollback(over))
+
+  # For the entry's session, which knows what the copy's editor had seen there
+  defp replaces(nil, _revision, _params, _user), do: nil
+  defp replaces(%{copy_id: id}, revision, params, user), do: {id, &Replaced.by(&1.seen, revision, params, user)}
 
   # The page tree before the page, as a save and a delete take them: a restore
   # can put the page back under another. Then the entry, and a scheduled restore
@@ -645,14 +653,16 @@ defmodule Brando.Revisions do
 
   # A caller's transaction can still roll the restore back (undoing a proposal
   # restores several entries in one): nobody hears of it before it commits.
-  defp announce_restored(entry_schema, entry, changeset, user, replaced) do
+  defp announce_restored(entry_schema, entry, changeset, user, copy) do
     Repo.after_commit(
       Brando.Tenant.capture_context(fn ->
+        # What a working copy replaced goes before a callback can fail: the copy is over
+        if copy, do: Brando.EditSession.sync_saved(entry, copy)
         Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
         broadcast_restored(entry_schema, entry)
         # Whoever has the entry open moves onto the restored rows, keeping
         # their unsaved work: the revisions drawer, a scheduled activation.
-        Brando.EditSession.sync_saved(entry, replaced)
+        Brando.EditSession.sync_saved(entry, copy)
       end)
     )
   end

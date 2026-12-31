@@ -74,24 +74,32 @@ area in [the section map](form-map.md) and grep for the names it lists.
 - A new entry and a revision's working copy are in a session of their own
   (`:private_session`): ask `SharedText.session_ref/1` for the form's session
   and `SharedText.copy?/1` for whether the others see what it shows, never
-  `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
-  the entry's session it replaced (`:replaced`), without those in what it leaves
-  as the entry has it. `EntryDocument.says?/2` tells for the address of each: in
+  `EditSession.ref_for/1` or `:working_copy`. The entry's session notes which of its
+  operations a copy replaces, without those in what it leaves
+  as the entry has it (`EditSession.Replaced`). `EntryDocument.says?/2` tells for the address of each: in
   the fields and rows from the params that restore the revision
   (`Revisions.restore_params/4`, which leaves out what is locked, the expiry and so
   on, so drop a key there and nothing else has to know), in a block from the
-  revision. Its save settles those there
-  (`settle_replaced/2` in Form) after its own session, from the one write. The
-  names of the rows it added go along to the entry's session, as a new entry's
-  do, so what is open on them stays open. See
+  revision. `SharedText.settle_copy/2` takes them out there, by the copy's ID: right
+  after the write, as nobody comes back to a copy that is over, and again when a form
+  finds that its copy is. The names of the rows it added go along to the entry's
+  session, as a new entry's do, so what is open on them stays open. See
   `working_copy_session_test.exs` and `creation_session_test.exs`.
 - The form and all its block fields go into a working copy together
   (`enter_copy/3`: each field answers `"copy_entered"`, and if one can't, the form
   leaves) and out of it together (`leave_copy/1`, which reads the entry again).
   Never send one of them alone, or typing in the other goes to the live entry. A
   copy's session hears of no save: its form passes them on
-  (`SharedText.follow_saves/1`). One that is saved is over for every process that
-  shows it (`EditSession.copy_saved/1`).
+  (`SharedText.follow_saves/1`).
+- A working copy is written over the entry once. Its ID (`:copy_id`) is in its drafts
+  (`RecoveryDraft.copy_id`), and goes on when it is opened again from one. The save, or
+  the activation of a revision from it, ends it in its own transaction
+  (`Drafts.Store.end_copy/2`): the receipt it leaves refuses another (`:copy_over`), and
+  decides what a write that comes late is of, the entry's after a save and nothing
+  after an activation. The write learns from the form's assigns which copy it is of
+  (`SharedText.shown_copy/1`), never from the copy's session: that one can be gone or
+  busy, and no answer is no permission. The processes that show it are told (`EditSession.copy_saved/1`),
+  but never rely on that message.
 - A block field without a session (`edit_session: :failed`) takes nothing, is
   inert, and stops a save. It tries again when something is to go in it or it is to
   be saved (`BlockField.open_again/1`). The form acknowledges no push of its blocks

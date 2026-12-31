@@ -228,7 +228,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     draft = SharedText.draft(socket)
-    copy = if id = SharedText.copy_id(socket), do: {id, assigns.working_copy}
+    name = SharedText.copy_name(socket)
+    copy = if name, do: %{name: name, id: assigns.copy_id, revision: assigns.working_copy, entry_id: assigns.entry.id}
 
     if draft || copy,
       do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
@@ -266,12 +267,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   the same working copy, which can go on in another session by now.
   """
   def shows?(socket, token) do
-    copy = SharedText.copy_id(socket)
+    copy = SharedText.copy_name(socket)
 
     case named(socket, token) do
       nil -> is_nil(copy)
       {_id, _content, nil} -> is_nil(copy)
-      {_id, _content, {^copy, _revision}} -> true
+      {_id, _content, %{name: ^copy}} -> true
       {id, _content, _another} -> id != nil and copy != nil and goes_on?(socket, id)
     end
   end
@@ -283,13 +284,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
          else: (_ -> false)
   end
 
-  defp not_shown(_socket, nil), do: nil
-  defp not_shown(socket, {copy, _revision}), do: if(copy != SharedText.copy_id(socket), do: copy)
+  defp not_shown(%{assigns: %{entry: %{id: id}}} = socket, %{name: name, entry_id: id} = copy),
+    do: if(name != SharedText.copy_name(socket), do: copy)
+
+  defp not_shown(_socket, _none_or_of_another), do: nil
 
   # The revision a page had open as a working copy
   defp revision(socket, token) do
     case named(socket, token) do
-      {_id, _content, {_copy, revision}} -> revision
+      {_id, _content, %{revision: revision}} -> revision
       _ -> nil
     end
   end
@@ -362,7 +365,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   A working copy goes on as it was, whatever others have done in the entry: its
   save replaces that anyway, as it would have if the page had never been away.
   """
-  def unasked(_socket, %RecoveryDraft{payload: %{"working_copy" => %{}}} = draft),
+  def unasked(_socket, %RecoveryDraft{copy_id: id} = draft) when id != nil,
     do: %{draft | edits: Enum.reject(draft.edits, & &1.possibly_saved)}
 
   def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
@@ -747,6 +750,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           nil -> header
         end
 
+      # Not of the working copy the form shows: nothing goes on in it from there
+      header = %{header | copy_id: nil}
       id = Ecto.UUID.generate()
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
@@ -788,9 +793,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   """
   def collect(%{assigns: %{current_user: user}} = socket, changeset, mutation_type, keys) do
     case SharedText.collected(socket, keys) do
-      [] -> changeset
-      flushes when mutation_type != :create -> Drafts.collect(changeset, flushes)
-      flushes -> Drafts.first_save(changeset, Enum.find(flushes, &(&1.draft.owner_id == user.id)))
+      [_ | _] = flushes when mutation_type == :create ->
+        Drafts.first_save(changeset, Enum.find(flushes, &(&1.draft.owner_id == user.id)))
+
+      # Without an answer from the session there are none to mark. A working copy is
+      # ended all the same.
+      flushes ->
+        Drafts.collect(changeset, flushes, SharedText.shown_copy(socket))
     end
   end
 
@@ -801,6 +810,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cond do
       Drafts.content_replaced?(refused) -> :content_replaced
       saved_id -> {:already_saved, saved_id}
+      Drafts.copy_over?(refused) -> :copy_over
+      Drafts.another_entry?(refused) -> :try_again
       mutation_type == :create -> Drafts.clear_reserved_id(refused)
       true -> refused
     end

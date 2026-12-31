@@ -113,6 +113,28 @@ defmodule BrandoAdmin.DraftRecoveryEnvironmentTest do
     assert has_element?(view, "[data-testid=draft-notice]")
   end
 
+  # The entry and its revision are others by the same IDs
+  test "a revision isn't activated from a working copy of what was there before", c do
+    prefix = Tenant.prefix(c.site, c.environment)
+    page = Factory.insert(:page, [creator: c.current_user, title: "Before", uri: "before"], prefix: prefix)
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{page.id}")
+    view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("store_revision", %{})
+    await(fn -> match?({:ok, [_]}, Brando.Revisions.list_revision_metadata(Brando.Pages.Page, page.id)) end)
+    drawer = with_target(view, cid_of(view, "#page_form-revisions-drawer-tab-activity"))
+    render_hook(drawer, "select_revision", %{"revision" => 0})
+    type(view, "Typed in the copy")
+    assert [%{id: id, copy_id: copy}] = drafts(c.current_user)
+    assert copy
+
+    :ok = Registry.put_content_id(prefix, Ecto.UUID.generate())
+    Repo.update!(Ecto.Changeset.change(page, title: "Copied over"))
+    render_hook(drawer, "activate_revision", %{"value" => 0})
+    assert_push_event(view, "b:alert", %{message: "This environment's content was replaced" <> _})
+    assert Repo.reload!(page).title == "Copied over"
+    assert [%{id: ^id, copy_id: ^copy} = draft] = drafts(c.current_user)
+    assert edits(draft) == %{["title"] => %{"title" => "Typed in the copy"}}
+  end
+
   defp open_tab(conn, page, tab) do
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
     {view, _html} = conn |> put_connect_params(params) |> live_form("/admin/pages/update/#{page.id}")
