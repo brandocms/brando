@@ -11,6 +11,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, rows: 1, set: 4]
+  import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, hold_session: 1, kill_session: 1, release: 1]
 
@@ -136,7 +137,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
     }
 
     send(view.pid, {:asset_ready, target, c.image})
-    render(view)
+    settle(view)
   end
 
   # The row's variable sets its input in the browser (`b:validate`), which
@@ -154,6 +155,8 @@ defmodule BrandoAdmin.TableRowUploadTest do
     view |> form("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> form("#page_form_form") |> render_submit()
+    # The block takes the saved rows
+    settle(view)
   end
 
   defp saved_portraits(c) do
@@ -290,7 +293,8 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert shown_rows(b, c) == [{"Bob", ""}, {"Carol", ""}, {"Late Alice", ""}]
   end
 
-  for yjs? <- [false, true], editor <- [:own, :peer] do
+  for {[yjs?, editor], more?} <- combinations([[false, true], [:own, :peer]]) do
+    @tag every_combination: more?
     test "a portrait in an unsaved row is reviewed at once and saved with it (shared text #{yjs?}, #{editor})", c do
       {a, b} = two_editors(c, unquote(yjs?))
       # two rows holding the same values
@@ -785,7 +789,8 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
   end
 
-  for first <- [:typist, :picker], row <- [:new, :saved] do
+  for {[first, row], more?} <- combinations([[:typist, :picker], [:new, :saved]]) do
+    @tag every_combination: more?
     test "a name, a move and a portrait set as the session died are all kept (#{row} row, #{first} back first)", c do
       {a, b} = two_editors(c)
       {index, others} = if unquote(row) == :new, do: {2, ~w(0 1)}, else: {0, ~w(1)}
@@ -815,7 +820,8 @@ defmodule BrandoAdmin.TableRowUploadTest do
     end
   end
 
-  for row <- [:new, :saved], since <- [:unsaved, :saved] do
+  for {[row, since], more?} <- combinations([[:new, :saved], [:unsaved, :saved]]) do
+    @tag every_combination: more?
     test "a name changed since the session died stays as it is when the other editor is late (#{row} row, #{since})", c do
       {a, b} = two_editors(c)
       add_row(a, c, 2, "Carol")

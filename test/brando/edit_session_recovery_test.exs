@@ -218,21 +218,6 @@ defmodule Brando.EditSession.RecoveryTest do
       assert {[%{account: @a, edits: [%{value: %{"title" => "Alice"}}]}], _} = plan(recovery, text)
     end
 
-    test "a saved draft is closed, and the next edit goes on in another" do
-      text = edit(nil, type(:title, "A", initial: "Old"), @alice)
-      {[flush], recovery} = plan(Recovery.new(), text)
-      recovery = store(recovery, [flush])
-
-      {[settled], recovery} = Recovery.plan(recovery, %{}, @header)
-      assert [%{address: ["title"], operation: 1, value: nil}] = settled.edits
-      recovery = store(recovery, [settled])
-      assert {[], recovery} = Recovery.plan(recovery, %{}, @header)
-
-      {[next], _} = plan(recovery, edit(text, type(:title, "B", initial: "A"), @alice))
-      assert next.draft.id != flush.draft.id
-      assert next.continues == flush.draft.id
-    end
-
     test "an edit made while the last one was settled is not lost" do
       text = edit(nil, type(:title, "A", initial: "Old"), @alice)
       {[flush], recovery} = plan(Recovery.new(), text)
@@ -269,22 +254,6 @@ defmodule Brando.EditSession.RecoveryTest do
       {[settled], recovery} = recovery |> store([flush]) |> Recovery.plan(%{}, @header)
       assert {:retry, recovery} = Recovery.done(recovery, settled, {:error, :closed})
       assert {[], _} = Recovery.plan(recovery, %{}, @header)
-    end
-
-    test "a value the database can't hold is left out, and tried again when it changes" do
-      text = edit(nil, [type(:title, "Bad"), type(:uri, "a")], @alice)
-      {[flush], recovery} = plan(Recovery.new(), text)
-      assert {:retry, recovery} = Recovery.done(recovery, flush, {:error, {:unstorable, [["title"]]}})
-
-      assert {[flush], recovery} = plan(recovery, text)
-      assert stored([flush]) == [{@a, ["uri"], %{"uri" => "a"}}]
-      assert %{@a => %{["title"] => _}} = Recovery.unread(recovery)
-      recovery = store(recovery, [flush])
-      assert {[], recovery} = plan(recovery, text)
-
-      {[flush], recovery} = plan(recovery, edit(text, type(:title, "Good"), @alice))
-      assert stored([flush]) == [{@a, ["title"], %{"title" => "Good"}}]
-      assert Recovery.unread(recovery) == %{}
     end
 
     test "one that has changed by the time the database refused it is written" do

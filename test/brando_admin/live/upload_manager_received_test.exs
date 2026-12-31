@@ -5,6 +5,8 @@ defmodule BrandoAdmin.UploadManagerReceivedTest do
   """
   use Brando.LiveCase, async: true
 
+  @moduletag admin_views: true
+
   alias Brando.Tenant.Storage
 
   @fixture Path.expand("../../fixtures/sample.jpg", __DIR__)

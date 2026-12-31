@@ -658,6 +658,7 @@ defmodule BrandoAdmin.SubformRelationTest do
       assert portrait_id == ctx.portrait.id
     end
 
+    @tag admin_views: true
     test "an upload to its image field is processed for that field", ctx do
       view = open_author(ctx)
       manager = find_live_child(view, "brando-upload-manager-lv")

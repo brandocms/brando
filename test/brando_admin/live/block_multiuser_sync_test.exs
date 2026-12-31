@@ -210,6 +210,8 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert Enum.map(saved_rows(page), &{"row-#{&1.sync_uid}", hd(&1.vars).value}) == Enum.zip(keys, ~w(Alba Beta))
   end
 
+  # With the navigation and the other views of the admin beside the form, as editors have it
+  @tag admin_views: true
   test "a colleague types in a new table row of a child block, which is saved once", c do
     section = Fixtures.module!(c.user, "Team Section", "<section>{{ content }}</section>", multi: true)
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Table")

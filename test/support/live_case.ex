@@ -17,6 +17,10 @@ defmodule Brando.LiveCase do
     * the admin routes sit behind `{BrandoAdmin.UserAuth, :ensure_authenticated}`,
       so the conn needs a logged-in user — `setup` below does that.
 
+  A form's page is without the views nested in every page of the admin, which take
+  most of a test's time (`Brando.Test.AdminPage`). The tag `admin_views: true`
+  puts them there.
+
   The LiveView process sees the test's data without a shared sandbox:
   `Phoenix.LiveViewTest.live/2` puts the test in its `$callers`, and the
   sandbox finds the connection's owner there, as it does for the Tasks the
@@ -40,6 +44,8 @@ defmodule Brando.LiveCase do
 
   use ExUnit.CaseTemplate
 
+  alias Brando.Test.AdminPage
+
   using do
     quote do
       import Brando.LiveCase
@@ -47,7 +53,7 @@ defmodule Brando.LiveCase do
       import Brando.Test, only: [log_in_user: 2, await_selector: 2, await_selector: 3]
       import Brando.Test.Support
       import Phoenix.ConnTest
-      import Phoenix.LiveViewTest
+      import Phoenix.LiveViewTest, except: [find_live_child: 2, live_children: 1]
       import Plug.Conn
       import RouterHelper
 
@@ -63,6 +69,7 @@ defmodule Brando.LiveCase do
     # Runs before the sandbox owner stops (on_exit callbacks run last-first);
     # `setup_sandbox/1` waits for a synchronous test that joined presence
     if tags[:async], do: ExUnit.Callbacks.on_exit(&await_presence_idle/0)
+    unless tags[:admin_views], do: Brando.Test.Support.put_test_env(:form_page_alone, true)
 
     # `config` has to be present: `UserAuth.log_in_user/3` reads
     # `user.config.content_language` on the way in, and the factory leaves the
@@ -554,6 +561,19 @@ defmodule Brando.LiveCase do
     end
   end
 
+  @doc "`Phoenix.LiveViewTest.find_live_child/2`, which a form's page has none of by default (`Brando.Test.AdminPage`)."
+  def find_live_child(view, id) do
+    Phoenix.LiveViewTest.find_live_child(view, id) || AdminPage.check!(view)
+  end
+
+  @doc "`Phoenix.LiveViewTest.live_children/1`, which a form's page has none of by default (`Brando.Test.AdminPage`)."
+  def live_children(view) do
+    with [] <- Phoenix.LiveViewTest.live_children(view) do
+      AdminPage.check!(view)
+      []
+    end
+  end
+
   @doc """
   Events a hook pushes to a component (`pushEventTo`) have no element a test
   can click, so they go through `with_target/2` with the id this finds: that
@@ -562,13 +582,21 @@ defmodule Brando.LiveCase do
   def cid_of(view, selector) do
     view
     |> Phoenix.LiveViewTest.render()
-    |> Floki.parse_document!()
-    |> Floki.find("[data-phx-component]")
-    |> Enum.filter(&(Floki.find(&1, selector) != []))
-    |> Enum.min_by(&(&1 |> Floki.raw_html() |> byte_size()))
-    |> Floki.attribute("data-phx-component")
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(selector)
+    |> Enum.map(&component_around/1)
+    |> Enum.min_by(&(&1 |> LazyHTML.to_html() |> byte_size()))
+    |> LazyHTML.attribute("data-phx-component")
     |> hd()
     |> String.to_integer()
+  end
+
+  defp component_around(node) do
+    cond do
+      Enum.empty?(node) -> raise ArgumentError, "it is in no LiveComponent"
+      LazyHTML.attribute(node, "data-phx-component") == [] -> node |> LazyHTML.parent_node() |> component_around()
+      true -> node
+    end
   end
 
   @doc """
@@ -600,18 +628,24 @@ defmodule Brando.LiveCase do
   Follows the browser rules that matter here: skips disabled inputs, unchecked
   checkboxes and radios, and file inputs (a browser never sends their value).
   """
-  def form_params(html, form_selector) when is_binary(html),
-    do: html |> Floki.parse_document!() |> form_params(form_selector)
+  def form_params(html, form_selector) when is_binary(html) do
+    html
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(form_selector)
+    |> LazyHTML.query("input, select, textarea")
+    |> LazyHTML.to_tree()
+    |> params()
+  end
 
   # Already parsed, to read many forms of a long page
   def form_params(document, form_selector) do
     document
     |> Floki.find(form_selector)
     |> Floki.find("input, select, textarea")
-    |> Enum.flat_map(&serialize_field/1)
-    |> URI.encode_query()
-    |> Plug.Conn.Query.decode()
+    |> params()
   end
+
+  defp params(fields), do: fields |> Enum.flat_map(&serialize_field/1) |> URI.encode_query() |> Plug.Conn.Query.decode()
 
   defp serialize_field({tag, attrs, children}) do
     attrs = Map.new(attrs)

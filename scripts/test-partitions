@@ -7,7 +7,7 @@
 #   scripts/test-partitions                    as many partitions as the machine
 #                                              has room for, without the gated suites
 #   scripts/test-partitions 3                  3 partitions
-#   scripts/test-partitions --all              the whole suite, the gated suites too
+#   scripts/test-partitions --all              every test, also of the gated suites
 #   scripts/test-partitions --gated            only the gated suites
 #   scripts/test-partitions 2 --shard 3/6      this machine's 2 of 12 partitions
 #   scripts/test-partitions --record           time every test file into test/timings.tsv
@@ -35,7 +35,7 @@
 # --record times every test file, the gated suites too (--gated --record
 # only those), and, when every partition passed, writes the times into
 # test/timings.tsv: files the run did not cover keep theirs, deleted ones
-# drop out. It refuses an option that runs only some of a file's tests
+# drop out. It leaves out the `every_combination` tests, as other runs do. It refuses an option that runs only some of a file's tests
 # (--only, --name-pattern, …), whose time would stand for the whole file's.
 # --timings DIR writes the times of the files the run chooses (without the
 # gated suites unless --all or --gated) to DIR/timings-<partition>.json
@@ -56,7 +56,10 @@
 # run a gated file (test/support/gated_suites.ex); `mix test --include gated`
 # is the same for a run without this script. Each choice of files is balanced
 # on its own, so CI's gated shard jobs and its other shard jobs each finish
-# together.
+# together. The tests tagged `every_combination`, more combinations of the
+# settings others run with, are left out by the same helper unless --all or
+# `--include every_combination` asks for them; .github/workflows/every-combination.yml
+# runs them once a week.
 #
 # Given test paths, it falls back to `mix test --partitions N` over them, and
 # takes no --shard, timings, --all or --gated option.
@@ -309,6 +312,8 @@ if [ "$record" = true ] && [ -n "$narrowing" ]; then
   echo "test-partitions: --record times whole test files, and $narrowing runs only some of their tests; drop one of them" >&2
   exit 2
 fi
+
+if [ "$suites" = all ] && [ "$record" = false ]; then set -- ${1+"$@"} --include every_combination; fi
 
 if command -v mix >/dev/null 2>&1; then
   mix_cmd=(mix)
@@ -603,8 +608,9 @@ while [ "$i" -le "$partitions" ]; do
   i=$((i + 1))
 done
 
-# A --gated or --all run runs every test of the files it hands out: a
-# partition that reports none run, or some excluded, means the test helper
+# A --gated or --all run runs every test of the files it hands out, and
+# --record all but further combinations, which the test helper counts: a
+# partition that reports none run, or others excluded, means the test helper
 # left out files it was named (test/support/gated_suites.ex), and `mix test`
 # would have passed on it. Not when an option that narrows the run was
 # passed through: then no tests, or excluded ones, is what was asked for.
@@ -625,8 +631,10 @@ if [ "$by_paths" = false ] && [ "$suites" != default ] && [ "$filtered" = false 
         ran=$((${doctests:-0} + ${tests:-0}))
       fi
       excluded="$(printf '%s\n' "$result" | sed -nE 's#.*, ([0-9]+) excluded.*#\1#p')"
-      if [ "${ran:-0}" -eq 0 ] || [ "${excluded:-0}" -gt 0 ]; then
-        echo "test-partitions: $label $i/$partitions FAILED: its $(wc -l < "$logs/files$i" | tr -d ' ') test files ran ${ran:-0} tests and excluded ${excluded:-0}; a --$suites run runs every test of its files" >&2
+      combinations="$(sed -nE 's/^Left out ([0-9]+) further combinations .*/\1/p' "$logs/test$i")"
+      excluded=$((${excluded:-0} - ${combinations:-0}))
+      if [ "${ran:-0}" -eq 0 ] || [ "$excluded" -gt 0 ]; then
+        echo "test-partitions: $label $i/$partitions FAILED: its $(wc -l < "$logs/files$i" | tr -d ' ') test files ran ${ran:-0} tests and excluded $excluded; a --$suites run runs every test of its files" >&2
         failed=$((failed + 1)) failed_partitions="$failed_partitions $i"
       fi
     fi

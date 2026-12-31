@@ -98,6 +98,8 @@ defmodule BrandoAdmin.SharedTextTest do
     end
   end
 
+  # With the navigation and the other views of the admin beside the form, as editors have it
+  @tag admin_views: true
   test "two writers and a stale validate use the session value", c do
     %{a: a, b: b, page: page} = c
     before = form_params(render(b), "#page_form_form")
@@ -1013,7 +1015,7 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   for restart <- [:never, :before_restore, :after_restore, :after_both] do
-    @tag restart: restart
+    @tag restart: restart, every_combination: restart not in [:never, :after_restore]
     test "a delayed third editor keeps an outside restore after both writers leave, restart #{restart}", c do
       %{page: page, a: a, b: b} = c
       reader = page_reader(page)
@@ -1052,6 +1054,7 @@ defmodule BrandoAdmin.SharedTextTest do
 
   for restart <- [:never, :between, :callback, :after_both], later <- ["Second", "First"] do
     @tag restart: restart, later: later
+    @tag every_combination: {restart, later} not in [never: "First", callback: "Second"]
     test "a delayed third editor keeps #{later} after both writers leave, restart #{restart}", c do
       submit = fn view, root -> pause_after_save(view, root, &submit_and_exit/2) end
       {page, a, b, _, task, ref} = pause_title_render(c, submit)

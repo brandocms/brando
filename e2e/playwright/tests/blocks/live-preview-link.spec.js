@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { clickPreviewContent, getPreviewFrame, setPreviewDevice, syncLV, toggleLivePreview, waitForPreviewReady, withRealMotion } from '../../utils'
+import { clickPreviewContent, getPreviewFrame, hoverPreviewContent, setPreviewDevice, syncLV, toggleLivePreview, waitForPreviewReady, withRealMotion } from '../../utils'
 
 const member = page => page.locator('.block[data-block-type="module_entry"]')
 const nameField = page => member(page).getByLabel('Name', { exact: true })
@@ -47,7 +47,7 @@ test('hover and click pick the innermost block and open its collapsed path to th
   await page.evaluate(() => window.scrollTo(0, 0))
   const frame = await openPreview(page)
   const heading = frame.getByRole('heading', { name: 'John Doe' })
-  await heading.hover()
+  await hoverPreviewContent(heading)
   await expect(outline(frame)).toHaveAttribute('data-block-uid', uid)
   // Move across the frame boundary. Jumping directly to the toolbar
   // with hover() skips Chromium's pointerleave on a sandboxed iframe.
@@ -55,7 +55,7 @@ test('hover and click pick the innermost block and open its collapsed path to th
   await page.mouse.move(toolbar.x + 8, toolbar.y + 8, { steps: 14 })
   await expect(outline(frame)).toHaveCount(0)
   await expect(nameField(page)).toBeHidden()
-  await heading.click()
+  await clickPreviewContent(heading)
   await expect(nameField(page)).toBeFocused()
   await syncLV(page)
   await expect(nameField(page)).toBeInViewport()
@@ -66,7 +66,7 @@ test('hover and click pick the innermost block and open its collapsed path to th
   await expect(outline(frame)).toHaveAttribute('data-block-uid', uid)
 
   await expect(article.locator('..')).toHaveClass(/collapsed/)
-  await frame.locator('[b-tpl="rich-text"] .intro').click()
+  await clickPreviewContent(frame.locator('[b-tpl="rich-text"] .intro'))
   await expect(article.locator('..')).not.toHaveClass(/collapsed/)
   const intro = page.locator('[b-editor-tpl="rich-text-article"] .block-vars [contenteditable="true"]')
   await expect(intro).toBeFocused()
@@ -82,7 +82,7 @@ for (const field of ['Tittel', 'Role']) {
     await expect(nameField(page)).toBeHidden()
     const frame = await openPreview(page)
     const next = page.getByLabel(field, { exact: true })
-    await frame.getByRole('heading', { name: 'John Doe' }).click()
+    await clickPreviewContent(frame.getByRole('heading', { name: 'John Doe' }))
     await expect(wrapper).toHaveAttribute('data-block-motion', 'true')
     if (field === 'Tittel') await next.click()
     else await next.focus()
@@ -110,8 +110,7 @@ test('switching fields keeps the visible bottom of a tall block in place', async
   const position = await rendered.evaluate(el => {
     el.style.height = '150vh'
     el.style.marginBottom = '100vh'
-    // The page's own header lies over the top until it has slid away.
-    window.scrollBy(0, el.getBoundingClientRect().bottom - 300)
+    window.scrollBy(0, el.getBoundingClientRect().bottom - 100)
     return window.scrollY
   })
   await expect(rendered).toBeInViewport()
@@ -163,6 +162,7 @@ async function nestedLiquid(page, code, type = 'string', copies = 1) {
   await toggleLivePreview(page)
   await waitForPreviewReady(page)
   await setPreviewDevice(page, 'mobile')
+  await expect(page.locator('.live-preview')).toHaveCSS('width', '375px')
   const frame = getPreviewFrame(page)
   await expect(frame.locator('main [data-lp-key]').first()).toBeVisible()
   return frame
@@ -183,19 +183,19 @@ test('hover and click distinguish bare Liquid siblings from their shared contain
   const fields = page.getByLabel('Preview label', { exact: true })
   const uids = await fields.evaluateAll(inputs => inputs.map(el => el.closest('.block').dataset.blockUid))
   const container = await page.locator('.block[data-block-type="container"]').getAttribute('data-block-uid')
-  await parent.hover({ position: { x: 320, y: points[0].y } })
+  await hoverPreviewContent(parent, { position: { x: 320, y: points[0].y } })
   await expect(outline(frame)).toHaveAttribute('data-block-uid', container)
   for (const i of [0, 1]) {
-    await parent.hover({ position: points[i] })
+    await hoverPreviewContent(parent, { position: points[i] })
     await expect(outline(frame)).toHaveAttribute('data-block-uid', uids[i])
   }
-  await parent.click({ position: points[1] })
+  await clickPreviewContent(parent, { position: points[1] })
   await expect(fields.nth(1)).toBeFocused()
 })
 
 test('a link variable is an editable field', async ({ page }) => {
   const frame = await nestedLiquid(page, '<p>Link destination</p>', 'link')
-  await frame.getByText('Link destination').click()
+  await clickPreviewContent(frame.getByText('Link destination'))
   await expect(page.locator('.variable .link-preview')).toBeFocused()
 })
 
@@ -203,6 +203,7 @@ const localEmbed = '<iframe srcdoc="<input type=checkbox>" width="300" height="1
 test('hover follows sibling top-level embeds with the same pointer target', async ({ page }) => {
   const frame = await nestedLiquid(page, localEmbed, 'string', 2)
   const embeds = frame.locator('main iframe')
+  await hoverPreviewContent(frame.locator('main'))
   const uids = await page.getByLabel('Preview label', { exact: true }).evaluateAll(inputs =>
     inputs.map(el => el.closest('.block').dataset.blockUid))
   for (const i of [0, 1]) {
@@ -218,6 +219,7 @@ for (const [kind, code] of [['wrapped', `<div>${localEmbed}</div>`], ['top-level
   test(`a ${kind} embedded frame selects its module only while linked`, async ({ page }) => {
     const frame = await nestedLiquid(page, code)
     const embed = frame.locator('main iframe')
+    await hoverPreviewContent(frame.locator('main'))
     const checkbox = frame.frameLocator('main iframe').getByRole('checkbox')
     await expect(checkbox).toBeVisible()
     const field = page.getByLabel('Preview label', { exact: true })
@@ -297,8 +299,7 @@ test('switching the link off stops hover, click and focus but keeps updates runn
 
   // The site's own click handler gets the event when the link is off.
   await heading.evaluate(el => el.addEventListener('click', () => { el.dataset.clicked = 'yes' }, { once: true }))
-  await heading.hover()
-  await heading.click()
+  await clickPreviewContent(heading)
   await expect(heading).toHaveAttribute('data-clicked', 'yes')
   await expect(nameField(page)).not.toBeFocused()
   await expect(outline(frame)).toHaveCount(0)
@@ -307,15 +308,17 @@ test('switching the link off stops hover, click and focus but keeps updates runn
   await expect(outline(frame)).toHaveCount(0)
 
   await link(page).click()
-  await frame.getByRole('heading', { name: 'Ada Lovelace' }).click()
+  await clickPreviewContent(frame.getByRole('heading', { name: 'Ada Lovelace' }))
   await expect(nameField(page)).toBeFocused()
   await expect(outline(frame)).toBeVisible()
 })
 
 test('a narrow preview leaves the field it opens visible above the toolbar', async ({ page }) => {
-  await openEditor(page, { width: 390, height: 844 })
+  // As wide as the page in the preview, which is scaled to fit any other width:
+  // Playwright doesn't reckon with that, and points beside what is far down.
+  await openEditor(page, { width: 375, height: 844 })
   const frame = await openPreview(page)
-  await frame.getByRole('heading', { name: 'John Doe' }).click()
+  await clickPreviewContent(frame.getByRole('heading', { name: 'John Doe' }))
   await expect(nameField(page)).toBeFocused()
   const field = await nameField(page).boundingBox()
   const toolbar = await page.locator('.live-preview-targets').boundingBox()

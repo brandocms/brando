@@ -4,6 +4,8 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   # change event, are the browser's (block-table-rows.spec.js).
   use Brando.LiveCase, async: true
 
+  import Brando.Test.Combinations
+
   alias Brando.Content.Block
   alias Brando.EditSessionEditors
   alias Brando.Pages.Page
@@ -71,7 +73,8 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   # The browser posts the table with every field of the block's form, and the
   # rows it posts are no change to it
   describe "typing in a variable of a block" do
-    for level <- [:root, :child], rows <- [[], ~w(Alice Bob)] do
+    for {[level, rows], more?} <- combinations([[:root, :child], [[], ~w(Alice Bob)]]) do
+      @tag every_combination: more?
       test "leaves its table as it is, also when the page comes back (#{level} block, rows #{inspect(rows)})", c do
         {page, form} = saved_block!(c, unquote(level), unquote(rows))
         c = %{c | page: page}
