@@ -430,6 +430,33 @@ defmodule Brando.EditSession.FlushTest do
     assert Enum.count(drafts(bob), &(&1.status == :open)) == 1
   end
 
+  test "a form that only shows the entry leaves the drafts of a session that died to who has their work", ctx do
+    %{page: page, ref: ref, alice: alice, bob: bob} = ctx
+    {ben, session} = editor(page, bob)
+    run(ben, fn -> type(session, :uri, "bob") end)
+    stored(ref, bob)
+    %{writer: writer, id: id} = run(ben, fn -> EditSession.draft(session) end)
+    held = EditSession.text(session, :operations)
+    monitor = Process.monitor(session)
+    Process.exit(session, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}
+
+    {ann, _session} = editor(page, alice)
+    opts = [form: :default, recovery: %{header: header(page), before: writer}]
+
+    run(ann, fn ->
+      {:ok, pid, _, _} = EditSession.join_text(ref, [user_id: alice.id, read_only: true] ++ opts)
+      :ok = EditSession.flush(pid)
+    end)
+
+    assert [%{id: ^id, status: :open, writer: ^writer}] = drafts(bob)
+
+    # Bob's own form has it
+    {:ok, _, _, _} = EditSession.join_text(ref, [user_id: bob.id, held: held] ++ opts)
+    assert stored(ref, bob) == %{["uri"] => %{"uri" => "bob"}}
+    assert %{status: :moved} = Repo.get(RecoveryDraft, id)
+  end
+
   # The entry's session goes on from a new entry's while that one still has
   # something to write, which the form took along
   test "a session whose work another went on with starts no draft of its own for it", ctx do

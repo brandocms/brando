@@ -104,7 +104,10 @@ defmodule Brando.EditSession.Flush do
   """
   def open(session, %{recovery: %{header: %{} = header} = opts} = client) do
     recovery = session.recovery
-    before = List.wrap(opts[:before]) -- [recovery.state.writer]
+    # Who may not change the entry brings nothing of what was in that session, but for a
+    # tab that shows a working copy: the drafts are for whoever does
+    brings? = not client.read_only or opts[:copy] != nil
+    before = if brings?, do: List.wrap(opts[:before]) -- [recovery.state.writer], else: []
     # For the one before, if it is still there (`result/3`)
     for writer <- before, do: Registry.register(@registry, {:goes_on_from, writer}, nil)
 

@@ -292,6 +292,17 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann2, :save},
        {:ann, :type, "subtitle", :heard}
      ]},
+    {:article, "what a colleague left in a block stays theirs when only a tab that shows it begins its session again",
+     [
+       {:ann2, :open},
+       {:ann2, :claim},
+       {:bob, :type, 2, :heard},
+       {:bob, :close},
+       {:ann2, :close},
+       {:crash, :entry},
+       {:bob, :open},
+       {:bob, :move, 2, 1}
+     ]},
     {:note, "a page holds nothing any more that it typed before its copy was saved",
      [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
   ]
