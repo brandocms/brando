@@ -347,6 +347,7 @@ defmodule Brando.EditSession.Text do
   end
 
   def confirmed(_, _, :outside, writes), do: {:outside, writes}
+  def confirmed(_, _, {:working_copy, replaced}, writes), do: {:working_copy, replaced, writes}
   def confirmed(_, _, mode, _), do: mode
 
   # Another write can have added a row since. The rows both hold tell
@@ -417,7 +418,7 @@ defmodule Brando.EditSession.Text do
 
   # What a saved working copy replaced in a row that isn't stored goes. The copy
   # can have started a row by the same name: a gallery, or that of a has_one.
-  defp replaced({:working_copy, _}, :take, :unloaded), do: :removed
+  defp replaced({:working_copy, _, _}, :take, :unloaded), do: :removed
   defp replaced(_, _, value), do: value
 
   # A row added while the save ran leaves the order pending, but not the
@@ -449,12 +450,15 @@ defmodule Brando.EditSession.Text do
   end
 
   # Only what is unsaved can stay. What somebody has saved while the copy was open is
-  # in the entry the copy wrote, or it wrote over it.
-  defp decision({:working_copy, replaced}, key, %{operation: op} = field, value),
-    do: if(replaced[key] != op and (pending?(field) or value == :unloaded), do: :keep, else: :take)
+  # in the entry the copy wrote, or it wrote over it. A save can have written, and its
+  # form not have said so yet.
+  defp decision({:working_copy, replaced, writes}, key, %{operation: op} = field, value) do
+    written? = Enum.any?(writes, fn {_, write} -> write[key] == {{field.name, field.rev}, field.value} end)
+    unsaved? = value == :unloaded or (pending?(field) and not written?)
+    if replaced[key] != op and unsaved?, do: :keep, else: :take
+  end
 
-  defp decision({:working_copy, _}, _, _, _), do: :take
-  defp decision(:working_copy, _, _, _), do: :take
+  defp decision({:working_copy, _, _}, _, _, _), do: :take
 
   # A form can be the first to read an outside replacement. Apply the
   # same pristine check before moving the baseline in either case.
@@ -569,8 +573,15 @@ defmodule Brando.EditSession.Text do
   defp replacement(fresh, old, source) do
     metadata = Map.take(old, [:operation, :order, :sequences, :settled, :observed, :row_id, :named])
     fresh = Map.merge(%{fresh | initial: old.initial, target: old.target, rev: 1}, metadata)
-    if source == :saved, do: Map.put(fresh, :saved_rev, 1), else: fresh
+    if source == :saved, do: fresh |> Map.put(:saved_rev, 1) |> taken_out(), else: fresh
   end
+
+  # A row that a write took out was added by its author, who removed nothing: what
+  # they have typed in it since is theirs still
+  defp taken_out(%{value: :absent, operation: %{} = operation} = field),
+    do: %{field | operation: %{operation | author_id: nil}}
+
+  defp taken_out(field), do: field
 
   def stored(%Rows.Read{} = read, key) when is_row_key(key), do: Rows.stored(read, key)
   def stored(%Rows.Read{entry: entry}, key), do: stored(entry, key)
