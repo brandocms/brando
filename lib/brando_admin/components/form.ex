@@ -4126,15 +4126,16 @@ defmodule BrandoAdmin.Components.Form do
     %{left: Settlement.after_save(ops, save, rows), rows: rows}
   end
 
-  # The first receipt of a working copy's save, in its own session
-  defp settle_copied_blocks(%{left: left, rows: rows} = blocks, socket, field) do
-    session = socket.assigns.copy && EditSession.whereis(SharedText.session_ref(socket.assigns))
+  defp settle_copied_blocks(blocks, %{assigns: %{copy: nil}}, _field), do: blocks
 
-    with pid when is_pid(pid) <- session,
+  # The first receipt of a working copy's save, in its own session. When that is gone, or
+  # too busy to say what is left there, it can't be told from what is typed since.
+  defp settle_copied_blocks(%{left: left, rows: rows} = blocks, socket, field) do
+    with pid when is_pid(pid) <- EditSession.whereis(SharedText.session_ref(socket.assigns)),
          {:ok, %{state: state}} <- EditSession.rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left) do
-      Map.put(blocks, :state, state)
+      Map.put(blocks, :offered, Ops.operation_ids(state))
     else
-      _ -> blocks
+      _ -> Map.put(blocks, :offered, :unknown)
     end
   end
 
@@ -4142,7 +4143,7 @@ defmodule BrandoAdmin.Components.Form do
   defp left_in_session(save) do
     for {field, blocks} <- Map.get(save, :blocks_left, %{}), into: %{} do
       case blocks do
-        %{state: state} -> {field, {:offered, Ops.operation_ids(state)}}
+        %{offered: offered} -> {field, {:offered, offered}}
         %{left: left} -> {field, left}
       end
     end

@@ -3702,9 +3702,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp reload_state(socket, base, :changed, left), do: rebase_session(socket, base, left)
-  defp reload_state(_socket, _base, _scope, _left), do: :no_session
 
-  defp typed_since(%{assigns: %{edit_session: %Replica{session: session}} = assigns}, base, offered) do
+  defp typed_since(%{assigns: %{edit_session: %Replica{session: session}} = assigns}, base, offered)
+       when offered != :unknown do
     rows = assigns.entry_blocks || []
 
     case EditSession.fetch(session, assigns.block_field, purpose: :settle) do

@@ -535,17 +535,48 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     settling = Task.async(fn -> SharedText.settle_copy(c.article, c.ann, copy) end)
 
     # It has given up the first question by the time it asks another
-    asked = fn ->
-      for {:"$gen_call", _from, request} <- elem(Process.info(session, :messages), 1), do: elem(request, 0)
-    end
-
-    await(fn -> :text in asked.() end, 400)
+    await(fn -> :text in asked(session) end, 400)
     :sys.resume(session)
     Task.await(settling, 10_000)
     assert discarded?(c.article)
 
     SharedText.settle_copy(c.article, c.ann, copy)
     refute discarded?(c.article)
+  end
+
+  # It answers again before the page is told that the copy is saved
+  test "a copy's save takes its blocks to the entry's session when the copy's was too busy to say what is left", c do
+    c = opened(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    copy = Article |> EditSession.ref(form_assigns(c.a).private_session) |> EditSession.whereis()
+
+    busy =
+      Task.async(fn ->
+        receive do: (:busy -> :ok)
+        # It has given up the first question by the time it asks another
+        await(fn -> match?([:rebase, _next | _], Enum.drop_while(asked(copy), &(&1 != :rebase))) end, 800)
+        :sys.resume(copy)
+      end)
+
+    after_save(c.a, fn _entry, _user ->
+      :sys.suspend(copy)
+      send(busy.pid, :busy)
+    end)
+
+    save(c.a)
+    Task.await(busy)
+    assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
+
+    type(c.a, "three", "<p>And on</p>")
+    await(fn -> shown_text(c.b, "three") == "<p>And on</p>" end)
+    assert unsaved(c.article, "three") == [c.ann.id]
+    type(c.b, "two", "<p>By Bob</p>")
+    await(fn -> shown_text(c.a, "two") == "<p>By Bob</p>" end)
+  end
+
+  # What a session that is suspended is asked, the first first
+  defp asked(session) do
+    for {:"$gen_call", _from, request} <- elem(Process.info(session, :messages), 1), do: elem(request, 0)
   end
 
   # The address gives everybody a copy of their own, under the one ID
