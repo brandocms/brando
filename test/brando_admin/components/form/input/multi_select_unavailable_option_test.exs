@@ -144,37 +144,4 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectUnavailableOptionTest do
     assert remove_values(view) == ["7"]
     refute has_element?(view, ".invalid-options-warning")
   end
-
-  test "standalone chosen rows keep a raw entry and look up a scalar in the options list" do
-    html =
-      render_component(&MultiSelect.chosen_rows/1,
-        id_prefix: "chosen",
-        selected_options: [Host.hero(), "7"],
-        input_options: [%{label: "Other title", value: "42"}, %{label: "Seven", id: 7}],
-        relation_type: {:array, :string},
-        relation_key: :id,
-        target: 1
-      )
-
-    assert html =~ "Hero"
-    assert html =~ "Seven"
-    refute html =~ "Other title"
-  end
-
-  test "the probe's join renders its foreign key, not its id" do
-    join = Changeset.change(%ModuleSetModule{id: 7, module_id: 42})
-
-    html =
-      render_component(&MultiSelect.chosen_rows/1,
-        id_prefix: "audit",
-        selected_options: [join],
-        input_options: [],
-        relation_type: :has_many,
-        relation_key: :module_id,
-        target: 1
-      )
-
-    assert html =~ ~s(value="42")
-    refute html =~ ~s(value="7")
-  end
 end

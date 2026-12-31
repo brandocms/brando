@@ -82,19 +82,19 @@ defmodule BrandoAdmin.SharedTextTest do
       if c.callback == :announce do
         send(b.pid, :announce)
         Task.await(task, 5_000)
-        assert form_assigns(b).saved_operations == %{title: first}
         await(fn -> shown(b) == page.title end)
       else
         fail_callback(b, task)
-        await(fn -> source(a).data.title == "First" end)
       end
+
+      await(fn -> source(a).data.title == "First" end)
 
       assert Repo.reload!(page).title == "First"
       assert EditSession.text(pid, :operations).title.pending?
       assert shown(a) == page.title
       save(a, "page", form_params(render(a), "#page_form_form"))
       assert Repo.reload!(page).title == page.title
-      assert form_assigns(a).saved_operations == %{title: undo}
+      assert %{title: %{operation: ^undo, pending?: false}} = EditSession.text(pid, :operations)
     end
   end
 

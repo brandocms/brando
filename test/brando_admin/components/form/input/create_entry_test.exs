@@ -157,6 +157,17 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntryTest do
       assert has_element?(view, ~s(#category_parent_id-options .options-option[value="#{id}"]))
     end
 
+    # As when the connection was lost: the dialog is on the page, and the picker isn't open
+    test "names the entry it makes while the picker is closed", %{conn: conn, user: user} do
+      view = mount_host(conn, :select, user)
+      view |> with_target(1) |> render_click("show_form")
+      submit(view, :select, %{"title" => "Late"})
+
+      assert [%Category{id: id, title: "Late"}] = categories()
+      assert has_element?(view, ".select-label", "Late")
+      assert has_element?(view, ~s(#category_parent_id-created-option[value="#{id}"][data-select-label="Late"]))
+    end
+
     test "a failed create shows the errors and leaves the selection", %{conn: conn, user: user} do
       existing = Repo.insert!(%Category{title: "Existing"})
       view = mount_host(conn, :select, user, [], %{parent_id: existing.id})

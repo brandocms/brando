@@ -100,8 +100,9 @@ defmodule BrandoAdmin.Components.Form.Input.SelectIdentifierTest do
       []
     end
 
+    # Nothing is selected, so there is nothing to name
     socket = update(socket, provider, nil)
-    assert_received :loaded
+    refute_received :loaded
 
     for {open, close} <- [{"toggle_modal", "close_modal"}, {"toggle_inline_options", "toggle_inline_options"}] do
       {:noreply, opening} = Select.handle_event(open, %{}, socket)
@@ -121,6 +122,8 @@ defmodule BrandoAdmin.Components.Form.Input.SelectIdentifierTest do
     Process.put(:title, "Old")
     socket = update(socket, provider, 1)
     assert socket.assigns.select_label == "Old"
+    assert %{input_options: nil, shown_options: shown} = socket.assigns
+    assert [%{value: "1", entry: nil}] = Map.values(shown)
     Process.put(:title, "New")
     {:ok, socket} = Select.update(%{action: :force_refresh_options}, socket)
     assert socket.assigns.select_label == "New"

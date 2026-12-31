@@ -734,9 +734,11 @@ code that needs markup, such as a colour swatch, is passed as
 
 <!-- usage-rules:end -->
 
-Select and multi-select cache their options. A function runs when the input
-mounts, when the picker opens, and on an explicit refresh, not on every
-change. When its options depend on other fields, list them in
+Select and multi-select run the function when the picker opens, so the list is
+current. While the picker is closed they keep only the options they show, the
+selected ones, and run the function to name those: when the form opens, on an
+explicit refresh, and when a value they haven't shown before is selected. They
+don't run it on every change. When its options depend on other fields, list them in
 `options_depends_on:` so the options also reload when those values change:
 
 ```elixir
@@ -748,6 +750,12 @@ input :parent_id, :select,
 The list controls automatic reloads. Opening or explicitly refreshing
 a picker gives its options function the current form, including fields
 outside the list.
+
+The selects in the rows of a list usually have the same options. A function of a
+Blueprint that leaves the form alone in all its clauses, as `category_options/2` above
+does, runs once for all the rows. One that reads the form, or that is not in a
+Blueprint, runs once for each: in a long list, write it in the Blueprint and without
+the form where you can.
 
 Radios have no cache: their function runs whenever the input renders, so
 keep it to a constant list or one built from config, not a query.

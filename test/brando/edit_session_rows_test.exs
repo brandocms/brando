@@ -90,7 +90,7 @@ defmodule Brando.EditSession.RowsTest do
     request = Text.verification(nil, 1, returned, mode, text)
     read = Text.reading(text, stored)
     proof = Text.confirmed({:verified, request}, read, mode, [])
-    {_, notice} = text |> Entry.collect(versions) |> Entry.confirmation(proof, read)
+    notice = text |> Entry.collect(versions) |> Entry.confirmation(proof, read)
     {_, saved, _} = Text.saved(text, stored, proof)
     Entry.saved(text, saved, notice)
   end

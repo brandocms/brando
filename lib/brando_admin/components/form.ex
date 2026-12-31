@@ -72,6 +72,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.Input.Gallery.Media
   alias BrandoAdmin.Components.Form.Input.MultiSelect
+  alias BrandoAdmin.Components.Form.Input.OptionReads
   alias BrandoAdmin.Components.Form.Input.Select
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.LockedFields
@@ -177,7 +178,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:editing_image?, false)
      |> assign(:editing_file?, false)
      |> assign(:editing_video?, false)
-     |> assign(:video_context, :asset)
      |> assign(:presences, %{})
      |> assign(:notes_open_count, 0)
      |> assign(:has_meta?, false)
@@ -524,37 +524,12 @@ defmodule BrandoAdmin.Components.Form do
      })}
   end
 
-  # Open video drawer with context awareness
-  def update(
-        %{action: :open_video_drawer, video_context: context, edit_video: edit_video},
-        socket
-      ) do
-    video_changeset =
-      if edit_video.video do
-        # Apply defaults if this is a new video for :asset context
-        video_with_defaults =
-          if context == :asset && edit_video.defaults && edit_video.defaults != %{} &&
-               is_nil(edit_video.video.id) do
-            Map.merge(edit_video.video, edit_video.defaults)
-          else
-            edit_video.video
-          end
+  # A new video starts with the field's defaults
+  def update(%{action: :open_video_drawer, edit_video: edit_video}, socket) do
+    video = edit_video.video || %Brando.Videos.Video{}
+    video = if is_nil(video.id), do: Map.merge(video, edit_video.defaults), else: video
 
-        change(video_with_defaults)
-      else
-        # Create new video with defaults if provided
-        new_video =
-          if context == :asset && edit_video.defaults && edit_video.defaults != %{} do
-            struct(%Brando.Videos.Video{}, edit_video.defaults)
-          else
-            %Brando.Videos.Video{}
-          end
-
-        change(new_video)
-      end
-
-    edit_video = in_its_row(socket, edit_video)
-    {:ok, socket |> assign(:video_context, context) |> open_drawer(:video, edit_video, video_changeset)}
+    {:ok, open_drawer(socket, :video, in_its_row(socket, edit_video), change(video))}
   end
 
   # Video upload actions - generic, works with any upload strategy
@@ -1387,7 +1362,6 @@ defmodule BrandoAdmin.Components.Form do
       |> assign_settings_save_target()
       |> assign_header()
       |> assign_new(:instructions, fn -> [] end)
-      |> assign_new(:video_context, fn -> :asset end)
       |> assign_new(:frontend_edit, fn -> nil end)
       |> assign_new(:frontend_status, fn -> %{} end)
       |> FrontendEditor.init()
@@ -3975,14 +3949,15 @@ defmodule BrandoAdmin.Components.Form do
     save
   end
 
-  # A working copy's save has two receipts: its own session's, for what it
-  # wrote, and the entry's session's, for what the copy replaced there. The
-  # other forms hear of the second alone, as they know nothing of the first.
+  # Tells the sessions and the other pages what the save wrote, and gives the
+  # entry as it is stored. A working copy's save tells two sessions: its own, of what
+  # it wrote, and the entry's, of what the copy replaced there. The other forms
+  # hear of the second alone, as they know nothing of the first.
   defp announce_save(socket, %{id: id} = entry, save) do
     mode = {:save, SharedText.written_versions(socket, save, entry), %{}}
     {result, stored} = verify_save(socket, entry, mode, save)
 
-    {receipts, operations, confirmed} =
+    {operations, confirmed} =
       result || SharedText.interrupted(socket, save.text_snapshot, mode, entry, stored)
 
     confirmed = if SharedText.copy?(socket), do: settle_replaced(socket, entry), else: confirmed
@@ -4004,8 +3979,8 @@ defmodule BrandoAdmin.Components.Form do
 
     # The scoped read verifies the entry columns after callbacks. Keep
     # the save's loaded rows and blocks, which that read can omit.
-    baseline = if stored, do: Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
-    {SharedText.committed(socket, entry, {receipts, operations}), baseline}
+    :ok = SharedText.committed(socket, entry, operations)
+    if stored, do: Map.merge(entry, Map.take(stored, save.schema.__schema__(:fields)))
   end
 
   # What the save collected of the blocks and did not store, by block field
@@ -4071,9 +4046,9 @@ defmodule BrandoAdmin.Components.Form do
 
     if pid = EditSession.whereis(EditSession.ref_for(entry)) do
       source = %{entry_source(socket) | entry_id: entry.id}
-      reply = {:receipts, %{}, nil}
+      reply = {:notice, %{}, nil}
       {result, _} = announce_text_save(pid, entry, {:working_copy, replaced.fields}, %{}, nil, source, reply)
-      if result, do: elem(result, 2), else: %{}
+      if result, do: elem(result, 1), else: %{}
     else
       %{}
     end
@@ -4090,10 +4065,10 @@ defmodule BrandoAdmin.Components.Form do
 
     if pid || callback do
       source = %{entry_source(socket) | entry_id: id}
-      reply = {:receipts, SharedText.displaced(socket), snapshot[:written_at]}
+      reply = {:notice, SharedText.displaced(socket), snapshot[:written_at]}
       announce_text_save(pid, entry, mode, save[:named] || %{}, seen, source, reply)
     else
-      {{%{}, nil, %{}}, entry}
+      {{nil, %{}}, entry}
     end
   end
 
@@ -4105,11 +4080,11 @@ defmodule BrandoAdmin.Components.Form do
       {:verify, request} ->
         case fetch_entry(source, skip_blocks: true) do
           {:ok, stored} -> announce_text_save(pid, stored, mode, named, {:verified, request}, source, reply)
-          :not_found -> {{%{}, nil, %{}}, nil}
+          :not_found -> {{nil, %{}}, nil}
         end
 
-      {:ok, receipts, operations, confirmed} ->
-        {{receipts, operations, confirmed}, entry}
+      {:ok, operations, confirmed} ->
+        {{operations, confirmed}, entry}
 
       _ ->
         # The session can exit during a callback. The context's return
@@ -4993,7 +4968,6 @@ defmodule BrandoAdmin.Components.Form do
             myself={@myself}
             schema={@schema}
             edit_video={@edit_video}
-            video_context={@video_context}
           />
 
           <.form
@@ -7121,7 +7095,7 @@ defmodule BrandoAdmin.Components.Form do
 
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     # The other tabs read the entry back: once all of the save is written.
-    {socket, baseline} = announce_save(socket, entry, save)
+    baseline = announce_save(socket, entry, save)
     save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
     socket = remember_saved_rows(socket, entry, save)
 
@@ -7424,7 +7398,7 @@ defmodule BrandoAdmin.Components.Form do
 
     {socket, stale?} = after_translation_save(socket, schema, entry)
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
-    {socket, baseline} = announce_save(socket, entry, save)
+    baseline = announce_save(socket, entry, save)
     socket = remember_saved_rows(socket, entry, save)
     send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
 
@@ -7691,6 +7665,7 @@ defmodule BrandoAdmin.Components.Form do
   defp request_select_options_update(socket) do
     form_blueprint = socket.assigns.form_blueprint
     singular = socket.assigns.singular
+    OptionReads.forget()
 
     form_blueprint
     |> Brando.Blueprint.Forms.list_fields(:select)

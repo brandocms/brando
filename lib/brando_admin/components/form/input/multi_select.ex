@@ -36,7 +36,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   # data open, :boolean
   # data selected_options, :list
-  # data input_options, :list
+  # data input_options, :list, all of them while the picker is open
+  # data shown_options, :map, those the field names
   # data select_form, :form
   # data select_changeset, :any
   # data filter_string, :string
@@ -62,7 +63,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         compact={@compact}
         locked={@locked}
       >
-        <:value>{selected_text(@selected_options, @option_lookup, @relation_key, @relation_type)}</:value>
+        <:value>{selected_text(@selected_options, @shown_options, @relation_key, @relation_type)}</:value>
         <.invalid_options_warning
           :if={@invalid_options != []}
           invalid_options={@invalid_options}
@@ -74,7 +75,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
             relation_fields={@relation_fields}
             relation_type={@relation_type}
             relation_key={@relation_key}
-            input_options={@option_lookup}
+            shown_options={@shown_options}
             wrapped_labels={@wrapped_labels}
             sequenced?={@sequenced?}
             field={@field}
@@ -95,9 +96,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
           >
             <span>{preset.label}</span>
             <small>{Enum.map_join(preset.values, ", ", fn value ->
-              Enum.find_value(@input_options, value, fn option ->
-                if option.value == value, do: Options.label_text(option.label)
-              end)
+              if option = @shown_options[value], do: Options.label_text(option.label), else: value
             end)}</small>
           </button>
         </details>
@@ -147,7 +146,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
                 </button>
               <% end %>
             </:header>
-            <%= if @show_filter && !Enum.empty?(@input_options) && @open do %>
+            <%= if @open && @show_filter && @input_options != [] do %>
               <div
                 class="select-filter"
                 id={"#{@field.id}-select-modal-filter"}
@@ -196,7 +195,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
                   <h2 id={"#{@field.id}-options-heading"} class="multiselect-heading">
                     {gettext("Available options")}
                   </h2>
-                  <p :if={Enum.empty?(@input_options)} class="multiselect-empty">{gettext("No options found")}</p>
+                  <p :if={@input_options == []} class="multiselect-empty">{gettext("No options found")}</p>
                   <div
                     :if={@input_options != []}
                     id={"#{@field.id}-options"}
@@ -223,10 +222,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
                     {gettext("Currently selected")}
                     <span :if={@selected_options != []} class="badge badge--count" data-testid="multiselect-count">{@count_label}</span>
                   </h2>
-                  <.render_chosen_rows
+                  <.chosen_rows
                     id_prefix={"#{@field.id}-chosen"}
                     selected_options={@selected_options}
-                    option_lookup={@option_lookup}
+                    shown_options={@shown_options}
                     relation_type={@relation_type}
                     relation_key={@relation_key}
                     relation={@relation}
@@ -291,7 +290,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   def update(%{action: :open_options}, socket), do: {:ok, Options.finish_open(socket, &open_options/1)}
 
   def update(%{action: :force_refresh_options}, socket) do
-    {:ok, update_input_options(socket)}
+    {:ok, assign_input_options(socket, true)}
   end
 
   # Only the rows of a list in the form have changed (`Form.Fields`). The
@@ -299,7 +298,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   def update(%{action: :take_form, field: field}, socket) do
     if Options.overtaken?(socket, field),
       do: {:ok, socket},
-      else: {:ok, socket |> assign(:field, field) |> update_input_options(false)}
+      else: {:ok, socket |> assign(:field, field) |> assign_input_options()}
   end
 
   def update(assigns, socket) do
@@ -323,7 +322,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
      |> assign(:relation, relation)
      |> assign_relation_type(assigns.field)
      |> assign_selected_options(changeset, assigns.field)
-     |> update_input_options(opening?)
+     |> assign_input_options(opening?)
      |> assign_sequenced?(assigns.field)
      |> assign_relation_fields(assigns.field)
      |> assign_relation_schema(assigns.field)
@@ -523,119 +522,34 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     SubformHelpers.current_entries(changeset, field.field)
   end
 
-  def assign_input_options(socket, force? \\ false) do
-    # Preset summaries display option labels even when the picker is closed.
-    label_all? = not match?(%{open: false, presets: []}, socket.assigns)
-    Options.assign_options(socket, &get_input_options(&1, &2, label_all?), force?)
-  end
+  # Every selection change, including picks from another editor, passes through here
+  defp assign_input_options(socket, force? \\ false) do
+    %{selected_options: selected, relation_key: relation_key, relation_type: type, presets: presets} = socket.assigns
+    values = compute_selected_values(selected, relation_key, type)
+    # A preset names its values too
+    shown = presets |> Enum.flat_map(& &1.values) |> Enum.into(values)
 
-  def update_input_options(socket, force? \\ true) do
-    updated = assign_input_options(socket, force?)
-    reload? = force? or updated.assigns.input_options_key != socket.assigns[:input_options_key]
-
-    updated
-    |> assign_label(reload?)
+    socket
+    |> assign(:count_label, get_count_label(selected, type))
+    |> assign(:selected_values, values)
+    |> Options.assign_options(shown, &option_value/1, force?)
     |> assign_invalid_options()
-  end
-
-  # Keep the picker in its original order, reversing only the input to
-  # Map.new so the first duplicate wins.
-  defp index_options(options) do
-    if Enum.drop(options, 32) == [], do: options, else: option_map(options)
-  end
-
-  defp option_map(options), do: options |> Enum.reverse() |> Map.new(&{option_value(&1), &1})
-
-  defp get_input_options(field, opts, label_all?) do
-    case opts |> Keyword.get(:options) |> Options.expand() do
-      nil ->
-        []
-
-      options_fun when is_function(options_fun) ->
-        options_fun.(field.form, opts)
-
-      options ->
-        Options.translate_labels(options, field)
-    end
-    |> Enum.map(&ensure_string_values/1)
-    |> Options.preload_identifiers()
-    |> Enum.map(&prepare_option(&1, label_all?))
-  end
-
-  defp ensure_string_values(%{label: label, value: value}) when not is_binary(value) do
-    %{label: label, value: to_string(value)}
-  end
-
-  defp ensure_string_values(map), do: map
-
-  # A closed field keeps the full, preloaded entry for live preview. Match
-  # on its id even if the entry has a field of its own called "value".
-  defp prepare_option(%{label: _, value: _} = opt, _label_all?), do: opt
-
-  defp prepare_option(%module{} = entry, label_all?) do
-    if function_exported?(module, :__identifier__, 2) do
-      option = %{value: to_string(entry.id), entry: entry}
-      if label_all?, do: with_identifier(option), else: option
-    else
-      entry
-    end
-  end
-
-  defp prepare_option(opt, _label_all?), do: opt
-
-  defp with_identifier(%{entry: entry} = option) do
-    identifier = entry.__struct__.__identifier__(entry, skip_cover: true)
-    Map.merge(option, %{label: Brando.Content.Identifier.title_text(identifier), status: identifier.status})
   end
 
   defp option_value(opt), do: to_string(extract_value(opt))
 
   defp option_selected?(opt, selected_values), do: MapSet.member?(selected_values, option_value(opt))
 
-  # Resolve the raw entry for an option value — used for relation data on
-  # newly built association changesets (live preview needs the full struct).
-  defp find_option_entry(option_lookup, value) do
-    case lookup_option(option_lookup, to_string(value)) do
+  # The raw entry of an option, for the relation of a newly built row: the
+  # live preview needs the full struct
+  defp find_option_entry(socket, value) do
+    case find_option(socket, value) do
       %{entry: entry} -> entry
       other -> other
     end
   end
 
-  # Every selection change, including picks from another editor, passes
-  # through here. Reuse the lookup and its labels until the options reload.
-  def assign_label(%{assigns: assigns} = socket, reload? \\ false) do
-    %{input_options: options, selected_options: selected, relation_type: type} = assigns
-    values = compute_selected_values(selected, assigns.relation_key, type)
-
-    socket
-    |> assign(:count_label, get_count_label(options, selected, type))
-    |> assign(:selected_values, values)
-    |> assign(:option_lookup, option_lookup(assigns, values, reload?))
-  end
-
-  defp option_lookup(%{selected_values: values, option_lookup: lookup}, values, false), do: lookup
-  defp option_lookup(%{open: true, input_options: options}, _values, true), do: index_options(options)
-  defp option_lookup(%{open: true, option_lookup: lookup}, _values, false), do: lookup
-
-  # The first closed selection builds the index. Keep it even if the field
-  # is cleared, and fill in only newly chosen entries on subsequent edits.
-  defp option_lookup(assigns, values, reload?) do
-    lookup = if reload?, do: assigns.input_options, else: assigns.option_lookup
-
-    if MapSet.size(values) == 0 do
-      lookup
-    else
-      index = if is_list(lookup), do: option_map(lookup), else: lookup
-      Enum.reduce(values, index, &label_selection/2)
-    end
-  end
-
-  defp label_selection(value, index) do
-    case index[value] do
-      %{entry: _} = option when not is_map_key(option, :label) -> Map.put(index, value, with_identifier(option))
-      _ -> index
-    end
-  end
+  defp find_option(socket, value), do: Options.find(socket, &(option_value(&1) == value))
 
   defp compute_selected_values(selected_options, relation_key, relation_type)
        when relation_type in [:has_many, {:subform, :has_many}] do
@@ -649,22 +563,19 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   end
 
   defp assign_invalid_options(socket) do
-    %{
-      selected_options: selected_options,
-      option_lookup: option_lookup,
-      relation_key: relation_key,
-      relation_type: relation_type,
-      relation: relation
-    } = socket.assigns
-
     invalid_options =
-      for opt <- selected_options,
-          not marked_as_deleted?(opt),
-          is_nil(get_opt(opt, option_lookup, relation_key, relation_type)) do
-        %{title: get_invalid_option_title(opt, relation)}
+      for opt <- socket.assigns.selected_options, not marked_as_deleted?(opt), unavailable?(opt, socket.assigns) do
+        %{title: get_invalid_option_title(opt, socket.assigns.relation)}
       end
 
     assign(socket, :invalid_options, invalid_options)
+  end
+
+  defp unavailable?(%{id: _}, _assigns), do: false
+
+  defp unavailable?(opt, %{shown_options: shown, relation_key: relation_key, relation_type: relation_type}) do
+    value = selected_value(opt, relation_key, relation_type)
+    match?(%{^value => nil}, shown)
   end
 
   defp get_invalid_option_title(%Changeset{} = changeset, relation) when is_atom(relation) and not is_nil(relation) do
@@ -713,7 +624,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
             <.selected_label
               :let={opt}
               selected_option={selected_option}
-              input_options={@input_options}
+              shown_options={@shown_options}
               relation_type={@relation_type}
               relation_key={@relation_key}
             >
@@ -753,7 +664,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       <.labels
         :let={opt}
         selected_options={@selected_options}
-        input_options={@input_options}
+        shown_options={@shown_options}
         relation_type={@relation_type}
         relation_key={@relation_key}
         under_field
@@ -804,22 +715,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     """
   end
 
-  attr :id_prefix, :string, required: true
-  attr :selected_options, :list, required: true
-  attr :input_options, :list, required: true
-  attr :relation_type, :any, required: true
-  attr :relation_key, :atom, required: true
-  attr :relation, :atom, default: nil
-  attr :target, :any, required: true
-
-  def chosen_rows(assigns) do
-    assigns
-    |> assign(:option_lookup, index_options(assigns.input_options))
-    |> render_chosen_rows()
-  end
-
   # The selection, in its order, as the same rows with a remove button.
-  defp render_chosen_rows(assigns) do
+  defp chosen_rows(assigns) do
     assigns =
       assign(
         assigns,
@@ -829,7 +726,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         |> Enum.map(fn opt ->
           view =
             opt
-            |> get_opt(assigns.option_lookup, assigns.relation_key, assigns.relation_type)
+            |> get_opt(assigns.shown_options, assigns.relation_key, assigns.relation_type)
             |> option_view(assigns.id_prefix)
 
           # A selected value whose option is gone still needs its own value
@@ -913,7 +810,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp marked_as_deleted?(_), do: false
 
   # What a row shows for any shape of option: a plain label/value map, an
-  # entry prepared by `prepare_option/2`, a selected association
+  # entry named by `Options.assign_options/4`, a selected association
   # changeset or a raw entry. The language is its only secondary line: every
   # option of a relation has the same content type, so that is left out.
   defp option_view(nil, id_prefix) do
@@ -924,15 +821,13 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp option_view(%{label: label} = opt, id_prefix) do
     value = to_string(extract_value(opt))
-    entry = Map.get(opt, :entry)
-    language = Map.get(opt, :language) || (is_map(entry) && Map.get(entry, :language)) || nil
 
     %{
       id: "#{id_prefix}-#{maybe_slug(value)}",
       value: value,
       label: label,
       status: Map.get(opt, :status),
-      details: language_details(language)
+      details: language_details(Map.get(opt, :language))
     }
   end
 
@@ -965,7 +860,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       <div class="selected-label-text">
         {render_slot(
           @inner_block,
-          get_opt(@selected_option.source, @input_options, @relation_key, @relation_type)
+          get_opt(@selected_option.source, @shown_options, @relation_key, @relation_type)
         )}
       </div>
     </div>
@@ -988,7 +883,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
         class="selected-label"
       >
         <div class="selected-label-text">
-          {render_slot(@inner_block, get_opt(opt, @input_options, @relation_key, @relation_type))}
+          {render_slot(@inner_block, get_opt(opt, @shown_options, @relation_key, @relation_type))}
         </div>
       </div>
     <% end %>
@@ -1006,7 +901,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     <% else %>
       <div :for={opt <- @selected_options} class="selected-label">
         <div class="selected-label-text">
-          {render_slot(@inner_block, get_opt(opt, @input_options, @relation_key, @relation_type))}
+          {render_slot(@inner_block, get_opt(opt, @shown_options, @relation_key, @relation_type))}
         </div>
       </div>
     <% end %>
@@ -1015,12 +910,8 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   defp get_opt(%{id: _id} = opt, _opts, _relation_key, _relation_type), do: opt
 
-  defp get_opt(opt, options, relation_key, relation_type) do
-    lookup_option(options, selected_value(opt, relation_key, relation_type))
-  end
-
-  defp lookup_option(options, value) when is_list(options), do: Enum.find(options, &(option_value(&1) == value))
-  defp lookup_option(index, value), do: Map.get(index, value)
+  defp get_opt(opt, shown_options, relation_key, relation_type),
+    do: shown_options[selected_value(opt, relation_key, relation_type)]
 
   # A has_many join whose related entry is loaded keeps that entry's title,
   # with "Missing option" as its secondary line, so each unavailable row says
@@ -1052,10 +943,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   # The selected options' labels as text, for the field's value read out
   # while it is locked (`Primitives.field_base/1`'s `:value`), as `labels/1`
   # shows them
-  defp selected_text(selected_options, option_lookup, relation_key, relation_type) do
+  defp selected_text(selected_options, shown_options, relation_key, relation_type) do
     selected_options
     |> Enum.reject(&marked_as_deleted?/1)
-    |> Enum.map(&value_label(get_opt(&1, option_lookup, relation_key, relation_type)))
+    |> Enum.map(&value_label(get_opt(&1, shown_options, relation_key, relation_type)))
     |> case do
       [] -> gettext("None selected")
       labels -> Enum.join(labels, ", ")
@@ -1141,11 +1032,11 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp maybe_slug(opt) when is_integer(opt), do: opt
   defp maybe_slug(opt) when is_binary(opt), do: String.replace(opt, ~r/\W/u, "_")
 
-  defp get_count_label(_, [], _) do
+  defp get_count_label([], _) do
     gettext("<None selected>")
   end
 
-  defp get_count_label(_, selected_options, relation_type)
+  defp get_count_label(selected_options, relation_type)
        when relation_type in [:has_many, {:subform, :has_many}] do
     count =
       selected_options
@@ -1155,7 +1046,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     gettext("%{count} selected", count: count)
   end
 
-  defp get_count_label(_, selected_options, _) do
+  defp get_count_label(selected_options, _) do
     count = Enum.count(selected_options)
 
     gettext("%{count} selected", count: count)
@@ -1173,10 +1064,10 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
       # Select what was just made: creating it from this field means wanting
       # it here. One the field's options do not hold leaves the selection.
       {:ok, entry, socket} ->
-        socket = update_input_options(socket)
+        socket = assign_input_options(socket, true)
         id = to_string(entry.id)
 
-        if lookup_option(socket.assigns.option_lookup, id) do
+        if find_option(socket, id) do
           CreateEntry.notify_created(socket, :selected)
           handle_event("select_option", %{"value" => id, "pick" => true}, socket)
         else
@@ -1246,20 +1137,12 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   def handle_event("clear_invalid_options", _, %{assigns: %{relation_type: rt}} = socket)
       when rt in [:has_many, {:subform, :has_many}] do
-    %{option_lookup: opts, relation_key: rk} = socket.assigns
-    {:noreply, unpick(socket, Enum.filter(selected_rows(socket), &is_nil(get_opt(&1, opts, rk, rt))))}
+    {:noreply, unpick(socket, Enum.filter(selected_rows(socket), &unavailable?(&1, socket.assigns)))}
   end
 
   def handle_event("clear_invalid_options", _, socket) do
-    %{selected_options: selected, option_lookup: opts, relation_key: rk, relation_type: rt} = socket.assigns
-    updated = Enum.filter(selected, &(not is_nil(get_opt(&1, opts, rk, rt))))
-
     {:noreply,
-     socket
-     |> assign(:selected_options, updated)
-     |> assign(:invalid_options, [])
-     |> assign_label()
-     |> publish_array_selection()}
+     put_array_selection(socket, Enum.reject(socket.assigns.selected_options, &unavailable?(&1, socket.assigns)))}
   end
 
   def handle_event("reset", _, %{assigns: %{relation_type: relation_type}} = socket)
@@ -1267,16 +1150,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     {:noreply, unpick(socket, selected_rows(socket))}
   end
 
-  def handle_event("reset", _, %{assigns: %{input_options: input_options}} = socket) do
-    label = get_count_label(input_options, [], socket.assigns.relation_type)
-
-    {:noreply,
-     socket
-     |> assign(:selected_options, [])
-     |> assign(:count_label, label)
-     |> assign_label()
-     |> publish_array_selection()}
-  end
+  def handle_event("reset", _, socket), do: {:noreply, put_array_selection(socket, [])}
 
   # On a transformer's card, whose inputs no form posts
   def handle_event("reposition", %{"order" => keys}, socket) do
@@ -1296,7 +1170,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     {:noreply, socket}
   end
 
-  defp open_options(socket), do: socket |> update_input_options() |> broadcast_field_focus()
+  defp open_options(socket), do: socket |> assign_input_options(true) |> broadcast_field_focus()
 
   # Others see the field as locked while the options are open; closing them
   # (`open?` false) releases it.
@@ -1337,7 +1211,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
   defp publish_array_selection(socket), do: socket
 
   defp put_array_selection(socket, values),
-    do: socket |> assign(:selected_options, values) |> assign_label() |> publish_array_selection()
+    do: socket |> assign(:selected_options, values) |> assign_input_options() |> publish_array_selection()
 
   defp remember_selection(socket, %{form: %{name: "transformer_item"}} = field) do
     {previous, pending} = socket.assigns[:selection_echoes] || {Enum.map(field.value || [], &to_string/1), []}
@@ -1352,12 +1226,12 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
 
   # The row a pick adds, with the entry it points to for the live preview
   defp picked_row(%{assigns: assigns} = socket, value) do
-    %{field: field, relation: relation, relation_key: relation_key, option_lookup: option_lookup} = assigns
+    %{field: field, relation: relation, relation_key: relation_key} = assigns
     %{opts: %{module: module}} = Brando.Blueprint.Relations.__relation__(field.form.data.__struct__, field.field)
 
     module
     |> struct!()
-    |> maybe_add_relation(relation, find_option_entry(option_lookup, value))
+    |> maybe_add_relation(relation, find_option_entry(socket, value))
     |> Changeset.change([{relation_key, value}])
     |> Map.put(:action, :insert)
     |> maybe_change_sequence?(length(selected_rows(socket)), assigns.sequenced?)

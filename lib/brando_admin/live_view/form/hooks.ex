@@ -12,6 +12,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   alias Brando.Content.Proposals.Pending
   alias Brando.Tenant.Topic
   alias BrandoAdmin.Components.Form.EntryRows
+  alias BrandoAdmin.Components.Form.Input.OptionReads
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Phoenix.PubSub
 
@@ -227,8 +228,9 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
   def on_mount({:hooks_mutations, _schema}, _params, _session, socket) do
     {:cont,
-     attach_hook(
-       socket,
+     socket
+     |> OptionReads.attach()
+     |> attach_hook(
        :b_form_mutations,
        :handle_info,
        &handle_hooks_mutations_info/2
@@ -1685,6 +1687,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
   defp handle_hooks_mutations_info({:mutation, module, _entry, _action}, socket) do
     targets = Map.get(socket.assigns.mutation_listeners, module, [])
+    OptionReads.forget()
 
     for target <- targets do
       send_update(
