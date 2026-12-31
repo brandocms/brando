@@ -524,6 +524,38 @@ defmodule BrandoAdmin.EntryPlacesTest do
       EditSession.sync_saved(article)
     end
 
+    # Known: the order of a list in a block is its editor's once they have added to it
+    test "from their places are where the stored entry has them, and what is new beside its neighbour", c do
+      {a, b} = editors(c)
+      for place <- lists(), do: add(c, a, place, "new")
+      turn_round_elsewhere(c.article)
+      known = ~w(one two three new)
+      expected = but(everywhere(~w(three new two one)), %{cell: known, block_picture: known})
+      agree([a, b], expected)
+      save(a)
+      saved(c, expected)
+    end
+
+    defp turn_round_elsewhere(%{id: id} = article) do
+      stored = Article |> Repo.get!(id) |> Repo.preload([:items, photos: :gallery_objects])
+      stored |> Ecto.Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
+      entry_blocks = EditSession.saved_rows(Article, id).blocks
+      [table, album] = for uid <- ~w(table album), %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
+      blocks = Enum.reject(entry_blocks, &(&1.block.uid in ~w(table album)))
+
+      for rows <- [
+            stored.items,
+            stored.photos.gallery_objects,
+            blocks,
+            table.table_rows,
+            hd(album.refs).gallery.gallery_objects
+          ],
+          {row, n} <- rows |> Enum.sort_by(& &1.sequence, :desc) |> Enum.with_index(),
+          do: row |> Ecto.Changeset.change(sequence: n) |> Repo.update!()
+
+      EditSession.sync_saved(article)
+    end
+
     test "with a revision that is put back leave a colleague what they typed since it was opened", c do
       number = revision!(c.article, c.ann)
       {a, b} = editors(c)
