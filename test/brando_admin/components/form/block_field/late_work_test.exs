@@ -311,6 +311,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert values(left) == %{"a" => "Carla"}
     end
 
+    # Two columns can have one key, and a moved block shows its rows without their ids
+    test "have the cell somebody has changed when an editor's change is to all of them", c do
+      in_row = &["block", {:at, "table_rows", &1, []} | &2]
+      cell = in_row.({"id", 1}, [{:at, "vars", {"id", 11}, []}, "image_id"])
+      cells = [%{"key" => "name", "value" => "Ann"}, %{"key" => "portrait"}]
+      pending = [{:set_field, "a", in_row.({"sync_uid", "r1"}, ["vars"]), cells, nil}]
+      now = state(c.both, [{{:set_field, "a", cell, 5, nil}, by(:bob, 2)}])
+
+      {after_it, left} = late(c.both, now, c.rows, pending: pending)
+      assert after_it == now
+      assert %{"a" => %{"fields" => [_ | _]}} = left
+    end
+
     test "that a save wrote meanwhile stay, whatever is changed in the ones before", c do
       carol = %TableRow{id: 3, sync_uid: "r3", vars: [%Var{id: 30, key: "name", type: :string, value: "Carol"}]}
       rows = [entry_block("a", 1, table_rows: hd(c.rows).block.table_rows ++ [carol])]

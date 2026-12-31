@@ -164,13 +164,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     {unseen, seen} = Enum.split_with(changes, fn {path, value} -> unseen?({uid, part(path, uid, ctx)}, value, ctx) end)
 
     {if(seen == [], do: [], else: [{:set_fields, uid, seen, rev}]),
-     for({path, _} <- unseen, do: {uid, part(path, uid, ctx)})}
+     for({path, value} <- unseen, do: {uid, out(part(path, uid, ctx), value)})}
   end
 
   defp seen(op, ctx) do
     parts = structure(op, ctx.hers)
     if Enum.any?(parts, &unseen?(&1, ctx)), do: {[], parts}, else: {[op], []}
   end
+
+  # Of a list what can still goes in. Rows that are set as one are a value.
+  defp out(part, {:list, _was, _rows}), do: part
+  defp out(part, _value), do: {:value, part}
 
   defp part(path, uid, ctx), do: path |> Authors.address() |> from_block() |> lasting(ctx.loaded[uid])
 
@@ -404,7 +408,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   # With its op, or by itself when that is out
   defp pending({uid, part}, unseen?, ctx) do
     cond do
-      unseen? -> :late
+      unseen? or {uid, {:value, part}} in ctx.out -> :late
       Enum.any?(ctx.out, fn {in_uid, out} -> in_uid == uid and (out == part or in_list?(part, out)) end) -> :in
       true -> :pending
     end
@@ -423,20 +427,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
     if told_apart?(had, part),
       do: list_unseen?(at, had, rows_of(ctx.mine[uid], part), ctx),
-      else:
-        in_new_ref?(at, ctx) or others?(there(at, ctx) ++ along(part, uid, ctx), ctx) or
-          saved_unseen?(at, ctx)
+      else: value_unseen?(at, ctx)
   end
 
   # The same for what a change makes of it, which can be another by now
   defp unseen?({uid, part} = at, {:list, _was, rows} = value, ctx) do
     had = rows_of(ctx.had[uid], part)
 
-    if(told_apart?(had, part), do: list_unseen?(at, had, rows, ctx), else: unseen?(at, ctx)) or
+    if(told_apart?(had, part), do: list_unseen?(at, had, rows, ctx), else: value_unseen?(at, ctx)) or
       Enum.any?(typed_in_rows(part, value), &unseen?({uid, &1}, ctx))
   end
 
-  defp unseen?(at, _value, ctx), do: unseen?(at, ctx)
+  # Rows that are set as one are a value too, with what is in them
+  defp unseen?({uid, part} = at, _value, ctx) do
+    had = if is_list(part), do: rows_of(ctx.had[uid], part), else: []
+    value_unseen?(at, ctx) or others?(in_rows(part, had, uid, ctx), ctx)
+  end
+
+  defp value_unseen?({uid, part} = at, ctx) do
+    in_new_ref?(at, ctx) or others?(there(at, ctx) ++ along(part, uid, ctx), ctx) or saved_unseen?(at, ctx)
+  end
 
   # Rows that can't be are one value
   defp told_apart?([], _list), do: false
