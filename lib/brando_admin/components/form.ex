@@ -1687,7 +1687,8 @@ defmodule BrandoAdmin.Components.Form do
       |> assign(:block_counts, counts)
       |> find_copy()
       |> finish_form_fields()
-      |> show_copy()
+      # A copy's fields go out before its blocks are read
+      |> then(&if(&1.assigns.seed, do: join_text(&1), else: &1))
       |> run_load(:blocks_load, load_blocks)
     end
   end
@@ -1767,10 +1768,6 @@ defmodule BrandoAdmin.Components.Form do
         socket
     end
   end
-
-  # Before the page is drawn: a long entry's fields go out before its blocks are read
-  defp show_copy(%{assigns: %{seed: %{}}} = socket), do: join_text(socket)
-  defp show_copy(socket), do: socket
 
   # Tried again as long as there is no session to put it in
   defp join_copy(%{assigns: %{seed: %{revision: revision, drafts: drafts} = seed, id: id}} = socket) do

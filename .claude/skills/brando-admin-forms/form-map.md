@@ -55,8 +55,9 @@ during this form's save: `take_after_save`.
 ## Working copies
 
 The `## Working copies` comment in form.ex: `find_copy` (what the address named),
-`show_copy`, `join_copy` (what the first form puts in the copy's session), `put_copy`,
-`put_revision`, `show_revision` (what is locked), `seed_draft`; the way out:
+`join_copy` (what the first form puts in the copy's session), `put_copy`,
+`put_revision`, `show_revision` (what is locked), `seed_draft`; the way to it from the
+entry: `open_copy`, `leave_when_taken` (its typing in, the note, stored, away); the way out:
 `leave_copy` and `event: "copy_over"`, `lead_to`, `lead_away`; a saved copy:
 `leave_saved_copy`. The address and the notice are in `Form.WorkingCopy`, what the
 session is told in `Form.SharedText` (`note_copy`, `settle_copy`, `seeding`).
