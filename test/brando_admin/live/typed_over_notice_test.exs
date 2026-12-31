@@ -460,8 +460,11 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     type_title(c.b, "Ann's")
     await(fn -> not (a |> element("[data-testid=typed-over-picks]") |> render() =~ "Title") end)
     refute has_element?(a, "[data-testid=typed-over-picks] input[checked]")
-    # Nothing is picked, so nothing goes in, and it is still asked about
-    press(a, "draft_restore")
+    # Nothing is picked, so there is nothing to put in, and it is still asked about
+    restore = "[data-testid=draft-panel] button[phx-click=draft_restore]"
+    assert has_element?(a, restore <> "[disabled]")
+    [id] = a |> render() |> Floki.parse_document!() |> Floki.attribute(restore, "phx-value-id")
+    send_event(a, "draft_restore", %{"id" => id, "shown" => asked(a, restore)})
     settle(a)
     assert year(a) == "2001"
     press(a, "draft_dismiss")

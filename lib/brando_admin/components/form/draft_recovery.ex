@@ -303,6 +303,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               phx-value-shown={@state.in_review && TypedOver.print(@state.in_review)}
               phx-target={@target}
               phx-disable-with={gettext("Checking copy…")}
+              disabled={none_picked?(@state)}
             >
               {restore_label(@state)}
             </button>
@@ -396,6 +397,11 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     do: if(TypedOver.key(address) in passed, do: items, else: [])
 
   defp picks(_state), do: []
+
+  defp none_picked?(state) do
+    items = picks(state)
+    items != [] and Enum.all?(items, &(TypedOver.key(&1.address) in state.passed))
+  end
 
   attr :items, :list, required: true
   attr :passed, :list, required: true
