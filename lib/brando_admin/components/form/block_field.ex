@@ -1428,11 +1428,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         assign(socket, :edit_session, replica)
 
       {:remote, replica, displayed} ->
-        socket
-        |> tell_saved_parts_of_text(message, displayed)
-        |> assign(:edit_session, replica)
-        |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
-        |> forget_undo(message.op, :remote)
+        typed_here? = own_text?(socket, message)
+        if typed_here?, do: tell_saved_parts(socket, socket.assigns.block_ops, displayed)
+
+        socket =
+          socket
+          |> assign(:edit_session, replica)
+          |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
+          |> forget_undo(message.op, :remote)
+
+        if typed_here?, do: typed_over_again(socket), else: socket
 
       :stale ->
         socket
@@ -1493,14 +1498,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp handle_session_message(socket, _message), do: socket
 
-  # Text goes to the session from the input's own binding, and comes here as
-  # any op does. Its author has the rows it was typed over.
-  defp tell_saved_parts_of_text(%{assigns: %{current_user: %{id: id}}} = socket, message, displayed) do
-    case message do
-      %{origin: :text, by: {:merged, %{author_id: ^id}}} -> tell_saved_parts(socket, socket.assigns.block_ops, displayed)
-      _ -> socket
-    end
-  end
+  # Text goes to the session from the input's own binding, also when nobody else is
+  # there, and comes here as any op does. Its author has the rows it was typed over,
+  # and may have been asked about what it is typed over (`typed_over_again/1`).
+  defp own_text?(%{assigns: %{current_user: %{id: id}}}, message),
+    do: match?(%{origin: :text, by: {:merged, %{author_id: ^id}}}, message)
 
   # The new entry this page still shows has been saved: by the process its page
   # had before a lost connection, which the server hadn't noticed was gone. There
@@ -2717,17 +2719,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     path = if uid in ops.order, do: ["block" | path], else: path
     operations = Ops.marks(ops, uid)[Authors.address(path)] || []
 
-    Entry.changed_since(
-      %{
-        value: value,
-        operation: List.first(operations),
-        contributors: Map.new(operations, &{&1.author_id, true}),
-        pending?: operations != []
-      },
-      user.id,
-      was,
-      &TypedInput.shows?(value, &1)
-    )
+    held = %{value: value, operation: List.first(operations), pending?: operations != []}
+    Entry.changed_since(held, user.id, was, &TypedInput.shows?(value, &1))
   end
 
   # The draft the page had says what of its typing was stored

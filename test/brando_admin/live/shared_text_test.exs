@@ -2885,6 +2885,29 @@ defmodule BrandoAdmin.SharedTextTest do
     end
   end
 
+  test "a quote typed offline is asked about until its author types there again, for good", c do
+    {article, _, a, b} = article_forms(c)
+    row = %{rows: ["id-#{hd(article.quotes).id}"]}
+    path = ~w(article quotes 0 text)
+    page = render(b)
+    kill_live(b)
+    assert %{ok: true} = text(a, Map.merge(insert(text(a, Map.put(row, :bind, true), path), "Theirs, "), row), path)
+    {b, _} = live_form(c.other_conn, "/admin/articles/update/#{article.id}", "article_form")
+    typed = typed_input("article[quotes][0][text]", "Mine", rows: row.rows, was: hd(article.quotes).text)
+    page_returns(b, page, "article_form", [typed])
+    asked? = &has_element?(&1, "[data-testid=typed-over]")
+    await(fn -> asked?.(b) end)
+
+    assert %{ok: true} = text(b, Map.merge(insert(text(b, Map.put(row, :bind, true), path), "Mine and "), row), path)
+    await(fn -> not asked?.(b) end)
+    save(b, "article", article_params(b))
+    assert hd(Repo.reload!(article).quotes).text == "Mine and Theirs, Start"
+    flush_all()
+    settle(b)
+    refute asked?.(b)
+    assert stored_edits(form_assigns(b).current_user) == %{}
+  end
+
   # Rows are told by the key posted with them. A list posted with one key
   # twice names one row, before and after it is stored.
   for event <- ["validate", "unstored"] do

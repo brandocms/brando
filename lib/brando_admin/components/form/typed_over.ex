@@ -143,7 +143,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
         # A block that was taken out goes with those in it
         with_it = if(value["removed"], do: Ops.descendants(now, uid), else: []),
         authors = Enum.flat_map([uid | with_it], &(now |> Ops.marks(&1) |> Authors.from_block() |> authors(at))),
-        authors == [] or Enum.any?(authors, &(user_id not in &1)) do
+        authors == [] or Enum.any?(authors, &(&1 != [user_id])) do
       others = authors |> List.flatten() |> Enum.uniq() |> List.delete(user_id)
       by = if match?([_], others), do: hd(others)
       label = block_label(values[uid], at, shown[uid])
@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   @spec unsettled(map(), Ops.uid(), Ops.t(), term()) :: map() | nil
   def unsettled(value, uid, %Ops{} = now, user_id) do
     marks = now |> Ops.marks(uid) |> Authors.from_block()
-    own? = fn part -> Enum.any?(marks[part] || [], &(&1.author_id == user_id)) end
+    own? = fn part -> match?([%{author_id: ^user_id} | _], marks[part]) end
 
     # Another row of a list can have been
     again? = fn %{"at" => at} = field ->
@@ -222,14 +222,13 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     index && gettext("Block %{number}", number: index + 1)
   end
 
-  # Who has changed each part, or anything in the block when it is all of that
-  defp authors(marks, []), do: for({_part, operations} <- marks, do: Enum.map(operations, & &1.author_id))
+  # Who has changed something last in each part, or in the block when it is all of that
+  defp authors(marks, []), do: for({_part, [%{author_id: id} | _]} <- marks, do: [id])
 
   defp authors(marks, at) do
     for part <- at do
-      for {address, operations} <- marks,
+      for {address, [%{author_id: id} | _]} <- marks,
           is_list(address) and (List.starts_with?(address, part) or List.starts_with?(part, address)),
-          %{author_id: id} <- operations,
           uniq: true,
           do: id
     end

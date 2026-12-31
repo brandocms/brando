@@ -12,7 +12,10 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
 
   alias Brando.EditSession
 
-  setup :two_editors
+  setup c do
+    if c[:shared], do: put_test_env(:collaborative_text, true)
+    two_editors(c)
+  end
 
   @block ["entry_block", "block"]
 
@@ -30,7 +33,7 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   end
 
   defp input(html, {uid, name}, value, was),
-    do: typed_in_block(html, uid, "blocks", @block ++ [name], value, was: was)
+    do: typed_in_block(html, uid, "blocks", @block ++ List.wrap(name), value, was: was)
 
   defp input(_html, name, value, was), do: typed_input("article[#{name}]", value, was: was)
 
@@ -160,6 +163,81 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     click(a, "use")
     for view <- [a, c.b], do: await(fn -> year(view) == "1999" end)
     assert {title(a), description(a, "one")} == {"Ann's, again", "Ann's one, again"}
+  end
+
+  describe "with text that is typed together" do
+    @describetag shared: true
+
+    # Types `text` at the start of an input that has the focus, as its page does
+    defp type_bound(view, form, path, text) do
+      target = with_target(view, cid_of(view, form))
+      send_text = fn payload -> render_hook(target, "shared_text", Map.put(payload, :path, path)) end
+      send_text.(%{bind: true})
+      assert_reply(view, %{name: name, snapshot: snapshot, kind: kind})
+      doc = Yex.Doc.new()
+      :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+      insert(kind, doc, name, text)
+      send_text.(%{name: name, update: Base.encode64(Yex.encode_state_as_update!(doc))})
+      assert_reply(view, %{ok: true})
+      settle(view)
+    end
+
+    defp insert(:plain, doc, name, text), do: doc |> Yex.Doc.get_text(name) |> Yex.Text.insert(0, text)
+
+    defp insert(:rich, doc, name, text) do
+      paragraph = doc |> Yex.Doc.get_xml_fragment(name) |> Yex.XmlFragment.get(0)
+      paragraph |> Yex.XmlElement.get(0) |> Yex.XmlText.insert(0, text)
+    end
+
+    @text Brando.EditSessionEditors.text_path()
+    @in_block ~w(refs 0 data data text)
+
+    test "goes away for good when the editor types in the text again", c do
+      a =
+        offline(c, [{{"one", @in_block}, "<p>Ann's</p>", "<p>one</p>"}], fn ->
+          type_bound(c.b, "#entry_block_form-one", @text, "Bob's ")
+        end)
+
+      await(fn -> match?(["Bob changed" <> _ | _], notice(c, a)) end)
+      type_bound(a, "#entry_block_form-one", @text, "Ann's and ")
+      assert notice(c, a) == []
+      save(a)
+      Brando.Test.EditSessionFlushes.flush_all()
+      assert notice(c, a) == []
+      assert in_drafts(c.ann) == []
+      assert Brando.EditSessionEditors.shown_text(a, "one") == "<p>Ann's and Bob's one</p>"
+    end
+
+    test "is about a colleague's last word in a text that the editor had typed in too", c do
+      type_bound(c.a, "#article_form-el", ~w(article title), "Ann's ")
+      type_bound(c.a, "#entry_block_form-one", @text, "Ann's ")
+      await(fn -> Brando.EditSessionEditors.shown_text(c.b, "one") == "<p>Ann's one</p>" end)
+
+      typed = [
+        {"title", "Ann's, offline", "Ann's Blocks"},
+        {{"one", @in_block}, "<p>Ann's, offline</p>", "<p>Ann's one</p>"}
+      ]
+
+      a =
+        offline(c, typed, fn ->
+          type_bound(c.b, "#article_form-el", ~w(article title), "Bob's and ")
+          type_bound(c.b, "#entry_block_form-one", @text, "Bob's and ")
+        end)
+
+      assert {title(a), Brando.EditSessionEditors.shown_text(a, "one")} ==
+               {"Bob's and Ann's Blocks", "<p>Bob's and Ann's one</p>"}
+
+      assert ["Bob changed Title and " <> _ | _] = notice(c, a)
+
+      click(a, "use")
+
+      for view <- [a, c.b] do
+        await(fn -> title(view) == "Ann's, offline" end)
+        await(fn -> Brando.EditSessionEditors.shown_text(view, "one") == "<p>Ann's, offline</p>" end)
+      end
+
+      assert notice(c, a) == []
+    end
   end
 
   test "is about the last the editor typed of two pages", c do

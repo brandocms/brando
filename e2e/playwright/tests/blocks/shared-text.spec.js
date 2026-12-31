@@ -1123,6 +1123,49 @@ test.describe('Shared text', () => {
     await expect(field(other).locator('.tiptap-text')).toHaveValue('<p>HEEx body online peer again</p>')
   })
 
+  test('what an editor types again in a block settles what they are asked about there, for good', async ({ page, secondUserPage: other }) => {
+    await routeLiveSocket(page)
+    const url = await create(page)
+    await Promise.all([open(page, url), open(other, url)])
+    const field = user => user.locator('[data-tiptap-type="block"]').first()
+    const body = user => field(user).locator('.ProseMirror')
+    const asked = page.getByTestId('typed-over')
+    for (const user of [page, other]) await field(user).locator('.tiptap-activate').click()
+    await expect.poll(() => field(page).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
+
+    await dropConnection(page)
+    await headline(page).fill('Offline heading')
+    await body(page).focus()
+    await page.keyboard.insertText('Offline. ')
+    await headline(other).fill('Peer heading')
+    await body(other).focus()
+    await other.keyboard.insertText('Peer. ')
+    await restoreConnection(page)
+    await expect(asked).toBeVisible()
+    await expect(headline(page)).toHaveValue('Peer heading')
+
+    await ready(headline(page))
+    await headline(page).fill('One heading')
+    await expect(headline(other)).toHaveValue('One heading')
+    await expect(asked).toBeVisible()
+    if (!await body(page).count()) await field(page).locator('.tiptap-activate').click()
+    await body(page).focus()
+    await expect.poll(() => field(page).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
+    await page.keyboard.insertText('Again. ')
+    await expect(body(other)).toContainText('Again. ')
+    await expect(asked).toHaveCount(0)
+
+    const saved = entrySaved(page)
+    await page.keyboard.press('ControlOrMeta+s')
+    await saved
+    await syncLV(page)
+    await expect(asked).toHaveCount(0)
+    await open(page, url)
+    await expect(headline(page)).toHaveValue('One heading')
+    await expect(asked).toHaveCount(0)
+    await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+  })
+
   test("what a colleague types in an input its editor is in is what that editor had seen", async ({ page, secondUserPage: other }) => {
     const sent = []
     page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
