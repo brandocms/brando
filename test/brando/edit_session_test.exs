@@ -123,8 +123,12 @@ defmodule Brando.EditSessionTest do
     end
 
     defp waiting(ref, seeders) do
-      seeds = fn -> ref |> EditSession.whereis() |> :sys.get_state() |> Map.fetch!(:seeds) end
-      await(fn -> with(%{form: {_pid, waiting}} <- seeds.(), do: for({pid, _tag} <- waiting, do: pid)) == seeders end)
+      await(fn -> waiting(ref) == seeders end)
+    end
+
+    defp waiting(ref) do
+      %{seeds: seeds} = ref |> EditSession.whereis() |> :sys.get_state()
+      with %{form: {_pid, waiting}} <- seeds, do: Enum.map(waiting, &elem(&1, 0))
     end
 
     defp gone(pid) do

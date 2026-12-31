@@ -52,11 +52,13 @@ defmodule Brando.Test.EditorTab do
   # A page can be on another address once it is there. The browser gets that with the
   # answer to its join, where LiveViewTest says nothing of it.
   defp address(view) do
-    with {_key, uri} when is_binary(uri) <- Process.info(view.pid, {:dictionary, {WorkingCopy, :uri}}) do
-      uri = URI.parse(uri)
-      URI.to_string(%URI{path: uri.path, query: uri.query})
-    else
-      _gone -> nil
+    case Process.info(view.pid, {:dictionary, {WorkingCopy, :uri}}) do
+      {_key, uri} when is_binary(uri) ->
+        uri = URI.parse(uri)
+        URI.to_string(%URI{path: uri.path, query: uri.query})
+
+      _gone ->
+        nil
     end
   end
 
