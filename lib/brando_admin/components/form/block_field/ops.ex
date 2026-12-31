@@ -1640,10 +1640,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A saved row the rejoiner's own rows did not have (`base_row_ids/2`) was
   # saved while it was away: it stays.
   #
-  # Below a row (`:nested`), an item without an id may be named by id on
-  # the other side (a gallery object by its image, before a save gave it a
-  # row), and only the block's own rows have ids to resolve that by
-  # (`fill_diff_ids/3`): such a list is the rejoiner's.
+  # Below a row (`:nested`), a cell without an id may be named by id on the
+  # other side, and only the block's own rows have ids to resolve that by
+  # (`fill_diff_ids/3`): such a list is the rejoiner's. A picture and a
+  # caption have one name.
   defp carry_list(key, current, carried, at) do
     named = Enum.map(current, &row_key(&1, key))
     carried_named = Enum.map(carried, &row_key(&1, key))
@@ -1652,7 +1652,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       :none in named or :none in carried_named or repeated?(named) or repeated?(carried_named) ->
         carried
 
-      at == :nested and not Enum.all?(current ++ carried, &saved_row?/1) ->
+      at == :nested and key not in ~w(gallery_objects gallery_object_overrides) and
+          not Enum.all?(current ++ carried, &saved_row?/1) ->
         deep_merge_params(current, carried)
 
       true ->

@@ -727,6 +727,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert [%{"id" => 8, "cols" => "B"}] = rejoin(live, held, old_base).diffs["b"]["block"]["table_rows"]
     end
 
+    # One gallery, whose pictures `a` and `b` are saved
+    for {name, mine, theirs, merged} <- [
+          {"each adds a picture", ~w(a b c), ~w(a b d), ~w(a b d c)},
+          {"one is taken out too", ~w(b c), ~w(a b d), ~w(b d c)},
+          {"the colleague takes one out", ~w(a b c), ~w(b d), ~w(b d c)}
+        ] do
+      @tag lists: [mine, theirs, merged]
+      test "a rejoin keeps the pictures of both, and their captions, when #{name}", %{lists: [mine, theirs, merged]} do
+        gallery = fn names ->
+          pictures = for name <- names, do: %{"id" => %{"a" => 1, "b" => 2}[name], "uid" => name, "image_id" => 5}
+          captions = for name <- names -- ~w(a b), do: %{"uid" => name, "title" => name}
+          data = %{"type" => "gallery", "data" => %{"gallery_object_overrides" => captions}}
+          ref = %{"id" => 1, "uid" => "r", "data" => data, "gallery" => %{"id" => 9, "gallery_objects" => pictures}}
+          {:update, "b", %{"block" => %{"refs" => [ref]}}}
+        end
+
+        [live, held] = for names <- [theirs, mine], do: apply!(base_rows(), gallery.(names))
+        assert %{"block" => %{"refs" => [ref]}} = rejoin(live, held, base_rows()).diffs["b"]
+        assert Enum.map(ref["gallery"]["gallery_objects"], & &1["uid"]) == merged
+        assert ref["data"]["data"]["gallery_object_overrides"] |> Enum.map(& &1["title"]) |> Enum.sort() == ~w(c d)
+      end
+    end
+
     # A recovery copy is cast again, which gives its new table rows fresh
     # sync uids; merged by row, the session's new row and the copy's would
     # be two rows.
