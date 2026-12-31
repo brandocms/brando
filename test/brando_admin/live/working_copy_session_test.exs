@@ -238,10 +238,46 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   # It is written, and its form's callback runs: nobody has heard of it yet
   test "nor one whose save isn't announced when the copy is saved", c do
     opened(c)
+    b = saved_unannounced(c, &type_title(&1, "Written after save, by Bob"))
+    assert Repo.reload!(c.article).title == "Blocks"
+    for view <- [c.a, b], do: await(fn -> title(view) == "Blocks" end)
+    assert unsaved_title(c.article) == nil
+  end
+
+  test "nor one in a row that is saved like that", c do
+    for view <- [c.a, c.b], do: kill_live(view)
+    Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, label: "In the revision", sequence: 0})
+    number = revision!(c.article, c.ann)
+    path = ~w(article items 0 label)
+    label = fn view -> view |> render() |> form_params("#article_form_form") |> get_in(path) end
+
+    type_label = fn view, value ->
+      params = view |> render() |> form_params("#article_form_form") |> put_in(path, value) |> Map.put("_target", path)
+      view |> element("#article_form_form") |> render_change(with_operation(params, view))
+    end
+
+    c = %{c | a: open(c.conn, c.article), b: open(c.bob_conn, c.article)}
+    type_label.(c.a, "Moved on")
+    save(c.a)
+    load_revision(c.a, number)
+    assert label.(c.a) == "In the revision"
+
+    b =
+      saved_unannounced(c, fn view ->
+        type_title(view, "Written after save, by Bob")
+        type_label.(view, "By Bob")
+      end)
+
+    assert %{items: [%{label: "In the revision"}]} = Repo.preload(Repo.reload!(c.article), :items)
+    for view <- [c.a, b], do: await(fn -> label.(view) == "In the revision" end)
+  end
+
+  # Bob saves what `fun` types, and is still in his form's callback when Ann saves her copy
+  defp saved_unannounced(c, fun) do
     kill_live(c.b)
     test = self()
     {b, _html} = live_form(c.bob_conn, "/admin/articles/update/#{c.article.id}/elsewhere", "article_form")
-    type_title(b, "Written after save, by Bob")
+    fun.(b)
 
     :sys.replace_state(b.pid, fn state ->
       Process.put({Brando.SyncTest, :after_save}, fn ->
@@ -259,11 +295,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     save(c.a)
     send(pid, :announce)
     Task.await(saving)
-
     settle(b)
-    assert Repo.reload!(c.article).title == "Blocks"
-    for view <- [c.a, b], do: await(fn -> title(view) == "Blocks" end)
-    assert unsaved_title(c.article) == nil
+    b
   end
 
   # Two processes of Ann's page show the copy, and the first hears nothing of the other
