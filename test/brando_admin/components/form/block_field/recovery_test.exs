@@ -173,6 +173,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
+    # A draft with both goes on with the move alone, whatever else is saved in that list
+    test "is told of each block by what its own work is" do
+      rows = [entry_block("a", 1, active: true), entry_block("b", 2), entry_block("c", 3)]
+      hidden = {{:set_field, "a", ["block", "active"], false, nil}, by(@ann)}
+      values = stored(rows, state(rows, [hidden, {{:move, "c", 1}, by(@ann, 2)}]), @ann)
+      assert Map.keys(values) == ["a", "c"]
+      assert Recovery.saved(values, [entry_block("a", 1, active: false) | tl(rows)]) == ["a"]
+    end
+
     # A group of blocks beside each other dragged after another one, or to the top, one at
     # a time: each with the order that gives
     defp drags(order) do

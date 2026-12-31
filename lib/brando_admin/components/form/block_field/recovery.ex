@@ -740,7 +740,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     {_ops, left, now} = make_again(values, rows, was, [])
     uids = Map.keys(values) -- Map.keys(left)
     [before, after_it] = for state <- [was, now], do: shown(state, rows, uids)
-    for uid <- uids, before[uid] == after_it[uid], back?(uid, now, was) or not Ops.known?(was, uid), do: uid
+
+    for uid <- uids,
+        before[uid] == after_it[uid],
+        not is_map_key(values[uid], "place") or back?(uid, now, was),
+        do: uid
   end
 
   @doc "The addresses of what `restore_parts/4` made of `values`, for `Brando.EditSession.restored/3`."
