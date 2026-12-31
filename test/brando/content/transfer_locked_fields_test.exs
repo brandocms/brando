@@ -2,7 +2,8 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   # A bundle sets no field a form locks for anyone but a superuser
   # (`LockedFields`), in either authorization mode: an image's `path`, which
   # the crop editor writes to, stays what the upload made it, on an existing
-  # image and on a new one. Everything else in the bundle still imports.
+  # image and on a new one. Everything else in the bundle still imports. In the rows
+  # of an entry too, which a bundle has without their ids.
   # Grouped, one at a time: it takes the authorization lock (Brando.Authorization.Groups.lock!/0),
   # which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
@@ -13,8 +14,11 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.Archive
   alias Brando.Factory
+  alias Brando.Galleries.{Gallery, GalleryObject}
   alias Brando.Images.Crop
   alias Brando.Images.Image
+  alias Brando.LockedProposalTest.{Note, Quote}
+  alias Brando.LockedTransferTest.{Author, Item, Sheet}
   alias Brando.Tenant.Storage
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form.LockedFields
@@ -23,7 +27,13 @@ defmodule Brando.Content.TransferLockedFieldsTest do
 
   # What exporting and importing images takes
   @group ~w(brando.admin.access brando.utilities.read brando.utilities.update brando.images.create
-            brando.images.read brando.images.update brando.images.export)
+            brando.images.read brando.images.update brando.images.export
+            brando.galleries.create brando.galleries.read brando.galleries.update brando.galleries.export
+            brando.pages.read brando.pages.export
+            brando.locked_proposal_test.note.create brando.locked_proposal_test.note.read
+            brando.locked_proposal_test.note.update brando.locked_proposal_test.note.export
+            brando.locked_transfer_test.sheet.create brando.locked_transfer_test.sheet.read
+            brando.locked_transfer_test.sheet.update brando.locked_transfer_test.sheet.export)
 
   defp user(:editor, :legacy), do: Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
 
@@ -53,20 +63,76 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   end
 
   # A bundle of `image`, its attributes hand-edited
-  defp bundle(image, user, attributes) do
-    assert {:ok, exported} = Transfer.export([%{schema: Image, id: image.id}], user, media: false)
-    edited = update_in(exported.bundle, ["entries", Access.at(0), "data", "attributes"], &Map.merge(&1, attributes))
+  defp bundle(image, user, attributes),
+    do: edited(image, user, fn data -> Map.update!(data, "attributes", &Map.merge(&1, attributes)) end)
+
+  # A bundle of `entry` with these rows, as `{the row of the entry it is made of, its attributes}`
+  defp rows_bundle(entry, user, relation, rows, also \\ & &1),
+    do: edited(entry, user, fn data -> update_in(also.(data), ["owned", relation], &made_of(rows, &1)) end)
+
+  defp made_of(rows, stored) do
+    for {{n, attributes}, place} <- Enum.with_index(rows), row = Enum.at(stored, n) do
+      attributes = if row["attributes"]["sequence"], do: Map.put(attributes, "sequence", place), else: attributes
+      Map.update!(row, "attributes", &Map.merge(&1, attributes))
+    end
+  end
+
+  defp edited(%schema{id: id}, user, fun) do
+    assert {:ok, exported} = Transfer.export([%{schema: schema, id: id}], user, media: false)
+    edited = update_in(exported.bundle, ["entries", Access.at(0), "data"], fun)
     assert {:ok, binary} = Archive.export(edited, exported.files)
     assert {:ok, archive} = Transfer.read(binary)
     {archive, hd(edited["entries"])["key"]}
   end
 
   defp import_bundle(archive, targets, user) do
-    assert {:ok, plan} = Transfer.preview(archive, targets, user, dependencies: %{})
-    assert plan.problems == [], inspect(plan.problems)
+    plan = plan(archive, targets, user)
     assert {:ok, receipt} = Transfer.apply(plan, user)
     receipt
   end
+
+  defp plan(archive, targets, user) do
+    # The media it was exported with
+    here =
+      Map.new(archive.bundle["dependencies"], fn {token, dependency} ->
+        {token, if(dependency["kind"] == "gallery", do: "create", else: dependency["source_id"])}
+      end)
+
+    assert {:ok, plan} = Transfer.preview(archive, targets, user, dependencies: here)
+    assert plan.problems == [], inspect(plan.problems)
+    plan
+  end
+
+  # What the preview says goes from the rows
+  defp lost(plan) do
+    for %{field: {_, _, _} = field, before: value, after: nil} <- hd(plan.entries).changes, do: {field, value}
+  end
+
+  defp note(quotes) do
+    n = System.unique_integer([:positive])
+
+    Repo.insert!(%Note{
+      title: "Saved",
+      slug: "saved-#{n}",
+      subtitle: "Stored",
+      year: 2020,
+      status: :draft,
+      quotes: quotes
+    })
+  end
+
+  defp sheet(items, author \\ nil), do: Repo.insert!(%Sheet{title: "Sheet", items: items, author: author})
+
+  defp items(%{id: id}), do: (Sheet |> Repo.get!(id) |> Repo.preload(:items)).items
+
+  defp gallery(images \\ [image().id]) do
+    objects = for {id, n} <- Enum.with_index(images), do: %GalleryObject{image_id: id, sequence: n}
+    Repo.insert!(%Gallery{config_target: "default", gallery_objects: objects})
+  end
+
+  defp pictures(gallery_id), do: Repo.all(from o in GalleryObject, where: o.gallery_id == ^gallery_id, select: o.image_id)
+
+  defp quotes(%{id: id}), do: for(quote <- Repo.get!(Note, id).quotes, do: {quote.text, quote.credit, quote.anchor})
 
   for mode <- [:legacy, :groups] do
     describe "#{mode}:" do
@@ -116,6 +182,174 @@ defmodule Brando.Content.TransferLockedFieldsTest do
 
         saved = Repo.get!(Image, image.id)
         assert {saved.path, saved.width} == {@repointed, 999}
+      end
+
+      test "a row that is there keeps its locked values, wherever it is, and any other is a new one" do
+        user = user(:editor, unquote(mode))
+
+        %{quotes: [one, two, same, last]} =
+          note =
+          note([
+            %Quote{text: "One", credit: "Ann", anchor: "own", note: "Hers", tags: ["news", "sport"]},
+            %Quote{text: "Two", credit: "Bob", anchor: "two"},
+            %Quote{text: "Two", credit: "Eve", anchor: "two-2"},
+            %Quote{text: "Four", credit: "Dan", anchor: "four", tags: ["news"]}
+          ])
+
+        imported = %{"credit" => "Imported", "anchor" => "imported", "note" => "Imported", "tags" => ["sport"]}
+
+        {archive, key} =
+          rows_bundle(note, user, "quotes", [
+            {1, imported},
+            {0, imported},
+            {2, imported},
+            {3, Map.put(imported, "text", "Another")},
+            {1, imported}
+          ])
+
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => note.id}}, user)
+
+        assert lost(plan) == [
+                 {{:quotes, 4, :credit}, "Dan"},
+                 {{:quotes, 4, :anchor}, "four"},
+                 {{:quotes, 4, :tags}, ["news"]}
+               ]
+
+        assert {:ok, receipt} = Transfer.apply(plan, user)
+
+        assert quotes(note) == [
+                 {"Two", "Bob", "two"},
+                 {"One", "Ann", "own"},
+                 {"Two", "Eve", "two-2"},
+                 {"Another", "Desk", "another"},
+                 {"Two", "Desk", "two"}
+               ]
+
+        assert [first, second, third | added] = Repo.get!(Note, note.id).quotes
+        assert {first.id, second.id, third.id} == {two.id, one.id, same.id}
+        assert {second.note, second.tags} == {"Hers", ["news", "sport"]}
+        for row <- added, do: assert({row.note, row.tags} == {nil, nil})
+
+        # What somebody else had in the row that went is there again
+        assert {:ok, _} = Transfer.restore(receipt.id, user)
+        assert List.last(quotes(note)) == {last.text, last.credit, last.anchor}
+        assert Enum.map(quotes(note), &elem(&1, 1)) == ~w(Ann Bob Eve Dan)
+      end
+
+      test "a new entry's rows have what a new row in the form has" do
+        user = user(:editor, unquote(mode))
+        sheet = sheet([%Item{label: "One", minutes: 10, cover_id: image().id, plans: gallery(), sequence: 0}])
+        {archive, key} = rows_bundle(sheet, user, "items", [{0, %{"minutes" => 20}}])
+        plan = plan(archive, %{key => %{"mode" => "create", "attributes" => %{"title" => "Copied"}}}, user)
+        assert lost(plan) == []
+        assert {:ok, _} = Transfer.apply(plan, user)
+        assert [%{label: "One", minutes: 5, cover_id: nil, plans_id: nil}] = items(Repo.get_by!(Sheet, title: "Copied"))
+      end
+
+      # A bundle writes such a text anew, with the address the entry has here now
+      test "a row is told by a text with a link to an entry" do
+        user = user(:editor, unquote(mode))
+        page = Factory.insert(:page, uri: "linked", creator: user, has_url: true)
+        {:ok, %{id: id}} = Brando.Content.create_identifier(Brando.Pages.Page, page)
+        text = &~s(<p>See<br><a href="#{&1}" data-identifier-id="#{id}">it &amp; that</a></p>)
+        note = note([%Quote{text: text.("/en/before"), credit: "Ann"}, %Quote{text: "Two", credit: "Bob"}])
+        {archive, key} = rows_bundle(note, user, "quotes", [{1, %{}}, {0, %{"credit" => "Imported"}}])
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => note.id}}, user)
+        assert lost(plan) == []
+        assert {:ok, _} = Transfer.apply(plan, user)
+        assert [{"Two", "Bob", _}, {linked, "Ann", _}] = quotes(note)
+        assert linked =~ "/en/linked"
+      end
+
+      test "a superuser's bundle still writes them in the rows", %{superuser: user} do
+        note = note([%Quote{text: "One", credit: "Ann", anchor: "own"}, %Quote{text: "Two", credit: "Bob"}])
+        {archive, key} = rows_bundle(note, user, "quotes", [{0, %{"credit" => "Imported"}}, {1, %{"text" => "Another"}}])
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => note.id}}, user)
+        assert lost(plan) == []
+        assert {:ok, _} = Transfer.apply(plan, user)
+        assert quotes(note) == [{"One", "Imported", "own"}, {"Another", "Bob", nil}]
+      end
+
+      test "rows that are records of their own, and the one of a relation, keep theirs" do
+        user = user(:editor, unquote(mode))
+
+        items = [
+          %Item{label: "One", minutes: 10, cover_id: image().id, sequence: 0},
+          %Item{label: "Two", minutes: 20, sequence: 1}
+        ]
+
+        sheet = sheet(items, %Author{name: "Ann", phone: "555"})
+        others = [{1, %{"label" => "Another"}}, {0, %{"minutes" => 30}}]
+        author = %{"name" => "Ann, renamed", "phone" => "666"}
+
+        {archive, key} = rows_bundle(sheet, user, "items", others, &put_in(&1, ["owned", "author", "attributes"], author))
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user)
+        # By name, and not what it was
+        assert [{{:items, 2, :minutes}, shown}] = lost(plan)
+        refute to_string(shown) =~ "20"
+
+        assert {:ok, _} = Transfer.apply(plan, user)
+        [%{cover_id: cover} = one, _two] = sheet.items
+
+        assert [%{label: "Another", minutes: 5, cover_id: nil}, %{label: "One", minutes: 10, cover_id: ^cover} = kept] =
+                 items(sheet)
+
+        assert kept.id == one.id
+        assert %{author: %{name: "Ann, renamed", phone: "555"}} = Sheet |> Repo.get!(sheet.id) |> Repo.preload(:author)
+      end
+
+      # Two rows that are alike but for their open gallery, each with a locked one
+      test "a row is told by the pictures in its gallery too, as they are in the bundle" do
+        user = user(:editor, unquote(mode))
+        [first, second, third] = for _ <- 1..3, do: image().id
+
+        items =
+          for {photos, n} <- Enum.with_index([[first], [second], [first, third]]),
+              do: %Item{label: "One", minutes: n, photos: gallery(photos), plans: gallery(), sequence: n}
+
+        %{items: [one, two, three]} = sheet = sheet(items)
+        plans = Map.new(sheet.items, &{&1.id, pictures(&1.plans_id)})
+
+        # The third has the one of the first, which is in the bundle already
+        {archive, key} =
+          rows_bundle(sheet, user, "items", [{1, %{}}, {0, %{}}, {2, %{}}], fn data ->
+            [%{"references" => first} | _] = data["owned"]["items"]
+
+            update_in(data, ["owned", "items"], fn rows ->
+              rows = List.update_at(rows, 2, &put_in(&1, ["references", "photos"], first["photos"]))
+              for row <- rows, do: put_in(row, ["references", "plans"], first["plans"])
+            end)
+          end)
+
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user)
+        assert [{{:items, 3, :minutes}, _}, {{:items, 3, :plans}, shown}] = lost(plan)
+        assert shown == "##{three.plans_id}"
+        assert {:ok, _} = Transfer.apply(plan, user)
+
+        assert [first, second, third] = items(sheet)
+        assert {first.id, second.id, third.minutes, third.plans_id} == {two.id, one.id, 5, nil}
+        refute third.id == three.id
+        for row <- [first, second], do: assert(pictures(row.plans_id) == plans[row.id])
+        assert [first.photos_id, second.photos_id, third.photos_id] |> Enum.uniq() |> length() == 3
+        assert pictures(third.photos_id) == pictures(second.photos_id)
+      end
+
+      # The import checks what it was shown, a row's locked value too
+      test "an import whose entry was saved since it was previewed is refused" do
+        user = user(:editor, unquote(mode))
+        note = note([%Quote{text: "One", credit: "Ann"}])
+        {archive, key} = rows_bundle(note, user, "quotes", [{0, %{"text" => "Another"}}])
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => note.id}}, user)
+        [row] = note.quotes
+
+        note
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_embed(:quotes, [Ecto.Changeset.change(row, credit: "Bob")])
+        |> Repo.update!()
+
+        assert {:error, message} = Transfer.apply(plan, user)
+        assert message =~ "changed after preview"
+        assert quotes(note) == [{"One", "Bob", nil}]
       end
 
       test "a superuser's new image still takes the bundle's path", %{superuser: user} do

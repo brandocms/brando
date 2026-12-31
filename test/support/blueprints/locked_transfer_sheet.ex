@@ -1,0 +1,156 @@
+# A content type to import whose rows are records of their own, with inputs that
+# are locked for anyone but a superuser (Transfer.LockedFieldsTest): in its items `cover`,
+# the gallery `plans` and `minutes`, which may not be shown, and in its one author `phone`.
+# On the tables of `Brando.RowsTest.Tour`.
+defmodule Brando.LockedTransferTest.Sheet do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "LockedTransferTest",
+    schema: "Sheet",
+    singular: "sheet",
+    plural: "sheets",
+    gettext_module: Brando.Gettext
+
+  table "rowstest_tours"
+  # The tours' table, not their permissions
+  authorization(key: "brando.locked_transfer_test.sheet")
+
+  identifier "{{ entry.title }}"
+
+  attributes do
+    attribute :title, :string, required: true
+  end
+
+  relations do
+    relation :items, :has_many,
+      module: Brando.LockedTransferTest.Item,
+      foreign_key: :tour_id,
+      on_replace: :delete,
+      preload_order: [asc: :sequence],
+      cast: true,
+      sort_param: :sort_items_ids,
+      drop_param: :drop_items_ids
+
+    relation :author, :has_one,
+      module: Brando.LockedTransferTest.Author,
+      foreign_key: :tour_id,
+      on_replace: :delete,
+      cast: true
+  end
+
+  listings do
+    listing do
+      query %{order: [{:asc, :id}]}
+    end
+  end
+
+  forms do
+    form do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+        end
+
+        fieldset do
+          inputs_for :items do
+            cardinality :many
+
+            input :label, :text
+            input :photos, :gallery
+            input :minutes, :number, readonly: :unless_superuser, default: 5
+            input :cover, :image, disabled: :unless_superuser
+            input :plans, :gallery, disabled: :unless_superuser
+          end
+
+          inputs_for :author do
+            cardinality :one
+
+            input :name, :text
+            input :phone, :phone, disabled: :unless_superuser
+          end
+        end
+      end
+    end
+  end
+end
+
+defmodule Brando.LockedTransferTest.Item do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "LockedTransferTest",
+    schema: "Item",
+    singular: "item",
+    plural: "items",
+    gettext_module: Brando.Gettext
+
+  table "rowstest_tour_stops"
+  trait :sequenced
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :label, :string
+    attribute :minutes, :integer, redact: true
+  end
+
+  assets do
+    asset :cover, :image, cfg: :default
+    asset :photos, :gallery, cfg: :default
+    asset :plans, :gallery, cfg: :default
+  end
+
+  relations do
+    relation :tour, :belongs_to, module: Brando.LockedTransferTest.Sheet
+  end
+end
+
+defmodule Brando.LockedTransferTest.Author do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "LockedTransferTest",
+    schema: "Author",
+    singular: "author",
+    plural: "authors",
+    gettext_module: Brando.Gettext
+
+  table "rowstest_tour_guides"
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :name, :string
+    attribute :phone, :string
+  end
+
+  relations do
+    relation :tour, :belongs_to, module: Brando.LockedTransferTest.Sheet
+  end
+end
+
+defmodule Brando.LockedTransferTest do
+  @moduledoc false
+  use BrandoAdmin, :context
+  use Brando.Query
+
+  import Ecto.Query
+
+  alias Brando.LockedTransferTest.Sheet
+
+  query :single, Sheet, do: fn query -> from(q in query) end
+
+  matches Sheet do
+    fn
+      {:id, id}, query -> from t in query, where: t.id == ^id
+    end
+  end
+
+  query :list, Sheet, do: fn query -> from(q in query) end
+
+  mutation :create, Sheet
+  mutation :update, Sheet
+end

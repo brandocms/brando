@@ -12,6 +12,8 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
 
   import Brando.ContentTransferFixtures
 
+  alias Brando.LockedProposalTest.{Note, Quote}
+
   @path "/admin/config/import-export"
 
   # The catalog lists every Blueprint with an identifier. A few test-only
@@ -380,6 +382,27 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
     [latest | _] = texts(view, ".transfer-history-row")
     assert latest =~ "Recovered"
     assert Process.alive?(view.pid)
+  end
+
+  # The bundle's row has another text, so it is a new one, and the locked input of the row
+  # that is there goes with it
+  test "somebody else's value that goes with a row is named before the import" do
+    editor = Brando.Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    quotes = [%Quote{text: "Kept", credit: "Bob"}, %Quote{text: "Stored", credit: "Ann"}]
+    note = Repo.insert!(%Note{title: "Noted", slug: "noted", subtitle: "S", year: 2020, status: :draft, quotes: quotes})
+    {:ok, _} = Brando.Content.create_identifier(Note, note)
+    {:ok, exported} = Brando.Content.Transfer.export([%{schema: Note, id: note.id}], editor, media: false)
+    row = ["entries", Access.at(0), "data", "owned", "quotes", Access.at(1), "attributes", "text"]
+    {:ok, binary} = Brando.Content.Transfer.Archive.export(put_in(exported.bundle, row, "Another"), exported.files)
+
+    view = build_conn() |> log_in_user(editor) |> open()
+    tab(view, "import")
+    import_bundle(view, binary, "note.zip")
+    change(view, "#transfer-entry-mappings", "Import action", "update")
+    [_none, destination] = option_texts(view, "#transfer-entry-mappings", "Destination entry")
+    change(view, "#transfer-entry-mappings", "Destination entry", {:option, destination})
+    assert texts(view, ".transfer-change-row [role=cell]") == ["Quotes, row 2 › Credit", "Ann", "—"]
+    refute apply_disabled?(view)
   end
 
   test "media replacements and moves stay in their block context", %{conn: conn, current_user: user} do

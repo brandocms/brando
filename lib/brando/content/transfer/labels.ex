@@ -2,6 +2,17 @@ defmodule Brando.Content.Transfer.Labels do
   @moduledoc false
   use Gettext, backend: Brando.Gettext
 
+  @doc "The label of a field, or of an input in a row: `{relation, number of the row, input}`."
+  def field({relation, nil, input}), do: "#{field(relation)} › #{field(input)}"
+
+  def field({relation, number, input}),
+    do:
+      dgettext("content_transfer", "%{list}, row %{number} › %{input}",
+        list: field(relation),
+        number: number,
+        input: field(input)
+      )
+
   def field(name), do: label(to_string(name))
 
   @doc """

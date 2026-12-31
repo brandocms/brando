@@ -109,6 +109,7 @@ defmodule Brando.Content.Transfer.Entries do
     entries =
       Enum.with_index(bundle["entries"], 1)
       |> Enum.map(fn {source, n} -> preview_entry(source, n, targets, actor) end)
+      |> Enum.map(&Map.put(&1, :recovery?, opts[:recovery] == true))
 
     bundled = bundled_bindings(bundle, entries, supplied, :preview)
     # Reused entries only provide an identity. Their incoming fields and media
@@ -294,7 +295,7 @@ defmodule Brando.Content.Transfer.Entries do
            %{
              item
              | params: params,
-               changes: changes(item, cs),
+               changes: changes(item, cs) ++ lost_values(cs, actor),
                status: Changeset.get_field(cs, :status),
                unique_keys: unique_keys(cs)
            }
@@ -372,6 +373,21 @@ defmodule Brando.Content.Transfer.Entries do
     end)
   end
 
+  # What anyone but a superuser can't put in the rows they import, and isn't in one of
+  # those: somebody else's value, by its row and its input
+  defp lost_values(cs, actor) do
+    for {field, value} <- if(Boundary.superuser?(actor), do: [], else: LockedFields.lost_values(cs)) do
+      before =
+        case value do
+          :secret -> dgettext("content_transfer", "Not shown")
+          {:record, id} -> "##{id}"
+          value -> Params.snapshot(value)
+        end
+
+      %{field: field, before: before, after: nil, incoming: nil}
+    end
+  end
+
   defp changeset!(item, params, actor) do
     cs = held_changeset(item, params, actor) |> Brando.Publisher.maybe_override_status()
 
@@ -397,10 +413,17 @@ defmodule Brando.Content.Transfer.Entries do
   # A bundle sets no field the forms lock for anyone but a superuser, on an
   # existing entry or a new one: those keep their value, or the input's default
   # or derived slug as a form's new entry has them. An image's `path` has neither,
-  # so a new image can't be created this way (dependencies upload its file).
-  defp held_changeset(%{entry: %schema{} = entry}, params, actor) do
+  # so a new image can't be created this way (dependencies upload its file). Nor does
+  # it in a row. An import that is undone gives the rows back as they were.
+  defp held_changeset(%{entry: %schema{} = entry} = item, params, actor) do
     cast = &Transfer.field_changeset(entry, &1, actor)
-    if Boundary.superuser?(actor), do: cast.(params), else: LockedFields.cast_held(params, schema, entry, cast)
+    rows = &(&1 |> LockedFields.identify_rows(schema, entry) |> LockedFields.hold_rows(schema, nil, entry))
+
+    cond do
+      Boundary.superuser?(actor) -> cast.(params)
+      item.recovery? -> LockedFields.cast_held(params, schema, entry, cast)
+      true -> params |> rows.() |> LockedFields.cast_held(schema, entry, cast)
+    end
   end
 
   # What `held_changeset/3` holds, on the relations claimed after the cast
@@ -409,9 +432,16 @@ defmodule Brando.Content.Transfer.Entries do
       node
     else
       held = schema |> LockedFields.held_keys(nil) |> Enum.map(&to_string/1)
-      Map.update(node, "references", %{}, &Map.drop(&1, held))
+
+      for {relation, input} <- LockedFields.held_in_rows(schema), reduce: without_references(node, held) do
+        node -> update_in(node, ["owned", relation], &without_references(&1, [input]))
+      end
     end
   end
+
+  defp without_references(rows, names) when is_list(rows), do: Enum.map(rows, &without_references(&1, names))
+  defp without_references(%{} = node, names), do: Map.update(node, "references", %{}, &Map.drop(&1, names))
+  defp without_references(nil, _names), do: nil
 
   @doc """
   Raise if a unique attribute of `cs` is already taken.
@@ -938,7 +968,7 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp recovery_plan!(bundle, targets, mappings, actor) do
-    plan = preview!(%{bundle: bundle, files: %{}}, targets, actor, dependencies: mappings)
+    plan = preview!(%{bundle: bundle, files: %{}}, targets, actor, dependencies: mappings, recovery: true)
 
     unless Transfer.applicable?(plan),
       do:

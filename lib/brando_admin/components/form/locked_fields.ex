@@ -24,9 +24,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   date, date-time or color input's.
 
   A writer past the form (a transfer bundle, a stored revision) holds the same
-  fields for anyone but a superuser (`held_keys/2`, `hold/3`). A stored revision
-  holds the locked inputs of the entry's rows too (`hold_rows/5`), and a content
-  proposal that sets one is refused (`written_rows/4`), and its added rows are held.
+  fields for anyone but a superuser (`held_keys/2`, `hold/3`), and the locked
+  inputs of the entry's rows (`hold_rows/5`). A bundle's rows are told by what is
+  in their other inputs (`identify_rows/3`). A content proposal that sets a locked
+  one is refused (`written_rows/4`), and its added rows are held.
 
   A locked `:slug` input whose value is empty is filled in from its source
   on the server (`derive_slugs/5`), as the browser's Slug hook fills in an
@@ -35,6 +36,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   alias Brando.Blueprint.Forms.Form
   alias Brando.Blueprint.Forms.Subform
+  alias Brando.Blueprint.Sensitive
+  alias Brando.HTML.Tree
   alias Brando.Trait.Creator
   alias BrandoAdmin.Components.Form.SlugHook
   alias Ecto.Changeset
@@ -201,6 +204,126 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         is_map_key(params, key),
         reduce: params do
       params -> Map.update!(params, key, &(&1 |> string_keys() |> lock_params(locked, entry, opts)))
+    end
+  end
+
+  @doc """
+  String-keyed `params` for `entry` whose rows have no ids, a transfer bundle's, with
+  the id of the stored row that each is: the first one left with the same in every input
+  that isn't locked. Any other is a new row. A relation of one record has that one.
+  """
+  @spec identify_rows(map(), module(), struct()) :: map()
+  def identify_rows(params, schema, entry) do
+    for %{subform: %{name: name}, related: related} = locked <- held_subforms(schema, nil),
+        rows = params[to_string(name)],
+        reduce: params do
+      params -> Map.put(params, to_string(name), identify(rows, Map.get(entry, name), open_keys(schema, locked), related))
+    end
+  end
+
+  defp identify(rows, stored, open, related) when is_list(rows) do
+    {rows, _left} =
+      Enum.map_reduce(rows, List.wrap(stored), fn row, left ->
+        case Enum.find(left, &same_params?(Map.take(row, open), &1)) do
+          nil -> {row, left}
+          stored -> {identify(row, stored, open, related), List.delete(left, stored)}
+        end
+      end)
+
+    rows
+  end
+
+  defp identify(row, %{__struct__: related} = stored, _open, related),
+    do: for(key <- related.__schema__(:primary_key), into: row, do: {to_string(key), Map.get(stored, key)})
+
+  defp identify(row, _stored, _open, _related), do: row
+
+  # The params of the inputs in these rows that some form offers
+  defp open_keys(schema, %{subform: %{name: name}, locked: locked, related: related}) do
+    locked = Enum.map(locked, & &1.name)
+
+    for form <- forms(schema),
+        %{name: ^name, sub_fields: inputs} <- inputs(form),
+        %{name: input} <- inputs,
+        input not in locked,
+        key <- Enum.uniq([input, row_key(related, input) || input]),
+        do: to_string(key)
+  end
+
+  # Whether the params of a row, or of what is in it, say what is stored
+  defp same_params?(%{} = params, %related{} = stored) do
+    keys = related.__schema__(:fields) ++ related.__schema__(:associations)
+
+    Enum.all?(params, fn {name, value} ->
+      case Enum.find(keys, &(to_string(&1) == name)) do
+        nil -> true
+        key -> same_param?(value, Map.get(stored, key), row_key(related, key) == key && related.__schema__(:type, key))
+      end
+    end)
+  end
+
+  defp same_params?(id, %{id: stored}), do: id == stored
+
+  defp same_param?(value, stored, type) when type not in [nil, false],
+    do: same_value?(type, without_addresses(value), without_addresses(stored))
+
+  defp same_param?(values, stored, _) when is_list(stored) do
+    values = List.wrap(values)
+
+    length(values) == length(stored) and
+      Enum.all?(Enum.zip(values, stored), fn {one, other} -> same_params?(one, other) end)
+  end
+
+  defp same_param?(value, nil, _), do: value in [nil, ""]
+  defp same_param?(value, stored, _), do: is_map(value) and same_params?(value, stored)
+
+  # A bundle has the text around a link to an entry written anew, with the address that
+  # the entry has now
+  defp without_addresses(%{} = texts) when not is_struct(texts),
+    do: Map.new(texts, fn {key, text} -> {key, without_addresses(text)} end)
+
+  defp without_addresses(text) when is_binary(text) do
+    if text =~ "data-identifier-id",
+      do: text |> Tree.parse_fragment() |> Tree.map(&without_address/1) |> Tree.to_html(),
+      else: text
+  end
+
+  defp without_addresses(value), do: value
+
+  defp without_address({tag, attributes, children}) do
+    linked? = List.keymember?(attributes, "data-identifier-id", 0)
+    {tag, if(linked?, do: List.keydelete(attributes, "href", 0), else: attributes), children}
+  end
+
+  defp without_address(node), do: node
+
+  @doc """
+  What is stored in the locked inputs of the rows that `changeset`, one of a writer past
+  the form, takes out of its entry: `{{relation, number of the row, input}, value}`, without
+  the number for a relation of one record. A value that an empty row has too is none, a
+  picked record is `{:record, id}`, and what may not be shown (`Brando.Blueprint.Sensitive`)
+  is `:secret`.
+  """
+  @spec lost_values(Changeset.t()) :: [{{atom(), pos_integer() | nil, atom()}, term()}]
+  def lost_values(%Changeset{data: %schema{} = entry} = changeset) do
+    written = Changeset.apply_changes(changeset)
+
+    for %{subform: %{name: name}, kind: kind, related: related, locked: inputs} <- held_subforms(schema, nil),
+        kept = for(%{__struct__: ^related} = row <- List.wrap(Map.get(written, name)), do: row_id(row, related)),
+        {%{__struct__: ^related} = row, number} <- entry |> Map.get(name) |> List.wrap() |> Enum.with_index(1),
+        row_id(row, related) not in kept,
+        %{name: input} <- inputs,
+        key = row_key(related, input) || input,
+        value <- [Map.get(row, key)],
+        value not in ["", [], Map.get(struct(related), key)],
+        do: {{name, if(kind == :many, do: number), input}, lost_value(value, input, key, related)}
+  end
+
+  defp lost_value(value, input, key, related) do
+    cond do
+      Sensitive.field?(related, key) -> :secret
+      key != input -> {:record, value}
+      true -> value
     end
   end
 

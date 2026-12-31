@@ -99,6 +99,11 @@ msgstr ""
 msgid "%{entry} became the source of synchronized translations after this import. Make them independent, or make one of them the source, before recovering."
 msgstr ""
 
+#: lib/brando/content/transfer/labels.ex
+#, elixir-autogen, elixir-format
+msgid "%{list}, row %{number} › %{input}"
+msgstr ""
+
 #: lib/brando/content/transfer/entries.ex
 #, elixir-autogen, elixir-format
 msgid "%{value1} is already in use. Update the matching entry or choose another value."
@@ -1182,6 +1187,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/content_transfer_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not recorded"
+msgstr ""
+
+#: lib/brando/content/transfer/entries.ex
+#, elixir-autogen, elixir-format
+msgid "Not shown"
 msgstr ""
 
 #: lib/brando_admin/live/sites/content_transfer_live.ex

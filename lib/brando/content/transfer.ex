@@ -612,7 +612,7 @@ defmodule Brando.Content.Transfer do
         Repo.preload(bindings[token], :gallery_objects).gallery_objects
         |> Enum.map(fn object -> object |> Params.snapshot() |> Map.take(~w(image_id video_id sequence config)) end)
       else
-        Enum.map(dep["objects"], &(Map.delete(&1, "key") |> Portable.decode_values(bindings)))
+        object_params(dep, bindings)
       end
 
     gallery =
@@ -707,19 +707,26 @@ defmodule Brando.Content.Transfer do
 
   @doc """
   Adds unsaved placeholder records with negative IDs for unbound media and gallery
-  dependencies, so a preview can validate blocks before anything is created.
+  dependencies, so a preview can validate blocks before anything is created. A
+  gallery's has the params of its pictures, which tell the row that it is in.
   """
   def preview_bindings(bundle, bindings) do
-    bundle["dependencies"]
-    |> Enum.with_index(1)
-    |> Enum.reduce(bindings, fn {{token, dep}, n}, acc ->
-      if Map.has_key?(acc, token) || dep["kind"] not in ~w(image file video gallery) do
-        acc
-      else
-        Map.put(acc, token, placeholder_record(dep, n))
-      end
-    end)
+    unbound =
+      for {{token, %{"kind" => kind} = dep}, n} <- Enum.with_index(bundle["dependencies"], 1),
+          kind in ~w(image file video gallery),
+          not is_map_key(bindings, token),
+          into: %{},
+          do: {token, placeholder_record(dep, n)}
+
+    bindings = Map.merge(unbound, bindings)
+
+    for {token, %Brando.Galleries.Gallery{}} <- unbound, reduce: bindings do
+      acc -> Map.update!(acc, token, &%{&1 | gallery_objects: object_params(bundle["dependencies"][token], bindings)})
+    end
   end
+
+  defp object_params(dep, bindings),
+    do: Enum.map(dep["objects"], &(Map.delete(&1, "key") |> Portable.decode_values(bindings)))
 
   defp placeholder_record(dep, n) do
     record = struct(Dependencies.schema!(dep["kind"]), id: -n)
