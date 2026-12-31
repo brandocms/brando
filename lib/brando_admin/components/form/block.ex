@@ -2158,7 +2158,8 @@ defmodule BrandoAdmin.Components.Form.Block do
   keeps their change.
 
   A form the page posted (`validate_block`) comes with `target:`, the input
-  the event names (`_target`), and `stamp:`, which input of the page it was.
+  the event names (`_target`), empty when that is nobody's edit, and `stamp:`, which
+  input of the page it was.
   Any other is one the page has yet to draw.
 
   Where the page was behind in what it posted, the form has that until the block field

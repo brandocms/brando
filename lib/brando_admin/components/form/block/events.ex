@@ -519,7 +519,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: params_target, stamp: SharedText.identity(event))
+    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: SharedText.identity(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_live_preview_block(whole?)
@@ -617,7 +617,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: params_target, stamp: SharedText.identity(event))
+    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: SharedText.identity(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_container(params_target)
@@ -819,9 +819,14 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp var_struct_to_map(var) when is_map(var), do: var
 
+  # What a page tells of by itself when a colleague's change reaches one of its hidden
+  # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input
+  defp edited(%{"_publish_input" => "true"}, _target), do: []
+  defp edited(_event, target), do: target
+
   # PublishInput echoes a server change that may have been superseded by
   # another pick or removal. Only a direct edit can override that choice.
-  defp media_target(%{"_publish_input" => "true"}), do: nil
+  defp media_target(%{"_publish_input" => _whose}), do: nil
   defp media_target(%{"_target" => ["entry_block", "block" | path]}), do: path
   defp media_target(%{"_target" => ["child_block" | path]}), do: path
   defp media_target(_event), do: nil

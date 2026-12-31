@@ -276,6 +276,24 @@ defmodule BrandoAdmin.BlockPageBehindTest do
     end
   end
 
+  # The hidden input of a select tells its form of a choice (`Brando.PublishInput`). When a
+  # colleague made it the form has it already, and they can have chosen again since.
+  test "a choice that the page tells of by itself is nobody's, and one that was made in it is its editor's", c do
+    {a, b} = editors(c)
+    set(b, :size, "100")
+    await(fn -> shown(a, [:size]) == %{size: "100"} end)
+    html = render(a)
+    set(b, :size, "50")
+    await(fn -> shown(a, [:size]) == %{size: "50"} end)
+    tells = &at_once(a, html, "card", [{:also, ["_publish_input"], &1}, {@inputs.size, "100"}])
+
+    tells.("true")
+    set(b, :note, "Bob")
+    agree([a, b], %{size: "50", note: "Bob"}, c)
+    tells.("picked")
+    agree([a, b], %{size: "100", note: "Bob"}, c)
+  end
+
   # The select of a template or a palette sets where it is from too, and tells of that first
   test "a palette, or a template, that is picked again after a colleague's is taken", c do
     [light, dark] = for key <- ~w(light dark), do: Factory.insert(:palette, key: key, name: key, creator_id: c.ann.id)
