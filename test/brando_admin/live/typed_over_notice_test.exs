@@ -582,7 +582,7 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     for uid <- ~w(one two), do: describe(c.b, uid, "Bob's #{uid}")
     settle(c.b)
 
-    a = c.conn |> open(c.article) |> stores_nothing()
+    a = storing_nothing(fn -> open(c.conn, c.article) end)
     title = input(html, "title", "Ann's", "Blocks")
     block = input(html, {"two", "description"}, "Ann's two", "")
     page_returns(a, html, "article_form", [title, input(html, "year", "1999", ""), block])
@@ -601,7 +601,8 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   end
 
   test "shows the text of a late page to copy when nothing of it can be stored", c do
-    stores_nothing(c.a)
+    kill_live(c.a)
+    c = %{c | a: storing_nothing(fn -> open(c.conn, c.article) end)}
     describe(c.a, "one", "Ann's")
     await(fn -> description(c.b, "one") == "Ann's" end)
     hold(c.a)

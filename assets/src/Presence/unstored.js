@@ -210,7 +210,8 @@ export default function unstored(main, number = counter()) {
       if (!at || at.list) continue
       const held = entries.get(at.key)
       const shown = drawn(el) ?? (el.type === 'hidden' ? valueOf(el) : undefined)
-      inputs.set(el.name, { name: at.name, rows: at.rows, was: held ? held.was : print(shown), ...sentOf(held) })
+      const was = held ? showed(el, held) : print(shown)
+      inputs.set(el.name, { name: at.name, rows: at.rows, was, ...sentOf(sentSince(held, was)) })
     }
     return [...inputs.values()]
   }
@@ -218,6 +219,9 @@ export default function unstored(main, number = counter()) {
   // What the page has sent of an input and has had no answer about, with the stamp of
   // each. The server knows which of it was taken: that is no colleague's.
   const sentOf = held => held?.pushed.length ? { pushed: [...held.pushed] } : {}
+
+  // What was sent before the server drew something else is no longer what it showed
+  const sentSince = (held, was) => held && same(held.was, was) ? held : null
 
   // The server can draw it back, before it says that it's stored
   const goes = (entry, push) => {
@@ -289,7 +293,8 @@ export default function unstored(main, number = counter()) {
         ...(list ? { list, ...rowsOfList } : before !== undefined && { was: before }),
         ...(change === 'drop' && takesOut && { holds: was?.holds ?? rowOf(input) }),
       }
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed: was?.pushed ?? [] })
+      const pushed = (list ? was : sentSince(was, before))?.pushed ?? []
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`

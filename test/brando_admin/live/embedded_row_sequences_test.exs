@@ -1322,7 +1322,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       page = render(b)
       kill_live(b)
       for {index, heading} <- [{0, "One by A"}, {1, "Two by A"}], do: change(a, heading(index), heading)
-      b = c.conns.b |> open(c.entry) |> stores_nothing()
+      b = storing_nothing(fn -> open(c.conns.b, c.entry) end)
       returns(b, page, [{0, "heading", "One offline", "One"}, drop: 1])
       assert headings(b) == ["One by A", "Two by A", "Three"]
 

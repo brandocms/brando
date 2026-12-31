@@ -150,6 +150,31 @@ test('an input says what the page has sent from it without an answer, each time 
   assert.deepEqual(buffer.again().inputs.map(({ pushed }) => pushed), [undefined, undefined])
 })
 
+test('what was sent before a colleague was drawn there is no longer what an input showed', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  const label = of(0, 'page[links][0][label]', 'Drawn')
+  const sent = (value, stamp) => {
+    label.value = value
+    buffer.typed(label, stamp)
+    buffer.sent(buffer.number(), { form: main })
+  }
+  const says = input => ({ was: input.was, pushed: input.pushed })
+
+  sent('A', 's:1')
+  label.value = label.defaultValue = 'B'
+  label.value = 'BC'
+  buffer.typed(label, 's:2')
+  assert.deepEqual(says(buffer.again().inputs[0]), { was: 'B', pushed: undefined })
+
+  sent('BCD', 's:3')
+  label.value = label.defaultValue = 'C'
+  buffer.typed(of(0, 'page[drop_links_ids][]', '0', { type: 'button' }), 's:4')
+  const { holds } = buffer.again().inputs.find(({ holds }) => holds)
+  assert.deepEqual(says(holds[0]), { was: 'C', pushed: undefined })
+})
+
 test('an input says so much of what was sent from it, and no more', () => {
   const main = form()
   const buffer = unstored(() => main)

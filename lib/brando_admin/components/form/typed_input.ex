@@ -104,12 +104,14 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   what it sent (`:pushed`) that was taken, which its editor had before them without the
   page hearing of it, or else what the server had drawn (`:was`). `had` gives the number
   of the last input that was taken of a page. Without it, where no draft says so, it can
-  be any of them.
+  be either what was drawn or the last it sent.
   """
   @spec shown(map(), (String.t() -> non_neg_integer()) | nil) :: [term()]
+  def shown(%{was: was, pushed: pushed}, nil), do: [was | for({_stamp, value} <- Enum.take(pushed, -1), do: value)]
+
   def shown(%{was: was, pushed: pushed}, had) do
-    taken = for {%{stream: page, sequence: number}, value} <- pushed, is_nil(had) or number <= had.(page), do: value
-    if had, do: [List.last(taken, was)], else: [was | taken]
+    taken = for {%{stream: page, sequence: number}, value} <- pushed, number <= had.(page), do: value
+    [List.last(taken, was)]
   end
 
   @doc """

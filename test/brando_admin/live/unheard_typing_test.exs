@@ -73,9 +73,9 @@ defmodule BrandoAdmin.UnheardTypingTest do
 
   # The page that had `html` is back, with `value` typed in it as its input `number`,
   # and what it had `sent` from there before
-  defp back(c, html, {number, value}, sent, prepare \\ & &1) do
-    a = open(c.conn, c.article)
-    prepare.(a)
+  defp back(c, html, typed, sent), do: c.conn |> open(c.article) |> brings(c, html, typed, sent)
+
+  defp brings(a, c, html, {number, value}, sent) do
     opts = [was: c.was, stamp: stamp(c, number), pushed: for({number, value} <- sent, do: {stamp(c, number), value})]
     page_returns(a, html, "article_form", [typed(html, c.place, value, opts)])
     settle(a)
@@ -184,17 +184,22 @@ defmodule BrandoAdmin.UnheardTypingTest do
         end
       end
 
-      for {theirs, now} <- [{nil, "Ann's text"}, {"Bob's", "Bob's"}] do
+      # Nothing says which of it arrived. A colleague can have gone back to the first.
+      for {theirs, now} <- [{nil, "Ann's text"}, {"Bob's", "Bob's"}, {"Ann", "Ann"}] do
         test "#{now} is there where nothing is stored of what is typed, and a colleague typed #{inspect(theirs)}", c do
-          stores_nothing(c.a)
-          type(c.a, c.place, "Ann", stamp(c, 1))
-          await(fn -> shown(c.b, c.place) == "Ann" end)
-          html = gone(c.a)
+          kill_live(c.a)
+          opened = fn c -> storing_nothing(fn -> open(c.conn, c.article) end) end
+          a = opened.(c)
+          type(a, c.place, "Ann", stamp(c, 1))
+          type(a, c.place, "Ann's", stamp(c, 2))
+          await(fn -> shown(c.b, c.place) == "Ann's" end)
+          html = gone(a)
           if unquote(theirs), do: type(c.b, c.place, unquote(theirs))
           c = saved(c)
 
-          a = back(c, html, {2, "Ann's text"}, [{1, "Ann"}], &stores_nothing/1)
+          a = brings(opened.(c), c, html, {3, "Ann's text"}, [{1, "Ann"}, {2, "Ann's"}])
           both_show(c, a, unquote(now))
+          assert has_element?(a, "[data-testid=late-text]") == unquote(theirs != nil)
         end
       end
     end

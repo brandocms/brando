@@ -843,16 +843,27 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
-  Has the form of `view` store no drafts, as that of an entry whose key isn't a
+  The pages that `fun` opens store no drafts, as those of an entry whose key isn't a
   number, or on a site without an environment.
   """
-  def stores_nothing(view) do
-    :sys.replace_state(view.pid, fn state ->
-      Process.put({BrandoAdmin.Components.Form.SharedText, :content, Brando.Drafts.scope()}, :error)
-      state
-    end)
+  def storing_nothing(fun) do
+    {test, handler, scope} = {self(), make_ref(), Brando.Drafts.scope()}
 
-    view
+    :telemetry.attach(
+      handler,
+      [:phoenix, :live_view, :mount, :start],
+      fn _event, _took, _view, _config ->
+        if test in Process.get(:"$callers", []),
+          do: Process.put({BrandoAdmin.Components.Form.SharedText, :content, scope}, :error)
+      end,
+      nil
+    )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(handler)
+    end
   end
 
   @doc """
