@@ -228,7 +228,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   @doc "Names this form's draft and the working copy it shows to the page, which says it when it is back: `returned/2`."
   def token(%{assigns: assigns} = socket) do
     draft = SharedText.draft(socket)
-    copy = if id = SharedText.copy_id(socket), do: {id, assigns.working_copy}
+    copy = if id = SharedText.copy_name(socket), do: {id, assigns.working_copy}
 
     if draft || copy,
       do: Phoenix.Token.sign(Brando.endpoint(), "entry draft", {account(assigns), draft[:id], content(socket), copy})
@@ -266,7 +266,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   the same working copy, which can go on in another session by now.
   """
   def shows?(socket, token) do
-    copy = SharedText.copy_id(socket)
+    copy = SharedText.copy_name(socket)
 
     case named(socket, token) do
       nil -> is_nil(copy)
@@ -284,7 +284,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp not_shown(_socket, nil), do: nil
-  defp not_shown(socket, {copy, _revision}), do: if(copy != SharedText.copy_id(socket), do: copy)
+  defp not_shown(socket, {copy, _revision}), do: if(copy != SharedText.copy_name(socket), do: copy)
 
   # The revision a page had open as a working copy
   defp revision(socket, token) do
@@ -362,7 +362,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   A working copy goes on as it was, whatever others have done in the entry: its
   save replaces that anyway, as it would have if the page had never been away.
   """
-  def unasked(_socket, %RecoveryDraft{payload: %{"working_copy" => %{}}} = draft),
+  def unasked(_socket, %RecoveryDraft{copy_id: id} = draft) when id != nil,
     do: %{draft | edits: Enum.reject(draft.edits, & &1.possibly_saved)}
 
   def unasked(%{assigns: %{entry: entry}} = socket, %RecoveryDraft{edits: edits} = draft) do
@@ -747,6 +747,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           nil -> header
         end
 
+      # Not of the working copy the form shows: nothing goes on in it from there
+      header = %{header | copy_id: nil}
       id = Ecto.UUID.generate()
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
@@ -801,6 +803,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     cond do
       Drafts.content_replaced?(refused) -> :content_replaced
       saved_id -> {:already_saved, saved_id}
+      Drafts.copy_over?(refused) -> :copy_over
       mutation_type == :create -> Drafts.clear_reserved_id(refused)
       true -> refused
     end

@@ -24836,6 +24836,12 @@ msgstr ""
 msgid "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself."
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
+msgstr ""
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format

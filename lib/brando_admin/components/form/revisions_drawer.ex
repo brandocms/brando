@@ -546,6 +546,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
 
     case restore(socket, revision_number) do
       {:ok, new_entry} ->
+        SharedText.copy_over(socket.assigns.form_id)
+
         send_update(BrandoAdmin.Components.Form,
           id: socket.assigns.form_id,
           action: :update_entry_hard_reset,
@@ -562,6 +564,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
          |> load_activity()}
 
       {:error, reason} ->
+        if reason == :copy_over,
+          do: send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "copy_over")
+
         {:noreply, alert_error(socket, activation_error(socket, reason))}
     end
   end
@@ -584,7 +589,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
       revision_number,
       socket.assigns.current_user,
       form: socket.assigns.form_blueprint,
-      replaced: SharedText.replaced_by(socket.assigns.form_id)
+      copy: SharedText.shown_copy(socket.assigns.form_id)
     )
   rescue
     error in Postgrex.Error ->
@@ -621,6 +626,12 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     do:
       gettext(
         "Another change to the same content was saved at the same moment, and the revision was not activated. Activate it again."
+      )
+
+  defp activation_error(_socket, :copy_over),
+    do:
+      gettext(
+        "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
       )
 
   defp activation_error(_socket, {:module_in_trash, refusal}),

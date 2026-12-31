@@ -74,9 +74,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
 - A new entry and a revision's working copy are in a session of their own
   (`:private_session`): ask `SharedText.session_ref/1` for the form's session
   and `SharedText.copy?/1` for whether the others see what it shows, never
-  `EditSession.ref_for/1` or `:working_copy`. A copy keeps which operations of
-  the entry's session it replaced (`:replaced`), without those in what it leaves
-  as the entry has it. `EntryDocument.says?/2` tells for the address of each: in
+  `EditSession.ref_for/1` or `:working_copy`. The entry's session notes which of its
+  operations a copy replaces, without those in what it leaves
+  as the entry has it (`EditSession.Replaced`). `EntryDocument.says?/2` tells for the address of each: in
   the fields and rows from the params that restore the revision
   (`Revisions.restore_params/4`, which leaves out what is locked, the expiry and so
   on, so drop a key there and nothing else has to know), in a block from the
@@ -90,8 +90,14 @@ area in [the section map](form-map.md) and grep for the names it lists.
   leaves) and out of it together (`leave_copy/1`, which reads the entry again).
   Never send one of them alone, or typing in the other goes to the live entry. A
   copy's session hears of no save: its form passes them on
-  (`SharedText.follow_saves/1`). One that is saved is over for every process that
-  shows it (`EditSession.copy_saved/1`).
+  (`SharedText.follow_saves/1`).
+- A working copy is written over the entry once. Its ID (`:copy_id`) is in its drafts
+  (`RecoveryDraft.copy_id`), and goes on when it is opened again from one. The save, or
+  the activation of a revision from it, ends it in its own transaction
+  (`Drafts.end_copy/1`): the receipt it leaves refuses another (`:copy_over`), and
+  decides what a write that comes late is of, the entry's after a save and nothing
+  after an activation. The processes that show it are told (`EditSession.copy_saved/1`),
+  but never rely on that message.
 - A block field without a session (`edit_session: :failed`) takes nothing, is
   inert, and stops a save. It tries again when something is to go in it or it is to
   be saved (`BlockField.open_again/1`). The form acknowledges no push of its blocks

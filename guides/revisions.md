@@ -28,14 +28,18 @@ Revision operations run in the entry's environment and obey the entry's
    changes there were when you opened it, and keeps what others have changed since.
    What they save meanwhile shows in your working copy too, wherever the revision
    has the same as the entry had: the blocks they add, move or remove, and their text.
-   If the server restarts while the working copy is open, the unsaved block changes
-   that other editors' open pages send again are kept as well.
+   If the server restarts while the working copy is open, nothing unsaved in the entry
+   is discarded: what others have changed stays, and what you had changed too.
    A field, a list or a block field the content type got after the revision was stored shows
    what the entry has now, and **History** names those fields. A field that a list's rows, or the blocks,
    got since stays as it is too, without being named, and so do the expiry date and what is locked for you.
    Unsaved changes in all of these, yours and others', aren't discarded: they are back in the editor once
    the working copy is saved or activated. A row, or a text or variable in a block, that the revision
    doesn't have is taken out, with what was unsaved in it.
+   A working copy is saved over the entry once. When it is saved in another tab, or a
+   revision is activated from it there, this tab shows the entry instead, and a save
+   from it is refused. What you typed after a save is on offer as a recovery copy;
+   activating a revision discards what was in the working copy.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.

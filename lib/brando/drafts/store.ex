@@ -6,8 +6,8 @@ defmodule Brando.Drafts.Store do
   form of one entry and one session, with a row per address holding its
   latest value (`Brando.Drafts.RecoveryEdit`). `store/1` writes them, `take/2`
   hands a draft to the session that restores it, `settle/2` and `discard/1`
-  close it, and `offers/2` lists what an account can come back to. `collect/2`
-  and `first_save/2` are the parts a save does in its own transaction.
+  close it, and `offers/2` lists what an account can come back to. `collect/2`,
+  `first_save/2` and `end_copy/2` are the parts a save does in its own transaction.
 
   ## Late writes
 
@@ -36,6 +36,7 @@ defmodule Brando.Drafts.Store do
   alias Brando.Drafts.Access
   alias Brando.Drafts.RecoveryDraft
   alias Brando.Drafts.RecoveryEdit
+  alias Brando.EditSession.Recovery
   alias Brando.Repo
   alias Brando.Tenant.Registry
   alias Brando.Users.User
@@ -67,7 +68,8 @@ defmodule Brando.Drafts.Store do
   @typedoc """
   Why nothing was stored: another session has the draft, or has saved the new
   entry it was offered for (`:taken`), it is closed, its entry, owner or
-  content is gone, or the database failed. `:not_moved` names a draft in
+  content is gone, its working copy was activated (`:copy_over`), or the
+  database failed. `:not_moved` names a draft in
   `moved` that this session no longer has, and why: its own edits can be
   stored without that move. `:unstorable` names the addresses with a value the
   database can't hold, such as a null character: the others can be stored.
@@ -78,6 +80,7 @@ defmodule Brando.Drafts.Store do
           | :entry_deleted
           | :owner_deleted
           | :content_replaced
+          | :copy_over
           | :failed
           | {:not_moved, Ecto.UUID.t(), :taken | :closed}
           | {:unstorable, [[String.t()]]}
@@ -187,7 +190,13 @@ defmodule Brando.Drafts.Store do
     unless hold_entry(schema(draft), draft.entry_id, :share, draft.scope), do: Repo.rollback(:entry_deleted)
     unless review_only?, do: hold_content!(draft)
     hold_owner!(draft)
-    draft
+
+    # Its working copy can have ended since the flush was collected
+    case ended(draft) do
+      nil -> draft
+      :settled -> %{draft | copy_id: nil}
+      :discarded -> Repo.rollback(:copy_over)
+    end
   end
 
   defp schema(%{entry_type: type}), do: String.to_existing_atom(type)
@@ -308,7 +317,7 @@ defmodule Brando.Drafts.Store do
       struct!(
         RecoveryDraft,
         draft
-        |> Map.take(@belongs ++ [:id, :entry_id, :writer, :payload, :payload_operation])
+        |> Map.take(@belongs ++ [:id, :entry_id, :copy_id, :writer, :payload, :payload_operation])
         |> Map.put(:creation_id, creation_id)
       ),
       @no_log
@@ -441,7 +450,8 @@ defmodule Brando.Drafts.Store do
   # must find it closed
   defp close(id, status) do
     empty(from(e in RecoveryEdit, where: e.draft_id == ^id and not is_nil(e.value)))
-    update_header(id, status: status, closed_at: DateTime.utc_now(), payload: %{})
+    # With one it would say that its working copy has ended
+    update_header(id, status: status, closed_at: DateTime.utc_now(), payload: %{}, copy_id: nil)
     status
   end
 
@@ -685,24 +695,77 @@ defmodule Brando.Drafts.Store do
   On other content than the form was opened on (each draft's `content_id`)
   the save is refused, with a changeset that `content_replaced?/1`. Name the
   saving account's draft also when nothing of it was collected.
+
+  The save of a working copy ends it (`end_copy/2`), also one that changes
+  nothing in the entry. One that is over is refused: `copy_over?/1`.
   """
   @spec collect(Changeset.t(), [flush()]) :: Changeset.t()
   def collect(changeset, []), do: changeset
 
   def collect(changeset, flushes) do
+    copy = Enum.find_value(flushes, &(&1.draft.copy_id && &1.draft))
+    # Without changes an update has no transaction of its own to end it in
+    changeset = if copy, do: %{changeset | repo_opts: [force: true] ++ changeset.repo_opts}, else: changeset
+
     Changeset.prepare_changes(changeset, fn %{data: %schema{id: id}} = changeset ->
       # Before the drafts, as a flush does. The update that follows can need
       # this lock (a changed slug), and would wait for a flush waiting for us.
       hold_entry(schema, id, :update, Brando.Drafts.scope())
 
-      if Enum.all?(flushes, &hold_content(&1.draft)) do
-        mark_collected(id, flushes)
-        changeset
-      else
-        refuse_replaced(changeset)
+      cond do
+        not Enum.all?(flushes, &hold_content(&1.draft)) ->
+          refuse_replaced(changeset)
+
+        copy && end_copy(copy, :settled) != :ok ->
+          Changeset.add_error(changeset, :id, "is a working copy that is over", validation: :copy_over)
+
+        true ->
+          mark_collected(id, flushes)
+          changeset
       end
     end)
   end
+
+  @doc """
+  Ends the working copy `draft` is of, `draft.copy_id`, for its owner, in the
+  transaction that writes it over the entry and holds the entry's row. Whoever comes
+  after finds the receipt: `{:error, :copy_over}`.
+
+  What a save didn't take is unsaved work on the entry from then on (`:settled`).
+  Activating a revision from the copy puts away all that is in it (`:discarded`).
+  One of an entry that has no drafts, as its key isn't a number, leaves no receipt.
+  """
+  @spec end_copy(RecoveryDraft.t(), :settled | :discarded) :: :ok | {:error, :copy_over}
+  def end_copy(draft, status \\ :discarded)
+  def end_copy(%RecoveryDraft{entry_id: nil}, _status), do: :ok
+
+  def end_copy(%RecoveryDraft{copy_id: id} = draft, status) when id != nil do
+    if ended(draft), do: {:error, :copy_over}, else: write_end(draft, status)
+  end
+
+  defp write_end(draft, status) do
+    hold_entry(User, draft.owner_id, :share, "public")
+    open = Repo.all(from(d in RecoveryDraft, where: ^of_copy(draft), where: d.status == :open, select: d.id), @no_log)
+    lock_headers([draft.id | open])
+    # The revision's own fields are in the entry now
+    empty(from(e in RecoveryEdit, where: e.draft_id in ^open and e.address == ^Recovery.revised_address()))
+    Repo.update_all(from(d in RecoveryDraft, where: d.id in ^open), [set: [copy_id: nil]], @no_log)
+    Enum.each(open, if(status == :settled, do: &close_if_empty(&1, status), else: &close(&1, status)))
+    insert_closed!(draft, status)
+    :ok
+  end
+
+  # How the working copy that `draft` is of has ended, by its receipt
+  defp ended(%{copy_id: nil}), do: nil
+
+  defp ended(draft),
+    do:
+      Repo.one(
+        from(d in RecoveryDraft, where: ^of_copy(draft), where: d.status != :open, select: d.status),
+        @no_log
+      )
+
+  defp of_copy(draft), do: draft |> Map.take([:owner_id, :scope, :entry_type, :entry_id, :copy_id]) |> Map.to_list()
 
   defp refuse_replaced(changeset),
     do: Changeset.add_error(changeset, :id, "belongs to content that was replaced", validation: :content_replaced)
@@ -712,6 +775,10 @@ defmodule Brando.Drafts.Store do
   def content_replaced?(%Changeset{errors: errors}) do
     match?({_message, [validation: :content_replaced]}, errors[:id])
   end
+
+  @doc "Whether a save was refused because it is of a working copy that has been saved or activated from (`end_copy/2`)."
+  @spec copy_over?(Changeset.t()) :: boolean()
+  def copy_over?(%Changeset{errors: errors}), do: match?({_message, [validation: :copy_over]}, errors[:id])
 
   defp mark_collected(entry_id, flushes) do
     flushes = Enum.reject(flushes, &((&1[:edits] || []) == []))
@@ -734,7 +801,9 @@ defmodule Brando.Drafts.Store do
        when status in [:open, :settled],
        do: id
 
-  defp marked_header(nil, draft, owners), do: if(draft.owner_id in owners, do: insert_closed!(draft))
+  defp marked_header(nil, draft, owners),
+    do: if(draft.owner_id in owners, do: insert_closed!(%{draft | copy_id: nil}))
+
   defp marked_header(_closed_or_taken, _draft, _owners), do: nil
 
   # An edit that has not arrived has a row of its own, below every operation
@@ -847,9 +916,9 @@ defmodule Brando.Drafts.Store do
   end
 
   # What a save says of a draft that is not stored, for its first write to find
-  defp insert_closed!(draft) do
-    header = Map.take(draft, @belongs ++ [:entry_id, :creation_id, :writer])
-    closed = %{id: Ecto.UUID.generate(), next_id: draft.id, status: :settled, closed_at: DateTime.utc_now()}
+  defp insert_closed!(draft, status \\ :settled) do
+    header = Map.take(draft, @belongs ++ [:entry_id, :creation_id, :copy_id, :writer])
+    closed = %{id: Ecto.UUID.generate(), next_id: draft.id, status: status, closed_at: DateTime.utc_now()}
     Repo.insert!(struct!(RecoveryDraft, Map.merge(header, closed)), @no_log).id
   end
 

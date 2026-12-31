@@ -422,6 +422,85 @@ defmodule Brando.Drafts.StoreTest do
     end
   end
 
+  describe "a working copy" do
+    setup c do
+      copy = %{c.draft | copy_id: Ecto.UUID.generate()}
+      {:ok, copy: copy, elsewhere: %{draft(c.page, c.owner) | copy_id: copy.copy_id}}
+    end
+
+    defp save(c, copy, edits, changes \\ [title: "A"]),
+      do: c.page |> Ecto.Changeset.change(changes) |> Drafts.collect([flush(copy, edits)]) |> Repo.update()
+
+    defp activate(copy), do: Repo.transaction(fn -> Drafts.end_copy(copy) end) |> elem(1)
+
+    test "is saved once, and what the save didn't take is the entry's", c do
+      theirs = %{draft(c.page, c.other) | copy_id: c.copy.copy_id}
+      # Of a copy that has nothing but what is locked for its editor
+      revised = %{draft(c.page, c.owner) | copy_id: c.copy.copy_id}
+      store(revised, [edit("fields", ["featured"], 1, address: Brando.EditSession.Recovery.revised_address())])
+      store(c.copy, [edit("title", "A", 1), edit("subtitle", "Not in the save", 2)])
+      for draft <- [c.elsewhere, theirs], do: store(draft, [edit("title", "B", 1)])
+
+      assert {:ok, _} = save(c, c.copy, [settled("title", 1)])
+      assert {:error, refused} = save(c, %{c.elsewhere | writer: c.copy.writer}, [settled("title", 1)], title: "B")
+      assert Drafts.copy_over?(refused)
+      assert Repo.reload!(c.page).title == "A"
+
+      for draft <- [c.copy, c.elsewhere], do: assert(%{status: :open, copy_id: nil} = header(draft))
+      assert header(revised).status == :settled
+      assert row(c.copy, "title").collected == 1
+      # Whoever else has the link has a copy of their own
+      assert header(theirs).copy_id == c.copy.copy_id
+      assert {:ok, _} = save(c, theirs, [], title: "B")
+
+      # Its session writes on, also what it had not stored yet
+      assert {:ok, :open} = store(c.copy, [edit("subtitle", "More", 3)])
+      late = %{c.copy | id: Ecto.UUID.generate()}
+      assert {:ok, :open} = store(late, [edit("uri", "typed-since", 4)])
+      assert header(late).copy_id == nil
+    end
+
+    test "is over for good when it is activated, with what was in it", c do
+      store(c.copy, [edit("title", "A", 1)])
+      store(c.elsewhere, [edit("title", "B", 1)])
+      assert :ok = activate(c.copy)
+      for draft <- [c.copy, c.elsewhere], do: assert(header(draft).status == :discarded)
+      assert Drafts.Store.offers(identity(c.copy)) == []
+
+      # What was typed just before is no work on the entry
+      for draft <- [c.copy, %{c.copy | id: Ecto.UUID.generate()}],
+          do: assert({:error, :copy_over} = store(draft, [edit("title", "Late", 2)]))
+
+      assert {:error, refused} = save(c, c.copy, [])
+      assert Drafts.copy_over?(refused)
+      assert activate(c.copy) == {:error, :copy_over}
+    end
+
+    test "is over with a save that changes nothing, and before anything is stored", c do
+      assert {:ok, _} = save(c, c.copy, [], [])
+      assert {:error, refused} = save(c, c.copy, [])
+      assert Drafts.copy_over?(refused)
+    end
+
+    test "is open when its save fails, and when all that was typed in it is taken back", c do
+      store(c.copy, [edit("title", "A", 1)])
+      store(c.copy, [settled("title", 1)])
+      assert %{status: :settled, copy_id: nil} = header(c.copy)
+
+      refuse = &Ecto.Changeset.prepare_changes(&1, fn changeset -> Ecto.Changeset.add_error(changeset, :title, "no") end)
+      failed = c.page |> Ecto.Changeset.change(title: "A") |> refuse.() |> Drafts.collect([flush(c.copy, [])])
+      assert {:error, refused} = Repo.update(failed)
+      refute Drafts.copy_over?(refused)
+      assert {:ok, _} = save(c, c.copy, [])
+    end
+
+    test "isn't over by the same name in another entry", c do
+      assert {:ok, _} = save(c, c.copy, [])
+      page = Factory.insert(:page)
+      assert {:ok, _} = save(%{c | page: page}, %{draft(page, c.owner) | copy_id: c.copy.copy_id}, [])
+    end
+  end
+
   defp new_article(owner) do
     params = %{title: "New", slug: "new-#{System.unique_integer([:positive])}", language: "en", status: "draft"}
     Article.changeset(%Article{}, params, owner)

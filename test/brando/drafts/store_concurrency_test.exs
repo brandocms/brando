@@ -256,6 +256,30 @@ defmodule Brando.Drafts.StoreConcurrencyTest do
       assert %{operation: 2, collected: nil} = row(c.draft, "title")
     end
 
+    for way <- [:saved, :activated] do
+      test "of two that end a working copy the second waits and is refused, when it is #{way}", c do
+        copy = %{c.draft | copy_id: Ecto.UUID.generate()}
+        first = hold(fn -> update(c, [flush(copy, [])]) end)
+
+        second =
+          waiter(fn ->
+            if unquote(way) == :saved,
+              do: update(c, [flush(copy, [])]),
+              else:
+                Repo.transaction(fn ->
+                  Drafts.Store.hold_entry(Page, c.page.id, :update, copy.scope) && Drafts.end_copy(copy)
+                end)
+          end)
+
+        assert {:ok, _} = commit(first)
+
+        case Task.await(second) do
+          {:error, refused} -> assert Drafts.copy_over?(refused)
+          {:ok, ended} -> assert ended == {:error, :copy_over}
+        end
+      end
+    end
+
     test "the save waits for the write before it marks what it collected", c do
       store(c.draft, [edit("title", "First", 1)])
       write = hold(fn -> store(c.draft, [edit("title", "Collected", 2)]) end)
