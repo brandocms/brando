@@ -782,18 +782,31 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert unsaved(a) == %{}
   end
 
-  # Nobody can wait for a turn to write an entry that isn't stored yet
-  test "the first save of a new entry leaves nothing unsaved, of its rows either", c do
-    a = open_form(c.current_user, "/admin/articles/create", "article")
+  # The session writes what it is given within a second. A save before that has
+  # to tell it what is saved, or the draft it was restored from keeps it.
+  test "a new entry restored from a draft and saved at once leaves nothing on offer, of its rows either", c do
+    new = fn ->
+      a = open_form(c.current_user, "/admin/articles/create", "article")
+      update = &Phoenix.LiveView.send_update(a.view.pid, Form, Keyword.put(&1, :id, "article_form"))
+      update.(action: :update_changeset, changeset: Changeset.put_change(assigns(a).form.source, :status, :draft))
+      settle(a.view)
+      {a, update, EditSession.whereis(EditSession.ref(Article, "new-#{assigns(a).creation_id}"))}
+    end
+
+    {a, update, _} = new.()
     type(a, "title", "New article", put_in(params(a), ~w(article slug), "new-article"))
-    update = &Phoenix.LiveView.send_update(a.view.pid, Form, Keyword.put(&1, :id, "article_form"))
-    update.(action: :update_changeset, changeset: Changeset.put_change(assigns(a).form.source, :status, :draft))
     update.(event: "append_embed", field: :quotes, attrs: %{text: "First"})
     settle(a.view)
-    assert {["title"], %{"title" => "New article"}} in unsaved(a)
-    assert %{"text" => "First"} in Map.values(unsaved(a))
+    [draft] = drafts(c.current_user)
+    assert {["title"], %{"title" => "New article"}} in edits(draft)
+    kill_live(a.view)
+
+    {a, _, session} = new.()
+    :sys.replace_state(session, &put_in(&1.recovery.started_at, System.monotonic_time(:millisecond) + 60_000))
+    render_hook(a.target, "draft_restore", %{"id" => draft.id})
+    shows(a, "title", "New article")
     save(a)
-    assert [%{text: "First"}] = Repo.reload!(assigns(a).entry).quotes
+    assert %{title: "New article", quotes: [%{text: "First"}]} = Repo.reload!(assigns(a).entry)
     assert unsaved(a) == %{}
   end
 
