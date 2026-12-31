@@ -82,12 +82,25 @@ defmodule Brando.LockedProposalTest.Note do
             cardinality :many
 
             input :text, :text
+            input :term, :text
             input :source, :text, readonly: :unless_superuser
           end
         end
       end
     end
   end
+end
+
+defmodule Brando.LockedProposalTest.Term do
+  @moduledoc false
+  # Kept as it is written, and the same in small letters
+  use Ecto.Type
+
+  def type, do: :string
+  def cast(value), do: Ecto.Type.cast(:string, value)
+  def load(value), do: {:ok, value}
+  def dump(value), do: {:ok, value}
+  def equal?(one, other), do: String.downcase(one || "") == String.downcase(other || "")
 end
 
 defmodule Brando.LockedProposalTest.Quote do
@@ -111,6 +124,7 @@ defmodule Brando.LockedProposalTest.Quote do
     attribute :note, :string
     attribute :tags, {:array, :string}
     attribute :source, :string
+    attribute :term, Brando.LockedProposalTest.Term
   end
 end
 

@@ -223,12 +223,25 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
+  # What each row says is read once, and looked up
   defp identify(rows, stored, open, related) when is_list(rows) do
+    said = Enum.map(rows, &Map.take(&1, open))
+    fields = fields_in(said, related)
+
+    left =
+      stored
+      |> List.wrap()
+      |> Enum.map(&{&1, comparable(&1, fields)})
+      |> Enum.group_by(fn {_row, {key, _asked}} -> key end)
+
     {rows, _left} =
-      Enum.map_reduce(rows, List.wrap(stored), fn row, left ->
-        case Enum.find(left, &same_params?(Map.take(row, open), &1)) do
+      Enum.map_reduce(Enum.zip(rows, said), left, fn {row, said}, left ->
+        {key, asked} = comparable(said, fields)
+        alike = Map.get(left, key, [])
+
+        case Enum.find(alike, fn {_stored, {_key, other}} -> same_values?(asked, other) end) do
           nil -> {row, left}
-          stored -> {identify(row, stored, open, related), List.delete(left, stored)}
+          {stored, _} = found -> {identify(row, stored, open, related), Map.put(left, key, List.delete(alike, found))}
         end
       end)
 
@@ -252,32 +265,61 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         do: to_string(key)
   end
 
-  # Whether the params of a row, or of what is in it, say what is stored
-  defp same_params?(%{} = params, %related{} = stored) do
+  # The fields that the params of rows have: each with its type, or with the fields in it
+  # for a gallery, a record or a list of them
+  defp fields_in(rows, related) do
     keys = related.__schema__(:fields) ++ related.__schema__(:associations)
+    names = rows |> Enum.filter(&is_map/1) |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
 
-    Enum.all?(params, fn {name, value} ->
-      case Enum.find(keys, &(to_string(&1) == name)) do
-        nil -> true
-        key -> same_param?(value, Map.get(stored, key), row_key(related, key) == key && related.__schema__(:type, key))
+    for name <- names, key = Enum.find(keys, &(to_string(&1) == name)) do
+      if row_key(related, key) == key do
+        {name, key, related.__schema__(:type, key)}
+      else
+        inner = related.__schema__(:association, key) || related.__schema__(:embed, key)
+        {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related)}
       end
+    end
+  end
+
+  # What the params of a row, or a stored one, have in `fields`: as a term that is the
+  # same for the same, and the values whose type says itself what is
+  defp comparable(row, fields) do
+    {key, asked} = comparable(row, fields, [])
+    {key, Enum.reverse(asked)}
+  end
+
+  defp comparable(value, _fields, asked) when value in [nil, "", []], do: {nil, asked}
+  defp comparable(rows, fields, asked) when is_list(rows), do: Enum.map_reduce(rows, asked, &comparable(&1, fields, &2))
+
+  # Of a many-to-many, params have the ids
+  defp comparable(%{id: id} = record, [], asked) when is_struct(record), do: {id, asked}
+
+  defp comparable(%{} = row, fields, asked) do
+    Enum.map_reduce(fields, asked, fn
+      {name, key, inner}, asked when is_list(inner) ->
+        row |> value_in(name, key) |> comparable(inner, asked)
+
+      {name, key, type}, asked ->
+        value = cast_value(type, row |> value_in(name, key) |> without_addresses())
+        if keyed?(type), do: {normal(value), asked}, else: {:asked, [{type, value} | asked]}
     end)
   end
 
-  defp same_params?(id, %{id: stored}), do: id == stored
+  defp comparable(id, _fields, asked), do: {id, asked}
 
-  defp same_param?(value, stored, type) when type not in [nil, false],
-    do: same_value?(type, without_addresses(value), without_addresses(stored))
+  defp value_in(row, _name, key) when is_struct(row), do: Map.get(row, key)
+  defp value_in(row, name, _key), do: row[name]
 
-  defp same_param?(values, stored, _) when is_list(stored) do
-    values = List.wrap(values)
+  # Whether two values of `type` are the same when they are equal terms. A type of its own
+  # says that itself (`c:Ecto.Type.equal?/2`)
+  defp keyed?({kind, type}) when kind in [:array, :map], do: type != :decimal and keyed?(type)
+  defp keyed?(type), do: is_atom(type) and Ecto.Type.base?(type)
 
-    length(values) == length(stored) and
-      Enum.all?(Enum.zip(values, stored), fn {one, other} -> same_params?(one, other) end)
-  end
+  defp normal(%Decimal{} = value), do: Decimal.normalize(value)
+  defp normal(value), do: value
 
-  defp same_param?(value, nil, _), do: value in [nil, ""]
-  defp same_param?(value, stored, _), do: is_map(value) and same_params?(value, stored)
+  defp same_values?(asked, other),
+    do: asked |> Enum.zip(other) |> Enum.all?(fn {{type, one}, {_type, other}} -> Ecto.Type.equal?(type, one, other) end)
 
   # A bundle has the text around a link to an entry written anew, with the address that
   # the entry has now

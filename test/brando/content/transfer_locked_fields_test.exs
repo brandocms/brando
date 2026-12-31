@@ -406,6 +406,38 @@ defmodule Brando.Content.TransferLockedFieldsTest do
     end
   end
 
+  describe "LockedFields.identify_rows/3" do
+    defp identified(rows, quotes) do
+      quotes = for {quote, n} <- Enum.with_index(quotes), do: %{quote | id: "row-#{n}"}
+      LockedFields.identify_rows(%{"quotes" => rows}, Note, %Note{quotes: quotes})["quotes"]
+    end
+
+    test "goes by what a type says is the same, among the rows that have the rest" do
+      stored = [%Quote{text: "One", term: "News"}, %Quote{text: "Two", term: "News"}, %Quote{text: "Two", term: "Sport"}]
+
+      rows =
+        for {text, term} <- [{"Two", "sport"}, {"One", "news"}, {"One", "news"}], do: %{"text" => text, "term" => term}
+
+      assert Enum.map(identified(rows, stored), & &1["id"]) == ["row-2", "row-0", nil]
+    end
+
+    test "reads each row once, however many there are" do
+      text = &~s(<p><a href="/en" data-identifier-id="#{&1}">#{&2}</a></p>)
+
+      work = fn count ->
+        stored = for n <- 1..count, do: %Quote{text: text.(n, "before")}
+        rows = for n <- 1..count, do: %{"text" => text.(n, "after")}
+        {:reductions, before} = Process.info(self(), :reductions)
+        assert Enum.all?(identified(rows, stored), &(not is_map_key(&1, "id")))
+        {:reductions, now} = Process.info(self(), :reductions)
+        now - before
+      end
+
+      work.(20)
+      assert work.(200) < 20 * work.(20)
+    end
+  end
+
   describe "the crop editor" do
     setup do
       user = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
