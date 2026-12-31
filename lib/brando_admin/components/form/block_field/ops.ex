@@ -952,6 +952,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   @doc """
+  `op`, made in the form of a block that has moved, with the IDs its rows are saved under in
+  `block`: they are new ones in that form, and an ID in an op says that a row is saved.
+  """
+  @spec with_ids_of(op(), struct()) :: op()
+  def with_ids_of({:set_field, uid, path, value, rev}, block) do
+    {path, value} = ids_of({path, value}, block)
+    {:set_field, uid, path, value, rev}
+  end
+
+  def with_ids_of({:set_fields, uid, changes, rev}, block),
+    do: {:set_fields, uid, Enum.map(changes, &ids_of(&1, block)), rev}
+
+  def with_ids_of(op, _block), do: op
+
+  defp ids_of({[{:at, key, identity, names} | rest], value}, block) when key in ~w(refs vars table_rows),
+    do: {[{:at, key, identity, put_ids(names, block, key)} | rest], value}
+
+  defp ids_of({[key], {:list, before, after_list}}, block) when key in ~w(refs vars table_rows),
+    do: {[key], {:list, put_ids(before, block, key), put_ids(after_list, block, key)}}
+
+  defp ids_of(change, _block), do: change
+
+  defp put_ids(rows, block, key) do
+    for {row, saved} <- Enum.zip(rows, saved_rows(rows, Map.get(block, String.to_existing_atom(key)), key)),
+        do: if(saved, do: row |> Map.put("id", saved.id) |> with_saved_ids(saved), else: row)
+  end
+
+  @doc """
   Which of `saved` each of `rows`, the params of the list `key`, is, or nil: the one with
   its ID, else the one of its name. One that is some row's isn't another's too.
   """
@@ -1618,10 +1646,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp merge_rows(key, current, named, carried, carried_named, known) do
     in_current = MapSet.new(named)
     current_by = Map.new(Enum.zip(named, current))
+    # In the form of a block that has moved a saved row has no ID
+    known? = &(is_struct(known, MapSet) and MapSet.member?(known, &1))
 
     before =
       (carried ++ current)
-      |> Enum.filter(&(saved_row?(&1) and (not is_struct(known, MapSet) or MapSet.member?(known, row_key(&1, key)))))
+      |> Enum.filter(&if(is_struct(known, MapSet), do: known?.(row_key(&1, key)), else: saved_row?(&1)))
       |> Enum.map(&identity_only(&1, key))
       |> Enum.uniq_by(&row_key(&1, key))
 
@@ -1631,7 +1661,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     after_list =
       carried
       |> Enum.zip(carried_named)
-      |> Enum.reject(fn {row, k} -> saved_row?(row) and k not in in_current end)
+      |> Enum.reject(fn {row, k} -> k not in in_current and (saved_row?(row) or known?.(k)) end)
       |> Enum.map(&elem(&1, 0))
 
     before
@@ -2380,9 +2410,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp put_row_change(diff, _root?, _row, nil, path, value), do: put_path(diff, path, value)
 
   defp put_row_change(diff, root?, {key, step}, saved, path, value) do
+    rows = row_list(diff, key, root?)
+    there? = &(step == nil or find_item(&1, elem(step, 2)) != nil)
+
     cond do
-      saved_step?(step) and find_item(saved, elem(step, 2)) == nil -> diff
-      row_list(diff, key, root?) -> put_path(diff, path, value)
+      # A new one is in the diff
+      not there?.(saved) and (saved_step?(step) or not there?.(rows || [])) -> diff
+      rows -> put_path(diff, path, value)
       true -> diff |> put_row_list(key, root?, saved) |> put_path(path, value)
     end
   end

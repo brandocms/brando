@@ -27,8 +27,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
 
   defp child(uid, id), do: %{uid: uid, id: id, children: [], refs: [%{id: id + 1, uid: "#{uid}-ref"}], vars: []}
 
-  defp rows,
-    do: Ops.from_entry_blocks([entry_block("a", 1, children: [child("a1", 11), child("a2", 15)]), entry_block("b", 2)])
+  defp rows do
+    a = entry_block("a", 1, refs: [%{id: 7, uid: "r"}], children: [child("a1", 11), child("a2", 15)])
+    Ops.from_entry_blocks([a, entry_block("b", 2)])
+  end
 
   defp by(who, n \\ 1), do: Authors.operation(who, :default, "#{who}:#{n}")
 
@@ -58,7 +60,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
 
     test "that is set with another of the same data belongs to whoever set both" do
       caption = &%{"data" => %{"overrides" => [%{"uid" => "o", "alt" => &1, "use_default_alt" => &2}]}}
-      ref = {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}
+      ref = {:at, "refs", {"uid", "a1-ref"}, [%{"uid" => "a1-ref"}]}
       at = [ref, {:map, "data", caption.("Ann's", false)}, "data", {:at, "overrides", {"uid", "o"}, [%{"uid" => "o"}]}]
       op = {:set_fields, "a1", [{at ++ ["alt"], "Ann's"}, {at ++ ["use_default_alt"], false}], nil}
       marks = rows() |> apply_all([{op, by(:ann)}]) |> Ops.marks("a1")
@@ -114,7 +116,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.AuthorsTest do
       state = apply_all(rows(), [{set("a", ["block", row, "name"], "body"), by(:ann)}])
       assert who(state, "a", ["block", {"refs", {"uid", "r"}}, "name"]) == [:ann]
 
-      saved = Ops.from_entry_blocks([entry_block("a", 1, refs: [%{id: 7, uid: "r"}]), entry_block("b", 2)])
+      saved = Ops.from_entry_blocks([entry_block("a", 1, refs: [%{id: 8, uid: "r"}]), entry_block("b", 2)])
       {state, []} = Ops.carry(state, rows(), saved)
       assert who(state, "a", ["block", {"refs", {"uid", "r"}}, "name"]) == [:ann]
     end

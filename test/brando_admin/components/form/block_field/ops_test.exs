@@ -8,6 +8,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -1230,7 +1231,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       to = %Block{id: 2, uid: "b", refs: [], vars: [], table_rows: [], children: []}
 
       base = Ops.from_entry_blocks([%{id: 1, block: from}, %{id: 2, block: to}])
-      {:ok, base: base, child: child, move: {:move_to_parent, "c", "b", 0}}
+      {:ok, base: base, child: child, from: from, to: to, move: {:move_to_parent, "c", "b", 0}}
     end
 
     # The form that shows the block in its new place has no ids for them
@@ -1256,6 +1257,58 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
       # Without it the session lets go of a text that is being typed in
       assert Ops.text_value(state, "c", [{"table_rows", "s"}, {"vars", "k"}, "value"]) == {:ok, "New"}
+    end
+
+    # The form of a block that has moved has no IDs for them. A revision that is activated,
+    # or a definition, takes the ref and gives the variable another key.
+    test "are gone with what was typed in them when they are written elsewhere, which is its author's", c do
+      ref = {:at, "refs", {"uid", "r"}, [%{"uid" => "r", "name" => "body"}]}
+      var = {:at, "vars", {"key", "title"}, [%{"key" => "title"}, %{"key" => "lead"}]}
+      ann = Authors.operation(1, :default, "ann:1")
+      child = %{c.child | vars: [%Var{id: 1, key: "title"}, %Var{id: 2, key: "lead"}]}
+
+      rows = fn child ->
+        Ops.from_entry_blocks([%{id: 1, block: %{c.from | children: [child]}}, %{id: 2, block: c.to}])
+      end
+
+      since = %{
+        child
+        | refs: [%Ref{id: 8, uid: "other", name: "body"}],
+          vars: [%Var{id: 1, key: "heading"}, %Var{id: 2, key: "lead"}]
+      }
+
+      state =
+        for op <- [c.move, {:set_fields, "c", [{[ref, "description"], "Ann"}, {[var, "value"], "Ann"}], nil}],
+            reduce: Ops.keep_rows(rows.(child)) do
+          state -> state |> Ops.apply_op(op, ann) |> elem(1)
+        end
+
+      {carried, []} = Ops.carry(state, rows.(child), rows.(since))
+      assert Enum.map(carried.diffs["c"]["refs"], & &1["uid"]) == ["other"]
+      assert Enum.map(carried.diffs["c"]["vars"], & &1["key"]) == ["heading", "lead"]
+
+      assert for(
+               {state, _authors, nil, _at} <- Ops.rows_out(carried),
+               {list, [row]} <- state.diffs["c"]["block"],
+               into: %{},
+               do: {list, row}
+             ) ==
+               %{"refs" => %{"uid" => "r", "description" => "Ann"}, "vars" => %{"key" => "title", "value" => "Ann"}}
+    end
+
+    test "have the IDs they are saved under in what its form sends", c do
+      cell = [{:at, "table_rows", {"sync_uid", "s"}, [%{"sync_uid" => "s"}, %{"sync_uid" => "new"}]}, "sequence"]
+      added = %{"uid" => "new", "name" => "new"}
+      op = {:set_fields, "c", [{cell, 1}, {["refs"], {:list, [%{"uid" => "r"}], [added, %{"uid" => "r"}]}}], nil}
+      assert {:set_fields, "c", [{[{:at, _, _, names}, _], 1}, {["refs"], refs}], nil} = Ops.with_ids_of(op, c.child)
+      assert names == [%{"sync_uid" => "s", "id" => 5}, %{"sync_uid" => "new"}]
+      assert refs == {:list, [%{"uid" => "r", "id" => 7}], [added, %{"uid" => "r", "id" => 7}]}
+
+      # One that is written elsewhere without the ref has nowhere for what was typed in it
+      # since, by whom has heard of that or hasn't
+      since = Ops.from_entry_blocks([%{id: 2, block: %{c.to | children: [%{c.child | refs: []}]}}])
+      late = {:set_field, "c", [{:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}, "description"], "Late", nil}
+      for op <- [Ops.with_ids_of(late, c.child), late], do: assert(apply!(since, op).diffs == %{"c" => %{}})
     end
 
     test "are the other editors' too when the block was moved into a new one and is carried", c do

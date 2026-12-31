@@ -3456,7 +3456,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp apply_block_op(socket, op, mode) do
     socket = refresh_moved(socket, op, mode)
-    op = keyed(socket, op)
+    op = socket |> keyed(op) |> with_saved_ids(socket)
     shown = socket.assigns.block_ops
 
     case Ops.apply_op(shown, op, next_operation(socket)) do
@@ -3497,6 +3497,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp refresh_moved(socket, _op, _mode), do: socket
+
+  defp with_saved_ids(op, socket) do
+    block = elem(op, 0) in [:set_field, :set_fields] && saved_block(socket, elem(op, 1))
+    if block && moved?(socket, elem(op, 1)), do: Ops.with_ids_of(op, block), else: op
+  end
 
   # Whether the block, or one it is in, is saved under another parent
   defp moved?(socket, uid) do

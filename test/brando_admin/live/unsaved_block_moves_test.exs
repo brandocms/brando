@@ -8,7 +8,7 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
-  import Brando.Test.EditSessionFlushes, only: [drafts: 1]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.TwoArticleEditors
 
   alias Brando.Content.Block
@@ -183,6 +183,26 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       assert {unsaved(c.article, "two"), unsaved(c.article, "three")} == {[], [c.bob.id]}
       await(fn -> description(c.b, "three") == "By Bob, after" end)
     end
+  end
+
+  # As a revision that is activated does, or a definition that has the ref anew. The form that
+  # shows the block in its new place has no IDs for its rows.
+  test "a ref that is written anew elsewhere while its block is dragged leaves what was typed in it on offer", c do
+    drag(c.b, "x", {"left", 0}, {"right", 0})
+    type_item(c.b, "x", "<p>By Bob</p>")
+    await_rows([c.a, c.b], [@y], [{"x", "<p>By Bob</p>"}, @z])
+
+    %{refs: [ref]} = Block |> Repo.get_by!(uid: "x") |> Repo.preload(:refs)
+    Repo.delete!(ref)
+    Repo.insert!(struct!(Brando.Content.Ref, ref |> Map.take(~w(name data block_id sequence)a) |> Map.put(:uid, "anew")))
+    Brando.EditSession.sync_saved(c.article)
+
+    await_rows([c.a, c.b], [@y], [@x, @z])
+    save(c.a)
+    assert stored_rows(c.article) == [{"left", [@y]}, {"right", [@x, @z]}]
+    flush_all()
+    edits = for draft <- drafts(c.bob), edit <- draft.edits, do: edit.value
+    assert inspect(edits, limit: :infinity, printable_limit: :infinity) =~ "By Bob"
   end
 
   describe "in a save whose context" do

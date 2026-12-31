@@ -118,8 +118,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     base = Ops.from_entry_blocks(c.rows)
     was = leaves(c, base)
 
+    # As the session has it (`Ops.keep_rows/2`)
+    ops = Ops.keep_rows(base)
+
     %{
-      ops: base,
+      ops: ops,
       base: base,
       was: was,
       saved: was,
@@ -128,7 +131,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       moves: [],
       binned: %{},
       rows_lost: [],
-      half: base,
+      half: ops,
       log: [],
       accounts: accounts
     }
@@ -371,8 +374,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp containers(c, state), do: for({uid, %{type: :container}} <- blocks(c, state.ops), do: uid)
 
   # A change to one value, as the form's `validate` gives it
-  defp edit(c, state, uid, tag), do: with({was, now} <- value_edited(c, state, uid, tag), do: sent(state, was, now))
-  defp rows_edit(c, state, uid, tag), do: with({was, now} <- rows_edited(c, state, uid, tag), do: sent(state, was, now))
+  defp edit(c, state, uid, tag), do: with({was, now} <- value_edited(c, state, uid, tag), do: sent(c, state, was, now))
+
+  defp rows_edit(c, state, uid, tag),
+    do: with({was, now} <- rows_edited(c, state, uid, tag), do: sent(c, state, was, now))
 
   # The block as its form shows it, before and after
   defp value_edited(c, state, uid, tag) do
@@ -388,14 +393,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
          do: {block, update(block, path, change)}
   end
 
-  defp sent(%{ops: ops}, %{uid: uid} = before, now) do
+  # The rows of one that has moved are new ones in its form
+  defp sent(c, %{ops: ops, base: base}, %{uid: uid} = before, now) do
     wrap = if uid in ops.order, do: &%Page.Blocks{block: &1}, else: & &1
+    saved = BlockIdentity.index(c.rows)[uid]
+    moved? = saved != nil and Enum.any?([uid | ancestors(ops, uid)], &(ops.parents[&1] != base.parents[&1]))
 
     case Ops.field_op(Changeset.change(wrap.(before)), Changeset.change(wrap.(now)), uid) do
-      {:ok, op} -> op
+      {:ok, op} -> if moved? and op != nil, do: Ops.with_ids_of(op, saved), else: op
       :error -> flunk("could not compare #{inspect(before)} and #{inspect(now)}")
     end
   end
+
+  defp ancestors(ops, uid), do: uid |> Stream.iterate(&ops.parents[&1]) |> Stream.drop(1) |> Enum.take_while(&(&1 != nil))
 
   defp insert(c, state, parent) do
     params = block_params(c, c.content.())
@@ -673,6 +683,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       if(rem(run, 4) == 2, do: replaced_problems(c, state), else: []),
       if(rem(run, 4) == 3, do: saved_since_problems(c, state), else: []),
       if(length(state.accounts) == 1, do: saved_early_problems(c, state), else: []),
+      if(rem(run, 2) == 0, do: written_elsewhere_problems(c, state), else: []),
       rejoin_problems(c, state.accounts, run),
       copy_problems(c, state)
     ]
@@ -699,7 +710,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         edited = Enum.random([&value_edited/4, &rows_edited/4])
 
         with {was, now} <- edited.(c, state, some_block(state), "copy #{n}"),
-             op when op != nil <- sent(state, was, now),
+             op when op != nil <- sent(c, state, was, now),
              {:ok, ops} <- Ops.apply_op(state.ops, op) do
           {not_held(now, blocks(c, ops)[now.uid]), %{state | ops: ops, log: [{:ann, op} | state.log]}}
         else
@@ -1966,6 +1977,64 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         lost <- lost,
         do: "on rows written since, #{lost}"
   end
+
+  # A revision that is activated, or a definition, has written one of the blocks without
+  # some of its rows, or a ref anew, or given a variable another key. Somebody had moved it,
+  # and typed in it then. That is in the block, or its author's to have back, and the entry
+  # can be saved.
+  defp written_elsewhere_problems(c, state) do
+    blocks = BlockIdentity.index(c.rows)
+    who = random(state.accounts)
+    move = move(c, state)
+    uid = if move && blocks[elem(move, 1)], do: elem(move, 1), else: random(Map.keys(state.ops.diffs)) || "none"
+
+    %{ops: ops} =
+      state =
+      for n <- 0..3, reduce: state do
+        state ->
+          op = if n == 0, do: move, else: Ops.known?(state.ops, uid) && edit(c, state, uid, "elsewhere #{n}")
+          made = op && Ops.apply_op(state.ops, op, Authors.operation(who, :default, "elsewhere:#{n}"))
+          if match?({:ok, _}, made), do: %{state | ops: elem(made, 1)}, else: state
+      end
+
+    block = blocks[uid] || random(Map.values(blocks))
+
+    {:error, problems} =
+      Repo.transaction(fn ->
+        for row <- rows(block, :table_rows) ++ rows(block, :refs) ++ rows(block, :vars),
+            :rand.uniform(2) == 1,
+            do: rewrite(row)
+
+        there = %{c | rows: EditSession.saved_rows(Page, c.page.id).blocks}
+        base = Ops.from_entry_blocks(there.rows)
+        {carried, gone} = Ops.carry(ops, state.base, base)
+        before = work(c, state, ops)
+        after_it = work(there, %{state | base: base}, carried)
+
+        lost =
+          for who <- state.accounts,
+              has = after_it |> stored(who) |> draft_leaves(),
+              {{uid, address} = part, value} <- before |> stored(who) |> draft_leaves(),
+              uid not in gone,
+              has[part] != value and not no_data?(address, value),
+              do: "written elsewhere, #{who}'s #{inspect(part)} is #{inspect(has[part])}, not #{inspect(value)}"
+
+        entry = Map.put(Repo.get!(Page, c.page.id), :entry_blocks, there.rows)
+        changeset = entry |> Changeset.change() |> Changeset.put_assoc(:entry_blocks, changesets(there, carried))
+        if changeset.valid?, do: Repo.update!(changeset)
+        Repo.rollback(lost)
+      end)
+
+    problems
+  end
+
+  defp rewrite(%Brando.Content.Ref{} = ref) do
+    Repo.delete!(ref)
+    Repo.insert!(struct!(Brando.Content.Ref, ref |> Map.take(~w(name data block_id sequence)a) |> Map.put(:uid, uid())))
+  end
+
+  defp rewrite(%Brando.Content.Var{} = var), do: var |> Changeset.change(key: "renamed-#{var.id}") |> Repo.update!()
+  defp rewrite(%TableRow{} = row), do: Repo.delete!(row)
 
   # A new block that was saved after half of the changes, by a save nobody heard
   # of, is made as it was left, or its draft is refused
