@@ -27,6 +27,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   @kept 100
   @metas "identifier_metas"
   @none {[], %{}}
+  @orders_gallery ~w(sort_gallery_object_ids drop_gallery_object_ids)
 
   @typedoc "The prints of a value, the newest first, and what is kept for the values in it"
   @type t :: {[term()], %{optional(term()) => t()}}
@@ -94,7 +95,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
         {:ok, if(behind?, do: in_place(rows, had, known), else: Enum.map(rows, &elem(&1, 1)))}
 
       _ ->
-        if is_nil(target) and print(value(now, at)) in prints, do: before, else: now
+        if target in [nil, :placed] and print(value(now, at)) in prints, do: before, else: now
     end
   end
 
@@ -155,16 +156,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   defp within(@metas, _name), do: @metas
   defp within(_at, name), do: name
 
-  # What the cast of the named input makes of another beside it is its editor's too: a
-  # link that is switched to a URL lets go of its entry (`Brando.Content.Block`), and the
-  # caption of a picture says whether it is used (`GalleryObjectOverride`).
+  # What the cast of the named input makes of another is its editor's too: a link that is
+  # switched to a URL lets go of its entry (`Brando.Content.Block`), the caption of a
+  # picture says whether it is used, and which use of an image it is of goes by the order
+  # of the pictures (`GalleryObjectOverride`).
   defp made?("identifier_id", ["link_type" | _], %{"link_type" => type}), do: to_string(type) == "url"
   defp made?("use_default_" <> field, [named | _], _posted), do: named == field
+  defp made?("placement", :placed, _posted), do: true
   defp made?(_name, _target, _posted), do: false
 
   # What is left of the way to the input the event names, once in `name`. The inputs that
-  # move the rows of a list and take them out are beside it.
+  # move the rows of a list and take them out are beside it, and a gallery's captions too.
   defp step([name | rest], name), do: rest
+  defp step(["gallery", input], "data") when input in @orders_gallery, do: :placed
+  defp step(:placed, _name), do: :placed
 
   defp step([input | _rest], name) when is_binary(name) do
     row = String.trim_trailing(name, "s")

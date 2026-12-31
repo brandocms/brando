@@ -63,6 +63,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.BehindTest do
     assert texts(Behind.catch_up(typed, two, behind, ["sort_table_row_ids"])) == [{"a", "typed"}, {"b", "b"}]
   end
 
+  # The texts of an image's uses are numbered by the order of the pictures
+  test "takes the numbers of a gallery's texts with the order that its editor gives it, and nothing else of them" do
+    gallery = fn numbers ->
+      texts = for {uid, number, title} <- numbers, do: %{"uid" => uid, "placement" => number, "title" => title}
+      %{"refs" => [%{"uid" => "r", "data" => %{"data" => %{"gallery_object_overrides" => texts}}}]}
+    end
+
+    [one, two] =
+      for {numbers, title} <- [{[0, 1], "old"}, {[1, 0], "new"}],
+          do: gallery.(Enum.zip(~w(a b), numbers) |> Enum.map(&Tuple.insert_at(&1, 2, title)))
+
+    behind = noted([one, two])
+    numbered = gallery.([{"a", 0, "new"}, {"b", 1, "new"}])
+
+    for named <- ~w(sort_gallery_object_ids drop_gallery_object_ids),
+        do: assert(Behind.catch_up(one, two, behind, ["refs", "0", "gallery", named]) == numbered)
+
+    assert Behind.catch_up(one, two, behind, ~w(refs 0 description)) == two
+  end
+
   test "takes an event in one input for the editor's, in a list that has no names too" do
     [one, two] = for value <- ["1", "2"], do: block([], %{"options" => [%{"label" => value}]})
     behind = noted([one, two])

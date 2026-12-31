@@ -93,6 +93,22 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     end
   end
 
+  # The texts of two uses of one image say which one each is of
+  @tag album: "aba"
+  test "a use of an image that is dragged back after a colleague moved it has its own text", c do
+    {a, b} = editors(c)
+
+    for {view, change, shown} <- [
+          {b, {:drag, 2, 0}, [a: "2", a: "0", b: "1"]},
+          {a, {:drag, 0, 2}, [a: "0", b: "1", a: "2"]}
+        ] do
+      change(view, c, change)
+      for view <- [a, b], do: await(fn -> shown(view, c) == shown end)
+    end
+
+    ends_with(c, a, a: "0", b: "1", a: "2")
+  end
+
   # A new block's pictures have no ids until it is saved, so only their texts
   # tell the two uses of the image apart
   describe "in a new block with an image twice," do
