@@ -590,7 +590,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {path, change} <- reordered([at, :data, :data, :gallery_object_overrides], fn -> caption(c, tag) end),
         do: {path, &with_unnamed(change.(&1), &1)}
       ),
-      if(match?(%Gallery{}, ref.gallery), do: [], else: {[at], &%{without_gallery(&1) | gallery: gallery(c)}})
+      if(match?(%Gallery{}, ref.gallery), do: [], else: {[at], &%{&1 | gallery: gallery(c)}})
     ]
   end
 
@@ -2197,11 +2197,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   ## The blocks of a state as the editor has them, by uid
 
   defp blocks(c, ops) do
+    galleries =
+      for {_uid, block} <- BlockIdentity.index(c.rows),
+          %{gallery: %Gallery{id: id} = gallery} <- rows(block, :refs),
+          into: %{},
+          do: {id, gallery}
+
     for uid <- ops.order,
         block <- tree(Changeset.apply_changes(root_changeset(c, ops, uid)).block),
         into: %{},
-        do: {block.uid, block}
+        do: {block.uid, %{block | refs: Enum.map(rows(block, :refs), &with_gallery_shown(&1, galleries))}}
   end
+
+  # A moved block has its gallery by the id alone, and its form what that holds
+  # (`BlockField.show_galleries/2`)
+  defp with_gallery_shown(%{id: nil, gallery: %Ecto.Association.NotLoaded{}, gallery_id: id} = ref, galleries)
+       when is_map_key(galleries, id) do
+    {:ok, gallery} = Brando.Galleries.unsaved_copy(galleries[id], id)
+    %{ref | gallery: gallery}
+  end
+
+  defp with_gallery_shown(ref, _galleries), do: ref
 
   defp tree(block), do: [block | Enum.flat_map(rows(block, :children), &tree/1)]
   defp empty_block, do: %Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
