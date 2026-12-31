@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.SharedTextTest do
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, with_call_timeout: 2]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -3740,8 +3740,7 @@ defmodule BrandoAdmin.SharedTextTest do
     end
 
     :ok = :sys.install(pid, {pause, nil})
-    task = submit_async(a, "page")
-    Task.await(task, 10_000)
+    with_call_timeout(1_000, fn -> a |> submit_async("page") |> Task.await(10_000) end)
     assert_receive {:resumed, ^ref}
   end
 
