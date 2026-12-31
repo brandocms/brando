@@ -245,14 +245,19 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     objects =
       for {object, {type, id, placement}} <- placed,
           for_media?(override, type, id) and placement(override) in [nil, placement || 0],
-          do: {Map.put(override, "placement", placement), object}
+          do: {override |> of_type(type) |> Map.put("placement", placement), object}
 
     case objects do
-      [] -> [{override, override |> media_key() |> media_object()}]
-      [{_placed, object}] -> [{override, object}]
+      [] -> [{of_type(override, :image), override |> media_key() |> media_object()}]
+      [{placed, object}] -> [{%{placed | "placement" => override["placement"]}, object}]
       _ -> objects
     end
   end
+
+  # One from before a gallery had videos doesn't say what it is for. With a uid it
+  # must: only the fields of one that somebody has removed lack it (`partial?/1`).
+  defp of_type(override, type),
+    do: if(override["object_type"] in [nil, ""], do: Map.put(override, "object_type", type), else: override)
 
   defp media_object({:video, id}), do: %{"video_id" => id}
   defp media_object({_type, id}), do: %{"image_id" => id}
