@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   alias BrandoAdmin.Components.Form.Input.Gallery.Tile
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.LiveView.Form.ProcessingWatch
   alias Ecto.Changeset
 
   @picks %{
@@ -76,12 +77,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     gallery_objects = socket.assigns[:gallery_objects] || []
 
     if Enum.any?(gallery_objects, &(&1.image_id == image.id)) do
-      gallery_objects = Enum.map(gallery_objects, &put_processed_image(&1, image))
-
-      {:ok,
-       socket
-       |> assign(:gallery_objects, gallery_objects)
-       |> assign(:has_objects?, !Enum.empty?(gallery_objects))}
+      {:ok, put_processed(socket, :image, image)}
     else
       # The image isn't in our local list yet — processing finished before the
       # add's re-render reached this component (inline/fast queue). Do NOT
@@ -90,6 +86,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
       {:ok, socket}
     end
   end
+
+  def update(%{event: "video_processed", video: video}, socket), do: {:ok, put_processed(socket, :video, video)}
 
   def update(%{event: "live_upload_complete", image_id: image_id}, socket) do
     socket
@@ -183,7 +181,21 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
          compatible_gallery_target(gallery_config_target, :video)
      )
      |> assign(:allowed_types, Changeset.get_field(block_data_cs, :allowed_types) || [:image, :video])
-     |> assign(:overrides, overrides)}
+     |> assign(:overrides, overrides)
+     |> watch_processing()}
+  end
+
+  # Another editor's upload is here with its id while it is still processing
+  defp watch_processing(%{assigns: %{gallery_objects: objects}} = socket) do
+    for kind <- [:image, :video], reduce: socket do
+      socket -> ProcessingWatch.watch(socket, __MODULE__, kind, Enum.map(objects, &Map.get(&1, kind)))
+    end
+  end
+
+  defp put_processed(socket, kind, media) do
+    id = :"#{kind}_id"
+    put = &if(Map.get(&1, id) == media.id, do: Map.put(&1, kind, media), else: &1)
+    socket |> update(:gallery_objects, &Enum.map(&1 || [], put)) |> watch_processing()
   end
 
   defp put_copy(socket, new_image, old_image_id, name) do
@@ -201,10 +213,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     |> assign(:gallery_objects, updated_gallery_objects)
     |> assign(:placements, placement_keys(updated_gallery_objects))
     |> assign(:has_objects?, !Enum.empty?(updated_gallery_objects))
-  end
-
-  defp put_processed_image(obj, image) do
-    if obj.image_id == image.id, do: Map.put(obj, :image, image), else: obj
   end
 
   # Adding new image — append a temporary gallery object

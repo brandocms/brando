@@ -902,10 +902,10 @@ defmodule BrandoAdmin.SharedTextTest do
         {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
         {%{title: "First"} = values, _, _} = collect_title(pid)
         send(test, :first_collected)
-        assert_receive :commit, 5_000
-        page |> Changeset.change(values) |> Repo.update!()
+        # For as long as the test takes: it goes with it
+        receive(do: (:commit -> page |> Changeset.change(values) |> Repo.update!()))
         send(test, :first_written)
-        assert_receive :exit, 5_000
+        receive(do: (:exit -> :ok))
       end)
 
     assert_receive :first_collected, 5_000

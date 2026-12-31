@@ -1221,6 +1221,35 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["Three", "One offline", "Two offline"], b)
     end
 
+    test "back to what is saved, over what a colleague has typed there since, is offered", c do
+      {a, b} = editors(c)
+      change(a, heading(1), "Two by A")
+      await(fn -> headings(b) == ["One", "Two by A", "Three"] end)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A, again")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{1, "heading", "Two", "Two by A"}])
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      ends_with(c, [a, b], ["One", "Two", "Three"], b)
+    end
+
+    test "is compared with the rows as they are there now, with what a colleague has in others", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      change(a, heading(2), "Three by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{1, "heading", "Two offline", "Two"}])
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      b |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
+      panel = b |> element("[data-testid=draft-panel]") |> render() |> Floki.parse_fragment!()
+      lines = Floki.find(panel, "del, ins")
+      assert for(line <- lines, do: line |> Floki.text() |> String.trim()) == ["Two by A", "Two offline"]
+    end
+
     test "in an input of a new row that nobody has been in asks nothing", c do
       {a, b} = editors(c)
       add(b)
@@ -1521,7 +1550,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       reader = Users.insert_user(permissions: ~w(brando.admin.access brando.rows_test.brochure.read))
       group = Users.grant_permissions(reader, ["brando.rows_test.brochure.update"])
       a = open(c.conns.a, c.entry)
-      b = Phoenix.ConnTest.build_conn() |> log_in_user(reader) |> open(c.entry) |> deaf_to_permissions()
+      b = Phoenix.ConnTest.build_conn() |> log_in_user(reader) |> open(c.entry)
       change(b, heading(0), "One by B")
       await(fn -> hd(headings(a)) == "One by B" end)
 

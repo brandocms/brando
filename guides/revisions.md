@@ -265,6 +265,10 @@ collaborative text enabled, both copies have the merged text. Passwords, fields
 marked as sensitive, files, uploads that haven't finished and unsaved edits in
 the asset drawers are left out.
 
+What you have set back to what is saved is no change, and isn't in your copy. When
+you open an entry that has some of your copy already, as a colleague has saved the
+same, that is taken out of the copy. One with nothing left in it is not offered.
+
 **After a lost connection** or a server restart, a page that is still open gets
 its changes back by itself, also in blocks and rows it doesn't show, and in a
 revision that is open as a working copy. A change

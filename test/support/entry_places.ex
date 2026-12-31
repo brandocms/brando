@@ -255,19 +255,6 @@ defmodule Brando.Test.EntryPlaces do
     path
   end
 
-  @doc """
-  What a page sends next comes right after its last change by somebody else, however
-  slow the test is: for a second a block leaves what that change changed.
-  """
-  def right_after(view, place) when place in [:cell, :block_picture] do
-    update_block(view, if(place == :cell, do: "table", else: "album"), fn assigns ->
-      {before, now, _at} = assigns.replaced
-      %{assigns | replaced: {before, now, System.monotonic_time(:millisecond) + 60_000}}
-    end)
-  end
-
-  def right_after(_view, _place), do: :ok
-
   @doc "Takes the thing at `index` of `place` out."
   def take_out(view, place, index, html \\ nil) do
     drop(view, place, index, html || render(view))

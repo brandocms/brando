@@ -932,6 +932,10 @@ The page then knows what the value replaced. An editor who was offline is asked
 when a colleague has changed that meanwhile. Without `writeInput` they are asked only
 while the colleague's change isn't saved, and one that is saved is replaced.
 
+Send the event on the input the script sets, each time. In a block, a value that comes
+with the event of another input is left out when its own input has had that value before
+somebody changed it. For a toggle, that is soon both.
+
 An atom type names a built-in input. An unknown atom is not caught when the
 Blueprint compiles; the form fails when it renders.
 

@@ -22,7 +22,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   @ann {1, "default"}
   @bob {2, "default"}
 
-  defp entry_block(uid, id, opts \\ []), do: %{id: id, block: block(uid, id * 10, opts)}
+  defp entry_block(uid, id, opts \\ []), do: %{id: id, block: block(uid, id && id * 10, opts)}
 
   defp block(uid, id, opts) do
     struct(
@@ -101,6 +101,119 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   @one {1, "r1", "One"}
   @two {2, "r2", "Two"}
   @new {nil, "new", "New"}
+
+  # A colleague has it back too (`Ops`), and there is nothing to save
+  describe "what is set back to what is saved" do
+    test "is nothing to store: a value, the order of a list and a block's place" do
+      rows = [entry_block("a", 1, description: "Old", table_rows: [row(@one), row(@two)]), entry_block("b", 2)]
+      description = &{:set_field, "a", ["block", "description"], &1, nil}
+
+      there_and_back = [
+        {description.("New"), description.("Old")},
+        {list([@one, @two], [@two, @one]), list([@two, @one], [@one, @two])},
+        {{:move, "a", 1}, {:move, "a", 0}}
+      ]
+
+      for {there, back} <- there_and_back, by <- [@ann, @bob] do
+        away = state(rows, [{there, by(@ann)}])
+        assert %{"a" => _} = stored(rows, away, @ann)
+        state = apply_all(away, [{back, by(by, 2)}])
+        assert {stored(rows, state, @ann), stored(rows, state, @bob)} == {%{}, %{}}
+      end
+    end
+
+    test "leaves what else is changed in the block" do
+      rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old lead"}]))]
+
+      typed =
+        for {{key, value}, n} <- Enum.with_index([{"title", "New"}, {"lead", "New"}, {"title", "Old"}]),
+            do: {set_var("a", key, value), by(@ann, n)}
+
+      assert %{"a" => %{"fields" => [%{"at" => at, "value" => "New"}]}} = stored(rows, state(rows, typed), @ann)
+      assert [["vars", _, _], "value"] = at
+    end
+
+    # Where it was, with a colleague's new block before it, is a place among those
+    test "is a place still, beside a new block" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      new = {{:insert, "n", 1, %{"block" => %{"uid" => "n"}}}, by(@bob)}
+      state = state(rows, [new, {{:move, "b", 0}, by(@ann)}, {{:move, "b", 2}, by(@ann, 2)}])
+      assert state.order == ~w(a n b)
+      assert %{"b" => %{"place" => %{"after" => ["n", "a"]}}} = stored(rows, state, @ann)
+    end
+
+    # One that is dragged along with those beside it is between them anywhere
+    test "is a block's place only when those beside it are back too, at the top and in a container" do
+      names = ~w(a b c d e)
+      inside = [entry_block("box", 1, type: :container, children: for(uid <- names, do: block(uid, nil, [])))]
+      :rand.seed(:exsss, {1, 2, 3})
+
+      for {rows, in_box?} <- [{for(uid <- names, do: entry_block(uid, nil)), false}, {inside, true}], _run <- 1..40 do
+        order = &if in_box?, do: &1.child_order["box"], else: &1.order
+
+        Enum.reduce(1..4, state(rows, []), fn _drag, state ->
+          drags = drags(order.(state))
+
+          ops =
+            for {uid, order} <- drags,
+                do:
+                  if(in_box?,
+                    do: {:reorder_children, "box", order},
+                    else: {:move, uid, Enum.find_index(order, &(&1 == uid))}
+                  )
+
+          state = apply_all(state, for(op <- ops, do: {op, by(@ann)}))
+          values = stored(rows, state, @ann)
+          {back, []} = again(values, rows)
+          assert {order.(state), order.(back)} == {elem(List.last(drags), 1), order.(state)}
+          assert values == %{} == (order.(state) == names)
+          assert Recovery.saved(values, rows) == []
+          state
+        end)
+      end
+    end
+
+    # A draft with both goes on with the move alone, whatever else is saved in that list
+    test "is told of each block by what its own work is" do
+      rows = [entry_block("a", 1, active: true), entry_block("b", 2), entry_block("c", 3)]
+      hidden = {{:set_field, "a", ["block", "active"], false, nil}, by(@ann)}
+      values = stored(rows, state(rows, [hidden, {{:move, "c", 1}, by(@ann, 2)}]), @ann)
+      assert Map.keys(values) == ["a", "c"]
+      assert Recovery.saved(values, [entry_block("a", 1, active: false) | tl(rows)]) == ["a"]
+    end
+
+    # What a page typed is kept as its input had it
+    test "is told of a value as an input shows it" do
+      rows = [entry_block("a", 1, description: nil, active: false, vars: [%Var{id: 1, key: "n", value: nil}])]
+
+      fields =
+        for {at, value} <- [{["description"], ""}, {["active"], "false"}, {[["vars", "id", "1"], "value"], ""}],
+            do: %{"at" => at, "value" => value, "base" => nil}
+
+      values = %{"a" => %{"fields" => fields}}
+      assert Recovery.saved(values, rows) == ["a"]
+      assert Recovery.left_of(values, rows, state(rows, []), nil) == %{}
+
+      other = [entry_block("a", 1, description: "Now", active: true, vars: [%Var{id: 1, key: "n", value: "Now"}])]
+      assert Recovery.saved(values, other) == []
+      assert %{"a" => %{"fields" => ^fields}} = Recovery.left_of(values, other, state(other, []), nil)
+    end
+
+    # A group of blocks beside each other dragged after another one, or to the top, one at
+    # a time: each with the order that gives
+    defp drags(order) do
+      group = Enum.slice(order, :rand.uniform(5) - 1, :rand.uniform(4))
+      after_one = Enum.random([nil | order -- group])
+
+      for {uid, n} <- Enum.with_index(group, 1) do
+        {above, below} = (order -- Enum.take(group, n)) |> then(&Enum.split(&1, place_after(&1, after_one)))
+        {uid, above ++ Enum.take(group, n) ++ below}
+      end
+    end
+
+    defp place_after(_order, nil), do: 0
+    defp place_after(order, uid), do: Enum.find_index(order, &(&1 == uid)) + 1
+  end
 
   describe "fields of a saved block" do
     test "each account's own, with the value they changed" do
@@ -909,6 +1022,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       {:ok, op} = Ops.field_op(before, after_it, "a")
       op
+    end
+
+    # A save can have stored a picture and ended before anything could say so
+    test "one that has been saved since is there once, and is nothing the block lacks", c do
+      [first, second] = c.gallery.gallery_objects
+      new = object(nil, 50, "New")
+      now = %{c.gallery | gallery_objects: [new, first, second]}
+      state = state(c.rows, [{pictures(c.rows, c.gallery, now), by(@ann)}])
+      values = stored(c.rows, state, @ann)
+
+      saved = [
+        %{
+          hd(c.rows).block
+          | refs: [%{hd(hd(c.rows).block.refs) | gallery: %{now | gallery_objects: [%{new | id: 7}, first, second]}}]
+        }
+      ]
+
+      saved = for block <- saved, do: %{hd(c.rows) | block: block}
+      assert Recovery.saved(values, c.rows) == []
+      assert Recovery.saved(values, saved) == ["a"]
+      {again, []} = again(values, saved)
+      {:ok, params} = Ops.materialize_root(again, "a")
+      refs = params["block"]["refs"] || [%{}]
+      assert for(object <- hd(refs)["gallery"]["gallery_objects"] || [], do: to_string(object["id"])) in [[], ~w(7 3 4)]
     end
 
     defp shown(state) do

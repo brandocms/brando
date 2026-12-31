@@ -166,10 +166,10 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             <div class="draft-preview-heading">
               <div>
                 <h3>{gettext("Content changes")}</h3>
-                <p :if={!@state.selected[:over?]}>
+                <p :if={!@state.selected[:apart?]}>
                   {gettext("Compare the saved entry with this recovery copy before restoring.")}
                 </p>
-                <p :if={@state.selected[:over?]}>{gettext("What is in the entry now, and what you typed.")}</p>
+                <p :if={@state.selected[:apart?]}>{gettext("What is in the entry now, and what you typed.")}</p>
                 <p :if={@state.selected.typed_in} data-testid="draft-typed-in">
                   {gettext(
                     "This was typed in version %{number} while it was open in the editor. Restoring puts it in the entry itself.",
@@ -226,7 +226,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               </div>
             </div>
             <.pick_list :if={picks(@state) != []} items={picks(@state)} passed={@state.passed} target={@target} />
-            <.content_preview id={"#{@id}-preview"} sections={@state.preview} over?={@state.selected[:over?]} />
+            <.content_preview id={"#{@id}-preview"} sections={@state.preview} compared={compared(@state.selected)} />
             <details
               id={"#{@id}-inspector"}
               class="draft-inspector draft-raw-content"
@@ -447,7 +447,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   attr :id, :string, required: true
   attr :sections, :list, required: true
-  attr :over?, :boolean, default: false
+  attr :compared, :string, required: true
 
   defp content_preview(assigns) do
     ~H"""
@@ -487,11 +487,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             label={section.title}
             before={section.before}
             after={section.after}
-            description={
-              if @over?,
-                do: gettext("Theirs") <> " → " <> gettext("Yours"),
-                else: gettext("Saved entry") <> " → " <> gettext("Recovery copy")
-            }
+            description={@compared}
           />
         <% end %>
       </div>
@@ -501,6 +497,10 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     </div>
     """
   end
+
+  defp compared(%{over?: true}), do: gettext("Theirs") <> " → " <> gettext("Yours")
+  defp compared(%{apart?: true}), do: gettext("In the entry now") <> " → " <> gettext("Yours")
+  defp compared(_offer), do: gettext("Saved entry") <> " → " <> gettext("Recovery copy")
 
   attr :id, :string, required: true
   attr :section, :map, required: true

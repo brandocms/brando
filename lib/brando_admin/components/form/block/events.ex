@@ -243,15 +243,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         )
       end
 
-    # A picker click deliberately changes the selection, including clearing
-    # a choice another editor just sent through replace_form.
-    target =
-      if belongs_to == :root,
-        do: ["entry_block", "block", "block_identifiers"],
-        else: ["child_block", "block_identifiers"]
-
     socket
-    |> Block.assign_block_form(new_form, target: target)
+    |> Block.assign_block_form(new_form)
     |> Block.render_module()
     |> Block.maybe_update_live_preview_block()
     |> then(&{:halt, &1})
@@ -526,7 +519,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: params_target, stamp: SharedText.identity(event))
+    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: SharedText.identity(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_live_preview_block(whole?)
@@ -624,7 +617,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: params_target, stamp: SharedText.identity(event))
+    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: SharedText.identity(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_container(params_target)
@@ -826,9 +819,15 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp var_struct_to_map(var) when is_map(var), do: var
 
+  # What a page tells of by itself when a colleague's change reaches one of its hidden
+  # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input. A page
+  # that is older than this word says "true" of that and of a choice.
+  defp edited(%{"_publish_input" => "nobody"}, _target), do: []
+  defp edited(_event, target), do: target
+
   # PublishInput echoes a server change that may have been superseded by
   # another pick or removal. Only a direct edit can override that choice.
-  defp media_target(%{"_publish_input" => "true"}), do: nil
+  defp media_target(%{"_publish_input" => _whose}), do: nil
   defp media_target(%{"_target" => ["entry_block", "block" | path]}), do: path
   defp media_target(%{"_target" => ["child_block" | path]}), do: path
   defp media_target(_event), do: nil

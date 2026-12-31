@@ -108,6 +108,35 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
     end
   end
 
+  @doc "Whether the rows of the entry have what `operation` did, as they are saved."
+  def saved?(ctx, operation) do
+    with key when key != nil <- key(ctx, operation),
+         stored when stored != :unloaded <- Registers.stored(ctx.read, key),
+         do: did?(ctx, key, operation, stored),
+         else: (_ -> false)
+  end
+
+  @doc "Whether they have it here, with everybody's unsaved work."
+  def here?(ctx, operation),
+    do: with(key when key != nil <- key(ctx, operation), do: did?(ctx, key, operation, now(ctx, key)))
+
+  defp now(ctx, {:member, list, row, _}), do: if(shown?(ctx, list, row), do: :present, else: :absent)
+  defp now(ctx, {:order, list, _, _}), do: for(row <- Rows.rows(ctx, list), do: elem(row, 0))
+
+  defp now(ctx, {:leaf, _, _, _} = key),
+    do: if(held = ctx.registers[key], do: held.value, else: Registers.stored(ctx.read, key))
+
+  defp did?(_ctx, _key, %{"op" => "add"}, stored), do: stored == :present
+  defp did?(_ctx, _key, %{"op" => "remove"}, stored), do: stored == :absent
+
+  defp did?(ctx, {:leaf, list, _row, name}, %{"value" => value}, stored),
+    do: Changes.same?(Rows.spec(ctx, list), name, value, stored)
+
+  defp did?(ctx, {:order, list, _, _}, %{"row" => row, "after" => anchor}, order) do
+    [row, anchor] = for name <- [row, anchor], do: Registers.canonical_row(list, name, ctx.names)
+    row in order and order |> Enum.take_while(&(&1 != row)) |> List.last() == anchor
+  end
+
   @doc "The register an operation is about, nil for one this form doesn't have."
   def key(ctx, operation) do
     with {kind, list, row} <- read(ctx, operation), do: register(ctx, kind, list, row, operation)
@@ -173,11 +202,13 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
   @doc """
   The leaf registers of `user_id`'s unsaved text whose row is gone, unless they
-  removed it themselves. What the row started with is not theirs. A value that
-  may not leave its input (a password, a redacted field) goes with the row.
+  removed it themselves. What the row started with is not theirs, nor that they
+  put a picture in (`:creator_id`). A value that may not leave its input (a password,
+  a redacted field) goes with the row.
   """
   def loose(ctx, user_id) do
-    for {{:leaf, list, row, _} = key, held} <- ctx.registers,
+    for {{:leaf, list, row, column} = key, held} <- ctx.registers,
+        column != :creator_id,
         mine?(ctx, key, held, user_id),
         held.operation.source != :default,
         Grants.access(ctx.grants, key) != :private,

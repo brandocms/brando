@@ -85,6 +85,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Behind
   alias BrandoAdmin.Components.Form.BlockField.FractionalKey
   alias Ecto.Changeset
 
@@ -1819,12 +1820,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   `target` is the input the event names (LiveView's `_target`): its field
   is always a change.
 
-  `replaced` is `{stale, replacing}` when another editor's change replaced
-  the form a moment ago: the form the browser showed before, and the one
-  that replaced it. The event can carry the browser's old values for the
-  fields that change touched (where the two differ). A touched field set
-  back to its `stale` value is that, not a change, and is left out; every
-  other field counts, a backspace or a toggle set back included.
+  `behind` is what the page can still show of values that were changed since
+  (`Behind`). An input that has one of those, and isn't the one the event
+  names, is no change. When there are any it is `{:behind, op, now}`: the form that
+  was cast has them too, and the block is `now`. That is `previous` for the next event.
 
   A list that gained, lost or reordered items is sent as `{:list, before,
   after}` when its items have identities, so other editors' additions and
@@ -1839,73 +1838,57 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       {:ok, {:set_field, "b", ["description"], "New", nil}}
 
   """
-  @spec field_op(Changeset.t(), Changeset.t(), uid(), {Changeset.t(), Changeset.t()} | nil, [String.t()] | nil) ::
-          {:ok, op() | nil} | :error
-  def field_op(%Changeset{} = previous, %Changeset{} = changeset, uid, replaced \\ nil, target \\ nil) do
-    before = fields_snapshot(previous)
-    now = fields_snapshot(changeset)
+  @spec field_op(Changeset.t() | params(), Changeset.t(), uid(), Behind.t() | nil, [String.t()] | nil) ::
+          {:ok, op() | nil} | {:behind, op() | nil, params()} | :error
+  def field_op(previous, %Changeset{} = changeset, uid, behind \\ nil, target \\ nil) do
+    before = if is_struct(previous, Changeset), do: fields_snapshot(previous), else: previous
+    posted = fields_snapshot(changeset)
     target = target_path(target)
+    now = Behind.catch_up(posted, before, behind, target)
 
-    changes =
-      before
-      |> leaf_changes(now, [], [], :top)
-      |> reject_unset_metas(before, target)
-      |> reject_stale(replaced, target)
+    op =
+      case before |> leaf_changes(now, [], [], :top) |> reject_unset_metas(before, target) do
+        [] -> nil
+        [{_raw, path, value}] -> {:set_field, uid, path, value, nil}
+        changes -> {:set_fields, uid, Enum.map(changes, fn {_raw, path, value} -> {path, value} end), nil}
+      end
 
-    case changes do
-      [] -> {:ok, nil}
-      [{_raw, path, value}] -> {:ok, {:set_field, uid, path, value, nil}}
-      changes -> {:ok, {:set_fields, uid, Enum.map(changes, fn {_raw, path, value} -> {path, value} end), nil}}
-    end
+    if now == posted, do: {:ok, op}, else: {:behind, op, now}
   rescue
     _ -> :error
   end
 
-  defp reject_stale(changes, nil, _target), do: changes
+  @doc "`params`, what a block has (`field_op/5`), with what `op` sets in it."
+  @spec put_fields(params(), op() | nil) :: params()
+  def put_fields(params, nil), do: params
+  def put_fields(params, {:set_field, _uid, path, value, _rev}), do: put_path(params, path, value)
 
-  defp reject_stale(changes, {stale, replacing}, target) do
-    stale = fields_snapshot(stale)
-    replacing = fields_snapshot(replacing)
+  def put_fields(params, {:set_fields, _uid, changes, _rev}),
+    do: Enum.reduce(changes, params, fn {path, value}, params -> put_path(params, path, value) end)
 
-    changes
-    |> reject_unset_metas(stale, target)
-    |> Enum.reject(fn {raw, _path, value} ->
-      old = dom_get(stale, raw)
-      not targets?(target, raw) and old != dom_get(replacing, raw) and old == as_shown(value)
-    end)
-  end
+  @doc "`behind` for a block whose form was `previous` and is now `changeset`, without its page having posted that."
+  @spec note_behind(Behind.t() | nil, Changeset.t(), Changeset.t()) :: Behind.t() | nil
+  def note_behind(behind, %Changeset{} = previous, %Changeset{} = changeset),
+    do: Behind.note(behind, fields_snapshot(previous), fields_snapshot(changeset))
 
   # A selection's meta inputs post a value whether or not the editor touched
   # them: blank for a text input, "false" for an unchecked toggle (the hidden
-  # input of `Input.checkbox`). Where `form` (the form before the event, or
-  # the stale one the browser showed) holds no value for the field, such a
-  # value is the form's, not the editor's, unless the event names its input:
-  # it would otherwise clear or turn off another editor's first value.
-  @unset_metas [nil, "", "false"]
-
+  # input of `Input.checkbox`). Where the form holds no value for the field,
+  # such a value is the form's, not the editor's, unless the event names its
+  # input.
   defp reject_unset_metas(changes, form, target) do
     Enum.reject(changes, fn {raw, path, value} ->
-      value in @unset_metas and Enum.any?(path, &match?({:merge, _}, &1)) and not targets?(target, raw) and
+      value in [nil, "", "false"] and Enum.any?(path, &match?({:merge, _}, &1)) and not targets?(target, raw) and
         blank_meta?(dom_get(form, raw))
     end)
   end
 
-  # What a change sets, as a form shows it: a removal is a key it lacks
-  defp as_shown(value) do
-    if value == IdentifierMetas.removed(), do: :error, else: {:ok, list_after(value)}
-  end
-
-  # The input the event names (`_target`, without the form's name) is what
-  # the editor changed: never an echo, even when it is set back to what it
-  # was before another editor's change to it (a toggle turned off again).
+  # The input the event names (`_target`, without the form's name)
   defp target_path([_form_name | path]) when path != [], do: path
   defp target_path(_target), do: nil
 
   defp targets?(nil, _raw), do: false
   defp targets?(target, raw), do: List.starts_with?(target, raw)
-
-  defp list_after({:list, _before, after_list}), do: after_list
-  defp list_after(value), do: value
 
   # The block's own fields. Its children are left out before the snapshot
   # (they are other blocks, with their own forms): on a block with many
@@ -2240,7 +2223,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The block's render artifacts, and a saved row's edit stamps. `level` is
   # as in `leaf_changes/5`: the artifacts are the block's own fields only.
   defp drop_unedited(%{} = map, level) when not is_struct(map) do
-    artifacts = if level in @own_levels, do: @render_artifacts, else: []
+    # Its place is the order's to say
+    artifacts = if level in @own_levels, do: ["sequence" | @render_artifacts], else: []
     keys = if is_map_key(map, "id"), do: artifacts ++ @edit_stamps, else: artifacts
 
     map

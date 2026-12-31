@@ -673,6 +673,18 @@ test("the rows of a block's table are moved and taken out the same way", () => {
   assert.deepEqual(sent, [{ ...rows, value: ['1', '0', '2'] }, { ...rows, value: ['2'] }])
 })
 
+test("a drag in a block's gallery is not held as something that was typed", () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const gallery = 'entry_block[block][refs][0][gallery]'
+  for (const change of ['sort', 'drop']) {
+    const row = input(block, `${gallery}[${change}_gallery_object_ids][]`, '1', { type: 'hidden' })
+    row.closest = selector => selector === '[data-block-field]' ? { dataset: { blockField: 'page[blocks]' } } : null
+    buffer.typed(row, 's:1')
+  }
+  assert.equal(buffer.waiting, false)
+})
+
 test('a slug that follows its source goes with it, until the source is stored', () => {
   const main = form()
   const buffer = unstored(() => main)
