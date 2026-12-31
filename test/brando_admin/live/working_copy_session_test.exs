@@ -302,9 +302,11 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   end
 
   # Of the processes with one tab's ID, the newest is the tab
-  defp in_tab(c, tab, address \\ "") do
+  defp in_tab(c, tab, address \\ ""), do: c |> tab_conn(tab) |> open(c.article, address)
+
+  defp tab_conn(c, tab) do
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article, address)
+    Phoenix.LiveViewTest.put_connect_params(c.conn, params)
   end
 
   # Two processes of Ann's page show the copy, and the first hears nothing of the other
@@ -509,21 +511,44 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     await(fn -> title(c.b) == "Discarded by Ann" end)
     a = open_revision(a, number)
     type_title(a, "Written after save, by Ann")
-    monitor = Process.monitor(a.pid)
-    Process.flag(:trap_exit, true)
-
-    :sys.replace_state(a.pid, fn state ->
-      Process.put({Brando.SyncTest, :after_save}, fn -> Process.exit(self(), :kill) end)
-      state
-    end)
-
-    push_save(a, "article_form", %{"stay" => true})
-    assert_push_event(a, "b:submit", %{token: token}, 5_000)
-    catch_exit(push_save(a, "article_form", %{"token" => token}))
-    assert_receive {:DOWN, ^monitor, _, _, _}
+    save_failing(a, fn -> Process.exit(self(), :kill) end)
 
     await(fn -> title(c.b) == "Written after save, by Ann" end)
     assert unsaved_title(c.article) == nil
+  end
+
+  # In a site's callback, once the save is written
+  defp save_failing(view, callback) do
+    monitor = Process.monitor(view.pid)
+    Process.flag(:trap_exit, true)
+
+    :sys.replace_state(view.pid, fn state ->
+      Process.put({Brando.SyncTest, :after_save}, callback)
+      state
+    end)
+
+    push_save(view, "article_form", %{"stay" => true})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    catch_exit(push_save(view, "article_form", %{"token" => token}))
+    assert_receive {:DOWN, ^monitor, _, _, _}
+  end
+
+  @tag :capture_log
+  test "a copy is over in its other tab, and its session ends, though its form's callback fails", c do
+    put_test_env(EditSession, grace_period: 30_000)
+    kill_live(c.a)
+    path = "/admin/articles/update/#{c.article.id}/elsewhere"
+    {a, _html} = c |> tab_conn("ann") |> live_form(path, "article_form")
+    a = open_revision(a, revision!(c.article, c.ann))
+    {again, _html} = c |> tab_conn("ann-2") |> live_form(path <> address(a), "article_form")
+    ended = Article |> EditSession.ref(form_assigns(a).private_session) |> EditSession.whereis() |> Process.monitor()
+    type_title(a, "Written after save, in the copy")
+    await(fn -> title(again) == "Written after save, in the copy" end)
+    save_failing(a, fn -> raise "a site's own" end)
+
+    again = led_on(again)
+    assert {form_assigns(again).copy, title(again)} == {nil, "Written after save, in the copy"}
+    assert_receive {:DOWN, ^ended, _, _, :normal}
   end
 
   # No answer isn't that it replaces nothing. Whoever settles it next has the note.

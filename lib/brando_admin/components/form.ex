@@ -4071,8 +4071,6 @@ defmodule BrandoAdmin.Components.Form do
         confirmed
       end
 
-    SharedText.copy_over(socket.assigns.id)
-
     if save.mutation_type == :update do
       Phoenix.PubSub.broadcast(
         Brando.pubsub(),
@@ -8870,9 +8868,11 @@ defmodule BrandoAdmin.Components.Form do
       {:error, %Changeset{} = refused} ->
         {:error, Drafts.refusal(refused, mutation_type)}
 
-      # Before any callback, which can fail: the copy is over, and nobody comes back to it
+      # Before any callback, which can fail: the copy is over, and nobody comes back to it.
+      # Its session waits for this page, which has it settled yet (`blocks_left/3`).
       {:ok, entry} ->
         if copy = socket.assigns.copy, do: SharedText.settle_copy(entry, user, copy.id)
+        SharedText.copy_over(socket.assigns.id)
         {:ok, entry}
 
       error ->
