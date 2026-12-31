@@ -1,3 +1,16 @@
+/* What was typed where a colleague's change stays. It comes while its editor is
+   at work, wherever in the form that is. */
+.draft-recovery--over {
+  position: sticky;
+  z-index: 3;
+  /* under the form's own bar, which has two rows on a narrow screen */
+  top: 58px;
+
+  @media (max-width: 760px) {
+    top: 130px;
+  }
+}
+
 .draft-recovery {
   --draft-ink: var(--brando-ink);
   --draft-muted: var(--brando-muted);
@@ -76,6 +89,60 @@
     display: flex;
     align-items: center;
     gap: 16px;
+  }
+
+  /* It stays in view, so it is as low as it can be */
+  .draft-typed-over {
+    gap: 12px 20px;
+    padding: 16px 20px;
+
+    h2 {
+      margin-bottom: 2px;
+      font-size: var(--brando-text-xl);
+    }
+
+    .draft-heading-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+    }
+
+    .draft-notice-content {
+      flex: 1 1 420px;
+    }
+  }
+
+  .draft-typed-over-field {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--draft-line);
+    text-underline-offset: 3px;
+
+    &:hover,
+    &:focus-visible {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  .draft-picks {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 0 20px;
+    padding: 0;
+    border: 0;
+
+    legend {
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+
+    label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
   }
 
   .draft-heading-icon {
@@ -490,6 +557,15 @@
     }
     .draft-recovery-notice .btn {
       flex: 1 1 auto;
+    }
+    .draft-typed-over {
+      padding: 12px 16px;
+    }
+    .draft-typed-over .draft-heading-icon {
+      display: none;
+    }
+    .draft-typed-over .draft-notice-content {
+      flex-basis: 100%;
     }
     .draft-retention-note {
       align-items: flex-start;

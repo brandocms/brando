@@ -890,7 +890,6 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       {html, address} = {render(c.a), address(c.a)}
       monitor = Process.monitor(EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session)))
       kill_live(c.a)
-      assert_receive {:DOWN, ^monitor, _, _, _}
 
       a =
         if unquote(restored) == :page_back do

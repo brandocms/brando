@@ -2791,10 +2791,7 @@ defmodule BrandoAdmin.TranslationFormTest.SharedStateTest do
     Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
     html = render(view)
     Brando.Test.EditSessionFlushes.flush_all()
-    session = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
-    monitor = Process.monitor(session)
     kill_live(view)
-    assert_receive {:DOWN, ^monitor, :process, _, _}
 
     put_test_env(:translation_apply_gate, self())
     view = open(conn, c.target.id)

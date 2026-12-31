@@ -204,6 +204,8 @@ export default (hooks) => {
           if (from.tagName === 'TEXTAREA') to.textContent = from.value
           else to.setAttribute('value', from.value)
         } else if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') pending.patching(from, to)
+        // morphdom draws the value of one that was empty, and not its default (`Presence/drawn.js`)
+        if (from.tagName === 'TEXTAREA' && from !== document.activeElement) from.defaultValue = to.defaultValue
         if (from.tagName === 'FORM' && from.id.startsWith('global-set-form-')) patchGlobalSet(from, to)
       },
     },

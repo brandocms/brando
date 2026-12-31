@@ -160,13 +160,27 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
           {index, column, value} ->
             typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)])
 
+          {index, column, value, was} ->
+            typed_input("brochure[sections][#{index}][#{column}]", value, rows: [Enum.at(keys, index)], was: was)
+
           {:sort, [first | _] = positions} ->
             change = %{order: Enum.map(positions, &Enum.at(keys, &1)), moved: [Enum.at(keys, first)]}
             typed_input("brochure[sort_sections_ids][]", Enum.map(positions, &to_string/1), list: {"sections", change})
 
           {:drop, position} ->
             change = %{taken: Enum.at(keys, position)}
-            typed_input("brochure[drop_sections_ids][]", [to_string(position)], list: {"sections", change})
+            # As the page was drawn, its row had its heading
+            heading = get_in(params(html), ["brochure", "sections", to_string(position), "heading"])
+
+            held = %{
+              "name" => "brochure[sections][#{position}][heading]",
+              "rows" => [Enum.at(keys, position)],
+              "was" => heading
+            }
+
+            "brochure[drop_sections_ids][]"
+            |> typed_input([to_string(position)], list: {"sections", change})
+            |> Map.put("holds", [held])
         end
       end
 
@@ -1177,6 +1191,37 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["Zero", "Three", "One", "Two offline"], b)
     end
 
+    test "over what a colleague has typed there since is offered, and in a row they haven't goes in", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      move(a, [2, 0, 1])
+      change(a, heading(2), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{1, "heading", "Two offline", "Two"}, {0, "heading", "One offline", "One"}])
+      for view <- [a, b], do: await(fn -> headings(view) == ["Three", "One offline", "Two by A"] end)
+      # Not by the text a colleague has typed there
+      assert b |> element("[data-testid=typed-over] a") |> render() =~ ">Sections, row 3 › Heading<"
+      b |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
+      panel = b |> element("[data-testid=draft-panel]") |> render()
+      for text <- ["Two offline", "Two by A"], do: assert(panel =~ text)
+
+      b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      ends_with(c, [a, b], ["Three", "One offline", "Two offline"], b)
+    end
+
+    test "in an input of a new row that nobody has been in asks nothing", c do
+      {a, b} = editors(c)
+      add(b)
+      for view <- [a, b], do: await(fn -> length(headings(view)) == 4 end)
+      page = render(b)
+      kill_live(b)
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{3, "heading", "Four offline", ""}])
+      refute has_element?(b, "[data-testid=typed-over]")
+      for view <- [a, b], do: await(fn -> List.last(headings(view)) == "Four offline" end)
+    end
+
     test "a row taken out offline goes, wherever it is by now", c do
       {a, b} = editors(c)
       page = render(b)
@@ -1185,6 +1230,95 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       b = open(c.conns.b, c.entry)
       returns(b, page, drop: 1)
       ends_with(c, [a, b], ["Three", "One"], b)
+    end
+
+    test "a row taken out offline stays when a colleague has typed in it since, until its editor has seen that", c do
+      {a, b} = editors(c)
+      change(a, heading(2), "Three by A")
+      await(fn -> headings(b) == ["One", "Two", "Three by A"] end)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1, drop: 2)
+      for view <- [a, b], do: await(fn -> headings(view) == ["One", "Two by A"] end)
+
+      notice = b |> element("[data-testid=typed-over] h2") |> render() |> Floki.parse_fragment!() |> Floki.text()
+      assert notice =~ ~r/changed Sections, row 2.* while you were away/
+      b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      ends_with(c, [a, b], ["One"], b)
+    end
+
+    @tag sections: [%{heading: "One"}, %{heading: "Two", links: [%{label: "2a"}]}, %{heading: "Three"}]
+    test "a row is taken out in the place of all there was in it when that was asked for", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1)
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+
+      use = fn -> b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click() end
+      # In a row of its own that nobody had been in, before the page has heard of it
+      [_, %{links: [link]} = two, _] = c.entry.sections
+      [%{id: user_id} | _] = c.users
+      {:ok, session, _, _} = EditSession.join_text(EditSession.ref_for(c.entry), user_id: user_id, form: :brochure_form)
+      key = {:leaf, [:sections, "id-#{two.id}", :links], "id-#{link.id}", :label}
+      edit = %{key: key, value: "2a by A", initial: "2a", source: :input, identity: nil}
+      typed = {:"$gen_call", {self(), make_ref()}, {:text, self(), {:fields, [edit]}}}
+      in_order(c.entry, [fn -> send(session, typed) end, use])
+      for view <- [a, b], do: await(fn -> headings(view) == ["One", "Two by A", "Three"] end)
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      use.()
+      ends_with(c, [a, b], ["One", "Three"], b)
+    end
+
+    # A component has written what another form has the input for, which stays in this one
+    test "a row goes though this form alone holds something in it", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1)
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      [one, two, three] = BrandoAdmin.Components.Form.Input.SubformHelpers.current_entries(form_source(b), :sections)
+      sections = [one, Ecto.Changeset.change(two, color: "#123456"), three]
+      hand_back(b, Ecto.Changeset.put_embed(form_source(b), :sections, sections))
+      settle(b)
+      assert b |> form_source() |> Ecto.Changeset.get_field(:sections) |> Enum.at(1) |> Map.fetch!(:color) == "#123456"
+      refute inspect(EditSession.text(session(c.entry), :operations)) =~ "#123456"
+
+      b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      ends_with(c, [a, b], ["One", "Three"], b)
+    end
+
+    test "a row taken out offline stays when a colleague has saved another text in it", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      save(a)
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1)
+      assert headings(b) == ["One", "Two by A", "Three"]
+      assert has_element?(b, "[data-testid=typed-over]")
+    end
+
+    test "what was done in the rows offline is shown to copy when nothing of it can be stored", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      for {index, heading} <- [{0, "One by A"}, {1, "Two by A"}], do: change(a, heading(index), heading)
+      b = c.conns.b |> open(c.entry) |> stores_nothing()
+      returns(b, page, [{0, "heading", "One offline", "One"}, drop: 1])
+      assert headings(b) == ["One by A", "Two by A", "Three"]
+
+      notice = b |> element("[data-testid=late-text]") |> render()
+      titles = for title <- notice |> Floki.parse_fragment!() |> Floki.find("h3"), do: Floki.text(title)
+      assert titles == ["Sections, row 1 › Heading", "Sections, row 2"]
+      assert notice =~ "One offline"
     end
 
     test "a drag made offline leaves a colleague's in the same list as it is", c do

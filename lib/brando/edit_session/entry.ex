@@ -89,6 +89,17 @@ defmodule Brando.EditSession.Entry do
   def takes_back?(%{operation: op} = held, user_id),
     do: op.author_id == user_id or Enum.any?(held[:moved] || %{}, fn {_, id} -> id == user_id end)
 
+  # Whose change to a register an editor's page hasn't shown, with what there is now,
+  # `{:by, author_id, value}`, or nil when their own is the last, or it still has what
+  # the page showed (`shows?`, `was`). To have typed in a text before somebody else did
+  # is not to have seen it. A page that doesn't say what it showed is told of what isn't
+  # saved.
+  def changed_since(held, user_id, was, shows?) do
+    op = held[:operation]
+    changed? = if is_nil(was), do: held[:pending?] == true, else: not shows?.(was)
+    if changed? and op[:author_id] != user_id, do: {:by, op[:author_id], held[:value]}
+  end
+
   # No order or authorship is assigned for a redelivered Yjs update.
   def bound(text, {:entry, key} = id, client, epoch, identity) do
     op = operation(client, key, identity, :text)
@@ -114,6 +125,9 @@ defmodule Brando.EditSession.Entry do
   # The edits of one event have one identity between them, also when several
   # are to one register (the moves of a drag). Whether it was delivered before
   # is told from what the registers held when it came.
+  #
+  # Edits that were compared with what registers had (`compared/3`) aren't made when one
+  # of those is another by now. What there is comes back in their place.
   def edit(before, edits, client, epoch) do
     names = if before && Enum.any?(edits, &is_row_key(&1.key)), do: before.fields |> Rows.registers() |> Rows.names()
 
@@ -125,17 +139,67 @@ defmodule Brando.EditSession.Entry do
       op = operation(client, edit.key, edit.identity, edit.source)
       edit = placed(edit, previous, client)
 
-      with true <- current?(previous, edit, client),
+      with :ok <- as_compared(before, edit),
+           true <- current?(previous, edit, client),
            true <- fresh?(before && (before.retired[edit.key] || before.fields[id]), op),
            {:ok, names, next} <- Text.input(text, id, edit.value, edit.initial, edit.source not in [:input, :derived]) do
         field = next.fields[id] |> moved(edit, previous, op) |> located(edit) |> accept(op, epoch, retired)
         field = mark_discarded(field, edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
+        :another -> {Map.merge(changes, there(before, edit)), resets, text}
         _ -> acc
       end
     end)
   end
+
+  @doc """
+  `identity`, for the edits of an event that was compared with `held`, what the editor's
+  replica has of the register `key`. With several, it is about them all.
+  """
+  @spec compared(map() | nil, term(), map() | nil) :: map()
+  def compared(identity, key, held) do
+    identity = identity || %{}
+    Map.put(identity, :compared, Map.put(identity[:compared] || %{}, key, held[:order]))
+  end
+
+  @doc "The same for all there is in a row, as the editor's replica has it in its `registers`."
+  @spec compared_row(map() | nil, Rows.list_address(), String.t(), map()) :: map()
+  def compared_row(identity, list, row, registers),
+    do: compared(identity, {:row, list, row, nil}, %{order: last_order(registers, list, row)})
+
+  # Of anything in it, nil when nobody has touched it
+  defp last_order(registers, list, row),
+    do: registers |> Rows.within(list, row) |> Enum.map(fn {_key, held} -> held.order end) |> Enum.max(fn -> nil end)
+
+  @doc "Whether what is `held` came from the event with `identity`."
+  def from?(held, identity), do: match?(%{operation: %{id: _}}, held) and held.operation.id == event_id(identity)
+
+  # A register that is gone has nothing to say
+  defp as_compared(%Text{} = text, %{identity: %{compared: compared}}) do
+    if Enum.any?(compared, fn {key, order} -> order(text, key) not in [nil, order] end), do: :another, else: :ok
+  end
+
+  defp as_compared(_text, _edit), do: :ok
+
+  defp order(text, {:row, list, row, _}), do: text.fields |> Rows.registers() |> last_order(list, row)
+  defp order(text, key), do: (text.fields[{:entry, key}] || text.retired[key])[:order]
+
+  # What there is of all that it was compared with, for the editor's replica
+  defp there(text, %{identity: %{compared: compared}}) do
+    for {compared, _order} <- compared, key <- keys(text, compared), into: %{} do
+      case text.fields[{:entry, key}] do
+        nil -> {key, text.retired[key]}
+        field -> {key, replica(field)}
+      end
+    end
+  end
+
+  defp keys(text, {:row, list, row, _}), do: text.fields |> Rows.registers() |> Rows.within(list, row) |> Map.keys()
+  defp keys(text, key), do: if(order(text, key), do: [key], else: [])
+
+  defp event_id(%{compared: _} = identity), do: with(id when id == %{} <- Map.delete(identity, :compared), do: nil)
+  defp event_id(identity), do: identity
 
   defp located(field, %{where: where}), do: Map.put(field, :where, where)
   defp located(field, _edit), do: field
@@ -143,7 +207,7 @@ defmodule Brando.EditSession.Entry do
   # An editor can still know a row by another name than the session does.
   defp named(%{key: key} = edit, %{aliases: aliases} = names) when is_row_key(key) and aliases != %{} do
     {_, list, _, _} = key = Rows.canonical(key, names)
-    edit = %{edit | key: key}
+    edit = %{edit | key: key, identity: compared_by_name(edit.identity, names)}
 
     case edit do
       %{place: {row, anchor}} ->
@@ -162,6 +226,11 @@ defmodule Brando.EditSession.Entry do
   end
 
   defp named(edit, _), do: edit
+
+  defp compared_by_name(%{compared: compared} = identity, names),
+    do: %{identity | compared: Map.new(compared, fn {key, order} -> {Rows.canonical(key, names), order} end)}
+
+  defp compared_by_name(identity, _names), do: identity
 
   defp placed(%{place: place, base: base} = edit, previous, _),
     do: Map.put(edit, :value, Rows.place(previous[:value], base, place))
@@ -258,7 +327,7 @@ defmodule Brando.EditSession.Entry do
 
   defp operation(client, key, identity, source) do
     %{
-      id: identity || Ecto.UUID.generate(),
+      id: event_id(identity) || Ecto.UUID.generate(),
       path: path(key),
       author_id: client.user_id,
       form: client[:form],

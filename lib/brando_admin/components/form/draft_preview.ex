@@ -78,10 +78,13 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   end
 
   @doc "The list, row and input a loose value was typed in, in words."
-  def loose_title(item) do
+  def loose_title(item), do: "#{row_title(item)} › #{item.input}"
+
+  @doc "The same for the row alone."
+  def row_title(item) do
     position = item.position && gettext("row %{number}", number: item.position)
     place = [item.list, position] |> Enum.reject(&is_nil/1) |> Enum.join(", ")
-    "#{place}#{item.row && " (#{item.row})"} › #{item.input}"
+    "#{place}#{item.row && " (#{item.row})"}"
   end
 
   @doc "The lines of `column`'s value in a row of `schema`."
@@ -204,7 +207,8 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end
   end
 
-  defp module_name(%{"module_id" => id} = block) when not is_nil(id) do
+  @doc "What the module of a block is called, by its params."
+  def module_name(%{"module_id" => id} = block) when not is_nil(id) do
     origin = if block["module_origin"] == "shared", do: :shared, else: :local
 
     case Brando.Content.fetch_module(id, origin) do
@@ -213,7 +217,12 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     end
   end
 
-  defp module_name(_), do: nil
+  def module_name(_), do: nil
+
+  @doc "What a row of a block's list `key` is called: a ref by its name, a variable by its label."
+  def row_name("refs", %{"name" => name}) when is_binary(name), do: label(name)
+  def row_name("vars", %{"key" => key} = var) when is_binary(key), do: var_name(var, key)
+  def row_name(key, _row), do: label(key)
 
   defp var_name(var, key), do: Brando.Type.I18nString.localized(var["label"]) || label(key)
 

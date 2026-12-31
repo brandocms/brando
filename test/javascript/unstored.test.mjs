@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import unstored, { rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
+import { draw, write } from '../../assets/src/Presence/drawn.js'
+import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
 // (`assets/src/Presence/unstored.js`). The forms are stand-ins with the parts
@@ -29,7 +30,7 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
     row = { dataset: { rowKey, ...(rowName && { rowName }) }, parentElement: { closest: () => parent } }
   }
   const el = {
-    name, value, type, checked, form: owner,
+    name, value, type, checked, form: owner, defaultValue: value, defaultChecked: checked,
     hasAttribute: attribute => attribute === 'phx-change' && own,
     closest: selector => selector === '[data-list][data-card]' ? card : selector === '[data-option]' ? option : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
   }
@@ -66,6 +67,68 @@ test('an input is held from its first keystroke until the push that carried it i
   assert.equal(buffer.waiting, true)
   buffer.stored(second)
   assert.equal(buffer.waiting, false)
+})
+
+test('an input says what it showed before the typing in it that is held', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  const uri = input(main, 'page[uri]', 'uri', { type: 'hidden' })
+  const was = () => Object.fromEntries(buffer.again().inputs.map(({ name, was }) => [name, was]))
+  const type = value => { title.value = value; buffer.typed(title, 's:1') }
+  // The server draws both but in the one with the focus
+  const drawn = value => { title.value = title.defaultValue = value }
+
+  type('Drawn, t')
+  type('Drawn, typed')
+  // A widget of its own says nothing of what it wrote over
+  uri.value = 'typed'
+  buffer.typed(uri, 's:2')
+  assert.deepEqual(was(), { 'page[title]': 'Drawn', 'page[uri]': undefined })
+
+  // Her own comes back from the server before it is stored
+  const push = buffer.number()
+  buffer.sent(push, { form: main })
+  drawn('Drawn, typed')
+  type('Drawn, typed, more')
+  assert.equal(was()['page[title]'], 'Drawn')
+
+  // A colleague's hasn't been typed by her
+  drawn('By a colleague')
+  type('Over that')
+  assert.equal(was()['page[title]'], 'By a colleague')
+
+  // It is stored, and typed in again. A block draws none of its own back.
+  const last = buffer.number()
+  buffer.sent(last, { form: main })
+  buffer.stored(last)
+  type('Over that, more')
+  assert.deepEqual(was(), { 'page[title]': 'Over that' })
+  uri.value = 'typed, more'
+  buffer.typed(uri, 's:3')
+  assert.equal(was()['page[uri]'], undefined)
+})
+
+test('what is stored was not what an input shows when a colleague is drawn there already', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  title.value = 'Hers'
+  buffer.typed(title, 's:1')
+  const push = buffer.number()
+  buffer.sent(push, { form: main })
+  title.value = title.defaultValue = 'By a colleague'
+  buffer.stored(push)
+  title.value = 'Over that'
+  buffer.typed(title, 's:2')
+  assert.equal(buffer.again().inputs[0].was, 'By a colleague')
+})
+
+// `TypedInput.shows?/2` makes the same of what the field has
+test('a long text says what it showed by its size and a checksum', () => {
+  assert.equal(print('a'.repeat(1000)), 'a'.repeat(1000))
+  assert.deepEqual(print('Lang tekst, æøå. '.repeat(100)), { size: 2000, sum: 4096505517 })
+  assert.deepEqual(print(['a', 'b']), ['a', 'b'])
 })
 
 test('a push of one input does not carry another that still waits', () => {
@@ -329,6 +392,24 @@ test('what the server keeps for the editor to look at is let go of here', () => 
   assert.deepEqual(again(buffer).map(({ name }) => name), ['page[uri]'])
 })
 
+test("what a colleague has instead is shown in an input that has nothing newer", () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Typed')
+  const uri = input(main, 'page[uri]', 'typed')
+  for (const field of [title, uri]) buffer.typed(field, 's:1')
+  const { inputs } = buffer.again()
+  uri.value = 'typed since'
+  const shown = []
+  const show = (field, value) => { shown.push([field.name, value]); draw(field, value) }
+  buffer.release(inputs.map(({ key }) => key), ['s:1', 's:1'], ['Theirs', 'theirs'], show)
+  assert.deepEqual(shown, [['page[title]', 'Theirs']])
+
+  title.value = 'Typed over it'
+  buffer.typed(title, 's:3')
+  assert.equal(buffer.again().inputs[0].was, 'Theirs')
+})
+
 test('what is typed since an input was sent stays, when the server keeps what was sent', () => {
   const main = form()
   const buffer = unstored(() => main)
@@ -367,6 +448,20 @@ test('what the server could put nowhere stays, whatever else is stored, and is n
   assert.deepEqual(JSON.parse(JSON.stringify(sent.inputs[2])), other)
   buffer.stored(sent.number)
   assert.equal(buffer.waiting, false)
+})
+
+test('what another tab handed over can be typed on in here', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  title.value = 'From another tab'
+  const other = unstored(() => main)
+  other.typed(title, 't:1')
+  buffer.hold(JSON.parse(JSON.stringify(other.again().inputs)))
+  title.value = 'From another tab, and more'
+  buffer.typed(title, 's:1')
+  const [{ value, was }] = buffer.again().inputs
+  assert.deepEqual([value, was], ['From another tab, and more', 'Drawn'])
 })
 
 test('typing another tab handed over, which has no input here, stops nothing', () => {
@@ -416,7 +511,7 @@ test('checkboxes and selections are held as the form sends them', () => {
 
   buffer.clear()
   const select = input(main, 'page[many][]', '', { type: 'select-multiple' })
-  select.selectedOptions = [{ value: '1' }, { value: '2' }]
+  select.options = ['1', '2', '3'].map(value => ({ value, selected: value !== '3', defaultSelected: false }))
   buffer.typed(select, 's:4')
   assert.deepEqual(again(buffer)[0].value, ['1', '2'])
 })
@@ -455,9 +550,13 @@ test('what the server stores nowhere stays here until it is saved or corrected',
 function rowsOf(owner, name, selector, order = {}) {
   const list = { closest: () => null, querySelector: () => order.drawn && { value: JSON.stringify(order.drawn) } }
   const keys = ['id-1', 'id-2', 'new-3']
-  const drawn = keys.map(key => ({ dataset: { [name]: key }, parentElement: list }))
+  const drawn = keys.map(key => {
+    const inputs = new Set()
+    return { dataset: { [name]: key }, parentElement: list, inputs, contains: el => inputs.has(el) }
+  })
   return (index, ...args) => {
     const el = input(owner, ...args)
+    drawn[index].inputs.add(el)
     const { closest } = el
     el.closest = asked => (asked === selector ? drawn[index] : asked === '[data-row-key]' ? null : closest(asked))
     return el
@@ -528,6 +627,34 @@ test('a row that is taken out is named', () => {
   buffer.typed(of(2, 'page[drop_links_ids][]', '2', { type: 'checkbox', checked: false }), 's:3')
   const sent = buffer.again().inputs.map(({ list, taken, order }) => [list, taken, order])
   assert.deepEqual(sent, [['links', 'id-2', undefined], ['links', 'id-1', undefined], ['links', null, undefined]])
+
+  // With what its inputs had shown, as a colleague can have typed in one since
+  const holds = buffer.again().inputs.map(({ holds }) => holds)
+  assert.deepEqual(holds, [
+    [{ name: 'page[links][1][label]', rows: ['id-2'], was: 'x' }],
+    [{ name: 'page[links][0][label]', rows: ['id-1'], was: 'x' }],
+    undefined,
+  ])
+})
+
+test('a row that is taken out says what each of its inputs had shown, whatever kind it is', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  const hidden = { type: 'hidden' }
+  // Rich text and a picker nobody has touched, and one that was typed in and not stored
+  of(0, 'page[links][0][text]', '<p>Drawn</p>', hidden)
+  const typed = of(0, 'page[links][0][colour]', '#fff', hidden)
+  // A checkbox after its hidden twin
+  of(0, 'page[links][0][on]', 'false', hidden)
+  of(0, 'page[links][0][on]', 'true', { type: 'checkbox', checked: true })
+  write(typed, '#000')
+  buffer.typed(typed, 's:1')
+  buffer.typed(of(0, 'page[drop_links_ids][]', '0', { type: 'button' }), 's:2')
+  const { holds } = buffer.again().inputs.find(({ holds }) => holds)
+  assert.deepEqual(Object.fromEntries(holds.map(({ name, was }) => [name.match(/(\w+)\]$/)[1], was])), {
+    text: '<p>Drawn</p>', colour: '#fff', on: 'true',
+  })
 })
 
 test("the rows of a block's table are moved and taken out the same way", () => {

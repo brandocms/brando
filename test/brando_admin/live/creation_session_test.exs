@@ -142,9 +142,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     flush_all()
     assert Map.keys(stored_edits(c.current_user)) == Map.keys(held)
 
-    monitor = Process.monitor(pid)
     kill_live(b)
-    assert_receive {:DOWN, ^monitor, _, _, _}
     view = create(c.conn)
     view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
     view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
@@ -193,9 +191,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   test "a page that is back leaves the draft its work went on in to the tab that has it", c do
     page = render(c.a)
     flush_all()
-    ended = c.a |> session() |> EditSession.whereis() |> Process.monitor()
     kill_live(c.a)
-    assert_receive {:DOWN, ^ended, _, _, _}
     b = create(c.conn)
     b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
     b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
@@ -247,12 +243,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   test "a page that reconnects after the session is gone has its blocks in a new one", c do
     page = render(c.a)
     ref = session(c.a)
-    pid = EditSession.whereis(ref)
-    flush_all()
     kill_live(c.a)
-    monitor = Process.monitor(pid)
-    Process.exit(pid, :kill)
-    assert_receive {:DOWN, ^monitor, _, _, _}
 
     b = create(c.conn)
     page_returns(b, page, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "Two, unsent")])

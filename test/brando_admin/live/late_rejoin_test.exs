@@ -5,6 +5,7 @@ defmodule BrandoAdmin.LateRejoinTest do
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
   import Brando.EditSessionRejoin
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
 
@@ -30,10 +31,13 @@ defmodule BrandoAdmin.LateRejoinTest do
     let_in(refusing)
   end
 
-  # The session ends, as nobody else is in it
-  defp leave(view, article) do
-    GenServer.stop(view.pid)
-    await(fn -> EditSession.whereis(EditSession.ref_for(article)) == nil end)
+  # Bob goes, and the session with him: by itself, unless Ann's form is in it
+  defp leave_alone(c) do
+    session = EditSession.whereis(EditSession.ref_for(c.article))
+    monitor = Process.monitor(session)
+    GenServer.stop(c.b.pid)
+    Process.exit(session, :kill)
+    assert_receive {:DOWN, ^monitor, _, _, _}
   end
 
   # A save that finds the field closed, and can't get it in either
@@ -82,7 +86,7 @@ defmodule BrandoAdmin.LateRejoinTest do
     save(c.b)
     type(c.b, "two", "<p>Bob's second</p>")
     save(c.b)
-    leave(c.b, c.article)
+    leave_alone(c)
 
     save(c.a)
 
@@ -104,13 +108,39 @@ defmodule BrandoAdmin.LateRejoinTest do
     await(fn -> shown_text(c.a, "one") == "<p>Ann's, by Bob</p>" end)
   end
 
+  test "a form whose session dies never hears that nothing is unsaved while it has unsaved blocks", c do
+    type(c.a, "one", "<p>Ann's</p>")
+    flush_all()
+    settle(c.a)
+    me = self()
+
+    :sys.install(
+      c.a.pid,
+      {fn
+         told, {:in, {:edit_text, _session, {:recovery, %{status: :stored, unsaved?: unsaved?}}}}, _state ->
+           send(me, {:unsaved?, unsaved?})
+           told
+
+         told, _event, _state ->
+           told
+       end, nil}
+    )
+
+    kill_session(c.article)
+    assert_receive {:unsaved?, true}
+    flush_all()
+    settle(c.a)
+    refute_received {:unsaved?, false}
+    refute has_element?(c.a, "[data-testid=draft-status]", "No unsaved changes")
+  end
+
   test "a try that fails after a save makes no difference once the others are done", c do
     unsaved_by_both(c)
     close_both(c)
     save(c.b)
     type(c.b, "two", "<p>Bob's second</p>")
     save(c.b)
-    leave(c.b, c.article)
+    leave_alone(c)
 
     try_in_vain(c)
     save(c.a)
@@ -181,6 +211,126 @@ defmodule BrandoAdmin.LateRejoinTest do
     assert state(c.article).deleted == []
   end
 
+  # Bob's page is back in a new session, and does `fun` there before Ann's is
+  defp late(c, fun) do
+    hold(c.a)
+    kill_session(c.article)
+    await_joined(c.b, c.article)
+    fun.()
+    release(c.a)
+    await_joined(c.a, c.article)
+    settle(c.a)
+  end
+
+  defp shown(c, fun, value), do: for(view <- [c.a, c.b], do: await(fn -> fun.(view) == value end))
+
+  defp offered(view) do
+    view |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
+    view |> element("[data-testid=draft-panel]") |> render()
+  end
+
+  defp offered?(view), do: has_element?(view, "[data-testid=typed-over]")
+
+  describe "what a colleague has done since and not saved" do
+    test "in an editor's own text stays, and theirs is on offer", c do
+      unsaved_by_both(c)
+      describe(c.a, "one", "Described by Ann")
+      shown(c, &description(&1, "one"), "Described by Ann")
+      late(c, fn -> type(c.b, "one", "<p>Typed over by Bob</p>") end)
+
+      shown(c, &shown_text(&1, "one"), "<p>Typed over by Bob</p>")
+      shown(c, &description(&1, "one"), "Described by Ann")
+      assert unsaved(c.article, "one") == Enum.sort([c.ann.id, c.bob.id])
+
+      # The text alone: the description is there
+      assert c.a |> element("[data-testid=typed-over] a") |> render() =~ ">Text › Body<"
+      assert offered(c.a) =~ "Ann&#39;s"
+      refute offered?(c.b)
+
+      c.a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      shown(c, &shown_text(&1, "one"), "<p>Ann's</p>")
+      flush_all()
+      await(fn -> not offered?(c.a) end)
+    end
+
+    test "in a new block of an editor's stays, and their text is on offer", c do
+      blocks(c.a, event: "insert_block", sequence: 0, module_id: c.text_module.id)
+      await(fn -> new_blocks(c) != [] end)
+      [new] = new_blocks(c)
+      type(c.a, new, "<p>Ann's</p>")
+      shown(c, &shown_text(&1, new), "<p>Ann's</p>")
+      late(c, fn -> type(c.b, new, "<p>Typed over by Bob</p>") end)
+
+      shown(c, &shown_text(&1, new), "<p>Typed over by Bob</p>")
+      assert new_blocks(c) == [new]
+      assert offered(c.a) =~ "Ann&#39;s"
+    end
+
+    test "to the order of the blocks stays", c do
+      blocks(c.a, event: "move_block", uid: "three", by: -1)
+      shown_order = fn -> state(c.article).order end
+      await(fn -> shown_order.() == ~w(one three two) end)
+      settle(c.b)
+      late(c, fn -> blocks(c.b, event: "move_block", uid: "three", by: -1) && settle(c.b) end)
+
+      assert shown_order.() == ~w(three one two)
+      assert unsaved(c.article, "three") == [c.bob.id]
+      assert offered?(c.a)
+    end
+
+    test "to a block an editor has written in stays: it is gone, and their text is kept for them", c do
+      unsaved_by_both(c)
+      late(c, fn -> blocks(c.b, event: "delete_block", uid: "one") && settle(c.b) end)
+
+      assert state(c.article).order == ~w(two three)
+      refute offered?(c.a)
+      save(c.b)
+      flush_all()
+      await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+      c.a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert c.a |> element("[data-testid=draft-panel]") |> render() =~ "Ann&#39;s"
+    end
+
+    test "stays where an editor had typed the last before the session heard of it", c do
+      hold_session(c.article)
+      type(c.a, "one", "<p>Ann's</p>")
+
+      late(c, fn ->
+        type(c.b, "one", "<p>Bob's</p>")
+        describe(c.b, "one", "Described by Bob")
+      end)
+
+      shown(c, &shown_text(&1, "one"), "<p>Bob's</p>")
+      shown(c, &description(&1, "one"), "Described by Bob")
+      assert offered(c.a) =~ "Ann&#39;s"
+    end
+  end
+
+  # A page that lost its connection, whose own process is gone
+  for saved? <- [false, true] do
+    test "what is typed offline in a block leaves what a colleague typed there meanwhile, saved #{saved?}", c do
+      describe(c.b, "two", "Described by Bob")
+      await(fn -> description(c.a, "two") == "Described by Bob" end)
+      html = render(c.a)
+      kill_live(c.a)
+      describe(c.b, "one", "By Bob, meanwhile")
+      if unquote(saved?), do: save(c.b)
+      settle(c.b)
+
+      a = open(c.conn, c.article)
+      typed = &typed_in_block(html, &1, "blocks", ["entry_block", "block", "description"], "Offline", was: &2)
+      page_returns(a, html, "article_form", [typed.("one", ""), typed.("two", "Described by Bob"), typed.("three", "")])
+      settle(a)
+
+      for view <- [a, c.b],
+          {uid, text} <- [{"one", "By Bob, meanwhile"}, {"two", "Offline"}, {"three", "Offline"}],
+          do: await(fn -> description(view, uid) == text end)
+
+      a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      for view <- [a, c.b], do: await(fn -> description(view, "one") == "Offline" end)
+    end
+  end
+
   test "a closed field that is the first one back brings what the others had unsaved", c do
     unsaved_by_both(c)
     close_both(c)
@@ -234,8 +384,7 @@ defmodule BrandoAdmin.LateRejoinTest do
   # A session that begins has nothing: the first one back brings everybody's
   test "the first one back brings what the others had unsaved", c do
     unsaved_by_both(c)
-    GenServer.stop(c.b.pid)
-    kill_session(c.article)
+    leave_alone(c)
     await_joined(c.a, c.article)
 
     assert shown_text(c.a, "two") == "<p>Bob's first</p>"

@@ -244,6 +244,26 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     end
   end
 
+  # The session is still there, as after a reload, with what they had not saved
+  test "a page that opens with its editor's unsaved work in the form says so", %{conn: conn, current_user: user} do
+    page = page(user)
+    bob = Phoenix.ConnTest.build_conn() |> log_in_user(Users.insert_user(role: :superuser)) |> mount(path(page))
+    view = mount(conn, path(page))
+    params = %{"page" => %{"title" => "Mine"}, "_target" => ["page", "title"]}
+    view |> element("#page_form_form") |> render_change(params)
+    kill_live(view)
+
+    view = mount(conn, path(page))
+    assert field(view, "title") == "Mine"
+    assert view |> element(".draft-save-label") |> render() =~ "Unsaved changes"
+    refute status(view) =~ "No unsaved changes"
+    flush_all()
+    settle(view)
+    assert status(view) =~ "Recovery copy saved at"
+    # It is none of Bob's
+    assert status(bob) =~ "No unsaved changes"
+  end
+
   describe "a page that is back after its connection was lost" do
     test "keeps what it typed since its draft was discarded, and only that", %{conn: conn, current_user: user} do
       page = page(user)

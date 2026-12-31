@@ -25,7 +25,9 @@ defmodule BrandoAdmin.DateVarTest do
     uid = insert_block!(c, "2026-12-01")
     view = open(c.conn, c.page)
 
-    assert has_element?(view, ~s|#entry_block_form-#{uid} [phx-hook="Brando.DatePicker"][data-value="2026-12-01"]|)
+    picker = ~s|#entry_block_form-#{uid} [phx-hook="Brando.DatePicker"]|
+    # As it is stored, which a page that is back says it had shown
+    assert has_element?(view, ~s|#{picker}[data-value="2026-12-01"][data-stored="2026-12-01"]|)
   end
 
   test "an empty date variable renders an empty date input", c do

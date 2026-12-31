@@ -1,3 +1,5 @@
+import { draw } from './drawn.js'
+
 // DOM and Y.Text both count UTF-16 code units. Never split a surrogate
 // pair at either end of a replacement (two emoji can share a high half).
 export function splice(before, after, range) {
@@ -42,7 +44,7 @@ export function plainText(input) {
   function show() {
     const value = text.toString()
     if (input.value !== value) {
-      input.value = value
+      draw(input, value)
       input.dispatchEvent(new Event('autosize:update'))
     }
   }

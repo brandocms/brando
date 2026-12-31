@@ -156,6 +156,16 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
   # A cleared required title doesn't cast, and the field sync leaves it out:
   # it goes over as it was typed.
+  test "the tab that takes over says that the other one's work isn't saved", c do
+    edit(c.a, "title", "Unsaved")
+    flush_all()
+    b = open(c.conn, c.path, "tab-b")
+    take_over(b, c.a)
+    assert field(b, :title) == "Unsaved"
+    assert has_element?(b, ".draft-save-label", "Unsaved changes")
+    refute has_element?(b, "[data-testid=draft-status]", "No unsaved changes")
+  end
+
   test "a value typed that didn't cast goes over", c do
     b = open(c.conn, c.path, "tab-b")
     view = c.a

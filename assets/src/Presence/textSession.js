@@ -1,3 +1,4 @@
+import { draw } from './drawn.js'
 import { plainText } from './plainText.js'
 import { rowKeys } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
@@ -275,7 +276,10 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     })
     handles.push(hook.handleEvent('b:text', ({ name, update }) => {
       for (const field of bindings.values()) {
-        if (field.name === name) field.remote?.(update)
+        if (field.name !== name || !field.remote) continue
+        field.remote(update)
+        // The rich editor has written that in its input by now, as if it was typed here
+        if (field.tiptap) draw(field.input, field.input.value)
       }
     }))
     handles.push(hook.handleEvent('b:text:cursor', payload => {

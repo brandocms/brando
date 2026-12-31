@@ -509,6 +509,81 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     assert_both(%{a: c.a, b: b}, %{"title" => "Om oss, typed offline"})
   end
 
+  # What the page showed there before the typing says whether its editor had seen it
+  describe "what a colleague types in a field while an editor's page is away" do
+    defp offline(c, field, value, fun, opts \\ []) do
+      page = render(c.b)
+      kill_live(c.b)
+      fun.()
+      settle(c.a)
+      b = open(c.other_conn, c.page)
+      page_returns(b, page, "page_form", [typed_input("page[#{field}]", value, opts)])
+      settle(b)
+      %{a: c.a, b: b}
+    end
+
+    defp offered(view) do
+      view |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
+      view |> element("[data-testid=draft-panel]") |> render()
+    end
+
+    for saved? <- [false, true] do
+      test "stays, and what the editor typed is on offer, saved #{saved?}", c do
+        change = fn ->
+          edit(c.a, "title", "Om oss, A")
+          if unquote(saved?), do: save_and_stay(c.a)
+        end
+
+        views = offline(c, "title", "Om oss, B", change, was: "Om oss")
+        assert_both(views, %{"title" => "Om oss, A"})
+        assert offered(views.b) =~ "Om oss, B"
+        refute has_element?(c.a, "[data-testid=typed-over]")
+
+        views.b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+        assert_both(views, %{"title" => "Om oss, B"})
+      end
+    end
+
+    test "is offered over when the page doesn't say what it showed", c do
+      views = offline(c, "title", "Om oss, B", fn -> edit(c.a, "title", "Om oss, A") end)
+      assert_both(views, %{"title" => "Om oss, A"})
+      assert offered(views.b) =~ "Om oss, B"
+    end
+
+    test "is replaced when the editor had seen it, or has typed there since, and in another field stays", c do
+      edit(c.a, "title", "Om oss, A")
+      await_shown(c.b, "title", "Om oss, A")
+      views = offline(c, "title", "Om oss, B", fn -> edit(c.a, "uri", "a") end, was: "Om oss, A")
+      assert_both(views, %{"title" => "Om oss, B", "uri" => "a"})
+
+      # What the page showed first is older than what it had sent
+      views = offline(%{c | b: views.b}, "title", "Om oss, B again", fn -> :ok end, was: "Om oss, A")
+      assert_both(views, %{"title" => "Om oss, B again"})
+      refute has_element?(views.b, "[data-testid=typed-over]")
+    end
+
+    test "is told by a checksum when it is long, and is the same with other line breaks", c do
+      long = String.duplicate("Lang tekst, æøå. ", 100)
+      edit(c.a, "meta_description", long <> "\r\nTo")
+      settle(c.b)
+      print = %{"size" => byte_size(long <> "\nTo"), "sum" => fnv(long <> "\nTo")}
+      views = offline(c, "meta_description", "B", fn -> :ok end, was: print)
+      assert_both(views, %{"meta_description" => "B"})
+
+      views =
+        offline(%{c | b: views.b}, "meta_description", "B again", fn -> edit(c.a, "meta_description", long) end,
+          was: print
+        )
+
+      assert_both(views, %{"meta_description" => long})
+    end
+
+    # As `print` in `assets/src/Presence/unstored.js` has it
+    defp fnv(text) do
+      for <<byte <- text>>, reduce: 2_166_136_261, do: (sum -> rem(Bitwise.bxor(sum, byte) * 16_777_619, 4_294_967_296))
+    end
+  end
+
   # The same while the other editor cannot participate in recovery.
   test "typing done offline survives a join reply after the recovery", c do
     edit(c.b, "title", "Om oss, B")

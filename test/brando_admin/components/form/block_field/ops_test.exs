@@ -473,6 +473,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       refute Ops.known?(carried, "c")
     end
 
+    test "a block that was moved out of one that was then deleted stays" do
+      old_base = base_rows()
+
+      state =
+        old_base
+        |> apply!({:move_to_parent, "a1", "b", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:insert, "n", 0, %{"block" => %{"uid" => "n", "type" => "container"}}})
+        |> apply!({:move_to_parent, "a2", "n", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:delete, "a"})
+
+      assert {carried, []} = Ops.carry(state, old_base, base_rows())
+      assert {carried.order, carried.child_order["b"], carried.child_order["n"]} == {["n", "b", "c"], ["a1"], ["a2"]}
+      assert carried.deleted == ["a"]
+    end
+
     test "the other writer's order wins unless the editors moved blocks" do
       old_base = base_rows()
       new_base = Ops.from_entry_blocks([entry_block("c", 3, 30), entry_block("a", 1, 10), entry_block("b", 2, 20)])
@@ -1162,6 +1177,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
         assert [%{"id" => 7, "description" => "Before", "image_id" => 1}] = params["refs"]
         assert [%{"id" => 5, "vars" => [%{"id" => 9, "value" => "New"}]}] = params["table_rows"]
       end
+    end
+
+    # A session can begin with the deletion, which has the block's changes
+    test "are found when what it was put in was taken out, and is put back", c do
+      state = c.base |> apply!(c.move) |> apply!({:delete, "b"}) |> Ops.keep_rel_ids()
+      ref = {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}
+      state = state |> apply!({:restore, state.bins["b"]}) |> apply!({:set_field, "c", [ref, "image_id"], 1, nil})
+
+      assert {:ok, %{"refs" => [%{"id" => 7, "image_id" => 1}]}} = Ops.materialize_child(state, "c")
     end
 
     # Without it the session lets go of a text that is being typed in

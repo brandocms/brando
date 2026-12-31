@@ -24,6 +24,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.SharedText.Inputs
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
@@ -117,6 +118,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp creation_scope(%{assigns: assigns}),
     do: {Brando.Tenant.current_prefix(), assigns.schema, assigns.form_blueprint.name, assigns.current_user.id}
+
+  # An event made here can say what it was compared with (`compared/3`)
+  def identity(%{compared: compared} = params),
+    do: Map.merge(params |> Map.delete(:compared) |> identity() || %{}, compared)
 
   def identity(%{"__entry_operation" => <<stream::binary-size(36), ":", digits::binary>>}) when byte_size(digits) <= 16 do
     with {:ok, id} <- Ecto.UUID.cast(stream), {n, ""} when n > 0 <- Integer.parse(digits) do
@@ -215,7 +220,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  @doc "This editor's draft in the form's session: `%{id: _, writer: _}`, nil when the session stores nothing."
+  @doc """
+  This editor's draft in the form's session: `%{id: _, writer: _}`, nil when the session
+  stores nothing. `:unsaved?` is of when the form joined (`Brando.EditSession.draft/1`).
+  """
   def draft(socket) do
     case membership(socket) do
       %{draft: draft} -> draft
@@ -1185,16 +1193,30 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     if can_edit?(member) and is_map(edit.entry_params) do
       edits = Inputs.edits(member, edit.previous, changeset, Map.merge(edit, snapshot))
 
-      member
-      |> track_literals(changeset, Map.keys(snapshot.targets) -- snapshot.overlaid, edit.identity)
-      |> submit(edits)
-      |> reveal(changeset)
+      member =
+        member
+        |> track_literals(changeset, Map.keys(snapshot.targets) -- snapshot.overlaid, edit.identity)
+        |> submit(edits)
+
+      reveal(member, changeset) ++ kept(member, changeset, edits)
     else
       []
     end
   end
 
   def accept(_, _, _), do: []
+
+  # What a colleague has in the place of an edit that was compared with something else
+  defp kept(member, changeset, edits) do
+    values =
+      for %{key: key, identity: %{compared: _} = identity} <- edits,
+          %{value: value} = held <- [member.operations[key]],
+          not Entry.from?(held, identity),
+          into: %{},
+          do: {key, value}
+
+    scalar_changes(changeset, values)
+  end
 
   # A change to a controlling input can arrive from either editor. Once
   # its sibling is visible, show that field's current session value too.
@@ -1241,7 +1263,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         for {address, field, language, value} <- fields,
             key = entry_key(member, field, language),
             source = source(member, key, field in actions and not another?(hidden[key], member)),
-            do: {address, %{key: key, value: value, initial: initial(member, key), source: source, identity: nil}}
+            identity = Entry.compared(nil, key, member.operations[key]),
+            do: {address, %{key: key, value: value, initial: initial(member, key), source: source, identity: identity}}
 
       member = submit(member, Enum.map(edits, &elem(&1, 1)))
 
@@ -1279,11 +1302,67 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
       held = with nil <- member.operations[key], do: %{value: Text.stored(member.entry, key)}
 
-      Recovery.checksum(held[:value]) == Recovery.checksum(value) or
-        Inputs.matches?(socket.assigns.form.source, key, value)
+      Recovery.checksum(held[:value]) == Recovery.checksum(value) or TypedInput.shows?(held[:value], value) or
+        (not is_map(value) and Inputs.matches?(socket.assigns.form.source, key, value))
     else
       _ -> false
     end
+  end
+
+  @doc """
+  Whether somebody else has changed the entry's field at `address` since a page
+  showed `was` there (`TypedInput`): `{:by, author_id, value}`, without the author when
+  a save leaves no word of whose it was, or nil when nobody has. Without `was` it is so
+  when their change isn't saved. A new entry's field that nobody has been in has nobody's:
+  its input can show what the entry starts with, which the session hasn't.
+  """
+  def changed_since(socket, [field | language], was) do
+    with %{entry: %{id: id}} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)),
+         operation = member.operations[key],
+         true <- id != nil or operation != nil do
+      held = operation || %{value: Text.stored(member.entry, key)}
+      Entry.changed_since(held, member.user.id, was, &holds?(socket, [field | language], &1))
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  What the entry's field at `address` has here, for an event that is made from what it
+  was compared with (`identity/1`): the session makes nothing of it when that has changed.
+  """
+  def compared(socket, [field | language]) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)),
+         do: Entry.compared(nil, key, member.operations[key]),
+         else: (_ -> %{})
+  end
+
+  @doc "What the session has of the block field `field`, or nil."
+  def block_state(socket, field) do
+    with %{pid: pid} <- membership(socket),
+         {:ok, %{state: state}} <- EditSession.fetch(pid, field),
+         do: state,
+         else: (_ -> nil)
+  end
+
+  @doc "What the entry's field at `address` has here, unsaved or saved."
+  def value(socket, [field | language]) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
+      held = with nil <- member.operations[key], do: %{value: Text.stored(member.entry, key)}
+      held[:value]
+    end
+  end
+
+  @doc "Who changed the entry's field at `address` last, as far as the session knows."
+  def author(socket, [field | language]) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)),
+         %{operation: %{author_id: id}} <- member.operations[key],
+         do: id,
+         else: (_ -> nil)
   end
 
   @doc "Whether somebody else has unsaved work in the field at `address`."

@@ -6,6 +6,7 @@ defmodule Brando.EditSessionTest do
   alias Brando.EditSession
   alias Brando.EditSession.Data
   alias Brando.Tenant
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Replica
 
@@ -18,7 +19,7 @@ defmodule Brando.EditSessionTest do
 
   defp rows, do: Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)]), entry_block("b", 2, 20)])
 
-  defp new_ref, do: EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
+  defp new_ref, do: EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
 
   # An editor in its own process, with an account of its own: joins, applies its
   # own ops optimistically (`Replica`), casts them, and applies whatever the
@@ -142,6 +143,101 @@ defmodule Brando.EditSessionTest do
       EditSession.submit(info.session, @field, {:update, "a", %{"block" => [:not, :params]}}, 1)
       assert_receive {:edit_session, @field, %{kind: :rejected, seq: 1}}
       assert Process.alive?(info.session)
+    end
+  end
+
+  describe "ops that were compared with a revision (`submit_late/5`)" do
+    setup do
+      ref = new_ref()
+      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
+      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+      {:ok, ref: ref, session: info.session, at: &{info.epoch, &1}}
+    end
+
+    defp anchor(value), do: {:update, "a", %{"block" => %{"anchor" => value}}}
+
+    # Bob's, which the session has by the time this returns
+    defp bobs(c, op) do
+      bob = Map.get_lazy(c, :bob, fn -> c.ref |> editor() |> elem(0) end)
+      %{rev: rev} = EditSession.fetch(c.session, @field) |> elem(1)
+      send(bob, {:local, op})
+      assert_receive {:edit_session, @field, %{kind: :op, rev: next}} when next == rev + 1
+      Map.put(c, :bob, bob)
+    end
+
+    test "are taken together when nobody else has touched their blocks since", c do
+      c = Enum.reduce(1..12, c, &bobs(&2, {:update, "b", %{"block" => %{"anchor" => "Bob #{&1}"}}}))
+      # Nor do the caller's own say anything
+      EditSession.submit(c.session, @field, anchor("mine"), 1)
+      ops = [{anchor("late"), 2}, {{:insert_child, "a", "new", :end, %{"uid" => "new"}}, 3}]
+      assert EditSession.submit_late(c.session, @field, c.at.(0), ops) == :ok
+
+      me = self()
+      for n <- 1..3, do: assert_receive({:edit_session, @field, %{kind: :op, origin: {^me, ^n}}})
+      assert {%{diffs: %{"a" => a, "b" => b}}, 15} = session_state(c.ref)
+      assert {a, b} == {%{"block" => %{"anchor" => "late"}}, %{"block" => %{"anchor" => "Bob 12"}}}
+    end
+
+    test "are answered with what there is otherwise, and nothing of them is there", c do
+      bobs(c, anchor("Bob"))
+      ops = [{anchor("late"), 2}, {{:move, "b", 0}, 3}]
+      assert {:stale, message} = EditSession.submit_late(c.session, @field, c.at.(0), ops)
+      assert %{kind: :rebase, reason: :joined, rev: 1, state: %{order: ["a", "b"]} = state} = message
+      assert state.diffs["a"] == %{"block" => %{"anchor" => "Bob"}}
+      assert {^state, 1} = session_state(c.ref)
+
+      # A save writes rows, which are to be read again
+      {:ok, _} = EditSession.fetch(c.session, @field, purpose: :save)
+      {:ok, %{rev: 2}} = EditSession.rebase(c.session, @field, rows(), :own_save)
+      assert {:stale, %{reason: :saved, rev: 2}} = EditSession.submit_late(c.session, @field, c.at.(1), ops)
+      assert EditSession.submit_late(c.session, @field, c.at.(2), ops) == :ok
+    end
+
+    for {what, bobs, late} <- [
+          {"in a block that goes", {:update, "a1", %{"description" => "Bob"}}, {:delete, "a"}},
+          {"put in a block that goes", {:insert_child, "a", "new", :end, %{"uid" => "new"}}, {:delete, "a"}},
+          {"moved", {:move, "b", 0}, {:move, "b", 1}},
+          {"taken out", {:delete, "a1"}, {:update, "a1", %{"description" => "late"}}},
+          {"taken out around it", {:delete, "a"}, {:insert_child, "a", "new", :end, %{"uid" => "new"}}}
+        ] do
+      test "aren't taken when somebody has changed something since: #{what}", c do
+        c = bobs(c, unquote(Macro.escape(bobs)))
+        late = [{unquote(Macro.escape(late)), 2}]
+        assert {:stale, %{rev: 1}} = EditSession.submit_late(c.session, @field, c.at.(0), late)
+      end
+    end
+
+    # The one after it has another before it by then, and what is typed there says nothing
+    for {what, typed_in, late} <- [
+          {"taken out", "b", {:delete, "a"}},
+          {"put in", "b", {:insert, "new", 1, %{"block" => %{"uid" => "new"}}}},
+          {"moved", "a", {:move, "b", 0}}
+        ] do
+      test "are taken when somebody has typed in the block after one that is #{what}", c do
+        c = bobs(c, {:update, unquote(typed_in), %{"block" => %{"anchor" => "Bob"}}})
+        assert EditSession.submit_late(c.session, @field, c.at.(0), [{unquote(Macro.escape(late)), 2}]) == :ok
+      end
+    end
+
+    test "aren't taken when the caller's own came after somebody else's", c do
+      c = bobs(c, anchor("Bob"))
+      EditSession.submit(c.session, @field, anchor("mine"), 1)
+      assert {:stale, %{rev: 2}} = EditSession.submit_late(c.session, @field, c.at.(0), [{anchor("late"), 2}])
+      assert EditSession.submit_late(c.session, @field, c.at.(1), [{anchor("late"), 2}]) == :ok
+    end
+
+    test "are not taken by another session, one that is gone, or for a field it doesn't have", c do
+      ops = [{anchor("late"), 1}]
+      assert {:stale, %{rev: 0}} = EditSession.submit_late(c.session, @field, {-1, 0}, ops)
+      assert {:error, :unknown_field} = EditSession.submit_late(c.session, :other, c.at.(0), ops)
+      Process.exit(c.session, :kill)
+      await_gone(c.session)
+      assert {:error, :no_session} = EditSession.submit_late(c.session, @field, c.at.(0), ops)
+    end
+
+    defp await_gone(pid) do
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, _, _, _}
     end
   end
 
@@ -562,45 +658,57 @@ defmodule Brando.EditSessionTest do
       assert state.diffs == %{}
     end
 
-    # What a page brings back that holds the others' work too (`:own`)
-    test "a rejoiner brings everybody's work until somebody has begun, and then its own" do
-      [all, own, with_version] =
-        for anchors <- [~w(theirs own version), ~w(own), ~w(own version)] do
-          Enum.reduce(anchors, rows(), fn anchor, held ->
-            path =
-              if anchor == "theirs",
-                do: ["block", "anchor"],
-                else: ["block", if(anchor == "own", do: "description", else: "type")]
-
-            {:ok, held} = Ops.apply_op(held, {:set_field, "b", path, anchor, nil})
+    # What a page brings back that holds the others' work too (`:late`)
+    test "a rejoiner brings everybody's work until somebody has begun, and then what is nobody's" do
+      [all, version] =
+        for paths <- [~w(anchor description type), ~w(type)] do
+          Enum.reduce(paths, rows(), fn path, held ->
+            {:ok, held} = Ops.apply_op(held, {:set_field, "b", ["block", path], path, nil})
             held
           end)
         end
 
-      rejoin = fn ref ->
-        EditSession.join(ref, @field, {rows(), all}, own: {own, with_version}, unconfirmed: {own, []})
+      rejoin = fn ref, saved? ->
+        opts = [user_id: :ann, seen: [{1, 5}], confirmed: ["ann:1"], late: %{version: version, saved?: saved?}]
+        {:ok, info} = EditSession.join(ref, @field, {rows(), all}, opts)
+        {info[:late], info.state.diffs |> get_in(["b", "block"]) |> List.wrap() |> Enum.flat_map(&Map.keys/1)}
       end
 
-      brought = fn ref ->
-        with {%{diffs: %{"b" => %{"block" => diff}}}, _rev} <- session_state(ref), do: Map.keys(diff)
-      end
-
-      # a page that brings nothing has not begun
+      # a page that brings nothing has not begun, and what was brought is what it began with
       for joiner <- [[read_only: true], []] do
         ref = new_ref()
         {:ok, _} = EditSession.join(ref, @field, {rows(), rows()}, joiner)
-        {:ok, _} = rejoin.(ref)
-        assert brought.(ref) == ~w(anchor description type)
+        assert rejoin.(ref, false) == {nil, ~w(anchor description type)}
+        assert {%{seen: [_ | [{1, 5}]], began: %{seen: [{1, 5}], known: ["ann:1"]}}, _} = rejoin.(ref, false)
       end
 
+      # nor is anything told apart once the entry has been saved
+      assert {%{seen: [_], began: %{known: []}}, ~w(type)} = rejoin.(new_ref(), true)
+
       # somebody has, and a version is nobody's to bring before the session has one
-      for {version, expected} <- [{nil, ~w(description type)}, {7, ~w(description)}] do
+      for {version, expected} <- [{nil, ~w(type)}, {7, []}] do
         ref = new_ref()
         {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
         EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
         if version, do: {:keep, ^version} = EditSession.take_version(ref, version, adopt: true)
-        {:ok, _} = rejoin.(ref)
-        assert brought.(ref) == expected
+        assert {%{}, ^expected} = rejoin.(ref, false)
+      end
+    end
+
+    # Work in a block another write has removed comes back, if this session hasn't had it
+    test "a late rejoiner is asked for its work in a block that is gone, once" do
+      without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+      {:ok, held} = Ops.apply_op(rows(), anchor("b", "Ann's"), Authors.operation(:ann, :default, "ann:1"))
+      late = %{version: rows(), saved?: true}
+      opts = [user_id: :ann, rebase: true, held_base: rows(), confirmed: ["ann:1"], seen: [{1, 5}], late: late]
+
+      for {seen, rescued} <- [{nil, ["b"]}, {[{1, 5}], []}] do
+        ref = new_ref()
+        {:ok, info} = EditSession.join(ref, @field, {without_b, without_b}, seen: seen, confirmed: [])
+        EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
+        ann = Task.async(fn -> EditSession.join(ref, @field, {without_b, held}, opts) end)
+        assert {:ok, %{rescues: rescues}} = Task.await(ann)
+        assert Enum.map(rescues, & &1.group) == rescued
       end
     end
 
@@ -966,12 +1074,12 @@ defmodule Brando.EditSessionTest do
 
     # As `BlockField.join_session/2` does: rows that are not the session's
     # are read again (`rows_now`), and the join moves the session onto them.
-    defp rejoin_with_stale_rows(ref, loaded, held, rows_now \\ nil, opts \\ []) do
+    defp rejoin_with_stale_rows(ref, loaded, held, rows_now \\ nil) do
       Task.await(
         Task.async(fn ->
-          case EditSession.join(ref, @field, {loaded, held}, opts) do
+          case EditSession.join(ref, @field, {loaded, held}) do
             {:error, :base_mismatch} when rows_now != nil ->
-              EditSession.join(ref, @field, {rows_now, held}, [rebase: true, held_base: loaded] ++ opts)
+              EditSession.join(ref, @field, {rows_now, held}, rebase: true, held_base: loaded)
 
             result ->
               result
@@ -1077,166 +1185,22 @@ defmodule Brando.EditSessionTest do
       assert [%{"id" => 5}, %{"id" => 8, "cols" => "C's cell"}] = params["block"]["table_rows"]
     end
 
-    # Both editors held the same new block when the session died; the one
-    # who came back second held a different version of it. The session
-    # keeps the first's, and gives the rejoiner back its own as a copy.
-    test "a rejoiner holding another version of a new block the session has gets it back as a copy" do
-      ref = new_ref()
-      base = rows()
-      insert = fn text -> {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => text}}} end
-      {:ok, seed} = Ops.apply_op(base, insert.("A's version"))
-      {:ok, _} = EditSession.join(ref, @field, {base, seed})
-
-      {:ok, held} = Ops.apply_op(base, insert.("B's version"))
-      {:ok, held} = Ops.apply_op(held, {:insert_child, "n", "nc", 0, %{"uid" => "nc"}})
-      assert {:ok, info} = rejoin_with_stale_rows(ref, base, held, nil, changed: ["n"])
-
-      assert info.state.diffs["n"]["block"]["description"] == "A's version"
-      assert [%{group: "n", kept: "n-kept", uids: uids, copy?: true}] = info.rescues
-      assert Enum.sort(uids) == ["n", "nc"]
-    end
-
-    test "a copy a rejoiner brings back during another editor's save stays through that save's rebase" do
-      ref = new_ref()
-      base = rows()
-      insert = fn uid, text -> {:insert, uid, 1, %{"block" => %{"uid" => uid, "description" => text}}} end
-      {:ok, seed} = Ops.apply_op(base, insert.("n", "A's version"))
-      {:ok, a} = EditSession.join(ref, @field, {base, seed})
-      {:ok, _} = EditSession.fetch(a.session, @field, purpose: :save)
-
-      {:ok, held} = Ops.apply_op(base, insert.("n", "B's version"))
-
-      task =
-        Task.async(fn ->
-          {:ok, info} = EditSession.join(ref, @field, {base, held}, changed: ["n"])
-          [%{kept: kept}] = info.rescues
-          EditSession.submit(info.session, @field, insert.(kept, "B's version"), 1)
-          {:ok, _} = EditSession.fetch(info.session, @field)
-          kept
-        end)
-
-      kept = Task.await(task)
-
-      saved =
-        Ops.from_entry_blocks([
-          entry_block("a", 1, 10, [child("a1", 11)]),
-          entry_block("n", 9, 90),
-          entry_block("b", 2, 20)
-        ])
-
-      assert {:ok, %{state: state}} = EditSession.rebase(a.session, @field, saved, :own_save)
-      assert state.statuses["n"] == :persisted
-      assert state.statuses[kept] == :inserted
-      assert state.diffs[kept]["block"]["description"] == "B's version"
-    end
-
-    # Given the same `n-kept`, the second rejoiner's insert would be turned
-    # away and its version lost.
-    test "two rejoiners with their own versions of a new block get copies under different uids" do
-      ref = new_ref()
-      base = rows()
-      insert = fn text -> {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => text}}} end
-      {:ok, seed} = Ops.apply_op(base, insert.("A's version"))
-      {:ok, _} = EditSession.join(ref, @field, {base, seed})
-
-      kept =
-        for text <- ["B's version", "C's version"] do
-          {:ok, held} = Ops.apply_op(base, insert.(text))
-          parent = self()
-
-          spawn(fn ->
-            {:ok, info} = EditSession.join(ref, @field, {base, held}, changed: ["n"])
-            send(parent, {:kept, Enum.map(info.rescues, & &1.kept)})
-            Process.sleep(:infinity)
-          end)
-
-          assert_receive {:kept, [uid]}
-          uid
-        end
-
-      assert kept == ["n-kept", "n-kept-2"]
-    end
-
-    # A block saved before the rejoin is a row with no diff in the session;
-    # a held version of it is not taken for a different one.
-    test "a rejoiner holding a new block the session has saved since gets no copy" do
-      ref = new_ref()
-      base = rows()
-      {:ok, held} = Ops.apply_op(base, {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => "same"}}})
-
-      saved =
-        Ops.from_entry_blocks([
-          entry_block("a", 1, 10, [child("a1", 11)]),
-          entry_block("n", 9, 90),
-          entry_block("b", 2, 20)
-        ])
-
-      {:ok, _} = EditSession.join(ref, @field, {saved, saved})
-
-      assert {:ok, info} = EditSession.join(ref, @field, {saved, held}, held_base: base, rebase: true, changed: ["n"])
-      assert info.rescues == []
-    end
-
-    # A block a rejoin carried into a session seeded from the rows is stored
-    # as the carry made it, which a raw comparison would take for another
-    # version: the rejoiner, and the next one holding the same, would be
-    # given copies of it.
-    test "rejoiners holding the same new block a fresh session did not have get no copies" do
+    test "a new block two rejoiners hold that a fresh session did not have is there once" do
       ref = new_ref()
       base = rows()
       {:ok, _} = EditSession.join(ref, @field, {base, base})
       {:ok, held} = Ops.apply_op(base, {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => "same"}}})
 
       for _editor <- [:a, :b] do
-        assert {:ok, info} = rejoin_with_stale_rows(ref, base, held, nil, changed: ["n"])
+        assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
         assert info.rescues == []
-        assert info.state.statuses["n"] == :inserted
-      end
-    end
-
-    # Reserving only a copy's own uid would let a copy of one of its
-    # children, asked of another rejoiner, take a uid it would take.
-    test "a copy's children's uids are reserved for it" do
-      ref = new_ref()
-      base = rows()
-      insert = fn text -> {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => text}}} end
-      child = fn ops, text -> Ops.apply_op(ops, {:insert_child, "n", "c", 0, %{"uid" => "c", "description" => text}}) end
-
-      {:ok, seed} = Ops.apply_op(base, insert.("A's version"))
-      {:ok, seed} = child.(seed, "A's child")
-      {:ok, _} = EditSession.join(ref, @field, {base, seed})
-
-      {:ok, b_held} = Ops.apply_op(base, insert.("B's version"))
-      {:ok, b_held} = child.(b_held, "B's child")
-      assert {:ok, %{rescues: [%{kept: "n-kept"}]}} = rejoin_with_stale_rows(ref, base, b_held, nil, changed: ["n", "c"])
-
-      # C moved the child under a saved block and changed it
-      {:ok, c_held} = Ops.apply_op(base, insert.("A's version"))
-      {:ok, c_held} = child.(c_held, "C's child")
-      {:ok, c_held} = Ops.apply_op(c_held, {:move_to_parent, "c", "a", :end})
-      assert {:ok, %{rescues: rescues}} = rejoin_with_stale_rows(ref, base, c_held, nil, changed: ["c"])
-      assert %{kept: kept} = Enum.find(rescues, &(&1.group == "c"))
-      refute kept == "c-kept"
-    end
-
-    # A block whose children were all removed holds an empty list of them,
-    # which a carry does not store.
-    test "a new block whose children were all removed is the same without them" do
-      ref = new_ref()
-      base = rows()
-      {:ok, _} = EditSession.join(ref, @field, {base, base})
-      {:ok, held} = Ops.apply_op(base, {:insert, "n", 1, %{"block" => %{"uid" => "n"}}})
-      {:ok, held} = Ops.apply_op(held, {:insert_child, "n", "c", 0, %{"uid" => "c"}})
-      {:ok, held} = Ops.apply_op(held, {:delete, "c"})
-
-      for _editor <- [:a, :b] do
-        assert {:ok, %{rescues: []}} = rejoin_with_stale_rows(ref, base, held, nil, changed: ["n"])
+        assert info.state.order == ["a", "n", "b"]
       end
     end
 
     # An editor who never changed a new block, coming back after the one who
-    # did, holds the older version, and must not be given a copy of it.
-    test "a rejoiner that did not change a new block itself gets no copy of its version" do
+    # did, holds the older version.
+    test "a rejoiner that did not change a new block itself leaves it as the session has it" do
       ref = new_ref()
       base = rows()
       insert = fn text -> {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => text}}} end
@@ -1245,34 +1209,12 @@ defmodule Brando.EditSessionTest do
 
       {:ok, held} = Ops.apply_op(base, insert.("as it was"))
       {:ok, held} = Ops.apply_op(held, anchor("a", "A's own work"))
-      assert {:ok, info} = rejoin_with_stale_rows(ref, base, held, nil, changed: ["a"])
+      assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
       assert info.rescues == []
       assert info.state.diffs["n"]["block"]["description"] == "B's change"
     end
 
-    # A pending delete, restore or recovery copy names the blocks it touched;
-    # otherwise a version they made would not be the rejoiner's own, and would
-    # be dropped without a word when the session died before confirming it.
-    test "a replica's changes name the blocks its pending deletes, restores and carries touched" do
-      base = rows()
-      {:ok, state} = Ops.apply_op(base, {:insert, "n", 1, %{"block" => %{"uid" => "n"}}})
-      {:ok, state} = Ops.apply_op(state, {:insert_child, "n", "c", 0, %{"uid" => "c"}})
-      snapshot = Ops.bin_snapshot(state, "c")
-      {:ok, copy} = Ops.apply_op(state, {:update, "n", %{"block" => %{"description" => "recovered"}}})
-
-      replica = Replica.new(nil, %{session: nil, epoch: 1, rev: 0, state: state}, nil)
-
-      for {op, named} <- [
-            {{:delete, "c"}, ["c", "n"]},
-            {{:restore, snapshot}, ["c", "n"]},
-            {{:carry, copy, base}, ["n"]}
-          ] do
-        {replica, _} = Replica.local(replica, op)
-        assert MapSet.subset?(MapSet.new(named), MapSet.new(Replica.changed(replica)))
-      end
-    end
-
-    test "a rejoiner holding the same version of a new block the session has gets no copy" do
+    test "a rejoiner holding the same version of a new block as the session brings its other work" do
       ref = new_ref()
       base = rows()
       {:ok, held} = Ops.apply_op(base, {:insert, "n", 1, %{"block" => %{"uid" => "n", "description" => "same"}}})
@@ -1701,7 +1643,7 @@ defmodule Brando.EditSessionTest do
     end
 
     test "content that replaced another under the same prefix has sessions of its own" do
-      id = System.unique_integer([:positive])
+      id = Ecto.UUID.generate()
       open_site("tenant_acme_production")
       before = EditSession.ref(Brando.Pages.Page, id)
       EditSession.put_content({:ok, Ecto.UUID.generate()})
@@ -1712,7 +1654,7 @@ defmodule Brando.EditSessionTest do
     end
 
     test "the starting process's site is part of the key and set in the session" do
-      id = System.unique_integer([:positive])
+      id = Ecto.UUID.generate()
 
       open_site("tenant_acme_production")
       acme = EditSession.ref(Brando.Pages.Page, id)
@@ -1733,7 +1675,7 @@ defmodule Brando.EditSessionTest do
     end
 
     test "equal entry ids on different sites and environments have separate local documents" do
-      id = System.unique_integer([:positive])
+      id = Ecto.UUID.generate()
       prefixes = ~w(tenant_acme_production tenant_acme_staging tenant_beta_production)
 
       editors =

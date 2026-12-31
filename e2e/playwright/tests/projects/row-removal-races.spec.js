@@ -63,7 +63,8 @@ test('a removal waiting for its reply leaves no extra row from date or media fie
   await syncLV(page)
   const { titles, startsOn } = await saved(page)
   expect(titles).toEqual(['A', 'C'])
-  expect(startsOn).toEqual(['', '2026-10-01'])
+  // The first has the default of a new row
+  expect(startsOn).toEqual(['2027-01-01', '2026-10-01'])
 })
 
 // The row hook holds clicks in the list until the removal's patch lands, so

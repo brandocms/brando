@@ -1,6 +1,7 @@
 import { Dom } from '@brandocms/jupiter'
 import Flatpickr from 'flatpickr'
 import { Norwegian } from 'flatpickr/dist/l10n/no.js'
+import { draw, write } from '../../Presence/drawn'
 
 const LOCALES = {
   no: Norwegian
@@ -22,7 +23,10 @@ export default app => ({
     if (name && this.$targetEl.name !== name) this.$targetEl.name = name
 
     const value = this.el.dataset.value
-    if (value === this.serverValue) return
+    if (value === this.serverValue) {
+      if (this.el.dataset.stored !== this.stored) this.drawn()
+      return
+    }
 
     this.serverValue = value
     // The named input lives inside the ignored Flatpickr subtree. Applying a
@@ -32,6 +36,14 @@ export default app => ({
     } else {
       this.flatpickrInstance.clear(false)
     }
+    this.drawn()
+  },
+
+  // Flatpickr writes the named input itself, in its own way, and shows a default there
+  // that the server doesn't have
+  drawn() {
+    this.stored = this.el.dataset.stored
+    draw(this.$targetEl, this.$targetEl.value, this.stored)
   },
 
   destroyed() {
@@ -45,7 +57,8 @@ export default app => ({
       altInput: true,
       altFormat: 'd/m/y',
       dateFormat: 'Y-m-d',
-      allowInput: true
+      allowInput: true,
+      onChange: () => write(this.$targetEl)
     }
 
     if (this.locale !== 'en') {
@@ -55,6 +68,7 @@ export default app => ({
     this.$btnClear = Dom.find(this.el, 'button.clear-datetime')
     this.$targetEl = Dom.find(this.el, '.flatpickr')
     this.flatpickrInstance = Flatpickr(this.$targetEl, opts)
+    this.drawn()
 
     this.clearDate = () => this.flatpickrInstance.clear()
     this.$btnClear.addEventListener('click', this.clearDate)

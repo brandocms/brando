@@ -470,8 +470,9 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}, {"Carol", c.image.id}]
   end
 
-  for first <- [:remover, :typist] do
-    test "a row removed as the session died stays removed when the #{first} comes back first", c do
+  # Whoever is back last has not seen what the other did
+  for {first, left} <- [remover: ~w(Alice Bob), typist: ~w(Alice Bob Carla)] do
+    test "a row removed and typed in as the session died is as the #{first}, who comes back first, has it", c do
       {a, b} = two_editors(c)
       add_row(a, c, 2, "Carol")
       shows(b, c, ~w(Alice Bob Carol))
@@ -486,9 +487,10 @@ defmodule BrandoAdmin.TableRowUploadTest do
       release(second)
       await_joined(second, c.page)
 
-      for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+      for view <- [a, b], do: shows(view, c, unquote(left))
+      if unquote(first) == :remover, do: await(fn -> has_element?(b, "[data-testid=typed-over]") end)
       save_and_stay(b)
-      assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
+      assert saved_portraits(c) == for(name <- unquote(left), do: {name, nil})
     end
   end
 
@@ -592,6 +594,56 @@ defmodule BrandoAdmin.TableRowUploadTest do
         save_and_stay(a)
         assert Enum.map(saved_portraits(c), &elem(&1, 0)) == left
       end
+    end
+
+    test "keeps a row that a colleague has typed in since, until its editor has seen that", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+      html = leave(a)
+      drawn = html |> Floki.parse_document!() |> Floki.attribute("[data-table-row-key]", "data-table-row-key")
+
+      typed =
+        for {index, name} <- [{"0", "Alice"}, {"1", "Bob"}] do
+          held = typed_in_block(html, c.uid, "blocks", name_path(index), name, was: name)
+
+          "entry_block[block][drop_table_row_ids][]"
+          |> typed_input([index], in: {c.uid, "blocks"}, list: {"table_rows", %{drawn: drawn}})
+          |> Map.put("holds", [Map.take(held, ~w(name rows was))])
+        end
+
+      set(b, c.uid, name_path(1), "Bobby")
+      a = come_back(c, html, typed)
+      for view <- [a, b], do: shows(view, c, ~w(Bobby Carol))
+      await(fn -> has_element?(a, "[data-testid=typed-over] h2", "while you were away") end)
+      a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      for view <- [a, b], do: shows(view, c, ~w(Carol))
+    end
+
+    test "takes out a row that a colleague has saved and moved since, as nobody has typed in it", c do
+      {a, b} = two_editors(c)
+      add_row(a, c, 2, "Carol")
+      shows(b, c, ~w(Alice Bob Carol))
+      html = leave(a)
+      drawn = html |> Floki.parse_document!() |> Floki.attribute("[data-table-row-key]", "data-table-row-key")
+
+      # Its hidden inputs too: the save gives it an ID
+      holds =
+        for {name, was} <- [{["id"], ""}, {["sequence"], "2"}, {["vars", "0", "value"], "Carol"}] do
+          path = ~w(entry_block block table_rows 2) ++ name
+          html |> typed_in_block(c.uid, "blocks", path, was, was: was) |> Map.take(~w(name rows was))
+        end
+
+      out =
+        "entry_block[block][drop_table_row_ids][]"
+        |> typed_input(["2"], in: {c.uid, "blocks"}, list: {"table_rows", %{drawn: drawn}})
+        |> Map.put("holds", holds)
+
+      move_rows(b, c, ~w(2 0 1))
+      save_and_stay(b)
+      a = come_back(c, html, [out])
+      for view <- [a, b], do: shows(view, c, ~w(Alice Bob))
+      refute has_element?(a, "[data-testid=typed-over]")
     end
 
     test "after a restart keeps what a colleague saved meanwhile", c do

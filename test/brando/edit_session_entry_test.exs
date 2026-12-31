@@ -143,7 +143,7 @@ defmodule Brando.EditSession.EntryTest do
   end
 
   test "binding a typed field, replaying a delta and replacing it leave one value and version" do
-    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main)
     {:ok, %{title: typed}} = EditSession.text(pid, {:fields, [change(:title, "Typed", 1)]})
     {:ok, binding} = EditSession.text(pid, {:bind, {:entry, :title}, :plain, "Stale"})
@@ -174,7 +174,7 @@ defmodule Brando.EditSession.EntryTest do
   end
 
   test "a rejected value never seeds a rich binding or its alternate plain form" do
-    ref = EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, rich: [:body])
 
     for kind <- [:rich, :plain] do
@@ -186,7 +186,7 @@ defmodule Brando.EditSession.EntryTest do
   test "a server operation cannot seed a redacted field, a nested password or refused markup" do
     schema = Brando.OptionCompatibility.AttributeMatrix
     assert :database_field in schema.__schema__(:redact_fields)
-    ref = EditSession.ref(schema, System.unique_integer([:positive]))
+    ref = EditSession.ref(schema, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, rich: [:body])
 
     edits = [
@@ -206,7 +206,7 @@ defmodule Brando.EditSession.EntryTest do
 
   test "a refused outside value cannot replace a bound field or enter the next save" do
     for kind <- [:rich, :plain] do
-      ref = EditSession.ref(Brando.SyncTest.Article, System.unique_integer([:positive]))
+      ref = EditSession.ref(Brando.SyncTest.Article, Ecto.UUID.generate())
       {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, rich: [:subtitle])
       {:ok, _} = EditSession.text(pid, {:bind, {:entry, :subtitle}, kind, "<p>Safe</p>"})
       restored = %Brando.SyncTest.Article{subtitle: "<script>bad()</script>"}

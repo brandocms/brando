@@ -134,10 +134,17 @@ defmodule Brando.EditSession.Flush do
     Recovery.writes?(recovery.state, id) or writer in recovery.before or Enum.any?(going, &(id in moving(session, &1)))
   end
 
-  @doc "The draft the work of an account goes to, and the token that may write to it."
+  @doc """
+  The draft the work of an account goes to, the token that may write to it, and whether
+  the session has unsaved work of theirs now, written or not.
+  """
   def draft(session, user_id, form) do
-    {id, state} = Recovery.draft_id(session.recovery.state, {user_id, to_string(form || :default)})
-    {%{id: id, writer: state.writer}, put(session, %{session.recovery | state: state})}
+    account = {user_id, to_string(form || :default)}
+    {_flushes, now} = plan(session, work(session), delayed(session))
+    {id, state} = Recovery.draft_id(session.recovery.state, account)
+
+    {%{id: id, writer: state.writer, unsaved?: Recovery.held?(now, account)},
+     put(session, %{session.recovery | state: state})}
   end
 
   defp put(session, recovery), do: %{session | recovery: recovery}

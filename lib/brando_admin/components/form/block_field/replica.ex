@@ -36,6 +36,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
             by: nil,
             confirmed: nil,
             pending: [],
+            began: [],
             read_only: false
 
   @type t :: %__MODULE__{
@@ -48,13 +49,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
           by: map() | nil,
           confirmed: Ops.t() | nil,
           pending: [{non_neg_integer(), Ops.op()}],
+          began: [view()],
           read_only: boolean()
         }
+
+  @typedoc "A revision of a session: the state of a replica that has it holds all there was by then."
+  @type view :: {epoch :: integer(), rev :: non_neg_integer()}
 
   @doc "A replica of a session that answered a join with `info`."
   @spec new(map(), map(), reference() | nil) :: t()
   def new(ref, %{session: session, epoch: epoch, rev: rev, state: state} = info, monitor) do
-    %__MODULE__{session: session, monitor: monitor, ref: ref, epoch: epoch, rev: rev, by: info[:by], confirmed: state}
+    %__MODULE__{
+      session: session,
+      monitor: monitor,
+      ref: ref,
+      epoch: epoch,
+      rev: rev,
+      by: info[:by],
+      began: info[:began] || [],
+      confirmed: state
+    }
   end
 
   @doc "This editor's op `seq`, as the session records whose it is (`Brando.EditSession.operation/2`)."
@@ -66,35 +80,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
   @spec next_by(t()) :: Authors.by()
   def next_by(%__MODULE__{seq: seq} = replica), do: by(replica, seq + 1)
 
-  @doc """
-  The blocks this editor's unconfirmed ops changed: the ones they name
-  (`Ops.op_uids/1`), a deleted block and its parent, a restored subtree and
-  where it goes back, and the blocks a carried state (a recovery copy) has
-  work in. A rejoin sends them (`Brando.EditSession.join/4`, `:changed`).
-  """
-  @spec changed(t()) :: [String.t()]
-  def changed(%__MODULE__{confirmed: confirmed, pending: pending}) do
-    pending
-    |> Enum.flat_map(fn {_seq, op} -> changed_by(op, confirmed) end)
-    |> Enum.uniq()
-  end
+  @doc "What the replica has seen: its session's last revision, and the ones that session began with."
+  @spec seen(t()) :: [view()]
+  def seen(%__MODULE__{epoch: epoch, rev: rev, began: began}), do: [{epoch, rev} | began]
 
-  defp changed_by({:delete, uid}, confirmed), do: [uid | List.wrap(confirmed && Map.get(confirmed.parents, uid))]
-
-  defp changed_by({:restore, %{uids: uids} = snapshot}, _confirmed) do
-    case snapshot[:location] do
-      {:child, parent, _at} -> [parent | uids]
-      _ -> uids
-    end
-  end
-
-  defp changed_by({:carry, %Ops{} = carried, _base}, _confirmed), do: Ops.edited(carried)
-  defp changed_by(op, _confirmed), do: Ops.op_uids(op)
-
-  @doc "The ops the session never confirmed, and the ids it would have given them."
-  @spec unconfirmed(t()) :: {[Ops.op()], [term()]}
-  def unconfirmed(%__MODULE__{pending: pending} = replica),
-    do: {Enum.map(pending, &elem(&1, 1)), for({seq, _op} <- pending, %{id: id} <- [by(replica, seq)], do: id)}
+  @doc "Whether whoever has `seen` those has all that is confirmed at the last of the others, the first of the list."
+  @spec covers?([view()], [view()]) :: boolean()
+  def covers?(seen, [{epoch, rev} | _]), do: Enum.any?(seen, &match?({^epoch, last} when last >= rev, &1))
+  def covers?(_seen, []), do: false
 
   @doc "What the editor shows: the confirmed state with the pending ops on top."
   @spec displayed(t()) :: Ops.t()
@@ -205,6 +198,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Replica do
       | epoch: epoch,
         rev: rev,
         confirmed: state,
+        began: Map.get(info, :began, replica.began),
         session: Map.get(info, :session, replica.session),
         pending: Enum.reject(replica.pending, fn {seq, _op} -> seq <= handled end)
     }
