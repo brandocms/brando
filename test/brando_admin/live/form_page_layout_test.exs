@@ -5,18 +5,24 @@ defmodule BrandoAdmin.FormPageLayoutTest do
 
   test "a form's page in the tests is the admin's without the views nested in it", c do
     page = Factory.insert(:page, creator: c.current_user)
+    path = "/admin/pages/update/#{page.id}"
 
     [alone, whole] =
       for alone? <- [true, false] do
         put_test_env(:form_page_alone, alone?)
-        {view, html} = live_form(c.conn, "/admin/pages/update/#{page.id}")
-
-        {length(Phoenix.LiveViewTest.live_children(view)),
-         html |> LazyHTML.from_document() |> LazyHTML.query("#admin") |> around()}
+        {view, html} = live_form(c.conn, path)
+        {length(Phoenix.LiveViewTest.live_children(view)), around(html)}
       end
 
     assert {0, [{"div", _, [_ | _]}] = page} = alone
     assert {4, ^page} = whole
+  end
+
+  test "before LiveView connects it is the admin's own", c do
+    page = Factory.insert(:page, creator: c.current_user)
+    html = c.conn |> get("/admin/pages/update/#{page.id}") |> html_response(200)
+    assert html =~ ~s(id="entry-skeleton")
+    assert html =~ ~s(id="brando-nav")
   end
 
   test "a test that asks for the views it left out is told how to have them", c do
@@ -27,10 +33,20 @@ defmodule BrandoAdmin.FormPageLayoutTest do
         do: assert_raise(ExUnit.AssertionError, ~r/admin_views: true/, fn -> ask.(view) end)
   end
 
-  # The elements and the names of their attributes, down to the form
-  defp around(nodes) when is_struct(nodes), do: nodes |> LazyHTML.to_tree(skip_whitespace_nodes: true) |> around()
-  defp around(nodes), do: for({tag, attributes, children} <- nodes, do: around(tag, attributes, children))
+  # The elements around the form, which is the view's own, without what is
+  # another each time: the upload token and LiveView's marks
+  defp around(html) when is_binary(html) do
+    html
+    |> LazyHTML.from_document()
+    |> LazyHTML.query("#admin")
+    |> LazyHTML.to_tree(skip_whitespace_nodes: true)
+    |> LazyHTML.Tree.postwalk(fn
+      {"article", attributes, [{"div", [{"data-entry-form", _} | _], _form}]} -> {"article", attributes, [:form]}
+      {tag, attributes, children} -> {tag, Enum.reject(attributes, &changes?/1), children}
+      text -> text
+    end)
+  end
 
-  defp around("article" = tag, attributes, _form), do: {tag, attributes, []}
-  defp around(tag, attributes, children), do: {tag, Enum.map(attributes, &elem(&1, 0)), around(children)}
+  defp changes?({"data-authorization-upload", _}), do: true
+  defp changes?({name, _}), do: String.starts_with?(name, "data-phx-")
 end

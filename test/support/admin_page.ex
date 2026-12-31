@@ -14,10 +14,13 @@ defmodule Brando.Test.AdminPage do
   use Phoenix.Component
 
   alias BrandoAdmin.Components.ContentLanguageSwitch
-  alias BrandoAdmin.Components.Form.EntrySkeleton
   alias BrandoAdmin.Layouts
 
-  @doc "Puts the admin's live routes declared so far in `router` in this layout."
+  @doc """
+  Puts the admin's live routes declared so far in `router` in this layout, once
+  LiveView has connected. The first render, with the form as a skeleton, takes the
+  layout from the route's `private` and has the admin's own: it is drawn once.
+  """
   def in_layout(router) do
     routes = Module.delete_attribute(router, :phoenix_routes)
     for route <- Enum.reverse(routes), do: Module.put_attribute(router, :phoenix_routes, with_layout(route))
@@ -60,35 +63,27 @@ defmodule Brando.Test.AdminPage do
     end
   end
 
-  # `BrandoAdmin.Layouts.live/1` below the views
+  # `BrandoAdmin.Layouts.live/1` below the views, connected
   defp form_page(assigns) do
     ~H"""
     <div id="admin" phx-hook="Brando.Admin">
-      <%= if @socket_connected do %>
-        <.live_component
-          :if={ContentLanguageSwitch.show?()}
-          module={ContentLanguageSwitch}
-          id="content-language-switch"
-          current_user={@current_user}
-          entry={assigns[:content_language_entry]}
-        />
-        <main
-          id="brando-main"
-          data-authorization-upload={Brando.Authorization.Media.token(@current_user)}
-          data-create-url={assigns[:admin_create_url]}
-        >
-          <article class={["content", assigns[:admin_workspace?] && "admin-workspace content-workspace"]}>
-            {@inner_content}
-          </article>
-          <BrandoAdmin.Reauth.prompt :if={match?(%{event: _}, assigns[:reauth])} reauth={@reauth} />
-        </main>
-      <% else %>
-        <main :if={assigns[:entry_skeleton]} id="brando-main">
-          <article class="content">
-            <EntrySkeleton.form id="entry-skeleton" skeleton={@entry_skeleton} site={@current_site && @current_site.key} />
-          </article>
-        </main>
-      <% end %>
+      <.live_component
+        :if={ContentLanguageSwitch.show?()}
+        module={ContentLanguageSwitch}
+        id="content-language-switch"
+        current_user={@current_user}
+        entry={assigns[:content_language_entry]}
+      />
+      <main
+        id="brando-main"
+        data-authorization-upload={Brando.Authorization.Media.token(@current_user)}
+        data-create-url={assigns[:admin_create_url]}
+      >
+        <article class={["content", assigns[:admin_workspace?] && "admin-workspace content-workspace"]}>
+          {@inner_content}
+        </article>
+        <BrandoAdmin.Reauth.prompt :if={match?(%{event: _}, assigns[:reauth])} reauth={@reauth} />
+      </main>
     </div>
     """
   end
