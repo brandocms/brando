@@ -77,6 +77,15 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       assert state(c.article).authors == %{}
     end
 
+    # Each row takes its form in an update of its own, and the one that gets the block is
+    # the first of them here. LiveViewTest raises when it is drawn in both.
+    test "also one dragged to a row before its own", c do
+      c = save_revision(c, fn -> drag(c.b, "z", {"right", 0}, {"left", 0}) end)
+      await_rows([c.a, c.b], [@z, @x, @y], [])
+      save(c.b)
+      assert stored_rows(c.article) == [{"left", [@z, @x, @y]}, {"right", []}]
+    end
+
     test "what was typed in it before and after the drag goes along", c do
       type_item(c.b, "x", "<p>Before</p>")
 

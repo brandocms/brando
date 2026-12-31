@@ -795,13 +795,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # them. What is typed in one of those meanwhile gets here before or after that, and to
   # the edit session either way.
   def update(%{event: "start_over", entry_blocks: rows}, socket) do
-    shown = socket.assigns.remote_shown || socket.assigns.block_ops
+    shown = shown(socket)
     socket = socket |> leave_session() |> assign(blocks_initialized: false, entry_blocks: rows)
     # The module versions of a working copy come back as it joins (`join/2`)
     socket = socket |> assign(restored_blocks: %{}, restore_later: nil) |> initialize_blocks(socket.assigns)
     release_leaving(shown, socket.assigns.block_ops)
-    {:ok, socket |> reseed(Map.values(socket.assigns.seed_forms), remount_js: true) |> maybe_join_session(true)}
+    socket = socket |> reseed(Map.values(socket.assigns.seed_forms), remount_js: true) |> maybe_join_session(true)
+    {:ok, hold_back(socket, shown)}
   end
+
+  # What `hold_back/2` left out
+  def update(%{event: "draw_roots"}, socket), do: {:ok, assign(socket, :root_order, socket.assigns.block_ops.order)}
 
   # Another of the editor's tabs took over editing, or this one took it back
   # (`LiveView.Form.Tabs`): the field follows the others and sends nothing,
@@ -1953,6 +1957,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
         |> assign(:remote_preview_dirty?, true)
         |> update(:remote_shown, &(&1 || old))
+        |> then(&hold_back(&1, &1.assigns.remote_shown))
         |> queue_refresh(refresh_targets(changed, opts[:op]))
       else
         Enum.reduce(changed, socket, &put_seed_form(&2, &1, materialized_form(&2, new, &1)))
@@ -2304,6 +2309,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> Enum.each(fn {parent, uids} ->
       send_update(Block, id: component_id(shown, parent), event: "release_children", uids: uids)
     end)
+  end
+
+  # What the page has of the blocks, also when a refresh of them is still to come
+  defp shown(%{assigns: %{remote_shown: shown, block_ops: ops}}), do: shown || ops
+
+  # A root that the page hasn't, with blocks in it that it `shown` elsewhere, is drawn by
+  # the field itself, and at once. So it waits until those are let go of: what is sent now
+  # is taken before the root is drawn.
+  defp hold_back(%{assigns: %{block_ops: now}} = socket, %Ops{} = shown) do
+    taking = &Enum.any?(Ops.descendants(now, &1), fn uid -> Ops.known?(shown, uid) end)
+
+    case Enum.filter(now.order -- shown.order, taking) do
+      [] ->
+        socket
+
+      roots ->
+        release_leaving(shown, now)
+        send_update(__MODULE__, id: socket.assigns.id, event: "draw_roots")
+        assign(socket, :root_order, now.order -- roots)
+    end
   end
 
   defp depth(%Ops{} = shown, uid) do
@@ -3679,11 +3704,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
     base = Ops.from_entry_blocks(entry_blocks)
+    shown = shown(socket)
 
-    case reload_state(assign(socket, :session_base, base), base, scope, left) do
-      {:ok, socket, state} -> reseed_from_state(socket, entry_blocks_forms, state, base)
-      :no_session -> reseed_from_rows(socket, entry_blocks_forms, base)
-    end
+    socket =
+      case reload_state(assign(socket, :session_base, base), base, scope, left) do
+        {:ok, socket, state} ->
+          release_leaving(shown, state)
+          reseed_from_state(socket, entry_blocks_forms, state, base)
+
+        :no_session ->
+          release_leaving(shown, base)
+          reseed_from_rows(socket, entry_blocks_forms, base)
+      end
+
+    hold_back(socket, shown)
   end
 
   # An update moves the session onto the saved rows. A first save moves the

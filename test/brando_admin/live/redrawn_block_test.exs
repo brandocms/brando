@@ -6,7 +6,7 @@ defmodule BrandoAdmin.RedrawnBlockTest do
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
   import Brando.TwoArticleEditors
-  import Phoenix.LiveViewTest, only: [render: 1]
+  import Phoenix.LiveViewTest, only: [has_element?: 2, render: 1]
 
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
@@ -71,6 +71,20 @@ defmodule BrandoAdmin.RedrawnBlockTest do
       blocks(c.a, event: "delete_block", uid: uid)
       for view <- [c.a, c.b], do: await(fn -> not List.keymember?(shown_row(view, unquote(from)), uid, 0) end)
     end
+  end
+
+  test "a row that an activated revision brings back has the block that another row had meanwhile", c do
+    c = two_rows(c)
+    number = revision!(c.article, c.ann)
+    drag(c.b, "x", {"left", 0}, {"right", 0})
+    blocks(c.b, event: "delete_block", uid: "left")
+    await(fn -> not has_element?(c.b, "#entry_block_form-left") end)
+    save(c.b)
+    for view <- [c.a, c.b], do: await(fn -> shown_row(view, "right") == [{"x", "<p>x</p>"}, {"z", "<p>z</p>"}] end)
+
+    drawer(c.a, "activate_revision", %{"value" => number})
+    rows = {[{"x", "<p>x</p>"}, {"y", "<p>y</p>"}], [{"z", "<p>z</p>"}]}
+    for view <- [c.a, c.b], do: await(fn -> {shown_row(view, "left"), shown_row(view, "right")} == rows end)
   end
 
   # A revision that is activated, or the site's own code, gives the form the entry again,
