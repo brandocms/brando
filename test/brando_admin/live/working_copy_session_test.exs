@@ -387,6 +387,30 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       for view <- [c.a, c.again], do: await(fn -> shown_text(view, "three") == "<p>Since</p>" end)
     end
 
+    test "and a page that opened it meanwhile hears so", c do
+      assigns = form_assigns(opened(c).a)
+      copy = SharedText.shown_copy(%{assigns: assigns})
+      test = self()
+
+      # Its address is read as it mounts, and the form joins the copy after that
+      :telemetry.attach(
+        copy.id,
+        [:phoenix, :live_view, :mount, :stop],
+        fn _event, _took, %{socket: socket}, _config ->
+          if Phoenix.LiveView.connected?(socket) and test in Process.get(:"$callers", []) do
+            :telemetry.detach(copy.id)
+            {:ok, :ok} = Repo.transaction(fn -> Brando.Drafts.end_copy(copy) end)
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(copy.id) end)
+      address = "?revision=#{assigns.copy.revision}&copy=#{copy.copy_id}"
+      a = c |> in_tab("ann-3", address) |> led_away()
+      assert form_assigns(a).copy == nil
+    end
+
     test "also when there is nothing in it to write", c do
       c = %{c | a: open_revision(c.a, revision!(c.article, c.ann))}
       %{copy: %{id: copy}} = form_assigns(c.a)

@@ -146,6 +146,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       if old && old.pid != pid, do: detach(socket)
       came_along(member, old, pid)
       member = member |> after_member(old, socket) |> Map.put(:draft, if(opts[:recovery], do: EditSession.draft(pid)))
+      if member.copy && is_nil(old), do: follow_copy(member)
       joined(socket, member, pid, if(writable, do: epoch, else: false), projection)
     else
       _ -> if old, do: {detach(socket), []}, else: {socket, []}
@@ -153,6 +154,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   def join(socket), do: {socket, []}
+
+  # Every form of a copy hears that it is over, with block fields or without. It can have
+  # been so by now: the address was read before.
+  defp follow_copy(%{ref: ref, entry: %schema{id: id}, user: user, copy: copy}) do
+    EditSession.subscribe(ref)
+    identity = Brando.Drafts.identity(schema, id, user.id)
+    if Brando.Drafts.copy_ended?(identity, copy.id), do: send(self(), :edit_session_copy_over)
+  end
 
   # What there was of a working copy when its session died
   defp came_along(%{copy: %{}, ref: ref}, %{ref: ref}, pid), do: EditSession.seeded(pid, :form)
