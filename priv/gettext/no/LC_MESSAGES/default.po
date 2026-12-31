@@ -11883,7 +11883,7 @@ msgstr "Behold versjonen som er endret her"
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Keep theirs"
-msgstr "Behold den andre"
+msgstr "Behold endringen"
 
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
@@ -23925,7 +23925,7 @@ msgstr "Revisjonene og notatene slettes sammen med dem. Dette kan ikke angres."
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Their version is in the entry now, and yours is kept."
-msgstr "Den versjonen står i oppføringen nå, og din er tatt vare på."
+msgstr "Endringen er i oppføringen nå. Det du skrev, er tatt vare på."
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
