@@ -22,7 +22,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   @ann {1, "default"}
   @bob {2, "default"}
 
-  defp entry_block(uid, id, opts \\ []), do: %{id: id, block: block(uid, id * 10, opts)}
+  defp entry_block(uid, id, opts \\ []), do: %{id: id, block: block(uid, id && id * 10, opts)}
 
   defp block(uid, id, opts) do
     struct(
@@ -141,6 +141,52 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert state.order == ~w(a n b)
       assert %{"b" => %{"place" => %{"after" => ["n", "a"]}}} = stored(rows, state, @ann)
     end
+
+    # One that is dragged along with those beside it is between them anywhere
+    test "is a block's place only when those beside it are back too, at the top and in a container" do
+      names = ~w(a b c d e)
+      inside = [entry_block("box", 1, type: :container, children: for(uid <- names, do: block(uid, nil, [])))]
+      :rand.seed(:exsss, {1, 2, 3})
+
+      for {rows, in_box?} <- [{for(uid <- names, do: entry_block(uid, nil)), false}, {inside, true}], _run <- 1..40 do
+        order = &if in_box?, do: &1.child_order["box"], else: &1.order
+
+        Enum.reduce(1..4, state(rows, []), fn _drag, state ->
+          drags = drags(order.(state))
+
+          ops =
+            for {uid, order} <- drags,
+                do:
+                  if(in_box?,
+                    do: {:reorder_children, "box", order},
+                    else: {:move, uid, Enum.find_index(order, &(&1 == uid))}
+                  )
+
+          state = apply_all(state, for(op <- ops, do: {op, by(@ann)}))
+          values = stored(rows, state, @ann)
+          {back, []} = again(values, rows)
+          assert {order.(state), order.(back)} == {elem(List.last(drags), 1), order.(state)}
+          assert values == %{} == (order.(state) == names)
+          assert Recovery.saved(values, rows) == []
+          state
+        end)
+      end
+    end
+
+    # A group of blocks beside each other dragged after another one, or to the top, one at
+    # a time: each with the order that gives
+    defp drags(order) do
+      group = Enum.slice(order, :rand.uniform(5) - 1, :rand.uniform(4))
+      after_one = Enum.random([nil | order -- group])
+
+      for {uid, n} <- Enum.with_index(group, 1) do
+        {above, below} = (order -- Enum.take(group, n)) |> then(&Enum.split(&1, place_after(&1, after_one)))
+        {uid, above ++ Enum.take(group, n) ++ below}
+      end
+    end
+
+    defp place_after(_order, nil), do: 0
+    defp place_after(order, uid), do: Enum.find_index(order, &(&1 == uid)) + 1
   end
 
   describe "fields of a saved block" do

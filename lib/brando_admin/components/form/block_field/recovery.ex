@@ -310,10 +310,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  # Whether it is between the two blocks it is saved between
+  # Whether it is between the two blocks it is saved between, and those of the list that
+  # are saved in it stand as they are saved: they can have moved along with it
   defp back?(uid, state, base) do
     [now, was] = for blocks <- [state, base], do: siblings(blocks, state.parents[uid])
-    uid in was and Ops.neighbours(now, uid) == Ops.neighbours(was, uid)
+    uid in was and Ops.neighbours(now, uid) == Ops.neighbours(was, uid) and now -- (now -- was) == was -- (was -- now)
   end
 
   defp set_back?(:place, _diff, _saved, in_place?), do: in_place?

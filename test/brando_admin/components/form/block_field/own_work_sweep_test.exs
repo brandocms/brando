@@ -348,16 +348,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp draw(_c, %{ops: ops, moves: moves}, 15, _tag) do
     # An undo of a move, or of its undo, holds while its neighbours are the same
-    if moves != [] and :rand.uniform(2) == 1,
-      do: with({uid, from, to} <- random(moves), do: {:move, uid, from, to}),
-      else: {:move, random(ops.order), position(ops.order)}
+    case :rand.uniform(4) do
+      n when n in [1, 2] and moves != [] -> with({uid, from, to} <- random(moves), do: {:move, uid, from, to})
+      3 -> {:reorder, group_moved(ops.order)}
+      _ -> {:move, random(ops.order), position(ops.order)}
+    end
   end
 
   defp draw(c, state, n, _tag) when n in [16, 17], do: move(c, state)
   defp draw(_c, state, 18, _tag), do: {:delete, some_block(state)}
 
-  defp draw(c, state, 19, _tag),
-    do: with(uid when uid != nil <- random(containers(c, state)), do: {:reorder_children, uid, shuffled(state, uid)})
+  defp draw(c, state, 19, _tag) do
+    with uid when uid != nil <- random(containers(c, state)) do
+      children = Map.get(state.ops.child_order, uid, [])
+      {:reorder_children, uid, if(:rand.uniform(2) == 1, do: group_moved(children), else: Enum.shuffle(children))}
+    end
+  end
 
   defp draw(_c, state, 20, _tag),
     do: with({_uid, snapshot} <- random(Map.to_list(state.ops.bins)), do: {:restore, snapshot})
@@ -370,7 +376,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp random([]), do: nil
   defp random(list), do: Enum.random(list)
-  defp shuffled(state, uid), do: state.ops.child_order |> Map.get(uid, []) |> Enum.shuffle()
+
+  # Some beside each other are put somewhere else, and stay beside each other
+  defp group_moved(order) do
+    group = Enum.slice(order, position(order), 2)
+    rest = order -- group
+    List.flatten(List.insert_at(rest, position(rest), group))
+  end
 
   defp containers(c, state), do: for({uid, %{type: :container}} <- blocks(c, state.ops), do: uid)
 
@@ -975,6 +987,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           {value, Enum.take(address, 1), length(address)} != {nil, ["identifier_metas"], 2},
           not cell_of_two?(c, uid, address, back) and not gallery_there?(blocks[uid], address),
           not in_slot?(blocks[uid], address) and not in_one_of_two?(blocks[uid], address, value, names),
+          # Which gallery a picture is in is nobody's work
+          not match?([{"gallery_objects", _}, "gallery_id"], Enum.take(address, -2)),
           not entry_of_url?(blocks[uid], address, names),
           do: "#{who}'s #{inspect(part)} is #{inspect(there)}, and #{inspect(value)} is not on offer"
 
@@ -1620,11 +1634,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {:ok, %{state: ops}} = EditSession.fetch(info.session, :blocks)
         # What came as hers went in is a change like any other while she is there
         since = if at_once?, do: Ops.changed(info.state, there.state), else: []
-        since = Enum.map(since, &with({:place, uid} <- &1, do: uid))
+        {placed, since} = Enum.split_with(since, &match?({:place, _uid}, &1))
 
         [
-          %{state: ops, left: left, elsewhere: copied ++ since, how: ""},
-          %{state: there.state, left: aside, elsewhere: copied, how: "put aside, "}
+          %{state: ops, left: left, elsewhere: copied ++ since, placed: Keyword.values(placed), how: ""},
+          %{state: there.state, left: aside, elsewhere: copied, placed: [], how: "put aside, "}
         ]
 
       # Nobody has begun: everybody's comes with her
@@ -1659,6 +1673,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       |> work(mine, by_itself(c, mine, {before, how in [:typed, :saved]}), set_back: true)
       |> stored(:ann)
       |> Map.drop(late.elsewhere)
+      |> Map.new(fn {uid, value} -> {uid, if(uid in late.placed, do: without_place(value), else: value)} end)
       |> not_saved_since(c, pending)
       |> not_back_since(c, deleted)
       |> not_placed_since(unsaved, {how, pending})
