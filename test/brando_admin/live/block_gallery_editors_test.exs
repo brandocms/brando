@@ -214,6 +214,46 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     assert Enum.map(objects, & &1.creator_id) == [other.id, c.current_user.id]
   end
 
+  # Whoever has the page open and does nothing
+  @tag album: "ab"
+  test "a saved picture is the same one once its image or its video is processed", c do
+    [%{block: %{refs: [%{gallery: %{id: gallery, gallery_objects: [first, _]}}]}}] = saved(c)
+    uploader = Factory.insert(:random_user)
+    image = c |> image("a") |> Ecto.Changeset.change(status: :unprocessed) |> Repo.update!()
+    first |> Ecto.Changeset.change(config: %{"wide" => true}, creator_id: uploader.id) |> Repo.update!()
+    meta = %{"mux" => %{"playback_id" => "clip"}}
+    video = Factory.insert(:video, creator_id: uploader.id, type: :mux, meta: meta, status: :processing)
+    object = %Brando.Galleries.GalleryObject{gallery_id: gallery, video_id: video.id, sequence: 2, config: %{"x" => 1}}
+    Repo.insert!(%{object | creator_id: uploader.id})
+    pictures = fn -> for %{block: %{refs: [ref]}} <- saved(c), do: Enum.map(ref.gallery.gallery_objects, &as_saved/1) end
+    before = pictures.()
+
+    view = open(c.conn, c)
+    processed(image, video)
+    for src <- ~w(raw.jpg mux.com/clip), do: await(fn -> shows?(view, c, src) end)
+    settle(view)
+    assert Brando.Test.EditSessionFlushes.stored_edits(c.current_user) == %{}
+    {:ok, %{state: state}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(c.page)), :blocks)
+    assert state.diffs == %{}
+
+    change(view, c, {:title, 1, "Mine"})
+    submit(view)
+    assert_redirect(view)
+    assert pictures.() == before
+  end
+
+  defp as_saved(object), do: Map.take(object, [:id, :image_id, :video_id, :sequence, :config, :creator_id])
+  defp saved(c), do: EditSession.saved_rows(Page, c.page.id).blocks
+  defp shows?(view, c, src), do: has_element?(view, ~s(#block-#{c.uid} .gallery-object img[src*="#{src}"]))
+
+  defp processed(image, video) do
+    sizes = Map.new(~w(small thumb xlarge), &{&1, "images/#{&1}/raw.jpg"})
+    image = image |> Ecto.Changeset.change(status: :processed, sizes: sizes) |> Repo.update!()
+    video = video |> Ecto.Changeset.change(status: :ready) |> Repo.update!()
+    Brando.Assets.ProcessingStatus.broadcast(:image, image, :done)
+    Brando.Assets.ProcessingStatus.broadcast(:video, video, :done)
+  end
+
   @tag album: "ab"
   test "an image or a video that is processed late shows in a colleague's gallery too, and nobody has edited it", c do
     image = Factory.insert(:image, creator_id: c.current_user.id, status: :unprocessed)
@@ -222,18 +262,12 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     {a, b} = editors(c)
     for asset <- [image, video], do: BlockMedia.deliver(a, c.uid, "block_ref_gallery", asset)
     await(fn -> b |> render() |> LazyHTML.from_document() |> LazyHTML.query(".gallery-object") |> Enum.count() == 4 end)
-    shows? = fn view, src -> has_element?(view, ~s(#block-#{c.uid} .gallery-object img[src*="#{src}"])) end
-    for src <- ~w(raw.jpg mux.com/clip), do: refute(shows?.(b, src))
+    for src <- ~w(raw.jpg mux.com/clip), do: refute(shows?(b, c, src))
     held = fn -> {:ok, %{state: _}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(c.page)), :blocks) end
     before = held.()
 
-    sizes = Map.new(~w(small thumb xlarge), &{&1, "images/#{&1}/raw.jpg"})
-    image = image |> Ecto.Changeset.change(status: :processed, sizes: sizes) |> Repo.update!()
-    video = video |> Ecto.Changeset.change(status: :ready) |> Repo.update!()
-    Brando.Assets.ProcessingStatus.broadcast(:image, image, :done)
-    Brando.Assets.ProcessingStatus.broadcast(:video, video, :done)
-
-    for view <- [a, b], src <- ~w(raw.jpg mux.com/clip), do: await(fn -> shows?.(view, src) end)
+    processed(image, video)
+    for view <- [a, b], src <- ~w(raw.jpg mux.com/clip), do: await(fn -> shows?(view, c, src) end)
     assert held.() == before
   end
 

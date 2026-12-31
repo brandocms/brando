@@ -3267,8 +3267,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     Changeset.put_change(block_changeset, :data, Map.put(data_map, :gallery_object_overrides, updated_overrides))
   end
 
+  # One that has been processed is the image that was there, read anew
   defp replace_gallery_object(obj, media_type, id_field, old_media_id, new_media, current_user) do
-    if Map.get(obj, id_field) == old_media_id do
+    if Map.get(obj, id_field) == old_media_id and old_media_id != new_media.id do
       %{creator_id: current_user.id}
       |> put_media_fields(media_type, new_media.id, new_media)
     else
