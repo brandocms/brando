@@ -7,3 +7,5 @@
 - Saving no longer fails when you move a block into another, delete that one, undo it, and then type in the block you moved.
 
 - A block that you moved out of another stays when you then delete that one and the server restarts before you save. It used to go with it, and came back only as an offered copy.
+
+- What you typed about a saved picture in a gallery comes back from a recovery copy when its block has been moved.

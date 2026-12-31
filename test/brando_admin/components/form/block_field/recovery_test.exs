@@ -959,6 +959,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     end
 
     # What came before captions had names. The form gives them their pictures'
+    # A block that has moved is written as new rows, and shows its pictures without ids
+    test "one that is saved has what was typed in it, in a block that has moved or is written anew", %{
+      rows: rows,
+      gallery: %{gallery_objects: saved} = gallery
+    } do
+      [%{block: %{refs: [ref]}}] = rows
+
+      path =
+        &[
+          "block",
+          {:at, "refs", {"id", 1}, []},
+          {:map, "gallery", %{"id" => 9}},
+          {:at, "gallery_objects", &1, []},
+          "config"
+        ]
+
+      set = &{:set_field, "a", path.(&1), %{"alt" => "Ann's"}, nil}
+      listed = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 40, nil) | saved]})
+      written = &[entry_block("a", 1, refs: [%{ref | id: 2, gallery: %{gallery | gallery_objects: &1}}])]
+      anew = for object <- saved, do: %{object | id: object.id + 10}
+
+      for ops <- [[{set.({"id", 4}), by(@ann)}], [{listed, by(@bob)}, {set.({"image_id", 30}), by(@ann)}]] do
+        values = stored(rows, state(rows, ops), @ann)
+        assert {state, []} = again(values, rows, [], account: @ann, unasked: true)
+        assert [{3, _, "Saved"}, {4, _, "Ann's"}] = shown(state)
+
+        assert {state, []} = again(values, written.(anew))
+        assert [{13, _, "Saved"}, {14, _, "Ann's"}] = shown(state)
+
+        # Of two with one image nothing says which
+        assert {%{diffs: diffs}, ["a"]} = again(values, written.([object(15, 30, nil) | anew]))
+        assert diffs == %{}
+      end
+    end
+
     test "an added caption leaves the saved ones that have no names" do
       caption = &%Blocks.GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: &3}
 
