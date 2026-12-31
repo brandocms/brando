@@ -456,10 +456,10 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
     # One import for what a source can have that others don't, each in a table of
     # its own: a copy of the schema takes seconds
     test "copies a source whatever its names, positions and values", %{source: source} = context do
-      # The user with no match here already has a view named as the rename would be
+      # Another user with no match here has a view named as the rename of 7's would be
       query!("""
       INSERT INTO "#{source}".listing_views (id, name, schema, listing, shared, creator_id, inserted_at, updated_at)
-      VALUES (5, 'team (4)', 'pages', 'default', true, 7, now(), now())
+      VALUES (5, 'team (4)', 'pages', 'default', true, 2, now(), now())
       """)
 
       # More than one batch of snapshots
