@@ -27,7 +27,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   alias Brando.Content.Block
   alias Brando.Content.BlockIdentity
-  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -790,26 +789,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         block <- [root | below(root)],
         block.uid in uids,
         into: %{},
-        do: {block.uid, block |> block_params() |> with_gallery_id()}
+        do: {block.uid, block |> Ops.block_params() |> with_gallery_id()}
   end
-
-  @doc """
-  The params of a stored block, with the names the form gives the captions in it that
-  were stored without one, as every change to them has them.
-  """
-  @spec block_params(struct()) :: Ops.params()
-  def block_params(block) do
-    block
-    |> Ops.block_params()
-    |> Map.replace_lazy("refs", &Enum.map(List.wrap(&1), fn ref -> with_captions_named(ref) end))
-  end
-
-  defp with_captions_named(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
-    objects = (ref["gallery"] || %{})["gallery_objects"] || []
-    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, objects))
-  end
-
-  defp with_captions_named(ref), do: ref
 
   # A row with its gallery loaded has the gallery's id there alone
   defp with_gallery_id(%{} = params) when not is_struct(params) do

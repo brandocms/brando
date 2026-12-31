@@ -613,9 +613,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp pictures(c, at) do
     [
       reordered([at, :gallery, :gallery_objects], fn -> %GalleryObject{image_id: Enum.random(c.images), config: %{}} end),
-      {[at], &%{&1 | gallery: nil, gallery_id: nil}}
+      {[at], &without_gallery/1}
     ]
   end
+
+  # A picture that is taken out has its caption go with it
+  defp without_gallery(%{data: %{type: "gallery", data: %{} = data}} = ref),
+    do: %{ref | gallery: nil, gallery_id: nil, data: %{ref.data | data: %{data | gallery_object_overrides: []}}}
+
+  defp without_gallery(ref), do: %{ref | gallery: nil, gallery_id: nil}
 
   defp captions(c, at, ref, tag) do
     [
@@ -1314,15 +1320,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # A block that has moved has the id of its gallery alone
   defp named_captions(c, ref) do
     gallery = Map.get_lazy(ref, "gallery", fn -> galleries(c.rows)[ref["gallery_id"]] end)
-    if gallery, do: ref |> Map.put("gallery", gallery) |> named_captions(), else: named_captions(ref)
+    GalleryObjectOverride.name_overrides(if(gallery, do: Map.put(ref, "gallery", gallery), else: ref))
   end
-
-  defp named_captions(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
-    objects = (ref["gallery"] || %{})["gallery_objects"] || []
-    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, objects))
-  end
-
-  defp named_captions(ref), do: ref
 
   defp shown_tree(block), do: [block | Enum.flat_map(block["children"] || [], &shown_tree/1)]
 

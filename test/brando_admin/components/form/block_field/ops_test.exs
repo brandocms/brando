@@ -790,16 +790,47 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
     end
 
-    # A copy of a block that was stored before captions had names
-    test "merge_list puts a change to a caption in the one there is of its picture, which has no name yet" do
-      caption = &%{"uid" => &1, "object_id" => &2, "object_type" => "image", "title" => &3}
-      unnamed = [caption.(nil, "1", "One"), caption.(nil, "2", "Two")]
-      named = [caption.("g1", "1", "One"), caption.("g2", "2", "Two")]
-      changed = [hd(named), caption.("g2", "2", "By Ann"), caption.("g3", "3", "New")]
-      assert Ops.merge_list(named, changed, unnamed, "gallery_object_overrides") == changed
-      # and when somebody else has added one since
-      theirs = caption.("g4", "4", "By Bob")
-      assert Ops.merge_list(named, changed, unnamed ++ [theirs], "gallery_object_overrides") -- changed == [theirs]
+    # As the gallery's form names them (`GalleryBlock`), whichever editor reads them
+    test "block_params names the captions that were stored without a name by their pictures" do
+      alias Brando.Villain.Blocks
+
+      names = fn captions, images ->
+        overrides =
+          for {uid, image, placement} <- captions,
+              do: %Blocks.GalleryObjectOverride{
+                uid: uid,
+                object_id: "#{image}",
+                object_type: :image,
+                placement: placement,
+                title: "Of #{image}"
+              }
+
+        objects = for {id, image} <- images, do: %Brando.Galleries.GalleryObject{id: id, image_id: image}
+        data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{gallery_object_overrides: overrides}}
+
+        gallery = %Brando.Galleries.Gallery{id: 9, gallery_objects: objects}
+        ref = %Brando.Content.Ref{uid: "r", data: data, gallery_id: 9, gallery: gallery}
+
+        %{"refs" => [%{"data" => %{"data" => data}}]} = Ops.block_params(%Block{uid: "a", refs: [ref]})
+
+        for caption <- data["gallery_object_overrides"],
+            do: {caption["uid"], caption["object_id"], caption["placement"], caption["title"]}
+      end
+
+      assert names.([{"kept", 1, nil}, {nil, 2, nil}], [{11, 1}, {12, 2}]) ==
+               [{"kept", "1", nil, "Of 1"}, {"g12", "2", nil, "Of 2"}]
+
+      # One stored for every placement of an image is each one's
+      assert names.([{nil, 1, nil}], [{11, 1}, {12, 2}, {13, 1}]) == [{"g11", "1", 0, "Of 1"}, {"g13", "1", 1, "Of 1"}]
+      assert names.([{nil, 1, 1}, {nil, 1, 0}], [{11, 1}, {13, 1}]) == [{"g13", "1", 1, "Of 1"}, {"g11", "1", 0, "Of 1"}]
+      # A name another has is taken, and one of a picture that isn't there or isn't saved is its image's
+      assert names.([{"g12", 1, nil}, {nil, 2, nil}], [{11, 1}, {12, 2}]) ==
+               [{"g12", "1", nil, "Of 1"}, {"g12-2", "2", nil, "Of 2"}]
+
+      assert names.([{nil, 1, nil}, {nil, 2, nil}], [{nil, 2}]) == [
+               {"image-1", "1", nil, "Of 1"},
+               {"image-2", "2", nil, "Of 2"}
+             ]
     end
 
     test "merge_list keeps items named alike in the list as it is, in order" do

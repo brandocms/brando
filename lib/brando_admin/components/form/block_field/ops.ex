@@ -1189,7 +1189,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec row_params(struct()) :: params()
   def row_params(row), do: struct_to_params(row)
 
-  defp struct_to_params(%mod{} = struct) do
+  # A gallery's captions have been stored without a name, which every change to one has
+  defp struct_to_params(%Brando.Content.Ref{} = ref),
+    do: ref |> fields_to_params() |> GalleryObjectOverride.name_overrides()
+
+  defp struct_to_params(struct), do: fields_to_params(struct)
+
+  defp fields_to_params(%mod{} = struct) do
     field_params =
       Map.new(mod.__schema__(:fields), fn field ->
         {to_string(field), struct |> Map.get(field) |> change_value()}
@@ -2170,14 +2176,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp key_changes("gallery" = key, nil, %{"id" => nil, "gallery_objects" => [_ | _] = objects} = new, raw, acc, :item) do
     path = Enum.reverse(["gallery_objects", {:map, key, %{new | "gallery_objects" => []}} | acc])
     [{raw ++ [key, "gallery_objects"], path, {:list, [], objects}}]
-  end
-
-  # Overrides stored before they had uids. The form gives them theirs, the same
-  # in each editor's browser, and the whole list goes with the first change.
-  defp key_changes("gallery_object_overrides" = key, [_ | _] = old, [_ | _] = new, raw, acc, _level) do
-    if Enum.any?(old, &(GalleryObjectOverride.uid(&1) in [nil, ""])),
-      do: [{raw ++ [key], Enum.reverse([key | acc]), {:list, GalleryObjectOverride.named_as(old, new), new}}],
-      else: list_changes(key, old, new, raw, acc)
   end
 
   defp key_changes(key, old, new, raw, acc, _level) when is_list(old) and is_list(new),
@@ -3339,7 +3337,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
-    current = name_as_changed(current, before, key)
     {before, after_list} = name_as_held(before, after_list, current, key)
     alike? = Enum.any?([before, after_list, current], &repeated_keys?(&1, key))
     merge_named(before, after_list, current, key, alike?)
@@ -3383,15 +3380,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
-
-  # A new block can have captions without names, as a copy of one that was stored
-  # before they had any. The first change to one names them (`key_changes/6`).
-  defp name_as_changed(current, before, "gallery_object_overrides" = key) do
-    {unnamed, named} = Enum.split_with(current, &(identity(&1, key) == :none))
-    if unnamed == [], do: current, else: GalleryObjectOverride.named_as(unnamed, before) ++ named
-  end
-
-  defp name_as_changed(current, _before, _key), do: current
 
   # The objects this editor had, in the places they have between them
   defp in_current_order(after_list, before, current, "gallery_objects" = key) do

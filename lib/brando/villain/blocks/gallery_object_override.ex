@@ -209,33 +209,59 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   def uid(_), do: nil
 
   @doc """
-  The overrides in `new` as `old` has them: `old` was stored before overrides
-  had uids, and gets those of `new`. One stored for every placement of a media
-  is in it once for each.
+  The params of a gallery ref, with a uid for each of its overrides. One that was
+  stored before they had any has its object's (`object_uid/1`), as the gallery's
+  form gives it, and one stored for every placement of a media is there for each.
   """
-  def named_as(old, new) do
-    index = index(old)
-
-    for override <- new,
-        {type, id} <- [media_key(override)],
-        was = lookup(index, type, id, placement(override)),
-        do: Map.put(was, "uid", uid(override))
+  @spec name_overrides(map()) :: map()
+  def name_overrides(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = overrides}}} = ref) do
+    if Enum.all?(overrides, &named?/1),
+      do: ref,
+      else: put_in(ref, ["data", "data", "gallery_object_overrides"], named(overrides, gallery_objects(ref)))
   end
 
-  @doc """
-  The params `overrides` with the uids the form gives those that were stored before
-  they had one: those of the gallery's `objects` they are for.
-  """
-  def with_uids(overrides, objects) do
-    for override <- overrides do
-      {type, id} = media_key(override) || {nil, nil}
-      object = Enum.find(objects, %{}, &(to_string(&1["#{type || :image}_id"]) == id))
-      media = if type == :video, do: %{video_id: id}, else: %{image_id: id}
+  def name_overrides(ref), do: ref
 
-      if uid(override) in [nil, ""],
-        do: Map.put(override, "uid", object_uid(Map.put(media, :id, object["id"]))),
-        else: override
+  defp named?(override), do: uid(override) not in [nil, ""]
+
+  defp gallery_objects(%{"gallery" => %{"gallery_objects" => objects}}) when is_list(objects), do: objects
+  defp gallery_objects(_ref), do: []
+
+  defp named(overrides, objects) do
+    placed = objects |> Enum.zip(objects |> Enum.map(&param_media_key/1) |> placements())
+    taken = overrides |> Enum.filter(&named?/1) |> MapSet.new(&uid/1)
+
+    {overrides, _taken} =
+      Enum.flat_map_reduce(overrides, taken, fn override, taken ->
+        if named?(override),
+          do: {[override], taken},
+          else: override |> placed_at(placed) |> Enum.map_reduce(taken, &put_object_uid/2)
+      end)
+
+    overrides
+  end
+
+  # The override at each object it is for, or for its media when that isn't there
+  defp placed_at(override, placed) do
+    objects =
+      for {object, {type, id, placement}} <- placed,
+          for_media?(override, type, id) and placement(override) in [nil, placement],
+          do: {Map.put(override, "placement", placement), object}
+
+    case objects do
+      [] -> [{override, override |> media_key() |> media_object()}]
+      [{_placed, object}] -> [{override, object}]
+      _ -> objects
     end
+  end
+
+  defp media_object({:video, id}), do: %{"video_id" => id}
+  defp media_object({_type, id}), do: %{"image_id" => id}
+  defp media_object(nil), do: %{}
+
+  defp put_object_uid({override, object}, taken) do
+    uid = unique_uid(%{id: object["id"], image_id: object["image_id"], video_id: object["video_id"]}, taken)
+    {Map.put(override, "uid", uid), MapSet.put(taken, uid)}
   end
 
   @doc """
