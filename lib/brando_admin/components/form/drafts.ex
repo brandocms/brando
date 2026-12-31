@@ -33,7 +33,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias Brando.EditSession.Recovery
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.DraftOffer
-  alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.RecoveryAccess
@@ -876,17 +875,20 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   Returns the inputs that are stored, those that their editor may not have stored, by
   the rules any edit is accepted by, and those whose write failed, or whose editor's
-  rights can't be told. The page goes on holding the last two.
+  rights can't be told. The page goes on holding the last two. What was typed in the
+  place of a colleague's is shown as `keep_late/3` shows it where nothing can be stored,
+  and is among the first.
   """
-  @spec keep_apart(Phoenix.LiveView.Socket.t(), [{map(), [tuple()]}]) :: {[map()], [map()], [map()]}
-  def keep_apart(_socket, []), do: {[], [], []}
+  @spec keep_apart(socket, [{map(), [tuple()]}]) :: {socket, [map()], [map()], [map()]}
+        when socket: Phoenix.LiveView.Socket.t()
+  def keep_apart(socket, []), do: {socket, [], [], []}
 
   def keep_apart(socket, typed) do
     typed = on_earlier(typed)
 
     case permitted_edits(socket, typed) do
       {:ok, permitted?, actions} -> store_apart(socket, Enum.split_with(typed, permitted?), actions)
-      :error -> {[], [], Enum.map(typed, &elem(&1, 0))}
+      :error -> {socket, [], [], Enum.map(typed, &elem(&1, 0))}
     end
   end
 
@@ -901,12 +903,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def keep_late(%{assigns: %{draft: draft}} = socket, edits, titles \\ %{}) do
     cond do
       is_nil(SharedText.header(socket)) ->
-        texts =
-          for {[_blocks, _field, uid], value, _streams} <- edits,
-              %{after: lines} <- DraftPreview.gone_blocks([value]),
-              do: [%{type: :heading, text: late_title(titles[uid])} | Enum.reject(lines, &match?(%{type: :heading}, &1))]
-
-        assign(socket, :late_text, Enum.concat([socket.assigns.late_text | texts]))
+        show_text(socket, for({[_blocks, _field, uid], _value, _streams} = edit <- edits, do: {titles[uid], [edit]}))
 
       is_nil(draft) ->
         socket
@@ -919,11 +916,37 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
+  defp show_text(socket, typed) do
+    texts =
+      for {item, edits} <- typed,
+          lines =
+            for(
+              {address, value, _} <- edits,
+              line <- TypedOver.lines(socket, %{address: address, value: value}),
+              do: line
+            ),
+          item != nil or lines != [],
+          do: [%{type: :heading, text: late_title(item)} | lines]
+
+    assign(socket, :late_text, Enum.concat([socket.assigns.late_text | texts]))
+  end
+
+  # What the notice would name, which a block field has given with those in its blocks
+  defp item(socket, {input, edits}) do
+    edits = for {address, value, _streams} <- edits, do: %{address: address, value: value}
+    input[:item] || List.first(TypedOver.in_fields(socket, edits))
+  end
+
   defp late_title(nil), do: gettext("Block")
   defp late_title(%{place: nil, label: label}), do: label
   defp late_title(%{place: place, label: label}), do: "#{place} › #{label}"
 
   defp store_apart(socket, {allowed, refused}, actions) do
+    {shown, allowed} =
+      if SharedText.header(socket),
+        do: {[], allowed},
+        else: Enum.split_with(allowed, fn {input, _edits} -> is_map_key(input, :over) end)
+
     {kept, failed} =
       allowed
       |> Enum.group_by(fn {input, _edits} -> {input.of, revision(socket, input.page), is_map_key(input, :over)} end)
@@ -935,7 +958,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       end)
 
     inputs = fn groups -> for {_of, typed} <- groups, {input, _edits} <- typed, do: input end
-    {inputs.(kept), Enum.map(refused, &elem(&1, 0)), inputs.(failed)}
+    socket = show_text(socket, for({_input, edits} = typed <- shown, do: {item(socket, typed), edits}))
+    {socket, inputs.([{nil, shown} | kept]), Enum.map(refused, &elem(&1, 0)), inputs.(failed)}
   end
 
   # A draft has one value for each address, and each day's hours can be an input

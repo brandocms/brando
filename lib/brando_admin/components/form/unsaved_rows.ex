@@ -254,10 +254,15 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   def loose_in(_, _, _), do: []
 
   @doc "What the input at `address`, a row's, is called: its list, its row and itself."
-  def title(%{assigns: %{schema: schema, form_blueprint: blueprint}} = socket, address) do
+  def title(socket, address), do: socket |> describe_at(address, nil) |> DraftPreview.loose_title()
+
+  @doc "What was typed in it, in lines."
+  def lines(socket, address, value), do: describe_at(socket, address, value).value
+
+  defp describe_at(%{assigns: %{schema: schema, form_blueprint: blueprint}} = socket, address, value) do
     {:leaf, list, row, name} = EntryRows.register(socket, address)
     place = socket |> EntryRows.context() |> Recovery.place(list, row, EntryRows.user_id(socket))
-    schema |> describe(Labels.field_labels(schema, blueprint), list, name, place, nil) |> DraftPreview.loose_title()
+    describe(schema, Labels.field_labels(schema, blueprint), list, name, place, value)
   end
 
   @doc "What the row `EntryRows.row/2` gave is called: its list, its place in it and its label."

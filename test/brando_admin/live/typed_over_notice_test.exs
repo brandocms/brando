@@ -292,13 +292,38 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Bob's" end)
   end
 
-  # As in an entry whose key isn't a number, or a site without an environment
-  test "shows the text of a late page to copy when nothing of it can be stored", c do
-    :sys.replace_state(c.a.pid, fn state ->
-      Process.put({BrandoAdmin.Components.Form.SharedText, :content, Brando.Drafts.scope()}, :error)
-      state
-    end)
+  defp late_text(view) do
+    for item <- view |> render() |> Floki.parse_document!() |> Floki.find("[data-testid=late-text] li"),
+        do: for(part <- ["h3", "p"], do: item |> Floki.find(part) |> Floki.text() |> String.trim())
+  end
 
+  test "shows what was typed offline to copy when nothing of it can be stored", c do
+    html = render(c.a)
+    kill_live(c.a)
+    type_title(c.b, "Bob's")
+    for uid <- ~w(one two), do: describe(c.b, uid, "Bob's #{uid}")
+    settle(c.b)
+
+    a = c.conn |> open(c.article) |> stores_nothing()
+    title = input(html, "title", "Ann's", "Blocks")
+    block = input(html, {"two", "description"}, "Ann's two", "")
+    page_returns(a, html, "article_form", [title, input(html, "year", "1999", ""), block])
+
+    assert [["Title", "Ann's"], [in_block, "Ann's two"]] = late_text(a)
+    assert in_block =~ ~r/^Block 2 › .+ › Description$/
+    assert {title(a), year(a), description(a, "two")} == {"Bob's", "1999", "Bob's two"}
+    # The page lets go of them
+    keys = Enum.sort([title["key"], block["key"]])
+    assert_push_event(a, "b:recovery", %{forget: [_ | _] = forget, hold: []})
+    assert Enum.sort(forget) == keys
+    refute_push_event(a, "b:alert", %{id: "unstored"}, 0)
+
+    a |> element("[data-testid=late-text] button") |> render_click()
+    assert late_text(a) == []
+  end
+
+  test "shows the text of a late page to copy when nothing of it can be stored", c do
+    stores_nothing(c.a)
     describe(c.a, "one", "Ann's")
     await(fn -> description(c.b, "one") == "Ann's" end)
     hold(c.a)

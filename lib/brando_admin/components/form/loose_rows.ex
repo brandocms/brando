@@ -15,7 +15,7 @@ defmodule BrandoAdmin.Components.Form.LooseRows do
 
   attr :id, :string, required: true
   attr :rows, :list, required: true
-  attr :late, :list, default: []
+  attr :late, :list, required: true
   attr :target, :any, required: true
 
   def notice(assigns) do

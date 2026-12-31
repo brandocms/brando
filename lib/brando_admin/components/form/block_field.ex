@@ -734,7 +734,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     send_update(BrandoAdmin.Components.Form,
       id: socket.assigns.form_id,
       event: "block_inputs_taken",
-      apart: Enum.reverse(apart)
+      apart: apart |> Enum.reverse() |> Enum.map(&with_item(socket, &1))
     )
 
     # Once each: a container is shown with all that was typed in it
@@ -1149,9 +1149,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
 
     if edits != [] do
-      %{block_ops: ops, entry_blocks: rows} = socket.assigns
-      titles = for item <- TypedOver.in_blocks(left, rows || [], ops, assigns.current_user.id), do: {item.address, item}
-      update = [id: assigns.form_id, event: "late_work", edits: edits, titles: Map.new(titles)]
+      update = [id: assigns.form_id, event: "late_work", edits: edits, titles: items(socket, left)]
       send_update(BrandoAdmin.Components.Form, update)
     end
 
@@ -1159,6 +1157,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  # What the form's notice names, by block, of the work in them that stays out
+  defp items(%{assigns: %{block_ops: ops, entry_blocks: rows, current_user: user}}, values),
+    do: Map.new(TypedOver.in_blocks(values, rows || [], ops, user.id), &{&1.address, &1})
+
+  defp with_item(socket, {%{over: _, uid: uid} = input, [{_address, value, _streams}] = edits}),
+    do: {Map.put(input, :item, items(socket, %{uid => value})[uid]), edits}
+
+  defp with_item(_socket, typed), do: typed
 
   defp tell_unread(socket) do
     BrandoAdmin.Toast.send_to(

@@ -1239,6 +1239,21 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       assert has_element?(b, "[data-testid=typed-over]")
     end
 
+    test "what was done in the rows offline is shown to copy when nothing of it can be stored", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      for {index, heading} <- [{0, "One by A"}, {1, "Two by A"}], do: change(a, heading(index), heading)
+      b = c.conns.b |> open(c.entry) |> stores_nothing()
+      returns(b, page, [{0, "heading", "One offline", "One"}, drop: 1])
+      assert headings(b) == ["One by A", "Two by A", "Three"]
+
+      notice = b |> element("[data-testid=late-text]") |> render()
+      titles = for title <- notice |> Floki.parse_fragment!() |> Floki.find("h3"), do: Floki.text(title)
+      assert titles == ["Sections, row 1 › Heading", "Sections, row 2"]
+      assert notice =~ "One offline"
+    end
+
     test "a drag made offline leaves a colleague's in the same list as it is", c do
       {a, b} = editors(c)
       page = render(b)

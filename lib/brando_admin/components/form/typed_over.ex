@@ -142,6 +142,21 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     end
   end
 
+  @doc "What was typed in an edit, in lines. The order of a list, or a row or a block that was taken out, has none."
+  @spec lines(Phoenix.LiveView.Socket.t(), map()) :: [map()]
+  def lines(_socket, %{address: ["blocks" | _], value: value}) do
+    value = Map.replace_lazy(value, "fields", fn fields -> Enum.reject(fields, &is_map_key(&1, "was")) end)
+    for %{after: lines} <- DraftPreview.gone_blocks([value]), line <- lines, line[:type] != :heading, do: line
+  end
+
+  def lines(socket, %{address: ["rows", "leaf" | _] = address, value: value}),
+    do: UnsavedRows.lines(socket, address, typed(address, value))
+
+  def lines(_socket, %{address: ["rows" | _]}), do: []
+
+  def lines(%{assigns: %{schema: schema}}, %{address: [field | _] = address, value: value}),
+    do: DraftPreview.value(schema, field, typed(address, value))
+
   @doc "What an edit has beside a later one of the same address: the other parts of a block, nil when there are none."
   @spec beside(map(), map()) :: map() | nil
   def beside(%{"fields" => fields} = value, %{} = later) do

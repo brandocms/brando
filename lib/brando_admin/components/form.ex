@@ -8334,7 +8334,7 @@ defmodule BrandoAdmin.Components.Form do
        when not is_nil(id) do
     inputs = Enum.map(typed.inputs, &%{&1 | of: &1.of || {:entry, id}})
     {stored, apart} = socket |> apart(inputs) |> Enum.split_with(fn {_input, edits} -> stored?(edits, streams) end)
-    {kept, refused, failed} = Drafts.keep_apart(socket, apart)
+    {socket, kept, refused, failed} = Drafts.keep_apart(socket, apart)
     kept = Enum.map(stored, &elem(&1, 0)) ++ kept
     socket = assign(socket, :typed_waiting, nil)
 
@@ -8683,7 +8683,7 @@ defmodule BrandoAdmin.Components.Form do
   defp keep_typing_apart(socket, []), do: socket
 
   defp keep_typing_apart(socket, apart) do
-    {kept, refused, failed} = Drafts.keep_apart(socket, apart)
+    {socket, kept, refused, failed} = Drafts.keep_apart(socket, apart)
     tell_kept(socket, kept, refused ++ failed)
   end
 

@@ -726,6 +726,19 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
+  Has the form of `view` store no drafts, as that of an entry whose key isn't a
+  number, or on a site without an environment.
+  """
+  def stores_nothing(view) do
+    :sys.replace_state(view.pid, fn state ->
+      Process.put({BrandoAdmin.Components.Form.SharedText, :content, Brando.Drafts.scope()}, :error)
+      state
+    end)
+
+    view
+  end
+
+  @doc """
   The page sends what it holds, as it does when it is back or another of its
   editor's tabs takes over. `draft` is what its form named its draft when that was
   typed. Without it, it is what the page named when it was back.

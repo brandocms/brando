@@ -253,6 +253,8 @@ meanwhile stays, and yours is kept. A notice above the form says who changed wha
 and **Compare** shows both, where you can choose field by field.
 The same goes for a row you took out while you were offline: it stays when a
 colleague has changed something in it, and **Use mine** takes it out.
+In an entry that has no recovery copies, the form shows your text instead, for you
+to copy.
 
 A copy holds your own changes: the fields, rows and blocks you edited, added,
 moved or removed, values that failed validation included. What a colleague
