@@ -683,6 +683,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec restore_parts(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
           {[{Ops.uid(), Ops.op()}], %{optional(Ops.uid()) => map()}}
   def restore_parts(values, rows, %Ops{} = now, opts \\ []) do
+    {ops, left, _now} = make_again(values, rows, now, opts)
+    {ops, left}
+  end
+
+  # With the field as it is once the ops are made
+  defp make_again(values, rows, now, opts) do
     ctx = %{
       saved:
         Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
@@ -701,7 +707,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     by = with {id, form} <- ctx.account, do: Authors.operation(id, form, :restored)
     {ops, now} = Enum.flat_map_reduce(steps, now, &make(&1, &2, by))
-    {ops, left_of(values, now, ctx)}
+    {ops, left_of(values, now, ctx), now}
   end
 
   @doc """
@@ -731,15 +737,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec saved(%{optional(Ops.uid()) => map()}, [struct()]) :: [Ops.uid()]
   def saved(values, rows) do
     was = Ops.from_entry_blocks(rows)
-    {ops, left} = restore(values, rows, was)
-
-    now =
-      Enum.reduce(ops, was, fn {_uid, op}, now ->
-        {:ok, now} = Ops.apply_op(now, op)
-        now
-      end)
-
-    uids = Map.keys(values) -- left
+    {_ops, left, now} = make_again(values, rows, was, [])
+    uids = Map.keys(values) -- Map.keys(left)
     [before, after_it] = for state <- [was, now], do: shown(state, rows, uids)
     for uid <- uids, before[uid] == after_it[uid], back?(uid, now, was) or not Ops.known?(was, uid), do: uid
   end

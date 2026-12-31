@@ -2181,8 +2181,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> refresh_translated_preview()
     |> assign_hidden_block_fields()
     |> watch_carried_var_videos()
-    |> emit_block_op(op, opts[:stamp])
-    |> then(&if(caught_up, do: send_to_block_field(&1, %{event: "page_behind", uid: &1.assigns.uid}), else: &1))
+    |> emit_block_op(op, stamp: opts[:stamp], behind?: caught_up != nil)
     |> assign_unused_collections()
   end
 
@@ -2217,17 +2216,10 @@ defmodule BrandoAdmin.Components.Form.Block do
   Send a block op to the owning BlockField's reducer (see `Ops.apply_op/2`),
   with the number of the form it was made in.
   """
-  def emit_block_op(socket, op, stamp \\ nil)
-  def emit_block_op(socket, nil, _stamp), do: socket
-
-  def emit_block_op(socket, op, stamp),
-    do:
-      send_to_block_field(socket, %{
-        event: "block_op",
-        op: op,
-        stamp: stamp,
-        form_number: socket.assigns[:form_number]
-      })
+  def emit_block_op(%{assigns: assigns} = socket, op, opts \\ []) do
+    message = %{event: "block_op", uid: assigns.uid, op: op, form_number: assigns[:form_number]}
+    if op || opts[:behind?], do: send_to_block_field(socket, Enum.into(opts, message)), else: socket
+  end
 
   @doc """
   Sends `message` to the block field this block is in.

@@ -483,16 +483,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:ok, socket}
   end
 
-  # `stamp` names the input of the page it came from
-  def update(%{event: "block_op", op: op} = message, socket) do
-    socket = socket |> assign(:input_stamp, message[:stamp]) |> apply_block_op(op)
-    {:ok, socket |> assign(:input_stamp, nil) |> show_edit_again(op, message[:form_number])}
+  # `stamp` names the input of the page it came from. There is no op when all the page
+  # had was what it was behind in.
+  def update(%{event: "block_op", uid: uid, op: op} = message, socket) do
+    shown = socket.assigns.block_ops
+    socket = if op, do: socket |> assign(:input_stamp, message[:stamp]) |> apply_block_op(op), else: socket
+    another? = message[:behind?] || former_form?(socket, op, message[:form_number]) || Ops.removed_rows?(shown, op)
+    {:ok, socket |> assign(:input_stamp, nil) |> then(&if(another?, do: show_again(&1, uid), else: &1))}
   end
-
-  # The page still showed something else in inputs of the block its editor didn't
-  # touch. The form has that now, and so does the live preview.
-  def update(%{event: "page_behind", uid: uid}, socket),
-    do: {:ok, socket |> assign(:remote_preview_dirty?, true) |> queue_refresh([{:field, uid}])}
 
   # === Translate with AI (`Form.TranslationFill`) ===
 
@@ -2157,25 +2155,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> Enum.reduce(socket, &replace_root_from_store(&2, &1, remount, Map.get(targets, &1, [&1])))
   end
 
-  # An edit made in the form a block had before the one it has now (`send_form/4`) is
-  # in the store, and not in that form.
-  defp show_edit_again(socket, op, number) when elem(op, 0) in [:set_field, :set_fields, :update] do
+  # An edit made in the form a block had before the one it has now (`send_form/4`)
+  defp former_form?(socket, op, number) when elem(op, 0) in [:set_field, :set_fields, :update] do
     latest = socket.assigns.form_numbers[elem(op, 1)]
-    if latest && (is_nil(number) or number < latest), do: refresh_edited(socket, op), else: socket
+    latest != nil and (is_nil(number) or number < latest)
   end
 
-  defp show_edit_again(socket, _op, _number), do: socket
+  defp former_form?(_socket, _op, _number), do: false
 
-  # A row somebody has taken out (`shown`: the store before `op`) stays out, and the
-  # block's own form has it.
-  defp show_without_removed(socket, op, shown) when elem(op, 0) in [:set_field, :set_fields, :update],
-    do: if(Ops.removed_rows?(shown, op), do: refresh_edited(socket, op), else: socket)
-
-  defp show_without_removed(socket, _op, _shown), do: socket
-
-  defp refresh_edited(%{assigns: %{block_ops: ops}} = socket, op) do
-    uid = elem(op, 1)
-    if Ops.known?(ops, uid), do: queue_refresh(socket, refresh_targets([Ops.root_of(ops, uid)], op)), else: socket
+  # The block's own form has something else than the store after an event: what its page
+  # was behind in, an edit that isn't in the form it has now, or a row somebody has taken
+  # out. So has the live preview, which the block has sent.
+  defp show_again(socket, uid) do
+    if Ops.known?(socket.assigns.block_ops, uid),
+      do: socket |> assign(:remote_preview_dirty?, true) |> queue_refresh([{:field, uid}]),
+      else: socket
   end
 
   # A root's form built from the store. The params it was cast from are
@@ -3481,7 +3475,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> blocks_changed(true)
         |> forget_undo(op, mode)
         |> submit_to_session(op)
-        |> show_without_removed(op, shown)
 
       {:error, reason} ->
         Logger.error(
