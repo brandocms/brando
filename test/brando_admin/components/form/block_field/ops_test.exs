@@ -2,7 +2,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.Ref
   alias Brando.Content.Var
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
+  alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -809,10 +813,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
     end
 
+    # From before a gallery had videos. A working copy is compared with what is saved, as JSON
+    test "a snapshot of a caption that was stored without a name has text alone" do
+      objects = [%GalleryObject{id: 1, image_id: 5}]
+
+      data = %Blocks.GalleryBlock.Data{
+        gallery_object_overrides: [%Blocks.GalleryObjectOverride{object_id: 5, title: "Old"}]
+      }
+
+      ref = %Ref{
+        id: 1,
+        uid: "r",
+        data: %Blocks.GalleryBlock{data: data},
+        gallery: %Gallery{id: 9, gallery_objects: objects}
+      }
+
+      %{"data" => %{"data" => %{"gallery_object_overrides" => [caption]}}} = Ops.snapshot(ref)
+      assert %{"uid" => "g1", "title" => "Old", "object_type" => "image"} = caption
+    end
+
     # As the gallery's form names them (`GalleryBlock`), whichever editor reads them
     test "block_params names the captions that were stored without a name by their pictures" do
-      alias Brando.Villain.Blocks
-
       names = fn captions, images ->
         overrides =
           for {uid, image, placement} <- captions,
@@ -824,11 +845,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
                 title: "Of #{image}"
               }
 
-        objects = for {id, image} <- images, do: %Brando.Galleries.GalleryObject{id: id, image_id: image}
+        objects = for {id, image} <- images, do: %GalleryObject{id: id, image_id: image}
         data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{gallery_object_overrides: overrides}}
 
-        gallery = %Brando.Galleries.Gallery{id: 9, gallery_objects: objects}
-        ref = %Brando.Content.Ref{uid: "r", data: data, gallery_id: 9, gallery: gallery}
+        gallery = %Gallery{id: 9, gallery_objects: objects}
+        ref = %Ref{uid: "r", data: data, gallery_id: 9, gallery: gallery}
 
         %{"refs" => [%{"data" => %{"data" => data}}]} = Ops.block_params(%Block{uid: "a", refs: [ref]})
 
@@ -930,7 +951,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     # be cast as a new, blank row.
     test "a row named by an id the block no longer has is not saved as a new row" do
       alias Brando.Content.Block
-      alias Brando.Content.Ref
       alias Brando.Content.TableRow
 
       block = %Block{
@@ -938,7 +958,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
         uid: "b",
         table_rows: [%TableRow{id: 5, sync_uid: "r5", vars: []}],
         vars: [],
-        refs: [%Ref{id: 3, uid: "r3", name: "gallery", gallery: %Brando.Galleries.Gallery{id: 30, gallery_objects: []}}],
+        refs: [%Ref{id: 3, uid: "r3", name: "gallery", gallery: %Gallery{id: 30, gallery_objects: []}}],
         block_identifiers: [],
         children: []
       }
@@ -971,7 +991,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert indexed_changeset |> Changeset.get_change(:table_rows, []) |> Enum.filter(&(&1.action == :insert)) == []
 
       # the gallery object alone, as a ref's own change
-      ref = %Ref{id: 3, uid: "r3", name: "gallery", gallery: %Brando.Galleries.Gallery{id: 30, gallery_objects: []}}
+      ref = %Ref{id: 3, uid: "r3", name: "gallery", gallery: %Gallery{id: 30, gallery_objects: []}}
       ref_changeset = Block.ref_changeset(ref, %{"gallery" => %{"id" => 30, "gallery_objects" => [%{"id" => 44}]}}, 1)
       gallery = Changeset.get_change(ref_changeset, :gallery)
       assert gallery == nil or Changeset.get_change(gallery, :gallery_objects, []) == []
@@ -1195,7 +1215,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     setup do
       cell = %Var{id: 9, key: "k", value: "Old"}
       row = %Brando.Content.TableRow{id: 5, sync_uid: "s", vars: [cell]}
-      ref = %Brando.Content.Ref{id: 7, uid: "r", name: "body"}
+      ref = %Ref{id: 7, uid: "r", name: "body"}
       child = %Block{id: 3, uid: "c", refs: [ref], vars: [], table_rows: [row], children: []}
       from = %Block{id: 1, uid: "a", refs: [], vars: [], table_rows: [], children: [child]}
       to = %Block{id: 2, uid: "b", refs: [], vars: [], table_rows: [], children: []}

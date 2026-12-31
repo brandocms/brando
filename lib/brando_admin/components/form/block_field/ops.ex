@@ -78,6 +78,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
 
   alias Brando.Content.IdentifierMetas
+  alias Brando.Drafts.Params
   alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Authors
@@ -1080,7 +1081,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         converted -> Map.put(acc, to_string(field), converted)
       end
     end)
-    |> Brando.Drafts.Params.preserve_invalid(changeset)
+    |> Params.preserve_invalid(changeset)
   end
 
   @doc """
@@ -1153,17 +1154,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec snapshot_params(Changeset.t()) :: params()
   def snapshot_params(%Changeset{} = changeset) do
     params = changeset |> Changeset.apply_changes() |> struct_to_params()
-    Brando.Drafts.Params.preserve_invalid_tree(params, changeset)
+    Params.preserve_invalid_tree(params, changeset)
   end
 
   @doc """
   What `source`, a block's changeset or struct, holds, as the store has it: with a
   name for each picture and caption that was stored before they had one, as the
   changes to them have (`identity/2`). A snapshot leaves those out
-  (`Brando.Drafts.Params.snapshot/1`).
+  (`Params.snapshot/1`).
   """
   @spec snapshot(Changeset.t() | struct()) :: params()
-  def snapshot(source), do: source |> Brando.Drafts.Params.snapshot() |> with_names()
+  def snapshot(source) do
+    # What a caption is for is given with its name, as an atom
+    source |> Params.snapshot() |> with_names() |> Params.snapshot()
+  end
 
   defp with_names(%{} = params) when not is_struct(params) do
     params = Map.new(params, fn {key, value} -> {key, with_names(value)} end)
