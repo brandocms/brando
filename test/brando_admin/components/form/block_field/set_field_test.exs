@@ -270,14 +270,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
     assert {:ok, {:set_fields, _, [_, _], nil}} = Ops.field_op(theirs, mine, intro.block.uid)
 
-    assert {:ok, {:set_field, _, ["block", "description"], "Mine", nil}} =
-             Ops.field_op(theirs, mine, intro.block.uid, {shown, theirs})
+    assert {:behind, {:set_field, _, ["block", "description"], "Mine", nil}} =
+             Ops.field_op(theirs, mine, intro.block.uid, Ops.note_behind(nil, shown, theirs))
   end
 
-  # Only the fields the other editor's change touched are dropped when set
-  # back to their value before the replace. While someone types in the same
-  # block the form is replaced every moment, so dropping every such field would
-  # lose a backspace, or a toggle set back.
+  # Only the inputs the other editor's change touched can show what they did before
+  # it. While someone types in the same block the form is replaced every moment, so
+  # dropping every such field would lose a backspace, or a toggle set back.
   test "a field the other editor did not touch counts when set back, a backspace or a toggle", c do
     [intro | _] = rows(c.work)
     text = ["block", "refs", "0", "data", "data", "text"]
@@ -292,8 +291,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     typed = cs.(snapshot |> put_at(["block", "description"], "abcd") |> put_at(text, "<p>B typing</p>"))
     back = cs.(snapshot |> put_at(["block", "description"], "abc") |> put_at(text, "<p>B typing</p>"))
 
+    behind = Ops.note_behind(nil, stale, replacing)
+
     assert {:ok, {:set_field, _, ["block", "description"], "abc", nil}} =
-             Ops.field_op(typed, back, intro.block.uid, {stale, replacing})
+             Ops.field_op(typed, back, intro.block.uid, behind)
 
     # a toggle set back
     off =
@@ -305,13 +306,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       )
 
     assert {:ok, {:set_field, _, ["block", "active"], true, nil}} =
-             Ops.field_op(off, back, intro.block.uid, {stale, replacing})
+             Ops.field_op(off, back, intro.block.uid, behind)
 
-    # the field B's change touched, sent back as it was before: an echo
-    echo = cs.(snapshot |> put_at(["block", "description"], "abcd"))
+    # the field B's change touched, sent as it was before
+    behind_in_text = cs.(snapshot |> put_at(["block", "description"], "abcd"))
 
-    assert {:ok, {:set_field, _, ["block", "description"], "abcd", nil}} =
-             Ops.field_op(replacing, echo, intro.block.uid, {stale, replacing})
+    assert {:behind, {:set_field, _, ["block", "description"], "abcd", nil}} =
+             Ops.field_op(replacing, behind_in_text, intro.block.uid, behind)
   end
 
   test "two editors adding a select option each both keep theirs", c do
@@ -423,19 +424,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
              Ops.field_op(before, changed, alpha.uid)
   end
 
-  # The field the event names must not be dropped as an echo when the editor
-  # sets it back to its value from before another editor changed it.
-  test "the input the event names is never an echo, even set back after another editor's change" do
+  test "the input the event names is its editor's, also set back to what it was before another's change" do
     data = %Block{id: 1, uid: "b", active: false, description: "x"}
 
-    # B turned it on; A turns it back off within a second
+    # B turned it on; A turns it back off
     stale = Changeset.change(data)
     replacing = Changeset.change(data, %{active: true})
     off = Changeset.change(data, %{active: false})
+    behind = Ops.note_behind(nil, stale, replacing)
 
-    assert Ops.field_op(replacing, off, "b", {stale, replacing}) == {:ok, nil}
+    assert Ops.field_op(replacing, off, "b", behind) == {:behind, nil}
 
-    assert Ops.field_op(replacing, off, "b", {stale, replacing}, ["child_block", "active"]) ==
+    assert Ops.field_op(replacing, off, "b", behind, ["child_block", "active"]) ==
              {:ok, {:set_field, "b", ["active"], false, nil}}
 
     # B's text replaced A's; A types, then backspaces to its old value
@@ -444,7 +444,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     typed = Changeset.change(data, %{description: "abcd"})
     back = Changeset.change(data, %{description: "abc"})
 
-    assert Ops.field_op(typed, back, "b", {stale, replacing}, ["child_block", "description"]) ==
+    assert Ops.field_op(typed, back, "b", Ops.note_behind(nil, stale, replacing), ["child_block", "description"]) ==
              {:ok, {:set_field, "b", ["description"], "abc", nil}}
   end
 
@@ -670,7 +670,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     # 2. B changed entry 2 and saved. A's next event was sent from the form
     # A had before B's change replaced it, so it still holds entry 2's old
     # value: that is no change of A's.
-    test "an echo of another editor's saved value within the stale window keeps theirs", c do
+    test "another editor's saved value stays when the page still had the one before", c do
       [shown_row | _] = put_metas(c.work, @metas)
       [saved_row | _] = rows = put_metas(c.work, put_in(@metas, [@two, "day"], "by B"))
 
@@ -678,7 +678,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       replacing = Changeset.change(saved_row)
       mine = posted(saved_row, put_in(@metas, [@one, "day"], "by A"), c.user)
 
-      {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing})
+      {:behind, op} = Ops.field_op(replacing, mine, saved_row.block.uid, Ops.note_behind(nil, shown, replacing))
 
       BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
 
@@ -791,8 +791,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       mine = posted(saved_row, %{@one => %{"day" => "", "starts_at" => "10:00"}}, c.user)
       target = &["entry_block", "block", "identifier_metas", @one, &1]
 
+      behind = Ops.note_behind(nil, shown, replacing)
+
       for {field, saved} <- [{nil, "Monday"}, {"starts_at", "Monday"}, {"day", ""}] do
-        {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing}, field && target.(field))
+        {_, op} = Ops.field_op(replacing, mine, saved_row.block.uid, behind, field && target.(field))
         BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
 
         assert saved_metas(c.work) == %{@one => %{"day" => saved, "starts_at" => "10:00"}}
@@ -924,21 +926,42 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert saved_metas(c.work) == %{@one => %{"rendered_at" => "new", "rendered_html" => "new"}}
     end
 
-    # B filled a value for an entry B added to the selection; A's next event
-    # comes from the form A had before, which has no inputs for that entry.
-    test "an entry another editor added within the stale window is no removal", c do
-      [shown_row | _] = put_metas(c.work, Map.take(@metas, [@one]))
-      [saved_row | _] = rows = put_metas(c.work, @metas)
+    # B adds an entry to the selection and fills a value for it, or takes one out. A's
+    # next event comes from the form A had before.
+    test "the values of an entry come and go with it in another editor's selection", c do
+      [intro | _] = put_metas(c.work, nil)
 
-      shown = Changeset.change(shown_row)
-      replacing = Changeset.change(saved_row)
-      mine = posted(saved_row, %{@one => %{"day" => "by A", "starts_at" => "09:00"}}, c.user)
+      form = fn entries, metas ->
+        chosen = for {_, id} <- entries, do: %Brando.Content.BlockIdentifier{identifier_id: id}
 
-      {:ok, op} = Ops.field_op(replacing, mine, saved_row.block.uid, {shown, replacing})
-      assert {:set_field, _, _, "by A", nil} = op
+        block = %{
+          intro.block
+          | block_identifiers: chosen,
+            identifier_metas: Map.take(metas, Enum.map(entries, &elem(&1, 0)))
+        }
 
-      BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
-      assert saved_metas(c.work) == put_in(@metas, [@one, "day"], "by A")
+        Changeset.change(%{intro | block: block})
+      end
+
+      [first, second] = [{@one, 1}, {@two, 2}]
+      by_a = put_in(@metas, [@one, "day"], "by A")
+
+      for {shown, now} <- [{[first], [first, second]}, {[first, second], [first]}] do
+        behind = Ops.note_behind(nil, form.(shown, @metas), form.(now, @metas))
+
+        assert {:behind, {:set_field, _, [_, {:merge, _}, @one, "day"], "by A", nil}} =
+                 Ops.field_op(form.(now, @metas), form.(shown, by_a), "b", behind, ["entry_block", "block", "description"])
+
+        # The editor takes it out themselves
+        assert {:ok, {:set_fields, _, [_, _], nil}} =
+                 Ops.field_op(
+                   form.([first, second], @metas),
+                   form.([first], @metas),
+                   "b",
+                   behind,
+                   ~w(entry_block block drop_block_identifier_ids)
+                 )
+      end
     end
 
     # A recovery copy, a revision's working copy, or a form that cannot be

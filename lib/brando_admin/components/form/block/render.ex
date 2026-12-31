@@ -3156,7 +3156,12 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                       <input type="hidden" name={table_row[:id].name} value={table_row[:id].value} />
                       <input type="hidden" name={table_row[:_persistent_id].name} value={table_row.index} />
                       <input type="hidden" name={table_row[:sync_uid].name} value={table_row[:sync_uid].value} />
-                      <input type="hidden" name={"#{@block_data.name}[sort_table_row_ids][]"} value={table_row.index} />
+                      <input
+                        type="hidden"
+                        name={"#{@block_data.name}[sort_table_row_ids][]"}
+                        value={table_row.index}
+                        data-sort-input
+                      />
                       <div class="subform-tools">
                         <button
                           type="button"
@@ -3321,6 +3326,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                   type="hidden"
                   name={"#{@block_identifiers.form.name}[sort_block_identifier_ids][]"}
                   value={block_identifier.index}
+                  data-sort-input
                 />
                 <:delete>
                   <button

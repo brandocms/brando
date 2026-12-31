@@ -126,14 +126,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
       html = render(b)
       change.()
       await(fn -> shown(a, [place]) == shown(b, [place]) end)
-      right_after(b, place)
       event.(html)
       await(fn -> shown(a, [place]) == shown(b, [place]) end)
     end
 
-    # Known: a block takes what an event has of its other inputs for its editor's, but
-    # for what the latest change to the block changed less than a second ago
-    # (`Block.replaced/1`)
     test "leaves what they have typed twice since", c do
       {a, b} = editors(c)
 
@@ -144,9 +140,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         type(b, place, 2, "three by Bob", html)
       end
 
-      expected = everywhere(["twice by Ann", "two", "three by Bob"])
-      known = ["one", "two", "three by Bob"]
-      agree([a, b], but(expected, %{cell: known, block_picture: known}))
+      agree([a, b], everywhere(["twice by Ann", "two", "three by Bob"]))
 
       # In the other inputs of one block
       html = render(b)
@@ -154,10 +148,26 @@ defmodule BrandoAdmin.EntryPlacesTest do
       await(fn -> shown(a, [:block]) == shown(b, [:block]) end)
       type(b, :text, 1, "<p>Bob</p>", html)
 
-      agree(
-        [a, b],
-        but(%{block: ["twice by Ann", "twice by Ann", "three by Bob"]}, %{block: ["twice by Ann", "two", "three by Bob"]})
-      )
+      agree([a, b], %{block: ["twice by Ann", "twice by Ann", "three by Bob"]})
+    end
+
+    test "drags or takes out another, and leaves what they have typed twice since", c do
+      {a, b} = editors(c)
+
+      for place <- lists() do
+        html = render(b)
+        for time <- ~w(once twice), do: type(a, place, 0, "#{time} by Ann")
+        await(fn -> shown(a, [place]) == shown(b, [place]) end)
+        move(b, place, 2, 0, html)
+        await(fn -> hd(shown(a, [place])[place]) == "three" end)
+
+        html = render(b)
+        for time <- ~w(thrice last), do: type(a, place, 1, "#{time} by Ann")
+        await(fn -> shown(a, [place]) == shown(b, [place]) end)
+        take_out(b, place, 2, html)
+      end
+
+      agree([a, b], everywhere(["three", "last by Ann"]))
     end
   end
 
@@ -264,7 +274,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         html = leave(a)
         if c.ended, do: ended(c, [b])
         b = if c.ended, do: open(c, :bob), else: b
-        for place <- places(), do: type(b, place, 0, by("Bob", place))
+        for place <- places(), text <- ["first", by("Bob", place)], do: type(b, place, 0, text)
         if c.saved, do: save(b)
         a = back(c, :ann, html)
         agree([a, b], everywhere([by("Bob"), "two", "three"], by("Bob")))

@@ -25,7 +25,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       for form <- Brando.Utils.forms_from_field(assigns.gallery_form[:gallery_objects]) do
         {obj, key} = Map.get(objects, form.index, {nil, nil})
         preview = preview_data(assigns, form, obj, key)
-        {preview, hidden_fields(form, assigns.gallery_form.name), forms[key]}
+        {preview, hidden_fields(form), forms[key]}
       end
 
     assigns = assign(assigns, :rows, rows)
@@ -39,6 +39,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       data-id={row.index}
     >
       <input :for={{id, name, value} <- fields} type="hidden" name={name} id={id} value={value} />
+      <input
+        type="hidden"
+        name={"#{row.gallery_name}[sort_gallery_object_ids][]"}
+        value={row.index}
+        data-sort-input
+      />
       <.preview {row} />
       <Content.modal title={gettext("Edit captions")} id={row.object_modal_id} data-sortable-filter>
         <div class="panels">
@@ -85,7 +91,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
 
   # A validation can change every changeset's action. Let LiveView compare
   # the actual input attributes separately from what the tile displays.
-  defp hidden_fields(form, gallery_name) do
+  defp hidden_fields(form) do
     ids =
       for key <- [:gallery_id, :image_id, :video_id, :creator_id] do
         field = form[key]
@@ -95,7 +101,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     [
       {nil, form[:id].name, form[:id].value},
       {nil, form[:_persistent_id].name, form.index}
-    ] ++ ids ++ [{nil, "#{gallery_name}[sort_gallery_object_ids][]", form.index}]
+    ] ++ ids
   end
 
   defp preview_data(assigns, form, obj, key) do

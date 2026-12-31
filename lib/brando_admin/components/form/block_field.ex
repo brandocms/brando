@@ -486,8 +486,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # `stamp` names the input of the page it came from
   def update(%{event: "block_op", op: op} = message, socket) do
     socket = socket |> assign(:input_stamp, message[:stamp]) |> apply_block_op(op)
-    {:ok, assign(socket, :input_stamp, nil)}
+    {:ok, socket |> assign(:input_stamp, nil) |> show_edit_again(op, message[:form_number])}
   end
+
+  # The page still showed something else in inputs of the block its editor didn't
+  # touch. The form has that now, and so does the live preview.
+  def update(%{event: "page_behind", uid: uid}, socket),
+    do: {:ok, socket |> assign(:remote_preview_dirty?, true) |> queue_refresh([{:field, uid}])}
 
   # === Translate with AI (`Form.TranslationFill`) ===
 
@@ -955,7 +960,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:edit_session, nil)
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
-    |> assign(:refreshed_at, %{})
+    |> assign(:form_numbers, %{})
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)
@@ -2147,36 +2152,31 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # last: the input the editor just left kept their own value while they
   # typed, and only a render puts the session's value into it.
   defp refresh_roots(socket, roots, remount \\ true, targets \\ %{}) do
-    now = System.monotonic_time(:millisecond)
-
     roots
     |> Enum.filter(&(&1 in socket.assigns.block_ops.order))
-    |> Enum.reduce(socket, fn root, socket ->
-      socket
-      |> replace_root_from_store(root, remount, Map.get(targets, root, [root]))
-      |> update(:refreshed_at, &Map.put(&1, root, now))
-    end)
+    |> Enum.reduce(socket, &replace_root_from_store(&2, &1, remount, Map.get(targets, &1, [&1])))
   end
 
-  # A keystroke sent while another editor's change to the same root was on
-  # its way to the browser carries that root's other inputs as they were.
-  # The op is the one field and the store is right, but the block's own form
-  # took the old values: show the root from the store again. Only a keystroke
-  # that arrives within a round trip of the refresh can have crossed it, or
-  # one that still holds a table row removed here (`shown`: the store before). The
-  # same goes for any form a block gets anew: after a save, an undo (`reseed/3`).
-  defp recheck_after_race(socket, op, shown) when elem(op, 0) in [:set_field, :set_fields, :update] do
+  # An edit made in the form a block had before the one it has now (`send_form/4`) is
+  # in the store, and not in that form.
+  defp show_edit_again(socket, op, number) when elem(op, 0) in [:set_field, :set_fields, :update] do
+    latest = socket.assigns.form_numbers[elem(op, 1)]
+    if latest && (is_nil(number) or number < latest), do: refresh_edited(socket, op), else: socket
+  end
+
+  defp show_edit_again(socket, _op, _number), do: socket
+
+  # A row somebody has taken out (`shown`: the store before `op`) stays out, and the
+  # block's own form has it.
+  defp show_without_removed(socket, op, shown) when elem(op, 0) in [:set_field, :set_fields, :update],
+    do: if(Ops.removed_rows?(shown, op), do: refresh_edited(socket, op), else: socket)
+
+  defp show_without_removed(socket, _op, _shown), do: socket
+
+  defp refresh_edited(%{assigns: %{block_ops: ops}} = socket, op) do
     uid = elem(op, 1)
-    ops = socket.assigns.block_ops
-    root = Ops.known?(ops, uid) && Ops.root_of(ops, uid)
-    refreshed_at = (socket.assigns[:refreshed_at] || %{})[root]
-
-    if (refreshed_at && System.monotonic_time(:millisecond) - refreshed_at < 300) || Ops.removed_rows?(shown, op),
-      do: queue_refresh(socket, refresh_targets([root], op)),
-      else: socket
+    if Ops.known?(ops, uid), do: queue_refresh(socket, refresh_targets([Ops.root_of(ops, uid)], op)), else: socket
   end
-
-  defp recheck_after_race(socket, _op, _shown), do: socket
 
   # A root's form built from the store. The params it was cast from are
   # dropped: a form reads a field from `params` before `data`, so a mounted
@@ -2336,11 +2336,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
         forms = Enum.map(forms, &shown_copy(&1, socket.assigns.current_user.id))
 
-        for {uid, form} <- forms, uid in socket.assigns.root_order do
-          send_update(Block, id: "block-#{uid}", event: "replace_form", form: form)
-        end
-
         socket
+        |> reseed(for {uid, form} <- forms, uid in socket.assigns.root_order, do: form)
         |> assign(:entry_blocks, originals)
         |> assign(:seed_forms, Map.new(forms))
         |> apply_block_op({:replace_state, ops}, :replay)
@@ -3382,26 +3379,31 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     # A structural refresh in the same batch subsumes all field updates.
     # Materialize once, through the same row-identity pass as a root refresh.
-    if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus) do
-      replace_block(socket, root_uid, form, remount, true)
-    else
-      if {:field, root_uid} in targets, do: replace_block(socket, root_uid, form, remount, false)
-      replace_child_fields(socket, form, remount, List.delete(targets, {:field, root_uid}))
-    end
+    socket =
+      if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus),
+        do: replace_block(socket, root_uid, form, remount, true),
+        else: replace_fields(socket, root_uid, form, remount, targets)
 
     if socket.assigns.focus, do: put_seed_form(socket, root_uid, form), else: socket
   end
 
-  defp replace_child_fields(_socket, _form, _remount, []), do: :ok
-
-  defp replace_child_fields(socket, form, remount, targets) do
+  defp replace_fields(socket, root_uid, form, remount, targets) do
     root = Changeset.get_assoc(form.source, :block, :struct)
 
-    # A deferred refresh can outlive a move or removal.
-    for {:field, uid} <- targets, child = find_block_by_uid([root], uid) do
-      child_form = Block.to_change_form(child, %{}, socket.assigns.current_user.id)
-      replace_block(socket, uid, child_form, remount, false)
-    end
+    Enum.reduce(targets, socket, fn
+      {:field, ^root_uid}, socket ->
+        replace_block(socket, root_uid, form, remount, false)
+
+      {:field, uid}, socket ->
+        # A deferred refresh can outlive a move or removal.
+        case find_block_by_uid([root], uid) do
+          nil ->
+            socket
+
+          child ->
+            replace_block(socket, uid, Block.to_change_form(child, %{}, socket.assigns.current_user.id), remount, false)
+        end
+    end)
   end
 
   defp replace_block(socket, uid, form, remount, cascade?) do
@@ -3410,13 +3412,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         do: %{form | options: Keyword.put(form.options, :rendered_at, System.unique_integer())},
         else: form
 
-    send_update(Block,
-      id: component_id(socket.assigns.block_ops, uid),
-      event: "replace_form",
-      form: form,
-      remount_js: if(remount == :force, do: true, else: remount),
-      cascade?: cascade?
+    send_form(socket, uid, form, remount_js: if(remount == :force, do: true, else: remount), cascade?: cascade?)
+  end
+
+  # Every form a block gets after its first. What its editor did in the one before can
+  # get here once this one is made: an op has the number of the form it was made in.
+  defp send_form(socket, uid, form, opts) do
+    %{block_ops: ops, form_numbers: numbers} = socket.assigns
+    number = System.unique_integer([:monotonic])
+    uids = if opts[:cascade?] == false, do: [uid], else: [uid | Ops.descendants(ops, uid)]
+
+    send_update(
+      Block,
+      [id: component_id(ops, uid), event: "replace_form", form: form, form_number: number] ++ opts
     )
+
+    assign(socket, :form_numbers, Map.merge(numbers, Map.from_keys(uids, number)))
   end
 
   # The op chokepoint for this editor's own mutations (structural or
@@ -3470,7 +3481,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         |> blocks_changed(true)
         |> forget_undo(op, mode)
         |> submit_to_session(op)
-        |> recheck_after_race(op, shown)
+        |> show_without_removed(op, shown)
 
       {:error, reason} ->
         Logger.error(
@@ -3786,17 +3797,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> blocks_changed(false)
   end
 
-  # A keystroke can be on its way from one of them. It gets here before the form gets
-  # there, and the block would show the row without it (`recheck_after_race/3`).
-  defp reseed(socket, forms, opts \\ []) do
-    uids = Enum.map(forms, &get_form_block_uid/1)
-
-    for {uid, form} <- Enum.zip(uids, forms),
-        do: send_update(Block, [id: "block-#{uid}", event: "replace_form", form: form] ++ opts)
-
-    refreshed_at = Map.new(uids, &{&1, System.monotonic_time(:millisecond)})
-    assign(socket, :refreshed_at, Map.merge(socket.assigns[:refreshed_at] || %{}, refreshed_at))
-  end
+  defp reseed(socket, forms, opts \\ []),
+    do: Enum.reduce(forms, socket, &send_form(&2, get_form_block_uid(&1), &1, opts))
 
   # Whether the mounted root behind `form` (freshly loaded after a save)
   # already holds exactly that row, so re-seeding it would change nothing.
