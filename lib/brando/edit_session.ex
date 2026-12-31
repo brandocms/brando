@@ -1384,21 +1384,27 @@ defmodule Brando.EditSession do
   # or `<group>-kept-2` and on when that is taken (an earlier copy of the
   # group, still there after the group came back, or one a rescue still
   # waits for). The blocks under the group take the same suffix, so none of
-  # theirs is taken either.
+  # theirs is taken either. In a working copy the suffix has some of its ID: two
+  # copies can each bring the same block back, and one is saved before the other.
   defp kept_uid(session, field, old, new, group) do
     claimed = for {{^field, _group}, %{kept: kept}} <- session.rescues, into: MapSet.new(), do: kept
     uids = [group | if(match?(%Ops{}, old), do: Ops.descendants(old, group), else: [])]
     taken? = fn uid -> uid in claimed or (match?(%Ops{}, new) and Ops.known?(new, uid)) end
 
+    kept = "-kept" <> copy_suffix(session.key)
+
     1
     |> Stream.iterate(&(&1 + 1))
     |> Stream.map(fn
-      1 -> "-kept"
-      n -> "-kept-#{n}"
+      1 -> kept
+      n -> "#{kept}-#{n}"
     end)
     |> Enum.find(fn suffix -> not Enum.any?(uids, &taken?.(&1 <> suffix)) end)
     |> then(&(group <> &1))
   end
+
+  defp copy_suffix({_prefix, _schema, "copy-" <> copy, _language}), do: "-" <> String.slice(copy, -36, 8)
+  defp copy_suffix(_key), do: ""
 
   # The top-most block above `uid` (or `uid`) that the write removed.
   defp removed_top(%Ops{} = old, %Ops{} = new, uid) do

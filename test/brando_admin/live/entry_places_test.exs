@@ -584,8 +584,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
       {a, b} = editors(c)
       for place <- lists(), do: add(c, a, place, "new")
       save(a)
+      # On pages that have it as it is saved
+      ended(c, [a, b])
+      b = open(c, :bob)
       agree([b], everywhere(~w(one two three new)))
-      kill_live(a)
       a = open(c, :ann, "?revision=#{number}")
       for place <- lists(), do: type(b, place, 3, by("Bob", place))
       leave(b)

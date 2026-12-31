@@ -129,6 +129,7 @@ const commands = {
     for (const pushed of [target, target.form]) listeners.el.get('phx:push')({ target: pushed, detail: { eventType: 'change' } })
     return { form: { __entry_operation: stamp(), ...Object.fromEntries(data) } }
   },
+  blur() { focused = null },
   tell({ event }) { handlers.get('b:recovery')(event) },
   offline() { recovery.disconnected() },
   online() { recovery.reconnected() },

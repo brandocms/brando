@@ -463,7 +463,7 @@ defmodule Brando.EditSession.Data do
       {^rev, _at} ->
         {state, conflicts} =
           left
-          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors, new_base) end)
+          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors, entry.base, new_base) end)
           |> Enum.reduce({saved_state(new_base, entry), []}, &make_again/2)
 
         state =

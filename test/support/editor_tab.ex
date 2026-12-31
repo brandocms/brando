@@ -113,6 +113,10 @@ defmodule Brando.Test.EditorTab do
     tab
   end
 
+  @doc "Its editor clicks somewhere, and is out of the input they typed in."
+  @spec blur(t()) :: t()
+  def blur(tab), do: if(tab.port, do: script(tab, :blur), else: tab)
+
   defp name([root | path]), do: root <> Enum.map_join(path, &"[#{&1}]")
 
   @doc "Pushes an event to the component with `selector`, the form's own without one."
