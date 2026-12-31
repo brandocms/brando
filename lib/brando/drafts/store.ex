@@ -740,11 +740,16 @@ defmodule Brando.Drafts.Store do
   after finds the receipt: `{:error, :copy_over}`.
 
   What a save didn't take is unsaved work on the entry from then on (`:settled`).
-  Activating a revision from the copy puts away all that is in it (`:discarded`).
+  Activating a revision from the copy puts away all that is in it (`:discarded`). On
+  other content than the copy was opened on neither is touched.
   """
-  @spec end_copy(RecoveryDraft.t(), :settled | :discarded) :: :ok | {:error, :copy_over}
+  @spec end_copy(RecoveryDraft.t(), :settled | :discarded) :: :ok | {:error, :copy_over | :content_replaced}
   def end_copy(%RecoveryDraft{copy_id: id} = draft, status \\ :discarded) when id != nil do
-    if ended(draft), do: {:error, :copy_over}, else: write_end(draft, status)
+    cond do
+      not hold_content(draft) -> {:error, :content_replaced}
+      ended(draft) -> {:error, :copy_over}
+      true -> write_end(draft, status)
+    end
   end
 
   defp write_end(draft, status) do

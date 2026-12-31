@@ -24362,6 +24362,11 @@ msgstr "Innholdet i dette miljøet er erstattet"
 msgid "This environment's content was replaced while you were editing, and nothing was saved. Open the entry again: your changes are on offer there."
 msgstr "Innholdet i dette miljøet ble erstattet mens du redigerte, og ingenting ble lagret. Åpne oppføringen på nytt: endringene dine ligger klare der."
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This environment's content was replaced while you were editing, and the revision was not activated. Open the entry again: your changes are on offer there."
+msgstr "Innholdet i dette miljøet ble erstattet mens du redigerte, og revisjonen ble ikke aktivert. Åpne oppføringen på nytt: endringene dine ligger klare der."
+
 #: lib/brando_admin/components/content/list.ex
 #, elixir-autogen, elixir-format
 msgid "This export is not available."

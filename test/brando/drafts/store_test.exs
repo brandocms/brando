@@ -502,6 +502,18 @@ defmodule Brando.Drafts.StoreTest do
       assert Drafts.copy_over?(refused)
     end
 
+    test "is neither saved nor activated over content that has replaced its own", c do
+      store(c.copy, [edit("title", "A", 1)])
+      replaced = %{c.copy | content_id: Ecto.UUID.generate()}
+      assert activate(replaced) == {:error, :content_replaced}
+      assert {:error, refused} = save(c, replaced, [])
+      assert Drafts.content_replaced?(refused)
+
+      assert %{status: :open, copy_id: id} = header(c.copy)
+      assert id == c.copy.copy_id
+      assert {:ok, _} = save(c, c.copy, [settled("title", 1)])
+    end
+
     test "isn't over by the same name in another entry", c do
       assert {:ok, _} = save(c, c.copy, [])
       page = Factory.insert(:page)

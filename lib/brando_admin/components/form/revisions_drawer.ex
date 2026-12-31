@@ -634,6 +634,12 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
       )
 
+  defp activation_error(_socket, :content_replaced),
+    do:
+      gettext(
+        "This environment's content was replaced while you were editing, and the revision was not activated. Open the entry again: your changes are on offer there."
+      )
+
   defp activation_error(_socket, {:module_in_trash, refusal}),
     do: Brando.Content.module_in_trash_message(refusal, :revision)
 

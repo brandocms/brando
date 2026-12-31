@@ -40,6 +40,8 @@ Revision operations run in the entry's environment and obey the entry's
    revision is activated from it there, this tab shows the entry instead, and a save
    from it is refused. What you typed after a save is on offer as a recovery copy;
    activating a revision discards what was in the working copy.
+   When an environment copy has replaced the content since you opened the working copy,
+   it is neither saved nor activated: open the entry again.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.
