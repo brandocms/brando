@@ -9,6 +9,9 @@ defmodule Brando.Test.Combinations do
         @tag level: level, first: first, every_combination: more?
         test "… in a \#{level}, \#{first} first", c do
 
+  They are paired by position, so the values that matter most together go first in
+  their settings: an editor without a superuser's rights with shared typing on.
+
   The rest have the tag `every_combination: true`, which a run leaves out and
   says so (`Brando.Test.GatedSuites`). `mix test --include every_combination`
   runs them too, and so does `.github/workflows/every-combination.yml`, once
