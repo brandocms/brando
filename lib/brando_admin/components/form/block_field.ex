@@ -795,9 +795,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # them. What is typed in one of those meanwhile gets here before or after that, and to
   # the edit session either way.
   def update(%{event: "start_over", entry_blocks: rows}, socket) do
+    shown = socket.assigns.remote_shown || socket.assigns.block_ops
     socket = socket |> leave_session() |> assign(blocks_initialized: false, entry_blocks: rows)
     # The module versions of a working copy come back as it joins (`join/2`)
     socket = socket |> assign(restored_blocks: %{}, restore_later: nil) |> initialize_blocks(socket.assigns)
+    release_leaving(shown, socket.assigns.block_ops)
     {:ok, socket |> reseed(Map.values(socket.assigns.seed_forms), remount_js: true) |> maybe_join_session(true)}
   end
 
@@ -2036,8 +2038,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # render, its components reach the new place as markers for elements the
   # browser has only in the old one, and show as empty boxes.
   defp release_moved_away(%{assigns: %{remote_shown: %Ops{} = shown}} = socket) do
-    now = socket.assigns.block_ops
-    release_leaving(shown, for({uid, _} <- shown.parents, Ops.known?(now, uid), into: %{}, do: {uid, now.parents[uid]}))
+    release_leaving(shown, socket.assigns.block_ops)
     assign(socket, :remote_shown, nil)
   end
 
@@ -2292,13 +2293,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     Enum.reduce(leftover, ops, fn uid, acc -> if Ops.known?(acc, uid), do: next!(acc, {:delete, uid}, by), else: acc end)
   end
 
-  # Tell each shown parent to let go of the children `new_parent` (a uid's
-  # parent where it goes, `nil` for a root) puts under another parent, the
-  # deepest first: a parent let go of with its own component is gone before
-  # its turn.
-  defp release_leaving(%Ops{} = shown, new_parent) do
+  # Tell each shown parent to let go of the children that `now` has under another
+  # parent, or as roots, the deepest first: a parent let go of with its own
+  # component is gone before its turn.
+  defp release_leaving(%Ops{} = shown, %Ops{} = now) do
     shown.parents
-    |> Enum.filter(fn {uid, parent} -> Map.has_key?(new_parent, uid) and new_parent[uid] != parent end)
+    |> Enum.filter(fn {uid, parent} -> Ops.known?(now, uid) and now.parents[uid] != parent end)
     |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
     |> Enum.sort_by(fn {parent, _uids} -> -depth(shown, parent) end)
     |> Enum.each(fn {parent, uids} ->
@@ -2584,10 +2584,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     shown = socket.assigns.block_ops
     {ops, restored} = keyed_in_turn(ops, socket)
 
-    release_leaving(
-      shown,
-      for({uid, _} <- shown.parents, Ops.known?(restored, uid), into: %{}, do: {uid, restored.parents[uid]})
-    )
+    release_leaving(shown, restored)
 
     socket
     |> tell_saved_parts(shown, restored)
@@ -2711,10 +2708,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # The roots are refreshed one update at a time, so a child the restore
     # puts under another parent would show in both in between: its parent
     # lets go of it first.
-    release_leaving(
-      shown,
-      for({uid, _} <- shown.parents, Ops.known?(restored, uid), into: %{}, do: {uid, restored.parents[uid]})
-    )
+    release_leaving(shown, restored)
 
     socket
     |> show_state(restored, :all)

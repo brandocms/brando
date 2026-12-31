@@ -54,6 +54,25 @@ defmodule BrandoAdmin.RedrawnBlockTest do
     for view <- [c.b, c.a], do: await(fn -> shown_row(view, "left") == [{"x", "<p>x</p>"}, {"y", "<p>Typed</p>"}] end)
   end
 
+  # Each row takes its form in an update of its own. Drawn in both, the block is left as an
+  # empty box, and LiveViewTest raises.
+  for {from, old, to} <- [{"left", 0, "right"}, {"right", 0, "left"}] do
+    test "a block goes back to the row that an activated revision has it in, from #{to} to #{from}", c do
+      c = two_rows(c)
+      number = revision!(c.article, c.ann)
+      [{uid, text} | _] = shown_row(c.a, unquote(from))
+      drag(c.b, uid, {unquote(from), unquote(old)}, {unquote(to), 0})
+      save(c.b)
+      for view <- [c.a, c.b], do: await(fn -> {uid, text} in shown_row(view, unquote(to)) end)
+
+      drawer(c.a, "activate_revision", %{"value" => number})
+      for view <- [c.a, c.b], do: await(fn -> {uid, text} in shown_row(view, unquote(from)) end)
+      for view <- [c.a, c.b], do: refute(List.keymember?(shown_row(view, unquote(to)), uid, 0))
+      blocks(c.a, event: "delete_block", uid: uid)
+      for view <- [c.a, c.b], do: await(fn -> not List.keymember?(shown_row(view, unquote(from)), uid, 0) end)
+    end
+  end
+
   # A revision that is activated, or the site's own code, gives the form the entry again,
   # and its block fields start over on other rows. What its editor types comes before that
   # or after it.
