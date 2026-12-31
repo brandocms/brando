@@ -375,7 +375,10 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for {[shared, stay, restart], more?} <- combinations([[false, true], [false, true], [false, true]]) do
+  # Without the form and the session, the draft alone tells what was saved
+  after_save = for stay <- [false, true], restart <- [false, true], do: {stay, restart}
+
+  for {[{stay, restart}, shared], more?} <- combinations([after_save, [false, true]]) do
     @tag shared: shared, stay: stay, restart: restart, every_combination: more?
     test "a callback leaves the overwritten field's draft, stay #{stay}, restart #{restart}, Yjs #{shared}", c do
       entry = article(c.current_user)
