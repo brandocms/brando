@@ -87,8 +87,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     before = id || socket.assigns.copy_id
     seen = if before, do: EditSession.replaces(session, before).seen, else: seen(socket, session)
     id = id || Ecto.UUID.generate()
-    EditSession.note_copy(session, id, Replaced.by(seen, revision, params, user))
-    socket |> detach() |> assign(copy_id: id, private_session: "copy-" <> Ecto.UUID.generate())
+    name = "copy-" <> Ecto.UUID.generate()
+    EditSession.note_copy(session, id, EditSession.ref(entry.__struct__, name), Replaced.by(seen, revision, params, user))
+    socket |> detach() |> assign(copy_id: id, private_session: name)
   end
 
   defp seen(%{assigns: %{form_blueprint: blueprint}} = socket, session) do

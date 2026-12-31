@@ -523,16 +523,22 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     refute discarded?(c.article)
   end
 
-  # An entry that many revisions are opened from is told of the latest ones
-  test "what copies replace is forgotten once it is gone, and for all but the latest", c do
+  # An entry that many revisions are opened from is told of the latest ones, and of those
+  # that are open
+  test "what copies replace is forgotten once it is gone, and for all but the latest that were left", c do
     opened(c)
     session = c.article |> EditSession.ref_for() |> EditSession.whereis()
     assert [_note] = :sys.get_state(session).copies
     %{copy_id: copy} = form_assigns(c.a)
-    for _ <- 1..60, do: EditSession.note_copy(session, Ecto.UUID.generate(), %EditSession.Replaced{})
-    assert length(:sys.get_state(session).copies) == 50
-    EditSession.note_copy(session, copy, %EditSession.Replaced{})
+
+    for _ <- 1..60 do
+      id = Ecto.UUID.generate()
+      EditSession.note_copy(session, id, EditSession.ref(Article, "copy-" <> id), %EditSession.Replaced{})
+    end
+
+    assert length(:sys.get_state(session).copies) == 51
     save(c.a)
+    refute discarded?(c.article)
     refute List.keymember?(:sys.get_state(session).copies, copy, 0)
   end
 

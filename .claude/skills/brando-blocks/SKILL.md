@@ -789,7 +789,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   passes it on (`SharedText.follow_saves/1` → `EditSession.saved_elsewhere/2`, a carry), when it
   hears of a save and before its own. A saved copy is over for every form that shows it
   (`EditSession.copy_saved/1`), also when a revision is activated from it. What the copy replaces in
-  the entry's session is noted there under the copy's ID (`EditSession.note_copy/3`,
+  the entry's session is noted there under the copy's ID (`EditSession.note_copy/4`,
   `EditSession.Replaced`), as the ids of those operations: a reload or another tab taking over has the
   same boundary, and a session that has died since took the note along, so nothing is replaced. Operations on what
   the revision says nothing of aren't replaced: a block field, a column of a block or of its rows,

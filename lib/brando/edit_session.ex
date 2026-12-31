@@ -384,13 +384,14 @@ defmodule Brando.EditSession do
   end
 
   @doc """
-  Keeps in the entry's own `session` what the working copy `id` of that entry
-  `replaces` there (`Brando.EditSession.Replaced`), until the copy is written over the
-  entry (`sync_saved/2`). Of copies that were left it keeps the latest #{@copies}.
+  Keeps in the entry's own `session` what the working copy `id` of that entry, edited in
+  the session with `ref`, `replaces` there (`Brando.EditSession.Replaced`), until the
+  copy is written over the entry (`sync_saved/2`). Of copies that nobody has open it
+  keeps the latest #{@copies}.
   """
-  @spec note_copy(pid() | nil, Ecto.UUID.t(), Replaced.t()) :: :ok
-  def note_copy(session, id, %Replaced{} = replaces),
-    do: if(session, do: GenServer.cast(session, {:copy, id, replaces}), else: :ok)
+  @spec note_copy(pid() | nil, Ecto.UUID.t(), ref(), Replaced.t()) :: :ok
+  def note_copy(session, id, %{key: key}, %Replaced{} = replaces),
+    do: if(session, do: GenServer.cast(session, {:copy, id, key, replaces}), else: :ok)
 
   @doc "What the working copy `id` replaces in the entry's `session`: nothing when that isn't the one that noted it."
   @spec replaces(pid() | nil, Ecto.UUID.t()) :: Replaced.t()
@@ -793,7 +794,8 @@ defmodule Brando.EditSession do
        idle?: false,
        # the working copy that is edited here, `:saved` once it is
        copy: nil,
-       # what the working copies of the entry replace here, `{id, replaces}`, the latest first
+       # what the working copies of the entry replace here, `{id, session's key, replaces}`,
+       # the latest first
        copies: [],
        recovery: recovery
      }}
@@ -896,7 +898,7 @@ defmodule Brando.EditSession do
     do: {:reply, if(session.clients != %{} and session.copy != :saved, do: session.copy), session}
 
   def handle_call({:copy, id}, _from, session),
-    do: {:reply, with({_id, replaces} <- List.keyfind(session.copies, id, 0), do: replaces), session}
+    do: {:reply, with({_id, _key, replaces} <- List.keyfind(session.copies, id, 0), do: replaces), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
@@ -999,8 +1001,11 @@ defmodule Brando.EditSession do
     {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
   end
 
-  def handle_cast({:copy, id, replaces}, session),
-    do: {:noreply, %{session | copies: Enum.take([{id, replaces} | List.keydelete(session.copies, id, 0)], @copies)}}
+  def handle_cast({:copy, id, key, replaces}, session) do
+    copies = [{id, key, replaces} | List.keydelete(session.copies, id, 0)]
+    {open, left} = Enum.split_with(copies, fn {_id, key, _replaces} -> whereis(key) != nil end)
+    {:noreply, %{session | copies: open ++ Enum.take(left, @copies)}}
+  end
 
   def handle_cast({:forget_copy, id}, session),
     do: {:noreply, %{session | copies: List.keydelete(session.copies, id, 0)}}
