@@ -159,14 +159,6 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
 
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
 
-  defp stop_session(entry) do
-    if pid = session(entry) do
-      ref = Process.monitor(pid)
-      Process.exit(pid, :kill)
-      assert_receive {:DOWN, ^ref, _, _, _}
-    end
-  end
-
   for {[shared, mode], more?} <- combinations([[true, false], [:groups, :legacy]]) do
     describe "shared typing #{shared}, #{mode}:" do
       @describetag shared: shared, mode: mode, every_combination: more?
@@ -654,7 +646,6 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     a |> form() |> render_hook("draft_capture", %{"main" => main, "blocks" => %{}, "generation" => 1, "request_id" => 1})
     assert_push_event(a, "b:draft-saved", %{generation: 1}, 10_000)
     kill_live(a)
-    stop_session(c.entry)
     reef |> Ecto.Changeset.change(deleted_at: DateTime.utc_now(:second)) |> Repo.update!()
 
     a = open(c.conns.a, c.entry)
@@ -736,7 +727,6 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
       ref = EditSession.ref_for(at.record)
       if c.back == :reconnect, do: {:ok, _, _, _} = EditSession.join_text(ref, read_only: true)
       kill_live(a)
-      if c.back != :reconnect, do: stop_session(at.record)
 
       a = at.open.(c.conns.a)
 
@@ -768,7 +758,6 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     html = render(a)
     flush_all()
     kill_live(a)
-    stop_session(c.entry)
     a = open(c.conns.a, c.entry)
     page_returns(a, html, "article_form")
     ends_with(c, [a], [{quay.id, "New"}])

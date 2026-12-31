@@ -1550,7 +1550,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       reader = Users.insert_user(permissions: ~w(brando.admin.access brando.rows_test.brochure.read))
       group = Users.grant_permissions(reader, ["brando.rows_test.brochure.update"])
       a = open(c.conns.a, c.entry)
-      b = Phoenix.ConnTest.build_conn() |> log_in_user(reader) |> open(c.entry) |> deaf_to_permissions()
+      b = Phoenix.ConnTest.build_conn() |> log_in_user(reader) |> open(c.entry)
       change(b, heading(0), "One by B")
       await(fn -> hd(headings(a)) == "One by B" end)
 

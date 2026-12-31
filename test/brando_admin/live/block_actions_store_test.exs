@@ -1143,7 +1143,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     test "is not written for an account that may only read", c do
       Brando.endpoint().subscribe("user:#{c.current_user.id}")
       {box, album, _images} = album!(c, "var")
-      view = c |> open() |> deaf_to_permissions()
+      view = open(c)
       click(view, album, "copy_block")
       ignore_authority_news(view)
       c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
