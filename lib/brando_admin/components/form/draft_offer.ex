@@ -20,6 +20,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   @type t :: map()
@@ -162,10 +163,15 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end)
   end
 
+  # The draft can have it as its input did, a toggle's as a text
   defp field_saved?(%{assigns: %{entry: entry}}, %{address: address} = edit) do
     case saved_value(entry, address) do
-      {:ok, saved} -> Recovery.checksum(saved) == Recovery.checksum(edited_value(edit))
-      :error -> false
+      {:ok, saved} ->
+        value = edited_value(edit)
+        Recovery.checksum(saved) == Recovery.checksum(value) or TypedInput.shows?(saved, value)
+
+      :error ->
+        false
     end
   end
 
