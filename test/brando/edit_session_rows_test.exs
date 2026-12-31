@@ -524,7 +524,7 @@ defmodule Brando.EditSession.RowsTest do
   end
 
   test "a leaf's text binding follows the row through a removal, its undo and the first save" do
-    ref = EditSession.ref(Article, System.unique_integer([:positive]))
+    ref = EditSession.ref(Article, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main)
     {:ok, _} = EditSession.text(pid, {:fields, insert("new-a", nil, []) ++ type("new-a", "Amber")})
     bind = &{:bind, {:entry, Rows.leaf(@quotes, &1, :text)}, :plain, "stale"}
@@ -539,7 +539,7 @@ defmodule Brando.EditSession.RowsTest do
   end
 
   test "a value no editor may share is refused in a row as elsewhere" do
-    ref = EditSession.ref(Article, System.unique_integer([:positive]))
+    ref = EditSession.ref(Article, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main, rich: [{:leaf, [:quotes], :text}])
     unsafe = type("id-1", ~s|<a href="javascript:alert(1)">x</a>|)
     assert {:ok, changes} = EditSession.text(pid, {:fields, unsafe})
@@ -550,7 +550,7 @@ defmodule Brando.EditSession.RowsTest do
 
   describe "the turn to write a list" do
     setup do
-      ref = EditSession.ref(Article, System.unique_integer([:positive]))
+      ref = EditSession.ref(Article, Ecto.UUID.generate())
       {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 20, form: :main)
       %{ref: ref, pid: pid}
     end
@@ -596,7 +596,7 @@ defmodule Brando.EditSession.RowsTest do
     end
 
     test "is free when nobody else has the entry open" do
-      assert EditSession.take_turn(EditSession.ref(Article, System.unique_integer([:positive]))) == :ok
+      assert EditSession.take_turn(EditSession.ref(Article, Ecto.UUID.generate())) == :ok
     end
   end
 

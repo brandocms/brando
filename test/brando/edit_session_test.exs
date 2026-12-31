@@ -20,7 +20,7 @@ defmodule Brando.EditSessionTest do
 
   defp rows, do: Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)]), entry_block("b", 2, 20)])
 
-  defp new_ref, do: EditSession.ref(Brando.Pages.Page, System.unique_integer([:positive]))
+  defp new_ref, do: EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
 
   # An editor in its own process, with an account of its own: joins, applies its
   # own ops optimistically (`Replica`), casts them, and applies whatever the
@@ -1538,7 +1538,7 @@ defmodule Brando.EditSessionTest do
     end
 
     test "content that replaced another under the same prefix has sessions of its own" do
-      id = System.unique_integer([:positive])
+      id = Ecto.UUID.generate()
       open_site("tenant_acme_production")
       before = EditSession.ref(Brando.Pages.Page, id)
       EditSession.put_content({:ok, Ecto.UUID.generate()})
@@ -1549,7 +1549,7 @@ defmodule Brando.EditSessionTest do
     end
 
     test "the starting process's site is part of the key and set in the session" do
-      id = System.unique_integer([:positive])
+      id = Ecto.UUID.generate()
 
       open_site("tenant_acme_production")
       acme = EditSession.ref(Brando.Pages.Page, id)
@@ -1570,7 +1570,7 @@ defmodule Brando.EditSessionTest do
     end
 
     test "equal entry ids on different sites and environments have separate local documents" do
-      id = System.unique_integer([:positive])
+      id = Ecto.UUID.generate()
       prefixes = ~w(tenant_acme_production tenant_acme_staging tenant_beta_production)
 
       editors =
