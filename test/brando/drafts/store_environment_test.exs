@@ -213,6 +213,25 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
       assert titles() == ["Old content", "New page"]
     end
 
+    # Nothing says what content it is, so nothing tells whether it has been replaced
+    test "in a schema that no environment has saves a working copy once", c do
+      Repo.delete!(c.staging)
+      copy = %{c.draft | content_id: nil, copy_id: Ecto.UUID.generate()}
+
+      save = fn title ->
+        Page
+        |> Brando.Repo.get!(c.page.id)
+        |> Ecto.Changeset.change(title: title)
+        |> Drafts.collect([], copy)
+        |> Brando.Repo.update()
+      end
+
+      assert {:ok, _} = save.("Saved")
+      assert {:error, refused} = save.("Again")
+      assert Drafts.copy_over?(refused)
+      assert titles() == ["Saved"]
+    end
+
     # The site's deletion takes the tables before the content
     test "in a site being deleted does not lock it up", c do
       {:ok, archived} = Setup.archive_site(c.site, actor: :system)

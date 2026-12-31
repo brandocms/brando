@@ -9,10 +9,11 @@ defmodule Brando.Drafts.RecoveryDraft do
       It outlives the entry, closed and empty.
     * `copy_id`: the working copy of a revision the work was done in, until that
       ends. On a closed row it is the receipt of what ended it
-      (`Brando.Drafts.Store.end_copy/2`).
+      (`Brando.Drafts.Store.end_copy/2`), which stays as long as the entry.
     * `content_id`: the content the work was done on
-      (`Brando.Tenant.Registry.content_id/2`). Work on content an environment
-      copy has replaced is for review only.
+      (`Brando.Tenant.Registry.content_id/2`), `nil` in a schema that no
+      environment has. Work on content an environment copy has replaced is for
+      review only.
     * `writer`: the token of the session that may write to it.
     * `status`: `:open` while it holds a value. A closed one keeps its header
       and its rows without values, which refuse late writes.

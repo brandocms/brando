@@ -253,8 +253,14 @@ defmodule Brando.Drafts.Store do
     unless hold_content(draft), do: Repo.rollback(:content_replaced)
   end
 
-  # Whether the content is still what the form was opened on
-  defp hold_content(draft), do: Registry.content_id(draft.scope, lock: true) == {:ok, draft.content_id}
+  # Whether the content is still what the form was opened on. In a schema that no
+  # environment has it is without a name.
+  defp hold_content(draft) do
+    case Registry.content_id(draft.scope, lock: true) do
+      {:ok, id} -> id == draft.content_id
+      :error -> is_nil(draft.content_id)
+    end
+  end
 
   # Before any draft: purging the account deletes its drafts after its row
   defp hold_owner!(draft) do

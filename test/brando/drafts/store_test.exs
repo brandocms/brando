@@ -785,6 +785,20 @@ defmodule Brando.Drafts.StoreTest do
   end
 
   describe "retention" do
+    # A page can have been asleep for longer
+    test "the receipt of a working copy stays for as long as its entry", c do
+      copy = %{c.draft | copy_id: Ecto.UUID.generate()}
+      end_copy = fn -> Repo.transaction(fn -> Drafts.end_copy(copy) end) |> elem(1) end
+      assert :ok = end_copy.()
+      Repo.update_all(RecoveryDraft, set: [closed_at: DateTime.add(DateTime.utc_now(), -400, :day)])
+      Drafts.purge()
+      assert {:error, :copy_over} = end_copy.()
+
+      Repo.delete!(c.page)
+      Drafts.purge()
+      assert Repo.all(RecoveryDraft) == []
+    end
+
     test "unsaved drafts stay however old they are; closed ones go after 90 days", c do
       long_ago = DateTime.add(DateTime.utc_now(), -91, :day)
       [settled, recent] = for _ <- 1..2, do: draft(c.page, c.owner)
