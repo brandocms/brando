@@ -724,11 +724,13 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   @doc "`SharedText.compared/2` for a row's input."
   def compared(socket, address) do
-    with {key, _spec, _leaf, held} <- held(socket, address) do
-      held = if is_map_key(state(socket).private, key), do: shared(socket)[key], else: held
-      Entry.compared(nil, key, held)
-    else
-      nil -> %{}
+    case held(socket, address) do
+      {key, _spec, _leaf, held} ->
+        held = if is_map_key(state(socket).private, key), do: shared(socket)[key], else: held
+        Entry.compared(nil, key, held)
+
+      nil ->
+        %{}
     end
   end
 
