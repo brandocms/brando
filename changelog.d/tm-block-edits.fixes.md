@@ -11,3 +11,5 @@
 - A row that you added to an entry and dragged is no longer offered again after a lost connection, when it is back in its place.
 
 - Restoring a recovery copy no longer adds a picture to a block's gallery a second time when it has been saved since.
+
+- The notice about rows that are gone no longer lists who put a picture in.

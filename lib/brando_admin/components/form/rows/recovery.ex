@@ -192,11 +192,13 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
 
   @doc """
   The leaf registers of `user_id`'s unsaved text whose row is gone, unless they
-  removed it themselves. What the row started with is not theirs. A value that
-  may not leave its input (a password, a redacted field) goes with the row.
+  removed it themselves. What the row started with is not theirs, nor that they
+  put a picture in (`:creator_id`). A value that may not leave its input (a password,
+  a redacted field) goes with the row.
   """
   def loose(ctx, user_id) do
-    for {{:leaf, list, row, _} = key, held} <- ctx.registers,
+    for {{:leaf, list, row, column} = key, held} <- ctx.registers,
+        column != :creator_id,
         mine?(ctx, key, held, user_id),
         held.operation.source != :default,
         Grants.access(ctx.grants, key) != :private,

@@ -267,6 +267,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
       to_copy?.()
       in_blocks = Map.new([:cell, :block_picture, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
       agree([a], Map.merge(everywhere([by("Ann"), "two", "three"]), in_blocks))
+      # Nobody types who has put a picture in
+      refute loose(a) =~ "Creator"
     end
 
     for ended? <- [false, true], saved? <- [false, true] do

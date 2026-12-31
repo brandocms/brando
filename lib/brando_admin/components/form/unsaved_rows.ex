@@ -69,7 +69,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   end
 
   defp mark(operation, alone) do
-    if operation["op"] == "type" and not in_a_row?(alone, operation),
+    if operation["op"] == "type" and operation["name"] != "creator_id" and not in_a_row?(alone, operation),
       do: Map.put(operation, "loose", true),
       else: operation
   end
