@@ -1582,16 +1582,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     in_page = &Agent.get(page, fn _ -> &1.() end)
     base = Ops.from_entry_blocks(c.rows)
     opts = [user_id: :bob, form: :default] ++ if(seen != [], do: [seen: seen], else: [])
-    {:ok, %{session: session}} = in_page.(fn -> EditSession.join(ref, :blocks, {base, begun}, opts) end)
-
-    for {{_who, op}, n} <- log |> Enum.reverse() |> Enum.with_index(1),
-        do: in_page.(fn -> EditSession.submit(session, :blocks, op, n) end)
+    {:ok, %{session: session, by: by}} = in_page.(fn -> EditSession.join(ref, :blocks, {base, begun}, opts) end)
+    ops = for {{_who, op}, n} <- log |> Enum.reverse() |> Enum.with_index(1), do: {op, n}
+    # The last of it comes as Ann's page has compared hers with what there was
+    {ops, last} = if how in [:typed, :fresh] and length(ops) > 1, do: Enum.split(ops, -1), else: {ops, []}
+    submit = fn ops -> in_page.(fn -> submit_all(session, ops) end) end
+    submit.(ops)
 
     {:ok, %{state: state}} = in_page.(fn -> EditSession.fetch(session, :blocks, purpose: :save) end)
 
-    if how in [:typed, :fresh],
-      do: %{c: c, state: state, unsaved: state},
-      else: saved_in(c, state, store(c, state), {how, session, in_page})
+    if how in [:typed, :fresh] do
+      state = Enum.reduce(last, state, fn {op, n}, state -> op_applied(state, op, EditSession.operation(by, n)) end)
+      %{c: c, state: state, unsaved: state, last: fn -> submit.(last) end}
+    else
+      saved_in(c, state, store(c, state), {how, session, in_page})
+    end
+  end
+
+  defp submit_all(session, ops), do: for({op, n} <- ops, do: EditSession.submit(session, :blocks, op, n))
+
+  defp op_applied(state, op, operation) do
+    case Ops.apply_op(state, op, operation) do
+      {:ok, state} -> state
+      _ -> state
+    end
   end
 
   defp saved_in(c, unsaved, [_ | _] = rows, {how, session, in_page}) do
@@ -1613,7 +1627,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp saved_in(_c, _unsaved, not_stored, _how), do: not_stored
 
   # As `BlockField` comes back
-  defp late(%{c: c}, ref, mine) do
+  defp late(%{c: c} = there, ref, mine) do
     seen = [{1, 5}]
 
     opts = [
@@ -1642,16 +1656,28 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           aside?: false
         }
 
-        {made, left} = LateWork.bring(joiner, %{state: info.state, rows: c.rows, seen: has, began: began})
-
-        ops =
-          Enum.reduce(made, info.state, fn op, ops -> ops |> Ops.apply_op(op, by(:ann, "late")) |> elem(1) end)
-
+        now = %{state: info.state, rows: c.rows, seen: has, began: began}
+        left = write_late(info.session, {info.epoch, info.rev}, joiner, now, there[:last])
+        {:ok, %{state: ops}} = EditSession.fetch(info.session, :blocks)
         %{state: ops, left: left, copied: copied}
 
       # Nobody has begun: everybody's comes with her
       _ ->
         %{whole: info.state}
+    end
+  end
+
+  defp write_late(session, at, joiner, now, last) do
+    {made, left} = LateWork.bring(joiner, now)
+    if last, do: last.()
+    ops = Enum.with_index(made, 1)
+
+    case EditSession.submit_late(session, :blocks, at, ops) do
+      :ok ->
+        left
+
+      {:stale, %{epoch: epoch, rev: rev, state: state}} ->
+        write_late(session, {epoch, rev}, joiner, %{now | state: state}, nil)
     end
   end
 
