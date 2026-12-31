@@ -197,6 +197,8 @@ defmodule Brando.EditSession.EntryTest do
       change(:title, "Keep", 1)
     ]
 
+    # Nor in one of a field's languages
+    edits = [change({:database_field, "en"}, "secret", 1) | edits]
     assert {:ok, accepted} = EditSession.text(pid, {:fields, edits})
     assert Map.keys(accepted) == [:title]
     assert :error = EditSession.text(pid, {:bind, {:entry, :database_field}, :plain, "secret"})
