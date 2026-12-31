@@ -130,7 +130,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     looked_at = if copy, do: Enum.filter(edits, & &1.possibly_saved), else: edits
     saved = saved_blocks(socket, looked_at) ++ UnsavedRows.saved(socket, looked_at, payload)
     saved = Enum.filter(looked_at, &(&1.address in saved or field_saved?(socket, &1)))
-    saved = if (payload || %{})["over"] == true, do: saved -- not_here(socket, saved), else: saved
+    apart? = match?(%{"over" => true}, payload)
+    saved = if apart?, do: saved -- not_here(socket, saved), else: saved
     {saved, edits -- saved}
   end
 

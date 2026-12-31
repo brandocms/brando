@@ -1462,6 +1462,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp without_place(value), do: with(%{} <- value, do: Map.drop(value, ~w(after at place)))
 
+  defp without_places_of(values, uids),
+    do: Map.new(values, fn {uid, value} -> {uid, if(uid in uids, do: without_place(value), else: value)} end)
+
   defp work(c, state, ops, opts \\ []) do
     authors =
       for {_state, gone, _by} <- Ops.taken_out(ops) ++ Enum.map(Ops.rows_out(ops), &Tuple.delete_at(&1, 3)),
@@ -1673,7 +1676,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       |> work(mine, by_itself(c, mine, {before, how in [:typed, :saved]}), set_back: true)
       |> stored(:ann)
       |> Map.drop(late.elsewhere)
-      |> Map.new(fn {uid, value} -> {uid, if(uid in late.placed, do: without_place(value), else: value)} end)
+      |> without_places_of(late.placed)
       |> not_saved_since(c, pending)
       |> not_back_since(c, deleted)
       |> not_placed_since(unsaved, {how, pending})
