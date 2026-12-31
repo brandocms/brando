@@ -95,8 +95,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   tells for the address of each: in the fields and rows from the params that restore the
   revision (`Revisions.restore_params/4`, which leaves out what is locked, the expiry and
   so on, so drop a key there and nothing else has to know), in a block from the
-  revision. `SharedText.settle_copy/2` takes them out there, by the copy's ID: right
-  after the write, as nobody comes back to a copy that is over, and again when a form
+  revision. `SharedText.settle_copy/3` takes them out there, by the copy's editor and ID:
+  right after the write, as nobody comes back to a copy that is over, and again when a form
   finds that its copy is. The names of the rows it added go along to the entry's
   session, as a new entry's do, so what is open on them stays open. See
   `working_copy_session_test.exs`, `working_copy_documents_test.exs` (random sequences
