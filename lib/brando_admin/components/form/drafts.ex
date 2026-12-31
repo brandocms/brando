@@ -63,6 +63,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # drafts whose edits are on their way to this session's own, by the answers
     # still to come from it (`taken/3`)
     taken: %{},
+    # the last push of the page that has been taken
+    received: nil,
     # `:ready`, `:saving`, `:saved`, `:error` or `:refused`
     status: :ready,
     unsaved?: false,
@@ -159,9 +161,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def received(socket, number) do
     SharedText.received(socket, number)
 
-    if SharedText.joined?(socket) and not SharedText.stores?(socket),
-      do: let_go(socket, number),
-      else: socket
+    cond do
+      SharedText.joined?(socket) and not SharedText.stores?(socket) -> let_go(socket, number)
+      draft = socket.assigns.draft -> assign(socket, :draft, %{draft | received: max(draft.received || 0, number)})
+      true -> socket
+    end
   end
 
   defp let_go(socket, number),
@@ -849,8 +853,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   """
   def saved(socket, nil), do: socket
 
-  def saved(socket, entry),
-    do: socket |> push_event("b:recovery", %{id: socket.assigns.id, saved: true}) |> close_restored(entry)
+  def saved(%{assigns: assigns} = socket, entry) do
+    # The form leaves the session of a new entry, and of a working copy, now. It is told
+    # nothing more there.
+    stored = if assigns[:private_session], do: assigns.draft[:received]
+    socket |> push_event("b:recovery", %{id: assigns.id, saved: true, stored: stored}) |> close_restored(entry)
+  end
 
   @doc "What was restored of an old copy didn't get into the form: the copy stays, whatever is saved."
   def not_restored(%{assigns: %{draft: %{restored: %{}} = draft}} = socket),

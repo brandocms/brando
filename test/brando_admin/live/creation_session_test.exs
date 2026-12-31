@@ -413,6 +413,14 @@ defmodule BrandoAdmin.CreationSessionTest do
     end
   end
 
+  # It leaves the session that would have told it so
+  test "a page is told by its first save what it needn't hold any more", c do
+    page = %{"title" => "Just before"}
+    c.a |> element("#page_form_form") |> render_change(%{"page" => page, "__entry_push" => "7"})
+    save(c.a)
+    assert_push_event(c.a, "b:recovery", %{saved: true, stored: 7})
+  end
+
   # The page keeps such a value until it hears that the entry is saved
   test "a page is led to the entry it made with what no draft may hold", c do
     path = "/admin/categories/create"

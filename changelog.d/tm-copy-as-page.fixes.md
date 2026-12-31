@@ -1,0 +1,1 @@
+- After a first save, or the save of a working copy, right after you typed, the page no longer goes on as if that text wasn't stored, asking before you leave.
