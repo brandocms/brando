@@ -9,7 +9,11 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
   alias Brando.BlockMedia
   alias Brando.Content.Block
+  alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.DeleteBlock
+  alias Brando.Content.Proposals.SetBlockMedia
   alias Brando.EditSession
+  alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
   alias BrandoAdmin.Components.Form
@@ -31,7 +35,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       {"", {:add, :c}, {:add, :d}, [c: "", d: ""]},
       {"", {:pick, :c}, {:pick, :d}, [c: "", d: ""]},
       {"ab", {:add, :c}, {:add, :d}, [a: "0", b: "1", c: "", d: ""]},
-      {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: ""]},
+      {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: "", c: ""]},
       {"ab", {:add, :c}, {:drop, 0}, [b: "1", c: ""]},
       {"ab", {:title, 0, "Mine"}, {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
       {"aba", {:drop, 2}, {:title, 0, "Theirs"}, [a: "Theirs", b: "1"]},
@@ -51,6 +55,22 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
         # A new one follows the picture it was put after, wherever that is by then
         assert Enum.reject(shown(a, c), &(elem(&1, 0) in [:c, :d])) == Enum.reject(c.shown, &(elem(&1, 0) in [:c, :d]))
         ends_with(c, a, shown(a, c))
+      end
+    end
+
+    for first <- [:mine, :theirs] do
+      @tag album: "a", first: first
+      test "an image that both pick is there twice, each with its text (first: #{first})", c do
+        {a, b} = editors(c)
+        pick = fn view, text -> fn -> for change <- [{:pick, :c}, {:title, 1, text}], do: change(view, c, change) end end
+        changes = [pick.(a, "Mine"), pick.(b, "Theirs")]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+        for view <- [a, b], do: await(fn -> Enum.sort(shown(view, c)) == [a: "0", c: "Mine", c: "Theirs"] end)
+        assert shown(a, c) == shown(b, c)
+        change(b, c, {:title, 2, "Again"})
+        [_one, {:c, first}, _two] = shown(b, c)
+        for view <- [a, b], do: await(fn -> shown(view, c) == [a: "0", c: first, c: "Again"] end)
+        ends_with(c, a, a: "0", c: first, c: "Again")
       end
     end
 
@@ -144,6 +164,129 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       await(fn -> shown(c.a, copy) == [a: "2", a: "0", b: "1"] end)
       save.("<p>Typed</p>")
       for view <- [c.a, c.b], do: await(fn -> shown(view, copy) == [a: "<p>Typed</p>", a: "0", b: "1"] end)
+    end
+  end
+
+  # A picture has the name in a copy that it has in the original. A name says which
+  # picture it is in its own gallery, and nowhere else.
+  for named <- [true, false] do
+    @tag album: "aba", named: named
+    test "what is done with a picture of a block is not done with that of its copy (texts with names: #{named})", c do
+      {a, b} = editors(c)
+      hook_block(a, c, "duplicate_block", %{})
+      copy = %{c | uid: hd(blocks(a) -- [c.uid])}
+      await_selector(b, "#block-#{copy.uid} .gallery-object")
+
+      # In the settings, in the popover, from the image editor and in the form
+      both = fn change ->
+        for {view, block} <- [{a, c}, {b, copy}], do: change.(view, block, if(block == c, do: "Own", else: "Copy"))
+      end
+
+      both.(fn view, block, text -> change(view, block, {:title, 0, text}) end)
+      both.(fn view, block, text -> popover(view, block, 1).("<p>#{text}</p>") end)
+      hook(b, copy, "open_image_editor", %{"image_id" => to_string(image(c, "a").id), "index" => 2})
+      copy_reply(b, image(c, "d")).()
+      change(a, c, {:drag, 2, 0})
+
+      own = [a: "2", a: "Own", b: "<p>Own</p>"]
+      copied = [a: "Copy", b: "<p>Copy</p>", d: "2"]
+      for view <- [a, b], do: await(fn -> {shown(view, c), shown(view, copy)} == {own, copied} end)
+
+      submit(a)
+      assert_redirect(a)
+      view = open(c.conn, c)
+      assert {shown(view, c), shown(view, copy)} == {own, copied}
+    end
+  end
+
+  # The revision has the pictures as they were stored before they had names
+  describe "an older revision opened as a working copy" do
+    for {change, shown} <- [
+          {{:drop, 1}, [a: "0", c: "2"]},
+          {{:drag, 2, 0}, [c: "2", a: "0", b: "1"]},
+          {{:title, 1, "Mine"}, [a: "0", b: "Mine", c: "2"]},
+          {{:edit, 1, :d}, [a: "0", d: "1", c: "2"]},
+          {{:add, :d}, [a: "0", b: "1", c: "2", d: ""]}
+        ],
+        named <- [true, false] do
+      @tag album: "abc", change: change, shown: shown, named: named
+      test "is saved with #{inspect(change)} (texts with names: #{named})", c do
+        entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+        {:ok, %{revision: number}} = Brando.Revisions.create_revision(entry, c.current_user, false)
+
+        # Another picture, and another text, since
+        [%{gallery_id: gallery_id}] = Repo.all(GalleryObject) |> Enum.uniq_by(& &1.gallery_id)
+        Repo.insert!(%GalleryObject{gallery_id: gallery_id, image_id: image(c, "d").id, sequence: 3})
+        Repo.query!(~s|UPDATE content_refs SET data = replace(data::text, '"title": "2"', '"title": "Since"')::jsonb|)
+
+        a = open(c.conn, c)
+        assert shown(a, c) == [a: "0", b: "1", c: "Since", d: ""]
+        a = open_revision(a, number)
+        await(fn -> shown(a, c) == [a: "0", b: "1", c: "2"] end)
+
+        change(a, c, c.change)
+        assert shown(a, c) == c.shown
+        ends_with(c, a, c.shown)
+        assert length(Repo.all(GalleryObject)) == length(c.shown)
+      end
+    end
+  end
+
+  # It comes back with the pictures of the rows that are gone
+  for named <- [true, false] do
+    @tag album: "ab", named: named
+    test "a block that comes back after it was removed takes what two editors do at once (names: #{named})", c do
+      {a, b} = editors(c)
+      change(a, c, {:title, 0, "Mine"})
+      await(fn -> shown(b, c) == [a: "Mine", b: "1"] end)
+      propose(c, %DeleteBlock{target: {Page, c.page.id}, block_uid: c.uid})
+      back = %{c | uid: c.uid <> "-kept"}
+      for view <- [a, b], do: await(fn -> shown(view, back) == [a: "Mine", b: "1"] end)
+
+      at_once(back, [fn -> change(a, back, {:add, :c}) end, fn -> change(b, back, {:add, :d}) end])
+      for view <- [a, b], do: await(fn -> Enum.sort(shown(view, back)) == [a: "Mine", b: "1", c: "", d: ""] end)
+      change(b, back, {:title, 1, "Theirs"})
+      change(b, back, {:drop, 0})
+      for view <- [a, b], do: await(fn -> Enum.sort(shown(view, back)) == [b: "Theirs", c: "", d: ""] end)
+      assert shown(a, back) == shown(b, back)
+      ends_with(back, a, shown(a, back))
+    end
+  end
+
+  # The proposal writes every picture as a new row. Of an image that is there twice, the
+  # first is the first.
+  for named <- [true, false] do
+    @tag album: "aba", named: named
+    test "an unsaved text stays with its use of an image when a proposal changes the gallery (names: #{named})", c do
+      {a, b} = editors(c)
+      change(a, c, {:title, 2, "Mine"})
+      await(fn -> shown(b, c) == [a: "0", b: "1", a: "Mine"] end)
+
+      pictures = for letter <- ~w(c a a), do: {:image, image(c, letter).id}
+      propose(c, %SetBlockMedia{target: {Page, c.page.id}, block_uid: c.uid, ref: :it, asset: {:gallery, pictures}})
+
+      for view <- [a, b], do: await(fn -> shown(view, c) == [c: "", a: "0", a: "Mine"] end)
+      ends_with(c, a, c: "", a: "0", a: "Mine")
+    end
+  end
+
+  # The proposal writes the pictures as new rows while the image editor is open
+  for {pictures, shown, told?} <- [
+        {~w(c a b), [c: "", d: "0", b: "1"], false},
+        {~w(b c), [b: "1", c: ""], true}
+      ] do
+    @tag album: "ab", pictures: pictures, shown: shown, told?: told?
+    test "a copy from the image editor finds its picture after a proposal, #{pictures}", c do
+      {a, b} = editors(c)
+      hook(a, c, "open_image_editor", %{"image_id" => to_string(image(c, "a").id), "index" => 0})
+      reply = copy_reply(a, image(c, "d"))
+      pictures = for letter <- c.pictures, do: {:image, image(c, letter).id}
+      propose(c, %SetBlockMedia{target: {Page, c.page.id}, block_uid: c.uid, ref: :it, asset: {:gallery, pictures}})
+      await(fn -> length(shown(a, c)) == length(pictures) and Enum.any?(shown(a, c), &(elem(&1, 0) == :c)) end)
+      reply.()
+      for view <- [a, b], do: await(fn -> shown(view, c) == c.shown end)
+      if c.told?, do: assert_push_event(a, "b:toast", %{message: "The copy is in the library." <> _})
+      ends_with(c, a, c.shown)
     end
   end
 
@@ -397,6 +540,13 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     post(view, c, put_in(params, @gallery ++ path, List.insert_at(rest, to, index)), path)
   end
 
+  # A copy from the image editor
+  defp change(view, c, {:edit, index, letter}) do
+    [id] = shown(view, c) |> Enum.slice(index, 1) |> Enum.map(fn {shown, _text} -> to_string(image(c, shown).id) end)
+    hook(view, c, "open_image_editor", %{"image_id" => id, "index" => index})
+    copy_reply(view, image(c, letter)).()
+  end
+
   defp change(view, c, {:title, index, title}) do
     picture =
       view |> render() |> Floki.parse_document!() |> Floki.find("#block-#{c.uid} .gallery-object") |> Enum.at(index)
@@ -405,6 +555,13 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     path = name |> String.replace("]", "") |> String.split("[")
     view |> element(form(c)) |> render_change(view |> params(c) |> put_in(path, title) |> Map.put("_target", path))
     settle(view)
+  end
+
+  # Applied from outside the editors
+  defp propose(c, op) do
+    assert {:ok, %{id: id, version: version, problems: []}} = Proposals.propose([op], c.current_user)
+    {:ok, _} = Proposals.approve(id, version, c.current_user)
+    {:ok, _} = Proposals.apply(id, version, c.current_user)
   end
 
   # Both before either has heard of the other's

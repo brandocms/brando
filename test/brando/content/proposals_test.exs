@@ -28,6 +28,7 @@ defmodule Brando.Content.ProposalsTest do
 
   alias Brando.Content.Transfer.Catalog
   alias Brando.{Factory, Repo}
+  alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.Revisions.Revision
   alias Ecto.Changeset
@@ -1404,14 +1405,27 @@ defmodule Brando.Content.ProposalsTest do
       assert ref.("notes").data.data.text == "Some *notes*"
       assert ref.("where").data.data.embed_url =~ "google.com/maps"
 
-      # A new gallery replaces the objects of the saved one.
-      op = %SetBlockMedia{target: target, block_uid: uid, ref: :gallery, asset: {:gallery, [{:video, c.video.id}]}}
-      assert {:ok, proposal} = Proposals.propose([op], c.user)
-      assert {:ok, _} = approve_and_apply(proposal, c.user)
-      block = load(c.work, c.user).entry_blocks |> List.last() |> Map.get(:block)
-      regallery = Enum.find(block.refs, &(&1.name == "gallery")).gallery
-      assert regallery.id == gallery.id
-      assert Enum.map(regallery.gallery_objects, & &1.video_id) == [c.video.id]
+      # A new gallery replaces the objects of the saved one. What stays keeps its
+      # name, by which an open editor knows it.
+      {image, video} = {{:image, c.image.id}, {:video, c.video.id}}
+      [one, two] = for object <- gallery.gallery_objects, do: "g#{object.id}"
+
+      set = fn pictures ->
+        op = %SetBlockMedia{target: target, block_uid: uid, ref: :gallery, asset: {:gallery, pictures}}
+        assert {:ok, proposal} = Proposals.propose([op], c.user)
+        assert {:ok, _} = approve_and_apply(proposal, c.user)
+        block = load(c.work, c.user).entry_blocks |> List.last() |> Map.get(:block)
+        regallery = Enum.find(block.refs, &(&1.name == "gallery")).gallery
+        assert regallery.id == gallery.id
+        objects = Enum.sort_by(regallery.gallery_objects, & &1.sequence)
+        assert Enum.map(objects, &if(&1.image_id, do: {:image, &1.image_id}, else: {:video, &1.video_id})) == pictures
+        Enum.map(objects, &GalleryObject.name/1)
+      end
+
+      assert [^two, ^one, added] = set.([video, image, image])
+      assert added not in [one, two]
+      assert set.([image, video, image]) == [one, two, added]
+      assert set.([video]) == [two]
 
       bad = %InsertBlock{
         target: target,

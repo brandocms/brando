@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
   alias Brando.Drafts.Params
   alias Brando.Factory
   alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
@@ -47,7 +48,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.GalleryCaptionRaceTest do
       for {object, placement, title} <- [{first, 0, "First"}, {second, 1, "Second"}] do
         %GalleryObjectOverride{
           # A copied gallery's overrides keep the uids of the gallery they were copied from
-          uid: if(tags[:copied], do: "copied-#{placement}", else: GalleryObjectOverride.object_uid(object)),
+          uid: if(tags[:copied], do: "copied-#{placement}", else: GalleryObject.name(object)),
           object_id: to_string(image.id),
           object_type: :image,
           placement: placement,

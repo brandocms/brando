@@ -27,7 +27,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   alias Brando.Content.Block
   alias Brando.Content.BlockIdentity
-  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -459,6 +458,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     if stored = trees.stored[uid] do
       diff = if root?, do: diff["block"] || %{}, else: diff
+      marks = state |> Ops.marks(uid) |> Authors.from_block()
+      diff = without_settled_rows(diff, marks, left, stored)
       left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
     else
       [{{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}]
@@ -574,6 +575,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     end
   end
 
+  # A row somebody added that is settled and isn't stored is not in its list:
+  # a working copy's save has replaced it, or the context took it out. One with
+  # somebody's work still left in it stays.
+  defp without_settled_rows(diff, marks, left, stored) do
+    for {address, _operations} <- marks,
+        is_list(address) and is_tuple(List.last(address)),
+        not Enum.any?(left, fn {part, _by} -> List.starts_with?(part, address) end),
+        Ops.fetch_part(stored, address) == :error,
+        reduce: diff,
+        do: (diff -> without_row(diff, address))
+  end
+
+  defp without_row({tag, map}, address) when tag in [:merge, :replace], do: {tag, without_row(map, address)}
+
+  defp without_row(%{} = map, [{key, name} | below]) do
+    with [_ | _] = rows <- map[key], [row] <- Ops.named(rows, name) do
+      kept = if below == [], do: [], else: [without_row(row, below)]
+      Map.put(map, key, Enum.flat_map(rows, &if(&1 === row, do: kept, else: [&1])))
+    else
+      _ -> map
+    end
+  end
+
+  defp without_row(%{} = map, [key | [_ | _] = below]) when is_map_key(map, key),
+    do: Map.update!(map, key, &without_row(&1, below))
+
+  defp without_row(value, _address), do: value
+
   # The list whose rows or order a part is about, when its rows have names
   defp list_of(address, diff) do
     list =
@@ -590,7 +619,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # In a row the list has beside the stored ones. One of them can have the
-  # same name: a picture taken out of a gallery and added again.
+  # same name: a variable taken out of a block and fetched again.
   defp added_to?(address, list, left, stored) do
     row = Enum.take(address, length(list))
     {last, above} = List.pop_at(row, -1)
@@ -605,7 +634,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
-    # Rows that can't be told apart, as a picture added twice, were set whole and are again
+    # Rows that can't be told apart, as two variables with one key, were set whole and are again
     if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
       do:
         if(is_map_key(left, list),
@@ -705,9 +734,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # A block that moved is written with new rows. What was asked for is not found
-  # in one that has no name but its id: a variable that shares its key, or a
-  # picture. Nothing is proven then, and the change is made again if the row is
-  # stored as it was.
+  # in one that has no name but its id: a variable that shares its key. Nothing is
+  # proven then, and the change is made again if the row is stored as it was.
   defp renamed?(trees, uid, address) do
     Enum.any?(1..length(address), fn n ->
       row = Enum.take(address, n)
@@ -790,26 +818,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         block <- [root | below(root)],
         block.uid in uids,
         into: %{},
-        do: {block.uid, block |> block_params() |> with_gallery_id()}
+        do: {block.uid, block |> Ops.block_params() |> with_gallery_id()}
   end
-
-  @doc """
-  The params of a stored block, with the names the form gives the captions in it that
-  were stored without one, as every change to them has them.
-  """
-  @spec block_params(struct()) :: Ops.params()
-  def block_params(block) do
-    block
-    |> Ops.block_params()
-    |> Map.replace_lazy("refs", &Enum.map(List.wrap(&1), fn ref -> with_captions_named(ref) end))
-  end
-
-  defp with_captions_named(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = captions}}} = ref) do
-    objects = (ref["gallery"] || %{})["gallery_objects"] || []
-    put_in(ref["data"]["data"]["gallery_object_overrides"], GalleryObjectOverride.with_uids(captions, objects))
-  end
-
-  defp with_captions_named(ref), do: ref
 
   # A row with its gallery loaded has the gallery's id there alone
   defp with_gallery_id(%{} = params) when not is_struct(params) do

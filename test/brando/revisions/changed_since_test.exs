@@ -11,6 +11,7 @@ defmodule Brando.Revisions.ChangedSinceTest do
   alias Brando.Content.Block
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.EntryDocument
+  alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.Repo
   alias Brando.Revisions
@@ -30,8 +31,11 @@ defmodule Brando.Revisions.ChangedSinceTest do
 
   defp block!(uid), do: Repo.get_by!(Block, uid: "stored-block-#{uid}")
 
-  # What it holds of its own, whichever rows hold it
-  defp owned(id), do: Article |> Repo.get!(id) |> EntryDocument.complete() |> EntryDocument.held(nil)
+  # What it holds of its own, whichever rows hold it. A picture is known by its name.
+  defp owned(id) do
+    article = Article |> Repo.get!(id) |> EntryDocument.complete()
+    article |> Stored.map_pictures(&GalleryObject.named/1) |> EntryDocument.held(nil)
+  end
 
   # The public page's blocks
   defp render do

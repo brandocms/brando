@@ -31,6 +31,13 @@ defmodule Brando.Drafts.ParamsTest do
     end
   end
 
+  # The fingerprint of an entry that was stored before pictures had names is of this
+  test "a picture that is stored without a name is as it was before there was one" do
+    snapshot = &Params.snapshot(%Brando.Galleries.GalleryObject{id: 1, uid: &1, image_id: 2})
+    refute is_map_key(snapshot.(nil), "uid")
+    assert snapshot.("one") == Map.put(snapshot.(nil), "uid", "one")
+  end
+
   test "neither a cast secret nor a raw rejected one goes into a recovery copy" do
     entry = %Entry{private_key: "original", current_password: "original"}
 

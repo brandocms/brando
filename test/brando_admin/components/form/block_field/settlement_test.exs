@@ -555,18 +555,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     assert [%{"gallery" => %{"gallery_objects" => ^twice}}] = state.diffs["a"]["block"]["refs"]
   end
 
-  # The list is set whole then, and is whoever's who changed it last
   test "a picture goes back in a gallery alone, beside the ones that are saved, when others have added one twice" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}]}
     rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
     path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
 
-    [one, anns, bobs] =
-      for picture <- [%{"id" => 1, "image_id" => 10}, %{"image_id" => 20}, %{"image_id" => 30}], do: picture
+    one = %{"id" => 1, "uid" => "g1", "image_id" => 10}
+    anns = %{"uid" => "anns", "image_id" => 20}
+    bobs = for uid <- ~w(one two), do: %{"uid" => uid, "image_id" => 30}
 
     ops = [
       {{:set_field, "a", path, {:list, [one], [one, anns]}, nil}, by(:ann)},
-      {{:set_field, "a", path, {:list, [one, anns], [one, anns, bobs, bobs]}, nil}, by(:bob)}
+      {{:set_field, "a", path, {:list, [one, anns], [one, anns | bobs]}, nil}, by(:bob)}
     ]
 
     state = after_copy(ops, ["bob:1"], rows, rows)
@@ -574,16 +574,45 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     assert Enum.map(objects, &(&1["id"] || &1["image_id"])) == [1, 20]
   end
 
-  # What names a picture that is not saved is what it shows
+  test "a row a working copy's save replaced is gone, and one somebody else added beside it stays" do
+    rows = [
+      entry_block("a", 1,
+        vars: [%Var{id: 5, key: "title", type: :string, label: %{"en" => "Title"}}],
+        table_rows: [%TableRow{id: 7, sync_uid: "one", vars: []}]
+      )
+    ]
+
+    for {list, name, saved} <- [
+          {"vars", "key", %{"id" => 5, "key" => "title"}},
+          {"table_rows", "sync_uid", %{"id" => 7, "sync_uid" => "one"}}
+        ] do
+      [anns, bobs] = for who <- ~w(anns bobs), do: %{name => who}
+      path = ["block", list]
+
+      ops = [
+        {{:set_field, "a", path, {:list, [saved], [saved, anns]}, nil}, by(:ann)},
+        {{:set_field, "a", path, {:list, [saved, anns], [saved, anns, bobs]}, nil}, by(:bob)}
+      ]
+
+      left = fn replaced ->
+        ops |> after_copy(replaced, rows, rows) |> get_in([Access.key(:diffs), "a", "block", list])
+      end
+
+      assert Enum.map(left.(["bob:1"]), &(&1["id"] || &1[name])) == [saved["id"], "anns"]
+      assert Enum.map(left.(["ann:1"]), &(&1["id"] || &1[name])) == [saved["id"], "bobs"]
+      assert Enum.map(left.([]), &(&1["id"] || &1[name])) == [saved["id"], "anns", "bobs"]
+    end
+  end
+
   test "a picture taken out of a gallery and added again is another one" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}, %GalleryObject{id: 2, image_id: 20}]}
     rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]
     path = ["block", {:at, "refs", {"id", 5}, [%{"id" => 5}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
-    [one, two] = for {id, image} <- [{1, 10}, {2, 20}], do: %{"id" => id, "image_id" => image}
+    [one, two] = for {id, image} <- [{1, 10}, {2, 20}], do: %{"id" => id, "uid" => "g#{id}", "image_id" => image}
 
     ops = [
       {{:set_field, "a", path, {:list, [one, two], [two]}, nil}, by(:ann, 1)},
-      {{:set_field, "a", path, {:list, [two], [two, %{"image_id" => 10}]}, nil}, by(:bob, 1)}
+      {{:set_field, "a", path, {:list, [two], [two, %{"uid" => "again", "image_id" => 10}]}, nil}, by(:bob, 1)}
     ]
 
     state = after_copy(ops, [], rows, rows)

@@ -200,6 +200,26 @@ defmodule BrandoAdmin.MovedBlockContentTest do
       assert {gallery_id(c), Repo.aggregate(Brando.Galleries.Gallery, :count)} == {gallery, count}
     end
 
+    # Their texts have neither a name nor what they are of
+    for gallery <- [:once, :twice] do
+      @tag gallery: gallery
+      test "keeps the texts it had before they had names (#{gallery})", c do
+        Repo.query!("""
+        UPDATE content_refs SET data = jsonb_set(data, '{data,gallery_object_overrides}',
+          (SELECT jsonb_agg(text - 'uid' - 'object_type')
+           FROM jsonb_array_elements(data->'data'->'gallery_object_overrides') text))
+        WHERE block_id IS NOT NULL AND data->>'type' = 'gallery'
+        """)
+
+        view = open(c)
+        assert [{:a, text} | _] = shown = album_shown(view, c)
+        assert text in ["First", "One"]
+        move(view, c)
+        save(view)
+        assert c |> open() |> album_shown(c) == shown
+      end
+    end
+
     @tag gallery: :once
     test "changed there and moved back with the block, is in the row it was", c do
       %{id: id} = Repo.get_by!(Block, uid: c.uid)

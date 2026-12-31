@@ -183,7 +183,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
 
     test "in something picked whole has its rows, whoever adds one" do
       gallery = @in_ref ++ ["gallery"]
-      pictures = &for(image <- &1, do: %{"image_id" => image})
+      pictures = &for(image <- &1, do: %{"uid" => "p#{image}", "image_id" => image})
 
       ops = [
         {:cat, insert()},
@@ -195,11 +195,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
       assert {:ok, %{"gallery_objects" => [%{"image_id" => 2}]}} = part(ops, [@ref, "gallery"], :bob)
     end
 
-    # Pictures there are two of have no names, so the one who takes one out sets
-    # the list. The rest have names then.
+    # Pictures a site's own code put there have no names, so the one who takes one out
+    # sets the list
     test "somebody set whole in a colleague's new block is theirs with its rows" do
-      pictures = &for(image <- &1, do: %{"image_id" => image})
-      gallery = %{"config_target" => "default", "gallery_objects" => pictures.([1, 1, 2])}
+      pictures = &for(image <- &1, do: %{"uid" => "p#{image}", "image_id" => image})
+      gallery = %{"config_target" => "default", "gallery_objects" => for(_ <- 1..3, do: %{"image_id" => 1})}
       ref = %{"uid" => "n-ref", "name" => "album", "gallery" => gallery, "data" => %{"type" => "gallery", "data" => %{}}}
       path = @in_ref ++ [{:map, "gallery", %{}}, "gallery_objects"]
       ops = [{:ann, insert(%{"refs" => [ref]})}, {:bob, set(path, pictures.([1, 2]))}]

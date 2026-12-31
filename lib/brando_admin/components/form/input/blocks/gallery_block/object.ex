@@ -87,7 +87,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
   # the actual input attributes separately from what the tile displays.
   defp hidden_fields(form, gallery_name) do
     ids =
-      for key <- [:gallery_id, :image_id, :video_id, :creator_id] do
+      for key <- [:uid, :gallery_id, :image_id, :video_id, :creator_id] do
         field = form[key]
         {field.id, field.name, field.value}
       end

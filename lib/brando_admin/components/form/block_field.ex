@@ -1645,10 +1645,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp rescued_params(socket, old, uid) do
     params =
       if uid in old.order do
-        socket |> materialized_form(old, uid) |> Map.fetch!(:source) |> Brando.Drafts.Params.snapshot()
+        socket |> materialized_form(old, uid) |> Map.fetch!(:source) |> Ops.snapshot()
       else
         {:ok, child} = build_child_changeset(socket, uid)
-        %{"block" => Brando.Drafts.Params.snapshot(child)}
+        %{"block" => Ops.snapshot(child)}
       end
 
     strip_row_ids(params)
@@ -2200,7 +2200,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     copied =
       Enum.map(changesets, fn cs ->
         uid = cs |> Changeset.get_assoc(:block) |> Changeset.get_field(:uid)
-        {uid, cs |> without_gone_ids() |> Brando.Drafts.Params.snapshot()}
+        {uid, cs |> without_gone_ids() |> Ops.snapshot()}
       end)
 
     wanted = Enum.map(copied, &elem(&1, 0))
@@ -2388,7 +2388,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     else
       socket = assign(socket, :entry_blocks, [row])
       found = edits_again(socket, draft, own, held)
-      params = socket |> root_changeset(made(held, found, socket), uid) |> Brando.Drafts.Params.snapshot()
+      params = socket |> root_changeset(made(held, found, socket), uid) |> Ops.snapshot()
       new = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, socket))
       at = min(row.sequence || length(ops.order), length(ops.order))
       {next!(ops, {:insert, new["block"]["uid"], at, new}, own_operation(socket)), rest, [%{found | ops: []} | brought]}
@@ -2486,7 +2486,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp saved_params(row, socket) do
     saved = to_change_form(socket.assigns.block_module, row, %{}, socket.assigns.current_user.id)
-    Brando.Drafts.Params.snapshot(saved.source)
+    Ops.snapshot(saved.source)
   end
 
   defp params_by_uid(blocks, %{"uid" => uid} = block),

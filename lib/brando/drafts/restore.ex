@@ -8,6 +8,7 @@ defmodule Brando.Drafts.Restore do
   alias Brando.Drafts.Modules
   alias Brando.Drafts.Params
   alias Brando.EntryDocument
+  alias Brando.Galleries.GalleryObject
   alias BrandoAdmin.Components.Form.Drafts, as: FormDrafts
   alias Ecto.Changeset
 
@@ -302,7 +303,7 @@ defmodule Brando.Drafts.Restore do
       # a block kept as it is saved (`Modules.check/3`) only where the base holds it
       if Modules.kept?(params) and not saved_block?(base, params),
         do: [],
-        else: [reconcile(params, base || struct(schema), opts)]
+        else: [params |> named(schema, base) |> reconcile(base || struct(schema), opts)]
     end)
   end
 
@@ -312,6 +313,10 @@ defmodule Brando.Drafts.Restore do
   end
 
   defp reconcile_relation(value, _current, _schema, _opts), do: value
+
+  # A picture whose row is gone comes back under the name it had
+  defp named(params, GalleryObject, nil), do: Map.put(params, "uid", GalleryObject.name(params))
+  defp named(params, _schema, _base), do: params
 
   # A block kept as it is saved (`Modules.check/3`) has no children in its
   # params, and gets none: an empty list would replace its saved subtree.
