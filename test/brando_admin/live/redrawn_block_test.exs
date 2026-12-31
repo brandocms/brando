@@ -49,27 +49,44 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   end
 
   # After an activated revision the form has no block fields for a moment. On a slow
-  # line the page has yet to say that they are gone when they are drawn again.
-  test "typing that crosses the start of a new block field stays on the screen", c do
-    [value, cid] =
-      for f <- [&typed(&1, &2, text_path(), "<p>Typed</p>"), &cid_of/2], do: f.(c.a, "#entry_block_form-two")
+  # line the page has yet to say that they are gone when they are drawn again, and what
+  # its editor types can come before that or after it.
+  for order <- [:drawn_first, :typed_first] do
+    test "typing that crosses the start of a new block field stays on the screen, #{order}", c do
+      keystroke = keystroke(c.a)
 
-    keystroke = %Phoenix.Socket.Message{
-      topic: "lv:" <> c.a.id,
-      event: "event",
-      payload: %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid}
-    }
+      when_starting_over(c.a, fn ->
+        if unquote(order) == :typed_first, do: send(self(), keystroke)
+        update_form(c.a, event: "set_block_map")
+        if unquote(order) == :drawn_first, do: send(self(), keystroke)
+      end)
 
-    when_starting_over(c.a, fn ->
-      update_form(c.a, event: "set_block_map")
-      send(self(), keystroke)
-    end)
+      update_form(c.a, action: :update_entry, updated_entry: entry(c.a))
+      for view <- [c.b, c.a], do: await(fn -> shown_text(view, "two") == "<p>Typed</p>" end)
+    end
+  end
 
+  # The page has heard that they are gone before they are drawn again
+  test "typing that crosses an activation from the entry stays on the screen", c do
+    number = revision!(c.article, c.ann)
+    keystrokes = [keystroke(c.a), keystroke(c.a, "#article_form_form", "validate", ~w(article title), "Typed")]
+    when_starting_over(c.a, fn -> Enum.each(keystrokes, &send(self(), &1)) end)
+    drawer(c.a, "activate_revision", %{"value" => number})
+    for view <- [c.b, c.a], do: await(fn -> {title(view), shown_text(view, "two")} == {"Typed", "<p>Typed</p>"} end)
+  end
+
+  defp keystroke(view), do: keystroke(view, "#entry_block_form-two", "validate_block", text_path(), "<p>Typed</p>")
+
+  defp keystroke(view, form, event, path, text) do
+    payload = %{"type" => "form", "event" => event, "value" => typed(view, form, path, text), "cid" => cid_of(view, form)}
+    %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", payload: payload}
+  end
+
+  defp entry(view) do
     test = self()
-    in_form(c.a, &tap(&1, fn %{entry: entry} -> send(test, {:entry, entry}) end))
+    in_form(view, &tap(&1, fn %{entry: entry} -> send(test, {:entry, entry}) end))
     assert_receive {:entry, entry}
-    update_form(c.a, action: :update_entry, updated_entry: entry)
-    for view <- [c.b, c.a], do: await(fn -> shown_text(view, "two") == "<p>Typed</p>" end)
+    entry
   end
 
   defp update_form(view, message), do: Phoenix.LiveView.send_update(view.pid, Form, [{:id, "article_form"} | message])

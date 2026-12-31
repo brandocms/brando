@@ -791,10 +791,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # from a written entry. LiveView keeps a component that is rendered again
   # before the client has confirmed it gone, with its state and its blocks'
   # (a slow client, a loaded test run): this one then starts over as if
-  # mounted, and its blocks take the new rows.
+  # mounted, and its blocks take the new rows. Until then it is in the session: what
+  # its editor types can be on its way here, and goes there.
   def update(%{event: "remount"}, socket) do
-    socket = leave_session(socket)
-
     # the module versions of a working copy come back as it joins (`join/2`)
     {:ok, assign(socket, blocks_initialized: false, remount_pending?: true, restored_blocks: %{}, restore_later: nil)}
   end
@@ -823,6 +822,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # On the first update no block has mounted yet: a session state shown
     # now only needs seed forms. A revived field's blocks are there.
     mounted? = !!socket.assigns[:blocks_initialized] or revived?
+
+    socket = if revived?, do: leave_session(socket), else: socket
 
     socket
     |> assign(assigns)
@@ -1216,6 +1217,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp put_replica(socket, ref, info) do
+    # The one before it in this place, if it is gone without a word
+    for {{:brando_edit_session_monitor, monitor} = key, id} <- Process.get(), id == socket.assigns.id do
+      Process.demonitor(monitor, [:flush])
+      Process.delete(key)
+    end
+
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
     Process.put({:brando_edit_session_monitor, monitor}, socket.assigns.id)
