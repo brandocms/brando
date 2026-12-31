@@ -76,8 +76,9 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # The revision that was open as a working copy, for work that can't go in
         # that any more (`Drafts.keep_apart/2`)
         typed_in: (Map.get(original, :payload) || %{})["typed_in"],
-        # Of what this editor typed where a colleague's change stays (`TypedOver`)
-        over?: (Map.get(original, :payload) || %{})["over"] == true,
+        # Of what this editor typed where a colleague's change stays (`TypedOver`). Of
+        # content that was replaced since there is nothing to ask
+        over?: (Map.get(original, :payload) || %{})["over"] == true and not Map.get(original, :review_only, false),
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         saved_since: [],

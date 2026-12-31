@@ -55,14 +55,17 @@ defmodule Brando.Drafts.Store do
       draft they came from, which this session has taken (`take/2`). With what
       is left there, when only some of the edit was restored;
     * `continues`: the settled draft of the same work before this one;
-    * `review_only`: it is of content that has been replaced, to be looked at.
+    * `review_only`: it is of content that has been replaced, to be looked at;
+    * `new?`: whether its editor made the `edits` just now, which has a draft they
+      had put away be offered again.
   """
   @type flush :: %{
           required(:draft) => RecoveryDraft.t(),
           optional(:edits) => [RecoveryEdit.t()],
           optional(:moved) => %{Ecto.UUID.t() => [Brando.EditSession.Recovery.moved()]},
           optional(:continues) => Ecto.UUID.t() | nil,
-          optional(:review_only) => boolean()
+          optional(:review_only) => boolean(),
+          optional(:new?) => boolean()
         }
 
   @typedoc """
@@ -106,12 +109,15 @@ defmodule Brando.Drafts.Store do
   @spec settle(RecoveryDraft.t(), [RecoveryEdit.t()]) :: {:ok, :open | :settled} | {:error, refusal()}
   def settle(draft, edits), do: store_draft(%{draft: draft, edits: Enum.map(edits, &%{&1 | value: nil})})
 
-  @doc "Leaves `edits` in `draft`, each with what its editor still has there, or without a value when that is nothing."
+  @doc """
+  Leaves `edits` in `draft`, each with what its editor still has there, or without a
+  value when that is nothing. Nothing in it is new: a draft they put away stays so.
+  """
   @spec leave(RecoveryDraft.t(), [RecoveryEdit.t()]) :: {:ok, :open | :settled} | {:error, refusal()}
-  def leave(draft, edits), do: store_draft(%{draft: draft, edits: edits})
+  def leave(draft, edits), do: store_draft(%{draft: draft, edits: edits, new?: false})
 
   defp store_draft(%{draft: %RecoveryDraft{}} = flush) do
-    flush = Map.merge(%{edits: [], moved: %{}, continues: nil, review_only: false}, flush)
+    flush = Map.merge(%{edits: [], moved: %{}, continues: nil, review_only: false, new?: true}, flush)
 
     with {:unstorable, kind} <- try_store(flush, & &1) do
       {:error, reason} = failed("Storing recovery edits", kind)
@@ -163,7 +169,7 @@ defmodule Brando.Drafts.Store do
     writable!(header, draft)
     # Its new entry was saved, and is gone
     unless header.entry_id in [nil, draft.entry_id], do: Repo.rollback(:entry_deleted)
-    update_header!(header, draft, flush.edits)
+    update_header!(header, draft, flush)
     write_flush(draft, flush, headers)
   end
 
@@ -334,7 +340,7 @@ defmodule Brando.Drafts.Store do
     )
   end
 
-  defp update_header!(header, draft, edits) do
+  defp update_header!(header, draft, %{edits: edits, new?: new?}) do
     entry =
       if is_nil(header.entry_id) and draft.entry_id, do: [entry_id: draft.entry_id, creation_id: nil], else: []
 
@@ -344,7 +350,7 @@ defmodule Brando.Drafts.Store do
         else: []
 
     # Its editor put away what was in it then, and has written on
-    asked = if header.dismissed_at && Enum.any?(edits, &(not empty?(&1))), do: [dismissed_at: nil], else: []
+    asked = if (new? and header.dismissed_at) && Enum.any?(edits, &(not empty?(&1))), do: [dismissed_at: nil], else: []
     update_header(header.id, entry ++ payload ++ asked)
   end
 

@@ -67,10 +67,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # what is still to be stored of `keep_late/2`
     late: [],
     # by offer, what a colleague has in the place of it (`TypedOver`): the entry's
-    # `:fields`, and each block field's. The edits it is asked of are `watched`, and
-    # in the review the editor doesn't take the ones in `passed` (`TypedOver.key/1`).
+    # `:fields`, and each block field's. The edits it is asked of are `watched`, but for
+    # those that were typed again since (`settle/2`): in `let_go` with what is left. In
+    # the review the editor doesn't take the ones in `passed` (`TypedOver.key/1`).
     over: %{},
     watched: %{},
+    let_go: %{},
     passed: [],
     # `:ready`, `:saving`, `:saved`, `:error` or `:refused`
     status: :ready,
@@ -193,7 +195,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def dirty(%{assigns: %{tab_editing?: false}} = socket), do: socket
 
   def dirty(%{assigns: %{draft: %{}}} = socket) do
-    %{assigns: %{draft: %{status: status} = draft}} = socket = look_again(socket)
+    %{assigns: %{draft: %{status: status} = draft}} = socket = socket |> look_again() |> typed_over_again()
     SharedText.received(socket, nil)
     if status in [:saving, :error, :refused], do: socket, else: put_draft(socket, %{draft | status: :saving})
   end
@@ -222,9 +224,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp put_offers(%{assigns: %{draft: draft}} = socket) do
     {offers, held} = {offers(socket), held(socket)}
     kept? = draft.kept? or Enum.any?(offers, &(&1.id == held))
-    watched = watch_blocks(socket, for(%{over?: true} = offer <- offers, into: %{}, do: {offer.id, offer.edits}))
+    watched = for(%{over?: true} = offer <- offers, into: %{}, do: {offer.id, not_let_go(offer, draft.let_go)})
+    watched = watch_blocks(socket, watched)
     over = Map.take(draft.over, Map.keys(watched))
     socket |> put_draft(%{draft | offers: offers, held: held, kept?: kept?, watched: watched, over: over}) |> look_again()
+  end
+
+  # Without what this editor has typed again since
+  defp not_let_go(%{id: id, edits: edits}, let_go) do
+    for edit <- edits,
+        value = Map.get(let_go, {id, edit.address}, edit.value),
+        value != nil,
+        do: %{edit | value: value}
   end
 
   # Each block field says what a colleague has there now, and whenever that is another
@@ -245,18 +256,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     edits
   end
 
-  @doc "Something has changed in the form: what a colleague has in the place of this editor's can be another."
+  @doc """
+  Something has changed in the form: what a colleague has in the place of this editor's
+  can be another. It is only looked at.
+  """
   def look_again(%{assigns: %{draft: %{watched: watched} = draft}} = socket) when watched != %{} do
     over =
       for {offer, edits} <- watched,
           into: %{},
           do: {offer, draft.over |> Map.get(offer, %{}) |> Map.put(:fields, TypedOver.in_fields(socket, edits))}
 
-    settled = for {offer, edits} <- watched, edit <- TypedOver.settled(socket, edits), do: {offer, edit.address, nil}
-    socket |> put_over(over) |> settle(settled)
+    put_over(socket, over)
   end
 
   def look_again(socket), do: socket
+
+  # This editor has made the edit that says what they mean now
+  defp typed_over_again(%{assigns: %{draft: %{watched: watched}}} = socket) do
+    settle(socket, for({id, edits} <- watched, edit <- TypedOver.settled(socket, edits), do: {id, edit.address, nil}))
+  end
 
   @doc "The colleagues who are here can be others."
   def named_again(%{assigns: %{draft: %{watched: watched} = draft}} = socket) when watched != %{},
@@ -291,18 +309,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   @doc """
   What this editor has changed again since is theirs no more to be asked about,
-  `{offer, address, what is left there}`: their draft goes on without it.
+  `{offer, address, what is left there}`: their draft goes on without it. The form
+  lets go of it once, also when that can't be written: the offer is as it was then.
   """
   def settle(socket, []), do: socket
 
-  def settle(%{assigns: %{draft: %{offers: offers}}} = socket, settled) do
+  def settle(%{assigns: %{draft: %{offers: offers} = draft}} = socket, settled) do
+    let_go = for {id, address, left} <- settled, into: draft.let_go, do: {{id, address}, left}
+    socket = put_draft(socket, %{draft | let_go: let_go})
+
     for {id, settled} <- Enum.group_by(settled, &elem(&1, 0)), %{original: draft} <- offers, draft.id == id do
       left = Map.new(settled, fn {_id, address, left} -> {address, left} end)
-
-      Drafts.leave(
-        draft,
-        for(edit <- draft.edits, is_map_key(left, edit.address), do: %{edit | value: left[edit.address]})
-      )
+      edits = for edit <- draft.edits, is_map_key(left, edit.address), do: %{edit | value: left[edit.address]}
+      Drafts.leave(draft, edits)
     end
 
     refresh(socket)

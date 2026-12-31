@@ -3454,6 +3454,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
         socket
         |> assign_ops(ops_state)
+        |> typed_over_again()
         |> blocks_changed(true)
         |> forget_undo(op, mode)
         |> submit_to_session(op)
@@ -3520,40 +3521,52 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> tell_typed_over()
   end
 
+  # What a colleague has in the place of what the form asks its editor about
   defp tell_typed_over(%{assigns: %{typed_over: offers, typed_over_told: told} = assigns} = socket) when offers != %{} do
     %{block_ops: ops, current_user: %{id: user_id}} = assigns
-    address = &["blocks", to_string(assigns.block_field), &1]
-
-    left =
-      for {offer, values} <- offers, into: %{} do
-        {offer, for({uid, value} <- values, do: {uid, TypedOver.unsettled(value, uid, ops, user_id)}, into: %{})}
-      end
-
-    settled =
-      for {offer, values} <- left, {uid, value} <- values, value != offers[offer][uid], do: {offer, address.(uid), value}
-
-    left = Map.new(left, fn {offer, values} -> {offer, Map.reject(values, fn {_uid, value} -> value == nil end)} end)
 
     items =
-      for {offer, values} <- left, into: %{} do
+      for {offer, values} <- unsettled(offers, ops, user_id), into: %{} do
         items = TypedOver.in_blocks(values, assigns.entry_blocks || [], ops, user_id)
-        {offer, for(item <- items, do: %{item | address: address.(item.address)})}
+        {offer, for(item <- items, do: %{item | address: block_address(socket, item.address)})}
       end
 
-    if items != told or settled != [] do
-      send_update(BrandoAdmin.Components.Form,
-        id: assigns.form_id,
-        event: "typed_over",
-        field: assigns.block_field,
-        items: items,
-        settled: settled
-      )
+    if items != told do
+      message = [event: "typed_over", field: assigns.block_field, items: items]
+      send_update(BrandoAdmin.Components.Form, [{:id, assigns.form_id} | message])
     end
 
-    assign(socket, typed_over: left, typed_over_told: items)
+    assign(socket, :typed_over_told, items)
   end
 
   defp tell_typed_over(socket), do: socket
+
+  # Its editor has just made the change that says what they mean now
+  defp typed_over_again(%{assigns: %{typed_over: offers} = assigns} = socket) when offers != %{} do
+    left = unsettled(offers, assigns.block_ops, assigns.current_user.id)
+
+    settled =
+      for {offer, values} <- offers,
+          {uid, value} <- values,
+          value != left[offer][uid],
+          do: {offer, block_address(socket, uid), left[offer][uid]}
+
+    if settled != [],
+      do: send_update(BrandoAdmin.Components.Form, id: assigns.form_id, event: "typed_over_again", settled: settled)
+
+    assign(socket, :typed_over, left)
+  end
+
+  defp typed_over_again(socket), do: socket
+
+  defp unsettled(offers, ops, user_id) do
+    Map.new(offers, fn {offer, values} ->
+      {offer,
+       for({uid, value} <- values, left = TypedOver.unsettled(value, uid, ops, user_id), into: %{}, do: {uid, left})}
+    end)
+  end
+
+  defp block_address(socket, uid), do: ["blocks", to_string(socket.assigns.block_field), uid]
 
   # A dropped file waits in the browser for the child made for it to be drawn
   # (`Brando.MediaDrop`). One that is gone never is.

@@ -389,8 +389,10 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "late_work", edits: edits, titles: titles}, socket),
     do: {:ok, Drafts.keep_late(socket, edits, titles)}
 
-  def update(%{event: "typed_over", field: field, items: items, settled: settled}, socket),
-    do: {:ok, socket |> Drafts.typed_over(field, items) |> Drafts.settle(settled)}
+  def update(%{event: "typed_over", field: field, items: items}, socket),
+    do: {:ok, Drafts.typed_over(socket, field, items)}
+
+  def update(%{event: "typed_over_again", settled: settled}, socket), do: {:ok, Drafts.settle(socket, settled)}
 
   ## One tab per user edits
   #

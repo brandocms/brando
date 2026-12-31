@@ -5,9 +5,10 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   # `BrandoAdmin.EmbeddedRowSequencesTest`.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, type: 3]
   import Brando.EditSessionRejoin
   import Brando.TwoArticleEditors
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
 
@@ -220,6 +221,66 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     assert panel(a) =~ "1999"
     press(a, "draft_restore")
     for view <- [a, c.b], do: await(fn -> year(view) == "1999" end)
+  end
+
+  test "lets what the editor has typed again go once, also when that can't be written", c do
+    typed = [{"title", "Ann's", "Blocks"}, {{"one", "description"}, "Ann's one", ""}]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        describe(c.b, "one", "Bob's one")
+      end)
+
+    await(fn -> match?(["Bob changed Title and" <> _ | _], notice(c, a)) end)
+    [offer] = Repo.all(from d in Brando.Drafts.RecoveryDraft, where: fragment("(?->>'over')::boolean", d.payload))
+    Repo.update_all(Brando.Drafts.RecoveryDraft, set: [writer: Ecto.UUID.generate()])
+
+    type_title(a, "Ann's, again")
+    describe(a, "one", "Ann's one, again")
+    settle(a)
+    assert notice(c, a) == []
+    type_title(a, "Ann's, last")
+    settle(a)
+    assert {title(a), description(a, "one")} == {"Ann's, last", "Ann's one, again"}
+    # The offer is as it was
+    title = Repo.get_by!(Brando.Drafts.RecoveryEdit, draft_id: offer.id, address: ["title"])
+    assert title.value == %{"title" => "Ann's"}
+  end
+
+  test "is over for content that has been replaced since, whatever is typed", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    Brando.Test.EditSessionFlushes.flush_all()
+    close_live(a)
+    Repo.update_all(Brando.Drafts.RecoveryDraft, set: [content_id: Ecto.UUID.generate()])
+
+    a = open(c.conn, c.article)
+    type_title(a, "Ann's, again")
+    assert {title(a), notice(c, a)} == {"Ann's, again", []}
+    # It is there to be looked at
+    a |> element(".draft-save-history") |> render_click()
+    assert panel(a) =~ "Ann&#39;s"
+  end
+
+  test "stays away when it is put away, whatever the editor types in its block later", c do
+    text = ~w(refs 0 data data text)
+    html = render(c.a)
+    kill_live(c.a)
+    describe(c.b, "one", "Bob's one")
+    type(c.b, "one", "<p>Bob's</p>")
+    settle(c.b)
+    a = open(c.conn, c.article)
+    in_text = typed_in_block(html, "one", "blocks", @block ++ text, "<p>Ann's</p>", was: "<p>Saved</p>")
+    page_returns(a, html, "article_form", [input(html, {"one", "description"}, "Ann's one", ""), in_text])
+
+    await(fn -> notice(c, a) != [] end)
+    click(a, "keep")
+    assert notice(c, a) == []
+    describe(a, "one", "Ann's one, again")
+    settle(a)
+    assert notice(c, a) == []
+    Brando.Test.EditSessionFlushes.flush_all()
+    assert notice(c, open(c.conn, c.article)) == []
   end
 
   test "doesn't name a colleague who has left, or one of two", c do
