@@ -27,10 +27,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     a copy nobody is ever asked. When the block is taken out since, or the page only
   #     shows, a draft will do;
   #   * a page that is back can bring what is in a draft of its editor's from the entry;
-  #   * a copy can be without a block of its own when a colleague took it out while only
-  #     the process of a page that was left had the copy: nobody can bring it back then,
-  #     and its editor is told. One that the revision only has in another place can be there
-  #     again when the copy is opened anew;
+  #   * a copy can be without a block of its own when a colleague took it out while nobody
+  #     edited the copy: a tab only showed it, or the process of a page that was left had
+  #     it. Nobody can bring the block back then, and its editor is told. One that the
+  #     revision only has in another place can be there again when the copy is opened anew;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
   #   * a translation has or hasn't taken what its source has got since. It refuses a
@@ -969,8 +969,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp gone(w, document), do: for(name <- Map.keys(w.saved.texts) -- Map.keys(document.texts), do: {:text, name})
 
-  defp left_alone?(w, of),
-    do: not Enum.any?(w.shows, fn {who, shows} -> shows == of and match?(%{online?: true}, w.tabs[who]) end)
+  defp left_alone?(w, of) do
+    edits? = &(match?(%{online?: true}, &1) and edits?(&1, "#{w.c.form}_form"))
+    not Enum.any?(w.shows, fn {who, shows} -> shows == of and edits?.(w.tabs[who]) end)
+  end
 
   defp same(own, document),
     do: for({{kind, _} = part, value} <- own, kind != :gone, value(document, part) == value, do: part)
