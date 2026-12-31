@@ -121,8 +121,8 @@ in one list is cast once), `take_input`, `change_rows`, `apart`, `typing_taken`,
 `handle_event("save_form"`, the `handle_event("save"` clauses, `save_entry`,
 `mutation_opts`, `saved_entry_with_blocks`, `refresh_saved_entry_with_blocks`,
 `redirect_after_save`, `assoc_all_block_fields`, `push_errors`,
-`announce_save`, `settle_replaced` (what a working copy replaced),
-`blocks_left` and `left_in_session` (what the save did not store of the blocks),
+`announce_save`, `blocks_left` and `left_in_session` (what the save did not
+store of the blocks),
 `group_constraint_items`, `store_revision`, `maybe_offer_permalink_redirect`,
 `after_translation_save`.
 

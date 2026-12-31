@@ -422,6 +422,115 @@ defmodule Brando.Drafts.StoreTest do
     end
   end
 
+  describe "a working copy" do
+    setup c do
+      copy = %{c.draft | copy_id: Ecto.UUID.generate()}
+      {:ok, copy: copy, elsewhere: %{draft(c.page, c.owner) | copy_id: copy.copy_id}}
+    end
+
+    defp save(c, copy, edits, changes \\ [title: "A"]),
+      do: c.page |> Ecto.Changeset.change(changes) |> Drafts.collect([flush(copy, edits)], copy) |> Repo.update()
+
+    defp activate(copy), do: Repo.transaction(fn -> Drafts.end_copy(copy) end) |> elem(1)
+
+    test "is saved once, and what the save didn't take is the entry's", c do
+      theirs = %{draft(c.page, c.other) | copy_id: c.copy.copy_id}
+      # Of a copy that has nothing but what is locked for its editor
+      revised = %{draft(c.page, c.owner) | copy_id: c.copy.copy_id}
+      store(revised, [edit("fields", ["featured"], 1, address: Brando.EditSession.Recovery.revised_address())])
+      store(c.copy, [edit("title", "A", 1), edit("subtitle", "Not in the save", 2)])
+      for draft <- [c.elsewhere, theirs], do: store(draft, [edit("title", "B", 1)])
+
+      assert {:ok, _} = save(c, c.copy, [settled("title", 1)])
+      assert {:error, refused} = save(c, %{c.elsewhere | writer: c.copy.writer}, [settled("title", 1)], title: "B")
+      assert Drafts.copy_over?(refused)
+      assert Repo.reload!(c.page).title == "A"
+
+      for draft <- [c.copy, c.elsewhere], do: assert(%{status: :open, copy_id: nil} = header(draft))
+      assert header(revised).status == :settled
+      assert row(c.copy, "title").collected == 1
+      # Whoever else has the link has a copy of their own
+      assert header(theirs).copy_id == c.copy.copy_id
+      assert {:ok, _} = save(c, theirs, [], title: "B")
+
+      # Its session writes on, also what it had not stored yet
+      assert {:ok, :open} = store(c.copy, [edit("subtitle", "More", 3)])
+      late = %{c.copy | id: Ecto.UUID.generate()}
+      assert {:ok, :open} = store(late, [edit("uri", "typed-since", 4)])
+      assert header(late).copy_id == nil
+    end
+
+    test "is over for good when it is activated, with what was in it", c do
+      store(c.copy, [edit("title", "A", 1)])
+      store(c.elsewhere, [edit("title", "B", 1)])
+      assert :ok = activate(c.copy)
+      for draft <- [c.copy, c.elsewhere], do: assert(header(draft).status == :discarded)
+      assert Drafts.Store.offers(identity(c.copy)) == []
+
+      # What was typed just before is no work on the entry
+      for draft <- [c.copy, %{c.copy | id: Ecto.UUID.generate()}],
+          do: assert({:error, :copy_over} = store(draft, [edit("title", "Late", 2)]))
+
+      assert {:error, refused} = save(c, c.copy, [])
+      assert Drafts.copy_over?(refused)
+      assert activate(c.copy) == {:error, :copy_over}
+    end
+
+    test "is over with a save that changes nothing, and before anything is stored", c do
+      assert {:ok, _} = save(c, c.copy, [], [])
+      assert {:error, refused} = save(c, c.copy, [])
+      assert Drafts.copy_over?(refused)
+    end
+
+    test "is open when its save fails, and when all that was typed in it is taken back", c do
+      store(c.copy, [edit("title", "A", 1)])
+      store(c.copy, [settled("title", 1)])
+      assert %{status: :settled, copy_id: nil} = header(c.copy)
+
+      refuse = &Ecto.Changeset.prepare_changes(&1, fn changeset -> Ecto.Changeset.add_error(changeset, :title, "no") end)
+      failed = c.page |> Ecto.Changeset.change(title: "A") |> refuse.() |> Drafts.collect([flush(c.copy, [])], c.copy)
+      assert {:error, refused} = Repo.update(failed)
+      refute Drafts.copy_over?(refused)
+      assert {:ok, _} = save(c, c.copy, [])
+    end
+
+    # Its session was gone, or too busy to answer
+    test "is saved once, also when nothing says what the save collected", c do
+      save = fn title -> c.page |> Ecto.Changeset.change(title: title) |> Drafts.collect([], c.copy) |> Repo.update() end
+      assert {:ok, _} = save.("A")
+      assert {:error, refused} = save.("B")
+      assert Drafts.copy_over?(refused)
+    end
+
+    test "is neither saved nor activated in place of another entry, or of content that has replaced its own", c do
+      page = Factory.insert(:page)
+      store(c.copy, [edit("title", "A", 1)])
+
+      # What a session of that name holds is of the other entry
+      mixed = page |> Ecto.Changeset.change(title: "A") |> Drafts.collect([flush(c.copy, [settled("title", 1)])], c.copy)
+      assert {:error, refused} = Repo.update(mixed)
+      refute Drafts.copy_over?(refused)
+      own = %{c.copy | entry_id: page.id}
+      mixed = page |> Ecto.Changeset.change(title: "A") |> Drafts.collect([flush(c.copy, [settled("title", 1)])], own)
+      assert {:error, _refused} = Repo.update(mixed)
+
+      replaced = %{c.copy | content_id: Ecto.UUID.generate()}
+      assert activate(replaced) == {:error, :content_replaced}
+      assert {:error, refused} = save(c, replaced, [])
+      assert Drafts.content_replaced?(refused)
+
+      assert %{status: :open, copy_id: id} = header(c.copy)
+      assert id == c.copy.copy_id
+      assert {:ok, _} = save(c, c.copy, [settled("title", 1)])
+    end
+
+    test "isn't over by the same name in another entry", c do
+      assert {:ok, _} = save(c, c.copy, [])
+      page = Factory.insert(:page)
+      assert {:ok, _} = save(%{c | page: page}, %{draft(page, c.owner) | copy_id: c.copy.copy_id}, [])
+    end
+  end
+
   defp new_article(owner) do
     params = %{title: "New", slug: "new-#{System.unique_integer([:positive])}", language: "en", status: "draft"}
     Article.changeset(%Article{}, params, owner)
@@ -698,6 +807,20 @@ defmodule Brando.Drafts.StoreTest do
   end
 
   describe "retention" do
+    # A page can have been asleep for longer
+    test "the receipt of a working copy stays for as long as its entry", c do
+      copy = %{c.draft | copy_id: Ecto.UUID.generate()}
+      end_copy = fn -> Repo.transaction(fn -> Drafts.end_copy(copy) end) |> elem(1) end
+      assert :ok = end_copy.()
+      Repo.update_all(RecoveryDraft, set: [closed_at: DateTime.add(DateTime.utc_now(), -400, :day)])
+      Drafts.purge()
+      assert {:error, :copy_over} = end_copy.()
+
+      Repo.delete!(c.page)
+      Drafts.purge()
+      assert Repo.all(RecoveryDraft) == []
+    end
+
     test "unsaved drafts stay however old they are; closed ones go after 90 days", c do
       long_ago = DateTime.add(DateTime.utc_now(), -91, :day)
       [settled, recent] = for _ <- 1..2, do: draft(c.page, c.owner)

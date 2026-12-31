@@ -706,11 +706,12 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert [draft] = drafts(c.current_user)
       assert edits(draft) == Map.new([field("subtitle", "My pending note")])
       if b, do: assert(operations(entry).title.value == "Only the peer edited this")
-      assert draft.payload["working_copy"]["revision"] == 1
+      # The copy is over: what its save left is work on the entry
+      assert draft.copy_id == nil
       again = open(c.current_user, entry, "elsewhere")
       render_click(again.target, "draft_restore", %{"id" => draft.id})
-      assert assigns(again).working_copy == 1
-      assert shown(again, "title") == "Written after save"
+      assert assigns(again).working_copy == nil
+      assert shown(again, "title") == if(b, do: "Only the peer edited this", else: "Written after save")
       assert shown(again, "subtitle") == "My pending note"
     end
   end
