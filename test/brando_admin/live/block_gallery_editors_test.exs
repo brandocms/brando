@@ -9,6 +9,8 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
   alias Brando.BlockMedia
   alias Brando.Content.Block
+  alias Brando.Content.Proposals
+  alias Brando.Content.Proposals.SetBlockMedia
   alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
@@ -192,6 +194,26 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       assert_redirect(a)
       view = open(c.conn, c)
       assert {shown(view, c), shown(view, copy)} == {own, copied}
+    end
+  end
+
+  # The proposal writes every picture as a new row. Of an image that is there twice, the
+  # first is the first.
+  for named <- [true, false] do
+    @tag album: "aba", named: named
+    test "an unsaved text stays with its use of an image when a proposal changes the gallery (names: #{named})", c do
+      {a, b} = editors(c)
+      change(a, c, {:title, 2, "Mine"})
+      await(fn -> shown(b, c) == [a: "0", b: "1", a: "Mine"] end)
+
+      pictures = for letter <- ~w(c a a), do: {:image, image(c, letter).id}
+      op = %SetBlockMedia{target: {Page, c.page.id}, block_uid: c.uid, ref: :it, asset: {:gallery, pictures}}
+      assert {:ok, %{id: id, version: version, problems: []}} = Proposals.propose([op], c.current_user)
+      {:ok, _} = Proposals.approve(id, version, c.current_user)
+      {:ok, _} = Proposals.apply(id, version, c.current_user)
+
+      for view <- [a, b], do: await(fn -> shown(view, c) == [c: "", a: "0", a: "Mine"] end)
+      ends_with(c, a, c: "", a: "0", a: "Mine")
     end
   end
 
