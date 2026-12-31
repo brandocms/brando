@@ -287,10 +287,11 @@ defmodule BrandoAdmin.BlockPageBehindTest do
     await(fn -> shown(a, [:size]) == %{size: "50"} end)
     tells = &at_once(a, html, "card", [{:also, ["_publish_input"], &1}, {@inputs.size, "100"}])
 
-    tells.("true")
+    tells.("nobody")
     set(b, :note, "Bob")
     agree([a, b], %{size: "50", note: "Bob"}, c)
-    tells.("picked")
+    # As a page from before there was a word for the other says it too
+    tells.("true")
     agree([a, b], %{size: "100", note: "Bob"}, c)
   end
 

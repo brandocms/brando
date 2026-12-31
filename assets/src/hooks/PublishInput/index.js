@@ -27,7 +27,7 @@ export default app => ({
       // is told that it is nobody's.
       const picked = this.el.dataset.published === undefined
       if (!block && !picked) return
-      if (block) form.setAttribute('phx-value-_publish_input', picked ? 'picked' : 'true')
+      if (block) form.setAttribute('phx-value-_publish_input', picked ? 'true' : 'nobody')
       try {
         this.el.dispatchEvent(new Event('input', { bubbles: true }))
       } finally {

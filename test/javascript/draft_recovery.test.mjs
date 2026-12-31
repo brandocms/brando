@@ -603,7 +603,7 @@ test('a value the form has itself is not published, but by a block, which is tol
   await patch(block, 'picked here', false)
   assert.deepEqual(sent, [
     ['validate', 'picked here'],
-    ['validate_block', 'picked by a colleague', 'true'],
-    ['validate_block', 'picked here', 'picked'],
+    ['validate_block', 'picked by a colleague', 'nobody'],
+    ['validate_block', 'picked here', 'true'],
   ])
 })

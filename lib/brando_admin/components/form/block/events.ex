@@ -820,8 +820,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp var_struct_to_map(var) when is_map(var), do: var
 
   # What a page tells of by itself when a colleague's change reaches one of its hidden
-  # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input
-  defp edited(%{"_publish_input" => "true"}, _target), do: []
+  # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input. A page
+  # that is older than this word says "true" of that and of a choice.
+  defp edited(%{"_publish_input" => "nobody"}, _target), do: []
   defp edited(_event, target), do: target
 
   # PublishInput echoes a server change that may have been superseded by
