@@ -267,7 +267,7 @@ A table row is named by its `sync_uid` from the moment it is added
 a hidden input, and the cast keeps it for a row without an id
 (`Block.table_row_changeset/5`), each once per block; a saved row's is its own.
 So params for a copy of a block have to leave it out (`rename_block/2`,
-`as_new_block/1`, `Blocks.duplicate_table_row/2`).
+`as_new_block/2`, `Blocks.duplicate_table_row/2`).
 
 - `Block.TableRows` has the rows of a block's form and their keys (`keys/1`,
   `row-<sync uid>`), which name them to uploads, pickers and `owned_row_media`,

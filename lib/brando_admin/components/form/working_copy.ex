@@ -111,7 +111,7 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
     ~H"""
     <div :if={@copy} id={@id} class="tab-notice tab-notice--banner" role="status" data-testid="working-copy-notice">
       <p class="tab-notice-text">
-        <Brando.HTML.Icon.icon name="history" class="tab-notice-icon" />
+        <Brando.HTML.Icon.icon name="rotate-ccw-clock" class="tab-notice-icon" />
         <span>
           {gettext("Revision %{revision} is open as a working copy. The entry is as it was until you save.",
             revision: @copy.revision
