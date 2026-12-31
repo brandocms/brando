@@ -18,6 +18,8 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   end
 
   @block ["entry_block", "block"]
+  @text Brando.EditSessionEditors.text_path()
+  @in_block ~w(refs 0 data data text)
 
   # Ann types `typed` offline, while Bob does `fun`
   defp offline(c, typed, fun) do
@@ -117,6 +119,125 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     assert notice(c, a) == []
   end
 
+  # What was kept apart from the entry is with its editor until they or a save are done with
+  # it. The entry can have the same in the database, with a colleague's unsaved over it.
+  describe "what the editor set back to what is saved" do
+    # The one of Ann's tabs that edits offers what the other one had
+    defp tab(c, name) do
+      params = %{"brando_tab" => name, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+      c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
+    end
+
+    defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+
+    defp review(view) do
+      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      panel(view)
+    end
+
+    test "in a tab that edits no more is offered in the other one, also once a colleague has saved", c do
+      type_title(c.b, "Bob's")
+      await(fn -> title(c.a) == "Bob's" end)
+      html = render(c.a)
+      kill_live(c.a)
+      other = tab(c, "other")
+      a = tab(c, "first")
+
+      page_returns(a, html, "article_form", [typed_input("article[title]", "Blocks", was: "Bob's")])
+      await(fn -> offered?(other) end)
+      assert title(other) == "Bob's"
+      review = review(other)
+      for text <- ["Bob&#39;s", "Blocks"], do: assert(review =~ text)
+      press(other, "draft_dismiss")
+
+      save(c.b)
+      settle(other)
+      assert in_drafts(c.ann) == [["title"]]
+      other |> element(".draft-save-history") |> render_click()
+      press(other, "draft_restore")
+      for view <- [other, c.b], do: await(fn -> title(view) == "Blocks" end)
+      save(other)
+      assert Repo.reload!(c.article).title == "Blocks"
+    end
+
+    test "in a tab that edits no more is done with once the editor has saved the same in the other one", c do
+      type_title(c.b, "Bob's")
+      await(fn -> title(c.a) == "Bob's" end)
+      html = render(c.a)
+      kill_live(c.a)
+      other = tab(c, "other")
+      a = tab(c, "first")
+      page_returns(a, html, "article_form", [typed_input("article[title]", "Blocks", was: "Bob's")])
+      await(fn -> offered?(other) end)
+
+      # Typed there anew. What she had is there then, and may be another's to change yet
+      type_title(other, "Blocks")
+      assert ["title"] in in_drafts(c.ann)
+      save(other, false)
+      assert_redirect(other)
+      Brando.Test.EditSessionFlushes.flush_all()
+      await(fn -> in_drafts(c.ann) == [] end)
+    end
+
+    @tag shared: true
+    test "in a text that is typed together, which a colleague had typed in before, is offered", c do
+      type_bound(c.b, "#entry_block_form-one", @text, "Bob's ")
+      shown = &Brando.EditSessionEditors.shown_text(&1, "one")
+      await(fn -> shown.(c.a) == "<p>Bob's one</p>" end)
+      a = offline(c, [{{"one", @in_block}, "<p>one</p>", "<p>Bob's one</p>"}], fn -> :ok end)
+      await(fn -> offered?(a) end)
+      assert {shown.(a), in_drafts(c.ann)} == {"<p>Bob's one</p>", [["blocks", "blocks", "one"]]}
+
+      save(c.b)
+      settle(a)
+      review(a)
+      press(a, "draft_restore")
+      for view <- [a, c.b], do: await(fn -> shown.(view) == "<p>one</p>" end)
+    end
+
+    test "is asked about again when a colleague's comes back to a session that began without them", c do
+      type_title(c.b, "Bob's")
+      describe(c.b, "one", "Bob's one")
+      await(fn -> {title(c.a), description(c.a, "one")} == {"Bob's", "Bob's one"} end)
+
+      a =
+        offline(c, [{"title", "Blocks", "Bob's"}, {{"one", "description"}, "", "Bob's one"}], fn ->
+          type_title(c.b, "Bob's, again")
+          describe(c.b, "one", "Bob's one, again")
+        end)
+
+      await(fn -> notice(c, a) != [] end)
+      hold(c.b)
+      kill_live(a)
+      kill_session(c.article)
+      a = open(c.conn, c.article)
+      assert {title(a), notice(c, a)} == {"Blocks", []}
+      await(fn -> not has_element?(a, ".draft-save-history") end)
+      release(c.b)
+      await_joined(c.b, c.article)
+      await(fn -> title(a) == "Bob's, again" end)
+      await(fn -> match?(["Bob changed Title and " <> _ | _], notice(c, a)) end)
+      assert in_drafts(c.ann) == [["blocks", "blocks", "one"], ["title"]]
+    end
+
+    test "is done with once a save has stored the same", c do
+      type_title(c.b, "Bob's")
+      await(fn -> title(c.a) == "Bob's" end)
+      a = offline(c, [{"title", "Blocks", "Bob's"}], fn -> type_title(c.b, "Bob's, again") end)
+      type_title(c.b, "Blocks")
+      await(fn -> notice(c, a) == [] end)
+      kill_live(a)
+      a = open(c.conn, c.article)
+      assert notice(c, a) == []
+      await(fn -> not has_element?(a, ".draft-save-history") end)
+      assert in_drafts(c.ann) == [["title"]]
+
+      save(c.b)
+      settle(a)
+      await(fn -> in_drafts(c.ann) == [] end)
+    end
+  end
+
   test "names three of several, a block by its module, and is where the editor picks", c do
     typed = [
       {"title", "Ann's", "Blocks"},
@@ -210,9 +331,6 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
       paragraph = doc |> Yex.Doc.get_xml_fragment(name) |> Yex.XmlFragment.get(0)
       paragraph |> Yex.XmlElement.get(0) |> Yex.XmlText.insert(0, text)
     end
-
-    @text Brando.EditSessionEditors.text_path()
-    @in_block ~w(refs 0 data data text)
 
     test "goes away for good when the editor types in the text again", c do
       a =

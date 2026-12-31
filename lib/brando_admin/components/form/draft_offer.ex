@@ -20,20 +20,25 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
-  alias BrandoAdmin.Components.Form.TypedOver
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   @type t :: map()
 
-  @doc "`original` as an offer, in a list: empty when nothing of it is for this editor."
-  @spec new(Phoenix.LiveView.Socket.t(), struct()) :: [t()]
-  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft) do
+  @doc """
+  `original` as an offer, in a list: empty when nothing of it is for this editor. `same`
+  has the addresses of what is there already.
+  """
+  @spec new(Phoenix.LiveView.Socket.t(), struct(), [[String.t()]]) :: [t()]
+  def new(socket, original, same \\ [])
+
+  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft, same) do
     case permitted_edits(socket, edits, payload) do
       {:ok, [_ | _] = allowed} ->
         [
           offer(draft, %{
             kind: :draft,
             edits: allowed,
+            same: same,
             payload: %{"edits" => Enum.map(allowed, &download/1)},
             updated_at: allowed |> Enum.map(& &1.updated_at) |> Enum.max(DateTime),
             attempted_at: nil,
@@ -47,7 +52,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
-  def new(socket, copy) do
+  def new(socket, copy, _same) do
     case RecoveryAccess.new(socket, copy.payload["main"] || %{}) do
       {:ok, access} ->
         payload = RecoveryAccess.payload(access, copy.payload)
@@ -80,6 +85,9 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # Of what this editor typed where a colleague's change stays (`TypedOver`). Of
         # content that was replaced since there is nothing to ask
         over?: (Map.get(original, :payload) || %{})["over"] == true and not Map.get(original, :review_only, false),
+        # Kept apart from what is in the entry (`Drafts.keep_apart/2`), and compared with that
+        apart?: apart?(original) and not Map.get(original, :review_only, false),
+        same: [],
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         saved_since: [],
@@ -119,33 +127,39 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   The edits of `draft` that have nothing the entry doesn't have as it is saved, and the
   rest: a save stored them and ended before it could say so, or a colleague has saved the
   same. Those of a working copy are over its revision, and only a save says so of them.
-  What was kept apart from a colleague's change, which can be unsaved, has to be here too.
+  What was kept apart from what is there, which can be unsaved, has to be there too.
   """
   @spec split_saved(Phoenix.LiveView.Socket.t(), struct()) :: {[struct()], [struct()]}
   def split_saved(%{assigns: %{entry: %{id: id}}}, %{review_only: review_only?, edits: edits})
       when is_nil(id) or review_only?,
       do: {[], edits}
 
-  def split_saved(socket, %{copy_id: copy, edits: edits, payload: payload}) do
+  def split_saved(socket, %{copy_id: copy, edits: edits, payload: payload} = draft) do
     looked_at = if copy, do: Enum.filter(edits, & &1.possibly_saved), else: edits
     saved = saved_blocks(socket, looked_at) ++ UnsavedRows.saved(socket, looked_at, payload)
     saved = Enum.filter(looked_at, &(&1.address in saved or field_saved?(socket, &1)))
-    apart? = match?(%{"over" => true}, payload)
-    saved = if apart?, do: saved -- not_here(socket, saved), else: saved
+    saved = if apart?(draft), do: here(socket, saved, payload), else: saved
     {saved, edits -- saved}
   end
 
-  # Those with something else in their place in the entry as the session has it
-  defp not_here(socket, edits) do
-    others = for %{address: address} <- TypedOver.in_fields(socket, edits), do: address
+  @doc "Whether the draft is of what was kept apart from the entry (`Drafts.keep_apart/2`)."
+  @spec apart?(struct()) :: boolean()
+  def apart?(draft), do: match?(%{payload: %{"apart" => true}}, draft)
+
+  # What of `edits` the entry has as this form has it, with everybody's unsaved work
+  defp here(socket, edits, payload) do
+    in_rows = UnsavedRows.here(socket, edits, payload)
 
     in_blocks =
       for {field, values, rows} <- block_work(socket, edits),
-          state = SharedText.block_state(socket, String.to_existing_atom(field)),
-          uid <- values |> BlockField.Recovery.left_of(rows, state, nil) |> Map.keys(),
+          %{} = state <- [SharedText.block_state(socket, String.to_existing_atom(field))],
+          uid <- Map.keys(values) -- Map.keys(BlockField.Recovery.left_of(values, rows, state, nil)),
           do: ["blocks", field, uid]
 
-    Enum.filter(edits, &(&1.address in others or &1.address in in_blocks))
+    Enum.filter(edits, fn
+      %{address: [kind | _] = address} when kind in ["rows", "blocks"] -> address in in_rows or address in in_blocks
+      edit -> SharedText.holds?(socket, edit.address, edited_value(edit))
+    end)
   end
 
   defp field_saved?(%{assigns: %{entry: entry}}, %{address: address} = edit) do
@@ -197,8 +211,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   ## Beside the saved entry
 
   @doc """
-  The offer beside `entry`, the entry as it is saved now. What was typed where a
-  colleague's change stays is beside that change, as the form has it.
+  The offer beside `entry`, the entry as it is saved now. What was kept apart from what
+  is there is beside that, as the form has it.
   """
   @spec review(Phoenix.LiveView.Socket.t(), t(), struct()) :: {:ok, %{offer: t(), preview: list()}} | :error
   def review(%{assigns: assigns}, %{kind: :copy} = offer, entry) do
@@ -242,7 +256,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   end
 
   # What the offer is compared with, and where the rows of that are read
-  defp beside(%{assigns: assigns} = socket, %{over?: true} = offer, entry, fields) do
+  defp beside(%{assigns: assigns} = socket, %{apart?: true} = offer, entry, fields) do
     %{schema: schema, form_blueprint: blueprint, current_user: user, form: form} = assigns
     saved = Drafts.saved_payload(schema, blueprint, entry, user)
 
@@ -261,7 +275,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   end
 
   defp block_state(socket, offer, %{__struct__: schema} = entry, field) do
-    unsaved = if offer.over?, do: SharedText.block_state(socket, String.to_existing_atom(field))
+    unsaved = if offer.apart?, do: SharedText.block_state(socket, String.to_existing_atom(field))
     unsaved || schema |> block_rows(entry, field) |> elem(0) |> Ops.from_entry_blocks()
   end
 

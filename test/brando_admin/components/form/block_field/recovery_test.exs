@@ -182,6 +182,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert Recovery.saved(values, [entry_block("a", 1, active: false) | tl(rows)]) == ["a"]
     end
 
+    # What a page typed is kept as its input had it
+    test "is told of a value as an input shows it" do
+      rows = [entry_block("a", 1, description: nil, active: false, vars: [%Var{id: 1, key: "n", value: nil}])]
+
+      fields =
+        for {at, value} <- [{["description"], ""}, {["active"], "false"}, {[["vars", "id", "1"], "value"], ""}],
+            do: %{"at" => at, "value" => value, "base" => nil}
+
+      values = %{"a" => %{"fields" => fields}}
+      assert Recovery.saved(values, rows) == ["a"]
+      assert Recovery.left_of(values, rows, state(rows, []), nil) == %{}
+
+      other = [entry_block("a", 1, description: "Now", active: true, vars: [%Var{id: 1, key: "n", value: "Now"}])]
+      assert Recovery.saved(values, other) == []
+      assert %{"a" => %{"fields" => ^fields}} = Recovery.left_of(values, other, state(other, []), nil)
+    end
+
     # A group of blocks beside each other dragged after another one, or to the top, one at
     # a time: each with the order that gives
     defp drags(order) do

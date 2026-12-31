@@ -47,6 +47,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias BrandoAdmin.Components.Form.TypedInput
 
   @type saved :: %{optional(Ops.uid()) => %{module: map(), parts: %{optional([Authors.step()]) => map()}}}
 
@@ -705,7 +706,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     [before, after_it] = for state <- [was, now], do: shown(state, rows, uids)
 
     for uid <- uids,
-        before[uid] == after_it[uid],
+        shown_alike?(before[uid], after_it[uid]),
         not is_map_key(values[uid], "place") or back?(uid, now, was),
         do: uid
   end
@@ -1203,7 +1204,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     kind = part["kind"]
 
     # What was emptied isn't what has no value yet, and can have a default one
-    emptied? = value != nil or Ops.fetch_part(shown, at) != :error
+    emptied? = value not in [nil, ""] or Ops.fetch_part(shown, at) != :error
 
     others -- since == [] and emptied? and placed_after?(part, shown) and
       (kind == nil or to_string(saved_part(shown, kind_address(at))) == to_string(kind))
@@ -1256,13 +1257,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp other(value, there, address) do
     cond do
-      Recovery.checksum(value) == Recovery.checksum(there) -> []
+      shown_alike?(value, there) -> []
       # A ref without data is stored so, or with none
       value in [nil, %{}] and there in [nil, %{}] -> []
       List.last(address) == "identifier_metas" -> [{address, dump_metas(value)}]
       true -> [{address, value}]
     end
   end
+
+  # What a page typed is as its input had it, which wasn't cast
+  defp shown_alike?(one, other),
+    do:
+      Recovery.checksum(one) == Recovery.checksum(other) or
+        TypedInput.displayed(one) == TypedInput.displayed(other)
 
   defp other_rows(rows, there, [key | above] = address) do
     step = fn row -> [{key, with(:none <- Ops.row_key(row, key), do: Ops.lasting_name(row, key))} | above] end

@@ -116,6 +116,16 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
          else: (_ -> false)
   end
 
+  @doc "Whether they have it here, with everybody's unsaved work."
+  def here?(ctx, operation),
+    do: with(key when key != nil <- key(ctx, operation), do: did?(ctx, key, operation, now(ctx, key)))
+
+  defp now(ctx, {:member, list, row, _}), do: if(shown?(ctx, list, row), do: :present, else: :absent)
+  defp now(ctx, {:order, list, _, _}), do: for(row <- Rows.rows(ctx, list), do: elem(row, 0))
+
+  defp now(ctx, {:leaf, _, _, _} = key),
+    do: if(held = ctx.registers[key], do: held.value, else: Registers.stored(ctx.read, key))
+
   defp did?(_ctx, _key, %{"op" => "add"}, stored), do: stored == :present
   defp did?(_ctx, _key, %{"op" => "remove"}, stored), do: stored == :absent
 

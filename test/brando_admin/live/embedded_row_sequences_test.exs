@@ -1235,6 +1235,21 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One", "Two", "Three"], b)
     end
 
+    test "is compared with the rows as they are there now, with what a colleague has in others", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      change(a, heading(2), "Three by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, [{1, "heading", "Two offline", "Two"}])
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      b |> element("[data-testid=typed-over] button[data-action=compare]") |> render_click()
+      panel = b |> element("[data-testid=draft-panel]") |> render() |> Floki.parse_fragment!()
+      lines = Floki.find(panel, "del, ins")
+      assert for(line <- lines, do: line |> Floki.text() |> String.trim()) == ["Two by A", "Two offline"]
+    end
+
     test "in an input of a new row that nobody has been in asks nothing", c do
       {a, b} = editors(c)
       add(b)
