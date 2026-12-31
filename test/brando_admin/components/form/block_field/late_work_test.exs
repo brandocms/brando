@@ -255,7 +255,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       pending = [reset.(%{"uid" => "bobs"}, "anns"), {:set_field, "a", in_ref, "Ann", nil}]
       {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: pending, loaded: rows)
       assert shown(after_it, "a") == %{}
-      assert %{"a" => %{"fields" => [%{"value" => %{"data" => %{"data" => %{"text" => "Ann"}}}}]}} = left
+      assert %{"a" => %{"fields" => [text, %{"at" => ["refs"], "value" => [%{"uid" => "anns"}]}]}} = left
+      assert %{"value" => %{"data" => %{"data" => %{"text" => "Ann"}}}} = text
     end
 
     defp text(type), do: %TextBlock{type: "text", data: %TextBlock.Data{text: "Saved", type: type}}
@@ -351,9 +352,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       pending = [{:set_field, "a", in_row.({"sync_uid", "r1"}, ["vars"]), cells, nil}]
       now = state(c.both, [{{:set_field, "a", cell, 5, nil}, by(:bob, 2)}])
 
-      {after_it, left} = late(c.both, now, c.rows, pending: pending)
-      assert after_it == now
-      assert %{"a" => %{"fields" => [_ | _]}} = left
+      {after_it, %{}} = late(c.both, now, c.rows, pending: pending)
+      assert [%{"vars" => [%{"value" => "Ann"}, %{"image_id" => 5}]} | _] = shown(after_it, "a")["table_rows"]
     end
 
     test "that a save wrote meanwhile stay, whatever is changed in the ones before", c do
@@ -372,7 +372,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
             {{:set_field, "a", path, "Alicia", 1}, [1, 2, 3]},
             {c.list.([alice, bob], [bob, alice]), [2, 3, 1]},
             {c.list.([alice, bob], [bob]), [2, 3]},
-            {c.list.([alice, bob], [alice, bob, c.carol]), [1, 2, 3, "new"]}
+            # after the one it was put after
+            {c.list.([alice, bob], [alice, bob, c.carol]), [1, 2, "new", 3]}
           ] do
         now = Ops.from_entry_blocks(rows)
         {after_it, %{}} = late(Ops.from_entry_blocks(c.rows), now, rows, pending: [op], loaded: c.rows)

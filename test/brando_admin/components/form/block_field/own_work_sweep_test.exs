@@ -1957,13 +1957,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for who <- state.accounts,
         {uid, %{"inserted" => _} = value} <- stored(work, who, &(not Map.get(&1, :gone?, false))),
         {ops, refused} = Recovery.restore(%{uid => value}, stored, Ops.from_entry_blocks(stored)),
-        ops = Enum.reject(ops, &entry_of_url?(&1, stored)),
+        ops = Enum.reject(ops, &lets_go_of_entry?(&1, stored)),
         {ops, refused} != {[], []},
         do: "saved, #{who}'s new #{uid} still gives #{inspect({ops, refused}, limit: 30)}"
   end
 
   # A save lets go of the entry of a link to an address
-  defp entry_of_url?({uid, {:set_field, uid, path, _value, _rev}}, rows) when is_list(path) do
+  defp lets_go_of_entry?({uid, {:set_field, uid, path, _value, _rev}}, rows) when is_list(path) do
     [{:at, "vars", name, _} | _] = Enum.filter(path, &match?({:at, "vars", _, _}, &1)) ++ [{:at, "vars", nil, []}]
 
     var =
@@ -1976,7 +1976,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     List.last(path) == "identifier_id" and var != nil and var.link_type == :url
   end
 
-  defp entry_of_url?(_op, _rows), do: false
+  defp lets_go_of_entry?(_op, _rows), do: false
 
   # Somebody has written the entry as it was after half of the changes, with new rows
   # for the blocks that were moved, and the drafts are put back on that

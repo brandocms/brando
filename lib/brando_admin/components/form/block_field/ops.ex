@@ -3275,18 +3275,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp resolve_list_ids(value, _path, _ids), do: value
 
-  @doc """
-  A change to the list at `path` as its editor had it, `{:list, before, after}`, made
-  of the rows there are `now`, that `rows` has saved: what a save wrote in them since
-  stays, and so do the ones it added.
-  """
-  @spec list_now({:list, [map()], [map()]}, t(), uid(), field_path(), [map()]) :: {:list, [map()], [map()]}
-  def list_now({:list, _before, _after} = list, %__MODULE__{} = rows, uid, path, now) do
-    {:list, before, after_list} = resolve_list_ids(list, path, Map.get(rows.rel_ids, uid, %{}))
-    key = List.last(path)
-    {:list, now, merge_list(before, after_list, one_ref_per_name(before, after_list, now, key), key)}
-  end
-
   defp fill_listed_ids(rows, key, ids),
     do: if(List.keymember?(@rel_identities, key, 0), do: fill_row_ids(rows, key, ids), else: rows)
 
