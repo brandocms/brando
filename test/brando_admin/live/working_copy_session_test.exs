@@ -507,7 +507,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     %{copy: %{id: copy}} = form_assigns(c.a)
     session = c.article |> EditSession.ref_for() |> EditSession.whereis()
     :sys.suspend(session)
-    settling = Task.async(fn -> SharedText.settle_copy(c.article, copy) end)
+    settling = Task.async(fn -> SharedText.settle_copy(c.article, c.ann, copy) end)
 
     # It has given up the first question by the time it asks another
     asked = fn ->
@@ -519,8 +519,32 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     Task.await(settling, 10_000)
     assert discarded?(c.article)
 
-    SharedText.settle_copy(c.article, copy)
+    SharedText.settle_copy(c.article, c.ann, copy)
     refute discarded?(c.article)
+  end
+
+  # The address gives everybody a copy of their own, under the one ID
+  for write <- [:save, :activate] do
+    test "a colleague's copy at the address of another's replaces nothing the other had seen, #{write}", c do
+      c = opened(c)
+      cid = Users.insert_user(role: :superuser)
+      theirs = Phoenix.ConnTest.build_conn() |> log_in_user(cid) |> open(c.article, address(c.a))
+      type(theirs, "three", "<p>By Cid</p>")
+
+      if unquote(write) == :save,
+        do: save(theirs),
+        else: theirs |> tap(&drawer(&1, "activate_revision", %{"value" => c.number})) |> follow()
+
+      assert unsaved(c.article, "three") == [c.bob.id]
+      assert description(c.b, "three") == "By Bob, before"
+      assert discarded?(c.article)
+
+      # What it wrote is in the other's copy, whose save replaces what its editor had seen
+      if unquote(write) == :save, do: await(fn -> shown_text(c.a, "three") == "<p>By Cid</p>" end)
+      save(c.a)
+      refute discarded?(c.article)
+      assert unsaved(c.article, "three") == []
+    end
   end
 
   # An entry that many revisions are opened from is told of the latest ones, and of those
@@ -532,14 +556,14 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     %{copy: %{id: copy}} = form_assigns(c.a)
 
     for _ <- 1..60 do
-      id = Ecto.UUID.generate()
-      EditSession.note_copy(session, id, EditSession.ref(Article, "copy-" <> id), %EditSession.Replaced{})
+      copy = EditSession.copy_ref(c.article, c.ann.id, Ecto.UUID.generate())
+      EditSession.note_copy(session, copy, %EditSession.Replaced{})
     end
 
     assert length(:sys.get_state(session).copies) == 51
     save(c.a)
     refute discarded?(c.article)
-    refute List.keymember?(:sys.get_state(session).copies, copy, 0)
+    refute List.keymember?(:sys.get_state(session).copies, EditSession.copy_ref(c.article, c.ann.id, copy).key, 0)
   end
 
   # Whose work it is can't be told from what was done since

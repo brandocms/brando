@@ -31,6 +31,7 @@ defmodule Brando.Revisions do
   alias Brando.Content.BlockReferences
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Drafts
+  alias Brando.EditSession
   alias Brando.EditSession.Replaced
   alias Brando.EntryDocument
   alias Brando.Query
@@ -611,7 +612,7 @@ defmodule Brando.Revisions do
             changeset: changeset,
             entry: updated_entry,
             identifier_id: identifier_id(identifier_result),
-            copy: replaces(opts[:copy], target_entry, restore_params, user)
+            copy: replaces(opts[:copy], updated_entry, target_entry, restore_params, user)
           }
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -639,8 +640,10 @@ defmodule Brando.Revisions do
   defp end_copy!(copy), do: with({:error, over} <- Drafts.end_copy(copy), do: Repo.rollback(over))
 
   # For the entry's session, which knows what the copy's editor had seen there
-  defp replaces(nil, _revision, _params, _user), do: nil
-  defp replaces(%{copy_id: id}, revision, params, user), do: {id, &Replaced.by(&1.seen, revision, params, user)}
+  defp replaces(nil, _entry, _revision, _params, _user), do: nil
+
+  defp replaces(%{owner_id: owner, copy_id: id}, entry, revision, params, user),
+    do: {EditSession.copy_ref(entry, owner, id), &Replaced.by(&1.seen, revision, params, user)}
 
   # The page tree before the page, as a save and a delete take them: a restore
   # can put the page back under another. Then the entry, and a scheduled restore
@@ -657,12 +660,12 @@ defmodule Brando.Revisions do
     Repo.after_commit(
       Brando.Tenant.capture_context(fn ->
         # What a working copy replaced goes before a callback can fail: the copy is over
-        if copy, do: Brando.EditSession.sync_saved(entry, copy)
+        if copy, do: EditSession.sync_saved(entry, copy)
         Brando.Blueprint.AfterSave.run(entry_schema, entry, changeset, user)
         broadcast_restored(entry_schema, entry)
         # Whoever has the entry open moves onto the restored rows, keeping
         # their unsaved work: the revisions drawer, a scheduled activation.
-        Brando.EditSession.sync_saved(entry, copy)
+        EditSession.sync_saved(entry, copy)
       end)
     )
   end

@@ -1765,7 +1765,7 @@ defmodule BrandoAdmin.Components.Form do
 
       # Whoever wrote it can have gone before the entry's session heard
       %{over: over} when over != nil ->
-        SharedText.settle_copy(entry, over)
+        SharedText.settle_copy(entry, user, over)
         socket
 
       _ ->
@@ -1870,7 +1870,7 @@ defmodule BrandoAdmin.Components.Form do
   # The copy this page shows is over: another tab has saved it, or activated a revision
   # from it, or this one tried to and was refused
   defp leave_copy(%{assigns: %{entry: entry, copy: %{id: id}, current_user: user}} = socket) do
-    SharedText.settle_copy(entry, id)
+    SharedText.settle_copy(entry, user, id)
     BrandoAdmin.Toast.send_to(user, WorkingCopy.over_message(), %{level: :info, type: :notification})
     lead_to(socket, WorkingCopy.path(), entry.id)
   end
@@ -4060,7 +4060,7 @@ defmodule BrandoAdmin.Components.Form do
     # entry since.
     confirmed =
       if copy = socket.assigns.copy do
-        SharedText.settle_copy(entry, copy.id)
+        SharedText.settle_copy(entry, socket.assigns.current_user, copy.id)
         %{}
       else
         EditSession.tell_copies(entry)
@@ -8844,7 +8844,7 @@ defmodule BrandoAdmin.Components.Form do
 
       # Before any callback, which can fail: the copy is over, and nobody comes back to it
       {:ok, entry} ->
-        if copy = socket.assigns.copy, do: SharedText.settle_copy(entry, copy.id)
+        if copy = socket.assigns.copy, do: SharedText.settle_copy(entry, user, copy.id)
         {:ok, entry}
 
       error ->

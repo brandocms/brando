@@ -71,11 +71,11 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   one replaces what there was when that was opened.
   """
   def note_copy(form_id, id, revision, params) do
-    with %{entry: %schema{} = entry, user: user} = member <- Process.get({__MODULE__, form_id}) do
+    with %{entry: %_{} = entry, user: user} = member <- Process.get({__MODULE__, form_id}) do
       session = EditSession.whereis(EditSession.ref_for(entry))
-      seen = if member.copy, do: EditSession.replaces(session, member.copy.id).seen, else: seen(member)
-      ref = EditSession.ref(schema, EditSession.copy_name(entry.id, user.id, id))
-      EditSession.note_copy(session, id, ref, Replaced.by(seen, revision, params, user))
+      copy = &EditSession.copy_ref(entry, user.id, &1)
+      seen = if member.copy, do: EditSession.replaces(session, copy.(member.copy.id)).seen, else: seen(member)
+      EditSession.note_copy(session, copy.(id), Replaced.by(seen, revision, params, user))
     end
 
     :ok
@@ -267,11 +267,12 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   @doc """
-  What the working copy `id` replaced goes from the entry's session, when the copy is
+  What `user`'s working copy `id` replaced goes from the entry's session, when the copy is
   written over the entry, and the session moves onto the rows there are. By operation, so
   more than once does no harm: nothing goes then, and what others have done since stays.
   """
-  def settle_copy(entry, id), do: EditSession.sync_saved(entry, {id, &Function.identity/1})
+  def settle_copy(entry, user, id),
+    do: EditSession.sync_saved(entry, {EditSession.copy_ref(entry, user.id, id), &Function.identity/1})
 
   @doc """
   The working copy the form `form_id` shows is over: it is saved, or a revision was

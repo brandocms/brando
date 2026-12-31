@@ -784,7 +784,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   back over what a colleague saves there. Whoever writes the entry tells its session and those of its
   copies (`EditSession.tell_copies/2`, a carry). A saved copy is over for every form that shows it
   (`EditSession.copy_over/1`), also when a revision is activated from it. What the copy replaces in
-  the entry's session is noted there under the copy's ID (`EditSession.note_copy/4`,
+  the entry's session is noted there by the copy's session (`EditSession.copy_ref/3`: the ID is
+  in an address anybody can follow, and gives each a copy of their own) (`EditSession.note_copy/3`,
   `EditSession.Replaced`), as the ids of those operations: a reload or another tab taking over has the
   same boundary, and a session that has died since took the note along, so nothing is replaced. Operations on what
   the revision says nothing of aren't replaced: a block field, a column of a block or of its rows,
@@ -792,7 +793,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   somebody whose save puts it back (`RefGuard.without_markup/1`). In a block, ref or variable it lacks they are, as
   the copy takes that out. When the copy is saved, or its revision activated,
   `EditSession.sync_saved/2` drops exactly those operations from the entry's session, by the
-  copy's ID (`SharedText.settle_copy/2`), and what others have done since stays, on the rows
+  copy's note (`SharedText.settle_copy/3`), and what others have done since stays, on the rows
   the copy wrote. It goes right after the write, before any callback, which can fail. What the
   save left in the copy is in drafts of the entry's from then on (`Drafts.Store.end_copy/2`). A
   synchronized translation's pending
