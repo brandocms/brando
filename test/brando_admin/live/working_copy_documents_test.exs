@@ -125,6 +125,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:bob, :save},
        {:ann, :restore}
      ]},
+    {:article, "what was typed in a block that a copy can't get back is in the draft",
+     [
+       {:ann, :revision, 2},
+       {:ann, :type, 2, :heard},
+       {:ann, :reload, :unnoticed},
+       {:ann, :offline, :noticed},
+       {:bob, :delete, 1},
+       {:bob, :save},
+       {:ann, :online}
+     ]},
     {:translation, "a copy whose old process is there has nothing new from the source",
      [{:ann, :revision, 1}, {:ann, :offline, :unnoticed}, {:ann, :online}]},
     {:translation, "a copy that comes back has nothing new from the source",
@@ -977,7 +987,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     case find(w, who, was, moves?, System.monotonic_time(:millisecond) + 5_000) do
       {:ok, of, shown} ->
         named(w, who, of)
-        w |> put_in([:shows, who], of) |> learnt(who, shown)
+        w |> put_in([:shows, who], of) |> lacks(of, shown) |> learnt(who, shown)
 
       {:error, of, shown} ->
         differs = if of, do: differs(w, who, was, of, shown)
@@ -992,6 +1002,14 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
             "which isn't #{inspect(of)}: #{inspect(differs)}\n  #{inspect(drafts)}"
         )
     end
+  end
+
+  # The blocks a copy could be without, and is
+  defp lacks(w, :entry, _shown), do: w
+
+  defp lacks(w, copy, shown) do
+    lacks = for {{:gone, name} = part, true} <- w.copies[copy].perhaps, value(shown, part), do: name
+    put_in(w.copies[copy][:lacks], lacks)
   end
 
   defp addressed(w, who) do
@@ -1125,7 +1143,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # Every text that is let go of by nobody is in a document that is shown, was stored, is
   # with the page that is offline, or in a draft
   defp accounted(w) do
-    documents = for of <- Enum.uniq([:entry | Map.values(w.shows)]), do: document(w, of)
+    documents =
+      for of <- Enum.uniq([:entry | Map.values(w.shows)]),
+          do: w |> document(of) |> Map.update!(:texts, &Map.drop(&1, w.copies[of][:lacks] || []))
 
     there =
       for document <- documents,
