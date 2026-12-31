@@ -3,3 +3,5 @@
 - What you type in a field while you are offline no longer replaces what a colleague has typed there meanwhile. Theirs stays, and a notice names the field and your colleague and puts yours in with one click.
 
 - What you typed in a new block just before the connection was lost goes in that block, and no longer in a copy next to it.
+
+- Saving no longer fails when you move a block into another, delete that one, undo it, and then type in the block you moved.

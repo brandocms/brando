@@ -1164,6 +1164,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
     end
 
+    # A session can begin with the deletion, which has the block's changes
+    test "are found when what it was put in was taken out, and is put back", c do
+      state = c.base |> apply!(c.move) |> apply!({:delete, "b"}) |> Ops.keep_rel_ids()
+      ref = {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}
+      state = state |> apply!({:restore, state.bins["b"]}) |> apply!({:set_field, "c", [ref, "image_id"], 1, nil})
+
+      assert {:ok, %{"refs" => [%{"id" => 7, "image_id" => 1}]}} = Ops.materialize_child(state, "c")
+    end
+
     # Without it the session lets go of a text that is being typed in
     test "are found for the text shared in one", c do
       cell_path = [{:at, "table_rows", {"id", 5}, [%{"id" => 5}]}, {:at, "vars", {"id", 9}, [%{"id" => 9}]}, "value"]

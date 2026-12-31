@@ -311,7 +311,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   Keep the row ids (`rel_ids`) of `uids` only, and of the blocks with a
-  diff.
+  diff, or with one in the bin of what was taken out.
 
   A diff names a block's rows by uid only when they were new, so only a
   block that has unsaved work, or had it when a save gave its rows ids,
@@ -328,7 +328,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     if opts[:rows] == :all do
       state
     else
-      keep = state.diffs |> Enum.reject(fn {_uid, diff} -> diff == %{} end) |> Enum.map(&elem(&1, 0)) |> Enum.concat(uids)
+      diffs = [state.diffs | Enum.map(state.bins, fn {_uid, bin} -> bin.diffs end)]
+      keep = Enum.concat(uids, for(diffs <- diffs, {uid, diff} <- diffs, diff != %{}, do: uid))
       %{state | rel_ids: Map.take(state.rel_ids, keep), row_order: Map.take(state.row_order, keep)}
     end
   end
