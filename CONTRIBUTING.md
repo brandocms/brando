@@ -126,8 +126,8 @@ script above says the change needs them, the compile on the oldest supported
 Elixir, the gates `mix check` runs, and the E2E suite when the change can
 affect it. Every push to `main` runs the gated suites whatever changed. The
 release pull request changes `mix.exs`, so it runs them too. The tests tagged
-`every_combination` run on Mondays, on `main`; the run's summary names those
-that failed.
+`every_combination` run on Mondays, on `main`, and on a pull request that
+changes their workflow; the run's summary names those that failed.
 
 Changelog fragments, translations and the admin UI's rules are in
 [changelog.d/README.md](changelog.d/README.md), [TRANSLATIONS.md](TRANSLATIONS.md)

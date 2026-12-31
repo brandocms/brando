@@ -4,6 +4,11 @@ on:
     # Mondays 03:23 UTC, before the coverage run.
     - cron: "23 3 * * 1"
   workflow_dispatch:
+  # GitHub starts the two above only from the default branch's copy of this
+  # file. A pull request that changes it runs it here.
+  pull_request:
+    paths:
+      - ".github/workflows/every-combination.yml"
 
 permissions:
   contents: read
@@ -11,8 +16,8 @@ permissions:
 jobs:
   # The tests tagged `every_combination: true`: more combinations of the
   # settings that others run with, which every other run leaves out
-  # (test/support/combinations.ex). A pull request that adds or changes such a
-  # test can start this on its branch.
+  # (test/support/combinations.ex). When you change such a test, run them with
+  # `mix test --include every_combination <files>`, or start this on the branch.
   combinations:
     name: Every combination
     runs-on: ubuntu-latest
