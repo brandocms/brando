@@ -123,7 +123,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
       had: had,
       mine: if(joiner.pending == [], do: %{}, else: Recovery.shown(joiner.held, joiner.loaded, uids)),
       saved_as: {Recovery.shown(then, joiner.loaded, uids), Recovery.shown(stored, rows, uids)},
-      saved: joiner.loaded |> Recovery.saved_parts(everything) |> with_rows(had),
+      saved: joiner.loaded |> Recovery.saved_parts(everything) |> with_added(everything, had),
       saved_now: Recovery.saved_parts(rows, authors),
       confirmed: confirmed,
       had?: had?,
@@ -135,16 +135,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     }
   end
 
-  # What an editor takes out of a list is told by the rows it had, saved or not
-  defp with_rows(saved, had) do
-    Map.new(saved, fn {uid, %{parts: parts} = block} ->
-      {uid, %{block | parts: Map.new(parts, fn {part, saved} -> {part, with_rows(saved, part, had[uid])} end)}}
-    end)
-  end
+  # What an editor takes out of a list is told by the rows it had: the saved ones, and
+  # those that were added since
+  defp with_added(saved, authors, had) do
+    Map.new(authors, fn {uid, marks} ->
+      %{parts: parts} = block = Map.get(saved, uid, %{module: nil, parts: %{}})
 
-  defp with_rows(saved, list, had) do
-    rows = rows_of(had, list)
-    if told_apart?(rows, list), do: %{saved | was: Enum.map(rows, &Ops.identity_only(&1, List.last(list)))}, else: saved
+      lists =
+        for {[_ | _] = list, _by} <- Authors.from_block(marks),
+            part = parts[list] || %{base: nil, was: nil, names: nil},
+            [_ | _] = added <- [had[uid] |> rows_of(list) |> without(part.was || [], List.last(list))],
+            told_apart?(added, list),
+            added = Enum.map(added, &Ops.identity_only(&1, List.last(list))),
+            into: %{},
+            do: {list, %{part | was: (part.was || []) ++ added}}
+
+      {uid, %{block | parts: Map.merge(parts, lists)}}
+    end)
   end
 
   # Whose the work is that is kept of what somebody took out
@@ -198,11 +205,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   defp here(part, uid, ctx) do
     if shown = ctx.shown[uid] do
-      had = List.wrap(diff(ctx.held, uid)["refs"]) ++ List.wrap((ctx.loaded[uid] || %{})["refs"])
-      refs = List.wrap(shown["refs"])
+      {had, refs} = refs(uid, ctx)
       parts = [part, lasting(part, ctx.loaded[uid]), of_name(part, had, refs)]
       Enum.find(parts, &(&1 != nil and rows_there?(&1, shown) and fits?(part, had, &1, refs)))
     end
+  end
+
+  # As this editor had them, and as they are
+  defp refs(uid, ctx) do
+    {List.wrap(diff(ctx.held, uid)["refs"]) ++ List.wrap((ctx.loaded[uid] || %{})["refs"]),
+     List.wrap(ctx.shown[uid]["refs"])}
   end
 
   defp of_name([{"refs", ref} | below], had, refs) do
@@ -300,11 +312,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     mine = for {part, operations} <- marks, operation = own(operations, ctx), into: %{}, do: {part, operation}
     new = for {part, _operation} <- mine, new?(part), into: %{}, do: {part, new(uid, part, mine[part], ctx)}
 
-    Map.new(mine, fn {part, operation} ->
-      along = Enum.find_value(new, fn {it, where} -> (it in [:inserted, part] or Authors.under?(part, it)) && where end)
-      {part, if(new?(part) or along, do: along, else: stays({uid, part}, operation, ctx))}
+    sorted =
+      Map.new(mine, fn {part, operation} ->
+        along = Enum.find_value(new, fn {it, where} -> (it in [:inserted, part] or Authors.under?(part, it)) && where end)
+        {part, if(new?(part) or along, do: along, else: stays({uid, part}, operation, ctx))}
+      end)
+
+    Map.new(sorted, fn {part, where} ->
+      {part, if(where == :in and of_another_kind?(uid, part, sorted, ctx), do: :late, else: where)}
     end)
   end
+
+  # What is in a ref's data brings its kind along, which is for who picked it to do
+  defp of_another_kind?(uid, [{"refs", _name} = ref, "data", "data" | _] = part, sorted, ctx) do
+    kind = [ref, "data", "type"]
+    there = if sorted[kind] != :in, do: here(kind, uid, ctx)
+    {had, refs} = refs(uid, ctx)
+    there != nil and not fits?(part, had, there, refs)
+  end
+
+  defp of_another_kind?(_uid, _part, _sorted, _ctx), do: false
 
   defp own(operations, ctx), do: Enum.find(operations, &(&1.author_id == ctx.author))
   defp new?(part), do: part == :inserted or (is_list(part) and is_tuple(List.last(part)))
@@ -493,7 +520,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   end
 
   # What somebody has done that goes with what is taken out: a block with all there is
-  # in it, and with the one it was in, or the rows a list is without
+  # in it, and with the one it was in, or the rows a list is without. Rows that can't be
+  # told apart are one value, and go for others.
   defp along(:removed, uid, ctx) do
     out = uid |> Stream.iterate(&ctx.then.parents[&1]) |> Enum.take_while(&(&1 != nil and not Ops.known?(ctx.held, &1)))
 
@@ -506,9 +534,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   defp along(part, uid, ctx) when is_list(part) do
     case Ops.fetch_part(diff(ctx.held, uid), part) do
-      {:ok, rows} ->
+      {:ok, _rows} ->
+        rows = rows_of(diff(ctx.held, uid), part)
+        kept = if told_apart?(rows, part), do: rows, else: []
         had = Enum.flat_map([ctx.loaded, ctx.had], &rows_of(&1[uid], part))
-        in_rows(part, Enum.reject(had, fn row -> Enum.any?(List.wrap(rows), &Ops.same_row?(&1, row)) end), uid, ctx)
+        in_rows(part, Enum.reject(had, fn row -> Enum.any?(kept, &Ops.same_row?(&1, row)) end), uid, ctx)
 
       :error ->
         []
@@ -590,7 +620,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   defp saved_since?({_uid, part}, _ctx) when is_atom(part), do: false
 
   defp saved_since?({uid, part}, %{saved: then, saved_now: now}) do
-    base = fn saved -> with %{parts: %{^part => %{base: base}}} <- saved[uid], do: base end
-    base.(then) != base.(now)
+    base = [uid, :parts, part, :base]
+    get_in(then, base) != get_in(now, base)
   end
 end

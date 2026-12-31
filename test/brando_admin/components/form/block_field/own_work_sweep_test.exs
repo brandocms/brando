@@ -2060,12 +2060,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # A value of a block and rows that are there in all three. In a slot, a change
   # brings along the kind of data it was made in. A block that was put in one the
-  # copy took out is a conflict of the session.
+  # copy took out is a conflict of the session, and one the copy put in a block that
+  # somebody has taken out since goes with that, as it does while both are open.
   defp comparable?(c, state, stored, {uid, address} = part) do
     parent = state.was[{uid, :parent}]
 
     Enum.all?([state.saved, state.was, stored], &has_rows?(&1, part)) and
-      (c.kind != :media or "data" not in address) and (parent == :root or there?(stored, parent))
+      (c.kind != :media or "data" not in address) and (parent == :root or there?(stored, parent)) and
+      Enum.all?(above(uid, stored), &there?(state.was, &1))
   end
 
   # A stored move gives a block new rows, and a change to one of two cells with

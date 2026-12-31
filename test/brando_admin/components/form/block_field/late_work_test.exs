@@ -8,6 +8,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Villain.Blocks.MediaBlock
+  alias Brando.Villain.Blocks.PictureBlock
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.LateWork
@@ -264,6 +266,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
     defp new_ref(uid, text),
       do: %{"uid" => uid, "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => text}}}
 
+    # As a slot for media is until somebody picks what goes in it
+    test "is left when somebody has another kind of data there, unless its editor picked that" do
+      slot = &%Ref{id: 1, uid: "r", name: "slot", data: &1}
+      media = %MediaBlock{type: "media", data: %MediaBlock.Data{}}
+      picture = %PictureBlock{type: "picture", data: %PictureBlock.Data{title: "Bob"}}
+      [loaded, saved] = for data <- [media, picture], do: [entry_block("a", 1, refs: [slot.(data)])]
+      held = Ops.from_entry_blocks(loaded)
+      in_data = ["block", {:at, "refs", {"id", 1}, []}, {:map, "data", %{}}]
+      kind = &{:set_field, "a", in_data ++ ["type"], &1, nil}
+      blocks = {:set_field, "a", in_data ++ ["data", "available_blocks"], ["picture"], nil}
+      title = {:set_field, "a", in_data ++ ["data", "title"], "Ann", nil}
+
+      for {now, rows} <- [{state(held, [{kind.("picture"), by(:bob, 1)}]), loaded}, {Ops.from_entry_blocks(saved), saved}] do
+        {after_it, left} = late(held, now, rows, pending: [blocks], loaded: loaded)
+        assert after_it == now
+        assert values(left) == %{"a" => ["picture"]}
+      end
+
+      {after_it, left} = late(held, held, loaded, pending: [kind.("picture"), title])
+      assert left == %{}
+      assert [%{"data" => %{"type" => "picture", "data" => %{"title" => "Ann"}}}] = shown(after_it, "a")["refs"]
+    end
+
     test "is left when what it was in is gone, or somebody has another ref of its name there" do
       rows = [
         entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}]),
@@ -344,16 +369,60 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert values(left) == %{"a" => "Carla"}
     end
 
-    # Two columns can have one key, and a moved block shows its rows without their ids
+    test "are without a saved one that its editor had taken out before the session was lost", c do
+      held = state(c.rows, [{c.list.(c.saved, tl(c.saved)), by(:ann, 1)}])
+      {after_it, left} = late(held, Ops.from_entry_blocks(c.rows), c.rows, began: [])
+      assert {names(after_it), left} == {[2], %{}}
+
+      typed =
+        {:set_field, "a", ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"id", 10}, []}, "value"], "Al",
+         nil}
+
+      {after_it, left} = late(held, state(c.rows, [{typed, by(:bob, 1)}]), c.rows, began: [])
+      assert names(after_it) == [1, 2]
+      assert %{"a" => %{"fields" => [%{"at" => ["table_rows"], "value" => [%{"id" => 2}]}]}} = left
+    end
+
+    test "are without the ones their editor has taken out of a new block that a save has stored", c do
+      cells = [%Var{id: 30, key: "name", type: :string, value: "Carol"}]
+      rows = c.rows ++ [entry_block("n", 2, table_rows: [%TableRow{id: 3, sync_uid: "new", vars: cells}])]
+      %{"table_rows" => [%{"vars" => [cell]} = row]} = Ops.block_params(List.last(rows).block)
+      row = %{row | "id" => nil, "vars" => [%{cell | "id" => nil}]}
+      insert = {:insert, "n", :end, %{"block" => %{"uid" => "n", "module_id" => 5, "table_rows" => [row]}}}
+      held = state(c.rows, [{insert, by(:ann, 1)}])
+      now = Ops.from_entry_blocks(rows)
+
+      for change <- [[], {:list, [row], []}], out = {:set_field, "n", ["block", "table_rows"], change, nil} do
+        {after_it, left} = late(held, now, rows, pending: [out], loaded: c.rows)
+        assert {shown(after_it, "n"), left} == {%{"table_rows" => []}, %{}}
+      end
+    end
+
     test "have the cell somebody has changed when an editor's change is to all of them", c do
       in_row = &["block", {:at, "table_rows", &1, []} | &2]
-      cell = in_row.({"id", 1}, [{:at, "vars", {"id", 11}, []}, "image_id"])
+      cell = &{:set_field, "a", in_row.({"id", 1}, [{:at, "vars", {"id", &1}, []}, &2]), &3, nil}
+      all = &{:set_field, "a", in_row.({"sync_uid", "r1"}, ["vars"]), &1, nil}
       cells = [%{"key" => "name", "value" => "Ann"}, %{"key" => "portrait"}]
-      pending = [{:set_field, "a", in_row.({"sync_uid", "r1"}, ["vars"]), cells, nil}]
-      now = state(c.both, [{{:set_field, "a", cell, 5, nil}, by(:bob, 2)}])
+      now = state(c.both, [{cell.(11, "image_id", 5), by(:bob, 2)}])
 
-      {after_it, %{}} = late(c.both, now, c.rows, pending: pending)
+      {after_it, %{}} = late(c.both, now, c.rows, pending: [all.(cells)])
       assert [%{"vars" => [%{"value" => "Ann"}, %{"image_id" => 5}]} | _] = shown(after_it, "a")["table_rows"]
+
+      # Two of one key are one value
+      vars = for {id, name} <- [{10, "Alice"}, {11, "Alicia"}], do: %Var{id: id, key: "name", type: :string, value: name}
+      rows = [entry_block("a", 1, table_rows: [%TableRow{id: 1, sync_uid: "r1", vars: vars}])]
+      now = state(rows, [{cell.(11, "value", "Bob"), by(:bob, 1)}])
+      pending = [all.(for name <- ["Ann", "Alicia"], do: %{"key" => "name", "value" => name})]
+
+      # Confirmed or not
+      for {held, opts} <- [
+            {Ops.from_entry_blocks(rows), [pending: pending]},
+            {state(rows, for(op <- pending, do: {op, by(:ann, 1)})), [began: []]}
+          ] do
+        {after_it, left} = late(held, now, rows, opts)
+        assert after_it == now
+        assert %{"a" => %{"fields" => [_ | _]}} = left
+      end
     end
 
     test "that a save wrote meanwhile stay, whatever is changed in the ones before", c do
