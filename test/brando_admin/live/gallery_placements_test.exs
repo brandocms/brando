@@ -167,7 +167,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     end
   end
 
-  for {[shared, mode], more?} <- combinations([[true, false], [:legacy, :groups]]) do
+  for {[shared, mode], more?} <- combinations([[true, false], [:groups, :legacy]]) do
     describe "shared typing #{shared}, #{mode}:" do
       @describetag shared: shared, mode: mode, every_combination: more?
 

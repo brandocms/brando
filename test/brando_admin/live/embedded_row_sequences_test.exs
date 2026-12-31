@@ -217,7 +217,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
 
-  for {[shared, mode], more?} <- combinations([[true, false], [:legacy, :groups]]) do
+  # Those with rights in groups are no superusers: shared typing asks for each field
+  for {[shared, mode], more?} <- combinations([[true, false], [:groups, :legacy]]) do
     describe "shared typing #{shared}, #{mode}:" do
       @describetag shared: shared, mode: mode, every_combination: more?
 

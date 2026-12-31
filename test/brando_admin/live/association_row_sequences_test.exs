@@ -256,7 +256,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     end
 
     # An editor's rights in groups are told list by list
-    for {[shared, mode], more?} <- combinations([[true, false], [:legacy, :groups]]) do
+    for {[shared, mode], more?} <- combinations([[true, false], [:groups, :legacy]]) do
       @tag shared: shared, mode: mode, every_combination: more?
       test "picks in a list and in a row, and a new guide, reach the other editor and are stored once, #{mode} (shared: #{shared})",
            c do
