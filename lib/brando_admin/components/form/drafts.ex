@@ -667,7 +667,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp put_away(edit), do: {edit.address, :erlang.phash2(edit.value)}
 
   defp settle_saved(socket, draft) do
-    case Enum.split_with(draft.edits, &DraftOffer.saved_already?(socket, &1)) do
+    case DraftOffer.split_saved(socket, draft) do
       {[], _edits} ->
         draft
 
@@ -675,6 +675,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         Drafts.settle(draft, saved)
         %{draft | edits: edits}
     end
+  rescue
+    # What can't be compared stays on offer
+    error ->
+      Logger.error("A recovery copy can't be compared with its entry: #{inspect(error.__struct__)}")
+      draft
   end
 
   # What a copy of the saved entry would hold. A copy like it is no choice.

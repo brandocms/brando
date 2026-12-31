@@ -114,27 +114,39 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
-  @doc "Whether a save has stored the edit: it left its mark, ended before it could say so, and the entry has the value."
-  @spec saved_already?(Phoenix.LiveView.Socket.t(), struct()) :: boolean()
-  def saved_already?(
-        %{assigns: %{entry: entry} = assigns},
-        %{possibly_saved: true, address: ["blocks", field, uid]} = edit
-      ) do
-    rows = Map.get(entry, block_assoc(entry.__struct__, field))
+  @doc """
+  The edits of `draft` that have nothing the entry doesn't have as it is saved, and the
+  rest: a save stored them and ended before it could say so, or a colleague has saved the
+  same. Those of a working copy are over its revision, and only a save says so of them.
+  """
+  @spec split_saved(Phoenix.LiveView.Socket.t(), struct()) :: {[struct()], [struct()]}
+  def split_saved(%{assigns: %{entry: %{id: id}}}, %{review_only: review_only?, edits: edits})
+      when is_nil(id) or review_only?,
+      do: {[], edits}
 
-    entry.id != nil and assigns[:blocks_ready?] == true and is_list(rows) and
-      BlockField.Recovery.restore(%{uid => edit.value}, rows, Ops.from_entry_blocks(rows)) == {[], []}
+  def split_saved(socket, %{copy_id: copy, edits: edits, payload: payload}) do
+    looked_at = if copy, do: Enum.filter(edits, & &1.possibly_saved), else: edits
+    saved = saved_blocks(socket, looked_at) ++ UnsavedRows.saved(socket, looked_at, payload)
+    Enum.split_with(edits, &(&1 in looked_at and (&1.address in saved or field_saved?(socket, &1))))
   end
 
-  def saved_already?(%{assigns: %{entry: %{id: id} = entry}}, %{possibly_saved: true, address: address} = edit)
-      when not is_nil(id) do
+  defp field_saved?(%{assigns: %{entry: entry}}, %{address: address} = edit) do
     case saved_value(entry, address) do
       {:ok, saved} -> Recovery.checksum(saved) == Recovery.checksum(edited_value(edit))
       :error -> false
     end
   end
 
-  def saved_already?(_socket, _edit), do: false
+  # All of a field's at once: a block can be in one that another edit is of
+  defp saved_blocks(%{assigns: %{entry: %schema{} = entry} = assigns}, edits) do
+    for {field, edits} <- edits |> Enum.filter(&(hd(&1.address) == "blocks")) |> Enum.group_by(&Enum.at(&1.address, 1)),
+        assigns[:blocks_ready?] == true,
+        rows = Map.get(entry, block_assoc(schema, field)),
+        is_list(rows),
+        values = for(%{address: ["blocks", _field, uid], value: value} <- edits, into: %{}, do: {uid, value}),
+        uid <- BlockField.Recovery.saved(values, rows),
+        do: ["blocks", field, uid]
+  end
 
   defp edited_value(%{address: [field], value: value}), do: value[field]
   defp edited_value(%{address: [field, language], value: value}), do: (value[field] || %{})[language]

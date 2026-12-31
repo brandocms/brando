@@ -3,3 +3,11 @@
 - A dragged row of a table, a selection or a block's gallery is always moved, also when that is the order it had before a colleague moved one.
 
 - An image or a video that a colleague adds to a block's gallery shows for you too once it is processed, and not only after a reload.
+
+- What you set back to what is saved in a block is no longer offered as unsaved work: a text, the order of a table or a gallery, a block you moved and put back.
+
+- An edit that the entry has already is no longer offered to you, whether a save stored it just before the server stopped or a colleague saved the same.
+
+- A row that you added to an entry and dragged is no longer offered again after a lost connection, when it is back in its place.
+
+- Restoring a recovery copy no longer adds a picture to a block's gallery a second time when it has been saved since.

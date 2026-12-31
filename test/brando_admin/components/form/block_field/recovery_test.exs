@@ -102,6 +102,47 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   @two {2, "r2", "Two"}
   @new {nil, "new", "New"}
 
+  # A colleague has it back too (`Ops`), and there is nothing to save
+  describe "what is set back to what is saved" do
+    test "is nothing to store: a value, the order of a list and a block's place" do
+      rows = [entry_block("a", 1, description: "Old", table_rows: [row(@one), row(@two)]), entry_block("b", 2)]
+      description = &{:set_field, "a", ["block", "description"], &1, nil}
+
+      there_and_back = [
+        {description.("New"), description.("Old")},
+        {list([@one, @two], [@two, @one]), list([@two, @one], [@one, @two])},
+        {{:move, "a", 1}, {:move, "a", 0}}
+      ]
+
+      for {there, back} <- there_and_back, by <- [@ann, @bob] do
+        away = state(rows, [{there, by(@ann)}])
+        assert %{"a" => _} = stored(rows, away, @ann)
+        state = apply_all(away, [{back, by(by, 2)}])
+        assert {stored(rows, state, @ann), stored(rows, state, @bob)} == {%{}, %{}}
+      end
+    end
+
+    test "leaves what else is changed in the block" do
+      rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old lead"}]))]
+
+      typed =
+        for {{key, value}, n} <- Enum.with_index([{"title", "New"}, {"lead", "New"}, {"title", "Old"}]),
+            do: {set_var("a", key, value), by(@ann, n)}
+
+      assert %{"a" => %{"fields" => [%{"at" => at, "value" => "New"}]}} = stored(rows, state(rows, typed), @ann)
+      assert [["vars", _, _], "value"] = at
+    end
+
+    # Where it was, with a colleague's new block before it, is a place among those
+    test "is a place still, beside a new block" do
+      rows = [entry_block("a", 1), entry_block("b", 2)]
+      new = {{:insert, "n", 1, %{"block" => %{"uid" => "n"}}}, by(@bob)}
+      state = state(rows, [new, {{:move, "b", 0}, by(@ann)}, {{:move, "b", 2}, by(@ann, 2)}])
+      assert state.order == ~w(a n b)
+      assert %{"b" => %{"place" => %{"after" => ["n", "a"]}}} = stored(rows, state, @ann)
+    end
+  end
+
   describe "fields of a saved block" do
     test "each account's own, with the value they changed" do
       rows = [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old lead"}]))]
@@ -858,6 +899,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
       {:ok, op} = Ops.field_op(before, after_it, "a")
       op
+    end
+
+    # A save can have stored a picture and ended before anything could say so
+    test "one that has been saved since is there once, and is nothing the block lacks", c do
+      [first, second] = c.gallery.gallery_objects
+      new = object(nil, 50, "New")
+      now = %{c.gallery | gallery_objects: [new, first, second]}
+      state = state(c.rows, [{pictures(c.rows, c.gallery, now), by(@ann)}])
+      values = stored(c.rows, state, @ann)
+
+      saved = [
+        %{
+          hd(c.rows).block
+          | refs: [%{hd(hd(c.rows).block.refs) | gallery: %{now | gallery_objects: [%{new | id: 7}, first, second]}}]
+        }
+      ]
+
+      saved = for block <- saved, do: %{hd(c.rows) | block: block}
+      assert Recovery.saved(values, c.rows) == []
+      assert Recovery.saved(values, saved) == ["a"]
+      {again, []} = again(values, saved)
+      {:ok, params} = Ops.materialize_root(again, "a")
+      refs = params["block"]["refs"] || [%{}]
+      assert for(object <- hd(refs)["gallery"]["gallery_objects"] || [], do: to_string(object["id"])) in [[], ~w(7 3 4)]
     end
 
     defp shown(state) do

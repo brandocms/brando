@@ -710,7 +710,11 @@ defmodule Brando.EditSession.Flush do
     for {field, %{state: state, base: base}} <- session.data.fields, reduce: entry do
       work ->
         streams = fn uid -> Map.get(session.recovery.streams, {field, uid}, %{}) end
-        blocks = BlockField.Recovery.work(field, state, base, Map.get(session.recovery.saved, field, %{}), streams)
+
+        saved = Map.get(session.recovery.saved, field, %{})
+        # What the entry has is something else than what the revision of a working copy had
+        opts = [streams: streams, set_back: session.recovery.copy != nil]
+        blocks = BlockField.Recovery.work(field, state, base, saved, opts)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end
   end

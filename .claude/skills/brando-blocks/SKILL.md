@@ -898,6 +898,11 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   (`Settlement.complete/1`) is stored beside the one there was, never over it, and the form says
   that its work is not kept. Work whose block, or the parent it was put
   in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).
+- **What is as it is saved is no work** (`BlockField.Recovery.work/5`): a value that is set back,
+  a list in its old order, a block between its old neighbours. Others see it as any edit; it is
+  only nothing to store. `LateWork` asks for it all the same (`set_back: true`): where a colleague
+  has something else by then, it is what this editor meant. When offers are looked at,
+  `DraftOffer.split_saved/2` takes out of a draft what the entry has by now.
 - **What goes in one account's draft is told leaf by leaf** (`BlockField.Recovery`), never by
   the op or the block it is in: nothing else may decide what of the unsaved work somebody gets to
   see. What is somebody else's comes along only where the account's own needs it: what says which

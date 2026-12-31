@@ -549,7 +549,7 @@ defmodule Brando.EditSession.Recovery do
 
     for {{:entry, key}, %{operation: operation} = field} <- fields,
         Text.pending?(field) and changed?(field),
-        author <- authors(key, field, operation),
+        author <- authors(rows, key, field, operation),
         not went_along?(rows, key, author),
         reduce: %{} do
       work ->
@@ -562,12 +562,20 @@ defmodule Brando.EditSession.Recovery do
   # An input that is still empty says so with an empty text
   defp changed?(%{value: value, initial: initial}), do: value != initial and {value, initial} != {"", nil}
 
-  # An order is stored by who moved which row. Where an added row goes is
-  # said by the row.
-  defp authors({:order, _, _, _}, field, _operation), do: (field[:moved] || %{}) |> Map.values() |> Enum.uniq() |> known()
+  # An order is stored by who moved which row
+  defp authors(rows, {:order, list, _, _}, field, _operation),
+    do: rows |> moved(list, field) |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> known()
 
-  defp authors(_key, field, operation),
+  defp authors(_rows, _key, field, operation),
     do: known([operation.author_id | Map.keys(field[:contributors] || %{})])
+
+  # Where a row goes that its author has added is said by the row
+  defp moved(rows, list, field) do
+    for {row, author} <- field[:moved] || %{}, not added_by?(rows[Rows.member(list, row)], author), do: {row, author}
+  end
+
+  defp added_by?(%{operation: %{author_id: author}} = row, author), do: Text.pending?(row)
+  defp added_by?(_row, _author), do: false
 
   defp known(authors), do: Enum.reject(authors, &is_nil/1)
 
@@ -632,7 +640,7 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp value(rows, {:order, list, _, _}, field, author) do
-    moves = for {row, ^author} <- field[:moved] || %{}, do: row
+    moves = for {row, ^author} <- moved(rows, list, field), do: row
 
     placed =
       for row <- List.wrap(field.value), row in moves do

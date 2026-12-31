@@ -42,6 +42,21 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   defp another_editors?(%{pending?: true} = held, user_id), do: not Entry.authored?(held, user_id)
   defp another_editors?(_, _), do: false
 
+  @doc "The addresses of `edits` that have nothing the rows don't have as they are saved."
+  def saved(socket, edits, payload) do
+    %{rows: %{"own" => own} = work} = EditSession.Recovery.given(edits, payload)
+
+    if own == [] or EntryRows.lists(socket) == %{} do
+      []
+    else
+      ctx = socket |> EntryRows.context() |> Recovery.naming(work)
+      {saved, lacking} = Enum.split_with(own, &Recovery.saved?(ctx, &1))
+      Enum.uniq(addresses(saved)) -- addresses(lacking)
+    end
+  end
+
+  defp addresses(operations), do: for(%{"address" => address} <- operations, do: address)
+
   @doc "`work` from a draft, with the values whose row the entry doesn't have marked `\"loose\"`."
   def marked(socket, work, opts) do
     if EntryRows.lists(socket) == %{} or work["own"] == [] do

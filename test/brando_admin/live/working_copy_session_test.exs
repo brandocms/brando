@@ -413,7 +413,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       page_returns(a, html, "article_form", [])
       assert form_assigns(a).working_copy == nil
       assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
-      assert c.ann |> drafts() |> Enum.map(& &1.copy_id) |> Enum.uniq() == [nil]
+      # What was stored of the copy is in the entry now
+      assert drafts(c.ann) == []
 
       # What it replaced goes now, and Bob doesn't save it over the copy
       for view <- [a, c.b],
@@ -426,6 +427,24 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       save(c.b)
       assert hd(stored(c.article)) == {"one", nil, "<p>one</p>"}
       assert Repo.reload!(c.article).title == "Blocks"
+    end
+
+    # What the entry has is something else than what the revision had
+    test "and what is typed in it is its work also when the entry has the same", c do
+      opened(c)
+      type(c.a, "one", "<p>Moved on</p>")
+      assert hd(stored(c.article)) == {"one", nil, "<p>Moved on</p>"}
+
+      typed = fn ->
+        for %{copy_id: id} = draft when id != nil <- drafts(c.ann),
+            %{address: ["blocks", _, "one"], value: value} <- draft.edits,
+            do: hd(value["fields"])["value"]
+      end
+
+      assert typed.() == ["<p>Moved on</p>"]
+      kill_live(c.a)
+      settle(in_tab(c))
+      assert typed.() == ["<p>Moved on</p>"]
     end
 
     # The session was gone, or too busy to answer, when the form joined or saves
