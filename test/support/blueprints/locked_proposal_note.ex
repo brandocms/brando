@@ -2,7 +2,8 @@
 # and required `slug` are locked for anyone but a superuser in every form, the
 # last three with a default or a source (Proposals.LockedFieldsTest), on the
 # `synctest_articles` table. Its identifier shows the two required ones, so a draft
-# needs them too. In its quotes `credit` and `anchor` are locked the same way.
+# needs them too. In its quotes `credit` and `anchor` are locked the same way, and
+# `note`, which shows for one text only, and `tags`, a list.
 defmodule Brando.LockedProposalTest.Note do
   @moduledoc false
   use Brando.Blueprint,
@@ -61,6 +62,11 @@ defmodule Brando.LockedProposalTest.Note do
             input :text, :text
             input :credit, :text, readonly: :unless_superuser, default: "Desk"
             input :anchor, :slug, source: :text, readonly: :unless_superuser
+            input :note, :text, show_if: {:text, "Noted"}, readonly: :unless_superuser
+
+            input :tags, :multi_select,
+              options: [%{label: "News", value: "news"}, %{label: "Sport", value: "sport"}],
+              disabled: :unless_superuser
           end
         end
       end
@@ -86,6 +92,8 @@ defmodule Brando.LockedProposalTest.Quote do
     attribute :text, :string
     attribute :credit, :string
     attribute :anchor, :string
+    attribute :note, :string
+    attribute :tags, {:array, :string}
   end
 end
 

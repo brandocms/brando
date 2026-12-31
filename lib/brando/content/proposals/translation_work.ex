@@ -141,7 +141,14 @@ defmodule Brando.Content.Proposals.TranslationWork do
     end)
   end
 
-  defp unit_field(unit), do: unit.key |> String.split("/", parts: 2) |> hd()
+  # An input is locked in all of its rows or in none
+  defp unit_field(unit) do
+    case String.split(unit.key, "/") do
+      ["entry_" <> _ = field | _] -> field
+      [relation, _row, input] -> "#{relation}//#{input}"
+      [field | _] -> field
+    end
+  end
 
   defp locked_unit(unit) do
     unit

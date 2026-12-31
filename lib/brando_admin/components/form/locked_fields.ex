@@ -25,8 +25,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   A writer past the form (a transfer bundle, a stored revision) holds the same
   fields for anyone but a superuser (`held_keys/2`, `hold/3`). A stored revision
-  holds the locked inputs of the entry's rows too (`hold_rows/4`), and a content
-  proposal that sets one is refused (`written_rows/4`).
+  holds the locked inputs of the entry's rows too (`hold_rows/5`), and a content
+  proposal that sets one is refused (`written_rows/4`), and its added rows are held.
 
   A locked `:slug` input whose value is empty is filled in from its source
   on the server (`derive_slugs/5`), as the browser's Slug hook fills in an
@@ -189,15 +189,18 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   @doc """
-  Atom-keyed `params` for `entry`, a stored version's, with the locked inputs of
+  `params` for `entry`, those of a writer past the form, with the locked inputs of
   its rows as a save by anyone but a superuser gives them (`lock_row_params/5`).
   Which those are goes by `form` as in `held_keys/2`. A row changed here has
-  string keys.
+  string keys. With `added: true` only the rows that `entry` doesn't have.
   """
-  @spec hold_rows(map(), module(), struct() | nil, struct()) :: map()
-  def hold_rows(params, schema, form, entry) do
-    for %{subform: %{name: name}} = locked <- held_subforms(schema, form), is_map_key(params, name), reduce: params do
-      params -> Map.update!(params, name, &(&1 |> string_keys() |> lock_params(locked, entry)))
+  @spec hold_rows(map(), module(), struct() | nil, struct(), keyword()) :: map()
+  def hold_rows(params, schema, form, entry, opts \\ []) do
+    for %{subform: %{name: name}} = locked <- held_subforms(schema, form),
+        key <- [name, to_string(name)],
+        is_map_key(params, key),
+        reduce: params do
+      params -> Map.update!(params, key, &(&1 |> string_keys() |> lock_params(locked, entry, opts)))
     end
   end
 
@@ -205,8 +208,16 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   @spec held_relations(module()) :: [String.t()]
   def held_relations(schema), do: for(%{subform: %{name: name}} <- held_subforms(schema, nil), do: to_string(name))
 
+  @doc "The inputs that `hold_rows/5` holds without a form, each with its relation."
+  @spec held_in_rows(module()) :: [{String.t(), String.t()}]
+  def held_in_rows(schema) do
+    for %{subform: %{name: name}, locked: inputs} <- held_subforms(schema, nil),
+        input <- inputs,
+        do: {to_string(name), to_string(input.name)}
+  end
+
   @doc """
-  The locked inputs of `entry`'s rows, those `hold_rows/4` holds, that `params`
+  The locked inputs of `entry`'s rows, those `hold_rows/5` holds, that `params`
   give a value of their own, as `"quotes.credit"`: one a stored row does not
   have, and that a save by anyone but a superuser would not give the row either.
   """
@@ -248,7 +259,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   @doc """
   Whether `changeset`, one of a writer past `form`, has an error on what it holds
-  for anyone but a superuser (`held_keys/2`, `hold_rows/4`), who can't correct it.
+  for anyone but a superuser (`held_keys/2`, `hold_rows/5`), who can't correct it.
   """
   @spec refuses_held?(Changeset.t(), module(), struct() | nil) :: boolean()
   def refuses_held?(%Changeset{} = changeset, schema, form) do
@@ -394,9 +405,15 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  defp lock_params(rows, locked, entry) when is_map(rows) or is_list(rows) do
+  defp lock_params(rows, locked, entry, opts \\ [])
+
+  defp lock_params(rows, locked, entry, opts) when is_map(rows) or is_list(rows) do
     stored = stored_row(locked, entry)
-    lock = fn row -> if is_map(row), do: lock_param_row(row, stored.(row), locked, entry), else: row end
+
+    lock = fn row ->
+      is = if is_map(row), do: stored.(row)
+      if is_map(row) and not (is != nil and opts[:added] == true), do: lock_param_row(row, is, locked, entry), else: row
+    end
 
     cond do
       locked.kind == :one -> lock.(rows)
@@ -405,7 +422,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  defp lock_params(rows, _locked, _entry), do: rows
+  defp lock_params(rows, _locked, _entry, _opts), do: rows
 
   # Finds the row of `entry` the cast will update from a row's params, as
   # `lock_subform/3` reads it

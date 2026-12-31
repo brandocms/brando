@@ -265,8 +265,8 @@ msgstr "Det finnes en nyere versjon av forslaget. Se gjennom den i stedet."
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
-msgid "A proposal cannot change %{name}."
-msgstr "Et forslag kan ikke endre %{name}."
+msgid "A proposal cannot change %{name}. Prepare it again without that text."
+msgstr "Et forslag kan ikke endre %{name}. Lag det på nytt uten den teksten."
 
 #: lib/brando/content/proposals/codec.ex
 #, elixir-autogen, elixir-format
