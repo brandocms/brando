@@ -41,7 +41,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     for %{address: [first | _] = address, value: value} <- edits,
         first not in ["blocks", "working_copy"],
         module = if(first == "rows", do: EntryRows, else: SharedText),
-        first != "rows" or EntryRows.register(socket, address) != nil,
+        first != "rows" or (match?(["rows", "leaf" | _], address) and EntryRows.register(socket, address) != nil),
         {by} <- [{module.author(socket, address)}],
         by != user.id and not module.holds?(socket, address, typed(address, value)),
         do: %{address: address, label: label(socket, address, labels), place: nil, by: by, to: input(socket, address)}

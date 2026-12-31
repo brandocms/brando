@@ -131,7 +131,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp shown(_socket, nil), do: nil
 
   # What the notice says: whose they are, if they are all of one who is here
-  defp notice(socket, draft) do
+  defp notice(socket, %{watched: watched} = draft) when watched != %{} do
     items =
       for %{over?: true, dismissed_at: nil, id: id} <- draft.offers,
           {_field, items} <- Enum.sort_by(draft.over[id] || %{}, &(elem(&1, 0) != :fields)),
@@ -141,6 +141,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     names = for item <- items, uniq: true, do: name(socket, item.by)
     if items != [], do: %{items: items, name: if(match?([_], names), do: hd(names))}
   end
+
+  defp notice(_socket, _draft), do: nil
 
   defp name(_socket, nil), do: nil
 
