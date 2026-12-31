@@ -72,10 +72,7 @@ defmodule BrandoAdmin.SubformRelationTest do
     [a, b, c] = article |> Repo.preload(:items) |> Map.get(:items) |> Enum.sort_by(& &1.label)
     view = open(%{ctx | article: article})
 
-    view
-    |> with_target(cid_of(view, ~s(input[name="article[items][1][label]"])))
-    |> render_click("remove_subentry", %{"key" => "id-#{b.id}"})
-
+    remove_row(view, 1)
     assert row_labels(render(view)) == ["A", "C"]
 
     assert %Ecto.Changeset{action: :replace} =
@@ -113,6 +110,12 @@ defmodule BrandoAdmin.SubformRelationTest do
     assert Enum.map(saved, &{&1.id, &1.cover_id}) == [{a.id, nil}, {c.id, ctx.image.id}]
     refute Repo.get(ArticleItem, b.id)
   end
+
+  defp remove_row(view, place),
+    do:
+      view
+      |> element(@form)
+      |> render_change(view |> render() |> form_params(@form) |> FormRows.remove(["article", "items"], place))
 
   defp row_labels(html) do
     html
@@ -259,9 +262,7 @@ defmodule BrandoAdmin.SubformRelationTest do
 
     view = open(ctx)
 
-    view
-    |> with_target(cid_of(view, ~s(input[name="article[items][0][label]"])))
-    |> render_hook("remove_subentry", %{"key" => "id-#{ctx.item.id}"})
+    remove_row(view, 0)
 
     # The row's components stay its own
     settle(view)
@@ -399,19 +400,43 @@ defmodule BrandoAdmin.SubformRelationTest do
         edit_image: %{id: ctx.image.id, path: [:items, 1], field: :cover, relation_field: nil, image: ctx.image}
       )
 
-      view
-      |> with_target(cid_of(view, "#article_form-el"))
-      |> render_hook("image_editor_save", %{"mode" => "new_copy", "focal_x" => 40, "focal_y" => 60})
-
-      view
-      |> file_input(@form, :image_editor_upload, [%{name: "copy.jpg", content: File.read!(@sample), type: "image/jpeg"}])
-      |> render_upload("copy.jpg")
-
-      copy = Brando.Images.Image |> Ecto.Query.last(:id) |> Repo.one!()
+      start_copy(view)
+      copy = upload_copy(view)
       assert copy.id != ctx.image.id
 
       assert [b, c] = form_rows(view)
       assert {Ecto.Changeset.get_field(b, :cover_id), Ecto.Changeset.get_field(c, :cover_id)} == {nil, copy.id}
+    end
+
+    # As when a revision without the row is opened, and left again
+    test "the image editor's new copy goes on a row that was gone for a moment", ctx do
+      ctx.c |> Ecto.Changeset.change(cover_id: ctx.image.id) |> Repo.update!()
+      view = open(ctx)
+      edit = %{id: ctx.image.id, path: [:items, 2], field: :cover, relation_field: nil, image: ctx.image}
+      send_form(view, action: :update_edit_image, edit_image: Map.put(edit, :row_key, "id-#{ctx.c.id}"))
+      start_copy(view)
+
+      entry = form_assigns(view).entry
+      send_form(view, action: :update_entry, updated_entry: %{entry | items: Enum.take(entry.items, 2)})
+      assert length(FormRows.rows(form_params(render(view), @form)["article"], "items")) == 2
+      send_form(view, action: :update_entry, updated_entry: entry)
+
+      copy = upload_copy(view)
+      assert cover_ids(render(view)) == ["", "", to_string(copy.id)]
+    end
+
+    defp start_copy(view) do
+      view
+      |> with_target(cid_of(view, "#article_form-el"))
+      |> render_hook("image_editor_save", %{"mode" => "new_copy", "focal_x" => 40, "focal_y" => 60})
+    end
+
+    defp upload_copy(view) do
+      view
+      |> file_input(@form, :image_editor_upload, [%{name: "copy.jpg", content: File.read!(@sample), type: "image/jpeg"}])
+      |> render_upload("copy.jpg")
+
+      Brando.Images.Image |> Ecto.Query.last(:id) |> Repo.one!()
     end
 
     # The form right after the delivery, and after the browser's `validate`
@@ -509,10 +534,7 @@ defmodule BrandoAdmin.SubformRelationTest do
       Brando.endpoint().subscribe("user:#{ctx.current_user.id}")
       view = open(ctx)
 
-      view
-      |> with_target(cid_of(view, ~s(input[name="article[items][1][label]"])))
-      |> render_click("remove_subentry", %{"key" => "id-#{ctx.b.id}"})
-
+      remove_row(view, 1)
       assert row_labels(render(view)) == ["A", "C"]
 
       deliver_upload(view, [:items, 1], ctx.image, "id-#{ctx.b.id}")

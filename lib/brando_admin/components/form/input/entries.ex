@@ -768,11 +768,4 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
 
     assoc_identifiers ++ [new_assoc_identifier]
   end
-
-  def remove_identifier(assoc_identifiers, identifier_id) do
-    Enum.reject(
-      assoc_identifiers,
-      &(Changeset.get_field(&1, :identifier_id) == identifier_id)
-    )
-  end
 end

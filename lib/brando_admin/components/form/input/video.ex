@@ -19,7 +19,6 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
     {:ok,
      socket
      |> assign_new(:opts, fn -> [] end)
-     |> assign_new(:previous_video_id, fn -> nil end)
      |> assign_new(:label, fn -> nil end)
      |> assign_new(:instructions, fn -> nil end)
      |> assign_new(:path, fn -> [] end)

@@ -74,8 +74,6 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:container_not_found, false)
     |> assign(:fragment_not_found, false)
     |> assign(:module_not_found, false)
-    |> assign(:entry_template, nil)
-    |> assign(:initial_render, false)
     |> assign(:children_forms, %{})
     |> assign(:source, nil)
     |> assign(:live_preview_active?, false)
@@ -1273,7 +1271,6 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_new(:module_datasource_module_label, fn -> nil end)
     |> assign_new(:module_datasource_type, fn -> nil end)
     |> assign_new(:module_datasource_query, fn -> nil end)
-    |> assign_new(:entry_template, fn -> nil end)
   end
 
   def maybe_assign_module(%{assigns: %{module_id: module_id}} = socket) do
@@ -1303,7 +1300,6 @@ defmodule BrandoAdmin.Components.Form.Block do
         |> assign_new(:module_datasource_module_label, fn -> module_datasource_module end)
         |> assign_new(:module_datasource_type, fn -> module.datasource_type end)
         |> assign_new(:module_datasource_query, fn -> module.datasource_query end)
-        |> assign_new(:entry_template, fn -> module.entry_template end)
         |> maybe_register_block_wanting_entry()
     end
   end
@@ -2241,7 +2237,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   ref's or a variable's change goes to its block first (`commit_ref_data/2`),
   one message more than `send_to_block_field/2` takes. Shared text being typed
   and a colleague's change reach the edit session first. So the message goes
-  through the LiveView, as a save's does (`Form.collect_entry/3`), once the
+  through the LiveView, as a save's does (`Form.ask_for_rows/4`), once the
   session has answered: it has then sent what it handled. Everything that
   copies or removes a block goes this way, so a block copied and then deleted
   is copied.

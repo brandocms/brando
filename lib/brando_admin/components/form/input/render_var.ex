@@ -25,6 +25,9 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   # prop var, :any
   # prop render, :atom, values: [:all, :content, :config], default: :all
   # prop edit, :boolean, default: false
+  # prop list, :form_field — with `edit` in an entry's form, the list the
+  #   variable is a row of, where "Add option" adds one. Else `target` gets
+  #   the event, or the LiveView
 
   # data should_render?, :boolean
   # data label, :string
@@ -468,6 +471,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
     # which finds the row by its key (`Block.Render.table/1`)
     |> assign(:upload_component_id, Map.get(assigns, :upload_component_id) || assigns.id)
     |> assign(:target, Map.get(assigns, :target, nil))
+    |> assign_new(:list, fn -> nil end)
     |> assign(:should_render?, should_render?(Map.get(assigns, :render, :all), placement))
     # Blank, not just nil: after a validate round trip the id comes back as the
     # "" this component's own hidden input submitted. See `Render.carried_var/1`,
@@ -945,19 +949,19 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                         />
                         <Input.toggle field={@var[:link_allow_custom_text]} label={gettext("Allow setting custom link text")} />
                       <% :select -> %>
-                        <div
-                          phx-hook="Brando.SortableEmbeds"
-                          id={"#{@var.id}-variable-options"}
-                          data-target={@myself}
-                          data-sortable-id={"sortable-#{@var.id}-variable-options"}
-                          data-sortable-handle=".sort-handle"
-                          data-sortable-selector=".input-group"
+                        <Primitives.field_base
+                          field={@var[:options]}
+                          label={gettext("Options")}
+                          left_justify_meta
+                          skip_presence
                         >
-                          <Primitives.field_base
-                            field={@var[:options]}
-                            label={gettext("Options")}
-                            left_justify_meta
-                            skip_presence
+                          <%!-- Sortable moves only what is directly in its element --%>
+                          <div
+                            phx-hook="Brando.SortableInputsFor"
+                            id={"#{@var.id}-variable-options"}
+                            data-sortable-id={"sortable-#{@var.id}-variable-options"}
+                            data-sortable-handle=".sort-handle"
+                            data-sortable-selector=".input-group"
                           >
                             <.inputs_for :let={opt} field={@var[:options]}>
                               <input
@@ -966,9 +970,6 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                                 name={opt[:_key].name}
                                 value={SubformHelpers.new_row_key(opt)}
                               />
-                              <%!-- `.input-group` is the hook's sortable selector and
-                                `.sort-handle` the handle it looks for — there was
-                                no handle, so options could not be reordered. --%>
                               <div
                                 class="input-group variable-option draggable drag-item"
                                 {SubformHelpers.row_attrs(opt, @var[:options])}
@@ -1004,17 +1005,19 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                                 </button>
                               </div>
                             </.inputs_for>
+                          </div>
 
-                            <button
-                              type="button"
-                              class="btn"
-                              phx-click={JS.push("add_select_var_option", value: %{var_key: @key}, target: @target)}
-                            >
-                              <.icon name="plus" />
-                              {gettext("Add option")}
-                            </button>
-                          </Primitives.field_base>
-                        </div>
+                          <button
+                            type="button"
+                            class="btn"
+                            phx-click={
+                              JS.push("add_select_var_option", value: %{var_key: @key}, target: @target || (@list && @myself))
+                            }
+                          >
+                            <.icon name="plus" />
+                            {gettext("Add option")}
+                          </button>
+                        </Primitives.field_base>
                     <% end %>
                   </section>
                 </:section>
@@ -1972,6 +1975,14 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   defp gallery_objects(_), do: []
 
   def handle_event("focus", _, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("add_select_var_option", _, %{assigns: %{list: list, var: var}} = socket) do
+    %{data: %schema{}} = changeset = list.form.source
+    key = changeset |> SubformHelpers.row_keys(list.field) |> Enum.at(var.index)
+    option = SubformHelpers.new_row(%Brando.Content.Var.Option{label: "label", value: "option"})
+    SubformHelpers.edit_rows(schema, {list.field, key, :options}, [{:insert, option, :last}])
     {:noreply, socket}
   end
 

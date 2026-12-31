@@ -98,7 +98,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form" => [
       read:
-        ~w(close_entry_review review_entry blur browse_video_thumbnail change_preview_target commit_tiptap dismiss_loose_row draft_open draft_review focus load_session_version noop open_block_upload_folder_browser open_footnote open_image_editor open_own_image_editor recover_drawer_state recover_form reset_file_field reset_image_field reset_video_field save_redirect_target select_tab set_video_aspect_ratio skip_permalink_redirect tiptap_ai_cancel tiptap_link_dialog tiptap_link_result toggle_revisions_drawer_status validate validate_file validate_image validate_video video_preview_dimensions),
+        ~w(close_entry_review review_entry blur browse_video_thumbnail commit_tiptap dismiss_loose_row draft_open draft_review focus load_session_version noop open_block_upload_folder_browser open_footnote open_image_editor open_own_image_editor recover_drawer_state recover_form reset_file_field reset_image_field reset_video_field save_redirect_target select_tab set_video_aspect_ratio skip_permalink_redirect tiptap_ai_cancel tiptap_link_dialog tiptap_link_result toggle_revisions_drawer_status validate validate_file validate_image validate_video video_preview_dimensions),
       own:
         ~w(draft_capture draft_clean draft_discard draft_dismiss draft_restore draft_restore_compatible open_live_preview open_live_preview_standalone recover_live_preview_state refresh_live_preview select_preview_target typed_over_keep typed_over_pick typed_over_use unstored),
       checked: ~w(save save_form shared_text),
@@ -139,7 +139,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock" => [
       read:
-        ~w(close_text_editor focus open_image_editor open_text_editor open_video_picker save_object_text select_image select_video set_gallery_view set_target tiptap_link_dialog tiptap_link_result toggle_only_selected)
+        ~w(close_text_editor focus open_image_editor open_text_editor open_video_picker save_object_text select_image select_video set_gallery_view set_target tiptap_link_dialog tiptap_link_result)
     ],
     "BrandoAdmin.Components.Form.Input.Blocks.MapBlock" => [
       read: ~w(url)
@@ -151,7 +151,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(select_block)
     ],
     "BrandoAdmin.Components.Form.Input.Blocks.PictureBlock" => [
-      read: ~w(focus open_image_editor reset_image select_image set_target show_image_picker),
+      read: ~w(focus open_image_editor reset_image select_image set_target),
       write: ~w(suggest_alt_text)
     ],
     "BrandoAdmin.Components.Form.Input.Blocks.SvgBlock" => [
@@ -177,17 +177,17 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.Gallery" => [
       read:
-        ~w(close_config_modal close_text_editor edit_image focus open_config_modal open_image_editor open_text_editor open_video_picker remove_object reposition save_object_text select_image select_video set_gallery_view set_target tiptap_link_dialog tiptap_link_result)
+        ~w(close_config_modal close_text_editor focus open_config_modal open_image_editor open_text_editor open_video_picker remove_object reposition save_object_text select_image select_video set_gallery_view set_target tiptap_link_dialog tiptap_link_result)
     ],
     "BrandoAdmin.Components.Form.Input.Gallery.ObjectConfig" => [
       read:
         ~w(cancel_config change_config focus reset_override reset_override_group save_config tiptap_link_dialog tiptap_link_result toggle_override)
     ],
     "BrandoAdmin.Components.Form.Input.GalleryObjects" => [
-      read: ~w(edit_image open_video_picker remove_object reposition select_image select_video set_target)
+      read: ~w(open_video_picker remove_object reposition select_image select_video set_target)
     ],
     "BrandoAdmin.Components.Form.Input.Globals" => [
-      read: ~w(add_subentry force_validate remove_subentry sequenced_subform)
+      read: ~w(add_subentry remove_subentry sequenced_subform)
     ],
     "BrandoAdmin.Components.Form.Input.Image" => [
       read: ~w(browse_image open_image),
@@ -203,7 +203,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Components.Form.Input.RenderVar" => [
       read:
-        ~w(focus reset_file reset_gallery reset_image reset_video select_file set_file_target set_gallery_image_target set_gallery_video_target set_target set_video_target toggle_visible upload_error video_upload_progress),
+        ~w(add_select_var_option focus reset_file reset_gallery reset_image reset_video select_file set_file_target set_gallery_image_target set_gallery_video_target set_target set_video_target toggle_visible upload_error video_upload_progress),
       checked: ~w(video_upload_complete),
       write: ~w(get_video_upload_url remove_gallery_object select_image select_video)
     ],
@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(save_new_entry)
     ],
     "BrandoAdmin.Components.Form.Input.Vars" => [
-      read: ~w(add_subentry focus force_validate insert_subentry remove_subentry sequenced_subform)
+      read: ~w(add_subentry focus insert_subentry)
     ],
     "BrandoAdmin.Components.Form.Input.Video" => [
       read: ~w(browse_video open_video remove_video select_video upload_error video_upload_progress),
@@ -224,7 +224,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(load)
     ],
     "BrandoAdmin.Components.Form.ModuleProps" => [
-      read: ~w(add_select_var_option del_select_var_option focus toggle_col_var)
+      read: ~w(add_select_var_option focus)
     ],
     "BrandoAdmin.Components.Form.NotesDrawer" => [
       read: ~w(cancel_compose compose new_note search tab toggle_thread),
@@ -242,8 +242,7 @@ defmodule BrandoAdmin.Authorization.Events do
       read: ~w(load select)
     ],
     "BrandoAdmin.Components.Form.Subform" => [
-      read:
-        ~w(add_subentry blur edit_subentry focus force_validate insert_subentry remove_subentry reposition sequenced_subform)
+      read: ~w(add_subentry blur edit_subentry focus insert_subentry reposition)
     ],
     "BrandoAdmin.Components.Form.Transformer" => [
       read:
@@ -272,7 +271,7 @@ defmodule BrandoAdmin.Authorization.Events do
       write: ~w(apply refresh)
     ],
     "BrandoAdmin.Components.Pages.PageVars" => [
-      read: ~w(add_subentry force_validate remove_subentry sequenced_subform toggle_advanced)
+      read: ~w(add_subentry remove_subentry sequenced_subform toggle_advanced)
     ],
     "BrandoAdmin.Components.PickerHelpers" => [
       read: ~w(cancel_new_folder_form go_folder go_parent_folder go_recent_folder go_root show_new_folder_form),
@@ -294,7 +293,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.Content.ModuleFormLive" => [
       read:
-        ~w(blur cancel_destructive_save close_item_modal commit_tiptap create_ref create_var delete_ref delete_var duplicate_ref duplicate_var focus save_redirect_target select_tab tiptap_link_dialog tiptap_link_result validate),
+        ~w(blur cancel_destructive_save close_item_modal commit_tiptap create_ref create_var delete_var duplicate_ref duplicate_var focus save_redirect_target select_tab tiptap_link_dialog tiptap_link_result validate),
       write: ~w(confirm_destructive_save generate_sketch save)
     ],
     "BrandoAdmin.Content.ModuleListLive" => [
@@ -395,9 +394,6 @@ defmodule BrandoAdmin.Authorization.Events do
       write:
         ~w(cancel_operation create_environment delete_environment prune_archives queue_copy set_reviewed_live queue_set_live rollback schedule_copy schedule_set_live update_domain)
     ],
-    "BrandoAdmin.Sites.GlobalSetFormLive" => [
-      read: ~w(add_select_var_option)
-    ],
     "BrandoAdmin.Sites.MCPLive" => [
       read:
         ~w(cancel_figma_app cancel_figma_token discard_figma_guidance edit_figma_app figma_guidance_draft replace_figma_token restore_figma_guidance),
@@ -455,7 +451,7 @@ defmodule BrandoAdmin.Authorization.Events do
     ],
     "BrandoAdmin.UploadManager" => [
       read:
-        ~w(direct_progress dismiss_finished dismiss_item external_complete external_error external_progress external_track keep_new toggle validate_queue),
+        ~w(direct_progress dismiss_item external_complete external_error external_progress external_track keep_new toggle validate_queue),
       own: ~w(cancel_item),
       checked: ~w(direct_complete direct_error intake use_existing)
     ],

@@ -135,6 +135,16 @@ defmodule BrandoAdmin.VideoPickerPreviewTest do
       assert conn |> play(user, video) |> iframe_sources() == ["https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1"]
     end
 
+    # A player that is only hidden plays on
+    test "closing it takes the player away", %{conn: conn, current_user: user} do
+      video = stored(type: :youtube, source_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", remote_id: "dQw4w9WgXcQ")
+      view = open_picker(conn, user)
+      view |> element(preview(video)) |> render_click()
+      assert has_element?(view, "#video-player-modal iframe")
+      view |> element("#video-player-modal button.modal-close") |> render_click()
+      refute has_element?(view, "#video-player-modal iframe")
+    end
+
     test "a YouTube row with only an id", %{conn: conn, current_user: user} do
       video = stored(type: :youtube, source_url: nil, remote_id: "dQw4w9WgXcQ")
 

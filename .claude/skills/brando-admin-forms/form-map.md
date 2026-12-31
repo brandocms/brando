@@ -79,9 +79,10 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
   `event: "clear_entry_field_asset"`; processing finished:
   `event: "entry_field_asset_processed"`, `"gallery_media_processed"`;
-  galleries: `deliver_picture`, and `put_pictures` for a locked one the server
+  galleries: `edit_rows`, and `put_pictures` for a locked one the server
   built.
-- Drawers: `action: :update_edit_image` / `:update_edit_file` / `:update_edit_video`,
+- Drawers: `action: :update_edit_image` / `:update_edit_file` / `:update_edit_video`
+  (`update_drawer`, `open_drawer`, `reset_drawer_field`, `restore_drawer`: one for each type),
   `:open_image_editor_from_picker`, `:open_video_drawer`, video upload actions
   (`:get_video_upload_url`, `:video_upload_progress`, `:video_upload_complete`).
 - Unsaved work: `event: "draft_dirty"`, `"edits_restored"`, `"block_inputs_taken"`,
@@ -144,5 +145,5 @@ the form; `EntrySkeleton` draws the loading states), `toolbar_more`, `form_prese
 `handle_event("tiptap_ai_generate"`, `"suggest_alt_text"`, `"suggest_entry_alt_text"`,
 `"run_field_action"`, `field_action_run`, `ai_context_fun`; from blocks and suggestion panels:
 `event: "suggest_ref_alt_text"`, `"accept_field_action"`, `"accept_alt_suggestion"`.
-Block fields a request reads are collected first: `with_ai_blocks`, `receive_ai_blocks`
-(tag `{:ai_context, token}`).
+Block fields a request reads are collected first: `with_ai_blocks`, `collect`
+(tag `{:rows, ref}`, as for a preview or a review).

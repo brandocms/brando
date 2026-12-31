@@ -732,10 +732,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:ok, refresh_roots(socket, roots, :force)}
   end
 
-  # A field without a session isn't saved. What it shows can be behind what others
-  # have saved.
-  def update(%{event: "fetch_root_blocks", tag: tag} = message, %{assigns: %{edit_session: :failed}} = socket)
-      when tag == :save or elem(tag, 0) in [:save, :impact] do
+  # What a field without a session shows can be behind what others have saved, so
+  # a request that needs the session's rows gets none of it.
+  def update(
+        %{event: "fetch_root_blocks", from_session?: true, tag: tag} = message,
+        %{assigns: %{edit_session: :failed}} = socket
+      ) do
     socket = open_again(socket)
 
     if session(socket) do

@@ -94,13 +94,7 @@ defmodule BrandoAdmin.WireContractTest do
     # sanctioned consumption channel (js-exec, component remounts, …).
     window_listeners = scan_files([@js_glob], ~r/addEventListener\(\s*['"`]phx:([^'"`$]+)['"`]/)
 
-    (Map.keys(hook_listeners) ++ Map.keys(window_listeners))
-    |> MapSet.new()
-    |> then(fn set ->
-      # b:validate:<dynamic-id> pushes are consumed by per-element listeners
-      # registered as handleEvent(`b:validate:${id}`) — normalize the prefix.
-      MapSet.put(set, "b:validate")
-    end)
+    MapSet.new(Map.keys(hook_listeners) ++ Map.keys(window_listeners))
   end
 
   defp scan_files(globs, regex) do

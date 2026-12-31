@@ -301,8 +301,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
   def remove_subentry(socket, key), do: send_op(socket, {:delete, key})
 
   @doc "Puts the rows named by `keys` in that order."
-  def sequenced_subform(socket, keys, opts \\ []),
-    do: send_op(socket, {:reorder, Enum.map(keys, &to_string/1), Keyword.get(opts, :sequence, false)})
+  def sequenced_subform(socket, keys), do: send_op(socket, {:reorder, Enum.map(keys, &to_string/1)})
 
   @doc "Appends entries to the subform field, keeping pending sibling input."
   def append_subentries(socket, new_entries) do
@@ -351,7 +350,7 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
           | {:insert, String.t() | nil, non_neg_integer(), term()}
           | {:replace, String.t(), term()}
           | {:delete, String.t()}
-          | {:reorder, [String.t()], boolean()}
+          | {:reorder, [String.t()]}
           | {:update, ([term()] -> [term()])}
 
   @doc """
@@ -380,20 +379,11 @@ defmodule BrandoAdmin.Components.Form.Input.SubformHelpers do
 
   # Named rows in the given order; a row the browser didn't name (added since)
   # keeps its place after them, and a name that matches nothing is skipped.
-  def apply_op(entries, {:reorder, keys, sequence?}) do
+  def apply_op(entries, {:reorder, keys}) do
     by_key = Map.new(entries, &{row_key(&1), &1})
     named = keys |> Enum.map(&Map.get(by_key, &1)) |> Enum.reject(&is_nil/1)
 
-    if named == [] do
-      :stale
-    else
-      (named ++ Enum.reject(entries, &(&1 in named)))
-      |> Enum.with_index()
-      |> Enum.map(fn
-        {entry, idx} when sequence? -> Changeset.change(entry, %{sequence: idx})
-        {entry, _idx} -> entry
-      end)
-    end
+    if named == [], do: :stale, else: named ++ Enum.reject(entries, &(&1 in named))
   end
 
   def apply_op(entries, {:update, fun}) when is_function(fun, 1), do: fun.(entries)

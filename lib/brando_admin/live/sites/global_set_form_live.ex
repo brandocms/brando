@@ -23,14 +23,4 @@ defmodule BrandoAdmin.Sites.GlobalSetFormLive do
     </div>
     """
   end
-
-  def handle_event("add_select_var_option", %{"var_key" => var_key}, socket) do
-    send_update(BrandoAdmin.Components.Form,
-      id: "global_set_form",
-      action: :add_select_var_option,
-      var_key: var_key
-    )
-
-    {:noreply, socket}
-  end
 end

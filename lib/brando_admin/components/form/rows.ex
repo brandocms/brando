@@ -646,7 +646,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
     end)
   end
 
-  defp update_rows(%Changeset{changes: changes} = changeset, field, fun) do
+  @doc "`changeset` with `fun` on the changeset of each row it has under `field`, a list's or the one."
+  def update_rows(%Changeset{changes: changes} = changeset, field, fun) do
     case changes do
       %{^field => rows} when is_list(rows) -> %{changeset | changes: %{changes | field => Enum.map(rows, fun)}}
       %{^field => %Changeset{} = row} -> %{changeset | changes: %{changes | field => fun.(row)}}
@@ -756,15 +757,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
   `changeset`, a save's, with the ids of the stored rows it holds inside one
   without an id. Ecto makes new rows of them all (`starts_over?/2`).
   """
-  def keep_ids(%Changeset{} = changeset, fields) do
-    Enum.reduce(fields, changeset, fn field, %{changes: changes} = changeset ->
-      case changes do
-        %{^field => rows} when is_list(rows) -> put_in(changeset.changes[field], Enum.map(rows, &keep_id/1))
-        %{^field => %Changeset{} = row} -> put_in(changeset.changes[field], keep_id(row))
-        _ -> changeset
-      end
-    end)
-  end
+  def keep_ids(%Changeset{} = changeset, fields),
+    do: Enum.reduce(fields, changeset, fn field, changeset -> update_rows(changeset, field, &keep_id/1) end)
 
   defp keep_id(%Changeset{action: action, data: %schema{} = data, params: params} = row) do
     held = if action == :insert and is_nil(stored_id(data)), do: params["id"]

@@ -27,18 +27,6 @@ export default (app) => ({
         if (!sorted(e.item, this.el)) {
           this.el.closest('form')?.querySelector('input')?.dispatchEvent(new Event('input', { bubbles: true }))
         }
-
-        let params = {
-          old: e.oldIndex,
-          new: e.newIndex,
-          to: e.to.dataset,
-          ...e.item.dataset,
-        }
-        this.pushEventTo(
-          this.el,
-          this.el.dataset['drop'] || 'reposition',
-          params
-        )
       },
     })
   },
