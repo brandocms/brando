@@ -282,6 +282,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
+  @doc "Whether `account` was the last to change something in the block `uid`, to what it is saved as too."
+  @spec changed_by?(Ops.t(), Ops.uid(), Recovery.account()) :: boolean()
+  def changed_by?(%Ops{} = state, uid, account),
+    do: state |> Ops.marks(uid) |> Enum.any?(fn {_part, operations} -> by?(operations, account) end)
+
   @doc "The fields `op` sets: `{uid, address}`, named from the block."
   @spec changed(Ops.op()) :: [{Ops.uid(), [Authors.step()]}]
   def changed({:set_field, uid, path, _value, _rev}), do: [{uid, block_address(path)}]

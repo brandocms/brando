@@ -11,7 +11,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, with_call_timeout: 2]
+  import Brando.EditSessionRejoin, only: [await_joined: 2, hold_session: 1, kill_session: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.Test.EntryPlaces
 
@@ -330,6 +331,37 @@ defmodule BrandoAdmin.EntryPlacesTest do
       save(a)
       saved(c, everywhere(["new", by("Ann"), "three"], by("Ann")))
     end
+  end
+
+  # The next session goes on from the drafts of the one that died, and hears what its
+  # editors had done since.
+  #
+  # Known: a block that its editor had put in and takes out is offered. A title is still
+  # saved for a picture that is gone, as above.
+  test "what an editor takes back as the session dies is not offered again", c do
+    a = open(c, :ann)
+    for place <- lists(), do: type(a, place, 0, by("Ann", place))
+    for place <- lists(), do: add(c, a, place, "new")
+    assert not_kept(c, :ann, by("Ann")) == []
+    hold_session(c.article)
+
+    with_call_timeout(50, fn ->
+      for place <- lists(), do: type(a, place, 0, "one")
+      for place <- lists(), do: take_out(a, place, 3)
+    end)
+
+    kill_session(c.article)
+    await_joined(a, c.article)
+    agree([a], everywhere(~w(one two three)))
+    leave(a)
+    assert not_kept(c, :ann, by("Ann")) == lists()
+
+    known =
+      for draft <- drafts(c.ann),
+          edit <- draft.edits,
+          do: Enum.take(edit.address, 2) ++ [is_map_key(edit.value, "inserted")]
+
+    assert Enum.sort(known) == [["blocks", "blocks", false], ["blocks", "blocks", true]]
   end
 
   describe "what an editor's offered work puts back" do

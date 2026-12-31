@@ -418,13 +418,22 @@ defmodule Brando.EditSession.Flush do
 
   # What an account has no work at now, and had before this session. A form that
   # was there brought what is left of it, so what a save went through with is
-  # saved.
+  # saved, and what they have set back is not what they had before.
   defp saved?(session, account, address) do
     %{state: state, came: came} = session.recovery
 
     Recovery.saved?(session.text, account, address) or
-      (MapSet.member?(came, account) and Recovery.taken?(state, account, address))
+      (MapSet.member?(came, account) and
+         (Recovery.taken?(state, account, address) or set_back?(session, account, address)))
   end
+
+  defp set_back?(session, account, ["blocks", name, uid]) do
+    Enum.any?(session.data.fields, fn {field, %{state: state}} ->
+      to_string(field) == name and BlockField.Recovery.changed_by?(state, uid, account)
+    end)
+  end
+
+  defp set_back?(session, account, address), do: Recovery.changed_by?(session.text, account, address)
 
   # The task gets a copy of what its function names, so not the session
   defp run(session, work, covers) do
