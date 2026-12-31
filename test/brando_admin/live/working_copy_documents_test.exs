@@ -964,6 +964,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
       {:error, of, shown} ->
         differs = if of, do: differs(w, who, was, of, shown)
+        # What came while the page was waited for is in no draft otherwise
+        EditSessionFlushes.flush_all()
 
         drafts =
           for {value, %{by: by}} <- w.typed, do: {value, if(kept(w, by) =~ value, do: :in_a_draft, else: :in_no_draft)}
