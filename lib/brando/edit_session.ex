@@ -113,6 +113,7 @@ defmodule Brando.EditSession do
 
   @registry Brando.EditSession.Registry
   @supervisor Brando.EditSession.Supervisor
+  @copies 50
 
   @type key :: {String.t() | nil, module(), term(), String.t() | nil}
   @type ref :: %{key: key(), topic: String.t()}
@@ -384,7 +385,8 @@ defmodule Brando.EditSession do
 
   @doc """
   Keeps in the entry's own `session` what the working copy `id` of that entry
-  `replaces` there, for as long as it runs (`Brando.EditSession.Replaced`).
+  `replaces` there (`Brando.EditSession.Replaced`), until the copy is written over the
+  entry (`sync_saved/2`). Of copies that were left it keeps the latest #{@copies}.
   """
   @spec note_copy(pid() | nil, Ecto.UUID.t(), Replaced.t()) :: :ok
   def note_copy(session, id, %Replaced{} = replaces),
@@ -528,7 +530,7 @@ defmodule Brando.EditSession do
 
   A working copy, or a revision that is activated from one, can be what was written.
   What it replaces is dropped then instead of carried: what the function gives for the
-  copy's note in the session (`replaces/2`).
+  copy's note in the session (`replaces/2`), which goes with it.
   """
   @spec sync_saved(struct(), nil | {Ecto.UUID.t(), (Replaced.t() -> Replaced.t())}) :: :ok
   def sync_saved(%_{} = entry, copy \\ nil),
@@ -657,6 +659,7 @@ defmodule Brando.EditSession do
           # The other forms hear of it as of any outside write
           sync_outside_text(pid, entry, :outside)
           drop_replaced(pid, schema, id, blocks)
+          GenServer.cast(pid, {:forget_copy, copy})
 
         {:carry, nil} ->
           sync_outside_text(pid, entry, :outside)
@@ -773,8 +776,8 @@ defmodule Brando.EditSession do
        idle?: false,
        # the working copy that is edited here, `:saved` once it is
        copy: nil,
-       # what each working copy of the entry replaces here, by its ID
-       copies: %{},
+       # what the working copies of the entry replace here, `{id, replaces}`, the latest first
+       copies: [],
        recovery: recovery
      }}
   end
@@ -875,7 +878,8 @@ defmodule Brando.EditSession do
   def handle_call(:working_copy, _from, session),
     do: {:reply, if(session.clients != %{} and session.copy != :saved, do: session.copy), session}
 
-  def handle_call({:copy, id}, _from, session), do: {:reply, session.copies[id], session}
+  def handle_call({:copy, id}, _from, session),
+    do: {:reply, with({_id, replaces} <- List.keyfind(session.copies, id, 0), do: replaces), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
@@ -978,7 +982,11 @@ defmodule Brando.EditSession do
     {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
   end
 
-  def handle_cast({:copy, id, replaces}, session), do: {:noreply, put_in(session.copies[id], replaces)}
+  def handle_cast({:copy, id, replaces}, session),
+    do: {:noreply, %{session | copies: Enum.take([{id, replaces} | List.keydelete(session.copies, id, 0)], @copies)}}
+
+  def handle_cast({:forget_copy, id}, session),
+    do: {:noreply, %{session | copies: List.keydelete(session.copies, id, 0)}}
 
   def handle_cast({:copy_saved, pid}, session) do
     {_prefix, _schema, id, _language} = session.key

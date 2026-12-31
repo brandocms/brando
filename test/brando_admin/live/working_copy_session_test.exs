@@ -468,6 +468,19 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert unsaved_title(c.article) == nil
   end
 
+  # An entry that many revisions are opened from is told of the latest ones
+  test "what copies replace is forgotten once it is gone, and for all but the latest", c do
+    opened(c)
+    session = c.article |> EditSession.ref_for() |> EditSession.whereis()
+    assert [_note] = :sys.get_state(session).copies
+    %{copy_id: copy} = form_assigns(c.a)
+    for _ <- 1..60, do: EditSession.note_copy(session, Ecto.UUID.generate(), %EditSession.Replaced{})
+    assert length(:sys.get_state(session).copies) == 50
+    EditSession.note_copy(session, copy, %EditSession.Replaced{})
+    save(c.a)
+    refute List.keymember?(:sys.get_state(session).copies, copy, 0)
+  end
+
   # Whose work it is can't be told from what was done since
   test "a copy replaces nothing in an entry whose session has died", c do
     opened(c)
