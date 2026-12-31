@@ -30,8 +30,8 @@ defmodule Brando.EditSession do
     ones it was built on.
   * Monitors its editors. When the last one leaves it waits a grace period
     (`config :brando, Brando.EditSession, grace_period: 30_000`) so a
-    reconnecting editor finds its unsaved work, then stops. By then each
-    editor's own is stored.
+    reconnecting editor finds its unsaved work, then stops: that of a working
+    copy that is over at once (`copy_over/1`). By then each editor's own is stored.
   * Started with `restart: :temporary`. If it crashes, nothing restarts it
     empty: each replica notices (`:DOWN`), joins a new session seeded from
     its own state and casts again the ops the old one never confirmed.
@@ -725,11 +725,16 @@ defmodule Brando.EditSession do
   end
 
   @doc """
-  The caller has saved the working copy that is edited in `session`, or activated a
-  revision from it. The other forms that show it hear so, `:edit_session_copy_over`.
+  The caller has saved the working copy that is edited in the session with `ref`, or
+  activated a revision from it. The other forms that show it hear so,
+  `:edit_session_copy_over`, and the session ends as they leave: nobody comes back to it,
+  and what it had left is on offer in the entry once it is gone.
   """
   @spec copy_over(ref()) :: :ok | {:error, term()}
-  def copy_over(ref), do: PubSub.broadcast_from(Brando.pubsub(), self(), ref.topic, :edit_session_copy_over)
+  def copy_over(ref) do
+    if session = whereis(ref), do: GenServer.cast(session, :copy_over)
+    PubSub.broadcast_from(Brando.pubsub(), self(), ref.topic, :edit_session_copy_over)
+  end
 
   @doc """
   This process's save, from the state it fetched with `purpose: :save`,
@@ -1105,6 +1110,9 @@ defmodule Brando.EditSession do
 
   def handle_cast({:forget_copy, copy}, session),
     do: {:noreply, %{session | copies: List.keydelete(session.copies, copy, 0)}}
+
+  def handle_cast(:copy_over, session),
+    do: {:noreply, %{cancel_stop(session) | grace_ms: 0} |> maybe_schedule_stop()}
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
 

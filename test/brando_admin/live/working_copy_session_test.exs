@@ -1216,8 +1216,12 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert state(c.article).authors == %{}
   end
 
-  test "what is typed in the copy while it is saved is not lost", c do
+  # A session waits a while for its editors. That of a copy that is over has nobody to
+  # wait for, and what it has left is on offer once it is gone.
+  test "what is typed in the copy while it is saved is on offer in the entry at once", c do
+    put_test_env(EditSession, grace_period: 30_000)
     c = opened(c)
+    copy = EditSession.ref(Article, form_assigns(c.a).private_session)
     type(c.a, "two", "<p>In the copy</p>")
     push_save(c.a, "article_form", %{"stay" => true})
     assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
@@ -1226,8 +1230,18 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     settle(c.a)
 
     assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
+    await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+    assert EditSession.whereis(copy) == nil
     assert [draft] = drafts(c.ann)
     assert inspect(edits(draft)) =~ "Typed while saving"
+
+    # One that isn't over is there for a page that is back
+    a = open_revision(c.a, c.number)
+    copy = EditSession.ref(Article, form_assigns(a).private_session)
+    kill_live(a)
+    settle(c.b)
+    assert %{clients: clients} = copy |> EditSession.whereis() |> :sys.get_state()
+    assert clients == %{}
   end
 
   # Handled once the save has written, before the blocks are read again
