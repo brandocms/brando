@@ -5,6 +5,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.Combinations
 
   alias Brando.BlockMedia
   alias Brando.Content.Block
@@ -26,20 +27,21 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
   end
 
   describe "two editors at once" do
-    for {album, mine, theirs, shown} <- [
-          {"", {:add, :c}, {:add, :d}, [c: "", d: ""]},
-          {"", {:pick, :c}, {:pick, :d}, [c: "", d: ""]},
-          {"ab", {:add, :c}, {:add, :d}, [a: "0", b: "1", c: "", d: ""]},
-          {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: ""]},
-          {"ab", {:add, :c}, {:drop, 0}, [b: "1", c: ""]},
-          {"ab", {:title, 0, "Mine"}, {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
-          {"aba", {:drop, 2}, {:title, 0, "Theirs"}, [a: "Theirs", b: "1"]},
-          {"aba", {:drop, 0}, {:title, 2, "Theirs"}, [b: "1", a: "Theirs"]},
-          {"aba", {:drag, 2, 0}, {:title, 0, "Theirs"}, [a: "2", a: "Theirs", b: "1"]},
-          {"aba", {:drag, 2, 0}, {:add, :c}, [a: "2", a: "0", b: "1", c: ""]}
-        ],
-        first <- [:mine, :theirs] do
-      @tag album: album, mine: mine, theirs: theirs, shown: shown, first: first
+    steps = [
+      {"", {:add, :c}, {:add, :d}, [c: "", d: ""]},
+      {"", {:pick, :c}, {:pick, :d}, [c: "", d: ""]},
+      {"ab", {:add, :c}, {:add, :d}, [a: "0", b: "1", c: "", d: ""]},
+      {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: ""]},
+      {"ab", {:add, :c}, {:drop, 0}, [b: "1", c: ""]},
+      {"ab", {:title, 0, "Mine"}, {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
+      {"aba", {:drop, 2}, {:title, 0, "Theirs"}, [a: "Theirs", b: "1"]},
+      {"aba", {:drop, 0}, {:title, 2, "Theirs"}, [b: "1", a: "Theirs"]},
+      {"aba", {:drag, 2, 0}, {:title, 0, "Theirs"}, [a: "2", a: "Theirs", b: "1"]},
+      {"aba", {:drag, 2, 0}, {:add, :c}, [a: "2", a: "0", b: "1", c: ""]}
+    ]
+
+    for {[{album, mine, theirs, shown}, first], more?} <- combinations([steps, [:mine, :theirs]]) do
+      @tag album: album, mine: mine, theirs: theirs, shown: shown, first: first, every_combination: more?
       test "#{inspect(album)}: #{inspect(mine)} and #{inspect(theirs)} are both kept (first: #{first})", c do
         {a, b} = editors(c)
         changes = [fn -> change(a, c, c.mine) end, fn -> change(b, c, c.theirs) end]
@@ -54,7 +56,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
     # As before 0.55, when a text had no name of its own
     for first <- [:mine, :theirs] do
-      @tag album: "ab", first: first, named: false
+      @tag album: "ab", first: first, named: false, every_combination: first == :theirs
       test "texts stored without names are both kept (first: #{first})", c do
         {a, b} = editors(c)
         changes = [fn -> change(a, c, {:title, 0, "Mine"}) end, fn -> change(b, c, {:title, 1, "Theirs"}) end]

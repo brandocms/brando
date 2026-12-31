@@ -90,6 +90,7 @@ defmodule BrandoAdmin.FormRecoveryTest do
     # the same elapsed time and is satisfied by any wall-clock assertion. Only
     # the proxy's own `:DOWN` separates them. A stub proxy cannot see this at
     # all, because a stub *is* the claim wearing a `spawn/1`.
+    @tag admin_views: true
     test "killing a real child view stops the root's proxy", %{conn: conn, page: page} do
       {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
       {_ref, _topic, proxy_pid} = view.proxy

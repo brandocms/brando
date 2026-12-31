@@ -16,8 +16,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 # The stub mix answers connection_room with STUB_ROOM ("free each", or
 # nothing) when its query leaves out its own session, and its `mix test` notes its arguments in STUB_LOG/test<partition>,
-# writes a timings file when asked for one, and fails in the partitions
-# STUB_FAIL lists.
+# writes a timings file when asked for one, says STUB_RESULT, and fails in the
+# partitions STUB_FAIL lists.
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/mix" << 'EOF'
 #!/usr/bin/env bash
@@ -30,7 +30,7 @@ case "$1" in
     case " ${STUB_FAIL:-} " in
       *" $MIX_TEST_PARTITION "*) echo "Result: 0/1 passed"; exit 2 ;;
     esac
-    echo "Result: 1 passed"
+    printf '%s\n' "${STUB_RESULT:-Result: 1 passed}"
     ;;
 esac
 exit 0
@@ -153,6 +153,30 @@ if [ "$status" -eq 0 ] && grep -q "wrote test/timings.tsv" <<< "$out"; then
   echo "ok   --record takes the options that run every test"
 else
   fail "--record takes the options that run every test" "$out"$'\n'"$err"
+fi
+
+# --- --all runs every combination of a test's settings, --record as many as a
+# plain run, and neither leaves out anything else
+
+left_out="Result: 3 passed, 2 excluded
+Left out 2 further combinations of the settings that tests here ran with."
+run 1 --all
+if [ "$status" -eq 0 ] && grep -q -- "--include every_combination" "$work/log/test1"; then
+  echo "ok   --all runs every combination"
+else
+  fail "--all runs every combination" "$out"$'\n'"$err"
+fi
+STUB_RESULT="$left_out" run 1 --record
+if [ "$status" -eq 0 ] && ! grep -q "every_combination" "$work/log/test1"; then
+  echo "ok   --record leaves out the further combinations"
+else
+  fail "--record leaves out the further combinations" "$out"$'\n'"$err"
+fi
+STUB_RESULT="${left_out/2 excluded/3 excluded}" run 1 --record
+if [ "$status" -eq 1 ] && grep -qF "ran 3 tests and excluded 1;" <<< "$err"; then
+  echo "ok   --record fails when other tests are left out"
+else
+  fail "--record fails when other tests are left out" "$out"$'\n'"$err"
 fi
 
 # --- Async and grouped files, from every `use` line of the test module

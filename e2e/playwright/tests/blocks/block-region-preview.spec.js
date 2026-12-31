@@ -15,8 +15,7 @@ async function createRegions(page) {
       attributes: {
         name: { en: name, no: name }, namespace: { en: '09 NOTES & REGIONS', no: '09 NOTES & REGIONS' },
         help_text: { en: 'Preview fixture' }, class: 'region-preview', type: 'heex',
-        // Keep the first paragraph clear of the site's fixed mobile header.
-        code: '<article class="region-preview" style="padding-top:80px"><aside><.ref block={@block} ref={:sidebar} /></aside><section><.ref block={@block} ref={:related} /></section></article>',
+        code: '<article class="region-preview"><aside><.ref block={@block} ref={:sidebar} /></aside><section><.ref block={@block} ref={:related} /></section></article>',
         refs: [ref('sidebar'), ref('related')], vars: [], multi: false, datasource: false,
       },
     },

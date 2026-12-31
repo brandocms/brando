@@ -314,7 +314,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     a = in_tab(c)
     page_returns(a, html, "article_form", [])
-    assert {form_assigns(a).working_copy, shown_text(a, "two")} == {number, "<p>In the copy</p>"}
+    await(fn -> {form_assigns(a).working_copy, shown_text(a, "two")} == {number, "<p>In the copy</p>"} end)
     {a, number}
   end
 
@@ -678,7 +678,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
       page_returns(a, html, "article_form", typed)
       await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
-      assert {title(a), shown_text(a, "two")} == {"Copy, offline", "<p>Two, offline</p>"}
+      await(fn -> {title(a), shown_text(a, "two")} == {"Copy, offline", "<p>Two, offline</p>"} end)
       assert form_assigns(a).working_copy == number
       assert shown_text(a, "one") == "<p>one</p>"
       refute inspect(state(c.article)) =~ "offline"
@@ -726,7 +726,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
         a = in_tab(c)
         page_returns(a, html, "article_form", typed_offline(html))
         await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
-        assert {title(a), item(a), shown_text(a, "two")} == {"Copy, offline", "Item, offline", two}
+        await(fn -> {title(a), item(a), shown_text(a, "two")} == {"Copy, offline", "Item, offline", two} end)
         assert form_assigns(a).working_copy == number
         assert Process.alive?(c.a.pid)
         assert_nothing_in_the_entry(c)

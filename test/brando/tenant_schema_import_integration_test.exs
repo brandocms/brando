@@ -453,68 +453,73 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
       end)
     end
 
-    test "remaps every snapshot when there are more than one batch of them", context do
+    # One import for what a source can have that others don't, each in a table of
+    # its own: a copy of the schema takes seconds
+    test "copies a source whatever its names, positions and values", %{source: source} = context do
+      # Another user with no match here has a view named as the rename of 7's would be
+      query!("""
+      INSERT INTO "#{source}".listing_views (id, name, schema, listing, shared, creator_id, inserted_at, updated_at)
+      VALUES (5, 'team (4)', 'pages', 'default', true, 2, now(), now())
+      """)
+
+      # More than one batch of snapshots
       snapshot = Brando.Utils.term_to_binary(%Brando.Pages.Page{id: 10, title: "Home", creator_id: 1})
 
       query!(
         """
-        INSERT INTO "#{context.source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, creator_id, inserted_at, updated_at)
+        INSERT INTO "#{source}".revisions (entry_type, entry_id, revision, encoded_entry, metadata, creator_id, inserted_at, updated_at)
         SELECT 'Elixir.Brando.Pages.Page', 10, n, $1, '{}', 1, now(), now() FROM generate_series(1, 1201) AS n
         """,
         [snapshot]
       )
 
-      assert {:ok, site, _report} =
-               Migration.import_schema(site_attrs(context.site_key), context.creator,
-                 source_schema: context.source,
-                 source_media: context.source_media
-               )
+      query!(~s|ALTER SEQUENCE "#{source}".pages_id_seq RENAME TO brando_pages_id_seq|)
+      query!(~s|SELECT setval('"#{source}"."brando_pages_id_seq"', 20)|)
 
-      %{rows: rows} =
-        query!(~s|SELECT encoded_entry FROM "tenant_#{site.key}_production".revisions WHERE entry_id = 10|)
-
-      assert length(rows) == 1201
-      local_id = context.local.id
-      assert Enum.all?(rows, fn [encoded] -> match?(%{creator_id: ^local_id}, Brando.Utils.binary_to_term(encoded)) end)
-    end
-
-    test "sets the sequences from the source's positions whatever the source named them", context do
-      query!(~s|ALTER SEQUENCE "#{context.source}".pages_id_seq RENAME TO brando_pages_id_seq|)
-      query!(~s|SELECT setval('"#{context.source}"."brando_pages_id_seq"', 20)|)
-
-      assert {:ok, site, _report} =
-               Migration.import_schema(site_attrs(context.site_key), context.creator,
-                 source_schema: context.source,
-                 source_media: context.source_media
-               )
-
-      %{rows: [[next_id]]} =
-        query!(
-          ~s|INSERT INTO "tenant_#{site.key}_production".pages (language, inserted_at, updated_at) VALUES ('en', now(), now()) RETURNING id|
-        )
-
-      assert next_id == 21
-    end
-
-    test "renames a shared view that moves to the creator to a name free under both owners", context do
-      # The user with no match here already has a view named as the rename would be
+      # A language in a plain string is no content of this installation's
       query!("""
-      INSERT INTO "#{context.source}".listing_views (id, name, schema, listing, shared, creator_id, inserted_at, updated_at)
-      VALUES (5, 'team (4)', 'pages', 'default', true, 7, now(), now())
+      INSERT INTO "#{source}".activity_events (action, schema, language, inserted_at)
+      VALUES ('updated', 'Elixir.Brando.Pages.Page', 'de', now())
       """)
 
-      assert {:ok, site, _report} =
-               Migration.import_schema(site_attrs(context.site_key), context.creator,
-                 source_schema: context.source,
+      query!(~s|DROP TABLE "#{source}".sites_indexnow|)
+
+      assert {:ok, []} = source |> SchemaImport.content_languages() |> drop_configured(["en"])
+      assert :ok = SchemaImport.compare(source)
+
+      # The site's attributes as a form or a command line has them
+      attrs = Map.new(site_attrs(context.site_key), fn {key, value} -> {to_string(key), to_string(value)} end)
+      attrs = Map.put(attrs, "languages", ["en"])
+
+      assert {:ok, site, report} =
+               Migration.import_schema(attrs, context.creator,
+                 source_schema: source,
                  source_media: context.source_media
                )
 
-      creator_id = context.creator.id
+      assert Registry.get_site(site.id).status == :active
+      production = "tenant_#{site.key}_production"
+      %{creator: %{id: creator_id}, local: %{id: local_id}} = context
 
+      # A shared view that moves to the creator gets a name free under both owners
       assert %{rows: [[3, "team", ^creator_id], [4, "team (4, 2)", ^creator_id], [5, "team (4)", ^creator_id]]} =
+               query!(~s|SELECT id, name, creator_id FROM "#{production}".listing_views WHERE shared ORDER BY id|)
+
+      %{rows: rows} = query!(~s|SELECT encoded_entry FROM "#{production}".revisions WHERE entry_id = 10|)
+      assert length(rows) == 1201
+      assert Enum.all?(rows, fn [encoded] -> match?(%{creator_id: ^local_id}, Brando.Utils.binary_to_term(encoded)) end)
+
+      # From the source's position
+      assert %{rows: [[21]]} =
                query!(
-                 ~s|SELECT id, name, creator_id FROM "tenant_#{site.key}_production".listing_views WHERE shared ORDER BY id|
+                 ~s|INSERT INTO "#{production}".pages (language, inserted_at, updated_at) VALUES ('en', now(), now()) RETURNING id|
                )
+
+      assert %{rows: [["de"]]} = query!(~s|SELECT language FROM "#{production}".activity_events|)
+
+      # Nothing is in a table the source doesn't have, and the report names it
+      assert %{key: :tables_not_in_source, count: 1, action: :check, names: ["sites_indexnow"]} in report
+      assert %{rows: [[0]]} = query!(~s|SELECT count(*) FROM "#{production}".sites_indexnow|)
     end
 
     test "maps only the first of two source users with the same email to the user here", context do
@@ -543,78 +548,13 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
       assert %{rows: [[^local_id]]} =
                query!(~s|SELECT user_id FROM "tenant_#{site.key}_production".note_mentions|)
     end
-
-    test "takes the site's attributes with string keys or string values", context do
-      attrs = Map.new(site_attrs(context.site_key), fn {key, value} -> {to_string(key), to_string(value)} end)
-      attrs = Map.put(attrs, "languages", ["en"])
-
-      assert {:ok, site, _report} =
-               Migration.import_schema(attrs, context.creator,
-                 source_schema: context.source,
-                 source_media: context.source_media
-               )
-
-      assert Registry.get_site(site.id).status == :active
-    end
-
-    test "copies a language column that is a plain string, whatever its value", context do
-      query!("""
-      INSERT INTO "#{context.source}".activity_events (action, schema, language, inserted_at)
-      VALUES ('updated', 'Elixir.Brando.Pages.Page', 'de', now())
-      """)
-
-      assert {:ok, []} = SchemaImport.content_languages(context.source) |> drop_configured(["en"])
-
-      assert {:ok, site, _report} =
-               Migration.import_schema(site_attrs(context.site_key), context.creator,
-                 source_schema: context.source,
-                 source_media: context.source_media
-               )
-
-      assert %{rows: [["de"]]} = query!(~s|SELECT language FROM "tenant_#{site.key}_production".activity_events|)
-    end
-
-    test "copies nothing into a table the source does not have, and names it", context do
-      query!(~s|DROP TABLE "#{context.source}".sites_indexnow|)
-
-      assert :ok = SchemaImport.compare(context.source)
-
-      assert {:ok, site, report} =
-               Migration.import_schema(site_attrs(context.site_key), context.creator,
-                 source_schema: context.source,
-                 source_media: context.source_media
-               )
-
-      assert %{key: :tables_not_in_source, count: 1, action: :check, names: ["sites_indexnow"]} in report
-      assert %{rows: [[0]]} = query!(~s|SELECT count(*) FROM "tenant_#{site.key}_production".sites_indexnow|)
-    end
-
-    test "names a table Brando derives from content, which the source does not have, with how to rebuild it",
-         context do
-      query!(~s|DROP TABLE "#{context.source}".search_documents|)
-      Mix.shell(Mix.Shell.Process)
-      on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
-      Mix.Task.reenable("brando.migrate_to_tenant")
-
-      Mix.Tasks.Brando.MigrateToTenant.run([
-        "--site-key=#{context.site_key}",
-        "--source-schema=#{context.source}",
-        "--source-media=#{context.source_media}",
-        "--creator-email=#{context.creator.email}"
-      ])
-
-      output = collect_output()
-
-      assert output =~
-               "1 tables Brando derives from content, which the source does not have: rebuild each with the Configuration → Utilities action named, in Production and in Staging: search_documents (Rebuild search index)"
-
-      refute output =~ "left empty"
-    end
   end
 
   test "the task prints the user mapping before writing, the report, and the DROP SCHEMA it leaves to the operator",
        context do
     lock_standalone()
+    # Brando derives it from the content, so the source needs not have it
+    query!(~s|DROP TABLE "#{context.source}".search_documents|)
     Mix.shell(Mix.Shell.Process)
     on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
     Mix.Task.reenable("brando.migrate_to_tenant")
@@ -638,6 +578,11 @@ defmodule Brando.TenantSchemaImportIntegrationTest do
     assert output =~ "1 EDITOR-#{context.unique}@Example.com -> #{context.local.id} #{context.local.email} (same email)"
     assert output =~ "2 gone@elsewhere.example -> #{context.creator.id} #{context.creator.email} (no match, creator)"
     assert output =~ "1 webhooks paused"
+
+    assert output =~
+             "1 tables Brando derives from content, which the source does not have: rebuild each with the Configuration → Utilities action named, in Production and in Staging: search_documents (Rebuild search index)"
+
+    refute output =~ "left empty"
     assert output =~ ~s|DROP SCHEMA "#{context.source}" CASCADE;|
     assert %{rows: [[true]]} = query!("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)", [context.source])
   end

@@ -111,6 +111,8 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # Save and close rebases the session too. Without it the other editor's
   # session would keep the new block as unsaved and every later save of theirs
   # would fail with "uid has already been taken".
+  # With the navigation and the other views of the admin beside the form, as editors have it
+  @tag admin_views: true
   test "after a save that closes the editor, the other editor can still save", c do
     [first | _] = c.uids
     a = open(c.conn, c.identity)
