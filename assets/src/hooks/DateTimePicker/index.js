@@ -1,6 +1,7 @@
 import { Dom } from '@brandocms/jupiter'
 import Flatpickr from 'flatpickr'
 import { Norwegian } from 'flatpickr/dist/l10n/no.js'
+import { draw, write } from '../../Presence/drawn'
 
 const LOCALES = {
   no: Norwegian
@@ -45,7 +46,11 @@ export default app => ({
     } else {
       this.flatpickrInstance.clear(false)
     }
+    this.drawn()
   },
+
+  // Flatpickr writes the named input itself
+  drawn() { draw(this.$targetEl, this.$targetEl.value) },
 
   // Showing a value must not change it: flatpickr writes the date and time it
   // shows into the named input when it reads the value, when its calendar
@@ -95,6 +100,7 @@ export default app => ({
       defaultDate: parseValue(this.serverValue),
       allowInput: true,
       formatDate: (date, format, locale) => this.formatDate(date, format, locale),
+      onChange: () => write(this.$targetEl),
       // On a phone flatpickr hands over to the browser's own picker and
       // formats the value without `formatDate`. Fields that need to keep
       // the original text use Flatpickr's calendar there too.
@@ -111,6 +117,7 @@ export default app => ({
     this.$targetEl = Dom.find(this.el, '.flatpickr')
     this.keepStoredValue(this.serverValue)
     this.flatpickrInstance = Flatpickr(this.$targetEl, opts)
+    this.drawn()
 
     this.$timezoneEl.textContent = this.timezone
 

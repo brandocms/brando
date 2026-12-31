@@ -1,5 +1,6 @@
 import { Dom } from '@brandocms/jupiter'
 import Picker from 'vanilla-picker/csp'
+import { write } from '../../Presence/drawn'
 import pendingChange, { FLUSH_EVENT } from '../Form/pendingChange'
 import { positionDropdown } from '../../floatingDropdowns'
 
@@ -68,7 +69,7 @@ export default app => ({
       e.stopPropagation()
       if (isGlobal) this.change.cancel()
       this.setColor(null)
-      inputTarget.value = null
+      write(inputTarget, '')
       inputTarget.dispatchEvent(new Event('input', { bubbles: true }))
     })
 
@@ -86,7 +87,7 @@ export default app => ({
       if (inputTarget.value.toLowerCase() === processedColor) return
 
       this.setColor(processedColor)
-      inputTarget.value = processedColor
+      write(inputTarget, processedColor)
 
       if (isGlobal) this.change()
       else notify()

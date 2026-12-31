@@ -14,7 +14,9 @@
 //
 // Passwords and files are never held.
 //
-// Dependency free, so `test/javascript/unstored.test.mjs` runs it in Node.
+// It runs in Node too (`test/javascript/unstored.test.mjs`).
+
+import { agree, cardOf, drawn, valueOf } from './drawn.js'
 
 // What names a list item in a block, as the server has it
 const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
@@ -115,11 +117,8 @@ function told({ change, order, before, row }, earlier, takesOut) {
   return { order, moved: [...new Set([...moved, row])] }
 }
 
-// A transformer's card is in the entry's form, and every one of them gives its
-// inputs the same names (hooks/TransformerFields). Its row is in the list
-// `data-list`: named here as an inline subform would.
-const cardOf = input => input.closest('[data-list][data-card]')
-
+// The row of a transformer's card is in the list `data-list`: named here as an inline
+// subform would.
 function inCard(input, card, entry) {
   const [, field] = input.name.match(/^transformer_item(\[.+)$/) || []
   const { list, card: row } = card.dataset
@@ -169,20 +168,6 @@ function place(input, main) {
   return { form: uid, field, rows, items: rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
 }
 
-// The value as the form sends it
-function valueOf(input) {
-  if (input.type === 'select-multiple') return Array.from(input.selectedOptions, option => option.value)
-  const card = cardOf(input)
-  const same = Array.from(input.form.elements).filter(el => el.name === input.name && (!card || cardOf(el) === card))
-  if (input.name.endsWith('[]')) {
-    return same
-      .filter(el => !el.disabled && el.type !== 'button' && (el.type !== 'checkbox' || el.checked))
-      .map(el => el.value)
-  }
-  if (input.type !== 'checkbox') return input.value
-  return input.checked ? input.value : same[0]?.type === 'hidden' ? same[0].value : 'false'
-}
-
 // What an input showed before the typing in it, as the server can tell it again:
 // a long text by its size and a checksum of its bytes (FNV-1a)
 const SHORT = 1000
@@ -204,8 +189,6 @@ export default function unstored(main, number = counter()) {
   const entries = new Map()
   // Where each input was when it was last asked for
   const places = new WeakMap()
-  // What each showed as its editor came to it, or typed in it last
-  const shown = new WeakMap()
   // The last push the server said is stored
   let last = 0
 
@@ -223,32 +206,27 @@ export default function unstored(main, number = counter()) {
     for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
   }
 
+  // What an input showed before the typing in it that is held: from the first of it,
+  // unless the server has drawn something else there since, which isn't theirs
+  const showed = (input, held) => {
+    const now = print(drawn(input))
+    const known = held && [held.was, ...held.pushed].some(value => JSON.stringify(value) === JSON.stringify(now))
+    return held && (known || now === undefined) ? held.was : now
+  }
+
   // `held` in a push of its own
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
       entry.sent = push
-      const { input, sent, refused, inForm, ...typed } = entry
+      const { input, sent, refused, inForm, pushed, ...typed } = entry
       return { key, ...typed }
     })
     return { number: push, inputs }
   }
 
-  // A browser can give a checkbox a click without its focus
-  const before = input => {
-    if (shown.has(input)) return shown.get(input)
-    if (input.type !== 'checkbox' || input.name.endsWith('[]')) return undefined
-    return input.checked ? 'false' : input.value
-  }
-
   return {
     get waiting() { return entries.size > 0 },
-
-    // An editor comes to an input. What they change is what it shows them now,
-    // also when a colleague has put something else there by the time it arrives.
-    shows(input) {
-      if (placeOf(input)) shown.set(input, valueOf(input))
-    },
 
     // The server could not keep some of it
     get refused() { return [...entries.values()].some(({ refused }) => refused) },
@@ -267,14 +245,13 @@ export default function unstored(main, number = counter()) {
       const was = entries.get(key)
       const rowsOfList = change && (form === 'main' ? told(at, was, takesOut) : { drawn })
       if (was && !was.inForm) draft = was.draft
-      const showed = was ? was.was : print(before(input))
-      shown.set(input, value)
+      const before = list ? undefined : showed(input, was)
       entries.delete(key)
       const rest = {
         ...(draft !== undefined && { draft }),
-        ...(list ? { list, ...rowsOfList } : showed !== undefined && { was: showed }),
+        ...(list ? { list, ...rowsOfList } : before !== undefined && { was: before }),
       }
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null })
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed: was?.pushed ?? [] })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -288,12 +265,13 @@ export default function unstored(main, number = counter()) {
 
     // `push` carries `input`, or everything typed in `form`
     sent(push, { input, form }) {
-      if (input) {
-        const entry = entries.get(placeOf(input)?.key)
-        if (entry) entry.sent = push
-      } else {
-        const uid = form === main() ? 'main' : blockOf(form)
-        for (const entry of entries.values()) if (entry.form === uid) entry.sent = push
+      const uid = form === main() ? 'main' : form && blockOf(form)
+      const inPush = input ? [entries.get(placeOf(input)?.key)] : [...entries.values()].filter(entry => entry.form === uid)
+      for (const entry of inPush) {
+        if (!entry) continue
+        entry.sent = push
+        // The server can draw it back
+        entry.pushed.push(print(entry.value))
       }
     },
 
@@ -306,7 +284,12 @@ export default function unstored(main, number = counter()) {
       const kept = entry => entry.form === 'main' && keep.some(({ name, rows }) =>
         name === entry.name.replace(/\[\d+\]/g, '[]') && String(rows) === String(entry.rows ?? []))
       const had = entry => entry.sent !== null && entry.sent <= last
-      drop(entry => had(entry) && !kept(entry))
+      drop((entry, key) => {
+        if (!had(entry) || kept(entry)) return false
+        const { input, list, value } = entry
+        if (input?.form && !list && placeOf(input)?.key === key) agree(input, value)
+        return true
+      })
       for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
     },
 
@@ -356,10 +339,7 @@ export default function unstored(main, number = counter()) {
       drop(({ input, stamp, value }, key) => {
         const its = kept.get(key)
         if (!its || (its.stamp ?? stamp) !== stamp) return false
-        if (typeof its.shows === 'string' && input && input.value === value && placeOf(input)?.key === key) {
-          show(input, its.shows)
-          shown.set(input, its.shows)
-        }
+        if (typeof its.shows === 'string' && input && input.value === value && placeOf(input)?.key === key) show(input, its.shows)
         return true
       })
     },

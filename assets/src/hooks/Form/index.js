@@ -1,5 +1,5 @@
 import tippy from 'tippy.js'
-import draftRecovery from './draftRecovery'
+import draftRecovery, { showIn } from './draftRecovery'
 import saveForm, { guardCollection } from './saveForm'
 import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
@@ -54,8 +54,6 @@ export default (app) => ({
     }
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
-    this.trackFocus = ({ target }) => target.form && this.draftRecovery.shows(target)
-    this.el.addEventListener('focusin', this.trackFocus)
     this.stopTrimming = sendOneInput(this.el, this.$form)
     this.textSession()
     this.$input = this.$form.querySelector('input')
@@ -216,13 +214,7 @@ export default (app) => ({
     this.handleEvent('b:entry_field', ({ form, name, from, to }) => {
       if (this.$form.id !== `${form}_form`) return
       const input = this.$form.elements.namedItem(name)
-      if (input?.brandoText || input?.value !== from || from === to) return
-      if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
-      const { selectionStart, selectionEnd, selectionDirection } = input
-      delete input.dataset.entryRetained
-      input.value = to
-      if (selectionStart != null) input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
-      input.dispatchEvent(new Event('autosize:update'))
+      if (input && input.type !== 'hidden' && input.value === from && from !== to) showIn(input, to)
     })
 
     // Another editor's tab moved to an entry field, which is locked for us
@@ -342,7 +334,6 @@ export default (app) => ({
     this.$form.removeEventListener('submit', this.beforeCollection, true)
     this.el.removeEventListener('input', this.trackInput, true)
     this.el.removeEventListener('change', this.trackInput, true)
-    this.el.removeEventListener('focusin', this.trackFocus)
     this.stopTrimming()
     this.tabs?.destroy()
     this.follow?.destroy()

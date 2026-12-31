@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { draw } from '../../assets/src/Presence/drawn.js'
 import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
@@ -29,7 +30,7 @@ function input(owner, name, value, { type = 'text', rows = [], own = false, chec
     row = { dataset: { rowKey, ...(rowName && { rowName }) }, parentElement: { closest: () => parent } }
   }
   const el = {
-    name, value, type, checked, form: owner,
+    name, value, type, checked, form: owner, defaultValue: value, defaultChecked: checked,
     hasAttribute: attribute => attribute === 'phx-change' && own,
     closest: selector => selector === '[data-list][data-card]' ? card : selector === '[data-option]' ? option : (selector === '[data-row-key]' ? row : owner.block ? { dataset: { blockUid: 'a-ref', blockField: 'page[blocks]' } } : null),
   }
@@ -75,36 +76,37 @@ test('an input says what it showed before the typing in it that is held', () => 
   const uri = input(main, 'page[uri]', 'uri', { type: 'hidden' })
   const was = () => Object.fromEntries(buffer.again().inputs.map(({ name, was }) => [name, was]))
   const type = value => { title.value = value; buffer.typed(title, 's:1') }
+  // The server draws both but in the one with the focus
+  const drawn = value => { title.value = title.defaultValue = value }
 
-  buffer.shows(title)
   type('Drawn, t')
   type('Drawn, typed')
-  // A widget puts its value in an input nobody comes to
+  // A widget of its own says nothing of what it wrote over
+  uri.value = 'typed'
   buffer.typed(uri, 's:2')
   assert.deepEqual(was(), { 'page[title]': 'Drawn', 'page[uri]': undefined })
 
-  // It is stored, and typed in again without being left
+  // Her own comes back from the server before it is stored
   const push = buffer.number()
   buffer.sent(push, { form: main })
-  buffer.stored(push)
+  drawn('Drawn, typed')
   type('Drawn, typed, more')
-  assert.deepEqual(was(), { 'page[title]': 'Drawn, typed' })
+  assert.equal(was()['page[title]'], 'Drawn')
 
-  // The page is drawn with a colleague's before the editor comes to it again
-  buffer.clear()
-  title.value = 'By a colleague'
-  buffer.shows(title)
+  // A colleague's hasn't been typed by her
+  drawn('By a colleague')
   type('Over that')
-  assert.deepEqual(was(), { 'page[title]': 'By a colleague' })
-})
+  assert.equal(was()['page[title]'], 'By a colleague')
 
-test('a checkbox shows the other of its values without the focus', () => {
-  const main = form()
-  const buffer = unstored(() => main)
-  const on = input(main, 'page[on]', 'true', { type: 'checkbox' })
-  const off = input(main, 'page[off]', 'true', { type: 'checkbox', checked: false })
-  for (const box of [on, off]) buffer.typed(box, 's:1')
-  assert.deepEqual(buffer.again().inputs.map(({ was }) => was), ['false', 'true'])
+  // It is stored, and typed in again. A block draws none of its own back.
+  const last = buffer.number()
+  buffer.sent(last, { form: main })
+  buffer.stored(last)
+  type('Over that, more')
+  assert.deepEqual(was(), { 'page[title]': 'Over that' })
+  uri.value = 'typed, more'
+  buffer.typed(uri, 's:3')
+  assert.equal(was()['page[uri]'], undefined)
 })
 
 // `TypedInput.shows?/2` makes the same of what the field has
@@ -384,7 +386,7 @@ test("what a colleague has instead is shown in an input that has nothing newer",
   const { inputs } = buffer.again()
   uri.value = 'typed since'
   const shown = []
-  const show = (field, value) => { shown.push([field.name, value]); field.value = value }
+  const show = (field, value) => { shown.push([field.name, value]); draw(field, value) }
   buffer.release(inputs.map(({ key }) => key), ['s:1', 's:1'], ['Theirs', 'theirs'], show)
   assert.deepEqual(shown, [['page[title]', 'Theirs']])
 
@@ -480,7 +482,7 @@ test('checkboxes and selections are held as the form sends them', () => {
 
   buffer.clear()
   const select = input(main, 'page[many][]', '', { type: 'select-multiple' })
-  select.selectedOptions = [{ value: '1' }, { value: '2' }]
+  select.options = ['1', '2', '3'].map(value => ({ value, selected: value !== '3', defaultSelected: false }))
   buffer.typed(select, 's:4')
   assert.deepEqual(again(buffer)[0].value, ['1', '2'])
 })

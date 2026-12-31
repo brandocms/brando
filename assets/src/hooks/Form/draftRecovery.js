@@ -1,3 +1,4 @@
+import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
@@ -14,11 +15,19 @@ function showDraftPayload() {
 
 export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
 
-// A colleague's text in an input its editor is still in, as `b:entry_field` puts one
-const showIn = (input, value) => {
-  if (input.brandoText || !input.matches('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
+// A colleague's text in an input its editor is still in
+export const showIn = (input, value) => {
+  if (input.brandoText) return
+  if (input.classList?.contains('tiptap-text')) {
+    pendingInputs.releaseRichChange(input)
+    draw(input, value)
+    input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
+    return
+  }
+  if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
   const { selectionStart, selectionEnd, selectionDirection } = input
-  input.value = value
+  delete input.dataset.entryRetained
+  draw(input, value)
   if (selectionStart != null) input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
   input.dispatchEvent(new Event('autosize:update'))
 }
@@ -237,7 +246,6 @@ export default function draftRecovery(hook) {
       buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },
-    shows: buffer.shows,
     follows: buffer.follows,
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),

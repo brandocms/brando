@@ -23,8 +23,9 @@
 // takes it), or one the new block renders that is neither what the server
 // last had nor one this editor typed.
 //
-// Dependency free, so `test/javascript/pending_inputs.test.mjs` runs it in
-// Node.
+// It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
+
+import { draw } from './drawn.js'
 
 export const PENDING_INPUT_MS = 2000
 // An element taken out of the page lost the focus in the same patch
@@ -206,7 +207,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
       if (!noted) return
       serverValue.delete(input)
       if ((lastInput.get(input) || 0) > noted.at || input.value === noted.value) return
-      input.value = noted.value
+      draw(input, noted.value)
       input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
     })
   }
