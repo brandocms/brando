@@ -1495,7 +1495,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert Enum.all?(authors.(), fn {_uid, accounts} -> accounts == [] end)
 
       Brando.EditSessionEditors.type(view, uid, "Typed paragraph")
-      assert List.keyfind(authors.(), uid, 0) == {uid, [c.current_user.id]}
+      Brando.EditSessionEditors.await(fn -> List.keyfind(authors.(), uid, 0) == {uid, [c.current_user.id]} end)
     end
 
     # The session's version was computed before the translation was written
