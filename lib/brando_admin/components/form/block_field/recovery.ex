@@ -47,6 +47,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias BrandoAdmin.Components.Form.TypedInput
 
   @type saved :: %{optional(Ops.uid()) => %{module: map(), parts: %{optional([Authors.step()]) => map()}}}
 
@@ -145,11 +146,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   The unsaved work in `state`, the session's of the block field `field`, for
   `Brando.EditSession.Recovery.plan/4`. `base` is the field as it is saved,
   its structure without its rows, `saved` is what `saved_parts/2` gave
-  for its rows, `streams` the last input taken from each page in a block, by
-  account and `stream/2`.
+  for its rows. The options are `:streams`, the last input taken from each page in a
+  block, by account and `stream/2`, and `:set_back`, for what somebody has set back to
+  what is saved. That is nothing to store, and is work where something else is there.
   """
-  @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), (Ops.uid() -> map())) :: Recovery.work()
-  def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, streams \\ fn _uid -> %{} end) do
+  @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), keyword()) :: Recovery.work()
+  def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, opts \\ []) do
+    streams = opts[:streams] || fn _uid -> %{} end
+
     gone =
       for {state, authors, remover} <- Ops.taken_out(state),
           do: {state, authors, &(elem(&1, 0) != remover), &Map.put(&1, :gone?, true)}
@@ -159,13 +163,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           elem(account, 0) != remover,
           do: {state, authors, &(&1 == account), &row_out(&1, row, diff(state, hd(state.order)))}
 
+    in_place = for {uid, %{place: _}} <- authors, back?(uid, state, base), do: uid
+
     for {state, authors, whose?, as_gone} <- [{state, authors, fn _account -> true end, & &1} | gone ++ rows],
         {uid, marks} <- authors,
         {author, _form} = account <- accounts(marks),
         whose?.(account),
+        saved = Map.get(saved, uid, %{module: nil, parts: %{}}),
+        work? = &(opts[:set_back] || not set_back?(&1, diff(state, uid), saved.parts, uid in in_place)),
+        mine = Map.filter(marks, fn {part, operations} -> by?(operations, account) and work?.(part) end),
+        mine != %{},
         reduce: %{} do
       work ->
-        edit = edit({state, base}, uid, marks, account, Map.get(saved, uid, %{module: nil, parts: %{}}))
+        edit = edit({state, base}, uid, {marks, mine}, account, saved)
         streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
         edit = edit |> Map.put(:streams, streams) |> as_gone.()
         address = ["blocks", to_string(field), uid]
@@ -255,6 +265,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
+  @doc "Whether `account` was the last to change something in the block `uid`, to what it is saved as too."
+  @spec changed_by?(Ops.t(), Ops.uid(), Recovery.account()) :: boolean()
+  def changed_by?(%Ops{} = state, uid, account),
+    do: state |> Ops.marks(uid) |> Enum.any?(fn {_part, operations} -> by?(operations, account) end)
+
   @doc "The fields `op` sets: `{uid, address}`, named from the block."
   @spec changed(Ops.op()) :: [{Ops.uid(), [Authors.step()]}]
   def changed({:set_field, uid, path, _value, _rev}), do: [{uid, block_address(path)}]
@@ -278,8 +293,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  defp edit({state, base}, uid, marks, account, saved) do
-    mine = Map.filter(marks, fn {_part, operations} -> by?(operations, account) end)
+  # Whether it is between the two blocks it is saved between, and those of the list that
+  # are saved in it stand as they are saved: they can have moved along with it
+  defp back?(uid, state, base) do
+    [now, was] = for blocks <- [state, base], do: siblings(blocks, state.parents[uid])
+    uid in was and Ops.neighbours(now, uid) == Ops.neighbours(was, uid) and now -- (now -- was) == was -- (was -- now)
+  end
+
+  defp set_back?(:place, _diff, _saved, in_place?), do: in_place?
+
+  defp set_back?([_ | _] = part, diff, saved, _in_place?) do
+    [{address, _}] = Map.to_list(Authors.from_block(%{part => []}))
+
+    case {saved[address], Ops.fetch_part(diff, address)} do
+      {%{was: [_ | _] = was}, {:ok, rows}} -> row_keys(rows, address) == row_keys(was, address)
+      {%{base: base}, {:ok, value}} -> checksum(address, value) == base
+      _ -> false
+    end
+  rescue
+    # One that can't be read is told where it is (`edit/5`)
+    _ -> false
+  end
+
+  defp set_back?(_part, _diff, _saved, _in_place?), do: false
+
+  defp row_keys(rows, address), do: Enum.map(rows, &Ops.row_key(&1, List.last(address)))
+
+  defp edit({state, base}, uid, {marks, mine}, account, saved) do
     whole? = is_map_key(mine, :inserted)
     placed = if whole? or is_map_key(mine, :place), do: place(state, uid, account)
     placed = if whole? or placed == nil, do: placed, else: Map.put(placed, "from", base.parents[uid])
@@ -607,6 +647,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec restore_parts(%{optional(Ops.uid()) => map()}, [struct()], Ops.t(), keyword()) ::
           {[{Ops.uid(), Ops.op()}], %{optional(Ops.uid()) => map()}}
   def restore_parts(values, rows, %Ops{} = now, opts \\ []) do
+    {ops, left, _now} = make_again(values, rows, now, opts)
+    {ops, left}
+  end
+
+  # With the field as it is once the ops are made
+  defp make_again(values, rows, now, opts) do
     ctx = %{
       saved:
         Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
@@ -625,7 +671,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     by = with {id, form} <- ctx.account, do: Authors.operation(id, form, :restored)
     {ops, now} = Enum.flat_map_reduce(steps, now, &make(&1, &2, by))
-    {ops, left_of(values, now, ctx)}
+    {ops, left_of(values, now, ctx), now}
   end
 
   @doc """
@@ -649,6 +695,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def shown(%Ops{} = now, rows, uids) do
     ctx = %{saved: Map.new(saved_blocks(rows, uids))}
     for uid <- uids, Ops.known?(now, uid), into: %{}, do: {uid, uid |> there(now, ctx) |> elem(2)}
+  end
+
+  @doc "Those of `values`, by uid, that make nothing else of the blocks in `rows` than they are."
+  @spec saved(%{optional(Ops.uid()) => map()}, [struct()]) :: [Ops.uid()]
+  def saved(values, rows) do
+    was = Ops.from_entry_blocks(rows)
+    {_ops, left, now} = make_again(values, rows, was, [])
+    uids = Map.keys(values) -- Map.keys(left)
+    [before, after_it] = for state <- [was, now], do: shown(state, rows, uids)
+
+    for uid <- uids,
+        shown_alike?(before[uid], after_it[uid]),
+        not is_map_key(values[uid], "place") or back?(uid, now, was),
+        do: uid
   end
 
   @doc "The addresses of what `restore_parts/4` made of `values`, for `Brando.EditSession.restored/3`."
@@ -1144,7 +1204,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     kind = part["kind"]
 
     # What was emptied isn't what has no value yet, and can have a default one
-    emptied? = value != nil or Ops.fetch_part(shown, at) != :error
+    emptied? = value not in [nil, ""] or Ops.fetch_part(shown, at) != :error
 
     others -- since == [] and emptied? and placed_after?(part, shown) and
       (kind == nil or to_string(saved_part(shown, kind_address(at))) == to_string(kind))
@@ -1197,13 +1257,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp other(value, there, address) do
     cond do
-      Recovery.checksum(value) == Recovery.checksum(there) -> []
+      shown_alike?(value, there) -> []
       # A ref without data is stored so, or with none
       value in [nil, %{}] and there in [nil, %{}] -> []
       List.last(address) == "identifier_metas" -> [{address, dump_metas(value)}]
       true -> [{address, value}]
     end
   end
+
+  # What a page typed is as its input had it, which wasn't cast
+  defp shown_alike?(one, other),
+    do:
+      Recovery.checksum(one) == Recovery.checksum(other) or
+        TypedInput.displayed(one) == TypedInput.displayed(other)
 
   defp other_rows(rows, there, [key | above] = address) do
     step = fn row -> [{key, with(:none <- Ops.row_key(row, key), do: Ops.lasting_name(row, key))} | above] end
@@ -1234,8 +1300,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end
   end
 
-  # A header has an id of its own, and a map its source
+  # A header has an id of its own, and a map its source. The gallery of a picture is the
+  # one it is in.
   defp inputs(params, ["data" | _above]), do: params
+  defp inputs(params, [{"gallery_objects", _name} | _above]), do: Map.drop(params, ["gallery_id" | Ops.not_input()])
   defp inputs(params, _above), do: Map.drop(params, Ops.not_input())
 
   # A diff with the parts of the work alone, and rows by the names they have

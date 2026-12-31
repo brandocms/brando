@@ -139,6 +139,7 @@ defmodule BrandoAdmin.MediaDropLiveTest do
     Phoenix.LiveView.send_update(view.pid, BlockField,
       id: field_id(view),
       event: "block_op",
+      uid: uid,
       op: {:set_field, uid, ["description"], description, nil}
     )
 
@@ -182,6 +183,7 @@ defmodule BrandoAdmin.MediaDropLiveTest do
     Phoenix.LiveView.send_update(view.pid, BlockField,
       id: field_id(view),
       event: "block_op",
+      uid: first.uid,
       op: {:delete, first.uid}
     )
 

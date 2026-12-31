@@ -330,6 +330,17 @@ defmodule Brando.EditSession.Recovery do
     end)
   end
 
+  @doc "Whether `account` was the last to change what is at `address`, to what it is saved as too."
+  @spec changed_by?(Text.t() | nil, account(), address()) :: boolean()
+  def changed_by?(nil, _account, _address), do: false
+
+  def changed_by?(%Text{fields: fields}, {author, _form}, address) do
+    Enum.any?(fields, fn
+      {{:entry, key}, %{operation: %{author_id: ^author}}} -> address(key) == address
+      _ -> false
+    end)
+  end
+
   @doc """
   How writing `flush` went. A draft the store closed is empty. One that
   somebody else closed or took takes nothing more. What was stored in it went
@@ -351,19 +362,13 @@ defmodule Brando.EditSession.Recovery do
     held = settled(draft, flush)
     # What was typed meanwhile is written to the next one
     held = Map.new(held, fn {address, held} -> {address, %{held | written: nil}} end)
-    {:stored, put_in(recovery.drafts[account], %{new_draft(id_of(flush)) | held: held})}
+    next = %{new_draft(id_of(flush)) | held: held, moves: moves_left(draft, flush), taken: draft.taken}
+    {:stored, put_in(recovery.drafts[account], next)}
   end
 
   defp done(recovery, account, draft, flush, {:ok, :open}) do
-    moves =
-      for {source, addresses} <- draft.moves,
-          left = addresses -- Map.get(flush.moved, source, []),
-          left != [],
-          into: %{},
-          do: {source, left}
-
-    draft = %{draft | held: settled(draft, flush), continues: nil, payload: flush.payload, moves: moves}
-    {:stored, put_in(recovery.drafts[account], draft)}
+    now = %{held: settled(draft, flush), continues: nil, payload: flush.payload, moves: moves_left(draft, flush)}
+    {:stored, put_in(recovery.drafts[account], Map.merge(draft, now))}
   end
 
   # Another session has the draft those edits were restored from, or it is
@@ -397,6 +402,14 @@ defmodule Brando.EditSession.Recovery do
 
   defp done(recovery, account, draft, flush, {:error, _gone}),
     do: {:refused, put_in(recovery.drafts[account], %{new_draft(nil) | held: refused(draft, flush)})}
+
+  defp moves_left(draft, flush) do
+    for {source, addresses} <- draft.moves,
+        left = addresses -- Map.get(flush.moved, source, []),
+        left != [],
+        into: %{},
+        do: {source, left}
+  end
 
   defp id_of(%{draft: %{id: id}}), do: id
 
@@ -549,7 +562,7 @@ defmodule Brando.EditSession.Recovery do
 
     for {{:entry, key}, %{operation: operation} = field} <- fields,
         Text.pending?(field) and changed?(field),
-        author <- authors(key, field, operation),
+        author <- authors(rows, key, field, operation),
         not went_along?(rows, key, author),
         reduce: %{} do
       work ->
@@ -562,12 +575,20 @@ defmodule Brando.EditSession.Recovery do
   # An input that is still empty says so with an empty text
   defp changed?(%{value: value, initial: initial}), do: value != initial and {value, initial} != {"", nil}
 
-  # An order is stored by who moved which row. Where an added row goes is
-  # said by the row.
-  defp authors({:order, _, _, _}, field, _operation), do: (field[:moved] || %{}) |> Map.values() |> Enum.uniq() |> known()
+  # An order is stored by who moved which row
+  defp authors(rows, {:order, list, _, _}, field, _operation),
+    do: rows |> moved(list, field) |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> known()
 
-  defp authors(_key, field, operation),
+  defp authors(_rows, _key, field, operation),
     do: known([operation.author_id | Map.keys(field[:contributors] || %{})])
+
+  # Where a row goes that its author has added is said by the row
+  defp moved(rows, list, field) do
+    for {row, author} <- field[:moved] || %{}, not added_by?(rows[Rows.member(list, row)], author), do: {row, author}
+  end
+
+  defp added_by?(%{operation: %{author_id: author}} = row, author), do: Text.pending?(row)
+  defp added_by?(_row, _author), do: false
 
   defp known(authors), do: Enum.reject(authors, &is_nil/1)
 
@@ -632,7 +653,7 @@ defmodule Brando.EditSession.Recovery do
   end
 
   defp value(rows, {:order, list, _, _}, field, author) do
-    moves = for {row, ^author} <- field[:moved] || %{}, do: row
+    moves = for {row, ^author} <- moved(rows, list, field), do: row
 
     placed =
       for row <- List.wrap(field.value), row in moves do

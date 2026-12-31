@@ -162,6 +162,8 @@ function place(input, main) {
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
   const change = listChange(input, TABLE_ROW)
   if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.change === 'drop' && change.row] }
+  // The pictures and the entries in a block have no names in the page, as above
+  if (LIST_CHANGE.test(name)) return null
   const rows = blockItems(input)
   // Two variables of a block can have one key
   const at = name.match(/\[\d+\]/g) || []

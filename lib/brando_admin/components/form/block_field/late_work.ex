@@ -294,7 +294,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
   # The rest comes when some of it can't be copied
   defp values(state, ctx) do
-    work = Recovery.work("", state, ctx.then, ctx.saved)
+    work = Recovery.work("", state, ctx.then, ctx.saved, set_back: true)
 
     for {["blocks", _field, uid], edit} <- work[ctx.account] || %{},
         value = Settlement.attempt("a late block", nil, fn -> elem(edit.read.(), 0) end),

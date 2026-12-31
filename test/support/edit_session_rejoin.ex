@@ -46,6 +46,7 @@ defmodule Brando.EditSessionRejoin do
   alias Brando.Factory
   alias Brando.Pages.Page
   alias Brando.Repo
+  alias BrandoAdmin.Components.Form.BlockField
 
   @doc """
   A page with one module block holding two table rows (a `cell` var each),
@@ -286,10 +287,18 @@ defmodule Brando.EditSessionRejoin do
     pid = session(entry)
 
     cond do
-      pid && Map.has_key?(:sys.get_state(pid).clients, view.pid) -> pid
+      pid && joined?(view, :sys.get_state(pid).clients[view.pid]) -> pid
       tries == 0 -> flunk("the editor never joined the entry's edit session")
       true -> Process.sleep(20) && await_joined(view, entry, tries - 1)
     end
+  end
+
+  # A form joins before its block fields do, and another editor's can come in between
+  defp joined?(_view, nil), do: false
+
+  defp joined?(view, %{fields: joined}) do
+    {components, _ids, _next} = :sys.get_state(view.pid).components
+    Enum.all?(for({_cid, {BlockField, _id, assigns, _, _}} <- components, do: assigns.block_field), &(&1 in joined))
   end
 
   @doc """

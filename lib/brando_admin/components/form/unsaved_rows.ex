@@ -42,19 +42,38 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   defp another_editors?(%{pending?: true} = held, user_id), do: not Entry.authored?(held, user_id)
   defp another_editors?(_, _), do: false
 
+  @doc "The addresses of `edits` that have nothing the rows don't have as they are saved."
+  def saved(socket, edits, payload), do: had(socket, edits, payload, &Recovery.saved?/2)
+
+  @doc "The same, as this form has them: with everybody's unsaved work."
+  def here(socket, edits, payload), do: had(socket, edits, payload, &Recovery.here?/2)
+
+  defp had(socket, edits, payload, had?) do
+    %{rows: %{"own" => own} = work} = EditSession.Recovery.given(edits, payload)
+
+    if own == [] or EntryRows.lists(socket) == %{} do
+      []
+    else
+      ctx = socket |> EntryRows.context() |> Recovery.naming(work)
+      {saved, lacking} = Enum.split_with(own, &had?.(ctx, &1))
+      Enum.uniq(addresses(saved)) -- addresses(lacking)
+    end
+  end
+
+  defp addresses(operations), do: for(%{"address" => address} <- operations, do: address)
+
   @doc "`work` from a draft, with the values whose row the entry doesn't have marked `\"loose\"`."
   def marked(socket, work, opts) do
     if EntryRows.lists(socket) == %{} or work["own"] == [] do
       work
     else
-      ctx = EntryRows.context(socket, opts)
-      alone = alone(socket, ctx, work)
-      %{work | "own" => Enum.map(work["own"], &mark(&1, alone))}
+      ctx = with_work(socket, work, opts)
+      %{work | "own" => Enum.map(work["own"], &mark(&1, ctx))}
     end
   end
 
-  defp mark(operation, alone) do
-    if operation["op"] == "type" and not in_a_row?(alone, operation),
+  defp mark(operation, ctx) do
+    if operation["op"] == "type" and operation["name"] != "creator_id" and not in_a_row?(ctx, operation),
       do: Map.put(operation, "loose", true),
       else: operation
   end
@@ -67,32 +86,33 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   end
 
   @doc """
-  `main`, the entry's params in a copy, with its lists as the stored rows and
-  `work` make them. A list that is in neither stays out: what is left of a
-  partly saved copy holds only what is still unsaved. `cast` gives the
-  params a cast leaves.
+  `main`, the entry's params in a copy, with its lists as `work` makes them of the
+  rows of `opts[:entry]`, or without one of the rows there are here. A list that is in
+  neither stays out: what is left of a partly saved copy holds only what is still
+  unsaved. `cast` gives the params a cast leaves.
   """
   def put_params(socket, main, work, cast, opts \\ [])
   def put_params(_, main, nil, _, _), do: main
 
   def put_params(socket, main, work, cast, opts) do
-    ctx = EntryRows.context(socket, opts)
-
     names =
       for field <- EntryRows.fields(socket),
           name = Atom.to_string(field),
           is_map_key(main, name) or in?(work, name),
           do: name
 
-    rows = Map.new(Rows.project(alone(socket, ctx, work), :collect), fn {field, rows} -> {to_string(field), rows} end)
+    rows =
+      Map.new(Rows.project(with_work(socket, work, opts), :collect), fn {field, rows} -> {to_string(field), rows} end)
+
     main |> Map.drop(names) |> Map.merge(rows |> cast.() |> Map.take(names))
   end
 
   defp in?(work, name), do: Enum.any?(work["own"], &(hd(&1["list"]) == name))
 
-  # The stored rows with nobody's work but this
-  defp alone(socket, ctx, work) do
-    ctx = Rows.with_registers(ctx, ctx.state.layer)
+  # The rows of an entry with nobody's work but this, or this on what everybody has here
+  defp with_work(socket, work, opts) do
+    ctx = EntryRows.context(socket, opts)
+    ctx = if opts[:entry], do: Rows.with_registers(ctx, ctx.state.layer), else: ctx
     EntryRows.try_edits(socket, ctx, Recovery.edits(ctx, work, source: :restore))
   end
 

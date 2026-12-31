@@ -4,7 +4,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   # page (`unmount_block/2`).
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, rows: 1]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, rows: 1, shared_edit: 4, type_shared: 4]
   import Brando.Test.Combinations
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
@@ -188,7 +188,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     @tag :shared
     test "takes the shared text of a field that is being typed in", c do
       view = open(c)
-      type_shared(view, c.uids.ann, @name, "Shared ")
+      type_shared(view, "#child_block_form-#{c.uids.ann}", @name, "Shared ")
       click(view, c.uids.team, "duplicate_block")
       save(view)
 
@@ -540,7 +540,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     @tag :shared
     test "a copy holds the shared text typed", c do
       view = open(c)
-      typed = shared_edit(view, c.uids.ann, @name, "Shared ")
+      typed = shared_edit(view, "#child_block_form-#{c.uids.ann}", @name, "Shared ")
       [ann, team] = for uid <- [c.uids.ann, c.uids.team], do: block_cid(view, uid)
 
       queue_events(view, fn push ->
@@ -574,7 +574,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       save_and_stay(view)
       page = Repo.get_by!(Page, uri: uri)
 
-      typed = shared_edit(view, uid, ~w(entry_block block vars 0 value), "Shared")
+      typed = shared_edit(view, "#entry_block_form-#{uid}", ~w(entry_block block vars 0 value), "Shared")
       solo = block_cid(view, uid)
 
       queue_events(view, fn push ->
@@ -864,11 +864,11 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       row = insert_root!(c.current_user, c.page, 2, team_params(c, [{"Cid", uid()}]))
       view = open(c)
       colleague = c |> colleague() |> open()
-      type_shared(colleague, c.uids.ann, @name, "Theirs ")
+      type_shared(colleague, "#child_block_form-#{c.uids.ann}", @name, "Theirs ")
       in_session(colleague, c)
       outline(view, c.uids.ann, 0, 0, c.uids.team, row.uid)
       await(fn -> hd(shown_children(view, row.uid)) == c.uids.ann end)
-      type_shared(view, c.uids.ann, @name, "Mine ")
+      type_shared(view, "#child_block_form-#{c.uids.ann}", @name, "Mine ")
       save(view)
 
       assert [_box, _other, %{children: [ann, _cid]}] = saved(c.page)
@@ -1322,30 +1322,6 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   defp posted(view, uid, [form | _] = path, value) do
     params = view |> render() |> form_params("##{form}_form-#{uid}") |> put_in(path, value)
     params |> Map.put("_target", path) |> Plug.Conn.Query.encode()
-  end
-
-  defp type_shared(view, uid, path, text) do
-    target = cid_of(view, "#child_block_form-#{uid}")
-    view |> with_target(target) |> render_hook("shared_text", %{path: path, bind: true})
-    assert_reply(view, %{name: name, snapshot: snapshot})
-    doc = Yex.Doc.new()
-    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
-    vector = Yex.encode_state_vector!(doc)
-    Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, text)
-    update = doc |> Yex.encode_state_as_update!(vector) |> Base.encode64()
-    view |> with_target(target) |> render_hook("shared_text", %{path: path, name: name, update: update})
-    assert_reply(view, %{ok: true})
-  end
-
-  # What `type_shared/4` sends once the field is bound
-  defp shared_edit(view, uid, path, text) do
-    view |> with_target(block_cid(view, uid)) |> render_hook("shared_text", %{path: path, bind: true})
-    assert_reply(view, %{name: name, snapshot: snapshot})
-    doc = Yex.Doc.new()
-    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
-    vector = Yex.encode_state_vector!(doc)
-    Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, text)
-    %{"path" => path, "name" => name, "update" => doc |> Yex.encode_state_as_update!(vector) |> Base.encode64()}
   end
 
   # What the view did has reached the session, and the other editors' mailboxes
