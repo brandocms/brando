@@ -292,6 +292,17 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann2, :save},
        {:ann, :type, "subtitle", :heard}
      ]},
+    {:article, "what an editor types on isn't kept from what they saved after their session died",
+     [
+       {:ann, :type, 3, :unheard},
+       {:ann, :type, "title", :unheard},
+       {:crash, :entry},
+       {:ann, :save},
+       {:ann, :offline, :noticed},
+       {:ann, :type, 3, :heard},
+       {:ann, :type, "title", :heard},
+       {:ann, :online}
+     ]},
     {:article, "what a colleague left in a block stays theirs when only a tab that shows it begins its session again",
      [
        {:ann2, :open},
