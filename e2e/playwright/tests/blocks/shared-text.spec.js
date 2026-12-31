@@ -786,7 +786,7 @@ test.describe('Shared text', () => {
     await expect(drawer.locator('#preview-revision-1')).toBeVisible()
     await drawer.getByRole('button', { name: 'Close' }).click()
     await field.locator('.tiptap-activate').click()
-    await field.locator('.ProseMirror').press('ControlOrMeta+End')
+    await field.locator('.ProseMirror').press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'ControlOrMeta+End')
     await page.keyboard.insertText(' discarded')
     await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body discarded</p>')
     await ready(title(page))

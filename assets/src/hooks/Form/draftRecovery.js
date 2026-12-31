@@ -145,6 +145,7 @@ export default function draftRecovery(hook) {
   }
   // The first save of a new entry patches the address, not the form
   const onNavigate = ({ detail }) => {
+    if (detail.pop && !detail.patch) pendingInputs.turned()
     if (!detail.patch) return
     moved(page, address())
     page = address()
@@ -154,6 +155,7 @@ export default function draftRecovery(hook) {
   const onLoading = ({ detail }) => {
     if (detail?.kind !== 'redirect') return
     away = true
+    pendingInputs.turned()
     if (leadsTo && address(detail.to) === address(leadsTo)) moved(page, address(leadsTo))
     else forget(page)
   }
