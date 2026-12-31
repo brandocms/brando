@@ -38,7 +38,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
 
   # The editor's page is gone, and they come back to it later
   defp come_back(conn, view, path \\ @create) do
-    kill_live(view)
+    close_live(view)
     mount(conn, path)
   end
 
@@ -120,7 +120,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       type(view, %{"title" => "Mine"})
       assert stored_edits(user) == %{["title"] => %{"title" => "Mine"}}
 
-      kill_live(view)
+      close_live(view)
       Repo.update!(Ecto.Changeset.change(page, title: "Saved since", uri: "moved"))
       view = mount(conn, path(page))
       open_notice(view)
@@ -173,7 +173,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       page = page(user)
       view = mount(conn, path(page))
       type(view, %{"title" => "Mine"})
-      kill_live(view)
+      close_live(view)
 
       first = mount(conn, path(page))
       open_notice(first)
@@ -205,7 +205,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       page = page(user)
       view = mount(conn, path(page))
       type(view, %{"title" => "Mine"})
-      kill_live(view)
+      close_live(view)
 
       user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
       view = mount(conn, path(page))
@@ -272,7 +272,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       view |> element("#page_form_form") |> render_change(params)
       flush_all()
       html = render(view)
-      kill_live(view)
+      close_live(view)
       type(bob, %{"title" => "Theirs"})
 
       view = mount(conn, path(page))
@@ -285,7 +285,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     test "has what a new page starts with, and can be saved", %{conn: conn} do
       view = mount(conn)
       html = type(view, %{"uri" => "autumn-campaign"})
-      kill_live(view)
+      close_live(view)
 
       view = mount(conn)
 
@@ -310,7 +310,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       page = page(user, breadcrumbs: crumbs)
       view = mount(conn, path(page))
       html = render(view)
-      kill_live(view)
+      close_live(view)
 
       view = mount(conn, path(page))
 

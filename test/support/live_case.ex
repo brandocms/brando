@@ -239,6 +239,35 @@ defmodule Brando.LiveCase do
     end
   end
 
+  @doc """
+  `kill_live/1`, and the edit sessions the page was alone in have ended. A page that
+  opens the entry before they have finds the unsaved work in its form, as after a reload,
+  and is offered none of it.
+  """
+  def close_live(view) do
+    {:monitored_by, watching} = Process.info(view.pid, :monitored_by)
+
+    sessions =
+      for pid <- watching,
+          is_pid(pid),
+          {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
+          match?({Brando.EditSession, _init, _arity}, dictionary[:"$initial_call"]),
+          map_size(:sys.get_state(pid).clients) == 1,
+          do: {pid, Process.monitor(pid)}
+
+    kill_live(view)
+
+    for {pid, ref} <- sessions do
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      after
+        5_000 -> flunk("The edit session #{inspect(pid)} did not end")
+      end
+    end
+
+    :ok
+  end
+
   # A view that is already gone, or dies before it answers, needs no suspending
   defp suspend(pid, within) do
     :sys.suspend(pid, within)
