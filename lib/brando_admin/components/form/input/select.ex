@@ -563,7 +563,7 @@ defmodule BrandoAdmin.Components.Form.Input.Select do
   defp select_created(socket, entry) do
     id = to_string(entry.id)
 
-    case socket |> Options.all() |> Enum.find(&(to_string(extract_value(&1)) == id)) do
+    case Options.find(socket, &(to_string(extract_value(&1)) == id)) do
       nil ->
         CreateEntry.notify_created(socket, :not_listed)
         socket

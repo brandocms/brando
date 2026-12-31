@@ -549,7 +549,7 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelect do
     end
   end
 
-  defp find_option(socket, value), do: socket |> Options.all() |> Enum.find(&(option_value(&1) == value))
+  defp find_option(socket, value), do: Options.find(socket, &(option_value(&1) == value))
 
   defp compute_selected_values(selected_options, relation_key, relation_type)
        when relation_type in [:has_many, {:subform, :has_many}] do

@@ -223,11 +223,13 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
     assign(socket, input_options: options, shown_options: shown, input_options_key: source)
   end
 
-  @doc "All the options of a picker, also of one that is closed."
-  def all(%{assigns: %{input_options: nil, field: field, opts: opts}}),
-    do: read(field, Keyword.update(opts, :options, nil, &expand/1))
+  @doc "The first option that `fun` holds for, with its label, also of a picker that is closed."
+  def find(%{assigns: %{input_options: nil, field: field, opts: opts}}, fun) do
+    option = field |> read(Keyword.update(opts, :options, nil, &expand/1)) |> Enum.find(fun)
+    option && name(option)
+  end
 
-  def all(%{assigns: %{input_options: options}}), do: options
+  def find(%{assigns: %{input_options: options}}, fun), do: Enum.find(options, fun)
 
   # The first of two options with the same key is the one that counts
   defp pick(options, selected, key, shown) do
