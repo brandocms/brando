@@ -109,7 +109,8 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     author = EntryRows.user_id(socket)
     edits = Recovery.edits(ctx, work, source: :restore, author: if(!opts[:beside], do: author))
     id = %{restore: Ecto.UUID.generate()}
-    edits = for edit <- edits, do: %{edit | identity: compared(edit, ctx.registers, id)}
+    shared = EntryRows.shared(socket)
+    edits = for edit <- edits, do: %{edit | identity: compared(edit, shared, id)}
     socket = socket |> remember_places(ctx, work) |> EntryRows.submit(edits)
 
     # One that a colleague has just changed isn't made (`Entry.edit/4`)

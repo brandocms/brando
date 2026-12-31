@@ -724,11 +724,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   @doc "`SharedText.compared/2` for a row's input."
   def compared(socket, address) do
-    case held(socket, address) do
-      {key, _spec, _leaf, held} -> Entry.compared(nil, key, held)
+    with {key, _spec, _leaf, held} <- held(socket, address) do
+      held = if is_map_key(state(socket).private, key), do: shared(socket)[key], else: held
+      Entry.compared(nil, key, held)
+    else
       nil -> %{}
     end
   end
+
+  @doc "The registers that the session has too: without what this form alone holds (`Rows`, `:private`)."
+  def shared(socket), do: socket |> put_state(%{state(socket) | private: %{}}) |> context() |> Map.fetch!(:registers)
 
   defp same?(spec, leaf, held, value),
     do: TypedInput.shows?(held[:value], value) or (not is_map(value) and Changes.same?(spec, leaf, held[:value], value))

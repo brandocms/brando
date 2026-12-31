@@ -1274,6 +1274,26 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One", "Three"], b)
     end
 
+    # A component has written what another form has the input for, which stays in this one
+    test "a row goes though this form alone holds something in it", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1)
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      [one, two, three] = BrandoAdmin.Components.Form.Input.SubformHelpers.current_entries(form_source(b), :sections)
+      sections = [one, Ecto.Changeset.change(two, color: "#123456"), three]
+      hand_back(b, Ecto.Changeset.put_embed(form_source(b), :sections, sections))
+      settle(b)
+      assert b |> form_source() |> Ecto.Changeset.get_field(:sections) |> Enum.at(1) |> Map.fetch!(:color) == "#123456"
+      refute inspect(EditSession.text(session(c.entry), :operations)) =~ "#123456"
+
+      b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      ends_with(c, [a, b], ["One", "Three"], b)
+    end
+
     test "a row taken out offline stays when a colleague has saved another text in it", c do
       {a, b} = editors(c)
       page = render(b)
