@@ -699,7 +699,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
   @doc """
   The row at `address`, `["rows", "member" | list and row]`, as it is now: who has
-  unsaved work in it but this editor, and its values. Nil when it isn't there.
+  unsaved work in it but this editor, and all it has. Nil when it isn't there.
   """
   def row(socket, ["rows", "member" | path]) do
     ctx = context(socket)
@@ -709,13 +709,14 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          true <- Recovery.shown?(ctx, list, row) do
       within = list ++ [row]
 
-      held =
-        for {{:leaf, in_list, in_row, _name}, %{pending?: true} = held} <- ctx.registers,
+      authors =
+        for {{:leaf, in_list, in_row, _name}, %{pending?: true, operation: %{author_id: id}}} <- ctx.registers,
             List.starts_with?(in_list ++ [in_row], within),
-            do: held
+            id != user_id(socket),
+            uniq: true,
+            do: id
 
-      authors = for %{operation: %{author_id: id}} <- held, id != user_id(socket), uniq: true, do: id
-      %{list: list, row: row, authors: authors, values: Enum.map(held, & &1.value) |> Enum.sort()}
+      %{list: list, row: row, authors: authors, values: Rows.whole(ctx, list, row)}
     else
       _ -> nil
     end

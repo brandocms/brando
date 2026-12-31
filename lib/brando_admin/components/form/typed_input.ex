@@ -107,11 +107,16 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     Map.put(input, :over, if(is_binary(shown) and one?, do: shown))
   end
 
-  defp displayed(nil), do: ""
-  defp displayed(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")
-  defp displayed(value) when is_atom(value) or is_number(value), do: to_string(value)
-  defp displayed(values) when is_list(values), do: Enum.map(values, &displayed/1)
-  defp displayed(value), do: value
+  @doc "A value as an input shows it, which is the same typed and stored."
+  def displayed(nil), do: ""
+  def displayed(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")
+  def displayed(value) when is_atom(value) or is_number(value), do: to_string(value)
+  def displayed(values) when is_list(values), do: Enum.map(values, &displayed/1)
+
+  def displayed(%{} = values) when not is_struct(values),
+    do: Map.new(values, fn {key, value} -> {to_string(key), displayed(value)} end)
+
+  def displayed(value), do: value
 
   # FNV-1a, of 32 bits
   defp checksum(text),

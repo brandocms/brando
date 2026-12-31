@@ -8,7 +8,9 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   fields and rows, and a block field its blocks (`in_blocks/4`).
 
   The notice names these, the review shows them, and what the editor answers is about
-  them alone, as they were then (`print/1`).
+  them alone, as they were then (`print/1`). What they put in the place of a colleague's
+  goes in the place of just that: `:there` goes along to where the session takes it
+  (`in_place/2`), and is told again from what it is compared with there.
   """
   use Gettext, backend: Brando.Gettext
 
@@ -19,12 +21,13 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   @typedoc """
   `:by` is an account, and nil when it isn't known, or is of several. `:place` is where
   a block is, as the review of a draft says it. `:there` tells what is there from
-  something else.
+  something else: of a row or a block that was taken out all that is in it.
   """
   @type item :: %{
           address: [String.t()],
@@ -40,7 +43,14 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
 
   @doc "What tells `items`, and what was beside each, from any others."
   @spec print([map()]) :: String.t()
-  def print(items), do: Brando.Drafts.checksum(inspect(for item <- items, do: {item.offer, item.address, item.there}))
+  def print(items) do
+    items = for item <- items, do: {item.offer, item.address, item.there}
+    items |> :erlang.term_to_binary([:deterministic]) |> Base.encode64() |> Brando.Drafts.checksum()
+  end
+
+  @doc "Which of `items` have in their place what stood there when their editor was `asked`, by address."
+  @spec in_place([item()], %{optional(term()) => String.t()}) :: [term()]
+  def in_place(items, asked), do: for(%{address: address, there: there} <- items, asked[address] == there, do: address)
 
   @doc "The edits in the entry's fields and rows."
   @spec in_fields(Phoenix.LiveView.Socket.t(), [map()]) :: [item()]
@@ -51,11 +61,14 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     for %{address: ["rows", "member" | path] = address, value: %{"op" => "remove"}} <- edits,
         row = EntryRows.row(socket, address) do
       by = if match?([_], row.authors), do: hd(row.authors)
-      there = Brando.EditSession.Recovery.checksum(row.values)
+      there = checksum(row.values)
       to = %{name: "#{singular}#{lists(Enum.drop(path, -1))}", row: List.last(path)}
       %{address: address, label: UnsavedRows.row_title(socket, row), place: nil, by: by, there: there, to: to}
     end
   end
+
+  # The same value typed and stored
+  defp checksum(value), do: value |> TypedInput.displayed() |> Brando.EditSession.Recovery.checksum()
 
   defp lists(rows), do: rows |> Enum.take_every(2) |> Enum.map_join(&"[#{&1}][]")
 
@@ -65,7 +78,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     for {%{address: address, value: value}, module} <- asked_of(socket, edits),
         not again?(socket, module, address) and not module.holds?(socket, address, typed(address, value)) do
       by = with id when id == user.id <- module.author(socket, address), do: nil
-      there = Brando.EditSession.Recovery.checksum(module.value(socket, address))
+      there = checksum(module.value(socket, address))
 
       %{
         address: address,
@@ -127,20 +140,30 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
 
     for {uid, value} <- left,
         at = Enum.flat_map(value["fields"] || [], &parts/1),
-        authors = now |> Ops.marks(uid) |> Authors.from_block() |> authors(at),
+        # A block that was taken out goes with those in it
+        with_it = if(value["removed"], do: Ops.descendants(now, uid), else: []),
+        authors = Enum.flat_map([uid | with_it], &(now |> Ops.marks(&1) |> Authors.from_block() |> authors(at))),
         authors == [] or Enum.any?(authors, &(user_id not in &1)) do
       others = authors |> List.flatten() |> Enum.uniq() |> List.delete(user_id)
       by = if match?([_], others), do: hd(others)
       label = block_label(values[uid], at, shown[uid])
-
-      there =
-        Brando.EditSession.Recovery.checksum(
-          for part <- at, {:ok, value} <- [Ops.fetch_part(shown[uid], part)], do: value
-        )
-
+      there = checksum(there({uid, value, at, with_it}, now, rows, shown[uid]))
       %{address: uid, label: label, place: place(now, uid), by: by, there: there, to: %{uid: uid}}
     end
   end
+
+  defp there({uid, value, at, with_it}, now, rows, shown) do
+    parts = for part <- at, {:ok, value} <- [Ops.fetch_part(shown, part)], do: value
+
+    whole =
+      if value["removed"],
+        do: for({uid, block} <- Recovery.shown(now, rows, [uid | with_it]), do: [uid, now.parents[uid], block])
+
+    [parts, if(value["place"], do: [now.parents[uid] | siblings(now, uid)]), Enum.sort(List.wrap(whole))]
+  end
+
+  defp siblings(now, uid),
+    do: if(parent = now.parents[uid], do: Map.get(now.child_order, parent, []), else: now.order)
 
   @doc "What was typed in an edit, in lines. The order of a list, or a row or a block that was taken out, has none."
   @spec lines(Phoenix.LiveView.Socket.t(), map()) :: [map()]

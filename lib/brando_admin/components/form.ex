@@ -5560,7 +5560,7 @@ defmodule BrandoAdmin.Components.Form do
   # drawn: it is drawn again then
   def handle_event("typed_over_use", params, socket) do
     named = Drafts.asked(socket, params["shown"])
-    {:noreply, Enum.reduce(named, socket, fn {id, addresses}, socket -> use_draft(socket, id, only: addresses) end)}
+    {:noreply, Enum.reduce(named, socket, fn {id, beside}, socket -> use_draft(socket, id, beside: beside) end)}
   end
 
   def handle_event("typed_over_keep", params, socket),
@@ -5597,8 +5597,8 @@ defmodule BrandoAdmin.Components.Form do
     opts = if event == "draft_restore_compatible", do: [accept_conflict: true, compatible_only: true], else: []
 
     case Drafts.chosen(socket, id, params["shown"]) do
-      {:ok, only} -> {:noreply, use_draft(socket, id, only ++ opts)}
-      {:another, socket} -> {:noreply, socket}
+      {:ok, chosen} -> {:noreply, use_draft(socket, id, chosen ++ opts)}
+      {:none, socket} -> {:noreply, socket}
     end
   end
 
@@ -8045,7 +8045,7 @@ defmodule BrandoAdmin.Components.Form do
   defp use_draft(socket, id, opts) do
     case Drafts.restore(socket, id, opts) do
       {:draft, socket, draft} ->
-        restore_draft(socket, draft, [])
+        restore_draft(socket, draft, Keyword.take(opts, [:beside]))
 
       {:copy, socket, changeset, unavailable} ->
         payload = socket.assigns.draft.restored.payload
@@ -8062,10 +8062,18 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # `unasked`: the editor hasn't been asked, so what somebody has changed or
-  # saved since stays as it is, and the rest is offered
+  # saved since stays as it is, and the rest is offered. `beside`: they were asked about
+  # these edits, in the place of what stood there then. Where that is another by now,
+  # theirs stays on offer.
   defp restore_draft(socket, draft, opts) do
     source = draft.id
-    draft = if opts[:unasked], do: Drafts.unasked(socket, draft), else: draft
+
+    draft =
+      cond do
+        opts[:unasked] -> Drafts.unasked(socket, draft)
+        opts[:beside] -> Drafts.in_place(socket, draft, opts[:beside])
+        true -> draft
+      end
 
     case Drafts.given(socket, draft) do
       {:ok, given} ->
@@ -8074,7 +8082,7 @@ defmodule BrandoAdmin.Components.Form do
         Drafts.hand_to_session(socket, draft)
         {fields, unavailable} = available_fields(socket, given.fields)
         {addresses, changes} = SharedText.make_again(socket, fields, List.wrap(payload["actions"]))
-        {socket, rows, row_changes} = restore_rows(socket, given.rows, beside: payload["over"] == true)
+        {socket, rows, row_changes} = restore_rows(socket, given.rows, beside: opts[:beside] != nil)
         parts = restore_blocks(socket, draft, given.blocks, revision, opts)
         revised = for %{address: ["working_copy" | _] = address} <- draft.edits, do: address
         SharedText.restored(socket, source, addresses ++ rows ++ revised)
@@ -8102,7 +8110,7 @@ defmodule BrandoAdmin.Components.Form do
           revision || edits != %{},
           do: {name, edits}
 
-    for {field, edits} <- fields do
+    for {field, edits} <- fields, name = to_string(field) do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "restore_edits",
@@ -8110,7 +8118,8 @@ defmodule BrandoAdmin.Components.Form do
         edits: edits,
         modules: (payload || %{})["modules"] || %{},
         # A working copy goes on as it was (`Drafts.unasked/2`)
-        unasked: opts[:unasked] == true and is_nil(revision)
+        unasked: opts[:unasked] == true and is_nil(revision),
+        beside: opts[:beside] && for({["blocks", ^name, uid], there} <- opts[:beside], into: %{}, do: {uid, there})
       )
     end
 

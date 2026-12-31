@@ -147,7 +147,7 @@ defmodule Brando.EditSession.Entry do
         field = mark_discarded(field, edit, client)
         {Map.put(changes, edit.key, replica(field)), names ++ resets, put_field(next, id, field)}
       else
-        :another -> {Map.put(changes, edit.key, there(previous, retired)), resets, text}
+        :another -> {Map.merge(changes, there(before, edit)), resets, text}
         _ -> acc
       end
     end)
@@ -163,19 +163,40 @@ defmodule Brando.EditSession.Entry do
     Map.put(identity, :compared, Map.put(identity[:compared] || %{}, key, held[:order]))
   end
 
+  @doc "The same for all there is in a row, as the editor's replica has it in its `registers`."
+  @spec compared_row(map() | nil, Rows.list_address(), String.t(), map()) :: map()
+  def compared_row(identity, list, row, registers),
+    do: compared(identity, {:row, list, row, nil}, %{order: last_order(registers, list, row)})
+
+  # Of anything in it, nil when nobody has touched it
+  defp last_order(registers, list, row),
+    do: registers |> Rows.within(list, row) |> Enum.map(fn {_key, held} -> held.order end) |> Enum.max(fn -> nil end)
+
   @doc "Whether what is `held` came from the event with `identity`."
   def from?(held, identity), do: match?(%{operation: %{id: _}}, held) and held.operation.id == event_id(identity)
 
-  defp there(nil, retired), do: retired
-  defp there(previous, _retired), do: replica(previous)
-
   # A register that is gone has nothing to say
   defp as_compared(%Text{} = text, %{identity: %{compared: compared}}) do
-    another? = fn {key, order} -> (text.fields[{:entry, key}] || text.retired[key])[:order] not in [nil, order] end
-    if Enum.any?(compared, another?), do: :another, else: :ok
+    if Enum.any?(compared, fn {key, order} -> order(text, key) not in [nil, order] end), do: :another, else: :ok
   end
 
   defp as_compared(_text, _edit), do: :ok
+
+  defp order(text, {:row, list, row, _}), do: text.fields |> Rows.registers() |> last_order(list, row)
+  defp order(text, key), do: (text.fields[{:entry, key}] || text.retired[key])[:order]
+
+  # What there is of all that it was compared with, for the editor's replica
+  defp there(text, %{identity: %{compared: compared}}) do
+    for {compared, _order} <- compared, key <- keys(text, compared), into: %{} do
+      case text.fields[{:entry, key}] do
+        nil -> {key, text.retired[key]}
+        field -> {key, replica(field)}
+      end
+    end
+  end
+
+  defp keys(text, {:row, list, row, _}), do: text.fields |> Rows.registers() |> Rows.within(list, row) |> Map.keys()
+  defp keys(text, key), do: if(order(text, key), do: [key], else: [])
 
   defp event_id(%{compared: _} = identity), do: with(id when id == %{} <- Map.delete(identity, :compared), do: nil)
   defp event_id(identity), do: identity
@@ -186,7 +207,7 @@ defmodule Brando.EditSession.Entry do
   # An editor can still know a row by another name than the session does.
   defp named(%{key: key} = edit, %{aliases: aliases} = names) when is_row_key(key) and aliases != %{} do
     {_, list, _, _} = key = Rows.canonical(key, names)
-    edit = %{edit | key: key}
+    edit = %{edit | key: key, identity: compared_by_name(edit.identity, names)}
 
     case edit do
       %{place: {row, anchor}} ->
@@ -205,6 +226,11 @@ defmodule Brando.EditSession.Entry do
   end
 
   defp named(edit, _), do: edit
+
+  defp compared_by_name(%{compared: compared} = identity, names),
+    do: %{identity | compared: Map.new(compared, fn {key, order} -> {Rows.canonical(key, names), order} end)}
+
+  defp compared_by_name(identity, _names), do: identity
 
   defp placed(%{place: place, base: base} = edit, previous, _),
     do: Map.put(edit, :value, Rows.place(previous[:value], base, place))

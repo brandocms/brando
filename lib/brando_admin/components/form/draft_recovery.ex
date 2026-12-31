@@ -388,8 +388,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   defp visit(%{uid: uid}), do: JS.dispatch("brando:visit-block", detail: %{uid: uid})
   defp visit(%{name: name, row: row}), do: JS.dispatch("brando:visit-field", detail: %{name: name, row: row})
 
-  # The parts of the copy in review that a colleague has changed, when there are several
+  # The parts of the copy in review that a colleague has changed, when there is a choice:
+  # there are several, or the one that is left isn't picked
   defp picks(%{in_review: [_, _ | _] = items}), do: items
+
+  defp picks(%{in_review: [%{address: address}] = items, passed: passed}),
+    do: if(TypedOver.key(address) in passed, do: items, else: [])
+
   defp picks(_state), do: []
 
   attr :items, :list, required: true

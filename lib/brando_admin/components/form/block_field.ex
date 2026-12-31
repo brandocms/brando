@@ -639,6 +639,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     rows = socket.assigns.entry_blocks || []
     {values, missing} = Recovery.without_missing_media(values, rows, &Brando.Drafts.Media.filter_block/2)
     opts = [account: account(socket.assigns), unasked: message[:unasked] == true]
+    in_place = in_place(edits, message[:beside])
 
     # Without a session all of it stays in the draft
     {socket, left} =
@@ -649,9 +650,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           _socket, :aside ->
             {[], values}
 
-          %{assigns: assigns}, _ ->
+          %{assigns: assigns} = socket, _ ->
+            {values, another} = Map.split(values, in_place.(socket))
             {ops, left} = Recovery.restore_parts(values, assigns.entry_blocks || [], assigns.block_ops, opts)
-            {Enum.map(ops, &elem(&1, 1)), left}
+            {Enum.map(ops, &elem(&1, 1)), Map.merge(another, left)}
         end)
       end
 
@@ -1157,6 +1159,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  # The blocks of a restore. One that its editor was `asked` about goes in the place of
+  # what stood there then (`TypedOver.in_place/2`), and stays on offer when that is
+  # another by now, or they have typed there themselves.
+  defp in_place(edits, nil), do: fn _socket -> Map.keys(edits) end
+
+  defp in_place(edits, asked) do
+    edits = Map.new(edits, fn {uid, edit} -> {uid, edit.value} end)
+
+    fn %{assigns: %{block_ops: ops, current_user: user}} = socket ->
+      %{asked: edits} = unsettled(%{asked: edits}, ops, user.id)
+      socket |> items(edits) |> Map.values() |> TypedOver.in_place(asked)
+    end
+  end
 
   # What the form's notice names, by block, of the work in them that stays out
   defp items(%{assigns: %{block_ops: ops, entry_blocks: rows, current_user: user}}, values),

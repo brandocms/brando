@@ -62,8 +62,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # an old copy that was restored, until a save has stored it
     restored: nil,
     # drafts whose edits are on their way to this session's own, by the answers
-    # still to come from it (`taken/3`)
+    # still to come from it (`taken/3`), and what of them the editor didn't take
     taken: %{},
+    left: %{},
     # what is still to be stored of `keep_late/2`
     late: [],
     # by offer, what a colleague has in the place of it (`TypedOver`): the entry's
@@ -163,26 +164,42 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp in_review(%{selected: %{over?: true, id: id}} = draft), do: asked_about(draft, id)
   defp in_review(_draft), do: nil
 
-  @doc "By offer, the addresses the notice names, when they are what the page was `shown` (`TypedOver.print/1`)."
+  @doc """
+  By offer, what the notice names with what stood beside each (`TypedOver.in_place/2`),
+  when that is what the page was `shown` (`TypedOver.print/1`).
+  """
   def asked(%{assigns: %{draft: draft}}, shown) do
     items = asked_about(draft)
-    if TypedOver.print(items) == shown, do: Enum.group_by(items, & &1.offer, & &1.address), else: %{}
+    if TypedOver.print(items) == shown, do: Map.new(Enum.group_by(items, & &1.offer), &beside/1), else: %{}
   end
+
+  defp beside({offer, items}), do: {offer, Map.new(items, &{&1.address, &1.there})}
 
   @doc """
   What of the offer `id` its editor takes in the review, as options for `restore/3`:
-  what they picked of what they were `shown`. When something else is beside it by now,
-  that is shown first (`:another`).
+  what they picked of what they were `shown`, with what stood beside it. `:none` when
+  they picked nothing, or were shown something else than there is now, which they are
+  shown first. An ordinary copy is taken whole.
   """
-  def chosen(%{assigns: %{draft: %{selected: %{over?: true, id: id}} = draft}} = socket, id, shown) do
+  def chosen(%{assigns: %{draft: %{offers: offers, selected: selected, passed: passed} = draft}} = socket, id, shown) do
     items = in_review(draft)
 
-    if TypedOver.print(items) == shown,
-      do: {:ok, only: for(%{address: address} <- items, TypedOver.key(address) not in draft.passed, do: address)},
-      else: {:another, review(socket, id)}
-  end
+    cond do
+      not Enum.any?(offers, &(&1.id == id and &1.over?)) ->
+        {:ok, []}
 
-  def chosen(_socket, _id, _shown), do: {:ok, []}
+      is_nil(selected) or selected.id != id ->
+        {:none, socket}
+
+      TypedOver.print(items) != shown ->
+        {:none, review(socket, id)}
+
+      true ->
+        {left, picked} = Enum.split_with(items, &(TypedOver.key(&1.address) in passed))
+        {_offer, beside} = beside({id, picked})
+        if picked == [], do: {:none, socket}, else: {:ok, beside: beside, left: Enum.map(left, & &1.address)}
+    end
+  end
 
   defp name(_socket, nil), do: nil
 
@@ -396,8 +413,20 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp moved(%{assigns: %{draft: draft}} = socket, moving) do
     case Map.filter(draft.taken, fn {source, left} -> left > 0 or source in moving end) do
       taken when taken == draft.taken -> socket
-      taken -> socket |> put_draft(%{draft | taken: taken}) |> refresh()
+      taken -> socket |> put_draft(%{draft | taken: taken}) |> refresh() |> put_away_left()
     end
+  end
+
+  # What the editor left in the review is put away when the rest of it has gone in
+  defp put_away_left(%{assigns: %{draft: %{offers: offers, left: left, taken: taken} = draft}} = socket) do
+    offers =
+      for %{id: id, edits: edits} = offer <- offers do
+        if match?([_ | _], left[id]) and Enum.all?(edits, &(&1.address in left[id])),
+          do: dismiss_one(socket, offer),
+          else: offer
+      end
+
+    put_draft(socket, %{draft | offers: offers, left: Map.take(left, Map.keys(taken))})
   end
 
   ## A page that is back
@@ -558,6 +587,16 @@ defmodule BrandoAdmin.Components.Form.Drafts do
               SharedText.changed_by_another?(socket, edit.address)
           end)
     }
+  end
+
+  @doc """
+  `draft` with the edits in the entry's fields and rows that have in their place what
+  stood there when their editor was asked (`TypedOver.in_place/2`). A block field tells
+  that of its blocks.
+  """
+  def in_place(socket, %RecoveryDraft{edits: edits} = draft, asked) do
+    in_place = socket |> TypedOver.in_fields(edits) |> TypedOver.in_place(asked)
+    %{draft | edits: Enum.filter(edits, &(hd(&1.address) == "blocks" or &1.address in in_place))}
   end
 
   def identity(%{assigns: %{schema: schema, entry: entry, current_user: user, form_blueprint: blueprint}}),
@@ -753,36 +792,54 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     offer = Enum.find(draft.offers, &(&1.id == id))
 
     cond do
+      # What was typed where a colleague's change stays goes in the place of that alone
+      match?(%{over?: true}, offer) and opts[:beside] in [nil, %{}] ->
+        {:error, socket}
+
       is_nil(offer) or offer.review_only? or not permitted?(socket, offer) ->
         {:error, no_longer_available(socket)}
 
       worked_on?(socket, offer) ->
         {:error, no_longer_available(refresh(socket))}
 
-      match?(%RecoveryDraft{}, offer.original) ->
-        socket = settle_others(socket, offer)
-
-        case take(offer.original) do
-          {:ok, taken} -> {:draft, close(socket), only(taken, opts[:only], draft.passed)}
-          :error -> {:error, no_longer_available(refresh(socket))}
-        end
-
       true ->
-        restore_copy(socket, offer, opts)
+        restore_offer(socket, offer, opts)
     end
   end
+
+  defp restore_offer(socket, %{id: id, original: %RecoveryDraft{} = draft} = offer, opts) do
+    %{assigns: %{draft: %{watched: watched}}} = socket = settle_others(socket, offer)
+
+    case take(draft) do
+      {:ok, taken} ->
+        %{assigns: %{draft: draft}} = socket = close(socket)
+        socket = put_draft(socket, %{draft | left: Map.put(draft.left, id, opts[:left] || [])})
+        {:draft, socket, only(taken, watched[id], opts[:beside])}
+
+      :error ->
+        {:error, no_longer_available(refresh(socket))}
+    end
+  end
+
+  defp restore_offer(socket, offer, opts), do: restore_copy(socket, offer, opts)
 
   # What was typed where a colleague's change stays says nothing of the others
   defp settle_others(socket, %{over?: true}), do: socket
   defp settle_others(socket, _offer), do: dismiss_all(socket)
 
-  # Of what they typed over a colleague's an editor takes what they were asked about.
-  # What they didn't pick stays put away.
-  defp only(draft, nil, _passed), do: draft
+  # Of what they typed over a colleague's an editor takes what they were asked about, as
+  # that was `watched`
+  defp only(taken, _watched, nil), do: taken
 
-  defp only(draft, addresses, passed) do
-    if passed != [], do: Drafts.dismiss(draft)
-    %{draft | edits: Enum.filter(draft.edits, &(&1.address in addresses))}
+  defp only(taken, watched, beside) do
+    watched = Map.new(watched, &{&1.address, &1.value})
+
+    edits =
+      for %{address: address} = edit <- taken.edits,
+          is_map_key(beside, address) and is_map_key(watched, address),
+          do: %{edit | value: watched[address]}
+
+    %{taken | edits: edits}
   end
 
   @doc "Takes `draft` for this form. The first of several wins."

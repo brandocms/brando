@@ -1227,6 +1227,31 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       ends_with(c, [a, b], ["One"], b)
     end
 
+    @tag sections: [%{heading: "One"}, %{heading: "Two", links: [%{label: "2a"}]}, %{heading: "Three"}]
+    test "a row is taken out in the place of all there was in it when that was asked for", c do
+      {a, b} = editors(c)
+      page = render(b)
+      kill_live(b)
+      change(a, heading(1), "Two by A")
+      b = open(c.conns.b, c.entry)
+      returns(b, page, drop: 1)
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+
+      use = fn -> b |> element("[data-testid=typed-over] button[data-action=use]") |> render_click() end
+      # In a row of its own that nobody had been in, before the page has heard of it
+      [_, %{links: [link]} = two, _] = c.entry.sections
+      [%{id: user_id} | _] = c.users
+      {:ok, session, _, _} = EditSession.join_text(EditSession.ref_for(c.entry), user_id: user_id, form: :brochure_form)
+      key = {:leaf, [:sections, "id-#{two.id}", :links], "id-#{link.id}", :label}
+      edit = %{key: key, value: "2a by A", initial: "2a", source: :input, identity: nil}
+      typed = {:"$gen_call", {self(), make_ref()}, {:text, self(), {:fields, [edit]}}}
+      in_order(c.entry, [fn -> send(session, typed) end, use])
+      for view <- [a, b], do: await(fn -> headings(view) == ["One", "Two by A", "Three"] end)
+      await(fn -> has_element?(b, "[data-testid=typed-over]") end)
+      use.()
+      ends_with(c, [a, b], ["One", "Three"], b)
+    end
+
     test "a row taken out offline stays when a colleague has saved another text in it", c do
       {a, b} = editors(c)
       page = render(b)

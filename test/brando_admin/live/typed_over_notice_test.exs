@@ -353,6 +353,95 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     for view <- [c.a, c.b], do: await(fn -> description(view, "one") == "Bob's" end)
   end
 
+  # What the page says a click is about, as it was drawn then
+  defp asked(view, button \\ "[data-testid=typed-over] button[data-action=use]"),
+    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(button, "phx-value-shown") |> hd()
+
+  defp send_event(view, event, params),
+    do: view |> with_target(cid_of(view, "#article_form-el")) |> render_hook(event, params)
+
+  test "puts a block's in the place of what was there when it was asked for, and of nothing else", c do
+    a = offline(c, [{{"one", "description"}, "Ann's", ""}], fn -> describe(c.b, "one", "Bob's") end)
+    await(fn -> notice(c, a) != [] end)
+
+    before_it_writes(a, c.article, fn -> describe(c.b, "one", "Bob's, again") end, fn -> click(a, "use") end)
+    for view <- [a, c.b], do: await(fn -> description(view, "one") == "Bob's, again" end)
+    settle(a)
+    # It is still on offer
+    await(fn -> match?(["Bob changed" <> _ | _], notice(c, a)) end)
+    click(a, "use")
+    for view <- [a, c.b], do: await(fn -> description(view, "one") == "Ann's" end)
+    await(fn -> notice(c, a) == [] end)
+  end
+
+  test "takes a block out in the place of all there was in it when it was asked for", c do
+    hold_session(c.article)
+    blocks(c.a, event: "delete_block", uid: "one")
+    settle(c.a)
+    hold(c.a)
+    kill_session(c.article)
+    session = await_joined(c.b, c.article)
+    await(fn -> base(session) != nil end)
+    describe(c.b, "one", "Bob's")
+    await(fn -> match?(%{"one" => _}, state(c.article).diffs) end)
+    release(c.a)
+    await_joined(c.a, c.article)
+    await(fn -> notice(c, c.a) != [] end)
+
+    shown = asked(c.a)
+    describe(c.b, "one", "Bob's, again")
+    await(fn -> description(c.a, "one") == "Bob's, again" end)
+    settle(c.a)
+    send_event(c.a, "typed_over_use", %{"shown" => shown})
+    settle(c.a)
+    assert "one" in state(c.article).order
+    click(c.a, "use")
+    await(fn -> "one" not in state(c.article).order end)
+  end
+
+  test "restores nothing for a click of a review that is closed, or shows something else", c do
+    typed = [{"title", "Ann's", "Blocks"}, {"year", "1999", ""}]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        type_year(c.b, "2001")
+      end)
+
+    click(a, "compare")
+    restore = "[data-testid=draft-panel] button[phx-click=draft_restore]"
+    [id] = a |> render() |> Floki.parse_document!() |> Floki.attribute(restore, "phx-value-id")
+    params = %{"id" => id, "shown" => asked(a, restore)}
+    press(a, "draft_dismiss")
+    send_event(a, "draft_restore", params)
+    send_event(a, "draft_restore", %{"id" => id})
+    settle(a)
+    assert {title(a), year(a)} == {"Bob's", "2001"}
+    assert ["Bob changed Title and Year while" <> _ | _] = notice(c, a)
+  end
+
+  test "goes on showing what was picked when there is one left to ask about", c do
+    typed = [{"title", "Ann's", "Blocks"}, {"year", "1999", ""}]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        type_year(c.b, "2001")
+      end)
+
+    click(a, "compare")
+    a |> element("[data-testid=typed-over-picks] label", "Year") |> render_click()
+    type_title(c.b, "Ann's")
+    await(fn -> not (a |> element("[data-testid=typed-over-picks]") |> render() =~ "Title") end)
+    refute has_element?(a, "[data-testid=typed-over-picks] input[checked]")
+    # Nothing is picked, so nothing goes in, and it is still asked about
+    press(a, "draft_restore")
+    settle(a)
+    assert year(a) == "2001"
+    press(a, "draft_dismiss")
+    assert ["Bob changed Year while" <> _ | _] = notice(c, a)
+  end
+
   defp late_text(view) do
     for item <- view |> render() |> Floki.parse_document!() |> Floki.find("[data-testid=late-text] li"),
         do: for(part <- ["h3", "p"], do: item |> Floki.find(part) |> Floki.text() |> String.trim())

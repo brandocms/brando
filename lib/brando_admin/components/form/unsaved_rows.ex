@@ -108,17 +108,33 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     work = %{work | "own" => own}
     author = EntryRows.user_id(socket)
     edits = Recovery.edits(ctx, work, source: :restore, author: if(!opts[:beside], do: author))
-    edits = for edit <- edits, do: %{edit | identity: Entry.compared(edit.identity, edit.key, ctx.registers[edit.key])}
+    id = %{restore: Ecto.UUID.generate()}
+    edits = for edit <- edits, do: %{edit | identity: compared(edit, ctx.registers, id)}
     socket = socket |> remember_places(ctx, work) |> EntryRows.submit(edits)
 
     # One that a colleague has just changed isn't made (`Entry.edit/4`)
+    now = EntryRows.context(socket).registers
+    refused = for edit <- edits, not made?(edit, ctx.registers[edit.key], now[edit.key], id), do: edit.key
+
     made =
       for %{"address" => address} = operation <- gone ++ own,
-          operation in gone or operation["op"] != "type" or EntryRows.author(socket, address) in [nil, author],
+          operation in gone or Recovery.key(ctx, operation) not in refused,
           uniq: true,
           do: address
 
     {socket, made, Enum.map(gone, &location(ctx, &1))}
+  end
+
+  # A row goes with all there is in it
+  defp compared(%{key: {:member, list, row, _}, value: :absent}, registers, id),
+    do: Entry.compared_row(id, list, row, registers)
+
+  defp compared(%{key: key}, registers, id), do: Entry.compared(id, key, registers[key])
+
+  # Or it is as it would be: nothing was to be done
+  defp made?(edit, before, now, id) do
+    Entry.from?(now, id) or (now && now.value) == edit[:value] or
+      (match?({:order, _, _, _}, edit.key) and now[:order] == before[:order])
   end
 
   @doc """

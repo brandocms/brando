@@ -625,4 +625,44 @@ defmodule Brando.EditSession.RowsTest do
     assert Enum.map(shown(text, asked), &elem(&1, 0)) == ["id-3", "id-1", "id-2", "new-a"]
     assert Enum.map(shown(text, entry), &elem(&1, 0)) == ["id-1", "id-2", "new-a", "id-3"]
   end
+
+  # What an editor takes a row out with is all they have seen in it
+  describe "a row that is taken out as it was" do
+    defp remove_as_seen(row, seen) do
+      [remove] = remove(row, row == "id-1")
+      [%{remove | identity: Entry.compared_row(%{restore: 1}, @quotes, row, seen)}]
+    end
+
+    test "stays when somebody has changed anything in it since, and says what that is" do
+      text = edit(nil, type("id-1", "Seen", initial: "One"), @bob)
+      seen = Entry.project(text)
+
+      for {change, key} <- [
+            {type("id-1", "Typed since"), Rows.leaf(@quotes, "id-1", :text)},
+            {type("id-1", "Another input", name: :author), Rows.leaf(@quotes, "id-1", :author)},
+            {type("id-9", "In a list of its own", list: @quotes ++ ["id-1", :links]),
+             Rows.leaf(@quotes ++ ["id-1", :links], "id-9", :text)}
+          ] do
+        text = edit(text, change, @bob)
+        assert {%{^key => %{pending?: true}}, _names, ^text} = Entry.edit(text, remove_as_seen("id-1", seen), @alice, 1)
+      end
+
+      elsewhere = edit(text, type("id-2", "Elsewhere"), @bob)
+      member = Rows.member(@quotes, "id-1")
+      assert {%{^member => %{value: :absent}}, _, _} = Entry.edit(elsewhere, remove_as_seen("id-1", seen), @alice, 1)
+    end
+
+    test "is told by the name the session has for it" do
+      text = edit(nil, insert("new-a", nil, []), @bob)
+      {_, text} = Entry.reserve(text, %{{@quotes, "new-a"} => "7"}, @bob, 1)
+
+      seen =
+        text
+        |> Entry.project()
+        |> Map.new(fn {{kind, list, row, name}, held} -> {{kind, list, row && "id-7", name}, held} end)
+
+      text = edit(text, type("new-a", "Typed since"), @bob)
+      assert {_, _, ^text} = Entry.edit(text, remove_as_seen("id-7", seen), @alice, 1)
+    end
+  end
 end
