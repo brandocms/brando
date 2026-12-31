@@ -109,6 +109,61 @@ test('an input says what it showed before the typing in it that is held', () => 
   assert.equal(was()['page[uri]'], undefined)
 })
 
+test('an input says what the page has sent from it without an answer, each time by its stamp', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  const uri = input(main, 'page[uri]', 'uri')
+  let stamps = 0
+  const type = value => { title.value = value; buffer.typed(title, `s:${++stamps}`) }
+  const push = () => { const number = buffer.number(); buffer.sent(number, { form: main }); return number }
+  const again = () => {
+    const [{ value, was, pushed }] = buffer.again().inputs
+    return { value, was, pushed }
+  }
+
+  type('A')
+  const first = push()
+  type('AB')
+  push()
+  // One of another input has it too
+  push()
+  type('ABC')
+  assert.deepEqual(again(), { value: 'ABC', was: 'Drawn', pushed: [['s:1', 'A'], ['s:2', 'AB']] })
+
+  // That push was one as well. The first is answered, which none of it was in.
+  type('ABCD')
+  buffer.stored(first)
+  const sent = [['s:1', 'A'], ['s:2', 'AB'], ['s:3', 'ABC']]
+  assert.deepEqual(again(), { value: 'ABCD', was: 'Drawn', pushed: sent })
+
+  // Another tab goes on with what this one had
+  const other = unstored(() => main)
+  other.hold(JSON.parse(JSON.stringify(buffer.again().inputs)))
+  title.value = 'ABCDE'
+  other.typed(title, 't:1')
+  assert.deepEqual(other.again().inputs[0].pushed, [...sent, ['s:4', 'ABCD']])
+
+  buffer.stored(push())
+  type('Again')
+  buffer.typed(uri, 's:10')
+  assert.deepEqual(buffer.again().inputs.map(({ pushed }) => pushed), [undefined, undefined])
+})
+
+test('an input says so much of what was sent from it, and no more', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Drawn')
+  for (let n = 1; n < 60; n++) {
+    title.value = n % 2 ? 'x'.repeat(2000) : String(n)
+    buffer.typed(title, `s:${n}`)
+    buffer.sent(buffer.number(), { input: title })
+  }
+  const [{ pushed }] = buffer.again().inputs
+  assert.equal(pushed.length, 50)
+  assert.deepEqual(pushed.at(-1), ['s:59', print('x'.repeat(2000))])
+})
+
 test('what is stored was not what an input shows when a colleague is drawn there already', () => {
   const main = form()
   const buffer = unstored(() => main)
@@ -655,6 +710,19 @@ test('a row that is taken out says what each of its inputs had shown, whatever k
   assert.deepEqual(Object.fromEntries(holds.map(({ name, was }) => [name.match(/(\w+)\]$/)[1], was])), {
     text: '<p>Drawn</p>', colour: '#fff', on: 'true',
   })
+})
+
+test('a row that is taken out says what was sent from its inputs without an answer', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  const label = of(0, 'page[links][0][label]', 'Drawn')
+  label.value = 'Typed'
+  buffer.typed(label, 's:1')
+  buffer.sent(buffer.number(), { form: main })
+  buffer.typed(of(0, 'page[drop_links_ids][]', '0', { type: 'button' }), 's:2')
+  const { holds } = buffer.again().inputs.find(({ holds }) => holds)
+  assert.deepEqual(holds.map(({ was, pushed }) => [was, pushed]), [['Drawn', [['s:1', 'Typed']]]])
 })
 
 test("the rows of a block's table are moved and taken out the same way", () => {

@@ -100,7 +100,8 @@ test.describe('Entry revisions', () => {
     await revisionRow.getByTestId('circle-dropdown-button').click()
     await revisionRow.getByRole('button', { name: 'Activate revision' }).click()
     await expect(page.getByText('What you have changed in this working copy is discarded.')).toBeVisible()
-    await page.getByRole('dialog').getByRole('button', { name: 'Activate revision' }).click()
+    // The drawer it was asked for in is a dialog too
+    await page.locator('dialog.admin-dialog').getByRole('button', { name: 'Activate revision' }).click()
     // The page goes to the entry, whose values can't tell whether the activation
     // reached the server. The row turning active can.
     await expect(revisionRow).toHaveClass(/\bactive\b/)

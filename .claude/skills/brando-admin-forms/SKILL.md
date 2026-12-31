@@ -351,6 +351,11 @@ its changes reach the session as registers or block ops.
    (`assets/src/Presence/drawn.js`): a widget says it of its hidden input (`draw`,
    `write`), and its wrapper has `data-stored` where it shows something else, as a
    default. Of one that says nothing, only what a colleague has unsaved stays.
+   What the page had sent of an input before its connection went is its editor's own,
+   though it never heard of it: the input says so (`pushed`, by stamp), and the last of
+   it that the draft's streams have is what was shown (`TypedInput.shown/2`).
+   In a value with several inputs, as hours are, a colleague's part is looked up before
+   any of them goes in (`with_theirs/3`): the register is this editor's after that.
    Such a draft says `"over"`, as one from `Drafts.keep_late/3` does, and has a
    notice of its own (`Form.TypedOver`). The form and each block field say of its
    edits what is there now, so ask `Drafts.look_again/1` after a change to the

@@ -2627,8 +2627,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp placed_input(socket, %{uid: uid, list: {list, _drawn}} = input, how) do
     with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
          {:ok, params} <- block_params(socket, uid) do
+      known = Map.take(input, [:taken, :stores?])
+
       # A row a colleague has typed in since stays
-      if how == :aside or Enum.any?(input.holds, &changed_in_block?(socket, uid, &1, params)) do
+      if how == :aside or Enum.any?(input.holds, &changed_in_block?(socket, uid, Map.merge(&1, known), params)) do
         input = Map.put(input, :over, nil)
         {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, [list], input, params)}}
       else
@@ -2655,7 +2657,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           {[], :ok}
 
         # What a colleague has typed since the page went away stays there
-        over = changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) ->
+        over = changed_since(socket, uid, path, Ops.fetch_part(params, address), shown(input, address)) ->
           apart.(TypedInput.over(input, over))
 
         how == :aside or shared_text?(socket, uid, path) ->
@@ -2673,26 +2675,29 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp changed_in_block?(socket, uid, input, params) do
     with false <- List.last(input.path) in Ops.not_input(),
          {:ok, address, path} <- PageInput.input_path(input.path, input.rows, params) do
-      changed_since(socket, uid, path, Ops.fetch_part(params, address), input.was) != nil
+      changed_since(socket, uid, path, Ops.fetch_part(params, address), shown(input, address)) != nil
     else
       _ -> false
     end
   end
 
   # `SharedText.changed_since/3` for a block's input. In a working copy its editor is alone.
-  defp changed_since(%{assigns: %{private_session: "copy-" <> _}}, _uid, _path, _there, _was), do: nil
+  defp changed_since(%{assigns: %{private_session: "copy-" <> _}}, _uid, _path, _there, _shown), do: nil
 
-  defp changed_since(%{assigns: %{block_ops: ops, current_user: user}}, uid, path, there, was) do
+  defp changed_since(%{assigns: %{block_ops: ops, current_user: user}}, uid, path, there, shown) do
     value = if match?({:ok, _value}, there), do: elem(there, 1)
     path = if uid in ops.order, do: ["block" | path], else: path
     operations = Ops.marks(ops, uid)[Authors.address(path)] || []
 
     held = %{value: value, operation: List.first(operations), pending?: operations != []}
-    Entry.changed_since(held, user.id, was, &TypedInput.shows?(value, &1))
+    Entry.changed_since(held, user.id, shown, &TypedInput.shows?(value, &1))
   end
 
   # The draft the page had says what of its typing was stored
   defp taken?(stream, %{stamp: %{sequence: sequence}, taken: taken}), do: Map.get(taken, stream, 0) >= sequence
+
+  defp shown(%{taken: taken} = input, address),
+    do: TypedInput.shown(input, if(input.stores?, do: &Map.get(taken, Recovery.stream(&1, address), 0)))
 
   # Others may be typing in it, in a document this page's text is no part of
   defp shared_text?(socket, uid, path) do

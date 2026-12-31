@@ -8331,20 +8331,35 @@ defmodule BrandoAdmin.Components.Form do
     {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
 
     {socket, apart} =
-      socket |> in_lists(main) |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
+      for(inputs <- in_lists(socket, main), do: Enum.map(inputs, &with_theirs(socket, &1, streams)))
+      |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
     by_field = Enum.group_by(known, & &1.field)
 
     for {field, inputs} <- by_field do
-      inputs = Enum.map(inputs, &Map.merge(&1, %{uid: &1.form, taken: Map.get(streams, ["blocks", field, &1.form], %{})}))
+      # What of the page's typing was taken, where a draft says so
+      stores? = SharedText.stores?(socket)
+      taken = &Map.get(streams, ["blocks", field, &1.form], %{})
+      inputs = Enum.map(inputs, &Map.merge(&1, %{uid: &1.form, taken: taken.(&1), stores?: stores?}))
       send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "take_inputs", inputs: inputs)
     end
 
     typed = %{fields: map_size(by_field), number: number, apart: apart ++ apart(socket, gone)}
     socket |> add_typed(:typed_in_blocks, typed) |> typing_taken()
   end
+
+  # With what a colleague has in its part of a value with several, as hours or the labels
+  # of options are: one part that goes in makes all of that this editor's
+  defp with_theirs(socket, %{list: nil} = input, streams) do
+    case placed(socket, input) do
+      %{changed: _, named?: true} = placed -> Map.put(input, :theirs, changed_since(socket, placed, streams))
+      _ -> input
+    end
+  end
+
+  defp with_theirs(_socket, input, _streams), do: input
 
   defp stored?([], _streams), do: false
 
@@ -8441,7 +8456,7 @@ defmodule BrandoAdmin.Components.Form do
         take_list_change(input, placed, {socket, apart, taken}, streams, tries)
 
       # What a colleague has typed since the page went away stays there
-      over = changed_since(socket, placed) ->
+      over = input[:theirs] || changed_since(socket, placed, streams) ->
         {socket, apart, [{:over, Map.put(input, :over, TypedInput.over(placed, over).over)} | taken]}
 
       true ->
@@ -8454,7 +8469,7 @@ defmodule BrandoAdmin.Components.Form do
     compared = in_row(socket, placed)
 
     # A row a colleague has typed in since stays
-    if changed_in_row(socket, placed) do
+    if changed_in_row(socket, placed, streams) do
       {socket, apart, [{:over, Map.put(input, :over, nil)} | taken]}
     else
       socket = change_rows(socket, placed, compared)
@@ -8467,26 +8482,36 @@ defmodule BrandoAdmin.Components.Form do
 
   # Unless both have come to the same. In a working copy its editor is alone: what others
   # save shows in it, and is no word of theirs there.
-  defp changed_since(%{assigns: %{copy: %{}}}, _placed), do: nil
+  defp changed_since(%{assigns: %{copy: %{}}}, _placed, _streams), do: nil
 
-  defp changed_since(socket, %{part: {address, there, was}} = placed),
-    do: if(not typed_in?(socket, placed), do: EntryRows.changed_since(socket, address, there, was))
-
-  defp changed_since(_socket, %{column?: false}), do: nil
-
-  defp changed_since(socket, %{address: address, value: value, was: was} = placed) do
-    module = if hd(address) == "rows", do: EntryRows, else: SharedText
-    if not typed_in?(socket, %{placed | value: value}), do: module.changed_since(socket, address, was)
+  defp changed_since(socket, %{part: {address, there, label}} = placed, streams) do
+    if not typed_in?(socket, placed),
+      do: EntryRows.changed_since(socket, address, there, shown(socket, address, label, streams))
   end
 
-  defp changed_in_row(%{assigns: %{copy: %{}}}, _placed), do: false
+  defp changed_since(_socket, %{column?: false}, _streams), do: nil
 
-  defp changed_in_row(socket, %{holds: holds}) do
+  defp changed_since(socket, %{address: address, value: value} = placed, streams) do
+    module = if hd(address) == "rows", do: EntryRows, else: SharedText
+
+    if not typed_in?(socket, %{placed | value: value}),
+      do: module.changed_since(socket, address, shown(socket, address, placed, streams))
+  end
+
+  # The draft says what of the page's typing was taken
+  defp shown(socket, address, input, streams) do
+    taken = Map.get(streams, address, %{})
+    TypedInput.shown(input, if(SharedText.stores?(socket), do: &Map.get(taken, &1, 0)))
+  end
+
+  defp changed_in_row(%{assigns: %{copy: %{}}}, _placed, _streams), do: false
+
+  defp changed_in_row(socket, %{holds: holds}, streams) do
     Enum.any?(holds, fn held ->
       placed = placed(socket, held)
 
       placed.named? and placed.column? and match?(["rows" | _], placed.address) and
-        EntryRows.changed_since(socket, placed.address, placed.was) != nil
+        EntryRows.changed_since(socket, placed.address, shown(socket, placed.address, placed, streams)) != nil
     end)
   end
 

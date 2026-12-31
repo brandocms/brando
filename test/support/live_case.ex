@@ -769,6 +769,7 @@ defmodule Brando.LiveCase do
       keys}}`, the rows that the value has positions of;
     * `:follows` — the slugs the page made from it, by name;
     * `:was` — what the page showed in it before that, when it says so;
+    * `:pushed` — what it has sent from it since without an answer, `{stamp, value}` each;
     * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
   """
   def typed_input(name, value, opts \\ []) do
@@ -786,6 +787,7 @@ defmodule Brando.LiveCase do
       "rows" => opts[:rows] || [],
       "follows" => opts[:follows] || %{},
       "was" => opts[:was],
+      "pushed" => for({stamp, value} <- opts[:pushed] || [], do: [stamp, value]),
       "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
       "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
     })

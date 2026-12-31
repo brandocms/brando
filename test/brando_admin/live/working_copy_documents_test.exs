@@ -138,6 +138,24 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann, :type, "title", :heard},
        {:ann, :online}
      ]},
+    # 313 of the drawn ones, and the same in a field once nobody knows whose the text was
+    {:article, "what an editor types on isn't kept from a block they had typed in themselves",
+     [
+       {:ann, :type, 2, :unheard},
+       {:ann, :offline, :noticed},
+       {:bob, :save},
+       {:ann, :type, 2, :heard},
+       {:ann, :online}
+     ]},
+    {:article, "what an editor types on isn't kept from a field they had typed in themselves",
+     [
+       {:ann, :type, "title", :unheard},
+       {:ann, :offline, :noticed},
+       {:bob, :save},
+       {:bob, :close},
+       {:ann, :type, "title", :heard},
+       {:ann, :online}
+     ]},
     {:note, "a field a copy has nothing of its own in follows what a colleague saves",
      [{:ann, :revision, 1}, {:bob, :type, "subtitle", :heard}, {:bob, :save}, {:ann, :save}]},
     {:translation, "a copy can be saved after a colleague has saved what came from the source",

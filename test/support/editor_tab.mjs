@@ -18,6 +18,8 @@ const handlers = new Map()
 let sent = []
 let forms = new Map()
 let recovery = null
+// The input its editor was in last, which LiveView leaves alone
+let focused = null
 let el = null
 
 const on = target => ({
@@ -38,8 +40,9 @@ function drawForm(form, { attrs, inputs }) {
   const drawn = inputs.map(({ value, ...input }) => {
     const known = form.elements.find(({ name, type }) => name === input.name && type === input.type)
     const element = known || { form, isConnected: true }
+    Object.assign(element, input)
     // A rich text's input is hidden, and drawn by its editor
-    drawInput(Object.assign(element, input), value)
+    if (element !== focused) drawInput(element, value)
     return Object.assign(element, {
       hasAttribute: name => name === 'phx-change' && input.own,
       closest: selector => selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null,
@@ -74,6 +77,7 @@ const inputOf = ({ form, name }) => {
 const source = new EventTarget()
 const mount = page => {
   handlers.clear()
+  focused = null
   stream = crypto.randomUUID()
   el = { ...on(listeners.el), querySelector: () => source, contains: () => false }
   draw(page)
@@ -110,6 +114,7 @@ const commands = {
   },
   type({ value, ...input }) {
     const target = inputOf(input)
+    focused = target
     if (target.type === 'hidden') write(target, value)
     else target.value = value
     main().brandoInputRevision++

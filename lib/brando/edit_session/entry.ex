@@ -91,12 +91,13 @@ defmodule Brando.EditSession.Entry do
 
   # Whose change to a register an editor's page hasn't shown, with what there is now,
   # `{:by, author_id, value}`, or nil when their own is the last, or it still has what
-  # the page showed (`shows?`, `was`). To have typed in a text before somebody else did
-  # is not to have seen it. A page that doesn't say what it showed is told of what isn't
-  # saved.
-  def changed_since(held, user_id, was, shows?) do
+  # the page showed (`shows?`, `TypedInput.shown/2`). To have typed in a text before
+  # somebody else did is not to have seen it. A page that doesn't say what it showed is
+  # told of what isn't saved.
+  def changed_since(held, user_id, shown, shows?) do
     op = held[:operation]
-    changed? = if is_nil(was), do: held[:pending?] == true, else: not shows?.(was)
+    known = Enum.reject(shown, &is_nil/1)
+    changed? = if known == [], do: held[:pending?] == true, else: not Enum.any?(known, shows?)
     if changed? and op[:author_id] != user_id, do: {:by, op[:author_id], held[:value]}
   end
 

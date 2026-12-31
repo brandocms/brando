@@ -10,7 +10,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
   # (#4381), so a colleague works in it as in a saved one.
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1, rows: 1, set: 4]
+  import Brando.EditSessionEditors, only: [await: 1, rows: 1, set: 4, set: 5]
   import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, hold_session: 1, kill_session: 1, release: 1]
@@ -618,6 +618,28 @@ defmodule BrandoAdmin.TableRowUploadTest do
       await(fn -> has_element?(a, "[data-testid=typed-over] h2", "while you were away") end)
       a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
       for view <- [a, b], do: shows(view, c, ~w(Carol))
+    end
+
+    test "takes out a row whose last typing the page never heard of, once a colleague has saved it", c do
+      {a, b} = two_editors(c)
+      shows(b, c, ~w(Alice Bob))
+      page = Ecto.UUID.generate()
+      set(a, c.uid, name_path(1), "Bobby", page <> ":1")
+      shows(b, c, ~w(Alice Bobby))
+      html = leave(a)
+      drawn = html |> Floki.parse_document!() |> Floki.attribute("[data-table-row-key]", "data-table-row-key")
+      sent = [{page <> ":1", "Bobby"}]
+      held = typed_in_block(html, c.uid, "blocks", name_path(1), "Bobby", was: "Bob", pushed: sent)
+
+      out =
+        "entry_block[block][drop_table_row_ids][]"
+        |> typed_input(["1"], in: {c.uid, "blocks"}, list: {"table_rows", %{drawn: drawn}})
+        |> Map.put("holds", [Map.take(held, ~w(name rows was pushed))])
+
+      save_and_stay(b)
+      a = come_back(c, html, [out])
+      for view <- [a, b], do: shows(view, c, ~w(Alice))
+      refute has_element?(a, "[data-testid=typed-over]")
     end
 
     test "takes out a row that a colleague has saved and moved since, as nobody has typed in it", c do

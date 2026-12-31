@@ -1,0 +1,202 @@
+defmodule BrandoAdmin.UnheardTypingTest do
+  # An editor's page sends what they type and goes on. When its connection goes before
+  # it hears of that, it can't tell what of it the server took, and it has nothing but its
+  # own there to show. What it sent is no colleague's change, wherever it was typed, and
+  # a colleague's after it is. The page's side is in `test/javascript/unstored.test.mjs`,
+  # and the same in a form builder's options and a day's hours in
+  # `BrandoAdmin.Forms.FormFormLiveTest` and `BrandoAdmin.SettingsSessionTest`.
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.TwoArticleEditors
+
+  alias Brando.EditSession
+  alias Brando.ProposalFixtures
+  alias Brando.Repo
+
+  @main "#article_form_form"
+  # The form an input is in, and its path there
+  @places [
+    field: {@main, ~w(article title)},
+    row: {@main, ~w(article quotes 0 text)},
+    block: {"#entry_block_form-one", ~w(entry_block block description)},
+    var: {"#entry_block_form-told", ~w(entry_block block vars 0 value)}
+  ]
+
+  setup tags do
+    c = two_editors(tags)
+    article = c.article |> Ecto.Changeset.change(quotes: [%{text: "Before"}]) |> Repo.update!()
+    vars = [%{"type" => "string", "key" => "by", "label" => "By", "value" => "Before"}]
+    module = ProposalFixtures.module!(c.user, "Told", "{{ by }}", vars: vars)
+    vars = for var <- vars, do: Map.put(var, "sequence", 0)
+
+    c = %{c | article: article}
+    add_root!(c, %{"uid" => "told", "type" => "module", "module_id" => module.id, "vars" => vars})
+    place = @places[tags.at]
+    await(fn -> shown(c.a, place) != nil and shown(c.b, place) != nil end)
+    Map.merge(c, %{place: place, was: shown(c.a, place), page: Ecto.UUID.generate()})
+  end
+
+  defp shown(view, {form, path}), do: view |> render() |> form_params(form) |> get_in(path)
+
+  # Every input of a page has its number
+  defp stamp(c, number), do: "#{c.page}:#{number}"
+
+  defp type(view, {form, path}, value, stamp \\ nil) do
+    params = view |> render() |> form_params(form) |> put_in(path, value) |> Map.put("_target", path)
+    params = if stamp, do: Map.put(params, "__entry_operation", stamp), else: params
+    view |> element(form) |> render_change(params)
+    await(fn -> shown(view, {form, path}) == value end)
+  end
+
+  # Bob saves it, and is back in the entry when nobody has been there: its session, which
+  # knew whose change it was, is over
+  defp saved(c) do
+    save(c.b)
+    kill_live(c.b)
+    await(fn -> session(c.article) == nil end)
+    %{c | b: open(c.bob_conn, c.article)}
+  end
+
+  defp ended(c) do
+    for view <- [c.a, c.b], do: kill_live(view)
+    await(fn -> session(c.article) == nil end)
+  end
+
+  defp session(article), do: article |> EditSession.ref_for() |> EditSession.whereis()
+
+  defp gone(view) do
+    html = render(view)
+    kill_live(view)
+    html
+  end
+
+  # The page that had `html` is back, with `value` typed in it as its input `number`,
+  # and what it had `sent` from there before
+  defp back(c, html, {number, value}, sent, prepare \\ & &1) do
+    a = open(c.conn, c.article)
+    prepare.(a)
+    opts = [was: c.was, stamp: stamp(c, number), pushed: for({number, value} <- sent, do: {stamp(c, number), value})]
+    page_returns(a, html, "article_form", [typed(html, c.place, value, opts)])
+    settle(a)
+    a
+  end
+
+  defp typed(html, {@main, [root | path]}, value, opts),
+    do: typed_in_form(html, root <> Enum.map_join(path, &"[#{&1}]"), value, opts)
+
+  defp typed(html, {"#entry_block_form-" <> uid, path}, value, opts),
+    do: typed_in_block(html, uid, "blocks", path, value, opts)
+
+  defp told?(view), do: has_element?(view, "[data-testid=typed-over]")
+  defp both_show(c, a, value), do: for(view <- [a, c.b], do: await(fn -> shown(view, c.place) == value end))
+
+  @tag at: :row
+  test "a row that is taken out goes with what the editor had sent from it, once a colleague has saved that", c do
+    type(c.a, c.place, "Ann", stamp(c, 1))
+    await(fn -> shown(c.b, c.place) == "Ann" end)
+    html = gone(c.a)
+    c = saved(c)
+
+    held = typed_in_form(html, "article[quotes][0][text]", "Ann", was: c.was, pushed: [{stamp(c, 1), "Ann"}])
+
+    out =
+      typed_input("article[drop_quotes_ids][]", ["0"], list: {"quotes", %{taken: hd(held["rows"])}}, stamp: stamp(c, 2))
+
+    a = open(c.conn, c.article)
+    page_returns(a, html, "article_form", [Map.put(out, "holds", [Map.take(held, ~w(name rows was pushed))])])
+    settle(a)
+    for view <- [a, c.b], do: await(fn -> not has_element?(view, ~s([name="article[quotes][0][text]"])) end)
+    refute told?(a)
+  end
+
+  for {at, _place} <- @places do
+    describe "in a #{at}" do
+      @describetag at: at
+
+      for over? <- [false, true] do
+        test "what the editor typed on goes over what they had sent and a colleague saved, session over #{over?}", c do
+          type(c.a, c.place, "Ann", stamp(c, 1))
+          type(c.a, c.place, "Ann's", stamp(c, 2))
+          await(fn -> shown(c.b, c.place) == "Ann's" end)
+          html = gone(c.a)
+          c = if unquote(over?), do: saved(c), else: tap(c, &save(&1.b))
+
+          a = back(c, html, {3, "Ann's text"}, [{1, "Ann"}, {2, "Ann's"}])
+          both_show(c, a, "Ann's text")
+          refute told?(a)
+        end
+      end
+
+      test "the same when only the first of what they had sent arrived", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        await(fn -> shown(c.b, c.place) == "Ann" end)
+        html = gone(c.a)
+        c = saved(c)
+
+        a = back(c, html, {3, "Ann's text"}, [{1, "Ann"}, {2, "Ann's"}])
+        both_show(c, a, "Ann's text")
+        refute told?(a)
+      end
+
+      test "the same when the page was back in between, and heard nothing then either", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        html = gone(c.a)
+        a = back(c, html, {2, "Ann's"}, [{1, "Ann"}])
+        both_show(c, a, "Ann's")
+        kill_live(a)
+        c = saved(c)
+
+        a = back(c, html, {3, "Ann's text"}, [{1, "Ann"}, {2, "Ann's"}])
+        both_show(c, a, "Ann's text")
+        refute told?(a)
+      end
+
+      test "the same when a colleague has saved the entry without it", c do
+        ended(c)
+        a = open(c.conn, c.article)
+        type(a, c.place, "Ann", stamp(c, 1))
+        html = gone(a)
+        await(fn -> session(c.article) == nil end)
+        b = open(c.bob_conn, c.article)
+        type(b, {@main, ~w(article year)}, "2001")
+        c = saved(%{c | b: b})
+
+        a = back(c, html, {2, "Ann's text"}, [{1, "Ann"}])
+        both_show(c, a, "Ann's text")
+        refute told?(a)
+      end
+
+      # Also what the editor had sent before that, or had begun with
+      for theirs <- ["Bob's", "Ann", :was] do
+        test "#{theirs}, which a colleague typed over it, stays", c do
+          theirs = if unquote(theirs) == :was, do: c.was, else: unquote(theirs)
+          type(c.a, c.place, "Ann", stamp(c, 1))
+          type(c.a, c.place, "Ann's", stamp(c, 2))
+          await(fn -> shown(c.b, c.place) == "Ann's" end)
+          html = gone(c.a)
+          type(c.b, c.place, theirs)
+          c = saved(c)
+
+          a = back(c, html, {3, "Ann's text"}, [{1, "Ann"}, {2, "Ann's"}])
+          both_show(c, a, theirs)
+          await(fn -> told?(a) end)
+        end
+      end
+
+      for {theirs, now} <- [{nil, "Ann's text"}, {"Bob's", "Bob's"}] do
+        test "#{now} is there where nothing is stored of what is typed, and a colleague typed #{inspect(theirs)}", c do
+          stores_nothing(c.a)
+          type(c.a, c.place, "Ann", stamp(c, 1))
+          await(fn -> shown(c.b, c.place) == "Ann" end)
+          html = gone(c.a)
+          if unquote(theirs), do: type(c.b, c.place, unquote(theirs))
+          c = saved(c)
+
+          a = back(c, html, {2, "Ann's text"}, [{1, "Ann"}], &stores_nothing/1)
+          both_show(c, a, unquote(now))
+        end
+      end
+    end
+  end
+end
