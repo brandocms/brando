@@ -378,7 +378,10 @@ defmodule Brando.EditSession do
   @spec received(pid(), pos_integer() | nil) :: :ok
   def received(session, number), do: GenServer.cast(session, {:received, self(), number})
 
-  @doc "The caller's draft in this session, and the token that may write to it: `%{id: _, writer: _}`, nil when nothing is stored."
+  @doc """
+  The caller's draft in this session, the token that may write to it, and whether they
+  have unsaved work here: `%{id: _, writer: _, unsaved?: _}`, nil when nothing is stored.
+  """
   @spec draft(pid()) :: map() | nil
   def draft(session) do
     GenServer.call(session, {:draft, self()})

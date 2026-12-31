@@ -235,7 +235,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
-  @doc "This editor's draft in the form's session: `%{id: _, writer: _}`, nil when the session stores nothing."
+  @doc """
+  This editor's draft in the form's session: `%{id: _, writer: _}`, nil when the session
+  stores nothing. `:unsaved?` is of when the form joined (`Brando.EditSession.draft/1`).
+  """
   def draft(socket) do
     case membership(socket) do
       %{draft: draft} -> draft

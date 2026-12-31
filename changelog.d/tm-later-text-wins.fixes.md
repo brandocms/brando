@@ -11,3 +11,5 @@
 - What you typed about a saved picture in a gallery comes back from a recovery copy when its block has been moved.
 
 - A row you take out while you are offline stays when a colleague has changed something in it meanwhile, and you are asked. The label of an option in a form's field is no longer replaced by one you typed offline.
+
+- An entry you open again right after a reload says "Unsaved changes" when what you had not saved is still in it. It used to say when the entry was saved, until you typed something.

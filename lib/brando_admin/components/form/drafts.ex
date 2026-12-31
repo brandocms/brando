@@ -220,21 +220,29 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def dirty(socket), do: socket
 
   @doc """
-  The form has joined a session, another than the one its status is about: the
-  new one says what is unsaved. What it works on is no offer any more, which it can
-  tell once the block fields are back in it too: they hear of the old one's end after
-  the form.
+  The form has joined a session, which can have unsaved work of its editor's already: a
+  page that opens the entry again, or another tab, shows it. The rest the session says
+  once the block fields are in it too (`in_session/1`): they hear of the end of the one
+  before after the form.
   """
   def joined(%{assigns: %{draft: %{} = draft, id: id}} = socket) do
-    if draft.status != :ready, do: SharedText.received(socket, nil)
+    unsaved? = draft.unsaved? or SharedText.draft(socket)[:unsaved?] == true
 
-    if held(socket) != draft.held,
-      do: send_update(BrandoAdmin.Components.Form, id: id, event: "refresh_draft_candidates")
+    if unsaved? or draft.status != :ready or held(socket) != draft.held,
+      do: send_update(BrandoAdmin.Components.Form, id: id, event: "draft_in_session")
 
-    socket
+    if unsaved? == draft.unsaved?, do: socket, else: put_draft(socket, %{draft | unsaved?: unsaved?})
   end
 
   def joined(socket), do: socket
+
+  @doc "What this session works on is no offer any more, and it says what is unsaved."
+  def in_session(%{assigns: %{draft: %{} = draft}} = socket) do
+    SharedText.received(socket, nil)
+    if held(socket) == draft.held, do: socket, else: refresh(socket)
+  end
+
+  def in_session(socket), do: socket
 
   defp held(socket), do: with(%{id: id} <- SharedText.draft(socket), do: id)
 

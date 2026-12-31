@@ -451,6 +451,8 @@ defmodule BrandoAdmin.Components.Form do
   # some of a working copy.
   def update(%{event: "refresh_draft_candidates"}, socket), do: {:ok, Drafts.refresh(socket)}
 
+  def update(%{event: "draft_in_session"}, socket), do: {:ok, Drafts.in_session(socket)}
+
   # A module was saved (`brando:modules`, routed by LiveView.Form.Hooks):
   # the blocks using it take the settings that change their editor, such as
   # Write with AI, without remounting.

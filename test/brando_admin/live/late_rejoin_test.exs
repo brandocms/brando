@@ -107,6 +107,32 @@ defmodule BrandoAdmin.LateRejoinTest do
     await(fn -> shown_text(c.a, "one") == "<p>Ann's, by Bob</p>" end)
   end
 
+  test "a form whose session dies never hears that nothing is unsaved while it has unsaved blocks", c do
+    type(c.a, "one", "<p>Ann's</p>")
+    flush_all()
+    settle(c.a)
+    me = self()
+
+    :sys.install(
+      c.a.pid,
+      {fn
+         told, {:in, {:edit_text, _session, {:recovery, %{status: :stored, unsaved?: unsaved?}}}}, _state ->
+           send(me, {:unsaved?, unsaved?})
+           told
+
+         told, _event, _state ->
+           told
+       end, nil}
+    )
+
+    kill_session(c.article)
+    assert_receive {:unsaved?, true}
+    flush_all()
+    settle(c.a)
+    refute_received {:unsaved?, false}
+    refute has_element?(c.a, "[data-testid=draft-status]", "No unsaved changes")
+  end
+
   test "a try that fails after a save makes no difference once the others are done", c do
     unsaved_by_both(c)
     close_both(c)
