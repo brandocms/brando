@@ -626,9 +626,38 @@ defmodule Brando.Content.Block do
     |> validate_media_fks()
     |> PolymorphicEmbed.cast_polymorphic_embed(:data)
     |> Brando.MarkdownSources.validate_placement(user)
-    |> cast_assoc(:gallery, with: &Brando.Galleries.Gallery.changeset(&1, &2, user))
+    |> cast_assoc(:gallery, with: &(&1 |> Brando.Galleries.Gallery.changeset(&2, user) |> own_picture_names()))
     |> own_gallery()
   end
+
+  # A name is of one picture of the gallery (`GalleryObject.name/1`). A new one with
+  # the name of another, as a site's own code can give it, has none until it is saved,
+  # and one that is saved goes by its ID.
+  defp own_picture_names(%{changes: %{gallery_objects: objects}} = changeset) do
+    by_id = for %{data: %{id: id, uid: nil}} = object when id != nil <- objects, kept?(object), do: "g#{id}"
+
+    {objects, _taken} =
+      Enum.map_reduce(objects, MapSet.new(by_id), fn object, taken ->
+        uid = Ecto.Changeset.get_field(object, :uid)
+
+        cond do
+          uid == nil or not kept?(object) ->
+            {object, taken}
+
+          MapSet.member?(taken, uid) and uid != "g#{object.data.id}" ->
+            {Ecto.Changeset.force_change(object, :uid, nil), taken}
+
+          true ->
+            {object, MapSet.put(taken, uid)}
+        end
+      end)
+
+    put_in(changeset.changes.gallery_objects, objects)
+  end
+
+  defp own_picture_names(changeset), do: changeset
+
+  defp kept?(row), do: row.action not in [:replace, :delete]
 
   # The form of a ref in a moved block still posts the id of its saved gallery
   # once the gallery was changed, which makes it one of the ref's own. A recovery
