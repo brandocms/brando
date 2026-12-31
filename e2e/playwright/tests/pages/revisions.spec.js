@@ -71,7 +71,7 @@ test.describe('Entry revisions', () => {
     await expect(page.locator('.entry-block textarea').first()).toHaveValue('Discard this block')
     const entry = page.url()
     await drawer.locator('#preview-revision-1').click()
-    await page.getByRole('button', { name: 'OK' }).click()
+    await page.getByRole('button', { name: 'Open working copy' }).click()
 
     // A page of its own, with the drawer open as it was
     await expect(page).toHaveURL(/\?revision=1&copy=[0-9a-f-]{36}$/)
@@ -100,7 +100,7 @@ test.describe('Entry revisions', () => {
     await revisionRow.getByTestId('circle-dropdown-button').click()
     await revisionRow.getByRole('button', { name: 'Activate revision' }).click()
     await expect(page.getByText('What you have changed in this working copy is discarded.')).toBeVisible()
-    await page.getByRole('button', { name: 'OK' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Activate revision' }).click()
     // The page goes to the entry, whose values can't tell whether the activation
     // reached the server. The row turning active can.
     await expect(revisionRow).toHaveClass(/\bactive\b/)

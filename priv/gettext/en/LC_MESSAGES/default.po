@@ -2454,7 +2454,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Activate revision %{revision}? This immediately replaces the saved entry."
+msgid "Activate revision %{revision}?"
 msgstr ""
 
 #: lib/brando_admin/live/sites/asset_live.ex
@@ -16023,7 +16023,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Open revision %{revision} as a working copy? What is unsaved in the entry stays there until the working copy is saved."
+msgid "Open revision %{revision} as a working copy?"
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
@@ -16095,6 +16095,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open trash"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Open working copy"
 msgstr ""
 
 #: lib/brando_admin/live/user_two_factor_live.ex
@@ -19282,7 +19287,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
-msgid "Revision %{revision} is open as a working copy. The entry is as it was until you save."
+msgid "Revision %{revision} is open as a working copy."
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -24475,6 +24480,11 @@ msgstr ""
 msgid "This immediately changes what visitors see. Saved blocks and publication status stay as they are. The next successful render can replace this HTML."
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This immediately replaces the saved entry."
+msgstr ""
+
 #: lib/brando_admin/live/content/module_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "This imports independent module copies with new identities. Use Content transfer in Configuration to move saved content while preserving module lineage."
@@ -26747,6 +26757,11 @@ msgstr ""
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "What is this group for?"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "What is unsaved in the entry stays there until the working copy is saved."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex

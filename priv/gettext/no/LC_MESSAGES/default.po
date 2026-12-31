@@ -2454,8 +2454,8 @@ msgstr "Aktivér versjon"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Activate revision %{revision}? This immediately replaces the saved entry."
-msgstr "Aktivere versjon %{revision}? Dette erstatter den lagrede oppføringen umiddelbart."
+msgid "Activate revision %{revision}?"
+msgstr "Aktivere versjon %{revision}?"
 
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
@@ -16023,8 +16023,8 @@ msgstr "Åpne forslaget"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Open revision %{revision} as a working copy? What is unsaved in the entry stays there until the working copy is saved."
-msgstr "Åpne versjon %{revision} som en arbeidskopi? Det som er ulagret i oppføringen, blir der til arbeidskopien lagres."
+msgid "Open revision %{revision} as a working copy?"
+msgstr "Åpne versjon %{revision} som en arbeidskopi?"
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
@@ -16096,6 +16096,11 @@ msgstr "Åpne oversatt oppføring"
 #, elixir-autogen, elixir-format
 msgid "Open trash"
 msgstr "Åpne papirkurven"
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Open working copy"
+msgstr "Åpne arbeidskopi"
 
 #: lib/brando_admin/live/user_two_factor_live.ex
 #, elixir-autogen, elixir-format
@@ -19282,8 +19287,8 @@ msgstr "Revisjon #%{revision} ble ikke publisert som planlagt: oppføringen lå 
 
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
-msgid "Revision %{revision} is open as a working copy. The entry is as it was until you save."
-msgstr "Versjon %{revision} er åpen som en arbeidskopi. Oppføringen er som den var til du lagrer."
+msgid "Revision %{revision} is open as a working copy."
+msgstr "Versjon %{revision} er åpen som en arbeidskopi."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -24477,6 +24482,11 @@ msgstr "Fant ikke dette vertsnavnet."
 msgid "This immediately changes what visitors see. Saved blocks and publication status stay as they are. The next successful render can replace this HTML."
 msgstr "Dette endrer det besøkende ser med én gang. Lagrede blokker og publiseringsstatus forblir uendret. Neste vellykkede gjengivelse kan erstatte denne HTML-en."
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "This immediately replaces the saved entry."
+msgstr "Dette erstatter den lagrede oppføringen umiddelbart."
+
 #: lib/brando_admin/live/content/module_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "This imports independent module copies with new identities. Use Content transfer in Configuration to move saved content while preserving module lineage."
@@ -26750,6 +26760,11 @@ msgstr "Det som står i oppføringen nå, og det du skrev."
 #, elixir-autogen, elixir-format
 msgid "What is this group for?"
 msgstr "Hva skal denne gruppen brukes til?"
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "What is unsaved in the entry stays there until the working copy is saved."
+msgstr "Det som er ulagret i oppføringen, blir der til arbeidskopien lagres."
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format

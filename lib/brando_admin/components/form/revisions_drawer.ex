@@ -165,7 +165,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         class="revision-preview-button"
                         data-collect-entry="revision"
                         phx-hook="Brando.ConfirmClick"
-                        phx-confirm-click-message={preview_confirmation(revision, @schema_version)}
+                        {preview_confirmation(revision, @schema_version)}
                         phx-confirm-click={
                           JS.push("select_revision",
                             value: %{revision: revision.revision},
@@ -715,7 +715,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
               class="activity-revision"
               data-collect-entry="revision"
               phx-hook="Brando.ConfirmClick"
-              phx-confirm-click-message={preview_confirmation(%{revision: event.revision}, @schema_version)}
+              {preview_confirmation(%{revision: event.revision}, @schema_version)}
               phx-confirm-click={JS.push("select_revision", value: %{revision: event.revision}, target: @myself)}
             >
               {gettext("Revision #%{revision}", revision: event.revision)}
@@ -775,30 +775,36 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   defp creator_name(%{creator: %{name: name}}), do: name
 
   defp preview_confirmation(%{revision: number} = revision, current_schema_version) do
-    [
-      gettext(
-        "Open revision %{revision} as a working copy? What is unsaved in the entry stays there until the working copy is saved.",
-        revision: number
-      ),
-      if(Map.get(revision, :schema_version, current_schema_version) != current_schema_version,
-        do: gettext("Its schema version differs from the current schema, so some fields may not load correctly.")
-      )
-    ]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(" ")
+    outdated? = Map.get(revision, :schema_version, current_schema_version) != current_schema_version
+
+    %{
+      "phx-confirm-click-title": gettext("Open revision %{revision} as a working copy?", revision: number),
+      "phx-confirm-click-message":
+        sentences([
+          gettext("What is unsaved in the entry stays there until the working copy is saved."),
+          outdated? &&
+            gettext("Its schema version differs from the current schema, so some fields may not load correctly.")
+        ]),
+      "phx-confirm-click-confirm": gettext("Open working copy")
+    }
   end
 
   defp activation_confirmation(revision, current_schema_version, copy_changed?) do
-    [
-      gettext("Activate revision %{revision}? This immediately replaces the saved entry.", revision: revision.revision),
-      if(copy_changed?, do: gettext("What you have changed in this working copy is discarded.")),
-      if(revision.schema_version != current_schema_version,
-        do: gettext("Its schema version differs from the current schema, so some fields may not restore correctly.")
-      )
-    ]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(" ")
+    %{
+      "phx-confirm-click-title": gettext("Activate revision %{revision}?", revision: revision.revision),
+      "phx-confirm-click-message":
+        sentences([
+          gettext("This immediately replaces the saved entry."),
+          copy_changed? && gettext("What you have changed in this working copy is discarded."),
+          revision.schema_version != current_schema_version &&
+            gettext("Its schema version differs from the current schema, so some fields may not restore correctly.")
+        ]),
+      "phx-confirm-click-confirm": gettext("Activate revision"),
+      "phx-confirm-click-destructive": copy_changed?
+    }
   end
+
+  defp sentences(sentences), do: sentences |> Enum.filter(& &1) |> Enum.join(" ")
 
   defp schedule_error(:invalid_publish_at), do: gettext("Choose a valid publishing date and time.")
 

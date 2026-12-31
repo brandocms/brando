@@ -113,9 +113,7 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
       <p class="tab-notice-text">
         <Brando.HTML.Icon.icon name="rotate-ccw-clock" class="tab-notice-icon" />
         <span>
-          {gettext("Revision %{revision} is open as a working copy. The entry is as it was until you save.",
-            revision: @copy.revision
-          )}
+          {gettext("Revision %{revision} is open as a working copy.", revision: @copy.revision)}
           <span :if={@copy[:older_than]}>
             {gettext("It is from before these fields, which keep what the entry has now: %{fields}.",
               fields: @copy.older_than

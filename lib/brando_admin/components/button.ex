@@ -4,7 +4,11 @@ defmodule BrandoAdmin.Components.Button do
 
   attr :value, :any, required: true
   attr :event, Phoenix.LiveView.JS, required: true
-  attr :confirm, :any, default: false
+
+  attr :confirm, :any,
+    default: false,
+    doc: "a message, or the `phx-confirm-click-*` attributes of the `ConfirmClick` hook"
+
   attr :danger, :boolean, default: false, doc: "a row that destroys something (`menu-item--danger`)"
   slot :inner_block, required: true
 
@@ -21,8 +25,8 @@ defmodule BrandoAdmin.Components.Button do
           id={"dropdown-button-#{@event_name}-#{@value}"}
           class={["menu-item", @danger && "menu-item--danger"]}
           phx-hook="Brando.ConfirmClick"
-          phx-confirm-click-message={@confirm}
           phx-confirm-click={@event}
+          {confirm(@confirm)}
         >
           {render_slot(@inner_block)}
         </button>
@@ -39,4 +43,7 @@ defmodule BrandoAdmin.Components.Button do
     </li>
     """
   end
+
+  defp confirm(%{} = attributes), do: attributes
+  defp confirm(message), do: %{"phx-confirm-click-message": message}
 end

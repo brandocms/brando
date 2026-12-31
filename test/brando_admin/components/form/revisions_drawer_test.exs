@@ -83,7 +83,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
     assert html =~ "Protected"
     assert html =~ ~s(datetime="2026-07-15T12:00:00Z")
     assert html =~ ~s(id="preview-revision-12")
-    assert html =~ "as a working copy? What is unsaved in the entry stays there"
+    assert html =~ ~s(phx-confirm-click-title="Open revision 12 as a working copy?")
+    assert html =~ "What is unsaved in the entry stays there"
     assert html =~ "Cancel schedule"
     refute html =~ "Delete version"
   end

@@ -795,7 +795,7 @@ test.describe('Shared text', () => {
     await drawer.getByRole('tab', { name: /Revisions/ }).click()
     await expect.poll(() => title(page).evaluate(el => el.brandoText?.doc?.getText(el.brandoText.name).toString())).toBe('Discard this')
     await drawer.locator('#preview-revision-1').click()
-    await page.getByRole('button', { name: 'OK' }).click()
+    await page.getByRole('button', { name: 'Open working copy' }).click()
     await expect(page.getByTestId('working-copy-notice')).toBeVisible()
     await expect(page.locator('[data-text-session]')).toHaveCount(0)
     await drawer.getByRole('button', { name: 'Close' }).click()
