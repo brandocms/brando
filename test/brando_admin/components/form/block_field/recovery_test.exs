@@ -438,7 +438,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       in_gallery = [{:at, "refs", {"id", 1}, [%{"id" => 1}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
 
       for {path, there, name, fields} <- [
-            {in_gallery, hd(saved["refs"])["gallery"]["gallery_objects"], "image_id", %{"config" => %{"alt" => "Ann's"}}},
+            {in_gallery, hd(saved["refs"])["gallery"]["gallery_objects"], "uid", %{"config" => %{"alt" => "Ann's"}}},
             {["table_rows"], saved["table_rows"], "sync_uid", %{"vars" => [%{"key" => "name", "value" => "Ann's"}]}},
             {["vars"], saved["vars"], "key", %{"type" => "string", "value" => "Ann's"}},
             {["refs"], saved["refs"], "uid", %{"data" => %{"type" => "text", "data" => %{"text" => "Ann's"}}}}
@@ -845,7 +845,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       {:ok, rows: [entry_block("a", 1, refs: [%{ref | gallery: gallery}])], gallery: gallery}
     end
 
-    defp object(id, image, text), do: %GalleryObject{id: id, image_id: image, config: text && %{"alt" => text}}
+    # One that isn't saved has a name from when it was picked
+    defp object(id, image, text, uid \\ nil) do
+      uid = uid || if(is_nil(id), do: "picked-#{image}")
+      %GalleryObject{id: id, uid: uid, image_id: image, config: text && %{"alt" => text}}
+    end
 
     # What an editor's form sends when it shows `now` in the ref where it had `was`
     defp pictures(rows, was, now) do
@@ -869,6 +873,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       op = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 40, "Ann's") | saved]})
       {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
       assert [{nil, "40", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
+    end
+
+    # The draft has the gallery it began too, without a picture in it
+    test "the first one of a gallery comes back when a colleague has taken it out", %{rows: rows} do
+      rows = List.update_at(rows, 0, &update_in(&1.block.refs, fn [ref] -> [%{ref | gallery: nil, gallery_id: nil}] end))
+      begun = %Gallery{config_target: "default", gallery_objects: [object(nil, 40, "Ann's")]}
+      ops = [{pictures(rows, nil, begun), by(@ann)}, {pictures(rows, begun, %{begun | gallery_objects: []}), by(@bob)}]
+      {state, []} = rows |> stored(state(rows, ops), @ann) |> again(rows)
+      assert [{nil, "40", "Ann's"}] = shown(state)
     end
 
     test "one that is taken out and picked again is the new one, whole", %{
@@ -942,7 +955,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       ops = [{pictures(rows, gallery, again.(nil)), by(@ann)}, {pictures(rows, again.(nil), again.("Bob's")), by(@bob)}]
       values = stored(rows, state(rows, ops), @bob)
 
-      saved = %{gallery | gallery_objects: gallery.gallery_objects ++ [object(9, 20, nil)]}
+      saved = %{gallery | gallery_objects: gallery.gallery_objects ++ [object(9, 20, nil, "picked-20")]}
       now = List.update_at(rows, 0, &update_in(&1.block.refs, fn [ref] -> [%{ref | gallery: saved}] end))
       {back, []} = again(values, now, [], account: @bob, unasked: true)
       assert for({id, _image, "Bob's"} <- shown(back), do: id) == [9]
@@ -952,14 +965,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       [_one, two] = saved = gallery.gallery_objects
       with_pictures = &%{gallery | gallery_objects: &1}
       anns = pictures(rows, gallery, with_pictures.([two, object(nil, 50, nil)]))
-      twice = pictures(rows, gallery, with_pictures.(saved ++ [object(nil, 60, nil), object(nil, 60, nil)]))
+      twice = pictures(rows, gallery, with_pictures.(saved ++ [object(nil, 60, nil), object(nil, 60, nil, "again")]))
       values = stored(rows, state(rows, [{anns, by(@ann)}]), @ann)
       {back, []} = again(values, rows, [{twice, by(@bob)}])
       assert Enum.sort(for({id, image, _text} <- shown(back), do: id || image)) == [4, "50", "60", "60"]
     end
 
-    # What came before captions had names. The form gives them their pictures'
-    # A block that has moved is written as new rows, and shows its pictures without ids
+    # A block that has moved is written as new rows, whose pictures have the names they had
     test "one that is saved has what was typed in it, in a block that has moved or is written anew", %{
       rows: rows,
       gallery: %{gallery_objects: saved} = gallery
@@ -978,9 +990,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       set = &{:set_field, "a", path.(&1), %{"alt" => "Ann's"}, nil}
       listed = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 40, nil) | saved]})
       written = &[entry_block("a", 1, refs: [%{ref | id: 2, gallery: %{gallery | gallery_objects: &1}}])]
-      anew = for object <- saved, do: %{object | id: object.id + 10}
+      anew = for object <- saved, do: %{GalleryObject.named(object) | id: object.id + 10}
 
-      for ops <- [[{set.({"id", 4}), by(@ann)}], [{listed, by(@bob)}, {set.({"image_id", 30}), by(@ann)}]] do
+      for ops <- [[{set.({"uid", "g4"}), by(@ann)}], [{listed, by(@bob)}, {set.({"uid", "g4"}), by(@ann)}]] do
         values = stored(rows, state(rows, ops), @ann)
         assert {state, []} = again(values, rows, [], account: @ann, unasked: true)
         assert [{3, _, "Saved"}, {4, _, "Ann's"}] = shown(state)
@@ -988,9 +1000,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         assert {state, []} = again(values, written.(anew))
         assert [{13, _, "Saved"}, {14, _, "Ann's"}] = shown(state)
 
-        # Of two with one image nothing says which
-        assert {%{diffs: diffs}, ["a"]} = again(values, written.([object(15, 30, nil) | anew]))
-        assert diffs == %{}
+        # Of two with one image too
+        assert {state, []} = again(values, written.([object(15, 30, nil) | anew]))
+        assert [{15, _, nil}, {13, _, "Saved"}, {14, _, "Ann's"}] = shown(state)
       end
     end
 
@@ -1038,8 +1050,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       insert = {{:insert, "n", 1, %{"block" => %{"uid" => "n", "refs" => [slot]}}}, by(@bob)}
       gallery = %{"id" => nil, "config_target" => "default", "gallery_objects" => []}
       at = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "gallery", gallery}]
-      picked = {{:set_field, "n", at ++ ["gallery_objects"], {:list, [], [%{"image_id" => 10}]}, nil}, by(@ann)}
-      config = [{:at, "gallery_objects", {"image_id", 10}, [%{"image_id" => 10}]}, {:map, "config", %{}}, "alt"]
+      picture = %{"uid" => "picked", "image_id" => 10}
+      picked = {{:set_field, "n", at ++ ["gallery_objects"], {:list, [], [picture]}, nil}, by(@ann)}
+      config = [{:at, "gallery_objects", {"uid", "picked"}, [picture]}, {:map, "config", %{}}, "alt"]
       typed = {{:set_field, "n", at ++ config, "Bob's", nil}, by(@bob, 2)}
       state = state(rows, [insert, picked, typed])
 
@@ -1056,7 +1069,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
                back.diffs["n"]["block"]["refs"]
     end
 
-    test "that can't be told apart are one value with what they hold", %{rows: rows} do
+    # As a site's own code can put them in
+    test "that have no names are one value with what they hold", %{rows: rows} do
       # In Ann's new block, where hers comes back without the pictures
       twice =
         for text <- [nil, nil, "Saved"], do: %{"image_id" => if(text, do: 30, else: 20), "config" => %{"alt" => text}}
@@ -1066,9 +1080,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       insert = {:insert, "n", 1, %{"block" => %{"uid" => "n", "type" => "module", "refs" => [ref]}}}
       path = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "gallery", gallery}, "gallery_objects"]
       set = &{:set_field, "n", path, List.replace_at(twice, 2, %{"image_id" => 30, "config" => %{"alt" => &1}}), nil}
-      typed = {:set_field, "n", path ++ [{:at, "gallery_objects", {"image_id", "30"}, []}, "config", "alt"], "Bob's", nil}
-      typed = put_elem(typed, 2, List.delete_at(elem(typed, 2), 3))
-      state = state(rows, [{insert, by(@ann)}, {set.("Bob"), by(@bob)}, {typed, by(@bob, 2)}])
+      state = state(rows, [{insert, by(@ann)}, {set.("Bob"), by(@bob)}, {set.("Bob's"), by(@bob, 2)}])
       {anns, []} = rows |> stored(state, @ann) |> again(rows)
 
       {made, []} = rows |> stored(state, @bob) |> Recovery.restore(rows, anns, account: @bob)
@@ -1078,7 +1090,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     end
 
     test "one that was added to a colleague's new gallery goes where it was put", %{rows: rows} do
-      gallery = &%{"gallery_objects" => for(id <- &1, do: %{"image_id" => id, "config" => %{"alt" => "Picture #{id}"}})}
+      gallery =
+        &%{
+          "gallery_objects" =>
+            for(id <- &1, do: %{"uid" => "p#{id}", "image_id" => id, "config" => %{"alt" => "Picture #{id}"}})
+        }
 
       ref = %{
         "uid" => "r",
@@ -1104,7 +1120,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
     test "one that somebody takes out, picks again and takes out is still its author's", %{rows: rows, gallery: gallery} do
       saved = gallery.gallery_objects
-      [anns, bobs] = for text <- ["Ann's", nil], do: %{gallery | gallery_objects: saved ++ [object(nil, 40, text)]}
+
+      [anns, bobs] =
+        for {text, uid} <- [{"Ann's", "anns"}, {nil, "bobs"}],
+            do: %{gallery | gallery_objects: saved ++ [object(nil, 40, text, uid)]}
 
       ops =
         [{pictures(rows, gallery, anns), by(@ann)}, {pictures(rows, anns, gallery), by(@bob)}] ++

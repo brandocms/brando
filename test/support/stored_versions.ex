@@ -218,6 +218,15 @@ defmodule Brando.StoredVersions do
     }
   end
 
+  @doc "`record` with `fun` of each picture in the galleries that it and its rows have."
+  def map_pictures(%GalleryObject{} = picture, fun), do: fun.(picture)
+  def map_pictures([_ | _] = rows, fun), do: Enum.map(rows, &map_pictures(&1, fun))
+
+  def map_pictures(%{__meta__: _} = record, fun),
+    do: struct!(record, for({key, value} <- Map.from_struct(record), do: {key, map_pictures(value, fun)}))
+
+  def map_pictures(value, _fun), do: value
+
   @doc """
   Stores `entry` as an inactive revision, as the release that took it: `fun` gets
   the entry as it is stored and drops what its schema had not got yet.

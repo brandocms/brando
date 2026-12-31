@@ -451,6 +451,11 @@ own caption. For hosted/transcoded video, configure one of
 the supported strategies in [Videos](videos.md); choosing a provider also requires
 its credentials and webhook integration.
 
+If your own code puts a picture into a gallery in the block editor, it may give
+the new gallery object a `uid` (`Brando.Utils.generate_uid/0`): then two editors
+can work on the picture before it is saved. One without gets its name when it is
+saved.
+
 <!-- usage-rules:start topic="media" -->
 
 Preload and resolve the gallery before passing it to the template:

@@ -164,6 +164,27 @@ defmodule Brando.Content.GalleryPlacementOrderTest do
     end
   end
 
+  test "name_overrides/1 names a caption stored without a name by the picture it is for" do
+    names = fn images, captions ->
+      objects = for {image, id} <- images, do: %{"id" => id, "image_id" => image}
+      captions = for {image, placement} <- captions, do: %{"object_id" => to_string(image), "placement" => placement}
+
+      ref = %{
+        "gallery" => %{"gallery_objects" => objects},
+        "data" => %{"data" => %{"gallery_object_overrides" => captions}}
+      }
+
+      captions = GalleryObjectOverride.name_overrides(ref)["data"]["data"]["gallery_object_overrides"]
+      Enum.map(captions, &{&1["uid"], &1["placement"]})
+    end
+
+    assert names.([{1, 7}, {2, 8}], [{2, nil}, {1, nil}]) == [{"g8", nil}, {"g7", nil}]
+    assert names.([{1, 7}, {1, 8}], [{1, 1}, {1, 0}]) == [{"g8", 1}, {"g7", 0}]
+    assert names.([{1, 7}, {1, 8}], [{1, nil}]) == [{"g7", 0}, {"g8", 1}]
+    # An image that is there once has the caption of its first use
+    assert names.([{1, 7}], [{1, 0}]) == [{"g7", 0}]
+  end
+
   describe "replace_media/4" do
     defp titled(id, placement, title),
       do: %GalleryObjectOverride{object_id: id, object_type: :image, placement: placement, title: title}

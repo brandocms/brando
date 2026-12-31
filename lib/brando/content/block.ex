@@ -15,6 +15,7 @@ defmodule Brando.Content.Block do
 
   alias Brando.Content.VarAttrs
   alias Brando.Content.VarGuard
+  alias Brando.Galleries.GalleryObject
 
   @type t :: %__MODULE__{}
 
@@ -626,7 +627,7 @@ defmodule Brando.Content.Block do
     |> validate_media_fks()
     |> PolymorphicEmbed.cast_polymorphic_embed(:data)
     |> Brando.MarkdownSources.validate_placement(user)
-    |> cast_assoc(:gallery, with: &Brando.Galleries.Gallery.changeset(&1, &2, user))
+    |> cast_assoc(:gallery, with: &(&1 |> Brando.Galleries.Gallery.changeset(&2, user) |> GalleryObject.own_names()))
     |> own_gallery()
   end
 

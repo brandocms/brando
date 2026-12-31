@@ -35,6 +35,18 @@ defmodule BrandoAdmin.Toast do
     })
   end
 
+  @doc """
+  Tells the editor in this tab that a copy from the image editor stays in the
+  library: the picture it was made from was taken out of the gallery, or got
+  another image, meanwhile.
+  """
+  def copy_left(socket) do
+    Phoenix.LiveView.push_event(socket, "b:toast", %{
+      level: :error,
+      message: gettext("The copy is in the library. The form could not add it to the field it was made for.")
+    })
+  end
+
   def send(payload, opts \\ %{type: :mutation, level: :success})
 
   def send(payload, %{type: :mutation} = opts) do
