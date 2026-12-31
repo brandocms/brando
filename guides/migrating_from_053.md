@@ -601,7 +601,8 @@ sender first, before the first compile.
   nothing of what isn't saved.
 - **Pictures in block galleries.** Apply `brando_262_name_gallery_pictures` in
   all applications before starting the new release. It adds an empty column to
-  the galleries of every environment.
+  the galleries of every environment. Rolling it back is refused while a
+  recovery copy holds unsaved work, as with `brando_261`.
 - **Your own controls in a form.** What a page types is stored, and sent again
   after a lost connection, from the `input` event of its fields. A script or
   hook of yours that sets a field's value must dispatch it, as it must for the
