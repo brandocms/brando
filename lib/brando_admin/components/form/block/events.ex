@@ -271,7 +271,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   def handle_block_event("reset_ref", %{"id" => name}, socket) do
     defaults = Enum.filter(module_defaults(socket).refs, &(&1.name == name))
-    refs = socket |> config_rows(:refs) |> Enum.reject(&(&1.action == :replace))
+    refs = config_rows(socket, :refs)
     put_config_rows(socket, :refs, reset_matching(refs, :name, name, prepare_refs(defaults)))
   end
 
@@ -752,6 +752,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     assigns.form.source
     |> Block.get_block_changeset(assigns.belongs_to)
     |> get_assoc_list(field)
+    |> Enum.reject(&(&1.action == :replace))
   end
 
   defp put_config_rows(%{assigns: assigns} = socket, field, rows) do
