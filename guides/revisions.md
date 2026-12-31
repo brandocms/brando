@@ -71,7 +71,9 @@ revision. The entry and a working copy can be open side by side in two tabs.
 **What you see.** Other editors keep working in the entry and do not see what you change
 in the working copy until you save it. What they save meanwhile shows in your copy too,
 wherever it has the same as the entry: the blocks they add, move or remove, and their
-text. A field, a list or a block field the content type got after the
+text. What you have entered yourself stays, also where the entry had the same. When you
+open the copy again it starts from the revision and the entry as they are then, so a block
+that a colleague has removed since can be back in it. A field, a list or a block field the content type got after the
 revision was stored shows what the entry has now, and the line above the form names
 those fields. A field that a list's rows, or the blocks, got since stays as it is too,
 without being named, and so do the expiry date and what is locked for you. A

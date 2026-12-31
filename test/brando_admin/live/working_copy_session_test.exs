@@ -779,6 +779,70 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     for view <- [a, c.b], do: await(fn -> description(view, "one") == "By Bob, after" end)
   end
 
+  @main "#article_form_form"
+  @typed_places [
+    field: {@main, ~w(article title), "%"},
+    row: {@main, ~w(article quotes 0 text), "%"},
+    block: {"#entry_block_form-one", text_path(), "<p>%</p>"}
+  ]
+
+  # It is no change to the entry, and one to the revision
+  for {place, at} <- @typed_places, shared <- [false, true] do
+    @tag shared: shared, at: at
+    test "what the entry has is in a copy it was typed in after a reload, also when it is another by then, #{place}, shared #{shared}",
+         %{at: {form, path, text}} = c do
+      put_test_env(:collaborative_text, c.shared)
+      at = &(&1 |> render() |> form_params(form) |> get_in(path))
+      text = &String.replace(text, "%", &1)
+
+      put = fn view, value ->
+        params = view |> render() |> form_params(form) |> put_in(path, text.(value)) |> Map.put("_target", path)
+        view |> element(form) |> render_change(params)
+        await(fn -> at.(view) == text.(value) end)
+      end
+
+      c.article |> Ecto.Changeset.change(quotes: [%{text: "Revision"}]) |> Repo.update!() |> EditSession.sync_saved()
+      await(fn -> render(c.b) =~ "article[quotes][0][text]" end)
+      put.(c.b, "Revision")
+      save(c.b)
+      number = revision!(c.article, c.ann)
+      put.(c.b, "Entry")
+      save(c.b)
+
+      a = open_revision(c.a, number)
+      assert at.(a) == text.("Revision")
+      put.(a, "Entry")
+      address = address(a)
+      b = in_tab(c, "ann-2", address)
+      assert at.(b) == text.("Entry")
+      kill_live(b)
+
+      again = fn a ->
+        drafts(c.ann)
+        kill_live(a)
+        a = open(c.conn, c.article, address)
+        assert at.(a) == text.("Entry")
+        a
+      end
+
+      a = again.(a)
+      put.(c.b, "Later")
+      save(c.b)
+      settle(a)
+      assert at.(a) == text.("Entry")
+      a = again.(a)
+
+      # The same while no page has the copy
+      kill_live(a)
+      put.(c.b, "Last")
+      save(c.b)
+      a = open(c.conn, c.article, address)
+      assert at.(a) == text.("Entry")
+      save(a)
+      await(fn -> at.(c.b) == text.("Entry") end)
+    end
+  end
+
   # The copy's session can be there still when the page is back, or be gone
   for back <- [:reconnect, :restart] do
     test "what is typed offline in a copy is in the copy after a #{back}, and in nobody's entry", c do

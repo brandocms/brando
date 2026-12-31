@@ -327,7 +327,7 @@ defmodule Brando.EditSession.Entry do
   defp current?(_, _, _), do: true
 
   defp operation(client, key, identity, source) do
-    %{
+    operation = %{
       id: event_id(identity) || Ecto.UUID.generate(),
       path: path(key),
       author_id: client.user_id,
@@ -335,6 +335,8 @@ defmodule Brando.EditSession.Entry do
       creation_id: client[:creation_id],
       source: source
     }
+
+    if client[:copy?], do: Map.put(operation, :copy?, true), else: operation
   end
 
   # The browser numbers inputs within a unique stream. Keep one high

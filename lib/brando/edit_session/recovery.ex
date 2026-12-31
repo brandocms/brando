@@ -560,7 +560,8 @@ defmodule Brando.EditSession.Recovery do
   end
 
   # An input that is still empty says so with an empty text
-  defp changed?(%{value: value, initial: initial}), do: value != initial and {value, initial} != {"", nil}
+  defp changed?(%{value: value, initial: initial} = field),
+    do: Text.chosen?(field) or (value != initial and {value, initial} != {"", nil})
 
   # An order is stored by who moved which row. Where an added row goes is
   # said by the row.

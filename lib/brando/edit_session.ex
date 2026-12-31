@@ -2075,7 +2075,8 @@ defmodule Brando.EditSession do
           form: opts[:form],
           read_only: read_only,
           fields: MapSet.new([field]),
-          streams: %{}
+          streams: %{},
+          copy?: copy?(elem(session.key, 2))
         }
 
         put_in(session.clients[pid], stream(client, field, opts))
