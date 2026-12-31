@@ -428,9 +428,12 @@ link its `identifier_id`, a picture its `uid` (`GalleryObject.name/1`: `g<id>` f
 without). Ops, authors, drafts and what a page sends name rows so, and never by an id, which is
 another one once a block that moved is saved. So an edit from before a save or a move lands on the
 row, and nothing is renamed. The ids are put in when the params are cast (`Ops.with_saved_ids/2`, in
-`fill_moved/3`). An id in the list of an op's path (`Ops.identity_only/2`) says that the row is
-saved, and nothing else. Two saved variables with one key, or two cells, each have their id beside
-it as `twin_id`, which names them then. Whatever writes a picture as a new row (a moved block, a copy, a
+`fill_moved/3`), through the one lookup there is (`Ops.saved_rows/3`): the row with the id, else the
+one of the name, and a saved row for one param alone. An id in an op (`Ops.identity_only/2`) says
+that the row is saved, and nothing else, so BlockField gives those of a moved block theirs
+(`Ops.with_ids_of/2`). Two saved ones with one name are each named by their id: a variable or a cell
+by a `twin_id` beside its key, a table row as one stored without a sync uid, and go on so when the
+other one is taken out. Whatever writes a picture as a new row (a moved block, a copy, a
 translation, a restore, a proposal) gives the row the name it had, before its id is dropped. A name
 counts within its gallery alone, as a copy keeps those of the original. A ref keeps its gallery,
 unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
