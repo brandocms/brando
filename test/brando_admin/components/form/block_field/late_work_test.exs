@@ -185,6 +185,47 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert %{"c" => %{"removed" => true}} = left
     end
 
+    test "leaves one that its editor had put in a block they took out, and a ref somebody has reset in one" do
+      ref = %Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}
+      rows = [entry_block("a", 1, refs: [ref]), entry_block("box", 2, type: :container)]
+      held = Ops.from_entry_blocks(rows)
+      move = {:move_to_parent, "a", "box", 0, Ops.saved_names(hd(rows).block)}
+      reset = &{:set_field, "a", ["block", "refs"], {:list, [%{"id" => 1, "uid" => "r"}], [new_ref(&1, &1)]}, nil}
+
+      now = state(held, [{described("a", "Bob"), by(:bob, 1)}])
+      {after_it, left} = late(held, now, rows, pending: [move, {:delete, "box"}])
+      assert {after_it.order, shown(after_it, "a")["description"]} == {["a"], "Bob"}
+      assert %{"a" => %{"removed" => true}} = left
+
+      saved = [entry_block("a", 1, refs: [%{ref | id: 9, uid: "bobs"}]), List.last(rows)]
+      pending = [reset.("anns"), {:delete, "a"}]
+      {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: pending, loaded: rows)
+      assert {after_it.order, shown(after_it, "a")} == {["a", "box"], %{}}
+      assert %{"a" => %{"removed" => true}} = left
+    end
+
+    test "leaves a block that a save has put another in, and what was typed in a ref that one has reset" do
+      ref = %Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}
+      rows = [entry_block("a", 1, refs: [ref]), entry_block("box", 2, type: :container)]
+      held = Ops.from_entry_blocks(rows)
+
+      saved = [entry_block("box", 2, type: :container, children: [hd(rows).block])]
+      {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: [{:delete, "box"}], loaded: rows)
+      assert {after_it.order, after_it.child_order["box"]} == {["box"], ["a"]}
+      assert %{"box" => %{"removed" => true}} = left
+
+      # The one she had seen it take the place of was empty
+      reset = &{:set_field, "a", ["block", "refs"], {:list, [&1], [new_ref(&2, "")]}, nil}
+      held = state(held, [{reset.(%{"id" => 1, "uid" => "r"}, "bobs"), by(:bob, 1)}])
+      bobs = put_in(text(:paragraph).data.text, "Bob, saved")
+      saved = [entry_block("a", 1, refs: [%{ref | id: 9, uid: "bobs", data: bobs}]), List.last(rows)]
+      in_ref = ["block", {:at, "refs", {"uid", "anns"}, []}, {:map, "data", %{}}, "data", "text"]
+      pending = [reset.(%{"uid" => "bobs"}, "anns"), {:set_field, "a", in_ref, "Ann", nil}]
+      {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: pending, loaded: rows)
+      assert shown(after_it, "a") == %{}
+      assert %{"a" => %{"fields" => [%{"value" => %{"data" => %{"data" => %{"text" => "Ann"}}}}]}} = left
+    end
+
     defp text(type), do: %TextBlock{type: "text", data: %TextBlock.Data{text: "Saved", type: type}}
 
     defp new_ref(uid, text),
@@ -206,11 +247,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert values(left) == %{"a" => "Ann", "b" => "Ann"}
     end
 
-    test "puts back a block its editor had taken out" do
-      rows = [entry_block("a", 1), entry_block("b", 2)]
+    test "puts back a block its editor had taken out, unless a save has gone through without it" do
+      rows = [entry_block("a", 1, type: :container), entry_block("b", 2)]
       held = state(rows, [{{:delete, "a"}, by(:ann, 1)}])
-      {after_it, %{}} = late(held, held, rows, pending: [{:restore, held.bins["a"]}])
+      restore = {:restore, held.bins["a"]}
+      {after_it, %{}} = late(held, held, rows, pending: [restore])
       assert after_it.order == ["a", "b"]
+
+      saved = [List.last(rows)]
+      into = {:move_to_parent, "b", "a", 0, Ops.saved_names(hd(saved).block)}
+      {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: [restore, into], loaded: rows)
+      assert after_it.order == ["b"]
+      assert %{"b" => %{"place" => %{"parent" => "a"}}} = left
     end
   end
 

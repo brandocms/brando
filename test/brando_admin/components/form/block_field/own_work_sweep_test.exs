@@ -1672,10 +1672,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp kept(_c, _theirs, _unsaved, _how), do: %{}
 
-  defp unconfirmed_parts(%{unconfirmed: unconfirmed}) do
-    for {_id, op} <- unconfirmed,
-        part <- for({uid, path, value} <- values_set(op), do: {uid, within(path), value}) ++ placed_by(op),
-        do: part
+  # An order has the blocks that were in it already too
+  defp unconfirmed_parts(%{unconfirmed: unconfirmed, ops: ops}) do
+    for {id, op} <- unconfirmed,
+        {uid, part, _value} = change <-
+          for({uid, path, value} <- values_set(op), do: {uid, within(path), value}) ++ placed_by(op),
+        part != :place or Enum.any?(Ops.marks(ops, uid)[:place] || [], &(&1.id == id)),
+        do: change
   end
 
   # What the others have done since her page went away, which it hasn't shown her
@@ -1763,7 +1766,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {uid, address, {:list, was, rows}} <- pending, values[uid]["fields"], reduce: values do
       values ->
         key = List.last(address)
-        out = for row <- was, not Enum.any?(rows, &Ops.same_row?(&1, row)), do: Ops.identity_only(row, key)
+        # One that isn't saved has nothing in a draft to say that it was taken out
+        out =
+          for %{"id" => id} = row <- was,
+              id,
+              not Enum.any?(rows, &Ops.same_row?(&1, row)),
+              do: Ops.identity_only(row, key)
+
         update_in(values[uid]["fields"], &Enum.map(&1, fn field -> without(field, key, out) end))
     end
   end
