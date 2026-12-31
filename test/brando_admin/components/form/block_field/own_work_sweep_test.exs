@@ -1561,10 +1561,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     done = with_fields(values, for({uid, at, value} <- pending, is_list(at), do: {uid, as_field(at, value)}))
     siblings = for {_id, op} <- mine.unconfirmed, uid <- siblings_of(op, before), do: uid
 
-    seen = leaves(%{c | rows: c.first_rows}, mine.had)
-
     found =
-      over_unseen({mine, theirs, how}, [seen | for(ops <- [before, late.state], do: leaves(c, ops))]) ++
+      over_unseen(c, {mine, theirs, how}, [before, late.state]) ++
         vanished(c, :ann, followed, left, late.state) ++
         disturbed(c, :ann, done, before, late.state, %{whole: back ++ new ++ out, placed: siblings, pending: pending})
 
@@ -1603,11 +1601,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   # What the others have done since her page went away, which it hasn't shown her
-  defp over_unseen({mine, theirs, how}, [seen, was, now]) do
+  defp over_unseen(c, {mine, theirs, how}, there) do
+    hers = for ops <- [mine.had, mine.ops], do: leaves(%{c | rows: c.first_rows}, ops)
+    [seen, _hers, was, now] = leaves = hers ++ for(ops <- there, do: leaves(c, ops))
+
     for {{_uid, _address} = part, n} <- theirs.last,
         n >= 8,
         was[part] not in [seen[part], now[part]],
-        not beside?(part, was, now) and not alike?(was[part]),
+        not beside?(part, leaves) and not alike?(was[part]),
         # With the session gone nothing says of a value that is stored as ever that
         # somebody has put it back
         how != :left or was[part] != mine.saved[part],
@@ -1617,8 +1618,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # Rows that can't be told apart here are one value, and she can have changed another
   defp alike?(value), do: match?([%{} | _], value)
 
-  # A row she has put in is there beside theirs
-  defp beside?(part, was, now), do: listed?(part) and only_added?(was[part] || [], now[part] || [])
+  # A row she has put in is there beside theirs, and theirs beside the ones she has taken out
+  # (`LateWork`)
+  defp beside?(part, leaves) do
+    [seen, hers, was, now] = for leaves <- leaves, do: List.wrap(leaves[part])
+    listed?(part) and only_added?(was -- (seen -- hers), now)
+  end
 
   defp siblings_of({:reorder, _uids}, ops), do: ops.order
   defp siblings_of({:reorder_children, parent, _uids}, ops), do: Map.get(ops.child_order, parent, [])
