@@ -158,8 +158,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [before, now] = for ops <- [state.ops, ops], do: work(c, state, ops)
 
     for other <- state.accounts -- [who],
-        has = before |> stored(other) |> draft_leaves(),
-        left = now |> stored(other) |> draft_leaves() |> by_ref_name(ops),
+        [was, is] = for(work <- [before, now], do: stored(work, other)),
+        has = was |> Map.reject(fn {uid, value} -> is[uid] == value end) |> draft_leaves(),
+        left = is |> draft_leaves() |> by_ref_name(ops),
         there = Map.reject(has, fn {part, _value} -> part in taken_parts(before, other) end),
         newest = by_ref_name(there, state.ops),
         {{uid, address} = part, value} <- has,
@@ -479,21 +480,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [[:description], [:active]] ++
       media ++
       for(path <- objects, do: [:gallery | path]) ++
-      for(path <- data_values(type, data), do: [:data, :data | path])
+      for(path <- data_values(type, data, ref.gallery), do: [:data, :data | path])
   end
 
   # What a region takes is its module's to say
-  defp data_values(type, data) when data == nil or type == "blocks", do: []
+  defp data_values(type, data, _gallery) when data == nil or type == "blocks", do: []
 
-  defp data_values(type, %schema{} = data) do
+  defp data_values(type, %schema{} = data, gallery) do
     fields = schema.__schema__(:fields) -- (schema.__schema__(:embeds) ++ [:gallery])
     fields = if type == "html", do: fields -- [:values], else: fields
 
     for(field <- fields, do: [field]) ++
       if type == "gallery",
-        do: each(data, :gallery_object_overrides, fn _ -> [[:title], [:alt]] end),
+        do: each(data, :gallery_object_overrides, &if(pictured?(&1, gallery), do: [[:title], [:alt]], else: [])),
         else: []
   end
+
+  # The form has a caption with its picture
+  defp pictured?(%{object_id: id}, %Gallery{gallery_objects: objects}),
+    do: Enum.any?(objects, &(to_string(&1.image_id) == id))
+
+  defp pictured?(_caption, _none), do: false
 
   defp var_values(%{type: :link, link_type: :identifier}), do: [[:identifier_id], [:link_text], [:link_type]]
 
@@ -547,7 +554,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp of_type({:parameterized, {Ecto.Enum, _}}, {schema, field}, value, _tag),
     do: random(Ecto.Enum.values(schema, field) -- [value])
 
-  defp of_type(_text, _field, _value, tag), do: if(:rand.uniform(6) == 1, do: nil, else: tag)
+  # What has a default isn't empty
+  defp of_type(_text, {schema, field}, _value, tag),
+    do: if(:rand.uniform(6) == 1 and Map.get(struct(schema), field) == nil, do: nil, else: tag)
 
   # The lists of a block, each with something to do to its rows
   defp lists(c, block, tag) do
@@ -613,10 +622,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp captions(c, at, ref, tag) do
     [
-      reordered([at, :data, :data, :gallery_object_overrides], fn -> caption(c, tag) end),
+      with(
+        {path, change} <- reordered([at, :data, :data, :gallery_object_overrides], fn -> caption(c, tag) end),
+        do: {path, &with_unnamed(change.(&1), &1)}
+      ),
       if(match?(%Gallery{}, ref.gallery), do: [], else: {[at], &%{&1 | gallery: gallery(c)}})
     ]
   end
+
+  # One goes with its picture. An op can't say which of those without a name did
+  defp with_unnamed(captions, was),
+    do: captions ++ for(caption <- was || [], caption.uid == nil, caption not in captions, do: caption)
 
   # In the picker of a slot that takes any media
   defp media(at, type) do
@@ -988,6 +1004,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       for {uid, value} <- values,
           mine = not_theirs(value, uid, who, c, there),
           field <- (value["fields"] || []) -- (mine["fields"] || []),
+          # Nothing here says which of two pictures of one image it is in
+          c.kind != :twice or not Enum.any?(field["at"], &match?(["gallery_objects" | _], &1)),
           field["at"] != ["refs"] and
             not Enum.any?((left[uid] || %{})["fields"] || [], &same_place?(&1, field, by_lasting, uid)),
           # Nor is it hers when she has typed there again since, in the ref that is there now
@@ -1057,9 +1075,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         [was, rows, there] = for(rows <- [was, rows, there], do: Enum.map(List.wrap(rows), &all_names(&1, key, names))),
         # Rows with one name are a value
         distinct?(was) and distinct?(rows),
+        there = without_picked_again(there, key),
         lost <- list_lost(was, rows, there, key, &in_row_of?(fields, address, key, &1, names)),
         do: "#{who}'s list #{inspect(address)} of #{uid} #{lost}, and that is not on offer"
   end
+
+  # A picture that isn't saved is another than the saved one with its image
+  defp without_picked_again(rows, "gallery_objects") do
+    saved = Enum.filter(rows, &Enum.any?(&1, fn {field, _} -> field == "id" end))
+    if saved == [], do: rows, else: saved
+  end
+
+  defp without_picked_again(rows, _key), do: rows
 
   defp added_ref?(%{"name" => name}, fields),
     do: name != nil and Enum.any?(fields, &match?(%{"at" => [["refs", _, _]], "value" => %{"name" => ^name}}, &1))
@@ -1275,7 +1302,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp kept_out(value, uid, block, {c, back, names}) do
-    there? = fn %{"parent" => parent} -> parent == nil or Ops.known?(back, parent) end
+    # A place in a block that a colleague had moved out of this one needs that move
+    there? = fn %{"parent" => parent} ->
+      parent == nil or (Ops.known?(back, parent) and parent not in Ops.descendants(back, uid))
+    end
 
     fields =
       for field <- value["fields"] || [],
@@ -1677,7 +1707,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {id, op} <- unconfirmed,
         {uid, part, _value} = change <-
           for({uid, path, value} <- values_set(op), do: {uid, within(path), value}) ++ placed_by(op),
-        part != :place or Enum.any?(Ops.marks(ops, uid)[:place] || [], &(&1.id == id)),
+        # and one that she takes out after it hasn't its place in the draft
+        part != :place or not Ops.known?(ops, uid) or Enum.any?(Ops.marks(ops, uid)[:place] || [], &(&1.id == id)),
         do: change
   end
 
@@ -1686,12 +1717,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {{_uid, _address} = part, n} <- theirs.last,
         n >= 8,
         was[part] not in [seen[part], now[part]],
-        not beside?(part, was, now),
+        not beside?(part, was, now) and not alike?(was[part]),
         # With the session gone nothing says of a value that is stored as ever that
         # somebody has put it back
         how != :left or was[part] != mine.saved[part],
         do: "#{inspect(part)} is #{inspect(now[part])}, and #{inspect(was[part])} was there unseen"
   end
+
+  # Rows that can't be told apart here are one value, and she can have changed another
+  defp alike?(value), do: match?([%{} | _], value)
 
   # A row she has put in is there beside theirs
   defp beside?(part, was, now), do: listed?(part) and only_added?(was[part] || [], now[part] || [])
@@ -1783,8 +1817,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp without(field, _key, _out), do: field
 
   # What is typed in a ref that somebody has taken from its module again goes in the new one
-  defp followed?({uid, [{"refs", _ref} | below]}, pending),
-    do: Enum.any?(pending, &(match?({^uid, [{"refs", _other} | _], _}, &1) and List.starts_with?(below, tl(elem(&1, 1)))))
+  defp followed?({uid, [{"refs", _ref} | below]}, pending) do
+    lists =
+      for n <- 1..length(below)//1, {above, [{key, _name}]} <- [Enum.split(Enum.take(below, n), -1)], do: above ++ [key]
+
+    Enum.any?(pending, fn {in_uid, part, _value} ->
+      in_uid == uid and match?([{"refs", _other} | _], part) and
+        (List.starts_with?(below, tl(part)) or tl(part) in lists)
+    end)
+  end
 
   defp followed?(_part, _pending), do: false
 
@@ -1957,9 +1998,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for who <- state.accounts,
         {uid, %{"inserted" => _} = value} <- stored(work, who, &(not Map.get(&1, :gone?, false))),
         {ops, refused} = Recovery.restore(%{uid => value}, stored, Ops.from_entry_blocks(stored)),
+        ops = Enum.reject(ops, &entry_of_url?(&1, stored)),
         {ops, refused} != {[], []},
         do: "saved, #{who}'s new #{uid} still gives #{inspect({ops, refused}, limit: 30)}"
   end
+
+  # A save lets go of the entry of a link to an address
+  defp entry_of_url?({uid, {:set_field, uid, path, _value, _rev}}, rows) when is_list(path) do
+    [{:at, "vars", name, _} | _] = Enum.filter(path, &match?({:at, "vars", _, _}, &1)) ++ [{:at, "vars", nil, []}]
+
+    var =
+      rows
+      |> BlockIdentity.index()
+      |> Map.fetch!(uid)
+      |> rows(:vars)
+      |> Enum.find(&(name && Ops.same_item?(%{"id" => &1.id}, name)))
+
+    List.last(path) == "identifier_id" and var != nil and var.link_type == :url
+  end
+
+  defp entry_of_url?(_op, _rows), do: false
 
   # Somebody has written the entry as it was after half of the changes, with new rows
   # for the blocks that were moved, and the drafts are put back on that
@@ -2277,7 +2335,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [{{uid, :parent}, parent} | own] ++ Enum.flat_map(block["children"] || [], &block_leaves(&1, uid, galleries))
   end
 
-  @not_values Ops.not_input() ++ ~w(rendered_html deleted_at)
+  # Which of two of one picture a caption is for follows from the gallery
+  @not_values Ops.not_input() ++ ~w(rendered_html deleted_at placement)
 
   defp leaves_in(params, above, galleries) do
     params = if galleries, do: with_gallery(params, galleries), else: params
