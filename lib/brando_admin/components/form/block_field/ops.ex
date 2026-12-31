@@ -311,7 +311,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp twins(_rows, _key), do: []
 
   defp put_twin(%{"id" => id} = var, "vars"), do: Map.put(var, "twin_id", to_string(id))
-  defp put_twin(%{"id" => id} = row, "table_rows"), do: %{row | "sync_uid" => TableRow.name(%{id: id})}
+  defp put_twin(%{"id" => id} = row, "table_rows"), do: Map.put(row, "sync_uid", TableRow.name(%{id: id}))
+  defp put_twin(_row, _key), do: nil
 
   @doc """
   Keep what names the saved rows (`row_order`) of `uids` only.
@@ -1632,6 +1633,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A saved row the rejoiner's own rows did not have (`base_row_names/2`) was
   # saved while it was away: it stays.
   defp carry_list(key, current, carried, at) do
+    # One of two alike goes on by its ID where the other one is gone
+    by_id = for row <- current ++ carried, saved_row?(row), put_twin(row, key) == row, do: row["id"]
+    [current, carried] = for rows <- [current, carried], do: mark_twins(rows, key, by_id)
     named = Enum.map(current, &row_key(&1, key))
     carried_named = Enum.map(carried, &row_key(&1, key))
 
@@ -2362,7 +2366,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp as_there({[key], {:list, before, after_list}}, diff, false, saved) when key in ~w(vars table_rows) do
-    [before, after_list] = for rows <- [before, after_list], do: named_as_there(rows, key, diff, saved)
+    [before, after_list] =
+      for rows <- [before, after_list], do: named_as_there(rows, key, diff, Map.put_new(saved, key, before))
+
     {[key], {:list, before, after_list}}
   end
 
@@ -3005,19 +3011,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp present_row_names(state, uid) do
     rows = state.diffs |> Map.get(uid, %{}) |> table_rows(uid in state.order)
-    if rows, do: row_names(rows), else: saved_row_names(state, uid)
+    row_names(rows || Map.get(saved_row_lists(state, uid), "table_rows", []))
   end
 
-  defp saved_row_names(state, uid), do: state |> saved_row_lists(uid) |> Map.get("table_rows", []) |> row_names()
-
-  # The saved rows of `old` that `new` lacks, where both know theirs.
+  # The saved rows of `old` that `new` lacks, where both know theirs. One that had another
+  # one's sync uid can go by its own there (`mark_twins/2`).
   defp rows_gone(old, new) do
-    for {uid, %{"table_rows" => _}} <- old.row_order,
+    for {uid, %{"table_rows" => rows}} <- old.row_order,
         is_map_key(new.row_order, uid),
-        gone = MapSet.difference(saved_row_names(old, uid), saved_row_names(new, uid)),
-        MapSet.size(gone) > 0,
+        there = new |> saved_row_lists(uid) |> Map.get("table_rows", []),
+        [names, ids] = [row_names(there), MapSet.new(there, & &1["id"])],
+        gone = Enum.reject(rows, &(&1["id"] in ids or row_key(&1, "table_rows") in names)),
+        gone != [],
         into: %{},
-        do: {uid, gone}
+        do: {uid, row_names(gone)}
   end
 
   # A change in a ref whose row is gone, where the block has another of its name.
