@@ -1428,15 +1428,15 @@ defmodule Brando.EditSession do
 
       {held, written_at} =
         case reply do
-          {:receipts, displaced, at} -> {Map.merge(displaced, collected), at}
+          {:notice, displaced, at} -> {Map.merge(displaced, collected), at}
           _ -> {collected, nil}
         end
 
-      {receipts, notice} = Entry.confirmation(held, confirmed, read, written_at)
+      notice = Entry.confirmation(held, confirmed, read, written_at)
       notice = Entry.name_notice(notice, Entry.project(session.text, Map.keys(notice)))
       clients = if mode == :outside, do: session.clients, else: drop_write(session.clients, pid)
       saved = save_text(%{session | clients: clients}, entry, confirmed, notice)
-      reply = if reply == :ok, do: :ok, else: {:ok, receipts, Entry.replicas(saved.text), notice}
+      reply = if reply == :ok, do: :ok, else: {:ok, Entry.replicas(saved.text), notice}
       {:reply, reply, saved}
     end
   end

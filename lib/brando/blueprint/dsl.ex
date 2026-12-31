@@ -456,6 +456,9 @@ defmodule Brando.Blueprint.Dsl do
       def __form__(name) do
         Enum.find(__forms__(), &(&1.name == name))
       end
+
+      @shared_options Brando.Blueprint.Forms.SharedOptions.names(__MODULE__)
+      def __shared_options__, do: @shared_options
     end
   end
 

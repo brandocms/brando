@@ -322,8 +322,8 @@ defmodule BrandoAdmin.LateRejoinTest do
       hold(c.a)
       kill_session(c.article)
       other = viewer || open(conn, c.article)
+      # The form joins first, and its blocks after it
       session = await_joined(other, c.article)
-      # The form is there before its block field
       await(fn -> match?({:ok, _}, EditSession.fetch(session, :blocks)) end)
       assert unsaved(c.article, "two") == []
 

@@ -6,15 +6,20 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
   because the language lists come from config and Brando supports changing them
   at runtime (`Brando.RuntimeConfig`) — so this deliberately does NOT memoize.
 
-  Select and MultiSelect cache prepared options against the expanded specification.
-  Callable providers are loaded on mount, opening the picker, and explicit refresh.
-  Declare `options_depends_on: [:language, ...]` for providers that also need to
-  reload when particular form fields change. Other keystrokes do not query them.
+  Select and MultiSelect hold what they show (`assign_options/4`): all their options
+  while the picker is open, and the selected ones while it is closed. An options
+  function runs when the picker opens, on an explicit refresh, and for a closed one
+  when it has something selected that it can't name yet.
+  Declare `options_depends_on: [:language, ...]` for functions that also need to
+  run again when particular form fields change. Other keystrokes do not run them.
   """
 
   use BrandoAdmin.Translator
 
   import Phoenix.Component, only: [assign: 2, assign: 3]
+
+  alias BrandoAdmin.Components.Form.Input.OptionReads
+  alias Ecto.Changeset
 
   @tokens [:languages, :admin_languages]
 
@@ -91,6 +96,62 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
 
   def preload_identifiers(options), do: options
 
+  # Those of a function that doesn't take the form are read once for the rows
+  # that share it (`OptionReads`)
+  defp read(%{form: form} = field, opts) do
+    case opts[:options] do
+      nil -> []
+      fun when is_function(fun) -> OptionReads.read(fun, form, opts, &prepare_all/1)
+      options -> options |> translate_labels(field) |> prepare_all()
+    end
+  end
+
+  # The form's own rows can be the options: without those a save takes out
+  defp prepare_all(options) do
+    options
+    |> Enum.reject(&match?(%Changeset{action: :replace}, &1))
+    |> Enum.map(fn
+      %Changeset{} = changeset -> Changeset.apply_changes(changeset)
+      option -> option
+    end)
+    |> preload_identifiers()
+    |> Enum.map(&prepare/1)
+  end
+
+  defp prepare(%{label: _, value: value} = option) when is_binary(value), do: option
+  defp prepare(%{label: _, value: value} = option), do: %{option | value: to_string(value)}
+
+  # Match an entry on its id even if it has a field of its own called "value"
+  defp prepare(%module{} = entry) do
+    if function_exported?(module, :__identifier__, 2),
+      do: %{value: to_string(entry.id), entry: entry, origin: Map.get(entry, :library_origin)},
+      else: entry
+  end
+
+  defp prepare(option), do: option
+
+  # An entry's identifier is made when the picker shows it
+  defp name(%{entry: %module{} = entry} = option) when not is_map_key(option, :label) do
+    identifier = module.__identifier__(entry, skip_cover: true)
+
+    Map.merge(option, %{
+      label: Brando.Content.Identifier.title_text(identifier),
+      status: identifier.status,
+      language: Map.get(entry, :language)
+    })
+  end
+
+  defp name(option), do: option
+
+  # What the field shows of an option, open or closed. Without the entry a closed
+  # picker is small, and the same as before when something else in the entry was saved.
+  defp shown(option) do
+    case name(option) do
+      %{entry: %_{}} = option -> %{option | entry: nil}
+      option -> option
+    end
+  end
+
   @doc """
   Toggles a picker, loading its options through `open` when it opens.
 
@@ -113,28 +174,68 @@ defmodule BrandoAdmin.Components.Form.Input.Options do
   end
 
   @doc "Opens a queued picker with the current form unless the editor already closed it."
-  def finish_open(%{assigns: %{opening: true}} = socket, open), do: open.(assign(socket, opening: false, open: true))
+  def finish_open(%{assigns: %{opening: true}} = socket, open) do
+    OptionReads.forget()
+    open.(assign(socket, opening: false, open: true))
+  end
+
   def finish_open(socket, _open), do: socket
 
   @doc "Whether the form has been drawn again, by a save or a replacement, since `field` was sent (`Form.Fields.send_edit/5`)."
   def overtaken?(%{assigns: %{field: shown}}, field), do: shown.form.options[:drawn] != field.form.options[:drawn]
 
-  @doc "Closes the picker and cancels a pending request to open it."
-  def close(socket), do: assign(socket, opening: false, open: false)
+  @doc "Closes the picker, which lets go of its options, and cancels a pending request to open it."
+  def close(socket), do: assign(socket, opening: false, open: false, input_options: nil)
 
-  @doc "Loads and caches options until the specification or a declared dependency changes, or a refresh is forced."
-  def assign_options(socket, load, force? \\ false) do
-    %{field: field, opts: opts} = socket.assigns
+  @doc """
+  Assigns what a picker shows: `:shown_options`, each of `selected` with its option,
+  or nil when its options don't have it, and, while it is open, `:input_options` with
+  all of them, else nil.
+
+  They are read again when the specification or a declared dependency changes, with
+  `force?`, and when a closed picker is to show one it hasn't seen.
+
+  `key` gives what `selected` calls an option.
+  """
+  def assign_options(socket, selected, key, force? \\ false) do
+    %{field: field, opts: opts, open: open?} = socket.assigns
     expanded_opts = Keyword.update(opts, :options, nil, &expand/1)
     dependencies = Enum.map(Keyword.get(opts, :options_depends_on, []), &{&1, field.form[&1].value})
-    key = {field.form.id, field.field, expanded_opts, dependencies}
+    source = {field.form.id, field.field, expanded_opts, dependencies}
 
-    if !force? and socket.assigns[:input_options_key] == key do
-      socket
-    else
-      socket
-      |> assign(:input_options, load.(field, expanded_opts))
-      |> assign(:input_options_key, key)
-    end
+    same? = !force? and socket.assigns[:input_options_key] == source
+    shown = if same?, do: socket.assigns.shown_options, else: %{}
+
+    {options, shown} =
+      cond do
+        open? ->
+          held = if same?, do: socket.assigns.input_options
+          options = held || field |> read(expanded_opts) |> Enum.map(&name/1)
+          {options, pick(options, selected, key, shown)}
+
+        Enum.all?(selected, &is_map_key(shown, &1)) ->
+          {nil, Map.take(shown, Enum.to_list(selected))}
+
+        true ->
+          {nil, field |> read(expanded_opts) |> pick(selected, key, shown)}
+      end
+
+    assign(socket, input_options: options, shown_options: shown, input_options_key: source)
+  end
+
+  @doc "The first option that `fun` holds for, with its label, also of a picker that is closed."
+  def find(%{assigns: %{input_options: nil, field: field, opts: opts}}, fun) do
+    option = field |> read(Keyword.update(opts, :options, nil, &expand/1)) |> Enum.find(fun)
+    option && name(option)
+  end
+
+  def find(%{assigns: %{input_options: options}}, fun), do: Enum.find(options, fun)
+
+  # The first of two options with the same key is the one that counts
+  defp pick(options, selected, key, shown) do
+    Enum.reduce(options, Map.new(selected, &{&1, shown[&1]}), fn option, shown ->
+      key = key.(option)
+      if match?(%{^key => nil}, shown), do: %{shown | key => shown(option)}, else: shown
+    end)
   end
 end

@@ -188,6 +188,106 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     for view <- [c.a, c.b], do: await(fn -> description(view, "three") == "By Bob, after his save" end)
   end
 
+  # The entry's session has his title still, as saved
+  for write <- [:save, :activate] do
+    test "a title a colleague saved while the copy was open doesn't come back after the copy's #{write}", c do
+      number = opened(c)
+      describe(c.b, "two", "By Bob")
+      type_title(c.b, "By Bob")
+      save(c.b)
+      assert Repo.reload!(c.article).title == "By Bob"
+
+      if unquote(write) == :save,
+        do: save(c.a),
+        else: drawer(c.a, "activate_revision", %{"value" => number})
+
+      await(fn -> Repo.reload!(c.article).title == "Blocks" end)
+      for view <- [c.a, c.b], do: await(fn -> title(view) == "Blocks" and shown_text(view, "one") == "<p>one</p>" end)
+      assert unsaved_title(c.article) == nil
+
+      type(c.b, "three", "<p>Since</p>")
+      save(c.b)
+      assert Repo.reload!(c.article).title == "Blocks"
+      assert title(c.a) == "Blocks"
+    end
+  end
+
+  test "a row a colleague saved while the copy was open doesn't come back after the copy's save", c do
+    Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, uid: "item", label: "Item", sequence: 0})
+    for view <- [c.a, c.b], do: kill_live(view)
+    c = %{c | a: open(c.conn, c.article), b: open(c.bob_conn, c.article)}
+    label = ~w(article items 0 label)
+    shown = fn view -> view |> render() |> form_params("#article_form_form") |> get_in(label) end
+
+    opened(c)
+    params = c.b |> render() |> form_params("#article_form_form") |> put_in(label, "By Bob") |> Map.put("_target", label)
+    c.b |> element("#article_form_form") |> render_change(params)
+    save(c.b)
+    assert %{items: [%{label: "By Bob"}]} = Repo.preload(Repo.reload!(c.article), :items)
+
+    params = c.a |> render() |> form_params("#article_form_form") |> put_in(label, "By Ann") |> Map.put("_target", label)
+    c.a |> element("#article_form_form") |> render_change(params)
+    save(c.a)
+    for view <- [c.a, c.b], do: await(fn -> shown.(view) == "By Ann" end)
+    type(c.b, "three", "<p>Since</p>")
+    save(c.b)
+    assert %{items: [%{label: "By Ann"}]} = Repo.preload(Repo.reload!(c.article), :items)
+  end
+
+  # It is written, and its form's callback runs: nobody has heard of it yet
+  test "nor one whose save isn't announced when the copy is saved", c do
+    opened(c)
+    kill_live(c.b)
+    test = self()
+    {b, _html} = live_form(c.bob_conn, "/admin/articles/update/#{c.article.id}/elsewhere", "article_form")
+    type_title(b, "Written after save, by Bob")
+
+    :sys.replace_state(b.pid, fn state ->
+      Process.put({Brando.SyncTest, :after_save}, fn ->
+        send(test, {:written, self()})
+        receive do: (:announce -> :ok)
+      end)
+
+      state
+    end)
+
+    push_save(b, "article_form", %{"stay" => true})
+    assert_push_event(b, "b:submit", %{token: token}, 5_000)
+    saving = Task.async(fn -> push_save(b, "article_form", %{"token" => token}) end)
+    assert_receive {:written, pid}, 5_000
+    save(c.a)
+    send(pid, :announce)
+    Task.await(saving)
+
+    settle(b)
+    assert Repo.reload!(c.article).title == "Blocks"
+    for view <- [c.a, b], do: await(fn -> title(view) == "Blocks" end)
+    assert unsaved_title(c.article) == nil
+  end
+
+  # Bob added the row, and didn't take it out
+  test "what a colleague types in a row they had saved is on offer when a revision without the row is activated", c do
+    label = ["article", "items", "0", "label"]
+
+    type_item = fn text ->
+      params = c.b |> render() |> form_params("#article_form_form") |> put_in(label, text) |> Map.put("_target", label)
+      c.b |> element("#article_form_form") |> render_change(params)
+    end
+
+    number = opened(c)
+    c.b |> element("#article_items-table .add-entry-button") |> render_click()
+    type_item.("By Bob")
+    save(c.b)
+    assert %{items: [%{label: "By Bob"}]} = Repo.preload(Repo.reload!(c.article), :items)
+    type_item.("By Bob, since")
+
+    drawer(c.a, "activate_revision", %{"value" => number})
+    await(fn -> Repo.preload(Repo.reload!(c.article), :items).items == [] end)
+    await(fn -> has_element?(c.b, "[data-testid=loose-rows]", "By Bob, since") end)
+    refute has_element?(c.a, "[data-testid=loose-rows]")
+    assert inspect(c.bob |> drafts() |> Enum.map(&edits/1)) =~ "By Bob, since"
+  end
+
   test "a colleague's save that collected before the copy's was stored writes the copy's rows", c do
     opened(c)
     type(c.a, "two", "<p>In the copy</p>")

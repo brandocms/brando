@@ -370,7 +370,6 @@ defmodule BrandoAdmin.Components.Form.Input.Video do
     send_update(BrandoAdmin.Components.Form,
       id: form_id,
       action: :open_video_drawer,
-      video_context: :asset,
       edit_video: edit_video
     )
 

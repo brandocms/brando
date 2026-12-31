@@ -110,7 +110,8 @@ test('switching fields keeps the visible bottom of a tall block in place', async
   const position = await rendered.evaluate(el => {
     el.style.height = '150vh'
     el.style.marginBottom = '100vh'
-    window.scrollBy(0, el.getBoundingClientRect().bottom - 100)
+    // The page's own header lies over the top until it has slid away.
+    window.scrollBy(0, el.getBoundingClientRect().bottom - 300)
     return window.scrollY
   })
   await expect(rendered).toBeInViewport()
