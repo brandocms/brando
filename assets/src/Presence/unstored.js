@@ -19,7 +19,7 @@
 import { agree, cardOf, drawn, valueOf } from './drawn.js'
 
 // What names a list item in a block, as the server has it
-const NAMES = ['id', 'uid', 'key', 'sync_uid', 'image_id', 'video_id']
+const NAMES = ['id', 'uid', 'key', 'sync_uid']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 

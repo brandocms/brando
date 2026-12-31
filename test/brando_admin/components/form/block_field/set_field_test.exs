@@ -84,8 +84,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
     assert {:set_field, uid, path, "<p>Alpha, edited</p>", nil} = op
     assert uid == alpha.uid
-    assert [{:at, "refs", {"id", id}, skeleton}, {:map, "data", %{"type" => "text"}}, "data", "text"] = path
-    assert id == info.id
+    assert [{:at, "refs", {"uid", ref}, skeleton}, {:map, "data", %{"type" => "text"}}, "data", "text"] = path
+    assert ref == info.uid
     assert length(skeleton) == length(alpha.refs)
   end
 
@@ -222,7 +222,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     assert changes |> Enum.map(fn {[_var, {:at, "options", option, _} | _], value} -> {option, value} end) |> Enum.sort() ==
              [{{"value", "100"}, "Large"}, {{"value", "50"}, "Small"}]
 
-    assert Enum.all?(changes, &match?({[{:at, "vars", {"id", id}, _} | _], _} when id == var.id, &1))
+    assert Enum.all?(changes, &match?({[{:at, "vars", {"key", key}, _} | _], _} when key == var.key, &1))
     # one added: what changed in the list, to merge
     assert {:set_field, _, [{:at, "vars", _, _}, "options"], {:list, [_, _], [_, _, _]}, nil} =
              option_op.([
@@ -508,33 +508,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     assert hd(beta.refs).data.data.text == "<p>Beta, by B</p>"
   end
 
-  # #1: a field op made while a block was new names its rows by uid. Replayed
-  # after a save gave them ids, and followed by an op that names them by id,
+  # #1: a field op made while a block was new doesn't have the ids of its rows.
+  # Replayed after a save gave them ids, and followed by an op that has them,
   # both must land on the one row — two items for it saved a new, nameless
   # ref.
-  test "an op that names a row by uid and one that names it by id meet on the same row", c do
+  test "an op made before a save gave a row an id and one made after it meet on the same row", c do
     [intro | _] = rows = rows(c.work)
-    ref = hd(intro.block.refs)
-    by_id = root_keystroke(intro, c.user, ["block", "refs", "0", "data", "data", "text"], "<p>By id</p>")
+    saved = root_keystroke(intro, c.user, ["block", "refs", "0", "data", "data", "text"], "<p>Saved</p>")
+    {:set_field, uid, [block, {:at, "refs", name, skeleton} | rest], _, _} = saved
 
-    {:set_field, uid, [block, {:at, "refs", {"id", _}, skeleton} | rest], _, _} = by_id
-
-    by_uid_skeleton =
-      Enum.map(skeleton, fn %{"id" => id} -> %{"uid" => Enum.find(intro.block.refs, &(&1.id == id)).uid} end)
-
-    by_uid = {:set_field, uid, [block, {:at, "refs", {"uid", ref.uid}, by_uid_skeleton} | rest], "<p>By uid</p>", nil}
+    new =
+      {:set_field, uid, [block, {:at, "refs", name, Enum.map(skeleton, &Map.delete(&1, "id"))} | rest], "<p>New</p>", nil}
 
     base = Ops.from_entry_blocks(rows)
 
-    for ops <- [[by_uid, by_id], [by_id, by_uid]] do
+    for ops <- [[new, saved], [saved, new]] do
       state = Enum.reduce(ops, base, &apply!(&2, &1))
       assert [_one] = get_in(state.diffs, [uid, "block", "refs"])
     end
 
-    state = base |> apply!(by_uid) |> apply!(by_id)
+    state = base |> apply!(new) |> apply!(saved)
     BlockFixtures.save_from_ops!(c.work, rows, state, c.user)
     [intro | _] = rows(c.work)
-    assert [%{data: %{data: %{text: "<p>By id</p>"}}}] = intro.block.refs
+    assert [%{data: %{data: %{text: "<p>Saved</p>"}}}] = intro.block.refs
   end
 
   # A selection's meta values are one JSON field. An edit to one of them

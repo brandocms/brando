@@ -1571,7 +1571,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # not read, or render, as a root of its own.
   #
   # The copy is the work of those whose work it holds, not of the editor who
-  # brings it back (`Ops.copied_authors/4`).
+  # brings it back (`Ops.copied_authors/3`).
   defp rescue_payload(socket, %Ops{} = old, %Ops{} = new, %{group: group, uids: uids, kept: kept}, worked) do
     whole =
       uids
@@ -1621,16 +1621,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  defp place_rescued(socket, old, group, block, parent, kept) when is_binary(parent),
-    do: {:child, parent, block, rescued_authors(socket, old, group, block), kept}
+  defp place_rescued(_socket, old, group, block, parent, kept) when is_binary(parent),
+    do: {:child, parent, block, Ops.copied_authors(old, group, block), kept}
 
   defp place_rescued(socket, old, group, block, nil, kept) do
     with %{} = entry_block <- rescued_params(socket, old, group),
-         do: {:root, Map.put(entry_block, "block", block), rescued_authors(socket, old, group, block), kept}
+         do: {:root, Map.put(entry_block, "block", block), Ops.copied_authors(old, group, block), kept}
   end
-
-  defp rescued_authors(socket, old, group, block),
-    do: Ops.copied_authors(old, group, block, &saved_block(socket, &1))
 
   defp rescued_block(socket, old, uid) do
     case rescued_params(socket, old, uid) do
@@ -1781,8 +1778,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     marks =
       Authors.rename(authors[uid] || %{}, fn
-        _above, "refs", {"uid", ref} -> {"uid", refs[ref] || ref}
-        _above, _key, identity -> identity
+        {"refs", {"uid", ref}} -> {"refs", {"uid", refs[ref] || ref}}
+        step -> step
       end)
 
     [block["children"] || [], copy["children"] || []]
@@ -2400,7 +2397,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A list says which rows there are, and of one that is as it was, only which it is
   defp differing_rows(key, [%{"id" => _} | _] = rows, [_ | _] = was) when key != "children" do
     Enum.map(rows, fn row ->
-      case Enum.find(was, &Ops.same_row?(&1, row)) do
+      case Enum.find(was, &Ops.same_row?(&1, row, key)) do
         nil -> row
         # A ref goes by its name too, when its module's refs are made anew
         known -> row |> Ops.identity_only(key) |> Map.merge(Map.take(row, ["name"])) |> Map.merge(differing(row, known))
@@ -2584,8 +2581,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     name = to_string(key)
     diff = diff && (diff["block"] || diff)
     lists = [List.wrap(diff[name]), List.wrap(saved && saved[name])]
-    at = Enum.find_value(lists, fn rows -> Enum.find_index(rows, &(is_map(&1) and Ops.same_row?(&1, row))) end)
-    known = Enum.find(List.last(lists), %{}, &Ops.same_row?(&1, row))
+    at = Enum.find_value(lists, fn rows -> Enum.find_index(rows, &Ops.same_row?(&1, row, name)) end)
+    known = Enum.find(List.last(lists), %{}, &Ops.same_row?(&1, row, name))
     {key, if(at, do: at + 1, else: index), Map.merge(known, row)}
   end
 
@@ -2845,8 +2842,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp put_moved_child(socket, uid, {from_uid, dragged_from}, parent_uid, at) do
     shown = socket.assigns.block_ops
-    names = Ops.saved_names(child_base_struct(socket, uid))
-    moved_socket = apply_block_op(socket, {:move_to_parent, uid, parent_uid, at, names})
+    moved_socket = apply_block_op(socket, {:move_to_parent, uid, parent_uid, at})
 
     if moved_socket.assigns.block_ops.parents[uid] == parent_uid do
       for parent <- Enum.uniq([from_uid, dragged_from]), parent && parent != parent_uid && Ops.known?(shown, parent) do
@@ -3012,7 +3008,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # `row` is the saved row `params` are cast over, or nil for a new block
   defp fill_children(%{"children" => children} = params, row, rows, user_id) do
     in_row = for %{uid: uid} = child <- saved_children(row), into: %{}, do: {uid, child}
-    %{params | "children" => Enum.map(children, &fill_child(&1, in_row[&1["uid"]], rows, user_id))}
+    children = Enum.map(children, &fill_child(&1, in_row[&1["uid"]], rows, user_id))
+    Ops.with_saved_ids(%{params | "children" => children}, row)
   end
 
   defp fill_child(%{"id" => id, "uid" => uid} = child, nil, rows, user_id) when id not in [nil, ""] do
@@ -3484,8 +3481,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # An edit from a block's component as it was before the block moved to
   # another parent can arrive after the move: an upload delivered to it, for
-  # one. It names the rows by their saved ids, which the moved block's form
-  # does not have. That one, mounted from the store before the edit landed
+  # one. It has the rows with their saved ids, which the moved block's form
+  # has not. That one, mounted from the store before the edit landed
   # there, is shown from the store again.
   defp refresh_moved(socket, op, mode) when mode in [:local, :recorded] do
     ops = socket.assigns.block_ops

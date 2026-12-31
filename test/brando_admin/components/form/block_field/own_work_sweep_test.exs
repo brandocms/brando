@@ -76,6 +76,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     insert_root!(c, 2, container([text_block(c, "saved")]))
     # As they are stored since before they had names
     Repo.update_all(GalleryObject, set: [uid: nil])
+    if c.kind == :same_cells, do: Repo.update_all(TableRow, set: [sync_uid: nil])
     %{blocks: rows} = EditSession.saved_rows(Page, page.id)
     {:ok, Map.merge(c, %{rows: rows, first_rows: rows, galleries: galleries(rows)})}
   end
@@ -317,8 +318,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     length(part) >= length(address) and address |> Enum.zip(part) |> Enum.all?(&same_step?/1)
   end
 
-  # An op names a saved row by its id, and the list a row is in by its key alone
-  defp same_step?({{key, {"id", _}}, {key, _name}}), do: true
+  # An op names the list a row is in by its key alone
   defp same_step?({key, {key, _name}}), do: true
   defp same_step?({step, step}), do: true
   defp same_step?(_steps), do: false
@@ -410,8 +410,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     with uid when uid != nil <- random(for({uid, parent} <- ops.parents, parent in containers, do: uid)),
          to when to != nil <- random(containers -- [ops.parents[uid], uid | Ops.descendants(ops, uid)]) do
-      block = Map.get(BlockIdentity.index(c.rows), uid, empty_block())
-      {:move_to_parent, uid, to, position(Map.get(ops.child_order, to, [])), Ops.saved_names(block)}
+      {:move_to_parent, uid, to, position(Map.get(ops.child_order, to, []))}
     end
   end
 
@@ -701,9 +700,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp not_held(now, there) do
     [shown, held] = for block <- [now, there], do: shown_leaves(block)
 
-    for {part, _value} <- Map.merge(shown, held),
+    for {{_uid, address} = part, _value} <- Map.merge(shown, held),
         shown[part] != held[part],
-        not slot?(held, part),
+        not slot?(held, part) and not entry_of_url?(Ops.block_params(there), address, %{}),
         do:
           "in a copy, #{inspect(part)} is #{inspect(held[part])} after a change, and the form has #{inspect(shown[part])}"
   end
@@ -819,7 +818,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {uid, _marks} <- ops.authors,
         Ops.known?(ops, uid),
         {path, [%{} = row | left] = rows} <- lists_of(block_diff(ops, uid)),
-        rows == Enum.uniq_by(rows, &Ops.lasting_name(&1, List.last(path))),
+        rows == Enum.uniq_by(rows, &Ops.row_key(&1, List.last(path))),
         who <- state.accounts do
       again = left ++ [Map.drop(row, ["value", "value_boolean", "config" | if(row["key"], do: ["id"], else: [])])]
       path = if uid in ops.order, do: ["block" | path], else: path
@@ -1049,12 +1048,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # Everything that tells which row it is
   defp all_names(row, key, names) do
     fields =
-      ~w(id uid sync_uid key) ++
+      ~w(id twin_id uid sync_uid key) ++
         Map.get(@names, key, [])
 
     own = for field <- fields, value = row[field], value not in [nil, ""], do: {field, to_string(value)}
     lasting = for name <- own, {_key, {field, value}} <- List.wrap(names[{key, name}]), do: {field, to_string(value)}
-    MapSet.new(own ++ lasting)
+    # Of two variables with one key, each goes by its id
+    twin = for {"twin_id", id} <- own, do: {"id", id}
+    MapSet.new(own ++ twin ++ lasting)
   end
 
   defp distinct?(rows), do: Enum.all?(rows, fn row -> Enum.count(rows, &(not MapSet.disjoint?(&1, row))) == 1 end)
@@ -1276,7 +1277,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp shown_blocks(c, ops) do
-    for block <- ops |> Settlement.snapshot(c.rows, Page.Blocks, :system) |> Enum.map(& &1["block"]),
+    for block <- ops |> Settlement.snapshot(c.rows, Page.Blocks, :system) |> Enum.map(&Ops.snapshot(&1["block"])),
         block <- shown_tree(block),
         into: %{},
         do: {block["uid"], Map.replace_lazy(block, "refs", &Enum.map(&1 || [], fn ref -> named_captions(c, ref) end))}
@@ -1294,7 +1295,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp cell_of_two?(c, uid, address, back) do
     [first, saved] = for rows <- [c.first_rows, c.rows], do: Ops.from_entry_blocks(rows)
 
-    c.kind in [:same_cells, :same_key] and Enum.any?(address, &match?({"vars", {"id", _}}, &1)) and
+    c.kind in [:same_cells, :same_key] and Enum.any?(address, &match?({"vars", {"twin_id", _}}, &1)) and
       (back.parents[uid] != first.parents[uid] or uid in Ops.rewritten(first, saved))
   end
 
@@ -1305,9 +1306,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   # What was typed in a saved ref, and again in one that took its place
-  defp typed_since?([{"refs", {"id", _}} | below] = address, %{"fields" => fields}, %{} = block) do
+  defp typed_since?([{"refs", ref} | below] = address, %{"fields" => fields}, %{} = block) do
     Enum.any?(fields, fn %{"at" => at} = field ->
-      match?([{"refs", {"uid", _}}], loaded(at)) and Enum.any?(field["typed"], &(loaded(&1) == below)) and
+      match?([{"refs", other}] when other != ref, loaded(at)) and
+        Enum.any?(field["typed"] || [], &(loaded(&1) == below)) and
         in_shown(loaded(at) ++ below, %{"fields" => [field]}, block) == address
     end)
   end
@@ -1326,36 +1328,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     end)
   end
 
-  # The names the rows have in the leaves
+  # Two variables with one key are told apart by their place in the leaves
   defp lasting(step, names), do: Map.get(names, step, step)
 
   # Of the rows the drafts were made on, and of those there are now
   defp lasting_names(c), do: Map.merge(saved_names(c.first_rows), saved_names(c.rows))
 
   defp saved_names(rows) do
-    vars = fn row ->
-      vars = rows(row, :vars)
-      names = numbered(for var <- vars, do: {"key", var.key})
-      for {var, name} <- Enum.zip(vars, names), do: {{"vars", {"id", to_string(var.id)}}, {"vars", name}}
-    end
-
-    names = fn block ->
-      pictures = for %{gallery: %Gallery{} = gallery} <- rows(block, :refs), do: rows(gallery, :gallery_objects)
-
-      for {key, field, list} <- [
-            {"refs", :uid, rows(block, :refs)},
-            {"table_rows", :sync_uid, rows(block, :table_rows)},
-            {"block_identifiers", :identifier_id, rows(block, :block_identifiers)},
-            {"gallery_objects", :uid, pictures |> Enum.concat() |> Enum.map(&GalleryObject.named/1)}
-          ],
-          row <- list,
-          do: {{key, {"id", to_string(row.id)}}, {key, {to_string(field), Map.get(row, field)}}}
-    end
-
     for {_uid, block} <- BlockIdentity.index(rows),
-        name <- names.(block) ++ Enum.flat_map([block | rows(block, :table_rows)], vars),
+        row <- [block | rows(block, :table_rows)],
+        vars = rows(row, :vars),
+        {var, name} <- Enum.zip(vars, numbered(for var <- vars, do: {"key", var.key})),
         into: %{},
-        do: name
+        do: {{"vars", {"twin_id", to_string(var.id)}}, {"vars", name}}
   end
 
   # A ref that isn't there while another of its name is: what was typed in it is in
@@ -1751,7 +1736,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         out =
           for %{"id" => id} = row <- was,
               id,
-              not Enum.any?(rows, &Ops.same_row?(&1, row)),
+              not Enum.any?(rows, &Ops.same_row?(&1, row, key)),
               do: Ops.identity_only(row, key)
 
         update_in(values[uid]["fields"], &Enum.map(&1, fn field -> without(field, key, out) end))
@@ -1859,7 +1844,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {uid, address, {:list, had, rows}} <- pending,
         {key, above} = List.pop_at(address, -1),
         row <- rows,
-        was = Enum.find(had, &Ops.same_row?(&1, row)),
+        was = Enum.find(had, &Ops.same_row?(&1, row, key)),
         {field, value} <- row,
         was[field] != value,
         do: {uid, above ++ [{key, Ops.row_key(row, key)}, field], value}
@@ -1945,7 +1930,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       |> BlockIdentity.index()
       |> Map.fetch!(uid)
       |> rows(:vars)
-      |> Enum.find(&(name && Ops.same_item?(%{"id" => &1.id}, name)))
+      |> Enum.find(&(name && Ops.same_item?(%{"key" => &1.key}, name)))
 
     List.last(path) == "identifier_id" and var != nil and var.link_type == :url
   end
@@ -2190,6 +2175,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # A copy has a picture that was stored without a name as it is stored
   defp names(rows, "gallery_objects", %{}), do: Enum.map(rows, &{"uid", GalleryObject.name(&1)})
+  defp names(rows, "table_rows", %{}), do: Enum.map(rows, &{"sync_uid", TableRow.name(&1)})
 
   defp names(rows, key, galleries) do
     fields = Map.get(@names, key, [])
@@ -2221,7 +2207,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         block <- tree(block),
         %{gallery: %Gallery{id: id} = gallery} <- rows(block, :refs) ++ rows(block, :vars),
         into: %{} do
-      {id, Brando.Drafts.Params.snapshot(gallery)}
+      {id, Ops.snapshot(gallery)}
     end
   end
 

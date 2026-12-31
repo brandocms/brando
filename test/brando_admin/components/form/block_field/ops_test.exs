@@ -3,6 +3,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
   alias Brando.Content.Block
   alias Brando.Content.Ref
+  alias Brando.Content.TableRow
   alias Brando.Content.Var
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
@@ -297,13 +298,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       state =
         tree_state()
         |> apply!({:update, "a1", %{"description" => "Theirs"}})
-        |> apply!({:move_to_parent, "a1", "b", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:move_to_parent, "a1", "b", 0})
 
       assert state.child_order["a"] == ["a2"]
       assert state.child_order["b"] == ["a1"]
       assert state.parents["a1"] == "b"
       assert state.statuses["a1"] == :persisted
-      assert state.diffs["a1"] == %{"uid" => "a1", "description" => "Theirs"}
+      assert state.diffs["a1"] == %{"description" => "Theirs"}
     end
 
     test "insert_child under unknown parent is rejected" do
@@ -482,9 +483,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
       state =
         old_base
-        |> apply!({:move_to_parent, "a1", "b", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:move_to_parent, "a1", "b", 0})
         |> apply!({:insert, "n", 0, %{"block" => %{"uid" => "n", "type" => "container"}}})
-        |> apply!({:move_to_parent, "a2", "n", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:move_to_parent, "a2", "n", 0})
         |> apply!({:delete, "a"})
 
       assert {carried, []} = Ops.carry(state, old_base, base_rows())
@@ -523,10 +524,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
 
       {old_base, new_base} = {rows.([7, 8]), rows.([8, 9])}
-      names = [%{"id" => 7}, %{"id" => 8}]
-      change = &{:set_field, "a", ["block", {:at, "refs", {"id", &1}, names}, "description"], "editor", nil}
+      ref = &%{"id" => &1, "uid" => "r#{&1}"}
+      names = [ref.(7), ref.(8)]
+      change = &{:set_field, "a", ["block", {:at, "refs", {"uid", "r#{&1}"}, names}, "description"], "editor", nil}
       refs = &(&1 |> Ops.materialize_root("a") |> elem(1) |> get_in(["block", "refs"]))
-      expected = [%{"id" => 8, "description" => "editor"}, %{"id" => 9}]
+      expected = [Map.put(ref.(8), "description", "editor"), ref.(9)]
 
       {carried, []} = old_base |> apply!(change.(7)) |> apply!(change.(8)) |> Ops.carry(old_base, new_base)
       assert refs.(carried) == expected
@@ -577,15 +579,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       ])
     end
 
+    # One of those, as an op has it
+    defp row(id, changes \\ %{}), do: Map.merge(%{"id" => id, "sync_uid" => "r#{id}"}, changes)
+
     test "a rejoin merges rows: each side's additions, removals and row changes stay" do
       base = table_base([5, 7, 9])
-      rows_then = [%{"id" => 5}, %{"id" => 7}, %{"id" => 9}]
+      rows_then = [row(5), row(7), row(9)]
 
       # The session: a cell of row 5 changed, row 9 removed.
       live =
         base
-        |> apply!({:set_field, "b", ["block", {:at, "table_rows", {"id", 5}, rows_then}, "cols"], "live", 0})
-        |> apply!({:set_field, "b", ["block", "table_rows"], {:list, rows_then, [%{"id" => 5}, %{"id" => 7}]}, 0})
+        |> apply!({:set_field, "b", ["block", {:at, "table_rows", {"sync_uid", "r5"}, rows_then}, "cols"], "live", 0})
+        |> apply!({:set_field, "b", ["block", "table_rows"], {:list, rows_then, [row(5), row(7)]}, 0})
 
       # Carried: another cell of row 5 changed, row 7 removed, a row added.
       added = %{"sync_uid" => "new", "cols" => "carried row"}
@@ -593,11 +598,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       held =
         apply!(
           base,
-          {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5, "label" => "carried"}, %{"id" => 9}, added]}}}
+          {:update, "b", %{"block" => %{"table_rows" => [row(5, %{"label" => "carried"}), row(9), added]}}}
         )
 
       assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [
-               %{"id" => 5, "cols" => "live", "label" => "carried"},
+               row(5, %{"cols" => "live", "label" => "carried"}),
                added
              ]
     end
@@ -606,12 +611,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     # removed can look changed in the session; it must not come back.
     test "a rejoin's removal of a saved row holds against rows a list op left as they were" do
       base = table_base([5, 7])
-      rows_then = [%{"id" => 5, "cols" => "saved 5"}, %{"id" => 7, "cols" => "saved 7"}]
+      rows_then = [row(5, %{"cols" => "saved 5"}), row(7, %{"cols" => "saved 7"})]
       added = %{"sync_uid" => "new", "cols" => "A's row"}
       live = apply!(base, {:set_field, "b", ["block", "table_rows"], {:list, rows_then, rows_then ++ [added]}, 0})
 
-      held = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5}]}}})
-      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [%{"id" => 5}, added]
+      held = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [row(5)]}}})
+      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [row(5), added]
     end
 
     # A gallery's objects sit under a map in a ref, so a diff holds them
@@ -622,7 +627,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       object = fn id, seq -> %{"id" => id, "image_id" => id + 10, "sequence" => seq, "alt" => "saved #{id}"} end
       objects = [object.(1, 0), object.(2, 1), object.(3, 2)]
       gallery = %{"id" => 30, "gallery_objects" => objects}
-      at_objects = ["block", {:at, "refs", {"id", 3}, [%{"id" => 3}]}, {:map, "gallery", gallery}, "gallery_objects"]
+
+      at_objects = [
+        "block",
+        {:at, "refs", {"uid", "r"}, [%{"id" => 3, "uid" => "r"}]},
+        {:map, "gallery", gallery},
+        "gallery_objects"
+      ]
 
       reordered = [object.(3, 0), object.(1, 1), object.(2, 2)]
       live = apply!(base, {:set_field, "b", at_objects, {:list, objects, reordered}, 0})
@@ -632,32 +643,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert merged |> Enum.map(& &1["id"]) |> Enum.sort() == [1, 3]
     end
 
-    test "a rejoin merges lists inside a row by row when their rows have ids" do
+    test "a rejoin merges lists inside a row by row" do
       base = base_rows()
-      vars = [%{"id" => 51}, %{"id" => 52}]
-      at_vars = ["block", {:at, "table_rows", {"id", 5}, [%{"id" => 5}]}, "vars"]
+      vars = [one, two] = [%{"id" => 51, "key" => "one"}, %{"id" => 52, "key" => "two"}]
+      at_vars = ["block", {:at, "table_rows", {"sync_uid", "r5"}, [row(5)]}, "vars"]
 
-      live = apply!(base, {:set_field, "b", at_vars, {:list, vars, [%{"id" => 51}]}, 0})
+      live = apply!(base, {:set_field, "b", at_vars, {:list, vars, [one]}, 0})
 
       held =
         apply!(
           base,
-          {:update, "b",
-           %{"block" => %{"table_rows" => [%{"id" => 5, "vars" => [%{"id" => 51, "value" => "B"}, %{"id" => 52}]}]}}}
+          {:update, "b", %{"block" => %{"table_rows" => [row(5, %{"vars" => [Map.put(one, "value", "B"), two]})]}}}
         )
 
       assert [%{"id" => 5, "vars" => [%{"id" => 51, "value" => "B"}]}] =
                rejoin(live, held, base).diffs["b"]["block"]["table_rows"]
     end
 
-    # Below a row, an item can be named by id on one side and by
-    # what it holds on the other (a new gallery object by its image), and
-    # only top-level rows have ids to name them by: such a list is the
-    # carried side's, never both.
-    test "a rejoin takes a list inside a row whole when an item has no id" do
+    # It can't be told whether it is one of the other side's: such a list is
+    # the carried side's, never both.
+    test "a rejoin takes a list inside a row whole when an item has no name" do
       base = base_rows()
       gallery = %{"id" => 30, "gallery_objects" => []}
-      at_objects = ["block", {:at, "refs", {"id", 3}, [%{"id" => 3}]}, {:map, "gallery", gallery}, "gallery_objects"]
+
+      at_objects = [
+        "block",
+        {:at, "refs", {"uid", "r"}, [%{"id" => 3, "uid" => "r"}]},
+        {:map, "gallery", gallery},
+        "gallery_objects"
+      ]
+
       live = apply!(base, {:set_field, "b", at_objects, {:list, [], [%{"id" => 44, "image_id" => 9, "alt" => "A"}]}, 0})
       held = apply!(base, {:set_field, "b", at_objects, {:list, [], [%{"image_id" => 9, "alt" => "B"}]}, 0})
 
@@ -673,13 +688,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       rows_now = Ops.from_entry_blocks([table.([%{id: 5, sync_uid: "r5"}, %{id: 8, sync_uid: "r8"}])])
 
       live =
-        apply!(rows_now, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5}, %{"id" => 8, "cols" => "A"}]}}})
+        apply!(rows_now, {:update, "b", %{"block" => %{"table_rows" => [row(5), row(8, %{"cols" => "A"})]}}})
 
-      held = apply!(held_base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5, "cols" => "B"}]}}})
+      held = apply!(held_base, {:update, "b", %{"block" => %{"table_rows" => [row(5, %{"cols" => "B"})]}}})
 
       assert rejoin(live, held, held_base).diffs["b"]["block"]["table_rows"] == [
-               %{"id" => 5, "cols" => "B"},
-               %{"id" => 8, "cols" => "A"}
+               row(5, %{"cols" => "B"}),
+               row(8, %{"cols" => "A"})
              ]
     end
 
@@ -694,7 +709,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       held_base = table.([5])
       rows_now = table.([9, 5, 8])
       live = apply!(rows_now, {:update, "b", %{"block" => %{"anchor" => "A"}}})
-      held = apply!(held_base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5, "cols" => "B"}]}}})
+      held = apply!(held_base, {:update, "b", %{"block" => %{"table_rows" => [row(5, %{"cols" => "B"})]}}})
 
       {state, _} = Ops.carry(held, held_base, live, lists: :merge, rows: rows_now)
       assert state.diffs["b"]["block"]["table_rows"] |> Enum.map(& &1["id"]) == [9, 5, 8]
@@ -705,15 +720,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     # op's removal is (`merge_list/4`).
     test "a saved row either side removed stays removed on a rejoin" do
       base = table_base([5, 7, 9])
-      live = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5, "cols" => "A"}, %{"id" => 7}]}}})
-      held = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [%{"id" => 5}, %{"id" => 9, "cols" => "B"}]}}})
+      live = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [row(5, %{"cols" => "A"}), row(7)]}}})
+      held = apply!(base, {:update, "b", %{"block" => %{"table_rows" => [row(5), row(9, %{"cols" => "B"})]}}})
 
-      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [%{"id" => 5, "cols" => "A"}]
+      assert rejoin(live, held, base).diffs["b"]["block"]["table_rows"] == [row(5, %{"cols" => "A"})]
     end
 
-    # The rejoiner names a row by its sync uid (new when it was made), the
-    # session by the id a save gave it since: one row.
-    test "a row named by uid on one side and by id on the other is one row" do
+    # A save has given the rejoiner's new row an id since: one row.
+    test "a row that is new on one side and saved on the other is one row" do
       old_base = base_rows()
 
       saved =
@@ -950,9 +964,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     # did not change so) whose row a write has since removed would otherwise
     # be cast as a new, blank row.
     test "a row named by an id the block no longer has is not saved as a new row" do
-      alias Brando.Content.Block
-      alias Brando.Content.TableRow
-
       block = %Block{
         id: 20,
         uid: "b",
@@ -1210,67 +1221,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
   end
 
   describe "the rows of a moved block" do
-    # An edit made before the move names them by id. One made after it, in the
-    # form that shows the block in its new place, has no ids to name them by.
     setup do
       cell = %Var{id: 9, key: "k", value: "Old"}
-      row = %Brando.Content.TableRow{id: 5, sync_uid: "s", vars: [cell]}
+      row = %TableRow{id: 5, sync_uid: "s", vars: [cell]}
       ref = %Ref{id: 7, uid: "r", name: "body"}
       child = %Block{id: 3, uid: "c", refs: [ref], vars: [], table_rows: [row], children: []}
       from = %Block{id: 1, uid: "a", refs: [], vars: [], table_rows: [], children: [child]}
       to = %Block{id: 2, uid: "b", refs: [], vars: [], table_rows: [], children: []}
 
       base = Ops.from_entry_blocks([%{id: 1, block: from}, %{id: 2, block: to}])
-      {:ok, base: base, move: {:move_to_parent, "c", "b", 0, Ops.saved_names(child)}}
+      {:ok, base: base, child: child, move: {:move_to_parent, "c", "b", 0}}
     end
 
-    for by <- [:id, :name] do
-      @tag by: by
-      test "are found by #{by}, in a state that had no names for them", c do
-        {row, cell, ref} =
-          if c.by == :id,
-            do: {{"id", 5}, {"id", 9}, {"id", 7}},
-            else: {{"sync_uid", "s"}, {"key", "k"}, {"uid", "r"}}
+    # The form that shows the block in its new place has no ids for them
+    test "are the ones they were, whether an edit was made before the move or after it", c do
+      cell_path = [
+        {:at, "table_rows", {"sync_uid", "s"}, [%{"sync_uid" => "s"}]},
+        {:at, "vars", {"key", "k"}, []},
+        "value"
+      ]
 
-        cell_path = [{:at, "table_rows", row, [Map.new([row])]}, {:at, "vars", cell, [Map.new([cell])]}, "value"]
-        ref_path = [{:at, "refs", ref, [Map.new([ref])]}, "image_id"]
+      ref = &{:at, "refs", {"uid", "r"}, [Map.merge(%{"uid" => "r"}, &1)]}
 
-        # as the session holds a block nobody has changed
-        state =
-          c.base
-          |> Ops.keep_rel_ids()
-          |> apply!({:set_field, "c", [{:at, "refs", {"id", 7}, [%{"id" => 7}]}, "description"], "Before", nil})
-          |> apply!(c.move)
-          |> apply!({:set_fields, "c", [{cell_path, "New"}, {ref_path, 1}], nil})
+      state =
+        c.base
+        |> apply!({:set_field, "c", [ref.(%{"id" => 7}), "description"], "Before", nil})
+        |> apply!(c.move)
+        |> apply!({:set_fields, "c", [{cell_path, "New"}, {[ref.(%{}), "image_id"], 1}], nil})
 
-        {:ok, params} = Ops.materialize_child(state, "c")
-        assert [%{"id" => 7, "description" => "Before", "image_id" => 1}] = params["refs"]
-        assert [%{"id" => 5, "vars" => [%{"id" => 9, "value" => "New"}]}] = params["table_rows"]
-      end
-    end
+      {:ok, params} = Ops.materialize_child(state, "c")
+      params = Ops.with_saved_ids(params, c.child)
+      assert [%{"id" => 7, "description" => "Before", "image_id" => 1}] = params["refs"]
+      assert [%{"id" => 5, "vars" => [%{"id" => 9, "value" => "New"}]}] = params["table_rows"]
 
-    # A session can begin with the deletion, which has the block's changes
-    test "are found when what it was put in was taken out, and is put back", c do
-      state = c.base |> apply!(c.move) |> apply!({:delete, "b"}) |> Ops.keep_rel_ids()
-      ref = {:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}
-      state = state |> apply!({:restore, state.bins["b"]}) |> apply!({:set_field, "c", [ref, "image_id"], 1, nil})
-
-      assert {:ok, %{"refs" => [%{"id" => 7, "image_id" => 1}]}} = Ops.materialize_child(state, "c")
-    end
-
-    # Without it the session lets go of a text that is being typed in
-    test "are found for the text shared in one", c do
-      cell_path = [{:at, "table_rows", {"id", 5}, [%{"id" => 5}]}, {:at, "vars", {"id", 9}, [%{"id" => 9}]}, "value"]
-      state = c.base |> apply!({:set_field, "c", cell_path, "Before", nil}) |> apply!(c.move)
-      named = [{"table_rows", {"sync_uid", "s"}}, {"vars", {"key", "k"}}, "value"]
-
-      assert Ops.text_value(state, "c", [{"table_rows", "s"}, {"vars", "k"}, "value"], named) == {:ok, "Before"}
-    end
-
-    test "keep the names of the ones a save wrote since", c do
-      saved = %{c.base | rel_ids: %{"c" => %{{"refs", "r"} => 70}}, row_order: %{"c" => %{"refs" => [70]}}}
-      state = apply!(saved, c.move)
-      assert state.rel_ids["c"] == %{{"refs", "r"} => 70}
+      # Without it the session lets go of a text that is being typed in
+      assert Ops.text_value(state, "c", [{"table_rows", "s"}, {"vars", "k"}, "value"]) == {:ok, "New"}
     end
 
     test "are the other editors' too when the block was moved into a new one and is carried", c do
@@ -1285,6 +1270,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert {state, []} = Ops.carry(mine, c.base, theirs, lists: :merge)
       assert state.child_order["new"] == ["c"]
       assert %{"anchor" => "theirs", "description" => "Mine"} = state.diffs["c"]
+    end
+  end
+
+  describe "with_saved_ids/2" do
+    test "gives rows the ids of the saved ones of their names, and leaves out one that is gone" do
+      vars = for {id, key} <- [{1, "one"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}
+      block = %Block{id: 1, refs: [%Ref{id: 7, uid: "r"}], vars: vars, table_rows: [%TableRow{id: 5, vars: []}]}
+
+      params = %{
+        "refs" => [%{"uid" => "gone"}, %{"uid" => "r", "id" => 6}, %{"uid" => "new", "name" => "new"}],
+        # Two with one key go by their ids
+        "vars" => [%{"key" => "two", "twin_id" => "3"}, %{"key" => "one", "value" => "x"}],
+        # A row that was stored without a name has one of its id
+        "table_rows" => [%{"sync_uid" => "r5"}]
+      }
+
+      params = Ops.with_saved_ids(params, block)
+      assert params["refs"] == [%{"uid" => "r", "id" => 7}, %{"uid" => "new", "name" => "new"}]
+      assert Enum.map(params["vars"], & &1["id"]) == [3, 1]
+      assert params["table_rows"] == [%{"sync_uid" => "r5", "id" => 5}]
+    end
+
+    test "keeps a variable that has another name by now" do
+      vars = for {id, key} <- [{1, "renamed"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}
+      # The other one of its key was taken out
+      rows = [%{"id" => 1, "key" => "one"}, %{"id" => 3, "key" => "two"}, %{"id" => 4, "key" => "gone"}]
+      params = Ops.with_saved_ids(%{"vars" => rows}, %Block{id: 1, vars: vars})
+      assert Enum.map(params["vars"], & &1["id"]) == [1, 3]
     end
   end
 

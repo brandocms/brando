@@ -250,7 +250,7 @@ defmodule Brando.EditSession.Text do
   def reconcile(text, field, state) do
     changes =
       for {{:block, ^field, uid, path} = key, binding} <- text.fields,
-          value = Ops.text_value(state, uid, path, binding.target),
+          value = Ops.text_value(state, uid, path),
           value not in [:error, {:ok, binding.value}],
           into: %{},
           do: {key, if(value == :removed, do: :removed, else: elem(value, 1))}

@@ -152,9 +152,7 @@ defmodule Brando.EditSession.Data do
 
       _ ->
         state = if held_base == base, do: held, else: held |> Ops.carry(held_base, base) |> elem(0)
-        state = Ops.keep_rel_ids(state, opts[:wrote] || [])
-
-        base = Ops.keep_rel_ids(base, Map.keys(state.rel_ids), rows: :all)
+        state = Ops.keep_rows(state, opts[:wrote] || [])
         {:seeded, put_field(data, field, base |> new_field(state) |> begin_with(opts))}
     end
   end
@@ -199,10 +197,10 @@ defmodule Brando.EditSession.Data do
     else
       # The session's rows, not the joiner's: a joiner whose blocks are the
       # session's may have loaded them before a save added rows to them.
-      # The base keeps every block's row order for this (`keep_rel_ids/3`).
+      # The base keeps what names every block's rows for this (`keep_rows/2`).
       {state, conflicts} = Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base)
 
-      state = state |> Ops.keep_rel_ids(Map.keys(entry.state.rel_ids)) |> Ops.take_rel_ids(entry.base, behind)
+      state = Ops.take_rows(state, entry.base, behind)
       rev = entry.rev + 1
       # A save in flight read the state before this merge: its rebase
       # replays the merge, or the work would be lost. Its lists hold the
@@ -433,18 +431,16 @@ defmodule Brando.EditSession.Data do
   def rebase(%__MODULE__{} = data, field, %Ops{} = new_base, mode, now \\ 0, left \\ []) do
     case Map.get(data.fields, field) do
       nil ->
-        new_base = Ops.keep_rel_ids(new_base, [], rows: :all)
         {:ok, put_field(data, field, %{new_field(new_base, new_base) | rev: 1}), []}
 
       entry ->
         {state, conflicts, marks} = rebased_state(entry, new_base, mode, now, left)
-        # the rows' ids stay for blocks that had unsaved work when the save
-        # read them: ops made then name new rows by uid, for blocks whose rows
-        # it changed: ops made before name the rows there were, and for the
-        # ones that had them for an editor who is behind (`merge_held/5`)
+        # What names the rows stays for blocks that had unsaved work when the save
+        # read them, for blocks whose rows it changed, as ops made before name the
+        # rows there were, and for the ones that had it for an editor who is behind
+        # (`merge_held/5`)
         kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
-        state = Ops.keep_rel_ids(state, kept)
-        new_base = Ops.keep_rel_ids(new_base, Map.keys(state.rel_ids), rows: :all)
+        state = Ops.keep_rows(state, kept)
         rev = entry.rev + 1
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: rev, written: rev, touched: %{}})
         {:ok, put_field(data, field, entry), conflicts}
@@ -463,7 +459,7 @@ defmodule Brando.EditSession.Data do
       {^rev, _at} ->
         {state, conflicts} =
           left
-          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors, new_base) end)
+          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors) end)
           |> Enum.reduce({saved_state(new_base, entry), []}, &make_again/2)
 
         state =

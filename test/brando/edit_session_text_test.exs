@@ -267,8 +267,8 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a list validation leaves unrelated values and rows without identities alone" do
-    targets = %{["block", {"table_rows", {"id", 1}}, {"vars", {"id", 2}}, "value"] => "latest"}
-    rows = [%{"vars" => [%{"id" => 2, "value" => "new row"}]}, nil, "value"]
+    targets = %{["block", {"table_rows", {"sync_uid", "r"}}, {"vars", {"key", "k"}}, "value"] => "latest"}
+    rows = [%{"vars" => [%{"key" => "k", "value" => "new row"}]}, nil, "value"]
 
     for change <- [{~w(block table_rows), rows}, {~w(block tags), ["first", "last"]}] do
       assert Ops.protect_text(change, targets) == change
