@@ -300,6 +300,23 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
       settle(a)
       await(fn -> in_drafts(c.ann) == [] end)
     end
+
+    test "is done with once a save has stored the same while she was away", c do
+      type_title(c.b, "Bob's")
+      await(fn -> title(c.a) == "Bob's" end)
+      a = offline(c, [{"title", "Blocks", "Bob's"}], fn -> type_title(c.b, "Bob's, again") end)
+      await(fn -> notice(c, a) != [] end)
+      kill_live(a)
+      # An entry tells the second it was saved in
+      Repo.update_all(RecoveryEdit, set: [updated_at: DateTime.add(DateTime.utc_now(), -1, :hour)])
+      type_title(c.b, "Blocks")
+      save(c.b)
+      assert in_drafts(c.ann) == [["title"]]
+
+      a = open(c.conn, c.article)
+      await(fn -> in_drafts(c.ann) == [] end)
+      assert notice(c, a) == []
+    end
   end
 
   test "names three of several, a block by its module, and is where the editor picks", c do

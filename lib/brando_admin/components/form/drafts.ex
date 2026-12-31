@@ -686,27 +686,25 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # The draft with what is still to be asked about, and what of it is there. Closing can't
   # be undone, and a colleague's work can be missing from a session that has just begun:
-  # what was kept apart from the entry is done with when a save stores it, and not when
-  # it is looked at.
-  defp settle_saved(socket, draft, saved?) do
-    case DraftOffer.split_saved(socket, draft) do
-      {[], _edits} ->
-        {draft, []}
-
-      {same, edits} ->
-        if DraftOffer.apart?(draft) and not saved? do
-          {draft, Enum.map(same, & &1.address)}
-        else
-          Drafts.settle(draft, same)
-          {%{draft | edits: edits}, []}
-        end
-    end
+  # what was kept apart from the entry is done with when a save stores it, now (`saved?`)
+  # or since it was kept, and not when it is looked at.
+  defp settle_saved(%{assigns: %{entry: entry}} = socket, draft, saved?) do
+    {same, _edits} = DraftOffer.split_saved(socket, draft)
+    {there, stored} = Enum.split_with(same, &(DraftOffer.apart?(draft) and not (saved? or saved_after?(entry, &1))))
+    if stored != [], do: Drafts.settle(draft, stored)
+    {%{draft | edits: draft.edits -- stored}, Enum.map(there, & &1.address)}
   rescue
     # What can't be compared stays on offer
     error ->
       Logger.error("A recovery copy can't be compared with its entry: #{inspect(error.__struct__)}")
       {draft, []}
   end
+
+  # As far as the entry tells: by the second, and not at all without timestamps
+  defp saved_after?(%{updated_at: %{} = at}, edit),
+    do: at |> Brando.Utils.ensure_utc() |> DateTime.after?(edit.updated_at)
+
+  defp saved_after?(_entry, _edit), do: false
 
   # What a copy of the saved entry would hold. A copy like it is no choice.
   defp baseline(%{assigns: %{schema: schema, form_blueprint: blueprint, entry: entry, current_user: user}} = socket) do
