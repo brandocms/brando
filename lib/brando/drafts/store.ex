@@ -103,6 +103,10 @@ defmodule Brando.Drafts.Store do
   @spec settle(RecoveryDraft.t(), [RecoveryEdit.t()]) :: {:ok, :open | :settled} | {:error, refusal()}
   def settle(draft, edits), do: store_draft(%{draft: draft, edits: Enum.map(edits, &%{&1 | value: nil})})
 
+  @doc "Leaves `edits` in `draft`, each with what its editor still has there, or without a value when that is nothing."
+  @spec leave(RecoveryDraft.t(), [RecoveryEdit.t()]) :: {:ok, :open | :settled} | {:error, refusal()}
+  def leave(draft, edits), do: store_draft(%{draft: draft, edits: edits})
+
   defp store_draft(%{draft: %RecoveryDraft{}} = flush) do
     flush = Map.merge(%{edits: [], moved: %{}, continues: nil, review_only: false}, flush)
 

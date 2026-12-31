@@ -3,9 +3,12 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   What this editor typed where a colleague's change stays (`Drafts.keep_apart/2`,
   `Drafts.keep_late/2`), as the notice above the form tells of it: for each edit of
   the draft what it is called, whose the last change there is, and where to go for it.
-  There is nothing to tell of an edit once both have come to the same, or this editor
-  has changed it again. The form knows its fields and rows, and a block field its
-  blocks (`in_blocks/4`).
+  There is nothing to tell of an edit while both have come to the same. One that this
+  editor has changed again is settled (`settled/2`, `unsettled/3`). The form knows its
+  fields and rows, and a block field its blocks (`in_blocks/4`).
+
+  The notice names these, the review shows them, and what the editor answers is about
+  them alone, as they were then (`print/1`).
   """
   use Gettext, backend: Brando.Gettext
 
@@ -20,31 +23,56 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
 
   @typedoc """
   `:by` is an account, and nil when it isn't known, or is of several. `:place` is where
-  a block is, as the review of a draft says it.
+  a block is, as the review of a draft says it. `:there` tells what is there from
+  something else.
   """
   @type item :: %{
           address: [String.t()],
           label: String.t(),
           place: String.t() | nil,
           by: term(),
+          there: String.t(),
           to: %{uid: String.t()} | %{name: String.t(), row: String.t() | nil}
         }
 
   @doc "What a page calls the edit at `address`."
   def key(address), do: Enum.join(address, "/")
 
+  @doc "What tells `items`, and what was beside each, from any others."
+  @spec print([map()]) :: String.t()
+  def print(items), do: Brando.Drafts.checksum(inspect(for item <- items, do: {item.offer, item.address, item.there}))
+
   @doc "The edits in the entry's fields and rows."
   @spec in_fields(Phoenix.LiveView.Socket.t(), [map()]) :: [item()]
   def in_fields(%{assigns: %{schema: schema, form_blueprint: blueprint, current_user: user}} = socket, edits) do
     labels = Labels.field_labels(schema, blueprint)
 
-    for %{address: [first | _] = address, value: value} <- edits,
-        first not in ["blocks", "working_copy"],
-        module = if(first == "rows", do: EntryRows, else: SharedText),
-        first != "rows" or (match?(["rows", "leaf" | _], address) and EntryRows.register(socket, address) != nil),
+    for {%{address: address, value: value}, module} <- asked_of(socket, edits),
         {by} <- [{module.author(socket, address)}],
-        by != user.id and not module.holds?(socket, address, typed(address, value)),
-        do: %{address: address, label: label(socket, address, labels), place: nil, by: by, to: input(socket, address)}
+        by != user.id and not module.holds?(socket, address, typed(address, value)) do
+      there = Brando.EditSession.Recovery.checksum(module.value(socket, address))
+
+      %{
+        address: address,
+        label: label(socket, address, labels),
+        place: nil,
+        by: by,
+        there: there,
+        to: input(socket, address)
+      }
+    end
+  end
+
+  @doc "Those of them that this editor has changed again since: what they typed before says nothing any more."
+  @spec settled(Phoenix.LiveView.Socket.t(), [map()]) :: [map()]
+  def settled(%{assigns: %{current_user: user}} = socket, edits),
+    do: for({edit, module} <- asked_of(socket, edits), module.author(socket, edit.address) == user.id, do: edit)
+
+  defp asked_of(socket, edits) do
+    for %{address: [first | _] = address} = edit <- edits,
+        first not in ["blocks", "working_copy"],
+        first != "rows" or (match?(["rows", "leaf" | _], address) and EntryRows.register(socket, address) != nil),
+        do: {edit, if(first == "rows", do: EntryRows, else: SharedText)}
   end
 
   # A language's value is one further in
@@ -84,8 +112,43 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
       others = authors |> List.flatten() |> Enum.uniq() |> List.delete(user_id)
       by = if match?([_], others), do: hd(others)
       label = block_label(values[uid], at, shown[uid])
-      %{address: uid, label: label, place: place(now, uid), by: by, to: %{uid: uid}}
+
+      there =
+        Brando.EditSession.Recovery.checksum(
+          for part <- at, {:ok, value} <- [Ops.fetch_part(shown[uid], part)], do: value
+        )
+
+      %{address: uid, label: label, place: place(now, uid), by: by, there: there, to: %{uid: uid}}
     end
+  end
+
+  @doc "What an edit has beside a later one of the same address: the other parts of a block, nil when there are none."
+  @spec beside(map(), map()) :: map() | nil
+  def beside(%{"fields" => fields} = value, %{} = later) do
+    at = for field <- later["fields"] || [], do: field["at"]
+    unless_empty(%{value | "fields" => Enum.reject(fields, &(&1["at"] in at))})
+  end
+
+  def beside(_value, _later), do: nil
+
+  defp unless_empty(value) do
+    empty = if value["fields"] in [nil, []], do: ["fields"], else: []
+    if Map.drop(value, ["module" | empty]) != %{}, do: value
+  end
+
+  @doc "The work in a block without what this editor has changed again since, nil when that is all of it."
+  @spec unsettled(map(), Ops.uid(), Ops.t(), term()) :: map() | nil
+  def unsettled(value, uid, %Ops{} = now, user_id) do
+    marks = now |> Ops.marks(uid) |> Authors.from_block()
+    own? = fn part -> Enum.any?(marks[part] || [], &(&1.author_id == user_id)) end
+
+    again? = fn %{"at" => at} ->
+      at = Recovery.load_address(at)
+      Enum.any?(1..length(at), &own?.(Enum.take(at, &1)))
+    end
+
+    value = Map.replace_lazy(value, "fields", &Enum.reject(&1, again?))
+    unless_empty(if own?.(:place), do: Map.delete(value, "place"), else: value)
   end
 
   defp place(now, uid) do

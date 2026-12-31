@@ -676,6 +676,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
     end
   end
 
+  @doc "`SharedText.value/2` for a row's input."
+  def value(socket, address), do: with({_key, _spec, _leaf, held} <- held(socket, address), do: held[:value])
+
   @doc "The register of the input at `address`, a row's. Nil when it has none."
   def register(socket, address), do: with({key, _spec, _leaf, _held} <- held(socket, address), do: key)
 

@@ -384,8 +384,8 @@ defmodule BrandoAdmin.Components.Form do
   # (`BlockField.LateWork`)
   def update(%{event: "late_work", edits: edits}, socket), do: {:ok, Drafts.keep_late(socket, edits)}
 
-  def update(%{event: "typed_over", field: field, items: items}, socket),
-    do: {:ok, Drafts.typed_over(socket, field, items)}
+  def update(%{event: "typed_over", field: field, items: items, settled: settled}, socket),
+    do: {:ok, socket |> Drafts.typed_over(field, items) |> Drafts.settle(settled)}
 
   ## One tab per user edits
   #
@@ -5554,12 +5554,15 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("draft_review", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
 
   # What this editor typed where a colleague's change stays (`Form.TypedOver`)
-  def handle_event("typed_over_use", _, socket) do
-    ids = for %{over?: true, dismissed_at: nil, id: id} <- socket.assigns.draft.offers, do: id
-    {:noreply, Enum.reduce(ids, Drafts.pick_all(socket), &use_draft(&2, &1))}
+  # What it was about is another when a colleague has changed that since the page was
+  # drawn: it is drawn again then
+  def handle_event("typed_over_use", params, socket) do
+    named = Drafts.asked(socket, params["shown"])
+    {:noreply, Enum.reduce(named, socket, fn {id, addresses}, socket -> use_draft(socket, id, only: addresses) end)}
   end
 
-  def handle_event("typed_over_keep", _, socket), do: {:noreply, Drafts.keep_theirs(socket)}
+  def handle_event("typed_over_keep", params, socket),
+    do: {:noreply, Drafts.keep_theirs(socket, Drafts.asked(socket, params["shown"]))}
 
   def handle_event("typed_over_pick", %{"item" => key}, socket), do: {:noreply, Drafts.pick(socket, key)}
   def handle_event("draft_dismiss", _, socket), do: {:noreply, Drafts.dismiss(socket)}
@@ -5584,9 +5587,14 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, push_navigate(socket, to: url)}
   end
 
-  def handle_event(event, %{"id" => id}, socket) when event in ["draft_restore", "draft_restore_compatible"] do
+  def handle_event(event, %{"id" => id} = params, socket)
+      when event in ["draft_restore", "draft_restore_compatible"] do
     opts = if event == "draft_restore_compatible", do: [accept_conflict: true, compatible_only: true], else: []
-    {:noreply, use_draft(socket, id, opts)}
+
+    case Drafts.chosen(socket, id, params["shown"]) do
+      {:ok, only} -> {:noreply, use_draft(socket, id, only ++ opts)}
+      {:another, socket} -> {:noreply, socket}
+    end
   end
 
   # The save button and ⌘S push the form's fields rather than submit it, so
@@ -8016,7 +8024,7 @@ defmodule BrandoAdmin.Components.Form do
   #     draft; one with no place any more stays where it was;
   #   * what the page had typed and not heard is stored (`take_typing/3`).
 
-  defp use_draft(socket, id, opts \\ []) do
+  defp use_draft(socket, id, opts) do
     case Drafts.restore(socket, id, opts) do
       {:draft, socket, draft} ->
         restore_draft(socket, draft, [])

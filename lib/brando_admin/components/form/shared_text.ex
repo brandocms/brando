@@ -1429,6 +1429,15 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          else: (_ -> nil)
   end
 
+  @doc "What the entry's field at `address` has here, unsaved or saved."
+  def value(socket, [field | language]) do
+    with %{} = member <- membership(socket),
+         key when not is_nil(key) <- entry_key(member, field, List.first(language)) do
+      held = with nil <- member.operations[key], do: %{value: Text.stored(member.entry, key)}
+      held[:value]
+    end
+  end
+
   @doc "Who changed the entry's field at `address` last, as far as the session knows."
   def author(socket, [field | language]) do
     with %{} = member <- membership(socket),

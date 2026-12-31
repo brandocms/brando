@@ -3487,23 +3487,36 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp tell_typed_over(%{assigns: %{typed_over: offers, typed_over_told: told} = assigns} = socket) when offers != %{} do
-    items =
+    %{block_ops: ops, current_user: %{id: user_id}} = assigns
+    address = &["blocks", to_string(assigns.block_field), &1]
+
+    left =
       for {offer, values} <- offers, into: %{} do
-        items = TypedOver.in_blocks(values, assigns.entry_blocks || [], assigns.block_ops, assigns.current_user.id)
-        field = to_string(assigns.block_field)
-        {offer, for(item <- items, do: %{item | address: ["blocks", field, item.address]})}
+        {offer, for({uid, value} <- values, do: {uid, TypedOver.unsettled(value, uid, ops, user_id)}, into: %{})}
       end
 
-    if items != told do
+    settled =
+      for {offer, values} <- left, {uid, value} <- values, value != offers[offer][uid], do: {offer, address.(uid), value}
+
+    left = Map.new(left, fn {offer, values} -> {offer, Map.reject(values, fn {_uid, value} -> value == nil end)} end)
+
+    items =
+      for {offer, values} <- left, into: %{} do
+        items = TypedOver.in_blocks(values, assigns.entry_blocks || [], ops, user_id)
+        {offer, for(item <- items, do: %{item | address: address.(item.address)})}
+      end
+
+    if items != told or settled != [] do
       send_update(BrandoAdmin.Components.Form,
         id: assigns.form_id,
         event: "typed_over",
         field: assigns.block_field,
-        items: items
+        items: items,
+        settled: settled
       )
     end
 
-    assign(socket, :typed_over_told, items)
+    assign(socket, typed_over: left, typed_over_told: items)
   end
 
   defp tell_typed_over(socket), do: socket

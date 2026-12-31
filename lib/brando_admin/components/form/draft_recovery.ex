@@ -300,6 +300,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               class="btn btn--primary"
               phx-click="draft_restore"
               phx-value-id={@state.selected.id}
+              phx-value-shown={@state.in_review && TypedOver.print(@state.in_review)}
               phx-target={@target}
               phx-disable-with={gettext("Checking copy…")}
             >
@@ -343,13 +344,21 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           type="button"
           class="btn btn--primary"
           phx-click="typed_over_use"
+          phx-value-shown={@notice.shown}
           phx-target={@target}
           phx-disable-with={gettext("Use mine")}
           data-action="use"
         >
           {gettext("Use mine")}
         </button>
-        <button type="button" class="btn" phx-click="typed_over_keep" phx-target={@target} data-action="keep">
+        <button
+          type="button"
+          class="btn"
+          phx-click="typed_over_keep"
+          phx-value-shown={@notice.shown}
+          phx-target={@target}
+          data-action="keep"
+        >
           {gettext("Keep theirs")}
         </button>
         <button
@@ -380,13 +389,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   defp visit(%{name: name, row: row}), do: JS.dispatch("brando:visit-field", detail: %{name: name, row: row})
 
   # The parts of the copy in review that a colleague has changed, when there are several
-  defp picks(%{selected: %{over?: true, id: id}, notice: %{items: items}}) do
-    case Enum.filter(items, &(&1.offer == id)) do
-      [_, _ | _] = items -> items
-      _ -> []
-    end
-  end
-
+  defp picks(%{in_review: [_, _ | _] = items}), do: items
   defp picks(_state), do: []
 
   attr :items, :list, required: true

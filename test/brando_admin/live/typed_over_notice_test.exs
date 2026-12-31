@@ -131,6 +131,97 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     assert notice(c, a) == []
   end
 
+  defp press(view, event), do: view |> element("[data-testid=draft-panel] button[phx-click=#{event}]") |> render_click()
+  defp panel(view), do: view |> element("[data-testid=draft-panel]") |> render()
+  defp in_drafts(user), do: user |> Brando.Test.EditSessionFlushes.stored_edits() |> Map.keys() |> Enum.sort()
+
+  test "is about what it names, and not what the editor has typed there again", c do
+    typed = [{"title", "Ann's", "Blocks"}, {"year", "1999", ""}, {{"one", "description"}, "Ann's one", ""}]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        type_year(c.b, "2001")
+        describe(c.b, "one", "Bob's one")
+      end)
+
+    await(fn -> match?(["Bob changed Title, Year and Text" <> _ | _], notice(c, a)) end)
+    assert in_drafts(c.ann) == [["blocks", "blocks", "one"], ["title"], ["year"]]
+
+    type_title(a, "Ann's, again")
+    describe(a, "one", "Ann's one, again")
+    await(fn -> match?(["Bob changed Year while" <> _ | _], notice(c, a)) end)
+    # Nor does the next visit tell of them, when they are saved by then
+    Brando.Test.EditSessionFlushes.flush_all()
+    save(a)
+    assert in_drafts(c.ann) == [["year"]]
+
+    click(a, "use")
+    for view <- [a, c.b], do: await(fn -> year(view) == "1999" end)
+    assert {title(a), description(a, "one")} == {"Ann's, again", "Ann's one, again"}
+  end
+
+  test "is about the last the editor typed of two pages", c do
+    a = offline(c, [{"title", "Ann's first", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    a = offline(%{c | a: a}, [{"title", "Ann's second", "Blocks"}], fn -> type_title(c.b, "Bob's, again") end)
+    await(fn -> match?(["Bob changed Title while" <> _ | _], notice(c, a)) end)
+    click(a, "use")
+    for view <- [a, c.b], do: await(fn -> title(view) == "Ann's second" end)
+    await(fn -> notice(c, a) == [] end)
+    refute has_element?(a, "[data-testid=draft-notice]")
+  end
+
+  test "shows what is there now in the review, and takes nothing over what it didn't show", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    click(a, "compare")
+    old = a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render() |> shown()
+    type_title(c.b, "Bob's, again")
+    await(fn -> panel(a) =~ "Bob&#39;s, again" end)
+
+    # A click that was on its way
+    offer =
+      a
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.attribute("[data-testid=draft-panel] button[phx-click=draft_restore]", "phx-value-id")
+
+    a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => hd(offer), "shown" => old})
+    assert title(a) == "Bob's, again"
+
+    press(a, "draft_restore")
+    for view <- [a, c.b], do: await(fn -> title(view) == "Ann's" end)
+  end
+
+  defp shown(button), do: button |> Floki.parse_fragment!() |> Floki.attribute("phx-value-shown") |> hd()
+
+  test "goes on when the review is closed, and what was picked in one says nothing of another", c do
+    typed = [{"title", "Ann's", "Blocks"}, {"year", "1999", ""}]
+
+    a =
+      offline(c, typed, fn ->
+        type_title(c.b, "Bob's")
+        type_year(c.b, "2001")
+      end)
+
+    click(a, "compare")
+    a |> element("[data-testid=typed-over-picks] label", "Year") |> render_click()
+    press(a, "draft_dismiss")
+    assert ["Bob changed Title and Year while" <> _ | _] = notice(c, a)
+
+    click(a, "compare")
+    a |> element("[data-testid=typed-over-picks] label", "Year") |> render_click()
+    press(a, "draft_restore")
+    for view <- [a, c.b], do: await(fn -> title(view) == "Ann's" end)
+    assert {year(a), notice(c, a)} == {"2001", []}
+
+    # What wasn't picked is among the copies, and can be taken from there
+    Brando.Test.EditSessionFlushes.flush_all()
+    a |> element(".draft-save-history") |> render_click()
+    assert panel(a) =~ "1999"
+    press(a, "draft_restore")
+    for view <- [a, c.b], do: await(fn -> year(view) == "1999" end)
+  end
+
   test "doesn't name a colleague who has left, or one of two", c do
     a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
     await(fn -> match?(["Bob changed Title" <> _ | _], notice(c, a)) end)
