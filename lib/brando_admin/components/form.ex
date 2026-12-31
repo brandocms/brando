@@ -1726,7 +1726,6 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:entry, entry)
     |> find_copy()
     |> finish_form_update()
-    |> show_copy()
     |> announce_join()
   end
 

@@ -464,8 +464,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     account = account(assigns)
 
     case Phoenix.Token.verify(Brando.endpoint(), "entry draft", token, max_age: :infinity) do
-      # A copy an earlier build named: no form shows that
-      {:ok, {^account, id, content, {name, revision}}} -> {id, content, %{id: name, revision: revision}}
       {:ok, {^account, id, content, copy}} -> {id, content, copy}
       _ -> nil
     end

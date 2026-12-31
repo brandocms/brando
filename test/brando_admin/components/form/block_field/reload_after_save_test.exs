@@ -49,7 +49,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
     do: %Var{id: id, key: "title", type: :string, label: "Title", value: value, placement: :content, width: :full}
 
   # `seeded` is what the roots were mounted from, `saved` what the save wrote.
-  defp reload(seeded, saved, ops, scope \\ :changed) do
+  defp reload(seeded, saved, ops) do
     seed_forms = Map.new(seeded, &{&1.block.uid, BlockField.to_change_form(@block_module, &1, %{}, @user.id)})
 
     socket =
@@ -60,7 +60,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
       |> Component.assign(:seed_forms, seed_forms)
       |> Component.assign(:block_ops, ops)
 
-    {:ok, socket} = BlockField.update(%{event: "reload_all_blocks", scope: scope}, socket)
+    {:ok, socket} = BlockField.update(%{event: "reload_all_blocks", scope: :changed}, socket)
     {reseeded(), socket}
   end
 
@@ -137,11 +137,5 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
       |> apply!({:update, "c1", %{"description" => "Edited"}})
 
     assert {["a"], _} = reload(seeded, saved, ops)
-  end
-
-  test "other reloads re-seed every root" do
-    rows = [row("a", 1, 0), row("b", 2, 1)]
-
-    assert {["a", "b"], _} = reload(rows, rows, Ops.from_entry_blocks(rows), :all)
   end
 end

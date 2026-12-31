@@ -729,7 +729,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   def update(%{event: "reload_all_blocks"} = msg, socket) do
-    {:ok, reload_all_blocks(socket, Map.get(msg, :scope, :all), msg[:left] || [])}
+    {:ok, reload_all_blocks(socket, msg.scope, msg[:left] || [])}
   end
 
   # === Edit session ===
@@ -3680,8 +3680,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     base = Ops.from_entry_blocks(entry_blocks)
 
     case reload_state(assign(socket, :session_base, base), base, scope, left) do
-      {:ok, socket, state} -> reseed_from_state(socket, entry_blocks_forms, state, base, scope)
-      :no_session -> reseed_from_rows(socket, entry_blocks_forms, base, scope)
+      {:ok, socket, state} -> reseed_from_state(socket, entry_blocks_forms, state, base)
+      :no_session -> reseed_from_rows(socket, entry_blocks_forms, base)
     end
   end
 
@@ -3718,7 +3718,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # Ops that are not saved yet sit on top of the rows: the roots they touch, a
   # root a block was moved or removed from too, show the session's state, not the
   # rows.
-  defp reseed_from_state(socket, entry_blocks_forms, state, base, scope) do
+  defp reseed_from_state(socket, entry_blocks_forms, state, base) do
     changed = Ops.changed_roots(base, state)
 
     forms =
@@ -3727,7 +3727,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         if uid in changed, do: {uid, materialized_form(socket, state, uid)}, else: {uid, form}
       end)
 
-    again = for {uid, form} <- forms, scope == :all or uid in changed or not holds_persisted?(socket, form), do: form
+    again = for {uid, form} <- forms, uid in changed or not holds_persisted?(socket, form), do: form
 
     socket
     |> reseed(again)
@@ -3737,8 +3737,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> blocks_changed(not Ops.pristine?(state, base))
   end
 
-  defp reseed_from_rows(socket, entry_blocks_forms, base, scope) do
-    again = for form <- entry_blocks_forms, scope == :all or not holds_persisted?(socket, form), do: form
+  defp reseed_from_rows(socket, entry_blocks_forms, base) do
+    again = Enum.reject(entry_blocks_forms, &holds_persisted?(socket, &1))
 
     socket
     |> reseed(again)
