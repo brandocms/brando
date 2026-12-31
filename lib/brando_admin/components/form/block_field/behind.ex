@@ -10,7 +10,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   So a block keeps, for each input, what it showed before every change of the form that
   its own page didn't post: a colleague's, an undo, a restore, a save, a picked image
   (`note/3`). An input that has one of those, and isn't the one the event names, gets what
-  the form has now (`catch_up/4`). So does a list that has the rows, in the order, that it
+  the block has now (`catch_up/4`). So does a list that has the rows, in the order, that it
   had then.
 
   The form of an entry's rows posts the revision it was drawn at, and is compared with
@@ -68,8 +68,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   end
 
   @doc """
-  What an event posted, `now`, in a form that had `before`: with what the form has in the
-  inputs the page is behind in. `target` is the input the event names.
+  What an event posted, `now`, in a block that had `before`: with what the block has in
+  the inputs the page is behind in. `target` is the input the event names.
   """
   @spec catch_up(map(), map(), t() | nil, [String.t()] | nil) :: map()
   def catch_up(now, _before, nil, _target), do: now
