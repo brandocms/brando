@@ -103,6 +103,7 @@ defmodule Brando.EditSession do
   alias Brando.EditSession.Replaced
   alias Brando.EditSession.Rows
   alias Brando.EditSession.Text
+  alias Brando.RuntimeConfig
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
@@ -115,6 +116,17 @@ defmodule Brando.EditSession do
   @registry Brando.EditSession.Registry
   @supervisor Brando.EditSession.Supervisor
   @copies 50
+
+  # Milliseconds. A caller goes by its own `config :brando, Brando.EditSession`, and a
+  # session, from its start, by that of the editor who started it: a test then sets
+  # them for its own editors (`Brando.RuntimeConfig.get_or/2`).
+  @settings [
+    grace_period: 30_000,
+    flush_interval: 1_000,
+    rescue_timeout: 5_000,
+    turn_timeout: 10_000,
+    call_timeout: 5_000
+  ]
 
   @type key :: {String.t() | nil, module(), term(), String.t() | nil}
   @type ref :: %{key: key(), topic: String.t()}
@@ -291,7 +303,7 @@ defmodule Brando.EditSession do
 
   @doc "One field operation, in the same mailbox as the block ops and save reads."
   def text(pid, request) do
-    GenServer.call(pid, {:text, self(), request})
+    GenServer.call(pid, {:text, self(), request}, setting(:call_timeout))
   catch
     :exit, _ when request == :collect_for_save ->
       :unavailable
@@ -317,7 +329,7 @@ defmodule Brando.EditSession do
   rows another one just added, or write an old list over a new one.
   """
   @spec take_turn(ref(), timeout()) :: :ok | :busy
-  def take_turn(ref, timeout \\ turn_timeout()) do
+  def take_turn(ref, timeout \\ setting(:turn_timeout)) do
     case whereis(ref) do
       nil -> :ok
       pid -> call_turn(pid, make_ref(), timeout)
@@ -342,12 +354,13 @@ defmodule Brando.EditSession do
     :ok
   end
 
-  defp turn_timeout, do: :brando |> Application.get_env(__MODULE__, []) |> Keyword.get(:turn_timeout, 10_000)
+  defp setting(name), do: __MODULE__ |> RuntimeConfig.get_or([]) |> Keyword.get(name, @settings[name])
 
   defp ensure_started(%{key: key, topic: topic}) do
     case whereis(key) do
       nil ->
-        spec = {__MODULE__, %{key: key, topic: topic}}
+        settings = for name <- [:grace_period, :flush_interval, :rescue_timeout], into: %{}, do: {name, setting(name)}
+        spec = {__MODULE__, %{key: key, topic: topic, settings: settings}}
 
         case DynamicSupervisor.start_child(@supervisor, spec) do
           {:ok, pid} -> {:ok, pid}
@@ -507,7 +520,7 @@ defmodule Brando.EditSession do
   """
   @spec fetch(pid(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def fetch(session, field, opts \\ []) do
-    GenServer.call(session, {:fetch, self(), field, Keyword.get(opts, :purpose)})
+    GenServer.call(session, {:fetch, self(), field, Keyword.get(opts, :purpose)}, setting(:call_timeout))
   catch
     :exit, _ -> {:error, :no_session}
   end
@@ -791,7 +804,7 @@ defmodule Brando.EditSession do
   end
 
   @impl true
-  def init(%{key: {prefix, _schema, _id, _language} = key, topic: topic}) do
+  def init(%{key: {prefix, _schema, _id, _language} = key, topic: topic, settings: settings}) do
     # So that it can store what is unsaved before its node stops
     Process.flag(:trap_exit, true)
     if prefix, do: Tenant.put_prefix(prefix)
@@ -805,6 +818,7 @@ defmodule Brando.EditSession do
      %{
        key: key,
        topic: topic,
+       settings: settings,
        data: Data.new(System.unique_integer([:positive, :monotonic])),
        clients: %{},
        text: nil,
@@ -825,7 +839,7 @@ defmodule Brando.EditSession do
        # the uids of the copies joiners were told to make (`copies/5`):
        # taken, though not in the state until their inserts arrive
        copy_uids: MapSet.new(),
-       grace_ms: grace_period(),
+       grace_ms: settings.grace_period,
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
@@ -1398,7 +1412,7 @@ defmodule Brando.EditSession do
 
   defp put_rescue(session, field, pending, waiting) do
     token = make_ref()
-    Process.send_after(self(), {:rescue_timeout, field, pending.group, token}, rescue_timeout())
+    Process.send_after(self(), {:rescue_timeout, field, pending.group, token}, session.settings.rescue_timeout)
     pending = Map.merge(pending, %{waiting: waiting, token: token, lost?: false})
     %{session | rescues: Map.put(session.rescues, {field, pending.group}, pending)}
   end
@@ -1460,10 +1474,6 @@ defmodule Brando.EditSession do
     session.rescues
     |> Enum.filter(fn {_key, pending} -> pending.rescuer == pid end)
     |> Enum.reduce(session, fn {{field, group}, _}, session -> reassign_rescue(session, field, group) end)
-  end
-
-  defp rescue_timeout do
-    :brando |> Application.get_env(__MODULE__, []) |> Keyword.get(:rescue_timeout, 5_000)
   end
 
   defp info(session, field, pid, seeded?) do
@@ -2166,8 +2176,6 @@ defmodule Brando.EditSession do
   defp broadcast(session, field, message) do
     PubSub.broadcast(Brando.pubsub(), session.topic, {:edit_session, field, message})
   end
-
-  defp grace_period, do: :brando |> Application.get_env(__MODULE__, []) |> Keyword.get(:grace_period, 30_000)
 
   defp now, do: System.monotonic_time(:millisecond)
 end

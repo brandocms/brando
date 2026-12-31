@@ -146,12 +146,9 @@ defmodule Brando.EditSession.Flush do
   ## When
 
   @doc "The session has taken something: it is written within a second."
-  def changed(session) do
-    recovery = session.recovery
-
-    if enabled?(session) and recovery.job == nil,
-      do: schedule(session, interval() - since(recovery.started_at)),
-      else: session
+  def changed(%{recovery: %{job: job, started_at: at}, settings: %{flush_interval: interval}} = session) do
+    wait = if at, do: at + interval - monotonic(), else: 0
+    if enabled?(session) and job == nil, do: schedule(session, wait), else: session
   end
 
   @doc "The same at once, and with it what waits because it failed."
@@ -176,11 +173,7 @@ defmodule Brando.EditSession.Flush do
     end
   end
 
-  defp since(nil), do: interval()
-  defp since(at), do: monotonic() - at
   defp monotonic, do: System.monotonic_time(:millisecond)
-
-  defp interval, do: :brando |> Application.get_env(Brando.EditSession, []) |> Keyword.get(:flush_interval, 1_000)
 
   # A database that is away is asked again after 1 s, 2 s and so on up to half
   # a minute

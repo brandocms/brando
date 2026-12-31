@@ -9,6 +9,7 @@ defmodule Brando.Content.DefinitionRenamesTest do
 
   @moduletag :capture_log
 
+  import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.{Block, BlockMoves, Blocks, Definitions, Module, Ref, Var}
@@ -19,12 +20,15 @@ defmodule Brando.Content.DefinitionRenamesTest do
   alias Brando.ProposalFixtures
   alias Brando.Repo
 
-  @block_limit Renames.limit()[:blocks]
-  @entry_limit Renames.limit()[:entries]
+  # Lower than an apply's own, whose blocks take seconds to write. The tag
+  # `limit: :own` keeps that one.
+  @entry_limit 50
+  @block_limit 150
   # Identity and Naming already hold the renamed keys.
   @extra_entries @entry_limit - 2
 
-  setup do
+  setup c do
+    if c[:limit] != :own, do: put_test_env(Renames, entries: @entry_limit, blocks: @block_limit)
     user = Brando.Factory.insert(:random_user)
 
     module =
@@ -1020,9 +1024,10 @@ defmodule Brando.Content.DefinitionRenamesTest do
       %{card: card, opts: [path: c.path, version: "2.0.0", user: c.user.id, wait: false]}
     end
 
+    @tag limit: :own
     test "renames on 800 pages and leaves all 400 other pages for Resolve blocks", c do
-      renamed = div(@entry_limit * 4, 5)
-      dropped = div(@entry_limit * 2, 5)
+      assert Renames.limit() == [entries: 1000, blocks: 3000]
+      {renamed, dropped} = {800, 400}
       entry_blocks!(c, c.module, "tagline", renamed - 2)
       entry_blocks!(c, c.card, "title", dropped)
 

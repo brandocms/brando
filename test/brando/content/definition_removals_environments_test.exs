@@ -150,7 +150,8 @@ defmodule Brando.Content.DefinitionRemovalsEnvironmentsTest do
       |> String.replace("@theme", "@tone")
     )
 
-    Tenant.with_prefix(@production, fn -> themed_blocks!(c.user, Renames.limit()[:blocks]) end)
+    put_test_env(Renames, entries: 50, blocks: 150)
+    Tenant.with_prefix(@production, fn -> themed_blocks!(c.user, 150) end)
     Tenant.with_prefix(@production, fn -> {:ok, _} = Release.apply(:all, user: c.user.id, wait: false) end)
     assert theme(@production, c.holders[@production]).value == "dark"
 
