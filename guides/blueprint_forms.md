@@ -753,8 +753,9 @@ outside the list.
 
 The selects in the rows of a list usually have the same options. A function of a
 Blueprint that leaves the form alone in all its clauses, as `category_options/2` above
-does, runs once for all the rows. One that reads the form runs once for each,
-so read it only where the options depend on it.
+does, runs once for all the rows. One that reads the form, or that is not in a
+Blueprint, runs once for each: in a long list, write it in the Blueprint and without
+the form where you can.
 
 Radios have no cache: their function runs whenever the input renders, so
 keep it to a constant list or one built from config, not a query.
