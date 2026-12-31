@@ -58,7 +58,7 @@ Entry → EntryBlock (join table) → Block → vars/refs/children/table_rows/bl
 | `lib/brando_admin/components/form/block_field/ops.ex` | `BlockField.Ops`: the pure op reducer and materialization |
 | `lib/brando_admin/components/form/block_field/replica.ex` | `BlockField.Replica`: the field's replica of the edit session |
 | `lib/brando_admin/components/form/block_field/settlement.ex` | `BlockField.Settlement`: what a save left unsaved, made again |
-| `lib/brando_admin/components/form/block_field/own_work.ex` | `BlockField.OwnWork`: one account's part of that |
+| `lib/brando_admin/components/form/block_field/own_work.ex` | `BlockField.OwnWork`: one account's part of an added block, or of a value several have changed |
 | `lib/brando/edit_session.ex` | `Brando.EditSession`: one process per open entry, orders and broadcasts ops |
 | `lib/brando_admin/components/form/block_field/module_picker.ex` | Module picker modal |
 
@@ -475,7 +475,7 @@ work, and nothing else does: see "Unsaved work" in
   `parent`, `after` and `at`), else the fields, the place and the removal that are the
   account's, each field with the checksum of what was saved. `restore/4` turns them into
   ops on what the field holds now, and says which blocks have no place any more. What of
-  a block is whose is `BlockField.OwnWork.of/3`'s to say.
+  an added block, or of a value, is whose is `BlockField.OwnWork`'s to say.
 - A block that is taken out goes on holding what others had in it: `Ops.taken_out/1`
   gives those blocks from `bins` with the account that took each out, and their edits
   are `gone?`, which no save counts as stored. When the rows are written without the
@@ -826,10 +826,13 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   than what they have, and the session takes nothing of it but a loaded pending version,
   which is nobody's. The field brings its editor's own work after the join
   (`BlockField.LateWork`), and a change made without having seen what it would replace
-  doesn't replace it: an op no session had confirmed is made again, but not over what somebody
+  doesn't replace it: one no session had confirmed goes in, but not over what somebody
   has done since the replica's last state, and one this session has had is earlier than
-  whatever is there instead (`Replica.seen/1`, `Data.began/2`). What stays out goes to a draft
-  of its editor's, offered at once (`Form.Drafts.keep_late/2`).
+  whatever is there instead (`Replica.seen/1`, `Data.began/2`). All of it goes in part by part,
+  as a draft does (`Recovery.restore_parts/4`), but for a block out of the bin or into a slot.
+  Comparing and writing are one step: `EditSession.submit_late/5` takes the ops at the revision
+  they were compared with, or answers with what there is by then, and they are compared again.
+  What stays out goes to a draft of its editor's, offered at once (`Form.Drafts.keep_late/2`).
   A rejoin reads the rows again: a save of a text doesn't
   show in what the join compares. A field that can't join (`edit_session: :failed`) applies no op,
   is inert and stops a save. `open_again/1` tries the same rejoin when something is to go in it
@@ -894,7 +897,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   (`Settlement.complete/1`) is stored beside the one there was, never over it, and the form says
   that its work is not kept. Work whose block, or the parent it was put
   in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).
-- **What goes in a copy of one account's is told leaf by leaf** (`BlockField.OwnWork`), never by
+- **What goes in one account's draft is told leaf by leaf** (`BlockField.Recovery`), never by
   the op or the block it is in: nothing else may decide what of the unsaved work somebody gets to
   see. What is somebody else's comes along only where the account's own needs it: what says which
   block or row it is in and of what kind, the kind of a ref's data, the new block it was put in,

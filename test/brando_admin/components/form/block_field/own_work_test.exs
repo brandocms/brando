@@ -39,7 +39,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkTest do
     OwnWork.value(if(was, do: {:list, was, value}, else: value), address, marks, who)
   end
 
-  defp new_block(extra \\ %{}) do
+  defp new_block(extra) do
     ref = %{"uid" => "n-ref", "name" => "body", "data" => %{"type" => "text", "data" => %{"text" => "by ann"}}}
     var = %{"key" => "size", "type" => "string", "label" => "Size", "value" => "by ann"}
 
