@@ -9,7 +9,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
   # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, with_call_timeout: 2]
 
   alias Brando.EditSession
 
@@ -382,7 +382,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
 
       session = session(c)
       :sys.suspend(session)
-      delete_block(b, c.multi_uid)
+      with_call_timeout(100, fn -> delete_block(b, c.multi_uid) end)
       a |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
       assert children(a, c) == [alpha, beta, gamma]
       :sys.resume(session)
@@ -476,7 +476,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
 
       session = session(c)
       :sys.suspend(session)
-      delete_block(b, c.multi_uid)
+      with_call_timeout(100, fn -> delete_block(b, c.multi_uid) end)
       move(a, gamma, "up")
       :sys.resume(session)
 

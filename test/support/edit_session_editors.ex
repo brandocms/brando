@@ -8,8 +8,10 @@ defmodule Brando.EditSessionEditors do
   import ExUnit.Assertions, only: [flunk: 1]
   import Phoenix.LiveViewTest, only: [element: 2, render: 1, render_change: 2]
 
+  alias Brando.EditSession
   alias Brando.Pages.Page
   alias Brando.Repo
+  alias Brando.Test.ScopedEnv
 
   @text ["entry_block", "block", "refs", "0", "data", "data", "text"]
 
@@ -18,7 +20,7 @@ defmodule Brando.EditSessionEditors do
   been answered.
   """
   def in_order(entry, calls) do
-    pid = entry |> Brando.EditSession.ref_for() |> Brando.EditSession.whereis()
+    pid = entry |> EditSession.ref_for() |> EditSession.whereis()
     :sys.suspend(pid)
 
     tasks =
@@ -34,6 +36,18 @@ defmodule Brando.EditSessionEditors do
   end
 
   defp queued(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
+
+  @doc """
+  Runs `fun` with `ms` as the time the test's forms wait for a session that
+  doesn't answer. One that does has that long too.
+  """
+  def with_call_timeout(ms, fun) do
+    settings = Application.get_env(:brando, EditSession)
+    :ok = ScopedEnv.put(EditSession, Keyword.put(settings, :call_timeout, ms))
+    fun.()
+  after
+    ScopedEnv.delete(self(), EditSession)
+  end
 
   @doc "The text ref's path in a block form's params."
   def text_path, do: @text

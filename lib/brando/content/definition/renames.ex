@@ -68,7 +68,8 @@ defmodule Brando.Content.Definition.Renames do
   @type rename :: %{kind: :ref | :var, from: String.t(), to: String.t()}
 
   @doc "How many entries and blocks one apply changes values in: `[entries: count, blocks: count]`."
-  def limit, do: @limit
+  # Brando's own tests lower it, as this many blocks take seconds to write
+  def limit, do: Application.get_env(:brando, __MODULE__, @limit)
 
   @doc "The renames `bundle` declares for the module `uid`."
   @spec declared(map(), String.t()) :: [rename()]
@@ -110,7 +111,7 @@ defmodule Brando.Content.Definition.Renames do
     {count, ids} = count_and_ids(record.id, renames)
 
     plan =
-      if count > @limit[:blocks] do
+      if count > limit()[:blocks] do
         counted = count_renames(record.id, renames, count)
         %{renames: counted, blocks: count, entries: [], unrevisioned: 0, refused: []}
       else
@@ -134,7 +135,7 @@ defmodule Brando.Content.Definition.Renames do
 
     Repo.one(
       from(b in holders,
-        select: {count(), fragment("CASE WHEN count(*) <= ? THEN ? END", ^@limit[:blocks], subquery(ids))}
+        select: {count(), fragment("CASE WHEN count(*) <= ? THEN ? END", ^limit()[:blocks], subquery(ids))}
       )
     )
   end
@@ -192,7 +193,7 @@ defmodule Brando.Content.Definition.Renames do
     blocks = moves |> Enum.map(& &1.blocks) |> Enum.sum()
     entries = moves |> Enum.flat_map(& &1.entries) |> Enum.uniq_by(&{&1.schema, &1.id}) |> length()
 
-    if blocks > @limit[:blocks] or entries > @limit[:entries],
+    if blocks > limit()[:blocks] or entries > limit()[:entries],
       do: %{blocks: blocks, entries: entries, modules: length(moves)}
   end
 
@@ -210,8 +211,8 @@ defmodule Brando.Content.Definition.Renames do
         gettext(
           "%{renames}: the apply moves no values over its limit (%{max_entries} entries, %{max_blocks} blocks), and the blocks keep them under the old names; move them with %{command}, as a user who may edit those entries",
           renames: text(Enum.filter(renames, &(&1.blocks > 0))),
-          max_entries: @limit[:entries],
-          max_blocks: @limit[:blocks],
+          max_entries: limit()[:entries],
+          max_blocks: limit()[:blocks],
           command: command
         )
     end
@@ -322,8 +323,8 @@ defmodule Brando.Content.Definition.Renames do
             count,
             subject: subject(:ref, rename.from, rename.to),
             from: rename.from,
-            max_entries: @limit[:entries],
-            max_blocks: @limit[:blocks]
+            max_entries: limit()[:entries],
+            max_blocks: limit()[:blocks]
           )
         ]
     end
@@ -449,7 +450,7 @@ defmodule Brando.Content.Definition.Renames do
   end
 
   defp remap?(module, rename, ids) do
-    if Enum.count(ids) > @limit[:blocks] do
+    if Enum.count(ids) > limit()[:blocks] do
       slotted(rename, ids) == 0
     else
       report = StaleBlocks.report_for(module, ids)

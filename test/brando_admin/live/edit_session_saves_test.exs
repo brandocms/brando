@@ -1406,22 +1406,14 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   end
 end
 
-defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
-  # Not async: it sets the edit session's grace period in the application
-  # environment, which every session reads. It also holds the test that counts
-  # a view's Block updates: every module save broadcasts on the node's
-  # "brando:modules" topic, and each open form updates its blocks for it, so a
-  # test saving a module beside it would add to the count.
+defmodule BrandoAdmin.EditSessionSavesTest.BlockUpdatesTest do
+  # Not async: it counts a view's Block updates. Every module save broadcasts on
+  # the node's "brando:modules" topic, and each open form updates its blocks for
+  # it, so a test saving a module beside it would add to the count.
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors
-  import Brando.EditSessionRejoin
-
-  import BrandoAdmin.EditSessionSavesTest,
-    only: [form_cid: 1, idle: 1, open: 2, revisions: 1, save_read: 1, save_write: 1, session_state: 1, stay: 1, texts: 1]
-
-  alias Brando.EditSession
-  alias Brando.Pages.Page
+  import BrandoAdmin.EditSessionSavesTest, only: [idle: 1, open: 2]
 
   setup {BrandoAdmin.EditSessionSavesTest, :two_editors}
 
@@ -1464,6 +1456,21 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       0 -> acc
     end
   end
+end
+
+defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
+  use Brando.LiveCase, async: true
+
+  import Brando.EditSessionEditors
+  import Brando.EditSessionRejoin
+
+  import BrandoAdmin.EditSessionSavesTest,
+    only: [form_cid: 1, open: 2, revisions: 1, save_read: 1, save_write: 1, session_state: 1, stay: 1, texts: 1]
+
+  alias Brando.EditSession
+  alias Brando.Pages.Page
+
+  setup {BrandoAdmin.EditSessionSavesTest, :two_editors}
 
   # The revisions drawer's preview loads a revision as an unsaved working
   # copy, replacing the editor's unsaved changes. Those must not stay in the
@@ -1472,9 +1479,6 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
   # them back over the revision when it was activated or saved.
   describe "a revision loaded as a working copy" do
     setup c do
-      previous = Application.get_env(:brando, EditSession, [])
-      on_exit(fn -> Application.put_env(:brando, EditSession, previous) end)
-
       [first, second | _] = c.uids
       Map.merge(c, %{first: first, second: second})
     end
@@ -1503,9 +1507,8 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
 
     for grace <- [0, 30_000] do
       test "activating it keeps the working copy, not the edits it replaced (grace #{grace} ms)", c do
-        Application.put_env(:brando, EditSession, grace_period: unquote(grace))
+        put_test_env(EditSession, grace_period: unquote(grace))
         a = open(c.conn, c.identity)
-        # The session's server, which no test owns, took the grace period set here
         session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
         assert :sys.get_state(session).grace_ms == unquote(grace)
         {drawer, revision} = load_working_copy(a, c)
@@ -1571,7 +1574,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
     end
 
     test "saving it writes the working copy, and another editor's later work stays", c do
-      Application.put_env(:brando, EditSession, grace_period: 30_000)
+      put_test_env(EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)
       b = open(c.other_conn, c.identity)
       load_working_copy(a, c)
@@ -1593,7 +1596,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
     end
 
     test "another editor's work after the preview loaded is kept when it is activated", c do
-      Application.put_env(:brando, EditSession, grace_period: 30_000)
+      put_test_env(EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)
       b = open(c.other_conn, c.identity)
       {drawer, revision} = load_working_copy(a, c)
@@ -1617,7 +1620,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
     # test's proxy) is held from the moment the form resets until the block
     # field has been rendered again, so it comes back as it was.
     test "activating it rejoins the session when the block field comes back before it was gone", c do
-      Application.put_env(:brando, EditSession, grace_period: 30_000)
+      put_test_env(EditSession, grace_period: 30_000)
       a = open(c.conn, c.identity)
       b = open(c.other_conn, c.identity)
       {drawer, revision} = load_working_copy(a, c)
