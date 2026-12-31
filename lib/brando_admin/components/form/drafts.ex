@@ -895,13 +895,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   `[{address, value, streams}]`, as a draft its editor is offered at once. When they
   can't be stored, it is tried again once the session says it has stored something.
   Where nothing can be, for an entry whose key isn't a number or a site without an
-  environment, the form shows their text, for its editor to copy (`Form.LooseRows`).
+  environment, the form shows their text, for its editor to copy (`Form.LooseRows`),
+  by what the notice would call each (`titles`, by uid).
   """
-  def keep_late(%{assigns: %{draft: draft}} = socket, edits) do
+  def keep_late(%{assigns: %{draft: draft}} = socket, edits, titles \\ %{}) do
     cond do
       is_nil(SharedText.header(socket)) ->
-        lines = for {_address, value, _streams} <- edits, %{after: lines} <- DraftPreview.gone_blocks([value]), do: lines
-        assign(socket, :late_text, Enum.concat([socket.assigns.late_text | lines]))
+        texts =
+          for {[_blocks, _field, uid], value, _streams} <- edits,
+              %{after: lines} <- DraftPreview.gone_blocks([value]),
+              do: [%{type: :heading, text: late_title(titles[uid])} | Enum.reject(lines, &match?(%{type: :heading}, &1))]
+
+        assign(socket, :late_text, Enum.concat([socket.assigns.late_text | texts]))
 
       is_nil(draft) ->
         socket
@@ -913,6 +918,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         put_draft(socket, %{draft | late: draft.late ++ edits, status: :error})
     end
   end
+
+  defp late_title(nil), do: gettext("Block")
+  defp late_title(%{place: nil, label: label}), do: label
+  defp late_title(%{place: place, label: label}), do: "#{place} › #{label}"
 
   defp store_apart(socket, {allowed, refused}, actions) do
     {kept, failed} =

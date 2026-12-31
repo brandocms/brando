@@ -1148,8 +1148,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     field = to_string(assigns.block_field)
     edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
 
-    if edits != [],
-      do: send_update(BrandoAdmin.Components.Form, id: assigns.form_id, event: "late_work", edits: edits)
+    if edits != [] do
+      %{block_ops: ops, entry_blocks: rows} = socket.assigns
+      titles = for item <- TypedOver.in_blocks(left, rows || [], ops, assigns.current_user.id), do: {item.address, item}
+      update = [id: assigns.form_id, event: "late_work", edits: edits, titles: Map.new(titles)]
+      send_update(BrandoAdmin.Components.Form, update)
+    end
 
     socket
   end

@@ -4132,6 +4132,7 @@ msgstr "Beste treff"
 #: lib/brando/translations/labels.ex
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/block_field.ex
+#: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
 #: lib/brando_admin/components/form/typed_over.ex
 #: lib/brando_admin/components/form/var_layout.ex

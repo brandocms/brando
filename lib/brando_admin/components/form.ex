@@ -386,7 +386,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # What somebody has done over in the blocks before this editor's page was back
   # (`BlockField.LateWork`)
-  def update(%{event: "late_work", edits: edits}, socket), do: {:ok, Drafts.keep_late(socket, edits)}
+  def update(%{event: "late_work", edits: edits, titles: titles}, socket),
+    do: {:ok, Drafts.keep_late(socket, edits, titles)}
 
   def update(%{event: "typed_over", field: field, items: items, settled: settled}, socket),
     do: {:ok, socket |> Drafts.typed_over(field, items) |> Drafts.settle(settled)}
