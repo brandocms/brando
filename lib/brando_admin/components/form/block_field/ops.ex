@@ -1308,7 +1308,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     held = state
     state = state |> drop_table_rows(removed_there) |> drop_table_rows(rows_gone(old_base, rows))
     acc = {adopt_keys(new_base, state), []}
-    acc = Enum.reduce(state.deleted, acc, &carry_delete/2)
     acc = state |> inserted_tops() |> Enum.reduce(acc, &carry_insert(&1, &2, state))
 
     acc =
@@ -1318,6 +1317,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       |> Enum.reduce(acc, &carry_update(&1, &2, state, {lists, old_base, rows}))
 
     acc = state |> moved_children(old_base) |> Enum.reduce(acc, &carry_move(&1, &2, state))
+    # A deletion takes what is in a block with it, and not what was moved out before
+    acc = Enum.reduce(state.deleted, acc, &carry_delete/2)
 
     {carried, conflicts} = acc
     carried = carry_order(carried, state, old_base, new_base)

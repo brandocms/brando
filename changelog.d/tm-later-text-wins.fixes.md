@@ -5,3 +5,5 @@
 - What you typed in a new block just before the connection was lost goes in that block, and no longer in a copy next to it.
 
 - Saving no longer fails when you move a block into another, delete that one, undo it, and then type in the block you moved.
+
+- A block that you moved out of another stays when you then delete that one and the server restarts before you save. It used to go with it, and came back only as an offered copy.

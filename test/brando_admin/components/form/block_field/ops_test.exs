@@ -473,6 +473,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       refute Ops.known?(carried, "c")
     end
 
+    test "a block that was moved out of one that was then deleted stays" do
+      old_base = base_rows()
+
+      state =
+        old_base
+        |> apply!({:move_to_parent, "a1", "b", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:insert, "n", 0, %{"block" => %{"uid" => "n", "type" => "container"}}})
+        |> apply!({:move_to_parent, "a2", "n", 0, %{rel_ids: %{}, row_order: %{}}})
+        |> apply!({:delete, "a"})
+
+      assert {carried, []} = Ops.carry(state, old_base, base_rows())
+      assert {carried.order, carried.child_order["b"], carried.child_order["n"]} == {["n", "b", "c"], ["a1"], ["a2"]}
+      assert carried.deleted == ["a"]
+    end
+
     test "the other writer's order wins unless the editors moved blocks" do
       old_base = base_rows()
       new_base = Ops.from_entry_blocks([entry_block("c", 3, 30), entry_block("a", 1, 10), entry_block("b", 2, 20)])
