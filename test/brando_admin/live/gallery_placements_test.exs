@@ -707,7 +707,9 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   end
 
   for place <- [:entry, :row, :card], back <- [:reconnect, :restart, :visit] do
-    @tag place: place, back: back, every_combination: place != :entry and back != :reconnect
+    @tag place: place, back: back
+    # A gallery in a row or on a card has its place told by the draft once the session is gone
+    @tag every_combination: place != :entry and {place, back} not in [row: :restart, card: :visit]
     test "on #{place}, an editor's pictures, captions and order are back after a #{back}", c do
       [quay, ferry, reef] = c.images
       at = place(c, c.place)
