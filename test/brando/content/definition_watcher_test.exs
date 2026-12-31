@@ -206,7 +206,8 @@ defmodule Brando.Content.DefinitionWatcherTest do
 
   test "a rename over the apply's limit logs what the apply left, with the command that moves it", c do
     assert {:ok, _} = Watcher.sync(c.path, c.user.id)
-    themed_blocks!(c, hero(), Renames.limit()[:blocks] + 1)
+    put_test_env(Renames, entries: 50, blocks: 150)
+    themed_blocks!(c, hero(), 151)
     write!(c, rename_theme(c.source))
 
     log = capture_sync(c)
@@ -223,10 +224,9 @@ defmodule Brando.Content.DefinitionWatcherTest do
     )
 
     assert {:ok, _} = Watcher.sync(c.path, c.user.id)
-    limit = Renames.limit()[:blocks]
-    half = div(limit, 2)
-    themed_blocks!(c, hero(), half)
-    themed_blocks!(c, Repo.get_by!(Module, uid: "other-test"), limit - half + 1)
+    put_test_env(Renames, entries: 50, blocks: 150)
+    themed_blocks!(c, hero(), 75)
+    themed_blocks!(c, Repo.get_by!(Module, uid: "other-test"), 76)
     write!(c, rename_theme(c.source))
     File.write!(other, rename_theme(File.read!(other)))
 

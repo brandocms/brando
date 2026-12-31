@@ -488,7 +488,8 @@ defmodule Brando.Content.DefinitionDropsTest do
 
   describe "over the limit" do
     test "allows the block limit but refuses to drop one more", c do
-      limit = Renames.limit()
+      limit = [entries: 50, blocks: 150]
+      put_test_env(Renames, limit)
       over = limit[:blocks] + 1
       now = NaiveDateTime.utc_now(:second)
 

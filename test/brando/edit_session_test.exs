@@ -1,6 +1,5 @@
 defmodule Brando.EditSessionTest do
-  # Not async: sets EditSession for the node; changes the application environment
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Brando.Test.Support, only: [put_test_env: 2]
 
@@ -31,6 +30,8 @@ defmodule Brando.EditSessionTest do
 
     pid =
       spawn_link(fn ->
+        # The session it starts goes by the test's settings
+        Process.put(:"$callers", [test])
         Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
         {:ok, info} = EditSession.join(ref, @field, {base, Keyword.get(opts, :held, base)}, opts)
         send(test, {:joined, self(), info})
@@ -464,6 +465,18 @@ defmodule Brando.EditSessionTest do
       unlink_and_kill(b)
       assert_receive {:DOWN, ^monitor, :process, ^session, :normal}
       wait_until(fn -> EditSession.whereis(ref) == nil end)
+    end
+
+    test "a session goes by the settings of whoever starts it" do
+      join = fn ref -> elem(EditSession.join(ref, @field, {rows(), rows()}), 1).session end
+      put_test_env(EditSession, grace_period: 600)
+      assert :sys.get_state(join.(new_ref())).grace_ms == 600
+
+      # A process no test started has the node's
+      ref = new_ref()
+      spawn_link(fn -> join.(ref) && Process.sleep(:infinity) end)
+      wait_until(fn -> EditSession.whereis(ref) != nil end)
+      assert :sys.get_state(EditSession.whereis(ref)).grace_ms == 0
     end
 
     test "a crashed session is re-seeded by its replicas and loses nothing" do
@@ -1258,10 +1271,7 @@ defmodule Brando.EditSessionTest do
   # does not answer or leaves.
   describe "rescues" do
     setup do
-      previous = Application.get_env(:brando, EditSession, [])
-      Application.put_env(:brando, EditSession, Keyword.put(previous, :rescue_timeout, 500))
-      on_exit(fn -> Application.put_env(:brando, EditSession, previous) end)
-      :ok
+      put_test_env(EditSession, grace_period: 0, rescue_timeout: 500)
     end
 
     defp without_b, do: Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
