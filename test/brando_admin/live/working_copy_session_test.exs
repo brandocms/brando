@@ -741,6 +741,35 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert {title(a), shown_text(a, "one"), form_assigns(a).copy.revision} == {"Blocks", "<p>one</p>", number}
     await(fn -> {title(c.b), shown_text(c.b, "one")} == {"Last words", "<p>Last words</p>"} end)
     assert unsaved(c.article, "one") == [c.ann.id]
+
+    # It was there when the copy was opened, so the copy replaces it
+    save(a)
+    for view <- [a, c.b], do: await(fn -> {title(view), shown_text(view, "one")} == {"Blocks", "<p>one</p>"} end)
+    assert {unsaved_title(c.article), unsaved(c.article, "one")} == {nil, []}
+  end
+
+  # A page lets go of its typing when it hears that it is stored, or is led on
+  test "what a page hasn't sent yet is stored before the page goes to a revision", c do
+    number = revision!(c.article, c.ann)
+    # Nothing else has it written for a minute
+    session = EditSession.whereis(EditSession.ref_for(c.article))
+    :sys.replace_state(session, &put_in(&1.recovery.started_at, System.monotonic_time(:millisecond) + 60_000))
+    {test, view} = {self(), c.a.pid}
+
+    :telemetry.attach(
+      {__MODULE__, view},
+      [:phoenix, :live_component, :handle_event, :stop],
+      fn _event, _took, %{event: event}, _config ->
+        if self() == view and event == "unstored",
+          do: send(test, {:stored, Enum.map(Repo.all(Brando.Drafts.RecoveryEdit), & &1.value)})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach({__MODULE__, view}) end)
+    in_drawer(c.a, "select_revision", %{"revision" => number})
+    led_on(c.a, [typed_input("article[title]", "Last words", was: "Blocks")])
+    assert_receive {:stored, [%{"title" => "Last words"}]}
   end
 
   defp quiet(tab) do

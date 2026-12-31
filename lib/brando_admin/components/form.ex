@@ -328,7 +328,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "copy_over"}, socket), do: {:ok, socket}
 
-  def update(%{event: "open_copy", copy: copy}, socket), do: {:ok, open_copy(socket, copy)}
+  def update(%{event: "open_copy", copy: copy, note: note}, socket), do: {:ok, open_copy(socket, copy, note)}
 
   # A block or the form itself (`tell_received/2`) has taken a push of the page.
   # The ops it gave have gone ahead of this, through the block field.
@@ -1879,10 +1879,13 @@ defmodule BrandoAdmin.Components.Form do
 
   # The page goes to the one of a working copy, and this document stays as it is. What the
   # page holds goes in it first, and what can't be stored goes along (`leave_when_taken/1`).
-  defp open_copy(%{assigns: %{leads_to: nil}} = socket, copy),
-    do: socket |> assign(:leads_to, %{copy: WorkingCopy.path(copy), taken?: false}) |> ask_for_typing()
+  # `note` tells the entry's session what the copy replaces.
+  defp open_copy(socket, copy, note \\ fn -> :ok end)
 
-  defp open_copy(socket, _copy), do: socket
+  defp open_copy(%{assigns: %{leads_to: nil}} = socket, copy, note),
+    do: socket |> assign(:leads_to, %{copy: WorkingCopy.path(copy), note: note}) |> ask_for_typing()
+
+  defp open_copy(socket, _copy, _note), do: socket
 
   # What reading the entry takes, without the socket: an async load gets it.
   defp entry_source(%{assigns: assigns}) do
@@ -8240,10 +8243,12 @@ defmodule BrandoAdmin.Components.Form do
   defp take_waiting(%{assigns: %{blocks_ready?: false}} = socket), do: socket
   defp take_waiting(%{assigns: %{leads_to: %{}, typed_waiting: nil}} = socket), do: socket
 
-  defp take_waiting(%{assigns: %{leads_to: %{copy: _path} = leads_to, typed_waiting: typed}} = socket) do
+  defp take_waiting(%{assigns: %{leads_to: %{copy: _path}, typed_waiting: typed}} = socket) do
     socket = socket |> assign(:typed_waiting, nil) |> take_typing(typed.inputs, typed.number)
-    leads_to = Map.merge(leads_to, %{taken?: not typed.part?, number: typed.number})
-    if typed.part?, do: ask_for_typing(socket), else: socket |> assign(:leads_to, leads_to) |> leave_when_taken()
+
+    if typed.part?,
+      do: ask_for_typing(socket),
+      else: socket |> update(:leads_to, &Map.put(&1, :number, typed.number)) |> leave_when_taken()
   end
 
   defp take_waiting(%{assigns: %{leads_to: %{}, typed_waiting: typed}} = socket), do: lead_away(socket, typed)
@@ -8293,11 +8298,19 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # The blocks have what was typed in them too. That is said in an `update/2`, which can't
-  # navigate: the way goes round through `handle_async/3`.
-  defp leave_when_taken(%{assigns: %{leads_to: %{copy: path, taken?: true, number: number}} = assigns} = socket)
+  # The blocks have what was typed in them too. The copy replaces that as well, and the page
+  # lets go of it once it is stored, or takes it along when it can't be. This is said in an
+  # `update/2`, which can't navigate: the way goes round through `handle_async/3`.
+  defp leave_when_taken(%{assigns: %{leads_to: %{copy: path, number: number} = leads_to} = assigns} = socket)
        when not is_map_key(assigns, :typed_in_blocks) or assigns.typed_in_blocks == nil do
-    told = %{id: assigns.id, stored: number, keep: SharedText.kept_inputs(socket), leads_to: path}
+    leads_to.note.()
+    told = %{id: assigns.id, leads_to: path}
+
+    told =
+      if SharedText.flush(socket) == :ok,
+        do: Map.merge(told, %{stored: number, keep: SharedText.kept_inputs(socket)}),
+        else: told
+
     socket |> push_event("b:recovery", told) |> start_async(:open_copy, fn -> path end)
   end
 

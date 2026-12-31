@@ -492,13 +492,13 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
            revision_number
          ) do
       {:ok, {%{revision: number}, {_revision_id, document}}} ->
-        # What it replaces of the unsaved work in the entry is what there is now
         {document, _cleared} = Brando.Color.clear_invalid(document)
-        %{form: form, current_user: user, form_blueprint: blueprint} = socket.assigns
-        params = Revisions.restore_params(document, form.source.data, user, blueprint)
+        %{form_id: form, form: %{source: %{data: entry}}, current_user: user, form_blueprint: blueprint} = socket.assigns
+        params = Revisions.restore_params(document, entry, user, blueprint)
         copy = %{id: Ecto.UUID.generate(), revision: number}
-        SharedText.note_copy(socket.assigns.form_id, copy.id, document, params)
-        send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "open_copy", copy: copy)
+        # What it replaces of the unsaved work in the entry is what there is as it opens
+        note = fn -> SharedText.note_copy(form, copy.id, document, params) end
+        send_update(BrandoAdmin.Components.Form, id: form, event: "open_copy", copy: copy, note: note)
         {:noreply, socket}
 
       {:error, {:revision, reason}} ->

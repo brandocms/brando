@@ -300,6 +300,14 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     :ok
   end
 
+  @doc "Stores what the form's session has now (`Brando.EditSession.flush/2`)."
+  def flush(socket) do
+    case membership(socket) do
+      %{pid: session} -> EditSession.flush(session)
+      _ -> :error
+    end
+  end
+
   @doc "The number of the push `params` came in."
   def push_number(%{"__entry_push" => number}) when is_binary(number) do
     case Integer.parse(number) do
