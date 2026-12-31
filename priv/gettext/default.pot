@@ -11298,6 +11298,11 @@ msgstr ""
 msgid "In the block"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "In the entry now"
+msgstr ""
+
 #: lib/brando_admin/components/content_language_switch.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex

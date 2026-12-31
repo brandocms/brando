@@ -23,6 +23,7 @@ defmodule BrandoAdmin.Components.Form.PermalinkTest do
         entry: page,
         entry_id: page.id,
         copy: nil,
+        draft: nil,
         current_user: user,
         form_blueprint: Brando.Pages.Page.__form__(:default),
         form: Component.to_form(Ecto.Changeset.change(page)),

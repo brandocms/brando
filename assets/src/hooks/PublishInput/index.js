@@ -23,9 +23,11 @@ export default app => ({
       const block = form?.getAttribute('phx-change') === 'validate_block'
       // An entry's form is told of what was picked in the component, and never
       // of what it has itself: a colleague's page would send their pick back as
-      // its own editor's, and two pages could keep answering each other.
-      if (!block && this.el.dataset.published !== undefined) return
-      if (block) form.setAttribute('phx-value-_publish_input', 'true')
+      // its own editor's, and two pages could keep answering each other. A block
+      // is told that it is nobody's.
+      const picked = this.el.dataset.published === undefined
+      if (!block && !picked) return
+      if (block) form.setAttribute('phx-value-_publish_input', picked ? 'true' : 'nobody')
       try {
         this.el.dispatchEvent(new Event('input', { bubbles: true }))
       } finally {

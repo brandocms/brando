@@ -20,19 +20,26 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.Components.Form.UnsavedRows
 
   @type t :: map()
 
-  @doc "`original` as an offer, in a list: empty when nothing of it is for this editor."
-  @spec new(Phoenix.LiveView.Socket.t(), struct()) :: [t()]
-  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft) do
+  @doc """
+  `original` as an offer, in a list: empty when nothing of it is for this editor. `same`
+  has the addresses of what is there already.
+  """
+  @spec new(Phoenix.LiveView.Socket.t(), struct(), [[String.t()]]) :: [t()]
+  def new(socket, original, same \\ [])
+
+  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft, same) do
     case permitted_edits(socket, edits, payload) do
       {:ok, [_ | _] = allowed} ->
         [
           offer(draft, %{
             kind: :draft,
             edits: allowed,
+            same: same,
             payload: %{"edits" => Enum.map(allowed, &download/1)},
             updated_at: allowed |> Enum.map(& &1.updated_at) |> Enum.max(DateTime),
             attempted_at: nil,
@@ -46,7 +53,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
-  def new(socket, copy) do
+  def new(socket, copy, _same) do
     case RecoveryAccess.new(socket, copy.payload["main"] || %{}) do
       {:ok, access} ->
         payload = RecoveryAccess.payload(access, copy.payload)
@@ -84,6 +91,9 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # Of what this editor typed where a colleague's change stays (`TypedOver`). Of
         # content that was replaced since there is nothing to ask
         over?: (Map.get(original, :payload) || %{})["over"] == true and not Map.get(original, :review_only, false),
+        # Kept apart from what is in the entry (`Drafts.keep_apart/2`), and compared with that
+        apart?: apart?(original) and not Map.get(original, :review_only, false),
+        same: [],
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         saved_since: [],
@@ -119,27 +129,71 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
-  @doc "Whether a save has stored the edit: it left its mark, ended before it could say so, and the entry has the value."
-  @spec saved_already?(Phoenix.LiveView.Socket.t(), struct()) :: boolean()
-  def saved_already?(
-        %{assigns: %{entry: entry} = assigns},
-        %{possibly_saved: true, address: ["blocks", field, uid]} = edit
-      ) do
-    rows = Map.get(entry, block_assoc(entry.__struct__, field))
+  @doc """
+  The edits of `draft` that have nothing the entry doesn't have as it is saved, and the
+  rest: a save stored them and ended before it could say so, or a colleague has saved the
+  same. Those of a working copy are over its revision, and only a save says so of them.
+  What was kept apart from what is there, which can be unsaved, has to be there too.
+  """
+  @spec split_saved(Phoenix.LiveView.Socket.t(), struct()) :: {[struct()], [struct()]}
+  def split_saved(%{assigns: %{entry: %{id: id}}}, %{review_only: review_only?, edits: edits})
+      when is_nil(id) or review_only?,
+      do: {[], edits}
 
-    entry.id != nil and assigns[:blocks_ready?] == true and is_list(rows) and
-      BlockField.Recovery.restore(%{uid => edit.value}, rows, Ops.from_entry_blocks(rows)) == {[], []}
+  def split_saved(socket, %{copy_id: copy, edits: edits, payload: payload} = draft) do
+    looked_at = if copy, do: Enum.filter(edits, & &1.possibly_saved), else: edits
+    saved = saved_blocks(socket, looked_at) ++ UnsavedRows.saved(socket, looked_at, payload)
+    saved = Enum.filter(looked_at, &(&1.address in saved or field_saved?(socket, &1)))
+    saved = if apart?(draft), do: here(socket, saved, payload), else: saved
+    {saved, edits -- saved}
   end
 
-  def saved_already?(%{assigns: %{entry: %{id: id} = entry}}, %{possibly_saved: true, address: address} = edit)
-      when not is_nil(id) do
+  @doc "Whether the draft is of what was kept apart from the entry (`Drafts.keep_apart/2`)."
+  @spec apart?(struct()) :: boolean()
+  def apart?(draft), do: match?(%{payload: %{"apart" => true}}, draft)
+
+  # What of `edits` the entry has as this form has it, with everybody's unsaved work
+  defp here(socket, edits, payload) do
+    in_rows = UnsavedRows.here(socket, edits, payload)
+
+    in_blocks =
+      for {field, values, rows} <- block_work(socket, edits),
+          %{} = state <- [SharedText.block_state(socket, String.to_existing_atom(field))],
+          uid <- Map.keys(values) -- Map.keys(BlockField.Recovery.left_of(values, rows, state, nil)),
+          do: ["blocks", field, uid]
+
+    Enum.filter(edits, fn
+      %{address: [kind | _] = address} when kind in ["rows", "blocks"] -> address in in_rows or address in in_blocks
+      edit -> SharedText.holds?(socket, edit.address, edited_value(edit))
+    end)
+  end
+
+  # The draft can have it as its input did, a toggle's as a text
+  defp field_saved?(%{assigns: %{entry: entry}}, %{address: address} = edit) do
     case saved_value(entry, address) do
-      {:ok, saved} -> Recovery.checksum(saved) == Recovery.checksum(edited_value(edit))
-      :error -> false
+      {:ok, saved} ->
+        value = edited_value(edit)
+        Recovery.checksum(saved) == Recovery.checksum(value) or TypedInput.shows?(saved, value)
+
+      :error ->
+        false
     end
   end
 
-  def saved_already?(_socket, _edit), do: false
+  defp saved_blocks(socket, edits) do
+    for {field, values, rows} <- block_work(socket, edits),
+        uid <- BlockField.Recovery.saved(values, rows),
+        do: ["blocks", field, uid]
+  end
+
+  # All of a field's at once: a block can be in one that another edit is of
+  defp block_work(%{assigns: %{entry: %schema{} = entry} = assigns}, edits) do
+    for {field, edits} <- edits |> Enum.filter(&(hd(&1.address) == "blocks")) |> Enum.group_by(&Enum.at(&1.address, 1)),
+        assigns[:blocks_ready?] == true,
+        rows = Map.get(entry, block_assoc(schema, field)),
+        is_list(rows),
+        do: {field, for(%{address: ["blocks", _field, uid], value: value} <- edits, into: %{}, do: {uid, value}), rows}
+  end
 
   defp edited_value(%{address: [field], value: value}), do: value[field]
   defp edited_value(%{address: [field, language], value: value}), do: (value[field] || %{})[language]
@@ -168,8 +222,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   ## Beside the saved entry
 
   @doc """
-  The offer beside `entry`, the entry as it is saved now. What was typed where a
-  colleague's change stays is beside that change, as the form has it.
+  The offer beside `entry`, the entry as it is saved now. What was kept apart from what
+  is there is beside that, as the form has it.
   """
   @spec review(Phoenix.LiveView.Socket.t(), t(), struct()) :: {:ok, %{offer: t(), preview: list()}} | :error
   def review(%{assigns: assigns}, %{kind: :copy} = offer, entry) do
@@ -213,7 +267,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   end
 
   # What the offer is compared with, and where the rows of that are read
-  defp beside(%{assigns: assigns} = socket, %{over?: true} = offer, entry, fields) do
+  defp beside(%{assigns: assigns} = socket, %{apart?: true} = offer, entry, fields) do
     %{schema: schema, form_blueprint: blueprint, current_user: user, form: form} = assigns
     saved = Drafts.saved_payload(schema, blueprint, entry, user)
 
@@ -232,7 +286,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   end
 
   defp block_state(socket, offer, %{__struct__: schema} = entry, field) do
-    unsaved = if offer.over?, do: SharedText.block_state(socket, String.to_existing_atom(field))
+    unsaved = if offer.apart?, do: SharedText.block_state(socket, String.to_existing_atom(field))
     unsaved || schema |> block_rows(entry, field) |> elem(0) |> Ops.from_entry_blocks()
   end
 

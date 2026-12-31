@@ -896,6 +896,11 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   (`Settlement.complete/1`) is stored beside the one there was, never over it, and the form says
   that its work is not kept. Work whose block, or the parent it was put
   in, is gone from the rows is a conflict of the rebase, and comes back as a kept copy (above).
+- **What is as it is saved is no work** (`BlockField.Recovery.work/5`): a value that is set back,
+  a list in its old order, a block between its old neighbours. Others see it as any edit; it is
+  only nothing to store. `LateWork` asks for it all the same (`set_back: true`): where a colleague
+  has something else by then, it is what this editor meant. When offers are looked at,
+  `DraftOffer.split_saved/2` takes out of a draft what the entry has by now.
 - **What goes in one account's draft is told leaf by leaf** (`BlockField.Recovery`), never by
   the op or the block it is in: nothing else may decide what of the unsaved work somebody gets to
   see. What is somebody else's comes along only where the account's own needs it: what says which
@@ -935,14 +940,18 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `{:update, ...}`, a child's too, whose other fields merge) replaces the
   stored one and the diff's. A meta value left empty, or a
   toggle left unchecked (`"false"`), where the entry or field is missing or
-  blank is no change, in the form before the event or the stale one a
-  `replace_form` replaced; it is one when it is the event's `_target`. Within a
-  second of a `replace_form` the event can carry the browser's old values for what that
-  change touched: `@replaced` keeps the form before AND the one that replaced it, and a
-  leaf is dropped only where the two differ and the event sets it back to the old value
-  — never drop a field the remote change did not touch (a backspace, a toggle set back),
-  nor the event's own `_target` field (`assign_block_form/3`'s `target:`), which is a
-  deliberate change even when it restores the old value.
+  blank is no change, but where it is the event's `_target`.
+- **An event changes what its editor changed, however late it comes**: the form posts every
+  input of the block, and the page can still have what an input it doesn't name showed before
+  (`BlockField.Behind`). Every form the page didn't post, a `replace_form` or an
+  `assign_block_form/3` without `target:`, notes what each input it changes showed: prints, by
+  the names rows have through a save, the latest 100 for each. An input that has one of those
+  is left out of the op (`Ops.field_op/5` answers `{:behind, op}`), as is a list in an order it
+  had. The named input is always its editor's, a list's when its `sort_…_ids` or `drop_…_ids`
+  is named, so the rows of a list have their sort input marked `data-sort-input`. The block's
+  own form took what was left out: the field shows it from the store again (`"page_behind"`).
+  An op says which form it was made in (`form_number`), and one from before the latest has the
+  block shown again too. Neither goes by the time.
   A field op made while its rows were new names them by uid; the reducer
   matches uid- and id-named items through `rel_ids`, so both land on one row. `{:update,
   ...}` remains only for forms that cannot be compared. Last arrival wins per field. The

@@ -416,13 +416,22 @@ defmodule Brando.EditSession.Flush do
 
   # What an account has no work at now, and had before this session. A form that
   # was there brought what is left of it, so what a save went through with is
-  # saved.
+  # saved, and what they have set back is not what they had before.
   defp saved?(session, account, address) do
     %{state: state, came: came} = session.recovery
 
     Recovery.saved?(session.text, account, address) or
-      (MapSet.member?(came, account) and Recovery.taken?(state, account, address))
+      (MapSet.member?(came, account) and
+         (Recovery.taken?(state, account, address) or set_back?(session, account, address)))
   end
+
+  defp set_back?(session, account, ["blocks", name, uid]) do
+    Enum.any?(session.data.fields, fn {field, %{state: state}} ->
+      to_string(field) == name and BlockField.Recovery.changed_by?(state, uid, account)
+    end)
+  end
+
+  defp set_back?(session, account, address), do: Recovery.changed_by?(session.text, account, address)
 
   # The task gets a copy of what its function names, so not the session
   defp run(session, work, covers) do
@@ -708,7 +717,11 @@ defmodule Brando.EditSession.Flush do
     for {field, %{state: state, base: base}} <- session.data.fields, reduce: entry do
       work ->
         streams = fn uid -> Map.get(session.recovery.streams, {field, uid}, %{}) end
-        blocks = BlockField.Recovery.work(field, state, base, Map.get(session.recovery.saved, field, %{}), streams)
+
+        saved = Map.get(session.recovery.saved, field, %{})
+        # What the entry has is something else than what the revision of a working copy had
+        opts = [streams: streams, set_back: session.recovery.copy != nil]
+        blocks = BlockField.Recovery.work(field, state, base, saved, opts)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end
   end

@@ -222,8 +222,10 @@ defmodule BrandoAdmin.Components.Form.Block do
     block_cs = get_block_changeset(changeset, belongs_to)
 
     socket
-    |> assign(:replaced, {socket.assigns[:form], form, System.monotonic_time(:millisecond)})
+    |> note_behind(form)
     |> assign(:form, form)
+    |> assign(:caught_up, nil)
+    |> assign(:form_number, msg[:form_number])
     |> refresh_translated_preview()
     |> assign_selected_identifiers()
     |> assign_hidden_block_fields()
@@ -882,7 +884,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   # belong to them and other changes in the batch reach them directly.
   defp replace_children(socket, _block_cs, %{cascade?: false}), do: socket
 
-  defp replace_children(socket, block_cs, _msg) do
+  defp replace_children(socket, block_cs, msg) do
     %{current_user_id: current_user_id, id: id} = socket.assigns
 
     children =
@@ -899,7 +901,8 @@ defmodule BrandoAdmin.Components.Form.Block do
       send_update(__MODULE__,
         id: "#{id}-child-#{child_uid}",
         event: "replace_form",
-        form: child_form
+        form: child_form,
+        form_number: msg[:form_number]
       )
     end
 
@@ -955,14 +958,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     relation = if is_tuple(var_key), do: :table_rows, else: :vars
 
     with true <- block && is_list(Changeset.get_change(block, relation, Map.fetch!(block.data, relation))),
-         {updated, path} <- put_var_change(block, var_key, data_key, data_value) do
+         %Changeset{} = updated <- put_var_change(block, var_key, data_key, data_value) do
       changeset = update_block_changeset(changeset, updated, belongs_to)
-
-      # A pick or removal can deliberately restore the value from before
-      # replace_form. Only the media input at its current position is targeted.
-      prefix = if belongs_to == :root, do: ~w(entry_block block), else: ~w(child_block)
-      target = if data_key != :identifier, do: prefix ++ path
-      assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to), target: target)
+      assign_block_form(socket, build_form_from_changeset(changeset, uid, belongs_to))
     else
       _ -> socket
     end
@@ -972,10 +970,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     rows = TableRows.entries(block)
 
     with {index, _key} <- TableRows.find(rows, row_key),
-         {row, path} <- put_var_change(Enum.at(rows, index), %{key: var_key, index: nil}, field, value) do
-      updated = List.replace_at(rows, index, row)
-      {Changeset.put_assoc(block, :table_rows, updated), ["table_rows", to_string(index) | path]}
-    end
+         %Changeset{} = row <- put_var_change(Enum.at(rows, index), %{key: var_key, index: nil}, field, value),
+         do: Changeset.put_assoc(block, :table_rows, List.replace_at(rows, index, row))
   end
 
   defp put_var_change(owner, %{key: var_key, index: position}, data_key, data_value) do
@@ -992,8 +988,7 @@ defmodule BrandoAdmin.Components.Form.Block do
         else: Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
 
     if index do
-      updated = List.update_at(vars, index, &put_var_value(&1, data_key, data_value))
-      {Changeset.put_assoc(owner, :vars, updated), ["vars", to_string(index), to_string(data_key)]}
+      Changeset.put_assoc(owner, :vars, List.update_at(vars, index, &put_var_value(&1, data_key, data_value)))
     end
   end
 
@@ -2161,62 +2156,72 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   What reaches the edit session is the fields the event changed
   (`Ops.field_op/5`), so someone working in another field of the block
-  keeps their change. `target:` is the input a `validate_block` event
-  names (`_target`), and `stamp:` which input of the page it was.
+  keeps their change.
+
+  A form the page posted (`validate_block`) comes with `target:`, the input
+  the event names (`_target`), empty when that is nobody's edit, and `stamp:`, which
+  input of the page it was.
+  Any other is one the page has yet to draw.
+
+  Where the page was behind in what it posted, the form has that until the block field
+  sends another, and `:caught_up` is what the block has. The next event is compared with
+  that: an editor can have set an input to what the page was behind with.
   """
   def assign_block_form(socket, form, opts \\ []) do
-    op = form_op(socket, form, opts[:target])
+    target = opts[:target]
+    {op, caught_up} = form_op(socket.assigns, form, target)
 
     op =
-      if opts[:target] && BrandoAdmin.Components.Form.SharedText.active?(socket),
+      if target && BrandoAdmin.Components.Form.SharedText.active?(socket),
         do: Ops.validation(op),
         else: op
 
     socket
+    |> then(&if(target, do: &1, else: note_behind(&1, form)))
     |> assign(:form, form)
+    |> assign(:caught_up, caught_up)
     |> refresh_translated_preview()
     |> assign_hidden_block_fields()
     |> watch_carried_var_videos()
-    |> emit_block_op(op, opts[:stamp])
+    |> emit_block_op(op, stamp: opts[:stamp], behind?: caught_up != nil)
     |> assign_unused_collections()
   end
 
-  # How long after another editor's change replaced this block's form an
-  # event can still carry the values the browser showed before it.
-  @stale_ms 1_000
+  # The op, and what the block has with it when the form has something else
+  defp form_op(%{form: %{source: %Changeset{} = shown}} = assigns, form, target) do
+    caught_up = assigns[:caught_up]
 
-  defp form_op(socket, form, target) do
-    uid = socket.assigns.uid
+    edit =
+      if target,
+        do: Ops.field_op(caught_up || shown, form.source, assigns.uid, assigns[:behind], target),
+        else: Ops.field_op(shown, form.source, assigns.uid)
 
-    with %{source: %Changeset{} = before} <- socket.assigns[:form],
-         {:ok, op} <- Ops.field_op(before, form.source, uid, replaced(socket), target) do
-      op
-    else
-      _ -> {:update, uid, Ops.block_diff_params(form.source)}
+    case edit do
+      {:behind, op, now} -> {op, now}
+      {:ok, op} when is_nil(target) and caught_up != nil -> {op, Ops.put_fields(caught_up, op)}
+      {:ok, op} -> {op, nil}
+      :error -> whole_op(assigns, form)
     end
   end
 
-  # The form before the last replace and the one that replaced it: the
-  # fields where they differ are the ones the other editor's change touched.
-  defp replaced(socket) do
-    case socket.assigns[:replaced] do
-      {%{source: %Changeset{} = stale}, %{source: %Changeset{} = replacing}, at} ->
-        if System.monotonic_time(:millisecond) - at < @stale_ms, do: {stale, replacing}
+  defp form_op(assigns, form, _target), do: whole_op(assigns, form)
 
-      _ ->
-        nil
-    end
-  end
+  defp whole_op(assigns, form), do: {{:update, assigns.uid, Ops.block_diff_params(form.source)}, nil}
+
+  # What the page goes on showing until it has drawn `form` (`BlockField.Behind`)
+  defp note_behind(%{assigns: %{form: %{source: %Changeset{} = shown}} = assigns} = socket, form),
+    do: assign(socket, :behind, Ops.note_behind(assigns[:behind], shown, form.source))
+
+  defp note_behind(socket, _form), do: socket
 
   @doc """
-  Send a block op to the owning BlockField's reducer (see `Ops.apply_op/2`).
-
+  Send a block op to the owning BlockField's reducer (see `Ops.apply_op/2`),
+  with the number of the form it was made in.
   """
-  def emit_block_op(socket, op, stamp \\ nil)
-  def emit_block_op(socket, nil, _stamp), do: socket
-
-  def emit_block_op(socket, op, stamp),
-    do: send_to_block_field(socket, %{event: "block_op", op: op, stamp: stamp})
+  def emit_block_op(%{assigns: assigns} = socket, op, opts \\ []) do
+    message = %{event: "block_op", uid: assigns.uid, op: op, form_number: assigns[:form_number]}
+    if op || opts[:behind?], do: send_to_block_field(socket, Enum.into(opts, message)), else: socket
+  end
 
   @doc """
   Sends `message` to the block field this block is in.
@@ -3245,8 +3250,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     Changeset.put_change(block_changeset, :data, Map.put(data_map, :gallery_object_overrides, updated_overrides))
   end
 
+  # One that has been processed is the image that was there, read anew
   defp replace_gallery_object(obj, media_type, id_field, old_media_id, new_media, current_user) do
-    if Map.get(obj, id_field) == old_media_id do
+    if Map.get(obj, id_field) == old_media_id and old_media_id != new_media.id do
       %{creator_id: current_user.id, uid: GalleryObject.name(obj)}
       |> put_media_fields(media_type, new_media.id, new_media)
     else

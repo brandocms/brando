@@ -59,6 +59,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
       |> Component.assign(:entry_blocks, saved)
       |> Component.assign(:seed_forms, seed_forms)
       |> Component.assign(:block_ops, ops)
+      |> Component.assign(:form_numbers, %{})
 
     {:ok, socket} = BlockField.update(%{event: "reload_all_blocks", scope: :changed}, socket)
     {reseeded(), socket}

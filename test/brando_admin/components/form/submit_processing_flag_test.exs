@@ -45,6 +45,7 @@ defmodule BrandoAdmin.Components.Form.SubmitProcessingFlagTest do
     |> Component.assign(:entry, ctx.page)
     |> Component.assign(:entry_id, ctx.page.id)
     |> Component.assign(:copy, nil)
+    |> Component.assign(:draft, nil)
     |> Component.assign(:current_user, ctx.user)
     |> Component.assign(:form_blueprint, Brando.Pages.Page.__form__(:default))
     |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.page)))

@@ -11,7 +11,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, with_call_timeout: 2]
+  import Brando.EditSessionRejoin, only: [await_joined: 2, hold_session: 1, kill_session: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.Test.EntryPlaces
 
@@ -69,6 +70,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
   end
 
   defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+  defp loose(view), do: view |> element("[data-testid=loose-rows]") |> render()
 
   defp restore(view) do
     view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
@@ -83,6 +85,36 @@ defmodule BrandoAdmin.EntryPlacesTest do
     edits = for draft <- drafts(c[who]), edit <- draft.edits, do: edit.value
     edits = inspect(edits, limit: :infinity, printable_limit: :infinity)
     for place <- lists(), not String.contains?(edits, inspect(text.(place))), do: place
+  end
+
+  # Each event of a block whose page is behind has it drawn again, with the live preview
+  test "a page that shows what there is is behind in nothing", c do
+    {a, b} = editors(c)
+    for place <- lists(), do: type(b, place, 1, "two by Bob")
+    move(b, :block, 2, 0)
+    for place <- lists(), do: await(fn -> "two by Bob" in shown(a, [place])[place] end)
+
+    for step <- [fn -> settle(a) end, fn -> save(b) end], step.() do
+      for view <- [a, b], "#entry_block_form-" <> uid = form <- block_forms(view) do
+        params = view |> render() |> form_params(form)
+        view |> element(form) |> render_change(Map.put(params, "_target", ~w(entry_block block description)))
+        assert {uid, behind_in(view, uid)} == {uid, nil}
+      end
+    end
+  end
+
+  defp block_forms(view) do
+    for id <- view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^=entry_block_form-]", "id"),
+        do: "#" <> id
+  end
+
+  defp behind_in(view, uid) do
+    {components, _, _} = :sys.get_state(view.pid).components
+
+    Enum.find_value(components, fn
+      {_cid, {BrandoAdmin.Components.Form.Block, _id, %{uid: ^uid} = assigns, _, _}} -> assigns[:caught_up]
+      _ -> nil
+    end)
   end
 
   describe "an editor whose page hasn't drawn a colleague's change yet" do
@@ -126,14 +158,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
       html = render(b)
       change.()
       await(fn -> shown(a, [place]) == shown(b, [place]) end)
-      right_after(b, place)
       event.(html)
       await(fn -> shown(a, [place]) == shown(b, [place]) end)
     end
 
-    # Known: a block takes what an event has of its other inputs for its editor's, but
-    # for what the latest change to the block changed less than a second ago
-    # (`Block.replaced/1`)
     test "leaves what they have typed twice since", c do
       {a, b} = editors(c)
 
@@ -144,9 +172,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         type(b, place, 2, "three by Bob", html)
       end
 
-      expected = everywhere(["twice by Ann", "two", "three by Bob"])
-      known = ["one", "two", "three by Bob"]
-      agree([a, b], but(expected, %{cell: known, block_picture: known}))
+      agree([a, b], everywhere(["twice by Ann", "two", "three by Bob"]))
 
       # In the other inputs of one block
       html = render(b)
@@ -154,10 +180,26 @@ defmodule BrandoAdmin.EntryPlacesTest do
       await(fn -> shown(a, [:block]) == shown(b, [:block]) end)
       type(b, :text, 1, "<p>Bob</p>", html)
 
-      agree(
-        [a, b],
-        but(%{block: ["twice by Ann", "twice by Ann", "three by Bob"]}, %{block: ["twice by Ann", "two", "three by Bob"]})
-      )
+      agree([a, b], %{block: ["twice by Ann", "twice by Ann", "three by Bob"]})
+    end
+
+    test "drags or takes out another, and leaves what they have typed twice since", c do
+      {a, b} = editors(c)
+
+      for place <- lists() do
+        html = render(b)
+        for time <- ~w(once twice), do: type(a, place, 0, "#{time} by Ann")
+        await(fn -> shown(a, [place]) == shown(b, [place]) end)
+        move(b, place, 2, 0, html)
+        await(fn -> hd(shown(a, [place])[place]) == "three" end)
+
+        html = render(b)
+        for time <- ~w(thrice last), do: type(a, place, 1, "#{time} by Ann")
+        await(fn -> shown(a, [place]) == shown(b, [place]) end)
+        take_out(b, place, 2, html)
+      end
+
+      agree([a, b], everywhere(["three", "last by Ann"]))
     end
   end
 
@@ -235,7 +277,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
       saved(c, everywhere(["one", "three", by("Ann"), by("Bob")]))
     end
 
-    # The rows of an entry come back as text to copy, those of a block as rows
+    # Known: a row of the entry's that its editor had added, and that was never stored,
+    # comes back as text to copy. In a block it is a row again.
     test "leaves out what a colleague has taken out, and gives it back when it is asked for", c do
       {a, b} = editors(c)
       for place <- lists(), do: add(c, a, place, "new " <> by("Ann", place))
@@ -248,12 +291,15 @@ defmodule BrandoAdmin.EntryPlacesTest do
       a = back(c, :ann, html)
       agree([a], everywhere([by("Ann"), "two", "three"]))
       assert not_kept(c, :ann, &("new " <> by("Ann", &1))) == []
-      loose = a |> element("[data-testid=loose-rows]") |> render()
-      for place <- [:item, :quote, :picture], do: assert(loose =~ "new #{place} by Ann")
+      to_copy? = fn -> for place <- [:item, :quote, :picture], do: assert(loose(a) =~ "new #{place} by Ann") end
+      to_copy?.()
 
       restore(a)
+      to_copy?.()
       in_blocks = Map.new([:cell, :block_picture, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
       agree([a], Map.merge(everywhere([by("Ann"), "two", "three"]), in_blocks))
+      # Nobody types who has put a picture in
+      refute loose(a) =~ "Creator"
     end
 
     for ended? <- [false, true], saved? <- [false, true] do
@@ -264,7 +310,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         html = leave(a)
         if c.ended, do: ended(c, [b])
         b = if c.ended, do: open(c, :bob), else: b
-        for place <- places(), do: type(b, place, 0, by("Bob", place))
+        for place <- places(), text <- ["first", by("Bob", place)], do: type(b, place, 0, text)
         if c.saved, do: save(b)
         a = back(c, :ann, html)
         agree([a, b], everywhere([by("Bob"), "two", "three"], by("Bob")))
@@ -299,8 +345,6 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
-    # Known: the drag of a row of the entry's that was added is made again with the row,
-    # and stays on offer besides
     test "has nothing on offer when all of it is there again", c do
       a = open(c, :ann)
       for place <- places(), do: type(a, place, 0, by("Ann", place))
@@ -312,15 +356,42 @@ defmodule BrandoAdmin.EntryPlacesTest do
       a = back(c, :ann, html)
       agree([a], everywhere(["new", by("Ann"), "three"], by("Ann")))
 
-      assert offered?(a)
-      drafts = for draft <- drafts(c.ann), do: Enum.sort(Enum.map(draft.edits, & &1.address))
-
-      assert [["rows", "order", "items"], ["rows", "order", "photos" | _], ["rows", "order", "quotes"]] =
-               Enum.min_by(drafts, &length/1)
-
+      refute offered?(a)
+      assert [_] = drafts(c.ann)
       save(a)
       saved(c, everywhere(["new", by("Ann"), "three"], by("Ann")))
     end
+  end
+
+  # The next session goes on from the drafts of the one that died, and hears what its
+  # editors had done since.
+  #
+  # Known: a block that its editor had put in and takes out is offered. A title is still
+  # saved for a picture that is gone, as above.
+  test "what an editor takes back as the session dies is not offered again", c do
+    a = open(c, :ann)
+    for place <- lists(), do: type(a, place, 0, by("Ann", place))
+    for place <- lists(), do: add(c, a, place, "new")
+    assert not_kept(c, :ann, by("Ann")) == []
+    hold_session(c.article)
+
+    with_call_timeout(50, fn ->
+      for place <- lists(), do: type(a, place, 0, "one")
+      for place <- lists(), do: take_out(a, place, 3)
+    end)
+
+    kill_session(c.article)
+    await_joined(a, c.article)
+    agree([a], everywhere(~w(one two three)))
+    leave(a)
+    assert not_kept(c, :ann, by("Ann")) == lists()
+
+    known =
+      for draft <- drafts(c.ann),
+          edit <- draft.edits,
+          do: Enum.take(edit.address, 2) ++ [is_map_key(edit.value, "inserted")]
+
+    assert Enum.sort(known) == [["blocks", "blocks", false], ["blocks", "blocks", true]]
   end
 
   describe "what an editor's offered work puts back" do
@@ -343,7 +414,6 @@ defmodule BrandoAdmin.EntryPlacesTest do
       refute offered?(a)
     end
 
-    # Known: a block counts what is set back as a change
     test "is nothing for what they, or a colleague, have set back to what is stored", c do
       {a, b} = editors(c)
       for place <- places(), do: type(a, place, 0, by("Ann", place))
@@ -353,10 +423,26 @@ defmodule BrandoAdmin.EntryPlacesTest do
       for place <- lists(), do: type(a, place, 2, "three")
       ended(c, [a, b])
 
-      for who <- [:ann, :bob] do
-        assert Enum.uniq(for draft <- drafts(c[who]), edit <- draft.edits, do: hd(edit.address)) == ["blocks"]
-        assert offered?(open(c, who))
-      end
+      for who <- [:ann, :bob], do: assert(drafts(c[who]) == [])
+    end
+
+    test "is not offered once somebody has saved the same", c do
+      a = open(c, :ann)
+      for place <- places(), do: type(a, place, 0, "alike")
+      for place <- lists(), do: take_out(a, place, 1)
+      ended(c, [a])
+      a = open(c, :ann)
+      assert offered?(a)
+      ended(c, [a])
+
+      b = open(c, :bob)
+      for place <- places(), do: type(b, place, 0, "alike")
+      for place <- lists(), do: take_out(b, place, 1)
+      save(b)
+      ended(c, [b])
+      assert drafts(c.ann) != []
+      refute offered?(open(c, :ann))
+      assert drafts(c.ann) == []
     end
   end
 
@@ -376,6 +462,36 @@ defmodule BrandoAdmin.EntryPlacesTest do
       assert drafts(c.ann) == []
       refute offered?(open(c, :ann))
     end
+
+    # What each had is stored as a draft, and nobody has said that it is saved
+    test "leaves nothing on offer when the server stops right after it", c do
+      {a, b} = editors(c)
+      for place <- places(), do: type(a, place, 0, by("Ann", place))
+      for place <- lists(), do: type(b, place, 2, by("Bob", place))
+      for place <- lists(), do: take_out(b, place, 1)
+      for place <- lists(), do: add(c, a, place, "new")
+      for place <- lists(), do: move(a, place, 2, 0)
+      expected = everywhere(["new", by("Ann"), by("Bob")], by("Ann"))
+      agree([a, b], expected)
+      flush_all()
+
+      test = self()
+      after_save(a, fn _entry, _user -> tap(:ok, fn _ -> hold(test) end) end)
+      push_save(a, "article_form", %{"stay" => true})
+      assert_push_event(a, "b:submit", %{token: token}, 5_000)
+      spawn(fn -> push_save(a, "article_form", %{"token" => token}) end)
+      assert_receive {:written, _writer}, 5_000
+      Process.exit(session(c), :kill)
+      for view <- [a, b], do: kill_live(view)
+      await(fn -> session(c) == nil end)
+
+      saved(c, expected)
+      assert drafts(c.ann) != []
+      for who <- [:ann, :bob], do: refute(offered?(settled(open(c, who))))
+      for who <- [:ann, :bob], do: assert(drafts(c[who]) == [])
+    end
+
+    defp settled(view), do: tap(view, &settle/1)
 
     test "leaves to be saved what the site's code drops, everybody's", c do
       {a, b} = editors(c)

@@ -1168,7 +1168,7 @@ defmodule BrandoAdmin.Components.Form do
   # A heavy entry loaded with a custom query: its fields went out with the
   # previous render, so they are on screen while the block tree renders.
   def update(%{action: :render_blocks}, socket) do
-    {:ok, socket |> assign(:blocks_ready?, true) |> Preview.resume()}
+    {:ok, socket |> assign(:blocks_ready?, true) |> Preview.resume() |> Drafts.joined()}
   end
 
   # `run_load/3` on a sandboxed E2E server: the load runs here, in the
@@ -5632,7 +5632,7 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
 
   def handle_event("draft_open", _, socket) do
-    case socket.assigns.draft.offers do
+    case Drafts.offered(socket.assigns.draft) do
       [offer | _] -> {:noreply, Drafts.review(socket, offer.id)}
       [] -> {:noreply, socket}
     end

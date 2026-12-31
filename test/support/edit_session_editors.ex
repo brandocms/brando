@@ -5,8 +5,9 @@ defmodule Brando.EditSessionEditors do
   the other editor to catch up.
   """
 
-  import ExUnit.Assertions, only: [flunk: 1]
-  import Phoenix.LiveViewTest, only: [element: 2, render: 1, render_change: 2]
+  import Brando.LiveCase, only: [cid_of: 2]
+  import ExUnit.Assertions
+  import Phoenix.LiveViewTest
 
   alias Brando.EditSession
   alias Brando.Pages.Page
@@ -83,6 +84,24 @@ defmodule Brando.EditSessionEditors do
 
     params = if stamp, do: Map.put(params, "__entry_operation", stamp), else: params
     view |> element(selector) |> render_change(params)
+  end
+
+  @doc "Types `text` at the start of a block's shared text, whose input the form has at `path`."
+  def type_shared(view, form, path, text) do
+    typed = shared_edit(view, form, path, text)
+    view |> with_target(cid_of(view, form)) |> render_hook("shared_text", typed)
+    assert_reply(view, %{ok: true})
+  end
+
+  @doc "What `type_shared/4` sends, once the field is bound."
+  def shared_edit(view, form, path, text) do
+    view |> with_target(cid_of(view, form)) |> render_hook("shared_text", %{path: path, bind: true})
+    assert_reply(view, %{name: name, snapshot: snapshot})
+    doc = Yex.Doc.new()
+    :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+    vector = Yex.encode_state_vector!(doc)
+    Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, text)
+    %{"path" => path, "name" => name, "update" => doc |> Yex.encode_state_as_update!(vector) |> Base.encode64()}
   end
 
   @doc "The text a view shows in a block."
