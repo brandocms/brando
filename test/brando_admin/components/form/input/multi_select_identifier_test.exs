@@ -87,6 +87,31 @@ defmodule BrandoAdmin.Components.Form.Input.MultiSelectIdentifierTest do
     refute_received {:identifier, _}
   end
 
+  test "a closed field holds what it shows, and an open one all its options" do
+    choice = fn id, title -> %Choice{id: id, title: title} end
+    provider = fn _, _ -> Process.get(:choices) end
+    props = %{id: "multi", field: var_field(["1"]), opts: [options: provider]}
+    Process.put(:choices, [choice.(1, "One"), choice.(2, "Two")])
+    {:ok, socket} = MultiSelect.update(props, mount())
+    assert %{input_options: nil, shown_options: %{"1" => %{label: "One", entry: nil}} = shown} = socket.assigns
+    assert map_size(shown) == 1
+
+    # Something else to pick from was saved, or something else in the entry it shows
+    Process.put(:choices, [%{choice.(1, "One") | value: "changed"}, choice.(2, "Second")])
+    {:ok, socket} = MultiSelect.update(%{action: :force_refresh_options}, put_in(socket.assigns.__changed__, %{}))
+    assert socket.assigns.__changed__ == %{}
+
+    # Another editor picks one it hasn't shown
+    {:ok, socket} = MultiSelect.update(%{props | field: var_field(["1", "2"])}, socket)
+    assert html(socket) =~ "One, Second"
+
+    {:ok, socket} = MultiSelect.update(Map.put(props, :open, true), socket)
+    assert Enum.map(socket.assigns.input_options, & &1.label) == ["One", "Second"]
+    {:noreply, socket} = MultiSelect.handle_event("toggle_modal", %{}, socket)
+    assert %{open: false, input_options: nil} = socket.assigns
+    assert html(socket) =~ "One"
+  end
+
   test "a preset names its unselected entries before the picker opens" do
     options = [%Choice{id: 1, title: "Bold"}, %{label: "Italic", value: 2}]
     preset = %{key: "basic", label: "Basic", values: ["1", "2"]}

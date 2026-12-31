@@ -23,6 +23,7 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Fieldset
+  alias BrandoAdmin.Components.Form.Input.OptionReads
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Changeset
 
@@ -99,6 +100,8 @@ defmodule BrandoAdmin.Components.Form.Input.CreateEntry do
 
     case apply(context, :"create_#{singular}", [changeset, user]) do
       {:ok, entry} ->
+        OptionReads.forget()
+
         {:ok, entry,
          socket
          |> close()

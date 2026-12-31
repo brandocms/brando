@@ -540,29 +540,20 @@ defmodule Brando.EditSession.Entry do
   def confirmation(held, {:verified, versions, _}, entry, written_at) do
     at = written_at || System.unique_integer([:positive, :monotonic])
 
-    notice =
-      for {key, %{operation: op, version: version} = field} <- held,
-          versions[key] in [version, {:private, op}],
-          into: %{} do
-        authors = Map.put(field[:contributors] || %{}, op.author_id, field.order)
-        marker = Map.take(field, [:operation, :order, :sequences, :version | @rows])
-        marker = Map.merge(marker, %{pending?: false, observed: at, settled: maxima(field[:settled], authors)})
+    for {key, %{operation: op, version: version} = field} <- held,
+        versions[key] in [version, {:private, op}],
+        into: %{} do
+      authors = Map.put(field[:contributors] || %{}, op.author_id, field.order)
+      marker = Map.take(field, [:operation, :order, :sequences, :version | @rows])
+      marker = Map.merge(marker, %{pending?: false, observed: at, settled: maxima(field[:settled], authors)})
 
-        if versions[key] == version,
-          do: {key, Map.put(marker, :fingerprint, Brando.Drafts.checksum(Text.stored(entry, key)))},
-          else: {key, retire(marker)}
-      end
-
-    receipts =
-      for {key, %{pending?: true, version: version, operation: op}} <- held,
-          versions[key] == version,
-          into: %{},
-          do: {key, op}
-
-    {receipts, notice}
+      if versions[key] == version,
+        do: {key, Map.put(marker, :fingerprint, Brando.Drafts.checksum(Text.stored(entry, key)))},
+        else: {key, retire(marker)}
+    end
   end
 
-  def confirmation(_, _, _, _), do: {%{}, %{}}
+  def confirmation(_, _, _, _), do: %{}
 
   # A row gets its id, and a list its keys, after the write was collected.
   # An editor who knows the row by its key alone learns the id from the notice.
