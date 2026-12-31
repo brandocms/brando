@@ -271,6 +271,26 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     end
   end
 
+  # The proposal writes the pictures as new rows while the image editor is open
+  for {pictures, shown, told?} <- [
+        {~w(c a b), [c: "", d: "0", b: "1"], false},
+        {~w(b c), [b: "1", c: ""], true}
+      ] do
+    @tag album: "ab", pictures: pictures, shown: shown, told?: told?
+    test "a copy from the image editor finds its picture after a proposal, #{pictures}", c do
+      {a, b} = editors(c)
+      hook(a, c, "open_image_editor", %{"image_id" => to_string(image(c, "a").id), "index" => 0})
+      reply = copy_reply(a, image(c, "d"))
+      pictures = for letter <- c.pictures, do: {:image, image(c, letter).id}
+      propose(c, %SetBlockMedia{target: {Page, c.page.id}, block_uid: c.uid, ref: :it, asset: {:gallery, pictures}})
+      await(fn -> length(shown(a, c)) == length(pictures) and Enum.any?(shown(a, c), &(elem(&1, 0) == :c)) end)
+      reply.()
+      for view <- [a, b], do: await(fn -> shown(view, c) == c.shown end)
+      if c.told?, do: assert_push_event(a, "b:toast", %{message: "The copy is in the library." <> _})
+      ends_with(c, a, c.shown)
+    end
+  end
+
   # Sent before the browser drew the change
   @tag album: "abaa"
   test "a caption whose picture a colleague took out is refused, and says so", c do

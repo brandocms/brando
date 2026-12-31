@@ -899,11 +899,11 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       socket = block_socket(ctx.repeated_block, ctx.user)
       [_first, second] = ctx.repeated_objects
       image_id = ctx.repeated_image.id
-      target = %{gallery_object_id: second.id, placement: {:image, to_string(image_id), 1}}
+      name = "g#{second.id}"
 
       {:ok, socket} =
         Block.update(
-          %{event: "update_ref_data", ref_name: "gallery", replace_gallery_image: {image_id, ctx.copy, target}},
+          %{event: "update_ref_data", ref_name: "gallery", replace_gallery_image: {image_id, ctx.copy, name}},
           socket
         )
 
@@ -912,23 +912,6 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       # The image is now held once, so neither override needs a placement
       assert placed_titles(socket) ==
                Enum.sort([{to_string(image_id), nil, "First"}, {to_string(ctx.copy.id), nil, "Second"}])
-    end
-
-    test "an object not saved yet is found by its placement", ctx do
-      socket = block_socket(ctx.repeated_block, ctx.user)
-      image_id = ctx.repeated_image.id
-      target = %{gallery_object_id: nil, placement: {:image, to_string(image_id), 0}}
-
-      {:ok, socket} =
-        Block.update(
-          %{event: "update_ref_data", ref_name: "gallery", replace_gallery_image: {image_id, ctx.copy, target}},
-          socket
-        )
-
-      assert resulting_media(socket) == [{:image, ctx.copy.id}, {:image, image_id}]
-
-      assert placed_titles(socket) ==
-               Enum.sort([{to_string(ctx.copy.id), nil, "First"}, {to_string(image_id), nil, "Second"}])
     end
 
     test "the editor opens for the placement it was opened from, and the copy goes back to it", ctx do
@@ -948,8 +931,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert assigns.action == :set_edit_image_from_block
       assert assigns.old_image_id == image_id
       target = assigns.gallery_object
-      assert %{gallery_object_id: id, placement: {:image, _, 1}} = target
-      assert id == second.id
+      assert target == "g#{second.id}"
 
       {:ok, socket} =
         GalleryBlock.update(
@@ -970,7 +952,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
     # the object the editor was opened from.
     test "the form hands the copy back with the object it was made for", ctx do
       [_first, second] = ctx.repeated_objects
-      target = %{gallery_object_id: second.id, placement: {:image, to_string(ctx.repeated_image.id), 1}}
+      target = "g#{second.id}"
 
       {:ok, socket} =
         BrandoAdmin.Components.Form.update(
