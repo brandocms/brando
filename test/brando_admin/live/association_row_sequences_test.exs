@@ -173,14 +173,21 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
   defp stored_labels(entry), do: Enum.map(stored(entry).stops, & &1.label)
 
   # Both editors, one who opens the entry now, the stored entry once it is
-  # saved, and one who opens it after that
+  # saved, and once another editor has saved after that, and one who opens it then
   defp ends_with(c, views, labels, saver \\ nil) do
     third = open(c.conns.third, c.entry)
     for view <- [third | views], do: await(fn -> labels(view) == labels end)
-    save(saver || hd(views))
-    assert stored_labels(c.entry) == labels
-    assert Enum.map(stored(c.entry).stops, & &1.sequence) == Enum.to_list(0..(length(labels) - 1)//1)
+    saver = saver || hd(views)
+    save(saver)
+    assert %{stops: stops} = stored(c.entry)
+    assert Enum.map(stops, & &1.label) == labels
+    assert Enum.map(stops, & &1.sequence) == Enum.to_list(0..(length(labels) - 1)//1)
     for view <- [third | views], do: await(fn -> labels(view) == labels end)
+    other = Enum.find(views ++ [third], &(&1 != saver))
+    change(other, ["title"], "Saved after")
+    save(other)
+    assert %{title: "Saved after", stops: again} = stored(c.entry)
+    assert Enum.map(again, &{&1.id, &1.label, &1.sequence}) == Enum.map(stops, &{&1.id, &1.label, &1.sequence})
     assert labels(open(c.conns.third, c.entry)) == labels
   end
 
