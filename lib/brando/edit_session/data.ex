@@ -223,6 +223,7 @@ defmodule Brando.EditSession.Data do
       log: [],
       marks: %{},
       seqs: %{},
+      written: 0,
       begun?: not Ops.pristine?(state, base),
       began: %{seen: [], known: []}
     }
@@ -285,6 +286,10 @@ defmodule Brando.EditSession.Data do
       _ -> 0
     end
   end
+
+  @doc "Whether rows were written that `field` is built on since it was at `rev`."
+  @spec written_since?(t(), field(), non_neg_integer()) :: boolean()
+  def written_since?(%__MODULE__{} = data, field, rev), do: Map.fetch!(data.fields, field).written > rev
 
   @doc """
   Apply one op to `field`. On success the revision moves on by one and the
@@ -396,7 +401,8 @@ defmodule Brando.EditSession.Data do
         kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
         state = Ops.keep_rel_ids(state, kept)
         new_base = Ops.keep_rel_ids(new_base, Map.keys(state.rel_ids), rows: :all)
-        entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: entry.rev + 1})
+        rev = entry.rev + 1
+        entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: rev, written: rev})
         {:ok, put_field(data, field, entry), conflicts}
     end
   end

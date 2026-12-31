@@ -347,6 +347,20 @@ defmodule Brando.EditSession do
     do: GenServer.cast(session, {:op, self(), field, op, seq, stamp})
 
   @doc """
+  Submits `ops`, each with its `seq`, as one, if `field` is still as the caller has
+  compared them with: at `rev` in `epoch`, with its own ops up to now. Otherwise
+  nothing of them is taken, and the answer is what there is, as a rebase says it
+  (`:reason` is `:saved` when rows were written since).
+  """
+  @spec submit_late(pid(), term(), {integer(), non_neg_integer()}, [{Ops.op(), non_neg_integer()}], map() | nil) ::
+          :ok | {:stale, map()} | {:error, term()}
+  def submit_late(session, field, {_epoch, _rev} = at, ops, stamp \\ nil) do
+    GenServer.call(session, {:late, self(), field, at, ops, stamp})
+  catch
+    :exit, _ -> {:error, :no_session}
+  end
+
+  @doc """
   What the saved rows of `field` have where the caller has changed them
   (`BlockField.Recovery.saved_parts/2`), sent before the op that does.
   """
@@ -820,6 +834,24 @@ defmodule Brando.EditSession do
     end
   end
 
+  def handle_call({:late, pid, field, {epoch, rev}, ops, stamp}, _from, %{data: data} = session) do
+    cond do
+      Data.state(data, field) == nil ->
+        {:reply, {:error, :unknown_field}, session}
+
+      {data.epoch, Data.rev(data, field)} != {epoch, rev} ->
+        written? = data.epoch != epoch or Data.written_since?(data, field, rev)
+        {:reply, {:stale, state_message(session, field, nil, if(written?, do: :saved, else: :joined))}, session}
+
+      true ->
+        {:reply, :ok,
+         Enum.reduce(ops, session, fn {op, seq}, session ->
+           {:noreply, session} = handle_cast({:op, pid, field, op, seq, stamp}, session)
+           session
+         end)}
+    end
+  end
+
   def handle_call({:rebase, pid, field, base, mode, opts}, _from, session) do
     mode =
       case mode do
@@ -1165,11 +1197,15 @@ defmodule Brando.EditSession do
   # joiner carried work onto it. `seqs` tells each replica which of its
   # pending ops the state already holds. `worked` are the blocks somebody had
   # unsaved work in, for the ones asked to bring theirs back.
-  defp broadcast_state(session, field, origin, reason, conflicts, rescues \\ [], worked \\ nil) do
-    data = session.data
+  defp broadcast_state(session, field, origin, reason, conflicts, rescues \\ [], worked \\ MapSet.new()) do
+    message = state_message(session, field, origin, reason)
+    broadcast(session, field, %{message | conflicts: conflicts, rescues: rescues, worked: worked || MapSet.new()})
+  end
+
+  defp state_message(%{data: data}, field, origin, reason) do
     entry = Map.fetch!(data.fields, field)
 
-    broadcast(session, field, %{
+    %{
       kind: :rebase,
       epoch: data.epoch,
       rev: entry.rev,
@@ -1181,10 +1217,10 @@ defmodule Brando.EditSession do
       seqs: entry.seqs,
       origin: origin,
       reason: reason,
-      conflicts: conflicts,
-      rescues: rescues,
-      worked: worked || MapSet.new()
-    })
+      conflicts: [],
+      rescues: [],
+      worked: MapSet.new()
+    }
   end
 
   ## Rescues

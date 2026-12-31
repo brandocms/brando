@@ -145,6 +145,56 @@ defmodule Brando.EditSessionTest do
     end
   end
 
+  describe "ops that were compared with a revision (`submit_late/5`)" do
+    setup do
+      ref = new_ref()
+      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
+      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+      {:ok, ref: ref, session: info.session, at: &{info.epoch, &1}}
+    end
+
+    defp anchor(value), do: {:update, "a", %{"block" => %{"anchor" => value}}}
+
+    test "are taken together while the field is at that", c do
+      EditSession.submit(c.session, @field, {:move, "b", 0}, 1)
+      ops = [{anchor("late"), 2}, {{:move, "b", 1}, 3}]
+      assert EditSession.submit_late(c.session, @field, c.at.(1), ops) == :ok
+
+      me = self()
+      for n <- 1..3, do: assert_receive({:edit_session, @field, %{kind: :op, rev: ^n, origin: {^me, ^n}}})
+      assert {%{order: ["a", "b"], diffs: %{"a" => %{"block" => %{"anchor" => "late"}}}}, 3} = session_state(c.ref)
+    end
+
+    test "are answered with what there is otherwise, and nothing of them is there", c do
+      EditSession.submit(c.session, @field, anchor("Bob"), 1)
+      ops = [{anchor("late"), 2}, {{:move, "b", 0}, 3}]
+      assert {:stale, message} = EditSession.submit_late(c.session, @field, c.at.(0), ops)
+      assert %{kind: :rebase, reason: :joined, rev: 1, state: %{order: ["a", "b"]} = state} = message
+      assert state.diffs["a"] == %{"block" => %{"anchor" => "Bob"}}
+      assert {^state, 1} = session_state(c.ref)
+
+      # A save writes rows, which are to be read again
+      {:ok, _} = EditSession.fetch(c.session, @field, purpose: :save)
+      {:ok, %{rev: 2}} = EditSession.rebase(c.session, @field, rows(), :own_save)
+      assert {:stale, %{reason: :saved, rev: 2}} = EditSession.submit_late(c.session, @field, c.at.(1), ops)
+      assert EditSession.submit_late(c.session, @field, c.at.(2), ops) == :ok
+    end
+
+    test "are not taken by another session, one that is gone, or for a field it doesn't have", c do
+      ops = [{anchor("late"), 1}]
+      assert {:stale, %{rev: 0}} = EditSession.submit_late(c.session, @field, {-1, 0}, ops)
+      assert {:error, :unknown_field} = EditSession.submit_late(c.session, :other, c.at.(0), ops)
+      Process.exit(c.session, :kill)
+      await_gone(c.session)
+      assert {:error, :no_session} = EditSession.submit_late(c.session, @field, c.at.(0), ops)
+    end
+
+    defp await_gone(pid) do
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, _, _, _}
+    end
+  end
+
   describe "two editors" do
     test "concurrent inserts at the same place converge on the session's order" do
       ref = new_ref()
