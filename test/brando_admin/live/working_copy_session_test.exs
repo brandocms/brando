@@ -231,6 +231,43 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert %{items: [%{label: "By Ann"}]} = Repo.preload(Repo.reload!(c.article), :items)
   end
 
+  # What an editor did in the copy is saved, and nobody's unsaved work in the entry
+  for typed? <- [true, false] do
+    test "a row that a copy's save added is gone with a revision that hasn't it, typed in the copy #{typed?}", c do
+      without = revision!(c.article, c.ann)
+      item = Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, label: "In the revision", sequence: 0})
+      number = revision!(c.article, c.ann)
+      Repo.delete!(item)
+      for view <- [c.a, c.b], do: kill_live(view)
+      b = open(c.bob_conn, c.article)
+      a = c.conn |> open(c.article) |> open_revision(number)
+      path = ~w(article items 0 label)
+      # Without a row the list is an empty text
+      label = fn view ->
+        with %{"0" => row} <- form_params(render(view), "#article_form_form")["article"]["items"], do: row["label"]
+      end
+
+      items = fn -> for %{label: label} <- Repo.preload(Repo.reload!(c.article), :items).items, do: label end
+
+      if unquote(typed?) do
+        params = a |> render() |> form_params("#article_form_form") |> put_in(path, "By Ann") |> Map.put("_target", path)
+        a |> element("#article_form_form") |> render_change(with_operation(params, a))
+      end
+
+      save(a)
+      shown = if unquote(typed?), do: "By Ann", else: "In the revision"
+      assert items.() == [shown]
+      for view <- [a, b], do: await(fn -> label.(view) == shown end)
+
+      drawer(a, "activate_revision", %{"value" => without})
+      await(fn -> items.() == [] end)
+      for view <- [a, b], do: await(fn -> label.(view) in [nil, ""] end)
+      type(a, "three", "<p>Since</p>")
+      save(a)
+      assert items.() == []
+    end
+  end
+
   # It is written, and its form's callback runs: nobody has heard of it yet
   test "nor one whose save isn't announced when the copy is saved", c do
     c = opened(c)

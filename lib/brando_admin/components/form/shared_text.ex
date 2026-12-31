@@ -324,16 +324,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   # What the form has open goes by the names of its rows, so which stored row
   # each added one is goes along. So do a creation's outstanding edits, with
   # their original identities. What a copy's save left is in its draft, a row it
-  # didn't store too.
+  # didn't store too, and what it did store is no copy's work any more
+  # (`EditSession.Text.chosen?/1`).
   defp held(%{ref: ref} = member, %{saved_ref: ref} = old) do
     added = Map.filter(old.operations, fn {_, held} -> held[:row_id] != nil end)
 
     if old.copy,
-      do: visible(member, Map.reject(added, fn {_, held} -> held.pending? end)),
+      do: visible(member, for({key, held} <- added, not held.pending?, into: %{}, do: {key, of_entry(held)})),
       else: visible(member, Map.merge(added, private_edits(old)))
   end
 
   defp held(_, _), do: %{}
+
+  defp of_entry(%{operation: %{} = operation} = held), do: %{held | operation: Map.delete(operation, :copy?)}
+  defp of_entry(held), do: held
 
   defp new_member(socket, entry) do
     bound? = is_nil(socket.assigns[:private_session]) and Brando.config(:collaborative_text) == true
