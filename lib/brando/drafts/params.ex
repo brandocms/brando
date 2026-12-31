@@ -52,7 +52,7 @@ defmodule Brando.Drafts.Params do
   # A picture stored without a name is as it was before pictures had one: an
   # entry's fingerprint is of its snapshot (`Brando.Content.Transfer`)
   defp left_out(%mod{} = value) do
-    unnamed = if mod == Brando.Galleries.GalleryObject and is_nil(value.uid), do: [:uid], else: []
+    unnamed = if mod == Brando.Galleries.GalleryObject and is_nil(Map.get(value, :uid)), do: [:uid], else: []
     mod.__schema__(:redact_fields) ++ unnamed
   end
 
