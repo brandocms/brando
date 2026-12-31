@@ -339,11 +339,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     assert var["options"] |> Enum.map(& &1["value"]) |> Enum.sort() == ~w(100 25 50 75)
   end
 
-  test "gallery objects are named by their image or video, before and after a save" do
-    before = [%{"image_id" => 1, "sequence" => 0}]
-    saved = [%{"id" => 9, "image_id" => 1, "sequence" => 0}]
-    mine = before ++ [%{"image_id" => 2, "sequence" => 1}]
-    theirs = saved ++ [%{"image_id" => 3, "sequence" => 1}]
+  test "pictures have one name, before and after a save" do
+    before = [%{"uid" => "one", "image_id" => 1, "sequence" => 0}]
+    saved = [%{"id" => 9, "uid" => "one", "image_id" => 1, "sequence" => 0}]
+    mine = before ++ [%{"uid" => "two", "image_id" => 2, "sequence" => 1}]
+    theirs = saved ++ [%{"uid" => "three", "image_id" => 3, "sequence" => 1}]
 
     merged = Ops.merge_list(before, mine, theirs, "gallery_objects")
     assert Enum.map(merged, & &1["image_id"]) |> Enum.sort() == [1, 2, 3]
@@ -375,7 +375,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
         ])
 
       {:ok, op} = Ops.field_op(before, now, "g")
-      assert {:set_field, "g", [{:at, "gallery_objects", {"id", 2}, _}, {:map, "config", _}, "caption"], _, nil} = op
+      assert {:set_field, "g", [{:at, "gallery_objects", {"uid", "g2"}, _}, {:map, "config", _}, "caption"], _, nil} = op
       {:ok, state} = Ops.apply_op(Ops.new(["g"]), op)
 
       assert [%{"id" => 1}, %{"id" => 2, "config" => %{"caption" => "second, edited"}}] =
@@ -383,34 +383,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     end
 
     test "another editor's second copy of an image is kept beside mine" do
-      before = [%{"id" => 1, "image_id" => 5}]
-      mine = before ++ [%{"image_id" => 7}]
-      theirs = before ++ [%{"image_id" => 5, "config" => %{"caption" => "their copy"}}]
+      before = [%{"id" => 1, "uid" => "g1", "image_id" => 5}]
+      mine = %{"uid" => "mine", "image_id" => 5}
+      theirs = %{"uid" => "theirs", "image_id" => 5, "config" => %{"caption" => "their copy"}}
 
-      assert Ops.merge_list(before, mine, theirs, "gallery_objects") == [
-               %{"id" => 1, "image_id" => 5},
-               %{"image_id" => 5, "config" => %{"caption" => "their copy"}},
-               %{"image_id" => 7}
-             ]
+      assert Ops.merge_list(before, before ++ [mine], before ++ [theirs], "gallery_objects") ==
+               before ++ [theirs, mine]
     end
 
     test "two that aren't saved go as a change, which others can add to and take one out of" do
       before = Changeset.change(%Brando.Galleries.Gallery{id: 9, gallery_objects: []})
 
-      now =
-        Changeset.put_assoc(before, :gallery_objects, [
-          %Brando.Galleries.GalleryObject{image_id: 5, sequence: 0},
-          %Brando.Galleries.GalleryObject{image_id: 5, sequence: 1}
-        ])
+      picked = fn uids ->
+        objects = for uid <- uids, do: %Brando.Galleries.GalleryObject{uid: uid, image_id: 5}
+        Ops.field_op(before, Changeset.put_assoc(before, :gallery_objects, objects), "g")
+      end
 
-      assert {:ok, {:set_field, "g", ["gallery_objects"], {:list, [], [_, _] = twice}, nil}} =
-               Ops.field_op(before, now, "g")
+      assert {:ok, {:set_field, "g", ["gallery_objects"], {:list, [], [_, _] = twice}, nil}} = picked.(~w(one two))
+      theirs = twice ++ [%{"uid" => "three", "image_id" => 7}]
+      names = fn list -> Enum.map(list, & &1["uid"]) end
+      assert names.(Ops.merge_list(twice, tl(twice), theirs, "gallery_objects")) == ~w(two three)
+      assert names.(Ops.merge_list(twice, theirs, tl(twice), "gallery_objects")) == ~w(two three)
 
-      theirs = twice ++ [%{"image_id" => 7}]
-      images = fn list -> list |> Enum.map(& &1["image_id"]) |> Enum.sort() end
-      assert images.(Ops.merge_list(twice, tl(twice), theirs, "gallery_objects")) == [5, 7]
-      assert images.(Ops.merge_list(twice, theirs, tl(twice), "gallery_objects")) == [5, 7]
-      refute Enum.any?(Ops.merge_list(twice, theirs, twice, "gallery_objects"), &is_map_key(&1, "uid"))
+      # A site's own code can put in pictures without a name: the list is one value
+      assert {:ok, {:set_field, "g", ["gallery_objects"], [_, _], nil}} = picked.([nil, nil])
     end
   end
 

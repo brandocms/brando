@@ -5,6 +5,7 @@ defmodule Brando.Content.TransferTest do
   alias Brando.Content.{Block, Transfer}
   alias Brando.Content.Transfer.{Catalog, Receipt}
   alias Brando.{Factory, Repo}
+  alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.Test.RecoveryDrafts
   alias Brando.Utils
@@ -760,7 +761,9 @@ defmodule Brando.Content.TransferTest do
       |> Brando.Galleries.Gallery.changeset(
         %{
           "config_target" => "default",
-          "gallery_objects" => [%{"image_id" => image.id, "config" => %{"caption" => "Gallery placement"}}]
+          "gallery_objects" => [
+            %{"uid" => "here", "image_id" => image.id, "config" => %{"caption" => "Gallery placement"}}
+          ]
         },
         c.user
       )
@@ -830,6 +833,8 @@ defmodule Brando.Content.TransferTest do
     assert ref.gallery_id != gallery.id
     [copied_object] = ref.gallery.gallery_objects
     assert copied_object.image_id != image.id
+    # Its name is one of this installation's
+    assert {copied_object.uid, GalleryObject.name(copied_object)} == {nil, "g#{copied_object.id}"}
 
     assert %Brando.Images.Focal{x: 20, y: 40, mode: :position} =
              Repo.get!(Brando.Images.Image, copied_object.image_id).focal

@@ -34,6 +34,7 @@ defmodule Brando.Content.Proposals.UndoTest do
   alias Brando.Content.Var
   alias Brando.Drafts.Params
   alias Brando.EntryDocument
+  alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
   alias Brando.Repo
@@ -117,6 +118,12 @@ defmodule Brando.Content.Proposals.UndoTest do
   defp stored(schema, id, user), do: schema |> Catalog.load!(id, user) |> Params.snapshot() |> without_ids()
 
   @row_ids ~w(id block_id parent_id table_row_id gallery_id breadcrumbs)
+  # A picture is known by its name, whichever row it is
+  defp without_ids(%{"gallery_objects" => pictures} = gallery) when is_list(pictures) do
+    pictures = for picture <- pictures, do: picture |> Map.put("uid", GalleryObject.name(picture)) |> without_ids()
+    gallery |> Map.delete("gallery_objects") |> without_ids() |> Map.put("gallery_objects", pictures)
+  end
+
   defp without_ids(map) when is_map(map),
     do: for({key, value} <- map, key not in @row_ids, into: %{}, do: {key, without_ids(value)})
 

@@ -15,6 +15,7 @@ defmodule Brando.Content.BlockContent do
 
   alias Brando.Content
   alias Brando.Content.RefGuard
+  alias Brando.Galleries.GalleryObject
   alias Ecto.Changeset
 
   @media_kinds %{image: "picture", video: "video", gallery: "gallery", file: "file"}
@@ -78,7 +79,9 @@ defmodule Brando.Content.BlockContent do
   end
 
   # A gallery's objects are replaced in order; a ref or var without a gallery
-  # gets a new one, as the editor does when the first item is picked.
+  # gets a new one, as the editor does when the first item is picked. A picture
+  # that stays keeps its name (`GalleryObject.name/1`), by which an open editor
+  # knows it and its caption. Of one that is there twice, the first is the first.
   defp put_gallery(changeset, items, config_target, user) do
     objects =
       items
@@ -87,12 +90,29 @@ defmodule Brando.Content.BlockContent do
 
     case Changeset.get_field(changeset, :gallery) do
       %Brando.Galleries.Gallery{} = gallery ->
+        objects = keep_names(objects, gallery.gallery_objects)
         gallery = gallery |> Changeset.change() |> Changeset.put_assoc(:gallery_objects, objects)
         Changeset.put_assoc(changeset, :gallery, gallery)
 
       _ ->
         Changeset.put_assoc(changeset, :gallery, %{config_target: config_target, gallery_objects: objects})
     end
+  end
+
+  defp keep_names(objects, saved) do
+    media = &{Map.get(&1, :image_id), Map.get(&1, :video_id)}
+    # An earlier operation can have put in some that are not saved
+    named = saved |> Enum.sort_by(& &1.sequence) |> Enum.filter(&(&1.id || &1.uid))
+
+    {objects, _left} =
+      Enum.map_reduce(objects, named, fn object, named ->
+        case Enum.find(named, &(media.(&1) == media.(object))) do
+          nil -> {object, named}
+          saved -> {Map.put(object, :uid, GalleryObject.name(saved)), List.delete(named, saved)}
+        end
+      end)
+
+    objects
   end
 
   # The field a ref's content lives in, by ref type. A ref without one, or

@@ -47,9 +47,10 @@ defmodule Brando.StoredVersionsTest do
     Stored.insert_revision!(Article, Stored.article_id(), 0, Stored.read("plain.etf"))
     assert {:ok, {_, {0, article}}} = Revisions.get_revision(Article, Stored.article_id(), 0)
 
-    # As the entry is loaded, the records it refers to included
+    # As the entry is loaded, the records it refers to included, and without the
+    # field that a picture has got since
     {:ok, loaded} = Translations.load_entry(Article, Stored.article_id())
-    assert article == loaded
+    assert article == Stored.map_pictures(loaded, &Map.delete(&1, :uid))
 
     own = Article.__schema__(:associations) -- [:entry_blocks, :entry_notes, :photos]
     assert Transfer.entry_fingerprint?(Map.drop(article, own), c.digests["revision"])

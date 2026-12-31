@@ -8,6 +8,8 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     plural: "gallery_object_overrides",
     gettext_module: Brando.Gettext
 
+  alias Brando.Galleries.GalleryObject
+
   @primary_key false
   data_layer :embedded
   identifier false
@@ -16,7 +18,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   attributes do
     # Names the override in the edit session (`BlockField.Ops`), so two
     # editors' changes to it meet however the gallery was reordered meanwhile;
-    # see `object_uid/1`. Not a key: the media and `placement` are.
+    # see `unique_uid/2`. Not a key: the media and `placement` are.
     attribute :uid, :string
     attribute :object_id, :string, required: true
     attribute :object_type, :enum, values: [:image, :video], required: true
@@ -169,27 +171,16 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   end
 
   @doc """
-  The `uid` for a new override of a gallery object: `g` and the object's id,
-  or the media's type and id when the object is not saved yet (a gallery adds
-  each media once, so no two unsaved objects share one). The same gallery
-  object gives the same uid in each editor's browser, so two editors opening
-  a gallery stored without uids name its overrides alike.
+  The `uid` for a new override of the gallery's `object`: the picture's name
+  (`GalleryObject.name/1`), so that two editors opening a gallery stored without
+  uids name its overrides alike. One of a picture without a name goes by the image or
+  video. It is made unique among `taken`, a set of uids, by a numbered suffix.
 
   The uid stays with its override when the object moves, is copied or has its
   media replaced. It only has to be unique within the gallery's overrides.
   """
-  def object_uid(%{id: id}) when is_integer(id), do: "g#{id}"
-  def object_uid(%{image_id: id}) when not is_nil(id), do: "image-#{id}"
-  def object_uid(%{video_id: id}) when not is_nil(id), do: "video-#{id}"
-  def object_uid(_object), do: nil
-
-  @doc """
-  `object_uid/1` for `object`, made unique among `taken` (a set of uids) by a
-  numbered suffix: an override keeps its uid when its media is replaced, so a
-  media added again afterwards would otherwise get the same one.
-  """
   def unique_uid(object, taken) do
-    case object_uid(object) do
+    case GalleryObject.name(object) || media_name(object) do
       nil ->
         nil
 
@@ -198,6 +189,13 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
         |> Stream.concat(Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{base}-#{&1}"))
         |> Enum.find(&(not MapSet.member?(taken, &1)))
     end
+  end
+
+  defp media_name(object) do
+    Enum.find_value([image: :image_id, video: :video_id], fn {type, key} ->
+      id = Map.get(object, key) || Map.get(object, to_string(key))
+      if id not in [nil, ""], do: "#{type}-#{id}"
+    end)
   end
 
   @doc """
@@ -209,33 +207,65 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   def uid(_), do: nil
 
   @doc """
-  The overrides in `new` as `old` has them: `old` was stored before overrides
-  had uids, and gets those of `new`. One stored for every placement of a media
-  is in it once for each.
+  The params of a gallery ref, with a uid for each of its overrides. One that was
+  stored before they had any has its picture's name, as the gallery's
+  form gives it, and one stored for every placement of a media is there for each.
   """
-  def named_as(old, new) do
-    index = index(old)
-
-    for override <- new,
-        {type, id} <- [media_key(override)],
-        was = lookup(index, type, id, placement(override)),
-        do: Map.put(was, "uid", uid(override))
+  @spec name_overrides(map()) :: map()
+  def name_overrides(%{"data" => %{"data" => %{"gallery_object_overrides" => [_ | _] = overrides}}} = ref) do
+    if Enum.all?(overrides, &named?/1),
+      do: ref,
+      else: put_in(ref, ["data", "data", "gallery_object_overrides"], named(overrides, gallery_objects(ref)))
   end
 
-  @doc """
-  The params `overrides` with the uids the form gives those that were stored before
-  they had one: those of the gallery's `objects` they are for.
-  """
-  def with_uids(overrides, objects) do
-    for override <- overrides do
-      {type, id} = media_key(override) || {nil, nil}
-      object = Enum.find(objects, %{}, &(to_string(&1["#{type || :image}_id"]) == id))
-      media = if type == :video, do: %{video_id: id}, else: %{image_id: id}
+  def name_overrides(ref), do: ref
 
-      if uid(override) in [nil, ""],
-        do: Map.put(override, "uid", object_uid(Map.put(media, :id, object["id"]))),
-        else: override
+  defp named?(override), do: uid(override) not in [nil, ""]
+
+  defp gallery_objects(%{"gallery" => %{"gallery_objects" => objects}}) when is_list(objects), do: objects
+  defp gallery_objects(_ref), do: []
+
+  defp named(overrides, objects) do
+    placed = objects |> Enum.zip(objects |> Enum.map(&param_media_key/1) |> placements())
+    taken = overrides |> Enum.filter(&named?/1) |> MapSet.new(&uid/1)
+
+    {overrides, _taken} =
+      Enum.flat_map_reduce(overrides, taken, fn override, taken ->
+        if named?(override),
+          do: {[override], taken},
+          else: override |> placed_at(placed) |> Enum.map_reduce(taken, &put_object_uid/2)
+      end)
+
+    overrides
+  end
+
+  # The override at each object it is for, or for its media when that isn't there.
+  # A media held once has the one for its first placement (`lookup/4`).
+  defp placed_at(override, placed) do
+    objects =
+      for {object, {type, id, placement}} <- placed,
+          for_media?(override, type, id) and placement(override) in [nil, placement || 0],
+          do: {override |> of_type(type) |> Map.put("placement", placement), object}
+
+    case objects do
+      [] -> [{of_type(override, :image), override |> media_key() |> media_object()}]
+      [{placed, object}] -> [{%{placed | "placement" => override["placement"]}, object}]
+      _ -> objects
     end
+  end
+
+  # One from before a gallery had videos doesn't say what it is for. With a uid it
+  # must: only the fields of one that somebody has removed lack it (`partial?/1`).
+  defp of_type(override, type),
+    do: if(override["object_type"] in [nil, ""], do: Map.put(override, "object_type", type), else: override)
+
+  defp media_object({:video, id}), do: %{"video_id" => id}
+  defp media_object({_type, id}), do: %{"image_id" => id}
+  defp media_object(nil), do: %{}
+
+  defp put_object_uid({override, object}, taken) do
+    uid = unique_uid(object, taken)
+    {Map.put(override, "uid", uid), MapSet.put(taken, uid)}
   end
 
   @doc """
@@ -369,8 +399,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   is dropped. And when one editor reorders a repeated image's copies while
   another removes one, an override can be left with a placement its copy no
   longer has. An override whose uid names one of the gallery's objects
-  (`object_uid/1`: the gallery's own, not one copied from another gallery)
-  takes that object's placement. The others close the gap the removed copy
+  (`GalleryObject.name/1`) takes that object's placement. The others close the gap the removed copy
   left, when there is one for each copy still there.
   """
   def settle(%{"data" => %{"data" => %{"gallery_object_overrides" => overrides}}} = params)
@@ -419,12 +448,12 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   defp place_by_uid(overrides, objects) do
     keys = objects |> Enum.map(&param_media_key/1) |> placements()
 
-    # A uid two objects give (two unsaved copies of one media) names neither
+    # A uid two objects give names neither
     by_uid =
       objects
       |> Enum.zip(keys)
       |> Enum.flat_map(fn
-        {object, {_type, _id, _placement} = key} -> object |> param_object_uid() |> List.wrap() |> Enum.map(&{&1, key})
+        {object, {_type, _id, _placement} = key} -> object |> GalleryObject.name() |> List.wrap() |> Enum.map(&{&1, key})
         _ -> []
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -463,24 +492,6 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
 
     if moves == %{}, do: overrides, else: move_overrides(overrides, moves)
   end
-
-  defp param_object_uid(%{} = object) do
-    id = object["id"]
-
-    if present_id?(id) do
-      case Integer.parse(to_string(id)) do
-        {id, ""} -> object_uid(%{id: id})
-        _ -> nil
-      end
-    else
-      case param_media_key(object) do
-        {type, id} -> "#{type}-#{id}"
-        nil -> nil
-      end
-    end
-  end
-
-  defp param_object_uid(_object), do: nil
 
   @doc """
   Moves overrides with a gallery object whose media is replaced by another

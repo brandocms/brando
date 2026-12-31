@@ -9,6 +9,7 @@ defmodule Brando.Galleries.DuplicateGalleryTest do
 
   alias Brando.Factory
   alias Brando.Galleries
+  alias Brando.Galleries.GalleryObject
 
   setup do
     user = Factory.insert(:random_user)
@@ -59,6 +60,18 @@ defmodule Brando.Galleries.DuplicateGalleryTest do
       # Per-object `config` carries the ref-level overrides (crop, caption).
       # Dropping it on a copy silently loses editing work.
       assert Enum.map(copy.gallery_objects, & &1.config) == [%{}, %{"caption" => "kept"}, %{}]
+    end
+
+    test "a picture has the name in the copy that it has in the original, saved or not", %{user: user} do
+      image = Factory.insert(:image)
+      {gallery, [one, two]} = insert_gallery(user, [{:image_id, image.id, %{}}, {:image_id, image.id, %{}}])
+      two |> Ecto.Changeset.change(uid: "two") |> Brando.Repo.update!()
+
+      assert {:ok, copy} = Galleries.duplicate_gallery(gallery.id, user.id)
+      {:ok, unsaved} = gallery |> Brando.Repo.preload(:gallery_objects, force: true) |> Galleries.unsaved_copy(gallery.id)
+
+      for copy <- [copy, unsaved],
+          do: assert(Enum.map(copy.gallery_objects, &GalleryObject.name/1) == ["g#{one.id}", "two"])
     end
 
     test "the copy's join rows are its own", %{user: user} do

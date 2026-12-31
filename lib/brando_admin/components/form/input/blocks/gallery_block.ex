@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
   import Brando.Utils, only: [loaded_assoc?: 2]
 
+  alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block
@@ -95,13 +96,15 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   end
 
   # The copy replaces the image of the gallery object the editor was opened
-  # from (`gallery_object`, see `open_image_editor`), not every object that
-  # holds it: a gallery may hold one image more than once.
+  # from (`gallery_object`, its name, see `open_image_editor`), not every object
+  # that holds it: a gallery may hold one image more than once. If that is gone,
+  # or shows another image by now, the copy stays in the library.
   def update(%{event: "image_editor_new_copy", new_image: new_image, old_image_id: old_image_id} = params, socket) do
-    case edited_now(socket.assigns, params[:gallery_object]) do
-      :gone -> {:ok, socket}
-      target -> {:ok, put_copy(socket, new_image, old_image_id, target)}
-    end
+    name = params[:gallery_object]
+
+    if name == nil or Enum.any?(socket.assigns[:gallery_objects] || [], &edited?(&1, old_image_id, name)),
+      do: {:ok, put_copy(socket, new_image, old_image_id, name)},
+      else: {:ok, BrandoAdmin.Toast.copy_left(socket)}
   end
 
   # A video uploaded in the picker is added the same way: it is new, so it is
@@ -195,17 +198,15 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     socket |> update(:gallery_objects, &Enum.map(&1 || [], put)) |> watch_processing()
   end
 
-  defp put_copy(socket, new_image, old_image_id, target) do
+  defp put_copy(socket, new_image, old_image_id, name) do
     new_block_data = Block.current_block_data_map(socket.assigns.block)
 
     # Update gallery_objects locally so image_processed can match on the new
     # image_id immediately, even before the propagation cascade completes.
     gallery_objects = socket.assigns[:gallery_objects] || []
 
-    updated_gallery_objects =
-      copied_objects(gallery_objects, socket.assigns[:placements] || [], old_image_id, new_image, target)
-
-    gallery_action = copy_action(old_image_id, new_image, target)
+    updated_gallery_objects = copied_objects(gallery_objects, old_image_id, new_image, name)
+    gallery_action = copy_action(old_image_id, new_image, name)
 
     socket
     |> Block.commit_ref_data([ref_data: new_block_data] ++ [gallery_action])
@@ -214,34 +215,25 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     |> assign(:has_objects?, !Enum.empty?(updated_gallery_objects))
   end
 
-  defp copied_objects(gallery_objects, placements, old_image_id, new_image, target) when not is_nil(old_image_id) do
-    case target && target_index(gallery_objects, placements, target) do
-      nil when not is_nil(target) ->
-        gallery_objects
-
-      nil ->
-        Enum.map(gallery_objects, &replace_object_image(&1, old_image_id, new_image))
-
-      index ->
-        List.update_at(gallery_objects, index, &replace_object_image(&1, old_image_id, new_image))
-    end
-  end
-
   # Adding new image — append a temporary gallery object
-  defp copied_objects(gallery_objects, _placements, nil, new_image, _target),
+  defp copied_objects(gallery_objects, nil, new_image, _name),
     do: gallery_objects ++ [%{image_id: new_image.id, image: new_image, video_id: nil, video: nil}]
 
-  defp copy_action(nil, new_image, _target), do: {:add_gallery_image_id, new_image.id}
-  defp copy_action(old_image_id, new_image, nil), do: {:replace_gallery_image, {old_image_id, new_image}}
-  defp copy_action(old_image_id, new_image, target), do: {:replace_gallery_image, {old_image_id, new_image, target}}
-
-  defp replace_object_image(obj, old_image_id, new_image) do
-    if obj.image_id == old_image_id do
-      obj |> Map.put(:image_id, new_image.id) |> Map.put(:image, new_image)
-    else
-      obj
+  defp copied_objects(gallery_objects, old_image_id, new_image, name) do
+    for object <- gallery_objects do
+      if edited?(object, old_image_id, name),
+        do: Map.merge(object, %{image_id: new_image.id, image: new_image}),
+        else: object
     end
   end
+
+  # One without a name can be any that shows the image
+  defp edited?(object, image_id, name),
+    do: object.image_id == image_id and (name == nil or GalleryObject.name(object) == name)
+
+  defp copy_action(nil, new_image, _name), do: {:add_gallery_image_id, new_image.id}
+  defp copy_action(old_image_id, new_image, nil), do: {:replace_gallery_image, {old_image_id, new_image}}
+  defp copy_action(old_image_id, new_image, name), do: {:replace_gallery_image, {old_image_id, new_image, name}}
 
   defp selected_id(obj) do
     cond do
@@ -578,8 +570,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   end
 
   # `index` is the gallery object's position in the form: the copy the editor
-  # may save goes back to that object (`image_editor_new_copy`), named by its
-  # id, or by its override's uid when it has not been saved yet.
+  # may save goes back to that object (`image_editor_new_copy`), by its name.
   def handle_event("open_image_editor", %{"image_id" => image_id} = params, socket) do
     {:ok, image} = Brando.Images.get_image(image_id)
 
@@ -587,7 +578,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
      Block.push_image_editor_init(socket, image,
        block_target: {__MODULE__, socket.assigns.id},
        old_image_id: image.id,
-       gallery_object: edited_object(socket.assigns, image.id, params["index"])
+       gallery_object: edited_object(socket.assigns[:gallery_objects] || [], image.id, params["index"])
      )}
   end
 
@@ -609,44 +600,19 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   end
 
   # The object at `index` when it holds the image, else the first that does
-  defp edited_object(assigns, image_id, index) do
-    objects = assigns[:gallery_objects] || []
+  defp edited_object(objects, image_id, index) do
     index = parse_index(index)
+    at_index = index && Enum.at(objects, index)
 
-    index =
-      if index && match?(%{image_id: ^image_id}, Enum.at(objects, index)),
-        do: index,
-        else: Enum.find_index(objects, &(&1.image_id == image_id))
-
-    if index do
-      key = Enum.at(assigns[:placements] || [], index)
-      %{gallery_object_id: Map.get(Enum.at(objects, index), :id), placement: key, uid: override_uid(assigns, key)}
-    end
+    if match?(%{image_id: ^image_id}, at_index),
+      do: GalleryObject.name(at_index),
+      else: Enum.find_value(objects, &(&1.image_id == image_id && GalleryObject.name(&1)))
   end
-
-  # The same object as it is placed by now
-  defp edited_now(%{named: named}, %{gallery_object_id: nil, uid: uid} = target) when not is_nil(uid) do
-    case named do
-      %{^uid => key} -> %{target | placement: key}
-      _ -> :gone
-    end
-  end
-
-  defp edited_now(_assigns, target), do: target
-
-  defp override_uid(assigns, key),
-    do: Enum.find_value(assigns[:named] || %{}, fn {uid, placed} -> placed == key && uid end)
 
   defp override_key(override) do
     {type, id} = GalleryObjectOverride.media_key(override)
     {type, id, GalleryObjectOverride.placement(override)}
   end
-
-  defp target_index(gallery_objects, _placements, %{gallery_object_id: id}) when not is_nil(id),
-    do: Enum.find_index(gallery_objects, &(Map.get(&1, :id) == id))
-
-  defp target_index(_gallery_objects, placements, %{placement: placement}),
-    do: Enum.find_index(placements, &(&1 == placement))
 
   defp parse_index(index) when is_integer(index), do: index
 
@@ -761,7 +727,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   #
   # Each override has a `uid` of its own, which names it in the edit session:
   # one stored without (or a copy of one shared by the placements) gets its
-  # object's (`GalleryObjectOverride.object_uid/1`).
+  # picture's name (`GalleryObject.name/1`).
   defp initialize_gallery_overrides(gallery_objects, placements, block_data_cs) do
     stored = Changeset.get_field(block_data_cs, :gallery_object_overrides, [])
     existing_overrides = GalleryObjectOverride.index(stored)
@@ -773,7 +739,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     # an override to the placement of the object its uid names)
     object_uids =
       placed
-      |> Enum.map(fn {{obj, _key}, index} -> {GalleryObjectOverride.object_uid(obj), index} end)
+      |> Enum.map(fn {{obj, _key}, index} -> {GalleryObject.name(obj), index} end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     found =

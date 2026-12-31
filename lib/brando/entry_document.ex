@@ -426,8 +426,16 @@ defmodule Brando.EntryDocument do
 
   defp castable_rows([%_{} | _] = rows, saved), do: Enum.map(rows, &castable_rows(&1, saved))
 
-  defp castable_rows(%schema{} = row, saved),
-    do: if(schema?(schema), do: castable(row, saved_row(row, List.wrap(saved))), else: row)
+  defp castable_rows(%schema{} = row, saved) do
+    saved = saved_row(row, List.wrap(saved))
+
+    cond do
+      not schema?(schema) -> row
+      # A picture whose row is gone comes back under the name it had
+      schema == GalleryObject and saved == nil -> row |> GalleryObject.named() |> castable(nil)
+      true -> castable(row, saved)
+    end
+  end
 
   defp castable_rows(value, _saved), do: value
 
@@ -697,7 +705,7 @@ defmodule Brando.EntryDocument do
   end
 
   # Whether a save gives a record without a `field` one
-  defp given?(schema, :uid), do: trait?(schema, Brando.Trait.EnsureUID)
+  defp given?(schema, :uid), do: schema == GalleryObject or trait?(schema, Brando.Trait.EnsureUID)
   defp given?(schema, :sync_uid), do: schema in [Brando.Content.Block, Brando.Content.TableRow]
   defp given?(_schema, _field), do: false
 

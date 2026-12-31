@@ -2,7 +2,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.Ref
   alias Brando.Content.Var
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
+  alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -727,6 +731,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert [%{"id" => 8, "cols" => "B"}] = rejoin(live, held, old_base).diffs["b"]["block"]["table_rows"]
     end
 
+    # One gallery, whose pictures `a` and `b` are saved
+    for {name, mine, theirs, merged} <- [
+          {"each adds a picture", ~w(a b c), ~w(a b d), ~w(a b d c)},
+          {"one is taken out too", ~w(b c), ~w(a b d), ~w(b d c)},
+          {"the colleague takes one out", ~w(a b c), ~w(b d), ~w(b d c)}
+        ] do
+      @tag lists: [mine, theirs, merged]
+      test "a rejoin keeps the pictures of both, and their captions, when #{name}", %{lists: [mine, theirs, merged]} do
+        gallery = fn names ->
+          pictures = for name <- names, do: %{"id" => %{"a" => 1, "b" => 2}[name], "uid" => name, "image_id" => 5}
+          captions = for name <- names -- ~w(a b), do: %{"uid" => name, "title" => name}
+          data = %{"type" => "gallery", "data" => %{"gallery_object_overrides" => captions}}
+          ref = %{"id" => 1, "uid" => "r", "data" => data, "gallery" => %{"id" => 9, "gallery_objects" => pictures}}
+          {:update, "b", %{"block" => %{"refs" => [ref]}}}
+        end
+
+        [live, held] = for names <- [theirs, mine], do: apply!(base_rows(), gallery.(names))
+        assert %{"block" => %{"refs" => [ref]}} = rejoin(live, held, base_rows()).diffs["b"]
+        assert Enum.map(ref["gallery"]["gallery_objects"], & &1["uid"]) == merged
+        assert ref["data"]["data"]["gallery_object_overrides"] |> Enum.map(& &1["title"]) |> Enum.sort() == ~w(c d)
+      end
+    end
+
     # A recovery copy is cast again, which gives its new table rows fresh
     # sync uids; merged by row, the session's new row and the copy's would
     # be two rows.
@@ -745,31 +772,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert apply!(live, {:carry, copy, base}).diffs["b"]["block"]["table_rows"] == copy_rows
     end
 
-    # Two items named alike in the list as it is could make the merge
-    # anchor one on itself, forever.
-    # A moved block's form has a saved gallery's objects without their ids
+    # All of one image. A picture has no id before a save, nor in a block that moved, and
+    # the id it has is the one it has in the list as it is.
     for {name, before, now, current, merged} <- [
-          {"the current list has the ids", [101, 102, 103], [102, 103], [{1, 101}, {2, 102}, 103], [{2, 102}, 103]},
-          {"the editor has the ids", [{1, 101}, {2, 102}], [{2, 102}], [101, 102, 103], [102, 103]},
-          {"the editor reorders and adds", [101, 102], [102, 101, 103], [{1, 101}, {2, 102}], [{2, 102}, {1, 101}, 103]},
-          {"another editor removed one", [101, 102], [101, 102, 103], [{2, 102}], [{2, 102}, 103]},
-          {"an image is used twice", [{1, 101}, {2, 101}], [{2, 101}], [101, 101, 102], [101, 102]},
-          {"a second use of an image is new", [{1, 101}], [{1, 101}, 101], [{1, 101}], [{1, 101}, 101]},
-          {"both have the ids", [{1, 101}, {2, 101}], [{2, 101}, {1, 101}], [{1, 101}, {2, 101}], [{2, 101}, {1, 101}]}
+          {"the current list has the ids", ~w(a b c), ~w(b c), [{1, "a"}, {2, "b"}, "c"], [{2, "b"}, "c"]},
+          {"the editor has the ids", [{1, "a"}, {2, "b"}], [{2, "b"}], ~w(a b c), ~w(b c)},
+          {"the editor reorders and adds", ~w(a b), ~w(b a c), [{1, "a"}, {2, "b"}], [{2, "b"}, {1, "a"}, "c"]},
+          {"another editor removed one", ~w(a b), ~w(a b c), [{2, "b"}], [{2, "b"}, "c"]},
+          {"both have the ids", [{1, "a"}, {2, "b"}], [{2, "b"}, {1, "a"}], [{1, "a"}, {2, "b"}], [{2, "b"}, {1, "a"}]}
         ] do
       @tag lists: [before, now, current, merged]
-      test "merge_list knows a gallery object with and without its id: #{name}", %{lists: lists} do
+      test "merge_list knows a picture by its name, with and without its id: #{name}", %{lists: lists} do
         [before, now, current, merged] =
           for list <- lists do
             for object <- list do
-              case object do
-                {id, image} -> %{"id" => id, "image_id" => image}
-                image -> %{"id" => nil, "image_id" => image}
-              end
+              {id, name} = if is_binary(object), do: {nil, object}, else: object
+              %{"id" => id, "uid" => name, "image_id" => 5}
             end
           end
 
-        names = fn list -> Enum.map(list, &{&1["id"], &1["image_id"]}) end
+        names = fn list -> Enum.map(list, &{&1["id"], &1["uid"]}) end
         assert names.(Ops.merge_list(before, now, current, "gallery_objects")) == names.(merged)
       end
     end
@@ -783,23 +805,72 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       @tag lists: [[1, 2, 3], now, current, merged]
       test "merge_list leaves out an image another editor removed when #{name}", %{lists: lists} do
         [before, now, current, merged] =
-          for list <- lists, do: Enum.with_index(list, &%{"id" => &1, "image_id" => &1 + 100, "sequence" => &2})
+          for list <- lists,
+              do: Enum.with_index(list, &%{"id" => &1, "uid" => "g#{&1}", "image_id" => &1 + 100, "sequence" => &2})
 
         ids = fn list -> Enum.map(list, & &1["id"]) end
         assert ids.(Ops.merge_list(before, now, current, "gallery_objects")) == ids.(merged)
       end
     end
 
-    # A copy of a block that was stored before captions had names
-    test "merge_list puts a change to a caption in the one there is of its picture, which has no name yet" do
-      caption = &%{"uid" => &1, "object_id" => &2, "object_type" => "image", "title" => &3}
-      unnamed = [caption.(nil, "1", "One"), caption.(nil, "2", "Two")]
-      named = [caption.("g1", "1", "One"), caption.("g2", "2", "Two")]
-      changed = [hd(named), caption.("g2", "2", "By Ann"), caption.("g3", "3", "New")]
-      assert Ops.merge_list(named, changed, unnamed, "gallery_object_overrides") == changed
-      # and when somebody else has added one since
-      theirs = caption.("g4", "4", "By Bob")
-      assert Ops.merge_list(named, changed, unnamed ++ [theirs], "gallery_object_overrides") -- changed == [theirs]
+    # From before a gallery had videos. A working copy is compared with what is saved, as JSON
+    test "a snapshot of a caption that was stored without a name has text alone" do
+      objects = [%GalleryObject{id: 1, image_id: 5}]
+
+      data = %Blocks.GalleryBlock.Data{
+        gallery_object_overrides: [%Blocks.GalleryObjectOverride{object_id: 5, title: "Old"}]
+      }
+
+      ref = %Ref{
+        id: 1,
+        uid: "r",
+        data: %Blocks.GalleryBlock{data: data},
+        gallery: %Gallery{id: 9, gallery_objects: objects}
+      }
+
+      %{"data" => %{"data" => %{"gallery_object_overrides" => [caption]}}} = Ops.snapshot(ref)
+      assert %{"uid" => "g1", "title" => "Old", "object_type" => "image"} = caption
+    end
+
+    # As the gallery's form names them (`GalleryBlock`), whichever editor reads them
+    test "block_params names the captions that were stored without a name by their pictures" do
+      names = fn captions, images ->
+        overrides =
+          for {uid, image, placement} <- captions,
+              do: %Blocks.GalleryObjectOverride{
+                uid: uid,
+                object_id: "#{image}",
+                object_type: :image,
+                placement: placement,
+                title: "Of #{image}"
+              }
+
+        objects = for {id, image} <- images, do: %GalleryObject{id: id, image_id: image}
+        data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{gallery_object_overrides: overrides}}
+
+        gallery = %Gallery{id: 9, gallery_objects: objects}
+        ref = %Ref{uid: "r", data: data, gallery_id: 9, gallery: gallery}
+
+        %{"refs" => [%{"data" => %{"data" => data}}]} = Ops.block_params(%Block{uid: "a", refs: [ref]})
+
+        for caption <- data["gallery_object_overrides"],
+            do: {caption["uid"], caption["object_id"], caption["placement"], caption["title"]}
+      end
+
+      assert names.([{"kept", 1, nil}, {nil, 2, nil}], [{11, 1}, {12, 2}]) ==
+               [{"kept", "1", nil, "Of 1"}, {"g12", "2", nil, "Of 2"}]
+
+      # One stored for every placement of an image is each one's
+      assert names.([{nil, 1, nil}], [{11, 1}, {12, 2}, {13, 1}]) == [{"g11", "1", 0, "Of 1"}, {"g13", "1", 1, "Of 1"}]
+      assert names.([{nil, 1, 1}, {nil, 1, 0}], [{11, 1}, {13, 1}]) == [{"g13", "1", 1, "Of 1"}, {"g11", "1", 0, "Of 1"}]
+      # A name another has is taken, and one of a picture that isn't there or isn't saved is its image's
+      assert names.([{"g12", 1, nil}, {nil, 2, nil}], [{11, 1}, {12, 2}]) ==
+               [{"g12", "1", nil, "Of 1"}, {"g12-2", "2", nil, "Of 2"}]
+
+      assert names.([{nil, 1, nil}, {nil, 2, nil}], [{nil, 2}]) == [
+               {"image-1", "1", nil, "Of 1"},
+               {"image-2", "2", nil, "Of 2"}
+             ]
     end
 
     test "merge_list keeps items named alike in the list as it is, in order" do
@@ -880,7 +951,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     # be cast as a new, blank row.
     test "a row named by an id the block no longer has is not saved as a new row" do
       alias Brando.Content.Block
-      alias Brando.Content.Ref
       alias Brando.Content.TableRow
 
       block = %Block{
@@ -888,7 +958,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
         uid: "b",
         table_rows: [%TableRow{id: 5, sync_uid: "r5", vars: []}],
         vars: [],
-        refs: [%Ref{id: 3, uid: "r3", name: "gallery", gallery: %Brando.Galleries.Gallery{id: 30, gallery_objects: []}}],
+        refs: [%Ref{id: 3, uid: "r3", name: "gallery", gallery: %Gallery{id: 30, gallery_objects: []}}],
         block_identifiers: [],
         children: []
       }
@@ -921,7 +991,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert indexed_changeset |> Changeset.get_change(:table_rows, []) |> Enum.filter(&(&1.action == :insert)) == []
 
       # the gallery object alone, as a ref's own change
-      ref = %Ref{id: 3, uid: "r3", name: "gallery", gallery: %Brando.Galleries.Gallery{id: 30, gallery_objects: []}}
+      ref = %Ref{id: 3, uid: "r3", name: "gallery", gallery: %Gallery{id: 30, gallery_objects: []}}
       ref_changeset = Block.ref_changeset(ref, %{"gallery" => %{"id" => 30, "gallery_objects" => [%{"id" => 44}]}}, 1)
       gallery = Changeset.get_change(ref_changeset, :gallery)
       assert gallery == nil or Changeset.get_change(gallery, :gallery_objects, []) == []
@@ -1145,7 +1215,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     setup do
       cell = %Var{id: 9, key: "k", value: "Old"}
       row = %Brando.Content.TableRow{id: 5, sync_uid: "s", vars: [cell]}
-      ref = %Brando.Content.Ref{id: 7, uid: "r", name: "body"}
+      ref = %Ref{id: 7, uid: "r", name: "body"}
       child = %Block{id: 3, uid: "c", refs: [ref], vars: [], table_rows: [row], children: []}
       from = %Block{id: 1, uid: "a", refs: [], vars: [], table_rows: [], children: [child]}
       to = %Block{id: 2, uid: "b", refs: [], vars: [], table_rows: [], children: []}

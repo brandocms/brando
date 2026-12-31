@@ -118,10 +118,12 @@
           {
             "after": [
               {
-                "id": 4
+                "id": 4,
+                "uid": "g4"
               },
               {
-                "id": 3
+                "id": 3,
+                "uid": "g3"
               }
             ],
             "at": [
@@ -133,14 +135,11 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                "20"
+                "uid",
+                "new"
               ]
             ],
             "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-            "beside": [
-              "3"
-            ],
             "names": [
               [
                 "refs",
@@ -150,8 +149,8 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                20
+                "uid",
+                "new"
               ]
             ],
             "value": {
@@ -160,6 +159,7 @@
               "id": null,
               "image_id": 20,
               "sequence": 0,
+              "uid": "new",
               "video_id": null
             }
           },
@@ -173,7 +173,7 @@
               "gallery",
               "gallery_objects"
             ],
-            "base": "513d3166d8c59bd1f95284c5ba0f0ea2288cdb168134ff919a0b84f73e0117e7",
+            "base": "0df23e41bbe5d77e1428c1fd7071efc604ecbdbd05490171e733a6feb2c7a225",
             "names": [
               [
                 "refs",
@@ -185,22 +185,26 @@
             ],
             "value": [
               {
-                "id": 3
+                "id": 3,
+                "uid": "g3"
               },
               {
-                "id": 4
+                "id": 4,
+                "uid": "g4"
               },
               {
                 "id": null,
-                "image_id": 20
+                "uid": "new"
               }
             ],
             "was": [
               {
-                "id": 3
+                "id": 3,
+                "uid": "g3"
               },
               {
-                "id": 4
+                "id": 4,
+                "uid": "g4"
               }
             ]
           }
@@ -224,15 +228,12 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                "20"
+                "uid",
+                "new"
               ],
               "config"
             ],
             "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-            "beside": [
-              "3"
-            ],
             "names": [
               [
                 "refs",
@@ -242,8 +243,8 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                20
+                "uid",
+                "new"
               ],
               "config"
             ],
@@ -450,7 +451,8 @@
           {
             "after": [
               {
-                "id": 4
+                "id": 4,
+                "uid": "g4"
               }
             ],
             "at": [
@@ -462,8 +464,8 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                "40"
+                "uid",
+                "new"
               ]
             ],
             "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
@@ -476,8 +478,8 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                "40"
+                "uid",
+                "new"
               ]
             ],
             "value": {
@@ -487,6 +489,7 @@
               "id": null,
               "image_id": 40,
               "sequence": 0,
+              "uid": "new",
               "video_id": null
             }
           },
@@ -500,7 +503,7 @@
               "gallery",
               "gallery_objects"
             ],
-            "base": "513d3166d8c59bd1f95284c5ba0f0ea2288cdb168134ff919a0b84f73e0117e7",
+            "base": "0df23e41bbe5d77e1428c1fd7071efc604ecbdbd05490171e733a6feb2c7a225",
             "names": [
               [
                 "refs",
@@ -512,19 +515,22 @@
             ],
             "value": [
               {
-                "id": 4
+                "id": 4,
+                "uid": "g4"
               },
               {
                 "id": null,
-                "image_id": 40
+                "uid": "new"
               }
             ],
             "was": [
               {
-                "id": 3
+                "id": 3,
+                "uid": "g3"
               },
               {
-                "id": 4
+                "id": 4,
+                "uid": "g4"
               }
             ]
           }
@@ -548,8 +554,8 @@
               "gallery",
               [
                 "gallery_objects",
-                "id",
-                "4"
+                "uid",
+                "g4"
               ],
               "config"
             ],
@@ -563,8 +569,8 @@
               "gallery",
               [
                 "gallery_objects",
-                "image_id",
-                30
+                "uid",
+                "g4"
               ],
               "config"
             ],
@@ -755,6 +761,20 @@
     "bob": {
       "a": {
         "fields": [
+          {
+            "after": [],
+            "at": [
+              [
+                "block_identifiers",
+                "identifier_id",
+                "71"
+              ]
+            ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "value": {
+              "identifier_id": 71
+            }
+          },
           {
             "at": [
               [

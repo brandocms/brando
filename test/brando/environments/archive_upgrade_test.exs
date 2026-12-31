@@ -246,7 +246,8 @@ defmodule Brando.Environments.ArchiveUpgradeTest do
           Brando.Search.Document,
           Brando.Webhooks.Webhook,
           Brando.Notes.Note,
-          Brando.Notifications.Route
+          Brando.Notifications.Route,
+          Brando.Galleries.GalleryObject
         ] do
       assert is_list(BrandoIntegration.Repo.all(schema, prefix: prefix))
     end

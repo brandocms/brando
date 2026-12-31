@@ -71,8 +71,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
   defp title(uid, image, title),
     do: %Blocks.GalleryObjectOverride{uid: uid, object_id: image, object_type: :image, title: title}
 
+  # A saved picture by its id, and a new one by the uid it was picked with
   defp gallery(pictures) do
-    objects = for {id, image} <- pictures, do: %GalleryObject{id: id, image_id: image}
+    objects =
+      for {name, image} <- pictures,
+          do: struct!(%GalleryObject{image_id: image}, if(is_binary(name), do: [uid: name], else: [id: name]))
+
     %Gallery{id: 9, config_target: "default", gallery_objects: objects}
   end
 
@@ -158,12 +162,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
         ann: list(["vars"], vars, List.delete_at(vars, 1))
       ],
       "pictures" => [
-        ann: form(with_pictures([{3, 20}, {4, 30}]), with_pictures([{4, 30}, {nil, 40}], [{"title-new", "40", "Ann's"}])),
-        bob: alt_text({"id", 4}, "Bob's")
+        ann:
+          form(with_pictures([{3, 20}, {4, 30}]), with_pictures([{4, 30}, {"new", 40}], [{"title-new", "40", "Ann's"}])),
+        bob: alt_text({"uid", "g4"}, "Bob's")
       ],
       "a picture of an image that a saved one has" => [
-        ann: form(with_pictures([{3, 20}, {4, 30}]), with_pictures([{3, 20}, {4, 30}, {nil, 20}])),
-        bob: alt_text({"image_id", 20}, "Bob's")
+        ann: form(with_pictures([{3, 20}, {4, 30}]), with_pictures([{3, 20}, {4, 30}, {"new", 20}])),
+        bob: alt_text({"uid", "new"}, "Bob's")
       ],
       "what was in rows that somebody has taken out" => [
         ann: set(cell("row-2"), "Ann's"),

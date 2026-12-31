@@ -424,8 +424,10 @@ row, and `BlockField.fill_moved/3` makes it whole when a root's params are cast
 parent it is a new row (`moved_child_changeset/2`). So the moved block mounts as new rows,
 whose edits name them by uid, key or sync uid, while an edit from before the move names them by
 id. The op brings the names (`Ops.saved_names/1`), so both land on one row, also after a save
-gave the rows new ids. A gallery object has no such name: `Ops.merge_list/4` takes one with an id
-and one without for the same when both are the nth use of their image. A ref keeps its gallery,
+gave the rows new ids. A picture has one name for life (`GalleryObject.name/1`): its `uid`, or
+`g<id>` for one stored without. Whatever writes a picture as a new row (a moved block, a copy, a
+translation, a restore, a proposal) gives the row the name it had, before its id is dropped. A name
+counts within its gallery alone, as a copy keeps those of the original. A ref keeps its gallery,
 unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
 form has what the gallery holds too (`show_galleries/2`), so make every form of a stored block with
 `as_shown/2`. An edit its old component sends after the move (an upload delivered to
@@ -920,13 +922,13 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   (never by index). A list that gained, lost or reordered items goes as `{:list, before,
   after}`, which the reducer merges by identity with the list as it is now
   (`Ops.merge_list/3`), so two editors each adding an item both keep it; a list whose
-  items have no identity, or two items named alike, is set whole, last arrival wins. A row's
-  `id` comes first; an item without one is named by what it holds: a select var's option by
-  its `value`, a new gallery object by its `image_id`/`video_id` (`identity/2`). Nothing
-  extra is stored. In a gallery, an image used twice and not saved goes by the number of the use
-  while lists are merged, an editor who put in or took out pictures and moved none takes the
-  order others gave them, and the first picture goes into the gallery there is by then
-  (`key_changes/6` for `"gallery"`). Its texts (`gallery_object_overrides`) are merged field by
+  items have no identity, or two items named alike, is set whole, last arrival wins. A
+  row's `id` comes first (`identity/2`), but for the two lists whose rows have one name from
+  the moment they are picked: a link by its `identifier_id`, a picture by its `uid`. A select
+  var's option, which is no row, goes by its `value`. In a gallery, an editor who put in or took
+  out pictures and moved none takes the order others gave them, and the first picture goes into
+  the gallery there is by then (`key_changes/6` for `"gallery"`). Two who pick one image at once
+  get two pictures. Its texts (`gallery_object_overrides`) are merged field by
   field. What waits for an answer about an unsaved picture (a copy in the image editor, an open
   popover) goes by its override's `uid` (`GalleryBlock`'s `named`), never by its placement. A selection's metas (`identifier_metas`, one JSON map
   saved whole) go by leaf too: the diff holds `{:merge, changes}`, each
