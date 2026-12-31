@@ -1286,7 +1286,8 @@ defmodule Brando.Content.Proposals.UndoTest do
         assert_received {:mutation, Page, %{id: ^id}, :updated}
       end
 
-      assert_received {:mutation, Page, _, :deleted}
+      created = Repo.get!(Receipt, c.proposal.id).mappings["created"]["news"]
+      assert_received {:mutation, Page, %{id: ^created}, :deleted}
     end
   end
 
