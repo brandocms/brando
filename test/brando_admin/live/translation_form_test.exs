@@ -1384,19 +1384,10 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     def first_block_uid(c), do: hd(load(c.target.id).entry_blocks).block.uid
 
-    # It stops by itself once its last editor has left, so it may be gone by now
+    # It can be ending by itself
     def stop_session(c) do
-      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")) do
-        ref = Process.monitor(pid)
-
-        try do
-          GenServer.stop(pid, :normal)
-        catch
-          :exit, {:noproc, _} -> :ok
-        end
-
-        assert_receive {:DOWN, ^ref, _, _, _}
-      end
+      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")),
+        do: DynamicSupervisor.terminate_child(Brando.EditSession.Supervisor, pid)
     end
 
     # The source adds another block and changes the year again.
