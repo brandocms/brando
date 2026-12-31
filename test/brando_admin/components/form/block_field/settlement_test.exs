@@ -567,6 +567,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   end
 
   # What names a picture that is not saved is what it shows
+  test "a row a working copy's save replaced is gone, and one somebody else added beside it stays" do
+    rows = [
+      entry_block("a", 1,
+        vars: [%Var{id: 5, key: "title", type: :string, label: %{"en" => "Title"}}],
+        table_rows: [%TableRow{id: 7, sync_uid: "one", vars: []}]
+      )
+    ]
+
+    for {list, name, saved} <- [
+          {"vars", "key", %{"id" => 5, "key" => "title"}},
+          {"table_rows", "sync_uid", %{"id" => 7, "sync_uid" => "one"}}
+        ] do
+      [anns, bobs] = for who <- ~w(anns bobs), do: %{name => who}
+      path = ["block", list]
+
+      ops = [
+        {{:set_field, "a", path, {:list, [saved], [saved, anns]}, nil}, by(:ann)},
+        {{:set_field, "a", path, {:list, [saved, anns], [saved, anns, bobs]}, nil}, by(:bob)}
+      ]
+
+      left = fn replaced ->
+        ops |> after_copy(replaced, rows, rows) |> get_in([Access.key(:diffs), "a", "block", list])
+      end
+
+      assert Enum.map(left.(["bob:1"]), &(&1["id"] || &1[name])) == [saved["id"], "anns"]
+      assert Enum.map(left.(["ann:1"]), &(&1["id"] || &1[name])) == [saved["id"], "bobs"]
+      assert Enum.map(left.([]), &(&1["id"] || &1[name])) == [saved["id"], "anns", "bobs"]
+    end
+  end
+
   test "a picture taken out of a gallery and added again is another one" do
     gallery = %Gallery{id: 9, gallery_objects: [%GalleryObject{id: 1, image_id: 10}, %GalleryObject{id: 2, image_id: 20}]}
     rows = [entry_block("a", 1, refs: [%Ref{id: 5, uid: "r", name: "album", gallery_id: 9, gallery: gallery}])]

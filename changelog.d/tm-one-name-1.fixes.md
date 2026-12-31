@@ -1,1 +1,2 @@
 - Two editors who pick entries in the same block's selection at the same moment both keep their picks. One of them used to be lost.
+- Saving a revision's working copy no longer brings back a table row or variable the copy has replaced, when a colleague has added another beside it.

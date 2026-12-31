@@ -458,6 +458,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
     if stored = trees.stored[uid] do
       diff = if root?, do: diff["block"] || %{}, else: diff
+      marks = state |> Ops.marks(uid) |> Authors.from_block()
+      diff = without_settled_rows(diff, marks, left, stored)
       left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
     else
       [{{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}]
@@ -572,6 +574,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       _ -> path
     end
   end
+
+  # A row somebody added that is settled and isn't stored is not in its list:
+  # a working copy's save has replaced it, or the context took it out. One with
+  # somebody's work still left in it stays.
+  defp without_settled_rows(diff, marks, left, stored) do
+    for {address, _operations} <- marks,
+        is_list(address) and is_tuple(List.last(address)),
+        not Enum.any?(left, fn {part, _by} -> List.starts_with?(part, address) end),
+        Ops.fetch_part(stored, address) == :error,
+        reduce: diff,
+        do: (diff -> without_row(diff, address))
+  end
+
+  defp without_row({tag, map}, address) when tag in [:merge, :replace], do: {tag, without_row(map, address)}
+
+  defp without_row(%{} = map, [{key, name} | below]) do
+    with [_ | _] = rows <- map[key], [row] <- Ops.named(rows, name) do
+      kept = if below == [], do: [], else: [without_row(row, below)]
+      Map.put(map, key, Enum.flat_map(rows, &if(&1 === row, do: kept, else: [&1])))
+    else
+      _ -> map
+    end
+  end
+
+  defp without_row(%{} = map, [key | [_ | _] = below]) when is_map_key(map, key),
+    do: Map.update!(map, key, &without_row(&1, below))
+
+  defp without_row(value, _address), do: value
 
   # The list whose rows or order a part is about, when its rows have names
   defp list_of(address, diff) do
