@@ -3,7 +3,8 @@
 # last three with a default or a source (Proposals.LockedFieldsTest), on the
 # `synctest_articles` table. Its identifier shows the two required ones, so a draft
 # needs them too. In its quotes `credit` and `anchor` are locked the same way, and
-# `note`, which shows for one text only, and `tags`, a list.
+# `note`, which shows for one text only, and `tags`, a list. Another form locks their
+# `source`.
 defmodule Brando.LockedProposalTest.Note do
   @moduledoc false
   use Brando.Blueprint,
@@ -71,6 +72,21 @@ defmodule Brando.LockedProposalTest.Note do
         end
       end
     end
+
+    form :sources do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+
+          inputs_for :quotes do
+            cardinality :many
+
+            input :text, :text
+            input :source, :text, readonly: :unless_superuser
+          end
+        end
+      end
+    end
   end
 end
 
@@ -94,6 +110,7 @@ defmodule Brando.LockedProposalTest.Quote do
     attribute :anchor, :string
     attribute :note, :string
     attribute :tags, {:array, :string}
+    attribute :source, :string
   end
 end
 

@@ -214,10 +214,12 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   """
   @spec identify_rows(map(), module(), struct()) :: map()
   def identify_rows(params, schema, entry) do
-    for %{subform: %{name: name}, related: related} = locked <- held_subforms(schema, nil),
+    # Forms that lock different inputs each have the relation
+    for {name, related} <- schema |> held_subforms(nil) |> Enum.map(&{&1.subform.name, &1.related}) |> Enum.uniq(),
         rows = params[to_string(name)],
         reduce: params do
-      params -> Map.put(params, to_string(name), identify(rows, Map.get(entry, name), open_keys(schema, locked), related))
+      params ->
+        Map.put(params, to_string(name), identify(rows, Map.get(entry, name), open_keys(schema, name, related), related))
     end
   end
 
@@ -239,13 +241,13 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp identify(row, _stored, _open, _related), do: row
 
   # The params of the inputs in these rows that some form offers
-  defp open_keys(schema, %{subform: %{name: name}, locked: locked, related: related}) do
-    locked = Enum.map(locked, & &1.name)
+  defp open_keys(schema, name, related) do
+    held = held_in_rows(schema)
 
     for form <- forms(schema),
         %{name: ^name, sub_fields: inputs} <- inputs(form),
         %{name: input} <- inputs,
-        input not in locked,
+        {to_string(name), to_string(input)} not in held,
         key <- Enum.uniq([input, row_key(related, input) || input]),
         do: to_string(key)
   end

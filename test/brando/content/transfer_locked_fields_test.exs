@@ -246,6 +246,26 @@ defmodule Brando.Content.TransferLockedFieldsTest do
         assert [%{label: "One", minutes: 5, cover_id: nil, plans_id: nil}] = items(Repo.get_by!(Sheet, title: "Copied"))
       end
 
+      test "a row whose inputs two forms lock, each some of them, keeps all of them" do
+        user = user(:editor, unquote(mode))
+
+        %{quotes: [one, two]} =
+          note =
+          note([
+            %Quote{text: "One", credit: "Ann", source: "Archive"},
+            %Quote{text: "One", credit: "Bob", source: "Desk"}
+          ])
+
+        imported = %{"credit" => "Imported", "source" => "Imported"}
+        {archive, key} = rows_bundle(note, user, "quotes", [{1, imported}, {0, imported}])
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => note.id}}, user)
+        assert lost(plan) == []
+        assert {:ok, _} = Transfer.apply(plan, user)
+
+        assert for(row <- Repo.get!(Note, note.id).quotes, do: {row.id, row.credit, row.source}) ==
+                 [{one.id, "Ann", "Archive"}, {two.id, "Bob", "Desk"}]
+      end
+
       # A bundle writes such a text anew, with the address the entry has here now
       test "a row is told by a text with a link to an entry" do
         user = user(:editor, unquote(mode))
