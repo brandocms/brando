@@ -1156,6 +1156,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     Brando.Drafts.Params.preserve_invalid_tree(params, changeset)
   end
 
+  @doc """
+  What `source`, a block's changeset or struct, holds, as the store has it: with a
+  name for each picture and caption that was stored before they had one, as the
+  changes to them have (`identity/2`). A snapshot leaves those out
+  (`Brando.Drafts.Params.snapshot/1`).
+  """
+  @spec snapshot(Changeset.t() | struct()) :: params()
+  def snapshot(source), do: source |> Brando.Drafts.Params.snapshot() |> with_names()
+
+  defp with_names(%{} = params) when not is_struct(params) do
+    params = Map.new(params, fn {key, value} -> {key, with_names(value)} end)
+
+    case params do
+      %{"gallery_objects" => [_ | _] = objects} ->
+        %{params | "gallery_objects" => Enum.map(objects, &put_name(&1, GalleryObject.name(&1)))}
+
+      _ ->
+        GalleryObjectOverride.name_overrides(params)
+    end
+  end
+
+  defp with_names(rows) when is_list(rows), do: Enum.map(rows, &with_names/1)
+  defp with_names(value), do: value
+
+  defp put_name(object, nil), do: object
+  defp put_name(object, name), do: Map.put(object, "uid", name)
+
   @doc "The params of `block` alone, saved or applied, without the blocks under it."
   @spec block_params(struct()) :: params()
   def block_params(%Brando.Content.Block{} = block), do: block |> data_without_children() |> struct_to_params()

@@ -358,17 +358,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp containers(c, state), do: for({uid, %{type: :container}} <- blocks(c, state.ops), do: uid)
 
   # A change to one value, as the form's `validate` gives it
-  defp edit(c, state, uid, tag) do
+  defp edit(c, state, uid, tag), do: with({was, now} <- value_edited(c, state, uid, tag), do: sent(state, was, now))
+  defp rows_edit(c, state, uid, tag), do: with({was, now} <- rows_edited(c, state, uid, tag), do: sent(state, was, now))
+
+  # The block as its form shows it, before and after
+  defp value_edited(c, state, uid, tag) do
     with %Block{} = block <- blocks(c, state.ops)[uid],
          values = values(block),
          path when path != nil <- random(Enum.filter(values, &(length(&1) > :rand.uniform(4)))) || random(values),
-         do: sent(state, block, update(block, path, &another(&1, &2, &3, tag, c)))
+         do: {block, update(block, path, &another(&1, &2, &3, tag, c))}
   end
 
-  defp rows_edit(c, state, uid, tag) do
+  defp rows_edited(c, state, uid, tag) do
     with %Block{} = block <- blocks(c, state.ops)[uid],
          {path, change} <- random(lists(c, block, tag)),
-         do: sent(state, block, update(block, path, change))
+         do: {block, update(block, path, change)}
   end
 
   defp sent(%{ops: ops}, %{uid: uid} = before, now) do
@@ -657,11 +661,59 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       if(rem(run, 4) == 2, do: replaced_problems(c, state), else: []),
       if(rem(run, 4) == 3, do: saved_since_problems(c, state), else: []),
       if(length(state.accounts) == 1, do: saved_early_problems(c, state), else: []),
-      rejoin_problems(c, state.accounts, run)
+      rejoin_problems(c, state.accounts, run),
+      copy_problems(c, state)
     ]
 
     changes = state.log |> Enum.reverse() |> Enum.map(&inspect(&1, limit: 12, printable_limit: 200))
     for problem <- List.flatten(found), problem != nil, do: {problem, changes}
+  end
+
+  # What is in the blocks as a revision, opened over the entry: the store has them
+  # whole (`BlockField.restore_draft/4`). After each change of its editor, it has what
+  # their form shows.
+  defp copy_problems(c, %{ops: ops, base: base} = state) do
+    there? = fn {uid, _diff} -> ops.statuses[uid] == :persisted and base.statuses[uid] == :persisted end
+    copy = %{base | diffs: Map.filter(ops.diffs, there?)}
+
+    opened =
+      Enum.reduce(copy.order, base, fn uid, opened ->
+        {:ok, opened} = Ops.apply_op(opened, {:update, uid, c |> root_changeset(copy, uid) |> Ops.snapshot()})
+        opened
+      end)
+
+    {problems, _state} =
+      Enum.flat_map_reduce(1..5, %{state | ops: opened, log: []}, fn n, state ->
+        edited = Enum.random([&value_edited/4, &rows_edited/4])
+
+        with {was, now} <- edited.(c, state, some_block(state), "copy #{n}"),
+             op when op != nil <- sent(state, was, now),
+             {:ok, ops} <- Ops.apply_op(state.ops, op) do
+          {not_held(now, blocks(c, ops)[now.uid]), %{state | ops: ops, log: [{:ann, op} | state.log]}}
+        else
+          _ -> {[], state}
+        end
+      end)
+
+    problems
+  end
+
+  defp not_held(now, there) do
+    [shown, held] = for block <- [now, there], do: shown_leaves(block)
+
+    for {part, _value} <- Map.merge(shown, held),
+        shown[part] != held[part],
+        not slot?(held, part),
+        do:
+          "in a copy, #{inspect(part)} is #{inspect(held[part])} after a change, and the form has #{inspect(shown[part])}"
+  end
+
+  defp shown_leaves(block) do
+    for {address, value} <- block |> Ops.block_params() |> leaves_in([], %{}),
+        value = plain(value),
+        value != nil,
+        into: %{},
+        do: {{block.uid, address}, value}
   end
 
   # What is in a slot that is empty again is the module's to say

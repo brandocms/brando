@@ -8,7 +8,9 @@ defmodule BrandoAdmin.TranslationFormTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.Content.Block
+  alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
+  alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.Repo
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
@@ -1433,6 +1435,45 @@ defmodule BrandoAdmin.TranslationFormTest do
       await_selector(view, "input[name='article[year]'][value='2030']")
       saved = load(c.target.id)
       assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
+    end
+
+    # The translation has pictures and texts from before they had names
+    test "a picture's text that is typed over it is saved", %{conn: conn, current_user: user} = c do
+      refs = [Fixtures.ref("photos", %{type: "gallery", data: %{}})]
+      module = Fixtures.module!(user, "Photos", "{% ref refs.photos %}", refs: refs)
+      images = for _ <- 1..2, do: Factory.insert(:image, creator_id: user.id, status: :processed).id
+
+      texts =
+        for id <- images,
+            do: %{"object_id" => to_string(id), "object_type" => "image", "title" => "Kyst", "use_default_title" => false}
+
+      ref = %{
+        "uid" => Brando.Utils.generate_uid(),
+        "name" => "photos",
+        "data" => %{"type" => "gallery", "data" => %{"gallery_object_overrides" => texts}},
+        "gallery" => %{"config_target" => "default", "gallery_objects" => Enum.map(images, &%{"image_id" => &1})}
+      }
+
+      add_block(c, c.source, %{"module_id" => module.id, "refs" => [ref]}, 1)
+      conn |> open_version(c.target.id, change_source(c)) |> save()
+      Repo.update_all(GalleryObject, set: [uid: nil])
+
+      BrandoIntegration.Repo.query!("""
+      UPDATE content_refs SET data = jsonb_set(data, '{data,gallery_object_overrides}',
+        (SELECT jsonb_agg(text - 'uid') FROM jsonb_array_elements(data->'data'->'gallery_object_overrides') text))
+      WHERE block_id IS NOT NULL AND name = 'photos'
+      """)
+
+      view = open_version(conn, c.target.id, change_source_again(c, 2030))
+      gallery = fn -> Enum.find(load(c.target.id).entry_blocks, &(hd(&1.block.refs).name == "photos")) end
+      uid = gallery.().block.uid
+      await_selector(view, "#block-#{uid} .gallery-object")
+      path = ~w(entry_block block refs 0 data data gallery_object_overrides 1 title)
+      Brando.EditSessionEditors.set(view, uid, path, "Coast")
+      save(view)
+
+      assert [%{data: %{data: %{gallery_object_overrides: texts}}}] = gallery.().block.refs
+      assert Enum.map(texts, &{&1.object_id, &1.title}) == Enum.zip(Enum.map(images, &to_string/1), ["Kyst", "Coast"])
     end
 
     test "the version is nobody's work, and what is typed over it its editor's", %{conn: conn} = c do
