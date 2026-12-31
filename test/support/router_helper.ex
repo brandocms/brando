@@ -551,6 +551,7 @@ defmodule BrandoIntegrationWeb.Router do
     live "/articles/update/:entry_id/settings", BrandoAdmin.SyncTest.ArticleMediaFormLive, :settings
     live "/articles/update/:entry_id/locked_media", BrandoAdmin.SyncTest.ArticleMediaFormLive, :locked_media
     live "/articles/update/:entry_id/superuser_media", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_media
+    live "/articles/update/:entry_id/places", BrandoAdmin.SyncTest.ArticleMediaFormLive, :places
     live "/articles/update/:entry_id/superuser_items", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_items
     live "/articles/update/:entry_id/superuser_checks", BrandoAdmin.SyncTest.ArticleMediaFormLive, :superuser_checks
     live "/articles/update/:entry_id/partial", BrandoAdmin.SyncTest.ArticleMediaFormLive, :partial

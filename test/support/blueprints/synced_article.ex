@@ -483,6 +483,36 @@ defmodule Brando.SyncTest.Article do
       end
     end
 
+    # A field, two lists of rows, a gallery and blocks, all that two editors can
+    # be in at once (`Brando.Test.EntryPlaces`)
+    form :places do
+      blocks :blocks
+
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :slug, :slug, source: :title
+          input :photos, :gallery
+
+          inputs_for :items do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :label, :text
+          end
+
+          inputs_for :quotes do
+            cardinality :many
+            style :inline
+            default %{}
+
+            input :text, :text
+          end
+        end
+      end
+    end
+
     # Media inputs, open (`:media`), locked for everyone (`:locked_media`)
     # and for anyone but a superuser (`:superuser_media`,
     # LockedMediaDeliveriesTest): a locked one takes no asset, however it is
