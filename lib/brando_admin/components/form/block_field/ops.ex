@@ -1835,8 +1835,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   `behind` is what the page can still show of values that were changed since
   (`Behind`). An input that has one of those, and isn't the one the event
-  names, is no change. The op comes as `{:behind, op}` when there are any: the
-  form that was cast has them too, and isn't what the block is.
+  names, is no change. When there are any it is `{:behind, op, now}`: the form that
+  was cast has them too, and the block is `now`. That is `previous` for the next event.
 
   A list that gained, lost or reordered items is sent as `{:list, before,
   after}` when its items have identities, so other editors' additions and
@@ -1851,10 +1851,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       {:ok, {:set_field, "b", ["description"], "New", nil}}
 
   """
-  @spec field_op(Changeset.t(), Changeset.t(), uid(), Behind.t() | nil, [String.t()] | nil) ::
-          {:ok | :behind, op() | nil} | :error
-  def field_op(%Changeset{} = previous, %Changeset{} = changeset, uid, behind \\ nil, target \\ nil) do
-    before = fields_snapshot(previous)
+  @spec field_op(Changeset.t() | params(), Changeset.t(), uid(), Behind.t() | nil, [String.t()] | nil) ::
+          {:ok, op() | nil} | {:behind, op() | nil, params()} | :error
+  def field_op(previous, %Changeset{} = changeset, uid, behind \\ nil, target \\ nil) do
+    before = if is_struct(previous, Changeset), do: fields_snapshot(previous), else: previous
     posted = fields_snapshot(changeset)
     target = target_path(target)
     now = Behind.catch_up(posted, before, behind, target)
@@ -1866,10 +1866,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         changes -> {:set_fields, uid, Enum.map(changes, fn {_raw, path, value} -> {path, value} end), nil}
       end
 
-    {if(now == posted, do: :ok, else: :behind), op}
+    if now == posted, do: {:ok, op}, else: {:behind, op, now}
   rescue
     _ -> :error
   end
+
+  @doc "`params`, what a block has (`field_op/5`), with what `op` sets in it."
+  @spec put_fields(params(), op() | nil) :: params()
+  def put_fields(params, nil), do: params
+  def put_fields(params, {:set_field, _uid, path, value, _rev}), do: put_path(params, path, value)
+
+  def put_fields(params, {:set_fields, _uid, changes, _rev}),
+    do: Enum.reduce(changes, params, fn {path, value}, params -> put_path(params, path, value) end)
 
   @doc "`behind` for a block whose form was `previous` and is now `changeset`, without its page having posted that."
   @spec note_behind(Behind.t() | nil, Changeset.t(), Changeset.t()) :: Behind.t() | nil

@@ -223,6 +223,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> note_behind(form)
     |> assign(:form, form)
+    |> assign(:caught_up, nil)
     |> assign(:form_number, msg[:form_number])
     |> refresh_translated_preview()
     |> assign_selected_identifiers()
@@ -2159,10 +2160,14 @@ defmodule BrandoAdmin.Components.Form.Block do
   A form the page posted (`validate_block`) comes with `target:`, the input
   the event names (`_target`), and `stamp:`, which input of the page it was.
   Any other is one the page has yet to draw.
+
+  Where the page was behind in what it posted, the form has that until the block field
+  sends another, and `:caught_up` is what the block has. The next event is compared with
+  that: an editor can have set an input to what the page was behind with.
   """
   def assign_block_form(socket, form, opts \\ []) do
     target = opts[:target]
-    {page, op} = form_op(socket, form, target)
+    {op, caught_up} = form_op(socket.assigns, form, target)
 
     op =
       if target && BrandoAdmin.Components.Form.SharedText.active?(socket),
@@ -2172,24 +2177,35 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> then(&if(target, do: &1, else: note_behind(&1, form)))
     |> assign(:form, form)
+    |> assign(:caught_up, caught_up)
     |> refresh_translated_preview()
     |> assign_hidden_block_fields()
     |> watch_carried_var_videos()
     |> emit_block_op(op, opts[:stamp])
-    |> then(&if(page == :behind, do: send_to_block_field(&1, %{event: "page_behind", uid: &1.assigns.uid}), else: &1))
+    |> then(&if(caught_up, do: send_to_block_field(&1, %{event: "page_behind", uid: &1.assigns.uid}), else: &1))
     |> assign_unused_collections()
   end
 
-  defp form_op(%{assigns: assigns}, form, target) do
-    behind = if target, do: assigns[:behind]
+  # The op, and what the block has with it when the form has something else
+  defp form_op(%{form: %{source: %Changeset{} = shown}} = assigns, form, target) do
+    caught_up = assigns[:caught_up]
 
-    with %{source: %Changeset{} = before} <- assigns[:form],
-         {page, op} <- Ops.field_op(before, form.source, assigns.uid, behind, target) do
-      {page, op}
-    else
-      _ -> {:ok, {:update, assigns.uid, Ops.block_diff_params(form.source)}}
+    edit =
+      if target,
+        do: Ops.field_op(caught_up || shown, form.source, assigns.uid, assigns[:behind], target),
+        else: Ops.field_op(shown, form.source, assigns.uid)
+
+    case edit do
+      {:behind, op, now} -> {op, now}
+      {:ok, op} when is_nil(target) and caught_up != nil -> {op, Ops.put_fields(caught_up, op)}
+      {:ok, op} -> {op, nil}
+      :error -> whole_op(assigns, form)
     end
   end
+
+  defp form_op(assigns, form, _target), do: whole_op(assigns, form)
+
+  defp whole_op(assigns, form), do: {{:update, assigns.uid, Ops.block_diff_params(form.source)}, nil}
 
   # What the page goes on showing until it has drawn `form` (`BlockField.Behind`)
   defp note_behind(%{assigns: %{form: %{source: %Changeset{} = shown}} = assigns} = socket, form),

@@ -64,6 +64,13 @@ defmodule BrandoAdmin.BlockPageBehindTest do
     {:ok, ann: ann, bob: bob, page: page, bob_conn: log_in_user(Phoenix.ConnTest.build_conn(), bob)}
   end
 
+  defp container(name, user) do
+    code = "<div>{{ content }}</div>"
+    params = %{name: name, namespace: "all", code: code, allow_custom_palette: true}
+    {:ok, container} = Brando.Content.create_container(params, user)
+    container
+  end
+
   defp editors(c), do: {edit(c.conn, c), edit(c.bob_conn, c)}
 
   defp edit(conn, c) do
@@ -72,14 +79,20 @@ defmodule BrandoAdmin.BlockPageBehindTest do
     view
   end
 
-  # What is changed in `html`, the page as it was then, with all else that it had
-  defp set(view, input, value, html \\ nil), do: post(view, html || render(view), %{input => value}, input)
+  defp set(view, input, value) do
+    params = view |> render() |> form_params("#entry_block_form-card") |> put_in(@inputs[input], value)
+    view |> element("#entry_block_form-card") |> render_change(Map.put(params, "_target", @inputs[input]))
+    settle(view)
+  end
+
+  # What is changed in `html`, the page as it was then, with all else that it had. Twice,
+  # as a second key can be pressed before anything of the first is drawn.
+  defp set(view, input, value, html), do: post(view, html, %{input => value}, input)
 
   defp post(view, html, values, named) do
-    params = form_params(html, "#entry_block_form-card")
-    params = Enum.reduce(values, params, fn {input, value}, params -> put_in(params, @inputs[input], value) end)
-    view |> element("#entry_block_form-card") |> render_change(Map.put(params, "_target", @inputs[named]))
-    settle(view)
+    also = for {input, value} <- values, input != named, do: {:also, @inputs[input], value}
+    event = {@inputs[named], values[named]}
+    at_once(view, html, "card", also ++ [event, event])
   end
 
   defp save(view) do
@@ -92,6 +105,29 @@ defmodule BrandoAdmin.BlockPageBehindTest do
   defp shown(view, inputs) do
     params = view |> render() |> form_params("#entry_block_form-card")
     Map.new(inputs, &{&1, get_in(params, @inputs[&1])})
+  end
+
+  # Sets inputs of the block `uid` one after the other, and does what is among them. The
+  # page has nothing back until the last. One that is `:also` set is named by no event yet.
+  defp at_once(view, html, uid, steps) do
+    form = "#entry_block_form-#{uid}"
+    cid = cid_of(view, form)
+
+    queue_events(view, fn push ->
+      Enum.reduce(steps, form_params(html, form), fn
+        {:also, path, value}, params ->
+          put_in(params, path, value)
+
+        {path, value}, params ->
+          params = put_in(params, path, value)
+          push.(cid, "form", "validate_block", Plug.Conn.Query.encode(Map.put(params, "_target", path)))
+          params
+
+        step, params ->
+          step.()
+          params
+      end)
+    end)
   end
 
   # All of the forms come to show it, and it is what a save stores
@@ -137,6 +173,28 @@ defmodule BrandoAdmin.BlockPageBehindTest do
       # The toggle and the select are set back to what the page had
       for {input, value} <- [name: "Ann", wide: "false", size: "50"], do: set(a, input, value, html)
       agree([a, b], %{name: "Ann", wide: "false", size: "50", note: "by Bob"}, c)
+    end
+
+    for shared? <- [false, true] do
+      @tag shared: shared?
+      test "what its editor sets back to that right after is theirs (collaborative text: #{shared?})", c do
+        {a, b} = editors(c)
+        html = render(a)
+        for {input, value} <- [name: "Bob", wide: "true", size: "100"], do: set(b, input, value)
+        await(fn -> shown(a, [:size]) == %{size: "100"} end)
+
+        ref = [id: "block-card", event: "update_ref_data", ref_name: "body", ref_data: %{text: "<p>Picked</p>"}]
+        picked = fn -> send_update(a.pid, BlockComponent, ref) end
+
+        at_once(a, html, "card", [
+          {@inputs.note, "Ann"},
+          {@inputs.size, "50"},
+          picked,
+          {@inputs.wide, "false"}
+        ])
+
+        agree([a, b], %{name: "Bob", note: "Ann", size: "50", wide: "false", text: "<p>Picked</p>"}, c)
+      end
     end
 
     @tag shared: true
@@ -216,6 +274,34 @@ defmodule BrandoAdmin.BlockPageBehindTest do
       set(a, :wide, "false")
       agree([a, b], %{wide: "false", size: "100", name: "Ann"}, c)
     end
+  end
+
+  # The select of a template or a palette sets where it is from too, and tells of that first
+  test "a palette, or a template, that is picked again after a colleague's is taken", c do
+    [light, dark] = for key <- ~w(light dark), do: Factory.insert(:palette, key: key, name: key, creator_id: c.ann.id)
+    [tall, wide] = for name <- ~w(Tall Wide), do: container(name, c.ann)
+    block = %{"uid" => "wrap", "type" => "container", "source" => to_string(Page.Blocks)}
+    block = Map.merge(block, %{"palette_id" => light.id, "container_id" => tall.id})
+    block = %Block{} |> Block.recursive_block_changeset(block, c.ann) |> Repo.insert!()
+    Repo.insert!(%Page.Blocks{entry_id: c.page.id, block_id: block.id, sequence: 1})
+    {a, b} = editors(c)
+    has = fn view -> view |> render() |> form_params("#entry_block_form-wrap") |> get_in(@block) end
+
+    pick = fn view, field, id ->
+      [origin, input] = for name <- ["origin", "id"], do: @block ++ ["#{field}_#{name}"]
+      at_once(view, render(view), "wrap", [{:also, input, id}, {origin, "local"}, {input, id}])
+    end
+
+    for {field, was, other} <- [{"palette", light, dark}, {"container", tall, wide}] do
+      for {view, picked} <- [{b, "#{other.id}"}, {a, "#{was.id}"}] do
+        pick.(view, field, picked)
+        for page <- [a, b], do: await(fn -> has.(page)["#{field}_id"] == picked end)
+      end
+    end
+
+    save(a)
+    assert %{palette_id: palette, container_id: template} = Repo.get!(Block, block.id)
+    assert {palette, template} == {light.id, tall.id}
   end
 
   test "an editor's draft has what they typed, and nothing the page still had of a colleague's", c do

@@ -271,7 +271,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
     assert {:ok, {:set_fields, _, [_, _], nil}} = Ops.field_op(theirs, mine, intro.block.uid)
 
-    assert {:behind, {:set_field, _, ["block", "description"], "Mine", nil}} =
+    assert {:behind, {:set_field, _, ["block", "description"], "Mine", nil}, _now} =
              Ops.field_op(theirs, mine, intro.block.uid, Ops.note_behind(nil, shown, theirs))
   end
 
@@ -312,7 +312,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     # the field B's change touched, sent as it was before
     behind_in_text = cs.(snapshot |> put_at(["block", "description"], "abcd"))
 
-    assert {:behind, {:set_field, _, ["block", "description"], "abcd", nil}} =
+    assert {:behind, {:set_field, _, ["block", "description"], "abcd", nil}, _now} =
              Ops.field_op(replacing, behind_in_text, intro.block.uid, behind)
   end
 
@@ -434,7 +434,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     off = Changeset.change(data, %{active: false})
     behind = Ops.note_behind(nil, stale, replacing)
 
-    assert Ops.field_op(replacing, off, "b", behind) == {:behind, nil}
+    assert {:behind, nil, _now} = Ops.field_op(replacing, off, "b", behind)
 
     assert Ops.field_op(replacing, off, "b", behind, ["child_block", "active"]) ==
              {:ok, {:set_field, "b", ["active"], false, nil}}
@@ -470,7 +470,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
     # The same from a page that hasn't drawn what was picked, about another input
     blank = form.(%{"link_type" => "identifier", "identifier_id" => "", "value" => "typed"})
-    assert {:behind, {:set_field, "b", path, "typed", nil}} = Ops.field_op(picked, blank, "b", behind, at.("value"))
+    assert {:behind, {:set_field, "b", path, "typed", nil}, _now} = Ops.field_op(picked, blank, "b", behind, at.("value"))
     assert List.last(path) == "value"
 
     texts = fn caption ->
@@ -718,7 +718,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       replacing = Changeset.change(saved_row)
       mine = posted(saved_row, put_in(@metas, [@one, "day"], "by A"), c.user)
 
-      {:behind, op} = Ops.field_op(replacing, mine, saved_row.block.uid, Ops.note_behind(nil, shown, replacing))
+      {:behind, op, _now} = Ops.field_op(replacing, mine, saved_row.block.uid, Ops.note_behind(nil, shown, replacing))
 
       BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
 
@@ -834,7 +834,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       behind = Ops.note_behind(nil, shown, replacing)
 
       for {field, saved} <- [{nil, "Monday"}, {"starts_at", "Monday"}, {"day", ""}] do
-        {_, op} = Ops.field_op(replacing, mine, saved_row.block.uid, behind, field && target.(field))
+        op = replacing |> Ops.field_op(mine, saved_row.block.uid, behind, field && target.(field)) |> elem(1)
         BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
 
         assert saved_metas(c.work) == %{@one => %{"day" => saved, "starts_at" => "10:00"}}
@@ -989,7 +989,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       for {shown, now} <- [{[first], [first, second]}, {[first, second], [first]}] do
         behind = Ops.note_behind(nil, form.(shown, @metas), form.(now, @metas))
 
-        assert {:behind, {:set_field, _, [_, {:merge, _}, @one, "day"], "by A", nil}} =
+        assert {:behind, {:set_field, _, [_, {:merge, _}, @one, "day"], "by A", nil}, _now} =
                  Ops.field_op(form.(now, @metas), form.(shown, by_a), "b", behind, ["entry_block", "block", "description"])
 
         # The editor takes it out themselves
