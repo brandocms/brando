@@ -745,31 +745,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert apply!(live, {:carry, copy, base}).diffs["b"]["block"]["table_rows"] == copy_rows
     end
 
-    # Two items named alike in the list as it is could make the merge
-    # anchor one on itself, forever.
-    # A moved block's form has a saved gallery's objects without their ids
+    # All of one image. A picture has no id before a save, nor in a block that moved, and
+    # the id it has is the one it has in the list as it is.
     for {name, before, now, current, merged} <- [
-          {"the current list has the ids", [101, 102, 103], [102, 103], [{1, 101}, {2, 102}, 103], [{2, 102}, 103]},
-          {"the editor has the ids", [{1, 101}, {2, 102}], [{2, 102}], [101, 102, 103], [102, 103]},
-          {"the editor reorders and adds", [101, 102], [102, 101, 103], [{1, 101}, {2, 102}], [{2, 102}, {1, 101}, 103]},
-          {"another editor removed one", [101, 102], [101, 102, 103], [{2, 102}], [{2, 102}, 103]},
-          {"an image is used twice", [{1, 101}, {2, 101}], [{2, 101}], [101, 101, 102], [101, 102]},
-          {"a second use of an image is new", [{1, 101}], [{1, 101}, 101], [{1, 101}], [{1, 101}, 101]},
-          {"both have the ids", [{1, 101}, {2, 101}], [{2, 101}, {1, 101}], [{1, 101}, {2, 101}], [{2, 101}, {1, 101}]}
+          {"the current list has the ids", ~w(a b c), ~w(b c), [{1, "a"}, {2, "b"}, "c"], [{2, "b"}, "c"]},
+          {"the editor has the ids", [{1, "a"}, {2, "b"}], [{2, "b"}], ~w(a b c), ~w(b c)},
+          {"the editor reorders and adds", ~w(a b), ~w(b a c), [{1, "a"}, {2, "b"}], [{2, "b"}, {1, "a"}, "c"]},
+          {"another editor removed one", ~w(a b), ~w(a b c), [{2, "b"}], [{2, "b"}, "c"]},
+          {"both have the ids", [{1, "a"}, {2, "b"}], [{2, "b"}, {1, "a"}], [{1, "a"}, {2, "b"}], [{2, "b"}, {1, "a"}]}
         ] do
       @tag lists: [before, now, current, merged]
-      test "merge_list knows a gallery object with and without its id: #{name}", %{lists: lists} do
+      test "merge_list knows a picture by its name, with and without its id: #{name}", %{lists: lists} do
         [before, now, current, merged] =
           for list <- lists do
             for object <- list do
-              case object do
-                {id, image} -> %{"id" => id, "image_id" => image}
-                image -> %{"id" => nil, "image_id" => image}
-              end
+              {id, name} = if is_binary(object), do: {nil, object}, else: object
+              %{"id" => id, "uid" => name, "image_id" => 5}
             end
           end
 
-        names = fn list -> Enum.map(list, &{&1["id"], &1["image_id"]}) end
+        names = fn list -> Enum.map(list, &{&1["id"], &1["uid"]}) end
         assert names.(Ops.merge_list(before, now, current, "gallery_objects")) == names.(merged)
       end
     end
@@ -783,7 +778,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       @tag lists: [[1, 2, 3], now, current, merged]
       test "merge_list leaves out an image another editor removed when #{name}", %{lists: lists} do
         [before, now, current, merged] =
-          for list <- lists, do: Enum.with_index(list, &%{"id" => &1, "image_id" => &1 + 100, "sequence" => &2})
+          for list <- lists,
+              do: Enum.with_index(list, &%{"id" => &1, "uid" => "g#{&1}", "image_id" => &1 + 100, "sequence" => &2})
 
         ids = fn list -> Enum.map(list, & &1["id"]) end
         assert ids.(Ops.merge_list(before, now, current, "gallery_objects")) == ids.(merged)

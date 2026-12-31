@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
   import Brando.Utils, only: [loaded_assoc?: 2]
 
+  alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block
@@ -753,7 +754,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   #
   # Each override has a `uid` of its own, which names it in the edit session:
   # one stored without (or a copy of one shared by the placements) gets its
-  # object's (`GalleryObjectOverride.object_uid/1`).
+  # picture's name (`GalleryObject.name/1`).
   defp initialize_gallery_overrides(gallery_objects, placements, block_data_cs) do
     stored = Changeset.get_field(block_data_cs, :gallery_object_overrides, [])
     existing_overrides = GalleryObjectOverride.index(stored)
@@ -765,7 +766,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     # an override to the placement of the object its uid names)
     object_uids =
       placed
-      |> Enum.map(fn {{obj, _key}, index} -> {GalleryObjectOverride.object_uid(obj), index} end)
+      |> Enum.map(fn {{obj, _key}, index} -> {GalleryObject.name(obj), index} end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     found =

@@ -200,9 +200,9 @@ around it.
 * What you pick in a multi-select over a join table, or as a related entry, is
   a row too. If two editors pick the same thing, it is picked once.
 * The pictures of a gallery are rows too, and so are those of a gallery on the
-  entry itself. An image used twice is two pictures, each with its own place,
-  caption and alt text. Two editors who pick the same image at the same moment
-  get it twice. In a gallery in a block they get it once.
+  entry itself or in a block. An image used twice is two pictures, each with its
+  own place, caption and alt text. Two editors who pick the same image at the
+  same moment get it twice.
 * A relation that the form's `query` leaves out is left alone, on the screen and
   by a save.
 

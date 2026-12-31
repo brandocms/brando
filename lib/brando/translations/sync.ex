@@ -52,6 +52,7 @@ defmodule Brando.Translations.Sync do
   alias Brando.Content.Var
   alias Brando.Content.Var.FollowLinkDefault
   alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.Query.Mutations
   alias Brando.RichText.IdentifierLinks
   alias Brando.Villain.Blocks.GalleryBlock
@@ -1039,21 +1040,27 @@ defmodule Brando.Translations.Sync do
   # overrides and stay the translation's. Objects are matched in order first,
   # so of a media the gallery holds more than once, the placement the source
   # removed is the one the translation loses, and its overrides follow their
-  # placements (`GalleryObjectOverride.follow_objects/3`).
+  # placements (`GalleryObjectOverride.follow_objects/3`). A new object has the
+  # name it has in the source, unless one of the translation's has it already.
   defp merge_gallery(%{gallery: %{gallery_objects: target_objects} = gallery} = ref, %{
          gallery: %{gallery_objects: source_objects}
        })
        when is_list(target_objects) and is_list(source_objects) do
     matches = match_gallery_objects(source_objects, target_objects)
 
-    objects =
+    kept = Map.new(matches, fn {index, target_index} -> {index, Enum.at(target_objects, target_index)} end)
+    names = MapSet.new(kept, fn {_index, object} -> GalleryObject.name(object) end)
+
+    {objects, _names} =
       source_objects
       |> Enum.with_index()
-      |> Enum.map(fn {source_object, index} ->
-        case matches[index] do
-          nil -> %{clone(source_object) | gallery_id: gallery.id, sequence: index}
-          target_index -> %{Enum.at(target_objects, target_index) | sequence: index}
-        end
+      |> Enum.map_reduce(names, fn
+        {_source_object, index}, names when is_map_key(kept, index) ->
+          {%{kept[index] | sequence: index}, names}
+
+        {source_object, index}, names ->
+          uid = GalleryObjectOverride.unique_uid(source_object, names)
+          {%{clone(source_object) | uid: uid, gallery_id: gallery.id, sequence: index}, MapSet.put(names, uid)}
       end)
 
     before = target_objects |> Enum.with_index() |> Enum.map(fn {object, index} -> {index, object_media(object)} end)
@@ -1080,7 +1087,9 @@ defmodule Brando.Translations.Sync do
     objects =
       objects
       |> Enum.with_index()
-      |> Enum.map(fn {object, index} -> %{clone(object) | gallery_id: nil, sequence: index} end)
+      |> Enum.map(fn {object, index} ->
+        %{(object |> GalleryObject.named() |> clone()) | gallery_id: nil, sequence: index}
+      end)
 
     copy = %{clone(gallery) | inserted_at: nil, updated_at: nil, gallery_objects: objects}
     %{ref | gallery_id: nil, gallery: copy}

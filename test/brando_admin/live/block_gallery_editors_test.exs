@@ -31,7 +31,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       {"", {:add, :c}, {:add, :d}, [c: "", d: ""]},
       {"", {:pick, :c}, {:pick, :d}, [c: "", d: ""]},
       {"ab", {:add, :c}, {:add, :d}, [a: "0", b: "1", c: "", d: ""]},
-      {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: ""]},
+      {"ab", {:pick, :c}, {:pick, :c}, [a: "0", b: "1", c: "", c: ""]},
       {"ab", {:add, :c}, {:drop, 0}, [b: "1", c: ""]},
       {"ab", {:title, 0, "Mine"}, {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
       {"aba", {:drop, 2}, {:title, 0, "Theirs"}, [a: "Theirs", b: "1"]},
@@ -51,6 +51,22 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
         # A new one follows the picture it was put after, wherever that is by then
         assert Enum.reject(shown(a, c), &(elem(&1, 0) in [:c, :d])) == Enum.reject(c.shown, &(elem(&1, 0) in [:c, :d]))
         ends_with(c, a, shown(a, c))
+      end
+    end
+
+    for first <- [:mine, :theirs] do
+      @tag album: "a", first: first
+      test "an image that both pick is there twice, each with its text (first: #{first})", c do
+        {a, b} = editors(c)
+        pick = fn view, text -> fn -> for change <- [{:pick, :c}, {:title, 1, text}], do: change(view, c, change) end end
+        changes = [pick.(a, "Mine"), pick.(b, "Theirs")]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+        for view <- [a, b], do: await(fn -> Enum.sort(shown(view, c)) == [a: "0", c: "Mine", c: "Theirs"] end)
+        assert shown(a, c) == shown(b, c)
+        change(b, c, {:title, 2, "Again"})
+        [_one, {:c, first}, _two] = shown(b, c)
+        for view <- [a, b], do: await(fn -> shown(view, c) == [a: "0", c: first, c: "Again"] end)
+        ends_with(c, a, a: "0", c: first, c: "Again")
       end
     end
 
@@ -144,6 +160,38 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       await(fn -> shown(c.a, copy) == [a: "2", a: "0", b: "1"] end)
       save.("<p>Typed</p>")
       for view <- [c.a, c.b], do: await(fn -> shown(view, copy) == [a: "<p>Typed</p>", a: "0", b: "1"] end)
+    end
+  end
+
+  # A picture has the name in a copy that it has in the original. A name says which
+  # picture it is in its own gallery, and nowhere else.
+  for named <- [true, false] do
+    @tag album: "aba", named: named
+    test "what is done with a picture of a block is not done with that of its copy (texts with names: #{named})", c do
+      {a, b} = editors(c)
+      hook_block(a, c, "duplicate_block", %{})
+      copy = %{c | uid: hd(blocks(a) -- [c.uid])}
+      await_selector(b, "#block-#{copy.uid} .gallery-object")
+
+      # In the settings, in the popover, from the image editor and in the form
+      both = fn change ->
+        for {view, block} <- [{a, c}, {b, copy}], do: change.(view, block, if(block == c, do: "Own", else: "Copy"))
+      end
+
+      both.(fn view, block, text -> change(view, block, {:title, 0, text}) end)
+      both.(fn view, block, text -> popover(view, block, 1).("<p>#{text}</p>") end)
+      hook(b, copy, "open_image_editor", %{"image_id" => to_string(image(c, "a").id), "index" => 2})
+      copy_reply(b, image(c, "d")).()
+      change(a, c, {:drag, 2, 0})
+
+      own = [a: "2", a: "Own", b: "<p>Own</p>"]
+      copied = [a: "Copy", b: "<p>Copy</p>", d: "2"]
+      for view <- [a, b], do: await(fn -> {shown(view, c), shown(view, copy)} == {own, copied} end)
+
+      submit(a)
+      assert_redirect(a)
+      view = open(c.conn, c)
+      assert {shown(view, c), shown(view, copy)} == {own, copied}
     end
   end
 

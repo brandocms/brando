@@ -5,6 +5,8 @@ defmodule Brando.Drafts.RestoreTest do
   alias Brando.Drafts.Params
   alias Brando.Drafts.Restore
   alias Brando.Factory
+  alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.Repo
   alias Ecto.Changeset
 
@@ -324,6 +326,15 @@ defmodule Brando.Drafts.RestoreTest do
       assert {:ok, cs, [], []} = Restore.prepare_copy(draft, page, Brando.Pages.Page, ctx.user)
       {cs, images}
     end
+  end
+
+  test "a picture whose row is gone since comes back as a new one under the name it had" do
+    saved = %Gallery{id: 1, gallery_objects: [%GalleryObject{id: 5, image_id: 1}, %GalleryObject{id: 6, image_id: 2}]}
+    copy = update_in(Params.snapshot(saved)["gallery_objects"], &(&1 ++ [%{"uid" => "new", "image_id" => 3}]))
+    now = %{saved | gallery_objects: [%GalleryObject{id: 6, image_id: 2}, %GalleryObject{id: 9, uid: "g5", image_id: 1}]}
+
+    assert %{"gallery_objects" => objects} = Restore.reconcile(copy, now)
+    assert Enum.map(objects, &{&1["id"], GalleryObject.name(&1)}) == [{nil, "g5"}, {6, "g6"}, {nil, "new"}]
   end
 
   test "unsupported payloads fail without modifying the entry", ctx do

@@ -182,6 +182,18 @@ defmodule Brando.EntryDocumentTest do
       assert EntryCodec.fingerprint(entry) == fingerprint
     end
 
+    test "puts back a picture whose row is gone under the name it had" do
+      picture = &%GalleryObject{id: &1, uid: &2, image_id: &3}
+      document = %Gallery{id: 1, gallery_objects: [picture.(5, nil, 1), picture.(6, nil, 2), picture.(7, "new", 3)]}
+      now = %{document | gallery_objects: [picture.(6, nil, 2), picture.(9, "g5", 1)]}
+
+      %{gallery_objects: objects} = EntryDocument.to_params(document, now)
+      assert Enum.map(objects, &GalleryObject.name/1) == ["g5", "g6", "new"]
+      # A save that gives a picture its name changes nothing in it
+      named = Enum.map(document.gallery_objects, &GalleryObject.named/1)
+      assert EntryDocument.differing(document, %{document | gallery_objects: named}) == []
+    end
+
     test "of several entries is stored with their rows read together" do
       put_test_env(:store_entry_documents, true)
       entries = for id <- [Stored.article_id(), Stored.translation_id()], do: Repo.get!(Article, id)

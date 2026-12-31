@@ -12,6 +12,10 @@ defmodule Brando.Repo.Migrations.Brando261AddEntryRecovery do
   #
   # Unsaved copies in `entry_drafts` no longer expire. The previous release
   # purges by `expires_at` alone, so theirs moves out of its reach.
+  #
+  # `galleries_gallery_objects.uid` names a picture in a block's gallery, before
+  # it is stored and wherever it is stored anew. The ones without one go by
+  # their ID (`Brando.Galleries.GalleryObject.name/1`).
   def up do
     create_if_not_exists table(:entry_recovery_drafts, primary_key: false, prefix: "public") do
       add :id, :uuid, primary_key: true
@@ -75,9 +79,14 @@ defmodule Brando.Repo.Migrations.Brando261AddEntryRecovery do
     UPDATE public.entry_drafts SET expires_at = '9999-12-31'
     WHERE resolved_at IS NULL AND discarded_at IS NULL
     """
+
+    alter table(:galleries_gallery_objects), do: add_if_not_exists(:uid, :text)
   end
 
   def down do
+    # Before the drafts' tables are locked: a save writes a gallery first
+    alter table(:galleries_gallery_objects), do: remove_if_exists(:uid, :text)
+    flush()
     refuse_while_unsaved!()
     alter table(:environments, prefix: "public"), do: remove_if_exists(:content_id, :uuid)
     drop_if_exists table(:entry_recovery_edits, prefix: "public")

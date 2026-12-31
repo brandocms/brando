@@ -78,6 +78,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
 
   alias Brando.Content.IdentifierMetas
+  alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.FractionalKey
@@ -263,9 +264,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # What names a list item, in order (`identity/2`).
   @row_identities ~w(id uid key sync_uid)
   # Lists whose rows have one name, saved or not: a link is of the entry it is to,
-  # which a block has once
-  @lasting_identities %{"block_identifiers" => "identifier_id"}
-  @content_identities %{"options" => ~w(value), "gallery_objects" => ~w(image_id video_id)}
+  # which a block has once, and a picture has a name of its own (`GalleryObject.name/1`)
+  @lasting_identities %{"block_identifiers" => "identifier_id", "gallery_objects" => "uid"}
+  @content_identities %{"options" => ~w(value)}
 
   # The ids of a block's rows, in their order, by relation: the rows as
   # they are saved, for a rejoin whose session has no change to them
@@ -1193,6 +1194,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp struct_to_params(%Brando.Content.Ref{} = ref),
     do: ref |> fields_to_params() |> GalleryObjectOverride.name_overrides()
 
+  # Nor has a picture that was stored before pictures had names
+  defp struct_to_params(%GalleryObject{} = object), do: object |> GalleryObject.named() |> fields_to_params()
   defp struct_to_params(struct), do: fields_to_params(struct)
 
   defp fields_to_params(%mod{} = struct) do
@@ -2192,12 +2195,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     cond do
       # items without identities, or two named alike: the list, as this editor
       # has it
-      :none in identities or :none in old_identities or (alike? and key != "gallery_objects") ->
+      :none in identities or :none in old_identities or alike? ->
         [{raw ++ [key], Enum.reverse([key | acc]), new}]
 
-      # items added, removed or moved: what changed, to merge with others'. So
-      # does a gallery with an image twice that isn't saved: either is the same.
-      alike? or identities != old_identities ->
+      # items added, removed or moved: what changed, to merge with others'
+      identities != old_identities ->
         [{raw ++ [key], Enum.reverse([key | acc]), {:list, old, new}}]
 
       true ->
@@ -2289,12 +2291,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # (a var), its sync uid (a table row). An item with none of them cannot be
   # named, and its list is set whole.
   #
-  # Two lists name an item without a row (or without one yet) by what it
-  # holds, so it is named from the moment it is picked or typed, before any
-  # save: a select var's option by its value (an embed, it never has an
-  # id), a new gallery object by its image or video. A row's id comes
-  # first, so two objects showing one image stay two; a list in which two
-  # items are named alike is set whole (`repeated?/1`). Nothing is stored.
+  # Links and pictures have a name that lasts, which comes before the id. A
+  # select var's option is an embed without an id, and is named by its value. A
+  # list in which two items are named alike is set whole (`repeated?/1`).
 
   @doc "What names a row of the list `key`: the first name of its own that it has, with its value."
   @spec identity(term(), String.t()) :: {String.t(), term()} | :none
@@ -3312,10 +3311,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Items are the same row when their first identity (of `id`, `uid`, `key`
   and `sync_uid`, in that order) is the same. In a list under `key`
   `"options"` (a select var's) an item without those is named by its
-  `value`, and under `"gallery_objects"` by its `image_id` or `video_id`. A
-  gallery object with an id in one of the lists and without one in another is
-  the same object when both are the nth use of an image or video. Its
-  `"sequence"` is its place, so an object that only moved is not changed.
+  `value`. A picture (`"gallery_objects"`) goes by its `uid` and a link
+  (`"block_identifiers"`) by its `identifier_id`, saved or not, and has the id
+  it has in `current`. A picture's `"sequence"` is its place, so one that only
+  moved is not changed.
 
   An editor who put in or took out objects of a gallery and moved none has the
   order others gave them meanwhile.
@@ -3337,49 +3336,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
-    {before, after_list} = name_as_held(before, after_list, current, key)
-    alike? = Enum.any?([before, after_list, current], &repeated_keys?(&1, key))
-    merge_named(before, after_list, current, key, alike?)
+    if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
+      do: merge_list_alike(before, after_list, current, key),
+      else: after_list |> in_current_order(before, current, key) |> then(&merge_list_keyed(before, &1, current, key))
   end
-
-  # An image used twice in a gallery that isn't saved: each use by its number
-  defp merge_named(before, after_list, current, "gallery_objects" = key, true) do
-    [before, after_list, current] = for list <- [before, after_list, current], do: number_uses(list)
-    before |> merge_named(after_list, current, key, false) |> Enum.map(&Map.delete(&1, "uid"))
-  end
-
-  defp merge_named(before, after_list, current, key, true), do: merge_list_alike(before, after_list, current, key)
-
-  defp merge_named(before, after_list, current, key, false),
-    do: after_list |> in_current_order(before, current, key) |> then(&merge_list_keyed(before, &1, current, key))
-
-  defp number_uses(objects) do
-    for {object, {media, use}} <- with_uses(objects), do: Map.put(object, "uid", "#{inspect(media)}-#{use || 0}")
-  end
-
-  # The form of a moved block has the objects of a saved gallery without their
-  # ids (`moved_params/2`). When the gallery is changed on both sides of the
-  # move, by one editor or by two, the op and the list as it is now can name one
-  # object differently: by its id, and by its image or video. The op's objects
-  # are named as the list has them, the nth use of an image as the nth there.
-  defp name_as_held(before, after_list, current, "gallery_objects" = key) do
-    held = Map.new(with_uses(current), fn {object, use} -> {use, object} end)
-    ids = {row_ids(current), row_ids(before ++ after_list)}
-    renamed = for {object, use} <- with_uses(before), do: name_object(object, held[use], ids)
-    names = before |> Enum.map(&row_key(&1, key)) |> Enum.zip(renamed) |> Map.new()
-
-    after_list =
-      for {object, use} <- with_uses(after_list) do
-        case names[row_key(object, key)] do
-          nil -> name_object(object, held[use], ids)
-          known -> put_id_of(object, known)
-        end
-      end
-
-    {renamed, after_list}
-  end
-
-  defp name_as_held(before, after_list, _current, _key), do: {before, after_list}
 
   # The objects this editor had, in the places they have between them
   defp in_current_order(after_list, before, current, "gallery_objects" = key) do
@@ -3403,36 +3363,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     objects
   end
 
-  # `same` is what the current list has for the object's use of its image
-  defp name_object(object, nil, _ids), do: object
-
-  defp name_object(object, same, {in_current, in_op}) do
-    case {row_id(object), row_id(same)} do
-      {nil, id} when not is_nil(id) -> if id in in_op, do: object, else: put_id_of(object, same)
-      {id, nil} when not is_nil(id) -> if id in in_current, do: object, else: put_id_of(object, same)
-      _ -> object
-    end
-  end
-
-  defp put_id_of(object, %{"id" => id}), do: Map.put(object, "id", id)
-  defp put_id_of(object, _without), do: Map.delete(object, "id")
-
-  # Each gallery object with the image or video it shows, and which use of it in
-  # the list it is.
-  defp with_uses(objects) do
-    {objects, _seen} =
-      Enum.map_reduce(objects, %{}, fn object, seen ->
-        media = for name <- @content_identities["gallery_objects"], id = object[name], id != "", do: {name, to_string(id)}
-        {{object, {media, seen[media]}}, Map.update(seen, media, 1, &(&1 + 1))}
-      end)
-
-    objects
-  end
-
-  defp row_ids(rows), do: rows |> Enum.map(&row_id/1) |> MapSet.new()
-  defp row_id(%{"id" => id}) when id not in [nil, ""], do: to_string(id)
-  defp row_id(_row), do: nil
-
   # Editors who take a ref from the module at once each make a row of it. The
   # block has it once: `current` is without those of a name `after_list` adds.
   defp one_ref_per_name(before, after_list, current, "refs" = key) do
@@ -3454,7 +3384,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     kept =
       Enum.flat_map(after_list, fn item ->
         k = row_key(item, key)
-        kept_version(item, lookup(before_by, k), lookup(current_by, k), key)
+        now = lookup(current_by, k)
+        for kept <- kept_version(item, lookup(before_by, k), now, key), do: with_id_of(kept, now, key)
       end)
 
     kept_keys = kept |> Enum.map(&row_key(&1, key)) |> MapSet.new()
@@ -3467,6 +3398,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     with_inserted = &[&1 | inserted_after(after_anchor, row_key(&1, key), key)]
     Enum.flat_map(Map.get(after_anchor, :start, []), with_inserted) ++ Enum.flat_map(kept, with_inserted)
   end
+
+  # A save can have stored it since, or it can be in a gallery that is a new one
+  defp with_id_of(item, %{} = now, key) when is_map_key(@lasting_identities, key),
+    do: item |> Map.delete("id") |> Map.merge(Map.take(now, ["id"]))
+
+  defp with_id_of(item, _now, _key), do: item
 
   # added by this editor, or changed by it: its version; left as it was
   # and removed by someone else: gone; left as it was: as it is now
@@ -3561,23 +3498,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def same_item?(%{} = item, {key, value}), do: to_string(Map.get(item, key)) == to_string(value)
   def same_item?(_item, _identity), do: false
 
-  @doc """
-  The rows an `identity/2` names: one, unless two can't be told apart. A picture is
-  named by what it shows until it is saved. Saved ones beside it can show the same,
-  and are not the one that is named. `beside` has the ids of the ones that were
-  there before it, which it is not when it isn't there itself.
-  """
-  @spec named([term()], {String.t(), term()} | :none, [String.t()]) :: [term()]
-  def named(rows, identity, beside \\ [])
-  def named(_rows, :none, _beside), do: []
+  @doc "The rows an `identity/2` names: one, unless two can't be told apart."
+  @spec named([term()], {String.t(), term()} | :none) :: [term()]
+  def named(_rows, :none), do: []
+  def named(rows, identity), do: Enum.filter(rows, &same_item?(&1, identity))
 
-  def named(rows, {field, _value} = identity, beside) do
-    named = Enum.filter(rows, &(same_item?(&1, identity) and to_string(&1["id"]) not in beside))
-    unsaved = if field in @content_identities["gallery_objects"], do: Enum.reject(named, &saved_row?/1), else: []
-    if unsaved == [], do: named, else: unsaved
-  end
-
-  @doc "The first of the rows `named/3`, nil when there is none."
+  @doc "The first of the rows `named/2`, nil when there is none."
   @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
   def find_item(rows, identity), do: rows |> named(identity) |> List.first()
 
@@ -3910,6 +3836,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp change_value(other), do: other
+
+  defp put_data_pk(params, %Changeset{data: %GalleryObject{id: id} = object}) when not is_nil(id),
+    do: Map.merge(%{"id" => id, "uid" => GalleryObject.name(object)}, params)
 
   defp put_data_pk(params, %Changeset{data: %schema{} = data}) do
     if function_exported?(schema, :__schema__, 1) do

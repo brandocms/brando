@@ -56,7 +56,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     "vars" => ["key"],
     "table_rows" => ["sync_uid"],
     "block_identifiers" => ["identifier_id"],
-    "gallery_objects" => ["image_id", "video_id"],
+    "gallery_objects" => ["uid"],
     "gallery_object_overrides" => ["uid"]
   }
 
@@ -120,12 +120,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       was: was,
       saved: was,
       owners: %{},
-      touched: %{},
       last: %{},
       moves: [],
       binned: %{},
       rows_lost: [],
-      twice: %{},
       half: base,
       log: [],
       accounts: accounts
@@ -217,8 +215,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {at, value} <- new ++ Enum.map(fields, &{loaded(&1["at"]), &1["value"]}),
         {address, value} <- if(is_map(value), do: leaves_in(value, at, nil), else: [{at, value}]),
         not match?([%{} | _], value) and is_binary(List.last(address)),
-        # Without a row of theirs in it, a list in a new block says nothing
-        value not in [nil, []] or address not in [["refs"], ["vars"], ["table_rows"]],
+        # Without a row of theirs in it, a list in a new block says nothing, nor does the
+        # config of a picture that was put in without one
+        value not in [nil, []] or (address not in [["refs"], ["vars"], ["table_rows"]] and List.last(address) != "config"),
         {address, value} = meta(address, value),
         into: %{},
         do: {{uid, Enum.map(address, &named/1)}, plain(value)}
@@ -251,7 +250,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp changed(state, now, ops, {who, n}, op, both?) do
     parts = changed_parts(state, now, op)
-    owners = state |> owners(parts, who, both?) |> Map.merge(came_apart(state, now))
+    owners = owners(state, parts, who, both?)
     whole = set_whole(op, Enum.uniq(Map.keys(now) ++ Map.keys(state.owners)))
     owners = for part <- whole, into: owners, do: {part, MapSet.new([who])}
     # What a block that is gone held is changed no more, nor when it comes back
@@ -265,9 +264,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       end
 
     {owners, binned} = binned(op, state, owners)
-    touched = for part <- parts, into: state.touched, do: {part, MapSet.put(state.touched[part] || MapSet.new(), who)}
-    twice = for {{_uid, address} = part, rows} <- now, pictures?(address), into: state.twice, do: {part, used_twice(rows)}
-    %{state | ops: ops, was: now, owners: owners, touched: touched, last: last, binned: binned, twice: twice}
+    %{state | ops: ops, was: now, owners: owners, last: last, binned: binned}
   end
 
   defp owners(state, parts, who, both?) do
@@ -278,14 +275,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp changed_parts(state, now, op) do
-    for {part, _} <- Map.merge(state.was, now),
-        state.was[part] != now[part],
-        not hidden?(op, part),
-        # What is in the pictures is as it was when only the list has another shape
-        not other_shape?(part, state.was, now) or List.last(elem(part, 1)) in [:rows, "gallery_objects"],
-        part <- [part | same_list(part)],
-        uniq: true,
-        do: part
+    for {part, _} <- Map.merge(state.was, now), state.was[part] != now[part], not hidden?(op, part), do: part
   end
 
   # A block that comes back has the authors it had
@@ -303,16 +293,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp hidden?(op, {_uid, address}) do
     is_list(address) and List.last(address) == "identifier_id" and
       Enum.any?(values_set(op), fn {_uid, path, _value} -> List.last(path) == "link_type" end)
-  end
-
-  # The pictures that were one value are whose that was once they are rows
-  defp came_apart(state, now) do
-    for {{uid, [_ | _] = address} = part, _} <- now,
-        other_shape?(part, state.was, now),
-        {above, [{"gallery_objects", _} | _]} <- [Enum.split_while(address, &(not match?({"gallery_objects", _}, &1)))],
-        owners = state.owners[{uid, above ++ ["gallery_objects"]}],
-        into: %{},
-        do: {part, owners}
   end
 
   # What is set as one: variables without ids that share a key, and the data of
@@ -391,33 +371,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp sent(%{ops: ops}, %{uid: uid} = before, now) do
     wrap = if uid in ops.order, do: &%Page.Blocks{block: &1}, else: & &1
-    now = with_named_captions(now, before)
 
     case Ops.field_op(Changeset.change(wrap.(before)), Changeset.change(wrap.(now)), uid) do
       {:ok, op} -> op
       :error -> flunk("could not compare #{inspect(before)} and #{inspect(now)}")
     end
   end
-
-  # The form names captions that were stored without a name by their pictures, when
-  # one of them changes
-  defp with_named_captions(%{refs: [_ | _] = refs} = now, before) do
-    was = for %{data: %{data: %{gallery_object_overrides: captions}}} <- before.refs, do: captions
-    %{now | refs: Enum.map(refs, &name_captions(&1, was))}
-  end
-
-  defp with_named_captions(now, _before), do: now
-
-  defp name_captions(%{data: %{type: "gallery", data: %{gallery_object_overrides: [_ | _] = captions}}} = ref, was) do
-    name = fn caption ->
-      picture = Enum.find(rows(ref.gallery || %{}, :gallery_objects), &(to_string(&1.image_id) == caption.object_id))
-      %{caption | uid: caption.uid || GalleryObjectOverride.object_uid(picture || %{image_id: caption.object_id})}
-    end
-
-    if captions in was, do: ref, else: put_in(ref.data.data.gallery_object_overrides, Enum.map(captions, name))
-  end
-
-  defp name_captions(ref, _was), do: ref
 
   defp insert(c, state, parent) do
     params = block_params(c, c.content.())
@@ -612,7 +571,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp pictures(c, at) do
     [
-      reordered([at, :gallery, :gallery_objects], fn -> %GalleryObject{image_id: Enum.random(c.images), config: %{}} end),
+      reordered([at, :gallery, :gallery_objects], fn -> picture(Enum.random(c.images)) end),
       {[at], &without_gallery/1}
     ]
   end
@@ -664,8 +623,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     {path, change}
   end
 
-  defp gallery(c),
-    do: %Gallery{config_target: "default", gallery_objects: [%GalleryObject{image_id: hd(c.images), config: %{}}]}
+  defp gallery(c), do: %Gallery{config_target: "default", gallery_objects: [picture(hd(c.images))]}
+  defp picture(id), do: %GalleryObject{uid: uid(), image_id: id, config: %{}}
 
   defp caption(c, tag) do
     id = to_string(Enum.random(c.images))
@@ -703,22 +662,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for problem <- List.flatten(found), problem != nil, do: {problem, changes}
   end
 
-  # A gallery with an image twice is one value here, and more than one account has
-  # changed it. Saved, its pictures have ids, and each copy has the texts its own
-  # account gave them (BlockField.OwnWorkTest).
-  defp shared_pictures?(state, {_uid, address} = part), do: pictures?(address) and touched_by(state, part) > 1
-
-  defp used_twice(rows) do
-    names = pictures(rows)
-    Enum.uniq(names -- Enum.uniq(names))
-  end
-
-  defp touched_by(state, {uid, address}) do
-    above = Enum.drop(address, -1)
-    by = for {{^uid, part}, by} <- state.touched, part == address or in_pictures?(part, above), who <- by, do: who
-    by |> Enum.uniq() |> length()
-  end
-
   # What is in a slot that is empty again is the module's to say
   defp slot?(leaves, {uid, [{"refs", _} = ref, "data", "data" | _]}), do: leaves[{uid, [ref, "data", "type"]}] == "media"
   defp slot?(_leaves, _part), do: false
@@ -744,7 +687,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     leaked =
       for {part, value} <- copy,
           not own?.(part) and not own?.(told_by(part)) and not shape?(part),
-          not shared_pictures?(state, part) and not other_shape?(part, copy, state.was),
           value not in [saved[part], bare[part]],
           do: "#{who} gets #{inspect(part)}: #{inspect(value)}"
 
@@ -906,22 +848,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     in_gallery =
       for %{"data" => %{"type" => "gallery", "data" => %{}}, "gallery" => %{"gallery_objects" => pictures}} = ref <- refs do
         at = {:at, "refs", Ops.row_key(ref, "refs"), []}
-        images = c.images -- Enum.map(pictures, & &1["image_id"])
         captions = ref["data"]["data"]["gallery_object_overrides"]
 
         [
-          if(length(images) > 1,
-            do:
-              {[at, {:map, "gallery", ref["gallery"]}, "gallery_objects"], pictures,
-               &%{"image_id" => Enum.at(images, &1 - 1), "config" => %{"alt" => "new"}},
-               fn _picture -> [{["config"], %{"alt" => "typed"}}] end}
-          ),
-          # Captions that have no names yet get others when their block moves
-          if(not Enum.any?(captions, &String.starts_with?(&1["uid"], "image-")),
-            do:
-              {[at, {:map, "data", ref["data"]}, "data", "gallery_object_overrides"], captions,
-               &copy.(hd(captions), &1, %{"uid" => "new", "title" => "new"}), fn _caption -> [{["title"], "typed"}] end}
-          )
+          {[at, {:map, "gallery", ref["gallery"]}, "gallery_objects"], pictures,
+           &%{"uid" => "new-#{&1}", "video_id" => hd(c.videos), "config" => %{"alt" => "new"}},
+           fn _picture -> [{["config"], %{"alt" => "typed"}}] end},
+          {[at, {:map, "data", ref["data"]}, "data", "gallery_object_overrides"], captions,
+           &copy.(hd(captions), &1, %{"uid" => "new", "title" => "new"}), fn _caption -> [{["title"], "typed"}] end}
         ]
       end
 
@@ -942,7 +876,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       {["table_rows"], rows, &copy.(%{"vars" => cells}, &1, %{"sync_uid" => "new"}), in_cell},
       {["refs"], refs, &copy.(Map.drop(hd(refs), ["gallery", "gallery_id"]), &1, %{"uid" => "new", "name" => "new"}),
        fn _ref -> [{["description"], "typed"}] end}
-      | in_gallery |> List.flatten() |> Enum.reject(&is_nil/1)
+      | List.flatten(in_gallery)
     ]
   end
 
@@ -957,8 +891,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       for {uid, value} <- values,
           mine = not_theirs(value, uid, who, c, there),
           field <- (value["fields"] || []) -- (mine["fields"] || []),
-          # Nothing here says which of two pictures of one image it is in
-          c.kind != :twice or not Enum.any?(field["at"], &match?(["gallery_objects" | _], &1)),
           field["at"] != ["refs"] and
             not Enum.any?((left[uid] || %{})["fields"] || [], &same_place?(&1, field, by_lasting, uid)),
           # Nor is it hers when she has typed there again since, in the ref that is there now
@@ -981,7 +913,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           # Of an entry's metas that others have changed all, a new block says that they are there
           {value, Enum.take(address, 1), length(address)} != {nil, ["identifier_metas"], 2},
           not cell_of_two?(c, uid, address, back) and not gallery_there?(blocks[uid], address),
-          not in_slot?(blocks[uid], address) and not in_one_of_two?(blocks[uid], address, value, names),
+          not in_slot?(blocks[uid], address),
           not entry_of_url?(blocks[uid], address, names),
           do: "#{who}'s #{inspect(part)} is #{inspect(there)}, and #{inspect(value)} is not on offer"
 
@@ -1035,18 +967,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         [was, rows, there] = for(rows <- [was, rows, there], do: Enum.map(List.wrap(rows), &all_names(&1, key, names))),
         # Rows with one name are a value
         distinct?(was) and distinct?(rows),
-        there = without_picked_again(there, key),
         lost <- list_lost(was, rows, there, key, &in_row_of?(fields, address, key, &1, names)),
         do: "#{who}'s list #{inspect(address)} of #{uid} #{lost}, and that is not on offer"
   end
-
-  # A picture that isn't saved is another than the saved one with its image
-  defp without_picked_again(rows, "gallery_objects") do
-    saved = Enum.filter(rows, &Enum.any?(&1, fn {field, _} -> field == "id" end))
-    if saved == [], do: rows, else: saved
-  end
-
-  defp without_picked_again(rows, _key), do: rows
 
   defp added_ref?(%{"name" => name}, fields),
     do: name != nil and Enum.any?(fields, &match?(%{"at" => [["refs", _, _]], "value" => %{"name" => ^name}}, &1))
@@ -1186,19 +1109,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     {last, above} = List.pop_at(at, -1)
     in_list? = match?({^above, [{^last, _name} | _]}, Enum.split(address, length(above)))
 
-    # Or of pictures that are one value
-    List.starts_with?(address, at) or (in_list? and not list?(field)) or
-      (pictures?(address) and in_pictures?(at, Enum.drop(address, -1)))
+    List.starts_with?(address, at) or (in_list? and not list?(field))
   end
 
-  # A row that is added changes the names of its list, and two pictures of one image
-  # make one value of them all
+  # A row that is added changes the names of its list
   defp in_list_of?({key, _name}, above, {uid, address}, {was, now}) do
-    one_value? =
-      key == "gallery_objects" and List.starts_with?(address, above) and other_shape?({uid, address}, was, now)
-
     [was, now] = for leaves <- [was, now], do: listed(leaves, uid, above, key)
-    (address in lists_at(above, key) or one_value?) and only_added?(was, now)
+    address in lists_at(above, key) and only_added?(was, now)
   end
 
   # A gallery that is another one, the entry that shows with the kind of its link, and
@@ -1229,7 +1146,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp listed(leaves, uid, above, key) do
     [rows, names] = for address <- lists_at(above, key), do: leaves[{uid, address}]
-    if key == "gallery_objects" and rows, do: pictures(rows), else: names || rows || []
+    names || rows || []
   end
 
   # With each of the rows there were, in the order they had
@@ -1287,14 +1204,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
     twin? = match?([{"refs", _}], at) and Enum.any?(block["refs"] || [], &(&1["name"] == field["value"]["name"]))
 
-    Enum.any?(rows, &(raw_at(block, &1, names) == :error or saved_one?(block, &1, names))) or twin? or
+    Enum.any?(rows, &(raw_at(block, &1, names) == :error)) or twin? or
       cell_of_two?(c, uid, at, back)
-  end
-
-  # A picture that wasn't saved is known by its image, and the one there is can be another
-  defp saved_one?(block, row, names) do
-    match?({"gallery_objects", {"image_id", _}}, List.last(row)) and
-      match?({:ok, %{"id" => id}} when id != nil, raw_at(block, row, names))
   end
 
   defp structure_lost(%{"inserted" => _} = value, uid, back), do: moved_from(value, uid, back)
@@ -1333,19 +1244,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       (back.parents[uid] != first.parents[uid] or uid in Ops.rewritten(first, saved))
   end
 
-  # Nor of two pictures of one image
-  defp in_one_of_two?(block, address, value, names) do
-    with {above, [{"gallery_objects", _id} = picture | below]} <-
-           Enum.split_while(address, &(not match?({"gallery_objects", _}, &1))),
-         {_key, {_field, image}} <- lasting(picture, names),
-         {:ok, pictures} <- raw_at(block, above ++ ["gallery_objects"], names) do
-      alike = Enum.filter(pictures, &(&1["id"] == nil and &1["image_id"] == image))
-      length(alike) > 1 and Enum.any?(alike, &(value_at(&1, below, names) == {:ok, value}))
-    else
-      _ -> false
-    end
-  end
-
   # The id of a gallery that is there itself says nothing
   defp gallery_there?(block, address) do
     {field, ref} = List.pop_at(address, -1)
@@ -1369,12 +1267,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp raw_at(block, address, names) do
     Enum.find_value([address, Enum.map(address, &lasting(&1, names))], :error, fn address ->
-      part =
-        case Enum.split_while(address, &(not match?({"gallery_object_overrides", _}, &1))) do
-          {_address, []} -> Ops.fetch_part(block, address)
-          {above, [{key, name} | below]} -> in_caption(Ops.fetch_part(block, above ++ [key]), name, below)
-        end
-
+      part = Ops.fetch_part(block, address)
       if part != :error, do: part
     end)
   end
@@ -1385,42 +1278,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # Of the rows the drafts were made on, and of those there are now
   defp lasting_names(c), do: Map.merge(saved_names(c.first_rows), saved_names(c.rows))
 
-  # A caption is named by its uid, or by its image as in the leaves (`names/3`)
-  defp in_caption({:ok, [_ | _] = captions}, name, below) do
-    named? = &({"uid", &1["uid"]} == name or names([&1], "gallery_object_overrides", nil) == [name])
-    with(%{} = caption <- Enum.find(captions, :error, named?), do: Ops.fetch_part(caption, below))
-  end
-
-  defp in_caption(_captions, _name, _below), do: :error
-
   defp saved_names(rows) do
     vars = fn row ->
       vars = rows(row, :vars)
       names = numbered(for var <- vars, do: {"key", var.key})
-      for {var, name} <- Enum.zip(vars, names), into: %{}, do: {{"vars", {"id", to_string(var.id)}}, {"vars", name}}
+      for {var, name} <- Enum.zip(vars, names), do: {{"vars", {"id", to_string(var.id)}}, {"vars", name}}
+    end
+
+    names = fn block ->
+      pictures = for %{gallery: %Gallery{} = gallery} <- rows(block, :refs), do: rows(gallery, :gallery_objects)
+
+      for {key, field, list} <- [
+            {"refs", :uid, rows(block, :refs)},
+            {"table_rows", :sync_uid, rows(block, :table_rows)},
+            {"block_identifiers", :identifier_id, rows(block, :block_identifiers)},
+            {"gallery_objects", :uid, pictures |> Enum.concat() |> Enum.map(&GalleryObject.named/1)}
+          ],
+          row <- list,
+          do: {{key, {"id", to_string(row.id)}}, {key, {to_string(field), Map.get(row, field)}}}
     end
 
     for {_uid, block} <- BlockIdentity.index(rows),
-        pictures = for(%{gallery: %Gallery{} = gallery} <- rows(block, :refs), do: gallery.gallery_objects),
-        {key, field, list} <- [
-          {"refs", :uid, rows(block, :refs)},
-          {"table_rows", :sync_uid, rows(block, :table_rows)},
-          {"block_identifiers", :identifier_id, rows(block, :block_identifiers)},
-          {"gallery_objects", :image_id, pictures},
-          {"gallery_object_overrides", :image_id, pictures}
-        ],
-        row <- List.flatten(list),
-        into: %{} do
-      # The form names a caption that has no name by its picture
-      if key == "gallery_object_overrides",
-        do: {{key, {"uid", "g#{row.id}"}}, {key, {"uid", "image-#{row.image_id}"}}},
-        else: {{key, {"id", to_string(row.id)}}, {key, {to_string(field), Map.get(row, field)}}}
-    end
-    |> then(fn names ->
-      for {_uid, block} <- BlockIdentity.index(rows), row <- [block | rows(block, :table_rows)], reduce: names do
-        names -> Map.merge(names, vars.(row))
-      end
-    end)
+        name <- names.(block) ++ Enum.flat_map([block | rows(block, :table_rows)], vars),
+        into: %{},
+        do: name
   end
 
   # A ref that isn't there while another of its name is: what was typed in it is in
@@ -2170,16 +2051,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # gone is told by the list. Where a new block is comes with the block. One that
   # was put in a block that used to be in it has no place without the work of the
   # colleague who took that out of it.
-  # The names of pictures that are one value
-  defp pictures([%{} | _] = rows), do: for(%{["image_id"] => id} <- rows, do: {"image_id", id})
-  defp pictures(_value), do: []
-
   defp differ(what, one, other) do
-    twice = for {{uid, address}, _} <- Map.merge(one, other), pictures?(address), do: {uid, address}
-    one? = &is_map_key(&1, &2)
-    twice = Enum.filter(twice, &(one?.(one, &1) != one?.(other, &1)))
-    [one, other] = for leaves <- [one, other], do: twice |> Enum.reduce(leaves, &as_one(&2, &1)) |> without_places()
-
     started? = started?(other)
 
     for {part, _} <- Map.merge(one, other), one[part] != other[part], not started?.(part) do
@@ -2201,59 +2073,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       _part -> false
     end
   end
-
-  # A gallery is one value while it has an image twice, and rows when it hasn't
-  defp pictures?(address), do: is_list(address) and List.last(address) == "gallery_objects"
-
-  defp as_one(leaves, {uid, address} = part) do
-    above = Enum.drop(address, -1)
-
-    rows =
-      for {_field, _id} = name <- leaves[{uid, address ++ [:rows]}] || [] do
-        row = above ++ [{"gallery_objects", name}]
-
-        for {{^uid, at}, value} <- leaves,
-            at != row and in_row_at?(at, row),
-            into: %{},
-            do: {Enum.drop(at, length(row)), value}
-      end
-
-    in_list? = fn {at, below} -> at == uid and (below == address ++ [:rows] or in_pictures?(below, above)) end
-    if rows == [], do: leaves, else: leaves |> Map.reject(&in_list?.(elem(&1, 0))) |> Map.put(part, rows)
-  end
-
-  # Nothing says which of two uses of an image another picture was put after
-  defp without_places(leaves) do
-    Map.new(leaves, fn
-      {{uid, address}, [%{} | _] = rows} -> {{uid, address}, if(pictures?(address), do: Enum.sort(rows), else: rows)}
-      leaf -> leaf
-    end)
-  end
-
-  defp in_row_at?(address, row), do: is_list(address) and List.starts_with?(address, row)
-
-  defp in_pictures?(address, above),
-    do:
-      is_list(address) and List.starts_with?(address, above) and
-        match?([{"gallery_objects", _} | _], Enum.drop(address, length(above)))
-
-  # A list of pictures as the other of the two
-  defp same_list({uid, address}) do
-    cond do
-      pictures?(address) -> [{uid, address ++ [:rows]}]
-      is_list(address) and Enum.take(address, -2) == ["gallery_objects", :rows] -> [{uid, Enum.drop(address, -1)}]
-      true -> []
-    end
-  end
-
-  # Whether one of them has the pictures a part is about as rows, and the other as one
-  defp other_shape?({uid, address}, one, other) when is_list(address) do
-    index = Enum.find_index(address, &(&1 == "gallery_objects" or match?({"gallery_objects", _}, &1)))
-    part = index && {uid, Enum.take(address, index) ++ ["gallery_objects"]}
-    part != nil and is_map_key(one, part) != is_map_key(other, part)
-  end
-
-  defp other_shape?(_part, _one, _other), do: false
 
   defp listed?({_uid, address}), do: is_list(address) and List.last(address) == :rows
   defp there?(leaves, uid), do: is_map_key(leaves, {uid, :parent})
@@ -2279,7 +2098,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   @not_values Ops.not_input() ++ ~w(rendered_html deleted_at placement)
 
   defp leaves_in(params, above, galleries) do
-    params = if galleries, do: with_gallery(params, galleries), else: params
+    params = if galleries, do: params |> with_gallery(galleries) |> GalleryObjectOverride.name_overrides(), else: params
 
     # A header has an id of its own, and a map its source
     params
@@ -2310,14 +2129,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     end
   end
 
-  # The form names a caption that was stored without a name by its picture, which has
-  # an id where it is saved. Here it is the image in both.
-  defp names(rows, "gallery_object_overrides", _galleries) do
-    for row <- rows do
-      unnamed? = row["uid"] == nil or (row["object_id"] != nil and row["uid"] =~ ~r/^g\d+$/)
-      {"uid", if(unnamed?, do: "image-#{row["object_id"]}", else: row["uid"])}
-    end
-  end
+  # A copy has a picture that was stored without a name as it is stored
+  defp names(rows, "gallery_objects", %{}), do: Enum.map(rows, &{"uid", GalleryObject.name(&1)})
 
   defp names(rows, key, galleries) do
     fields = Map.get(@names, key, [])

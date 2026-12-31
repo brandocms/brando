@@ -49,6 +49,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
   alias Brando.EditSession
   alias Brando.Galleries
+  alias Brando.Galleries.GalleryObject
   alias Brando.Images.Focal
   alias Brando.Tracing
   alias Brando.Utils
@@ -632,14 +633,14 @@ defmodule BrandoAdmin.Components.Form.Block do
         current_user = %{id: assigns.current_user_id}
         id = params.add_gallery_image_id
         updated_ref = add_media_to_gallery_ref(updated_ref, :image, id, current_user)
-        updated_block = add_gallery_media_override(updated_block, id, :image)
+        updated_block = add_gallery_media_override(updated_block, updated_ref, id, :image)
         {updated_ref, updated_block}
 
       Map.has_key?(params, :add_gallery_video_id) ->
         current_user = %{id: assigns.current_user_id}
         id = params.add_gallery_video_id
         updated_ref = add_media_to_gallery_ref(updated_ref, :video, id, current_user)
-        updated_block = add_gallery_media_override(updated_block, id, :video)
+        updated_block = add_gallery_media_override(updated_block, updated_ref, id, :video)
         {updated_ref, updated_block}
 
       true ->
@@ -3116,7 +3117,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       end
 
     new_gallery_object =
-      %{creator_id: current_user.id}
+      %{creator_id: current_user.id, uid: Brando.Utils.generate_uid()}
       |> put_media_fields(media_type, media_id, media)
 
     case current_gallery do
@@ -3210,7 +3211,13 @@ defmodule BrandoAdmin.Components.Form.Block do
     index = target_object_index(objects, media_keys, target)
 
     if index && Map.get(Enum.at(objects, index), :image_id) == old_image_id do
-      new_object = put_media_fields(%{creator_id: current_user.id}, :image, new_image.id, new_image)
+      new_object =
+        put_media_fields(
+          %{creator_id: current_user.id, uid: objects |> Enum.at(index) |> GalleryObject.name()},
+          :image,
+          new_image.id,
+          new_image
+        )
 
       updated_objects =
         objects
@@ -3257,7 +3264,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp replace_gallery_object(obj, media_type, id_field, old_media_id, new_media, current_user) do
     if Map.get(obj, id_field) == old_media_id do
-      %{creator_id: current_user.id}
+      %{creator_id: current_user.id, uid: GalleryObject.name(obj)}
       |> put_media_fields(media_type, new_media.id, new_media)
     else
       preserve_gallery_object(obj)
@@ -3346,10 +3353,12 @@ defmodule BrandoAdmin.Components.Form.Block do
     end
   end
 
-  defp add_gallery_media_override(block_changeset, media_id, media_type) do
+  defp add_gallery_media_override(block_changeset, ref_changeset, media_id, media_type) do
     current_data = Changeset.get_field(block_changeset, :data)
     {current_overrides, data_map} = extract_gallery_data(current_data)
     object_id_str = to_string(media_id)
+    objects = Changeset.get_field(ref_changeset, :gallery).gallery_objects
+    object = Enum.find(objects, &(to_string(Map.get(&1, media_id_field(media_type))) == object_id_str))
 
     override_exists =
       Enum.any?(current_overrides, &GalleryObjectOverride.for_media?(&1, media_type, media_id))
@@ -3358,11 +3367,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       block_changeset
     else
       new_override = %{
-        uid:
-          GalleryObjectOverride.unique_uid(
-            %{media_id_field(media_type) => media_id},
-            MapSet.new(current_overrides, &GalleryObjectOverride.uid/1)
-          ),
+        uid: GalleryObjectOverride.unique_uid(object, MapSet.new(current_overrides, &GalleryObjectOverride.uid/1)),
         object_id: object_id_str,
         object_type: media_type,
         title: nil,

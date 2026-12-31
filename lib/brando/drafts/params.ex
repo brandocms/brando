@@ -31,7 +31,7 @@ defmodule Brando.Drafts.Params do
         end)
 
       virtuals = if mod == Brando.Content.Block && Map.get(value, :slot_remap), do: [:slot_remap], else: []
-      value |> Map.take((mod.__schema__(:fields) ++ assocs ++ virtuals) -- mod.__schema__(:redact_fields)) |> snapshot()
+      value |> Map.take((mod.__schema__(:fields) ++ assocs ++ virtuals) -- left_out(value)) |> snapshot()
     else
       value |> Map.from_struct() |> snapshot()
     end
@@ -48,6 +48,13 @@ defmodule Brando.Drafts.Params do
 
   def snapshot(value) when is_atom(value) and value not in [nil, true, false], do: to_string(value)
   def snapshot(value), do: value
+
+  # A picture stored without a name is as it was before pictures had one: an
+  # entry's fingerprint is of its snapshot (`Brando.Content.Transfer`)
+  defp left_out(%mod{} = value) do
+    unnamed = if mod == Brando.Galleries.GalleryObject and is_nil(value.uid), do: [:uid], else: []
+    mod.__schema__(:redact_fields) ++ unnamed
+  end
 
   # A block's selection metas (`identifier_metas`) hold entries and their
   # fields, named by the data and the datasource: none of them is a schema

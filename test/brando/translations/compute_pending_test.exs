@@ -717,8 +717,9 @@ defmodule Brando.Translations.ComputePendingTest do
       assert ref.gallery.id == nil
       assert ref.gallery.config_target == of.config_target
 
-      assert Enum.map(ref.gallery.gallery_objects, &{&1.id, &1.gallery_id, &1.image_id, &1.sequence, &1.config}) ==
-               Enum.map(of.gallery_objects, &{nil, nil, &1.image_id, &1.sequence, &1.config})
+      # Each picture has the name it has in the source
+      assert Enum.map(ref.gallery.gallery_objects, &{&1.id, &1.uid, &1.gallery_id, &1.image_id, &1.sequence, &1.config}) ==
+               Enum.map(of.gallery_objects, &{nil, "g#{&1.id}", nil, &1.image_id, &1.sequence, &1.config})
     end
 
     test "a ref the source adds to a block the translation has comes with a copy of its gallery" do
@@ -749,6 +750,30 @@ defmodule Brando.Translations.ComputePendingTest do
       assert ref.gallery_id == own.id
       assert ref.gallery.id == own.id
       assert Enum.map(ref.gallery.gallery_objects, &{&1.gallery_id, &1.image_id}) == [{2, 10}, {2, 11}]
+    end
+
+    test "a picture keeps its name in the translation, and one the source adds has the one it has there" do
+      named = fn gallery, names ->
+        Map.update!(gallery, :gallery_objects, fn all -> Enum.zip_with(all, names, &%{&1 | uid: &2}) end)
+      end
+
+      names = fn source, target ->
+        [source, target] =
+          for {id, gallery} <- [{1, source}, {2, target}],
+              do: article(:no, id: id, blocks: [block("b1", id: id, refs: [gallery_ref("slides", gallery)])])
+
+        ref = payload_ref(compute(source, target, baseline(source)), "slides")
+        Enum.map(ref.gallery.gallery_objects, &{&1.image_id, GalleryObject.name(&1)})
+      end
+
+      assert names.(gallery(1, [10, 11]), gallery(2, [11])) == [{10, "g100"}, {11, "g200"}]
+      assert names.(named.(gallery(1, [10, 11]), ~w(a b)), named.(gallery(2, [11]), ~w(b))) == [{10, "a"}, {11, "b"}]
+      # Another image in the same picture
+      assert names.(named.(gallery(1, [10, 12]), ~w(a b)), named.(gallery(2, [10, 11]), ~w(a b))) ==
+               [{10, "a"}, {12, "b"}]
+
+      # One name for two pictures
+      assert names.(named.(gallery(1, [10, 11]), ~w(a b)), named.(gallery(2, [11]), ~w(a))) == [{10, "a-2"}, {11, "a"}]
     end
 
     test "a stored payload's new ref with the source's gallery takes a copy" do

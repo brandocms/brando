@@ -11,6 +11,7 @@ defmodule Brando.Galleries do
   alias Brando.Authorization.Boundary
   alias Brando.Content.Usage
   alias Brando.Galleries.Gallery
+  alias Brando.Galleries.GalleryObject
   alias Brando.Users.User
   alias Ecto.Changeset
 
@@ -185,6 +186,7 @@ defmodule Brando.Galleries do
       |> Enum.with_index()
       |> Enum.map(fn {object, index} ->
         object
+        |> GalleryObject.named()
         |> slim_gallery_object()
         |> Map.drop([:id, :gallery_id])
         |> Map.put(:sequence, index)
@@ -209,7 +211,15 @@ defmodule Brando.Galleries do
   def unsaved_copy(%Gallery{id: id, gallery_objects: objects} = gallery, id) when is_list(objects) do
     copies =
       Enum.with_index(objects, fn object, index ->
-        new = %{object | id: nil, gallery_id: nil, sequence: index, inserted_at: nil, updated_at: nil}
+        new = %{
+          GalleryObject.named(object)
+          | id: nil,
+            gallery_id: nil,
+            sequence: index,
+            inserted_at: nil,
+            updated_at: nil
+        }
+
         Ecto.put_meta(new, state: :built)
       end)
 
@@ -234,7 +244,7 @@ defmodule Brando.Galleries do
   defp normalize_gallery_objects(nil), do: []
   defp normalize_gallery_objects(objects) when is_list(objects), do: objects
 
-  @gallery_object_fields [:id, :image_id, :video_id, :gallery_id, :sequence, :creator_id, :config]
+  @gallery_object_fields [:id, :uid, :image_id, :video_id, :gallery_id, :sequence, :creator_id, :config]
 
   @doc """
   Slim a gallery object (struct or map) to the params `put_assoc` needs.
