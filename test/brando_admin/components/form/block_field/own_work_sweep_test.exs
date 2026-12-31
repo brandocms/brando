@@ -590,7 +590,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         {path, change} <- reordered([at, :data, :data, :gallery_object_overrides], fn -> caption(c, tag) end),
         do: {path, &with_unnamed(change.(&1), &1)}
       ),
-      if(match?(%Gallery{}, ref.gallery), do: [], else: {[at], &%{&1 | gallery: gallery(c)}})
+      if(match?(%Gallery{}, ref.gallery), do: [], else: {[at], &%{without_gallery(&1) | gallery: gallery(c)}})
     ]
   end
 
