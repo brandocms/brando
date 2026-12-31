@@ -238,6 +238,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert named(back, "a", 2) == "Ann"
     end
 
+    # What renames a key keeps the row, and a new variable can have the key since
+    test "a variable whose key another one has by now is the one it was" do
+      rows = &[entry_block("a", 1, vars: for({id, key} <- &1, do: %Var{id: id, key: key, type: :string}))]
+      names = [%{"id" => 1, "key" => "title"}]
+      typed = {:set_field, "a", ["block", {:at, "vars", {"key", "title"}, names}, "value"], "Ann", nil}
+      values = stored(rows.([{1, "title"}]), state(rows.([{1, "title"}]), [{typed, by(@ann)}]), @ann)
+
+      for unasked <- [true, false] do
+        {back, []} = again(values, rows.([{1, "heading"}, {2, "title"}]), [], account: @ann, unasked: unasked)
+        assert {named(back, "a", 1), named(back, "a", 2)} == {"Ann", nil}
+      end
+    end
+
+    # The op was made before the save that gave the row and its cell their IDs
+    test "a cell that was new to its editor has it, when its definition has given it another key since" do
+      cell = &%Var{id: 7, key: &1, type: :string}
+      rows = &[entry_block("a", 1, table_rows: [%TableRow{id: 1, sync_uid: "r1", vars: [cell.(&1)]}])]
+      at = [{:at, "table_rows", {"sync_uid", "r1"}, [%{"sync_uid" => "r1"}]}, {:at, "vars", {"key", "title"}, []}]
+      typed = {:set_field, "a", ["block" | at] ++ ["value"], "Ann", nil}
+      values = stored(rows.("title"), state(rows.("title"), [{typed, by(@ann)}]), @ann)
+      {back, []} = again(values, rows.("heading"))
+      assert [{1, "Ann"}] = cells(back)
+      assert [%{"vars" => [%{"key" => "heading"}]}] = back.diffs["a"]["block"]["table_rows"]
+    end
+
     test "two variables with one key are told apart by their ids" do
       rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
       set = {:set_field, "a", ["block", {:at, "vars", {"twin_id", "2"}, []}, "value"], "Ann", nil}

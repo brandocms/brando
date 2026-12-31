@@ -254,7 +254,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # What names a list item, in order (`identity/2`).
   @row_identities ~w(id uid key sync_uid)
   # What names a row, saved or not: a ref has its uid, a variable or a cell its key,
-  # or its ID when another one there has that key too (`mark_twins/1`), a table row its
+  # or its ID when another one there has that key too (`mark_twins/2`), a table row its
   # sync uid (`TableRow.name/1`), a picture a name of its own (`GalleryObject.name/1`),
   # and a link is of the entry it is to, which a block has once.
   @names %{
@@ -281,23 +281,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   # What names the saved `rows` of the list `key`, with their IDs
-  defp saved_names(rows, key) do
-    names = for %{id: id} = row when not is_nil(id) <- rows, do: Map.put(saved_name(row, key), "id", id)
-    if key == "vars", do: mark_twins(names), else: names
-  end
+  defp saved_names(rows, key), do: rows |> stored_names(key) |> mark_twins(key)
+
+  defp stored_names(rows, key),
+    do: for(%{id: id} = row when not is_nil(id) <- rows, do: Map.put(saved_name(row, key), "id", id))
 
   defp saved_name(%{uid: uid}, "refs"), do: %{"uid" => uid}
   defp saved_name(%{key: name}, "vars"), do: %{"key" => name}
   defp saved_name(row, "table_rows"), do: %{"sync_uid" => TableRow.name(row)}
+  defp saved_name(object, "gallery_objects"), do: %{"uid" => GalleryObject.name(object)}
 
-  # Two saved variables of a block, or cells of a row, can have one key
-  defp mark_twins(vars) do
-    keys = for var <- vars, saved_row?(var), do: var["key"]
-    twins = keys -- Enum.uniq(keys)
+  # Two saved variables of a block, or cells of a row, can have one key, and two saved
+  # rows of a table one sync uid. Each of those rows is named as one stored without is.
+  defp mark_twins(rows, key), do: mark_twins(rows, key, twins(rows, key))
 
-    for var <- vars,
-        do: if(saved_row?(var) and var["key"] in twins, do: Map.put(var, "twin_id", to_string(var["id"])), else: var)
+  defp mark_twins(rows, _key, []), do: rows
+
+  defp mark_twins(rows, key, twins),
+    do: for(row <- rows, do: if(saved_row?(row) and row["id"] in twins, do: put_twin(row, key), else: row))
+
+  defp twins(rows, key) when key in ~w(vars table_rows) do
+    saved = for row <- rows, saved_row?(row), do: {row[List.last(@names[key])], row["id"]}
+    names = Enum.map(saved, &elem(&1, 0))
+    alike = names -- Enum.uniq(names)
+    for {name, id} <- saved, name in alike, do: id
   end
+
+  defp twins(_rows, _key), do: []
+
+  defp put_twin(%{"id" => id} = var, "vars"), do: Map.put(var, "twin_id", to_string(id))
+  defp put_twin(%{"id" => id} = row, "table_rows"), do: %{row | "sync_uid" => TableRow.name(%{id: id})}
 
   @doc """
   Keep what names the saved rows (`row_order`) of `uids` only.
@@ -927,20 +940,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def with_saved_ids(params, block) do
     Enum.reduce(@row_lists, params, fn {key, _field}, params ->
       with [_ | _] = rows <- params[key], [_ | _] = saved <- Map.get(block, String.to_existing_atom(key)) do
-        saved = saved_by_name(saved, key)
-        one = &(saved[row_key(&1, key)] || saved[{"id", to_string(&1["id"])}])
-        Map.put(params, key, Enum.flat_map(rows, &saved_under(&1, one.(&1), key)))
+        rows =
+          for {row, saved} <- Enum.zip(rows, saved_rows(rows, saved, key)), row <- saved_under(row, saved, key), do: row
+
+        Map.put(params, key, rows)
       else
         _ -> params
       end
     end)
   end
 
-  # And by their IDs, for a variable whose key was changed
-  defp saved_by_name(rows, key) do
-    rows = Enum.filter(rows, & &1.id)
-    names = for name <- saved_names(rows, key), do: row_key(name, key)
-    Map.new(Enum.zip(names, rows) ++ Enum.map(rows, &{{"id", to_string(&1.id)}, &1}))
+  @doc """
+  Which of `saved` each of `rows`, the params of the list `key`, is, or nil: the one with
+  its ID, else the one of its name. One that is some row's isn't another's too.
+  """
+  @spec saved_rows([params()], [struct()], String.t()) :: [struct() | nil]
+  def saved_rows(rows, saved, key) do
+    saved = Enum.filter(saved, & &1.id)
+    by_id = Map.new(saved, &{to_string(&1.id), &1})
+    by_name = Map.new(Enum.zip(for(name <- saved_names(saved, key), do: row_key(name, key)), saved))
+    found = for row <- rows, do: by_id[to_string(row["id"] || row["twin_id"])]
+
+    {found, _taken} =
+      Enum.map_reduce(Enum.zip(rows, found), MapSet.new(found), fn {row, one}, taken ->
+        named = one || by_name[row_key(row, key)]
+        if one || named not in taken, do: {named, MapSet.put(taken, named)}, else: {nil, taken}
+      end)
+
+    found
   end
 
   # One that says nothing but which it is, and isn't there, is gone
@@ -995,7 +1022,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         converted -> Map.put(acc, to_string(field), converted)
       end
     end)
-    |> name_twins()
+    |> name_twins(changeset.data)
     |> Params.preserve_invalid(changeset)
   end
 
@@ -1068,7 +1095,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec snapshot_params(Changeset.t()) :: params()
   def snapshot_params(%Changeset{} = changeset) do
-    params = changeset |> Changeset.apply_changes() |> struct_to_params()
+    params = changeset |> Changeset.apply_changes() |> struct_to_params() |> name_twins(changeset.data)
     Params.preserve_invalid_tree(params, changeset)
   end
 
@@ -1105,8 +1132,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp put_name(row, _field, nil), do: row
   defp put_name(row, field, name), do: Map.put(row, field, name)
 
-  defp name_twins(%{"vars" => [_ | _] = vars} = params), do: %{params | "vars" => mark_twins(vars)}
-  defp name_twins(params), do: params
+  defp name_twins(params) do
+    for key <- ~w(vars table_rows), [_ | _] = rows <- [params[key]], reduce: params do
+      params -> %{params | key => mark_twins(rows, key)}
+    end
+  end
+
+  # The one that is left goes on as it was named when `data`, a block's, has both. So do
+  # those in the blocks in it.
+  defp name_twins(%{"block" => %{} = block} = params, %{block: %{} = data}),
+    do: %{params | "block" => name_twins(block, data)}
+
+  defp name_twins(params, data) do
+    for key <- ~w(vars table_rows children),
+        [_ | _] = rows <- [params[key]],
+        [_ | _] = saved <- [Map.get(data, String.to_existing_atom(key))],
+        reduce: params,
+        do: (params -> %{params | key => name_twins(rows, saved, key)})
+  end
+
+  defp name_twins(blocks, saved, "children") do
+    saved = Map.new(saved, &{&1.uid, &1})
+    for block <- blocks, do: if(one = saved[block["uid"]], do: name_twins(block, one), else: block)
+  end
+
+  defp name_twins(rows, saved, key), do: mark_twins(rows, key, saved |> stored_names(key) |> twins(key))
 
   @doc "The params of `block` alone, saved or applied, without the blocks under it."
   @spec block_params(struct()) :: params()
@@ -2268,7 +2318,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       had = marks(state, uid)
 
       {{diff, removed}, marks} =
-        Enum.reduce(changes, {{was, removed}, had}, fn {path, value}, {before, marks} ->
+        Enum.reduce(changes, {{was, removed}, had}, fn change, {before, marks} ->
+          {path, value} = as_there(change, elem(before, 0), root?, saved)
           path = follow_ref(path, elem(before, 0), root?)
           now = put_field(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
@@ -2281,6 +2332,36 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       {:ok, if(Enum.any?(changes, &sets_rows_of?/1), do: bin_rows(state, uid, was, had, by), else: state)}
     else
       {:error, {:unknown_uid, uid}}
+    end
+  end
+
+  # A form names one of two alike by its ID (`mark_twins/2`), until the other one is taken
+  # out. The rows there go on as they were named.
+  defp as_there({["block" | path], value}, diff, true, saved) do
+    {path, value} = as_there({path, value}, as_map(diff["block"]), false, saved)
+    {["block" | path], value}
+  end
+
+  defp as_there({[{:at, key, identity, names} | rest], value}, diff, false, saved) when key in ~w(vars table_rows) do
+    [row] = named_as_there([find_item(names, identity) || identity_map(identity)], key, diff, saved)
+    {[{:at, key, identity(row, key), names} | rest], value}
+  end
+
+  defp as_there({[key], {:list, before, after_list}}, diff, false, saved) when key in ~w(vars table_rows) do
+    [before, after_list] = for rows <- [before, after_list], do: named_as_there(rows, key, diff, saved)
+    {[key], {:list, before, after_list}}
+  end
+
+  defp as_there(change, _diff, _root?, _saved), do: change
+
+  defp named_as_there(rows, key, diff, saved) do
+    names = for row <- diff[key] || saved[key] || [], saved_row?(row), into: %{}, do: {to_string(row["id"]), row}
+
+    for row <- rows do
+      case names[to_string(row["id"])] do
+        nil -> row
+        there -> row |> Map.drop(@names[key]) |> Map.merge(Map.take(there, @names[key]))
+      end
     end
   end
 
@@ -3216,8 +3297,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc "Whether a row has the `identity/2`."
   @spec same_item?(term(), {String.t(), term()}) :: boolean()
-  def same_item?(%{} = item, {key, value}), do: to_string(Map.get(item, key)) == to_string(value)
+  def same_item?(%{} = item, {key, value}),
+    do: to_string(Map.get(item, key)) == to_string(value) or (key in ~w(twin_id sync_uid) and by_id?(item, key, value))
+
   def same_item?(_item, _identity), do: false
+
+  # The one that is left of two alike goes by the ID it was named with, too
+  defp by_id?(%{"id" => id}, "twin_id", value) when id not in [nil, ""], do: to_string(id) == to_string(value)
+  defp by_id?(%{"id" => id}, "sync_uid", value) when id not in [nil, ""], do: TableRow.name(%{id: id}) == value
+  defp by_id?(_item, _key, _value), do: false
 
   @doc "The rows an `identity/2` names: one, unless two can't be told apart."
   @spec named([term()], {String.t(), term()} | :none) :: [term()]

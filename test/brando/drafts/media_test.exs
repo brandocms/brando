@@ -213,6 +213,23 @@ defmodule Brando.Drafts.MediaTest do
     assert asset_counts() == counts
   end
 
+  # What an editor changed in one of them has its ID as its name, and nothing else of it
+  test "one of two variables with one key keeps the image it has saved, as a cell of a row does", ctx do
+    [one, two] = for _ <- 1..2, do: Brando.Factory.insert(:image, creator_id: ctx.user.id).id
+
+    vars =
+      for {id, image} <- [{5, one}, {6, two}],
+          do: %Brando.Content.Var{id: id, key: "photo", type: :image, image_id: image}
+
+    row = %Brando.Content.TableRow{id: 9, sync_uid: "r", vars: vars}
+    saved = %Brando.Content.Block{id: 1, uid: "a", vars: vars, refs: [], table_rows: [row], children: []}
+    changed = [%{"twin_id" => "6", "image_id" => 0}]
+    params = %{"vars" => changed, "table_rows" => [%{"sync_uid" => "r", "vars" => changed}]}
+
+    {kept, [_, _]} = Brando.Drafts.Media.filter_block(saved, params)
+    assert %{"vars" => [%{"image_id" => ^two}], "table_rows" => [%{"vars" => [%{"image_id" => ^two}]}]} = kept
+  end
+
   test "a copy filters files and videos even when block inputs have moved, retaining saved associations and params",
        ctx do
     ctx |> recover(ctx.page, %{"block" => ctx.block}) |> Repo.update!()

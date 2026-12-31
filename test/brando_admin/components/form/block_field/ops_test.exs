@@ -1292,12 +1292,51 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert params["table_rows"] == [%{"sync_uid" => "r5", "id" => 5}]
     end
 
-    test "keeps a variable that has another name by now" do
-      vars = for {id, key} <- [{1, "renamed"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}
+    test "goes by the ID a row has before its name, and gives no saved row to two" do
+      ids = fn rows, vars ->
+        vars = for {id, key} <- vars, do: %Var{id: id, key: key}
+        Enum.map(Ops.with_saved_ids(%{"vars" => rows}, %Block{id: 1, vars: vars})["vars"], & &1["id"])
+      end
+
       # The other one of its key was taken out
       rows = [%{"id" => 1, "key" => "one"}, %{"id" => 3, "key" => "two"}, %{"id" => 4, "key" => "gone"}]
-      params = Ops.with_saved_ids(%{"vars" => rows}, %Block{id: 1, vars: vars})
-      assert Enum.map(params["vars"], & &1["id"]) == [1, 3]
+      assert ids.(rows, [{1, "renamed"}, {2, "two"}, {3, "two"}]) == [1, 3]
+
+      # The definition has given the first one another key, and has a new one of the first's
+      renamed = [{1, "renamed"}, {2, "one"}]
+      assert ids.([%{"key" => "one", "value" => "a"}, %{"id" => 1, "key" => "renamed"}], renamed) == [2, 1]
+      assert ids.([%{"id" => 1, "key" => "one", "value" => "a"}], renamed) == [1]
+      assert ids.([%{"id" => 1, "key" => "one"}, %{"key" => "one", "value" => "a"}], [{1, "one"}]) == [1, nil]
+    end
+
+    # Copied by a site's own code, or by an import
+    test "tells two saved table rows with one sync uid apart" do
+      row = &%TableRow{id: &1, sync_uid: "same", vars: [%Var{id: &1 * 10, key: "name", value: &2}]}
+      block = %Block{id: 1, uid: "a", refs: [], vars: [], table_rows: [row.(1, "One"), row.(2, "Two")], children: []}
+      state = Ops.from_entry_blocks([%{id: 1, block: block}])
+      rows = Ops.block_params(block)["table_rows"]
+
+      write = fn change ->
+        {:ok, %{"block" => params}} =
+          state |> apply!({:set_field, "a", ["block", "table_rows"], change, nil}) |> Ops.materialize_root("a")
+
+        for %{"id" => id} = row <- Ops.with_saved_ids(params, block)["table_rows"],
+            do: {id, for(cell <- row["vars"] || [], do: {cell["id"], cell["value"]})}
+      end
+
+      assert write.({:list, rows, [hd(rows)]}) == [{1, []}]
+      assert write.({:list, rows, tl(rows)}) == [{2, []}]
+      typed = put_in(rows, [Access.at(0), "vars", Access.at(0), "value"], "Ann")
+
+      {:ok, op} =
+        Ops.field_op(
+          Changeset.change(block),
+          Changeset.change(%{block | table_rows: [row.(1, "Ann"), row.(2, "Two")]}),
+          "a"
+        )
+
+      assert {:set_field, "a", [{:at, "table_rows", {"sync_uid", "r1"}, _} | _], "Ann", nil} = op
+      assert write.(typed) == [{1, [{10, "Ann"}]}, {2, [{20, "Two"}]}]
     end
   end
 

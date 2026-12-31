@@ -43,7 +43,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   @kinds ~w(text header html markdown svg map comment input picture video file media gallery twice old_captions
             text_var select_var boolean_var link_var image_var file_var video_var gallery_var same_key
-            table same_cells entries region footnote fragment multi container)a
+            table same_cells same_rows entries region footnote fragment multi container)a
 
   # Galleries and slots for media hold the most that two can do together
   @runs String.to_integer(System.get_env("SWEEP", "8"))
@@ -77,6 +77,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     # As they are stored since before they had names
     Repo.update_all(GalleryObject, set: [uid: nil])
     if c.kind == :same_cells, do: Repo.update_all(TableRow, set: [sync_uid: nil])
+    if c.kind == :same_rows, do: Repo.update_all(from(r in TableRow, where: r.sequence < 2), set: [sync_uid: "same"])
     %{blocks: rows} = EditSession.saved_rows(Page, page.id)
     {:ok, Map.merge(c, %{rows: rows, first_rows: rows, galleries: galleries(rows)})}
   end
@@ -1659,7 +1660,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # (`LateWork`)
   defp beside?(part, leaves) do
     [seen, hers, was, now] = for leaves <- leaves, do: List.wrap(leaves[part])
-    listed?(part) and only_added?(was -- (seen -- hers), now)
+    kept = was -- (seen -- hers)
+    # Hers are in the order she gave them when nobody has moved one
+    moved? = for(row <- was, row in seen, do: row) != for(row <- seen, row in was, do: row)
+    listed?(part) and (only_added?(kept, now) or (not moved? and kept -- now == []))
   end
 
   defp siblings_of({:reorder, _uids}, ops), do: ops.order
@@ -2130,7 +2134,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp leaves_of(entry_blocks, c) do
     galleries = Map.merge(c.galleries, galleries(c.rows))
-    for %{"block" => block} <- entry_blocks, leaf <- block_leaves(block, :root, galleries), into: %{}, do: leaf
+    # The one that is saved of two rows with one sync uid has that for itself
+    left = for {uid, block} <- BlockIdentity.index(c.rows), [row] <- [same(rows(block, :table_rows))], do: {uid, row.id}
+    left = Map.new(left)
+
+    for %{"block" => block} <- entry_blocks,
+        leaf <- block |> named_by_id(left) |> block_leaves(:root, galleries),
+        into: %{},
+        do: leaf
+  end
+
+  defp same(rows), do: Enum.filter(rows, &(&1.sync_uid == "same"))
+
+  defp named_by_id(block, left) do
+    named = &if(&1["sync_uid"] == "same", do: Map.put(&1, "id", &1["id"] || left[block["uid"]]), else: &1)
+
+    block
+    |> Map.replace_lazy("table_rows", &Enum.map(&1 || [], named))
+    |> Map.replace_lazy("children", fn blocks -> Enum.map(blocks || [], &named_by_id(&1, left)) end)
   end
 
   defp block_leaves(%{"uid" => uid} = block, parent, galleries) do
@@ -2175,7 +2196,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # A copy has a picture that was stored without a name as it is stored
   defp names(rows, "gallery_objects", %{}), do: Enum.map(rows, &{"uid", GalleryObject.name(&1)})
-  defp names(rows, "table_rows", %{}), do: Enum.map(rows, &{"sync_uid", TableRow.name(&1)})
+  # Two with one sync uid are each named by their ID
+  defp names(rows, "table_rows", %{}) do
+    for row <- rows,
+        do: {"sync_uid", if(row["sync_uid"] == "same" and row["id"], do: "r#{row["id"]}", else: TableRow.name(row))}
+  end
 
   defp names(rows, key, galleries) do
     fields = Map.get(@names, key, [])
@@ -2358,7 +2383,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     table(c, [string: "name", string: "name"], vars)
   end
 
-  defp content(:table, c) do
+  defp content(kind, c) when kind in [:table, :same_rows] do
     vars = [var("name", "string", %{"value" => "saved"}), var("photo", "image", %{"image_id" => hd(c.images)})]
     table(c, [string: "name", image: "photo"], vars)
   end

@@ -143,7 +143,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
 
       lists =
         for {[_ | _] = list, _by} <- Authors.from_block(marks),
-            part = parts[list] || %{base: nil, was: nil},
+            part = parts[list] || %{base: nil, was: nil, id: nil},
             [_ | _] = added <- [had[uid] |> rows_of(list) |> without(part.was || [], List.last(list))],
             told_apart?(added, list),
             added = Enum.map(added, &Ops.identity_only(&1, List.last(list))),

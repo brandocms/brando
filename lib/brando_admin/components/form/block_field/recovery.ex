@@ -73,7 +73,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp before_change(params, address) do
     value = saved_part(params, address)
-    %{base: checksum(address, value), was: row_names(value, address)}
+    %{base: checksum(address, value), was: row_names(value, address), id: variable_id(params, address)}
   end
 
   defp saved_blocks(rows, uids) do
@@ -376,11 +376,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         not Enum.any?(added, &Authors.under?(address, &1)),
         not Enum.any?(alike, &in_list?(address, &1)),
         {:ok, value} <- [Ops.fetch_part(diff, address)],
-        part = saved[address] || %{base: nil, was: came_with(value, address, marks)},
+        part = saved[address] || %{base: nil, was: came_with(value, address, marks), id: nil},
         own <- own(address, value, part.was, marks, account) do
       %{"at" => dump_address(address), "value" => dump(address, own, part.was, added), "base" => part.base}
       |> put_known("was", part.was || if(match?({:list, _was, _rows}, own), do: []))
-      |> put_known("id", variable_id(diff, address))
+      |> put_known("id", variable_id(diff, address) || part.id)
       |> put_known("kind", kind(diff, address))
       |> put_known("typed", typed(address, mine))
       |> put_known("after", rows_before(address, diff))
@@ -942,15 +942,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp type(ref), do: with(%{"type" => type} <- ref["data"], do: to_string(type))
 
-  # Where a field is in `params`. A definition can have given a variable another key
+  # Where a field is in `params`. A definition can have given a variable another key, and
+  # another variable its key
   defp place(field, params) do
     at = load_address(field["at"])
-
-    case {find(at, params), field["id"]} do
-      {{:there, _at} = there, _id} -> there
-      {found, nil} -> found
-      {found, id} -> at |> Enum.map(&with({"vars", _name} <- &1, do: {"vars", {"id", id}})) |> find(params) || found
-    end
+    by_id = if id = field["id"], do: Enum.map(at, &with({"vars", _name} <- &1, do: {"vars", {"id", id}}))
+    (by_id && find(by_id, params)) || find(at, params)
   end
 
   # An address by the names the rows have in `params`: one that was added is `:new`
