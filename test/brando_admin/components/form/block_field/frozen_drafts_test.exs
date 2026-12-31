@@ -162,7 +162,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
         ann: list(["vars"], vars, List.delete_at(vars, 1))
       ],
       "pictures" => [
-        ann: form(with_pictures([{3, 20}, {4, 30}]), with_pictures([{4, 30}, {"new", 40}], [{"title-new", "40", "Ann's"}])),
+        ann:
+          form(with_pictures([{3, 20}, {4, 30}]), with_pictures([{4, 30}, {"new", 40}], [{"title-new", "40", "Ann's"}])),
         bob: alt_text({"uid", "g4"}, "Bob's")
       ],
       "a picture of an image that a saved one has" => [
