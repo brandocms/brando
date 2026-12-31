@@ -896,16 +896,12 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def update(%{action: :update_entry_hard_reset, updated_entry: updated_entry}, socket) do
-    send_update_after(__MODULE__, [id: socket.assigns.id, event: "set_block_map"], block_map_ms(1000))
-    send(self(), {:progress_popup, "Setting new block map..."})
-
-    # The block fields are mounted again from `updated_entry`, in the entry's
-    # edit session.
+    # The block fields start over from `updated_entry`, in the entry's edit session.
     socket
     |> assign_read_entry(updated_entry)
     |> assign_refreshed_form()
     |> join_text()
-    |> remount_block_fields()
+    |> start_block_fields_over()
     |> assign_entry_for_blocks()
     |> clear_blocks_root_changesets()
     |> force_svelte_remounts(:all)
@@ -916,8 +912,6 @@ defmodule BrandoAdmin.Components.Form do
     %{schema: schema, current_user: current_user} = socket.assigns
     new_changeset = schema.changeset(updated_entry, %{}, current_user)
 
-    send_update_after(__MODULE__, [id: socket.assigns.id, event: "set_block_map"], block_map_ms(500))
-
     {:ok,
      socket
      |> assign_read_entry(updated_entry)
@@ -925,7 +919,7 @@ defmodule BrandoAdmin.Components.Form do
      |> rebuild_preview_relations()
      |> clear_owned_assets()
      |> reset_locked_values()
-     |> remount_block_fields()
+     |> start_block_fields_over()
      |> force_svelte_remounts(:all)}
   end
 
@@ -7998,15 +7992,17 @@ defmodule BrandoAdmin.Components.Form do
     socket
   end
 
-  # Out of the render now, and in again with the next block map
-  # (`set_block_map`); a block field still there then starts over
-  # (`BlockField` "remount").
-  defp remount_block_fields(socket) do
-    for {field, _schema, _entry_blocks, _opts} <- socket.assigns.block_map do
-      send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "remount")
+  # From the entry as it was read again, in their places: what is typed in their blocks
+  # meanwhile has a field to go to (`BlockField` "start_over"). What their session has
+  # told them of the write comes before that, and is about the rows they have.
+  defp start_block_fields_over(socket) do
+    for {field, _schema, entry_blocks, _opts} <- build_block_map(socket) do
+      id = "#{socket.assigns.id}-blocks-#{field}"
+      send_update(BlockField, id: id, event: "start_over", entry_blocks: entry_blocks)
     end
 
-    assign(socket, :block_map, [])
+    send_update(__MODULE__, id: socket.assigns.id, event: "set_block_map")
+    socket
   end
 
   # After a save each field skips roots that already hold the saved rows.
@@ -9907,16 +9903,6 @@ defmodule BrandoAdmin.Components.Form do
   # collection: nothing is sent without the blocks, and
   # `continue.(socket, :unanswered)` tells the editor, who can try again.
   @ai_blocks_collect_ms 10_000
-
-  # The block map is cleared, and set again only after the client has
-  # removed the old block fields, so they mount again from the new entry.
-  # Brando's own tests wait less (`:form_block_map_ms`), compiled in only
-  # where `config :brando, :form_load_gate?, true`.
-  if Application.compile_env(:brando, :form_load_gate?, false) do
-    defp block_map_ms(default), do: Application.get_env(:brando, :form_block_map_ms, default)
-  else
-    defp block_map_ms(default), do: default
-  end
 
   # Brando's own tests shorten the wait (`:ai_blocks_collect_ms`), compiled
   # in only where `config :brando, :form_load_gate?, true`.

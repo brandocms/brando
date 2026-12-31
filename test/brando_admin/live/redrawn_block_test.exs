@@ -11,7 +11,13 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
 
+  @updated [:phoenix, :live_component, :update, :stop]
+
   setup :two_editors
+
+  setup do
+    on_exit(fn -> for %{id: {__MODULE__, _} = id} <- :telemetry.list_handlers(@updated), do: :telemetry.detach(id) end)
+  end
 
   @item_text ["child_block", "refs", "0", "data", "data", "text"]
 
@@ -48,63 +54,38 @@ defmodule BrandoAdmin.RedrawnBlockTest do
     for view <- [c.b, c.a], do: await(fn -> shown_row(view, "left") == [{"x", "<p>x</p>"}, {"y", "<p>Typed</p>"}] end)
   end
 
-  # After an activated revision the form has no block fields for a moment. On a slow
-  # line the page has yet to say that they are gone when they are drawn again, and what
-  # its editor types can come before that or after it.
-  for order <- [:drawn_first, :typed_first] do
-    test "typing that crosses the start of a new block field stays on the screen, #{order}", c do
-      keystroke = keystroke(c.a)
-
-      when_starting_over(c.a, fn ->
-        if unquote(order) == :typed_first, do: send(self(), keystroke)
-        update_form(c.a, event: "set_block_map")
-        if unquote(order) == :drawn_first, do: send(self(), keystroke)
-      end)
-
-      update_form(c.a, action: :update_entry, updated_entry: entry(c.a))
-      for view <- [c.b, c.a], do: await(fn -> shown_text(view, "two") == "<p>Typed</p>" end)
-    end
-  end
-
-  # The rows are other ones after it. With no `order` the page has heard that the blocks
-  # are gone before they are drawn again.
-  for order <- [nil, :drawn_first, :typed_first] do
-    test "typing that crosses an activation from the entry stays on the screen, #{inspect(order)}", c do
+  # A revision that is activated, or the site's own code, gives the form the entry again,
+  # and its block fields start over on other rows. What its editor types comes before that
+  # or after it.
+  for given <- [:activated, :updated], comes <- [:before, :after] do
+    test "typing that crosses the start of a block field on other rows stays on the screen, #{given}, #{comes}", c do
       number = revision!(c.article, c.ann)
       for uid <- ~w(one two), do: type(c.b, uid, "<p>Since</p>")
       type_title(c.b, "Since")
       save(c.b)
       await(fn -> shown_text(c.a, "two") == "<p>Since</p>" end)
+      settle(c.a)
       keystrokes = [keystroke(c.a), keystroke(c.a, "#article_form_form", "validate", ~w(article title), "Typed")]
 
-      when_starting_over(c.a, fn ->
-        if unquote(order) == :drawn_first, do: update_form(c.a, event: "set_block_map")
-        Enum.each(keystrokes, &send(self(), &1))
-        if unquote(order) == :typed_first, do: update_form(c.a, event: "set_block_map")
-      end)
+      {component, event} =
+        if unquote(comes) == :after,
+          do: {BlockField, :start_over},
+          else: {Form, if(unquote(given) == :activated, do: :update_entry_hard_reset, else: :update_entry)}
 
-      drawer(c.a, "activate_revision", %{"value" => number})
+      at_update(c.a, component, event, fn -> Enum.each(keystrokes, &send(self(), &1)) end)
+
+      if unquote(given) == :activated,
+        do: drawer(c.a, "activate_revision", %{"value" => number}),
+        else: update_form(c.a, action: :update_entry, updated_entry: entry(c.a))
+
+      one = if unquote(given) == :activated, do: "<p>one</p>", else: "<p>Since</p>"
       shown = &{title(&1), shown_text(&1, "one"), shown_text(&1, "two")}
-      for view <- [c.b, c.a], do: await(fn -> shown.(view) == {"Typed", "<p>one</p>", "<p>Typed</p>"} end)
+      for view <- [c.b, c.a], do: await(fn -> shown.(view) == {"Typed", one, "<p>Typed</p>"} end)
 
       # It goes on from there
       type(c.a, "one", "<p>And on</p>")
       for view <- [c.b, c.a], do: await(fn -> shown_text(view, "one") == "<p>And on</p>" end)
     end
-  end
-
-  # The block that took the keystroke is gone when it reaches the field
-  test "what a block had sent to the field before it is drawn again is on the screen", c do
-    number = revision!(c.article, c.ann)
-
-    when_starting_over(c.a, fn ->
-      at_update(c.a, &match?([%{entry_blocks: _}], &1), fn ->
-        blocks(c.a, event: "block_op", op: {:set_field, "two", ["block", "description"], "Typed", nil})
-      end)
-    end)
-
-    drawer(c.a, "activate_revision", %{"value" => number})
-    for view <- [c.b, c.a], do: await(fn -> description(view, "two") == "Typed" end)
   end
 
   defp keystroke(view), do: keystroke(view, "#entry_block_form-two", "validate_block", text_path(), "<p>Typed</p>")
@@ -123,24 +104,21 @@ defmodule BrandoAdmin.RedrawnBlockTest do
 
   defp update_form(view, message), do: Phoenix.LiveView.send_update(view.pid, Form, [{:id, "article_form"} | message])
 
-  # In the page's process, once its block field is to start over
-  defp when_starting_over(view, fun), do: at_update(view, &match?([%{event: "remount"}], &1), fun)
-
-  defp at_update(%{pid: pid}, update?, fun) do
+  # In the page's process, once `component` has taken `event`. What it sent itself then
+  # comes before what `fun` sends.
+  defp at_update(%{pid: pid}, component, event, fun) do
     handler = {__MODULE__, make_ref()}
 
     :telemetry.attach(
       handler,
-      [:phoenix, :live_component, :update, :stop],
-      fn _event, _took, %{component: component, assigns_sockets: updated}, _config ->
-        if self() == pid and component == BlockField and update?.(Enum.map(updated, &elem(&1, 0))) do
+      @updated,
+      fn _event, _took, %{component: updated, assigns_sockets: [{message, _socket} | _]}, _config ->
+        if self() == pid and updated == component and to_string(event) == to_string(message[:event] || message[:action]) do
           :telemetry.detach(handler)
           fun.()
         end
       end,
       nil
     )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
   end
 end

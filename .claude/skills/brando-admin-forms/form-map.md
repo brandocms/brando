@@ -28,8 +28,8 @@ inputs: the `-- Locked media inputs --` comment, `locked_field?`,
 `edit_asset_locked?`. Writing the form:
 `put_form` (every write; also sets `hidden_block_fields` and calls
 `assign_header_status`), `assign_form`, `assign_refreshed_form`,
-`maybe_assign_block_map` (on load) and `assign_block_map` (after a save and on
-`event: "set_block_map"`).
+`maybe_assign_block_map` (on load) and `assign_block_map` (after a save, and on
+`event: "set_block_map"`, when the entry was read again: `start_block_fields_over`).
 Drawing it: `assign_fields_seed` (all of the fields, with a new `ref`) and
 `update_fields` (an edit, through `Fields.send_edit`).
 

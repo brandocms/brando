@@ -787,15 +787,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # The Form takes the block fields out and renders them again to mount them
-  # from a written entry. LiveView keeps a component that is rendered again
-  # before the client has confirmed it gone, with its state and its blocks'
-  # (a slow client, a loaded test run): this one then starts over as if
-  # mounted, and its blocks take the new rows. Until then it is in the session: what
-  # its editor types can be on its way here, and goes there.
-  def update(%{event: "remount"}, socket) do
-    # the module versions of a working copy come back as it joins (`join/2`)
-    {:ok, assign(socket, blocks_initialized: false, remount_pending?: true, restored_blocks: %{}, restore_later: nil)}
+  # The Form has read the entry again: a revision was activated, or the site's own code
+  # wrote the entry. The field starts over on the rows in its place, and its blocks take
+  # them. What is typed in one of those meanwhile gets here before or after that, and to
+  # the edit session either way.
+  def update(%{event: "start_over", entry_blocks: rows}, socket) do
+    socket = socket |> leave_session() |> assign(blocks_initialized: false, entry_blocks: rows)
+    # The module versions of a working copy come back as it joins (`join/2`)
+    socket = socket |> assign(restored_blocks: %{}, restore_later: nil) |> initialize_blocks(socket.assigns)
+    {:ok, socket |> reseed(Map.values(socket.assigns.seed_forms), remount_js: true) |> maybe_join_session(true)}
   end
 
   # Another of the editor's tabs took over editing, or this one took it back
@@ -818,12 +818,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   def update(assigns, socket) do
-    revived? = !!socket.assigns[:remount_pending?]
     # On the first update no block has mounted yet: a session state shown
-    # now only needs seed forms. A revived field's blocks are there.
-    mounted? = !!socket.assigns[:blocks_initialized] or revived?
-
-    socket = if revived?, do: leave_session(socket), else: socket
+    # now only needs seed forms.
+    mounted? = !!socket.assigns[:blocks_initialized]
 
     socket
     |> assign(assigns)
@@ -835,7 +832,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # holds a save to the same rule (`Brando.Content.RefGuard`).
     |> assign_new(:current_user_superuser, fn -> Brando.Authorization.Boundary.superuser?(assigns.current_user) end)
     |> initialize_blocks(assigns)
-    |> reseed_revived(revived?)
     |> maybe_join_session(mounted?)
     |> assign_module_set()
     |> assign_new(:templates, fn -> [] end)
@@ -851,11 +847,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     entry_blocks = assigns.entry_blocks || []
 
     entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
-    seed_forms = Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1})
-    now = System.monotonic_time(:millisecond)
 
     socket
-    |> assign(:seed_forms, seed_forms)
+    |> assign(:seed_forms, Map.new(entry_blocks_forms, &{get_form_block_uid(&1), &1}))
     |> assign_ops(Ops.from_entry_blocks(entry_blocks))
     # Bare id, not a selector — consumed by `data-ui-modal-show`.
     |> assign(:module_picker_id, "block-field-#{assigns.block_field}-module-picker")
@@ -865,8 +859,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:edit_session, nil)
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
-    # A block of the field before this one can have sent an edit (`recheck_after_race/3`)
-    |> assign(:refreshed_at, Map.new(seed_forms, fn {uid, _form} -> {uid, now} end))
+    |> assign(:refreshed_at, %{})
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)
@@ -881,12 +874,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign_new(:source_locked, fn -> false end)
     |> assign_new(:source_url, fn -> nil end)
   end
-
-  # A revived field's blocks own the forms they had; they take the new rows'.
-  defp reseed_revived(socket, false), do: socket
-
-  defp reseed_revived(socket, true),
-    do: socket |> reseed(Map.values(socket.assigns.seed_forms)) |> assign(:remount_pending?, false)
 
   ## Edit session
   #
@@ -1220,12 +1207,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp put_replica(socket, ref, info) do
-    # The one before it in this place, if it is gone without a word
-    for {{:brando_edit_session_monitor, monitor} = key, id} <- Process.get(), id == socket.assigns.id do
-      Process.demonitor(monitor, [:flush])
-      Process.delete(key)
-    end
-
     monitor = Process.monitor(info.session)
     # The LiveView receives the :DOWN; the hooks route it here by this key.
     Process.put({:brando_edit_session_monitor, monitor}, socket.assigns.id)
