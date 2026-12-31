@@ -198,15 +198,6 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
 
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
 
-  defp stop_session(entry) do
-    if pid = session(entry) do
-      ref = Process.monitor(pid)
-      # It can be ending by itself: its last editor has left
-      DynamicSupervisor.terminate_child(EditSession.Supervisor, pid)
-      assert_receive {:DOWN, ^ref, _, _, _}
-    end
-  end
-
   describe "with and without shared typing," do
     for {[shared, order], more?} <- combinations([[true, false], [[:a, :b], [:b, :a]]]) do
       @tag shared: shared, order: order, every_combination: more?
@@ -847,7 +838,6 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     defp reconnect(view, c, captured, form \\ nil) do
       flush_all()
       kill_live(view)
-      stop_session(c.entry)
       view = open(c.conns.a, c.entry, form)
       view |> target() |> render_hook("recover_form", captured)
       view
@@ -932,7 +922,6 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     kill_live(a)
     save(b)
     kill_live(b)
-    stop_session(c.entry)
     a = open(c.conns.a, c.entry)
     panel = a |> target() |> render_hook("draft_open", %{})
     assert panel =~ "Four by A"
