@@ -145,6 +145,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:rows, %Rows{})
      |> assign(:uncast_fields, MapSet.new())
      |> assign(:loose_rows, [])
+     |> assign(:late_text, [])
      |> assign(:take_after_save?, false)
      |> assign(:replaced_values, %{})
      |> assign(private_session: nil, copy_id: nil, working_copy: nil, entering_copy: nil)
@@ -383,6 +384,16 @@ defmodule BrandoAdmin.Components.Form do
   # A block field has taken the typing of a page that is back
   def update(%{event: "block_inputs_taken", apart: apart}, socket), do: {:ok, block_inputs_taken(socket, apart)}
 
+  # What somebody has done over in the blocks before this editor's page was back
+  # (`BlockField.LateWork`)
+  def update(%{event: "late_work", edits: edits, titles: titles}, socket),
+    do: {:ok, Drafts.keep_late(socket, edits, titles)}
+
+  def update(%{event: "typed_over", field: field, items: items}, socket),
+    do: {:ok, Drafts.typed_over(socket, field, items)}
+
+  def update(%{event: "typed_over_again", settled: settled}, socket), do: {:ok, Drafts.settle(socket, settled)}
+
   ## One tab per user edits
   #
   # Of an editor's tabs on the entry, one edits (`LiveView.Form.Tabs`). The
@@ -440,6 +451,8 @@ defmodule BrandoAdmin.Components.Form do
   # some of a working copy.
   def update(%{event: "refresh_draft_candidates"}, socket), do: {:ok, Drafts.refresh(socket)}
 
+  def update(%{event: "draft_in_session"}, socket), do: {:ok, Drafts.in_session(socket)}
+
   # A module was saved (`brando:modules`, routed by LiveView.Form.Hooks):
   # the blocks using it take the settings that change their editor, such as
   # Write with AI, without remounting.
@@ -472,7 +485,7 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "edit_text", pid: pid, message: message}, socket) do
     {socket, changes} = SharedText.receive_message(socket, pid, message)
-    {:ok, apply_remote(socket, changes, :edit)}
+    {:ok, socket |> apply_remote(changes, :edit) |> Drafts.look_again()}
   end
 
   def update(%{event: "text_session_down"}, socket) do
@@ -1387,7 +1400,7 @@ defmodule BrandoAdmin.Components.Form do
         {:ok, socket |> SharedText.new_creation() |> assign_entry() |> finish_form_update() |> join_text()}
 
       true ->
-        {:ok, socket |> assign_entry() |> finish_form_update()}
+        {:ok, socket |> assign_entry() |> finish_form_update() |> Drafts.named_again()}
     end
   end
 
@@ -4721,7 +4734,7 @@ defmodule BrandoAdmin.Components.Form do
             entry_id={@entry_id}
           />
 
-          <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} target={@myself} />
+          <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
 
           <%!-- Leaves the viewport when the toolbar below it sticks; the Form
                 hook then gives the bar its page-coloured band (`is-stuck`). --%>
@@ -5543,6 +5556,19 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("draft_review", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
+
+  # What this editor typed where a colleague's change stays (`Form.TypedOver`)
+  # What it was about is another when a colleague has changed that since the page was
+  # drawn: it is drawn again then
+  def handle_event("typed_over_use", params, socket) do
+    named = Drafts.asked(socket, params["shown"])
+    {:noreply, Enum.reduce(named, socket, fn {id, beside}, socket -> use_draft(socket, id, beside: beside) end)}
+  end
+
+  def handle_event("typed_over_keep", params, socket),
+    do: {:noreply, Drafts.keep_theirs(socket, Drafts.asked(socket, params["shown"]))}
+
+  def handle_event("typed_over_pick", %{"item" => key}, socket), do: {:noreply, Drafts.pick(socket, key)}
   def handle_event("draft_dismiss", _, socket), do: {:noreply, Drafts.dismiss(socket)}
 
   # Text of this editor's whose row is gone (`Form.LooseRows`)
@@ -5550,6 +5576,9 @@ defmodule BrandoAdmin.Components.Form do
     socket = UnsavedRows.dismiss(socket, id)
     {:noreply, socket |> assign(:loose_rows, UnsavedRows.loose(socket)) |> Drafts.dirty()}
   end
+
+  # Text of theirs in the place of a colleague's, which can't be stored (`Drafts.keep_late/2`)
+  def handle_event("dismiss_late_text", _, socket), do: {:noreply, assign(socket, :late_text, [])}
 
   def handle_event("draft_discard", %{"id" => id}, socket), do: {:noreply, Drafts.discard(socket, id)}
 
@@ -5565,25 +5594,13 @@ defmodule BrandoAdmin.Components.Form do
     {:noreply, push_navigate(socket, to: url)}
   end
 
-  def handle_event(event, %{"id" => id}, socket) when event in ["draft_restore", "draft_restore_compatible"] do
+  def handle_event(event, %{"id" => id} = params, socket)
+      when event in ["draft_restore", "draft_restore_compatible"] do
     opts = if event == "draft_restore_compatible", do: [accept_conflict: true, compatible_only: true], else: []
 
-    case Drafts.restore(socket, id, opts) do
-      {:draft, socket, draft} ->
-        {:noreply, restore_draft(socket, draft, [])}
-
-      {:copy, socket, changeset, unavailable} ->
-        payload = socket.assigns.draft.restored.payload
-        socket = if payload["working_copy"], do: socket, else: leave_copy(socket)
-
-        # The copy is restored onto the entry that was read again for it
-        {:noreply,
-         socket
-         |> assign_read_entry(socket.assigns.entry)
-         |> apply_restored_changeset(changeset, :recovery_copy, payload["working_copy"], unavailable: unavailable)}
-
-      {:error, socket} ->
-        {:noreply, socket}
+    case Drafts.chosen(socket, id, params["shown"]) do
+      {:ok, chosen} -> {:noreply, use_draft(socket, id, chosen ++ opts)}
+      {:none, socket} -> {:noreply, socket}
     end
   end
 
@@ -8027,11 +8044,38 @@ defmodule BrandoAdmin.Components.Form do
   #     draft; one with no place any more stays where it was;
   #   * what the page had typed and not heard is stored (`take_typing/3`).
 
+  defp use_draft(socket, id, opts) do
+    case Drafts.restore(socket, id, opts) do
+      {:draft, socket, draft} ->
+        restore_draft(socket, draft, Keyword.take(opts, [:beside]))
+
+      {:copy, socket, changeset, unavailable} ->
+        payload = socket.assigns.draft.restored.payload
+        socket = if payload["working_copy"], do: socket, else: leave_copy(socket)
+
+        # The copy is restored onto the entry that was read again for it
+        socket
+        |> assign_read_entry(socket.assigns.entry)
+        |> apply_restored_changeset(changeset, :recovery_copy, payload["working_copy"], unavailable: unavailable)
+
+      {:error, socket} ->
+        socket
+    end
+  end
+
   # `unasked`: the editor hasn't been asked, so what somebody has changed or
-  # saved since stays as it is, and the rest is offered
+  # saved since stays as it is, and the rest is offered. `beside`: they were asked about
+  # these edits, in the place of what stood there then. Where that is another by now,
+  # theirs stays on offer.
   defp restore_draft(socket, draft, opts) do
     source = draft.id
-    draft = if opts[:unasked], do: Drafts.unasked(socket, draft), else: draft
+
+    draft =
+      cond do
+        opts[:unasked] -> Drafts.unasked(socket, draft)
+        opts[:beside] -> Drafts.in_place(socket, draft, opts[:beside])
+        true -> draft
+      end
 
     case Drafts.given(socket, draft) do
       {:ok, given} ->
@@ -8040,7 +8084,7 @@ defmodule BrandoAdmin.Components.Form do
         Drafts.hand_to_session(socket, draft)
         {fields, unavailable} = available_fields(socket, given.fields)
         {addresses, changes} = SharedText.make_again(socket, fields, List.wrap(payload["actions"]))
-        {socket, rows, row_changes} = restore_rows(socket, given.rows)
+        {socket, rows, row_changes} = restore_rows(socket, given.rows, beside: opts[:beside] != nil)
         parts = restore_blocks(socket, draft, given.blocks, revision, opts)
         revised = for %{address: ["working_copy" | _] = address} <- draft.edits, do: address
         SharedText.restored(socket, source, addresses ++ rows ++ revised)
@@ -8068,7 +8112,7 @@ defmodule BrandoAdmin.Components.Form do
           revision || edits != %{},
           do: {name, edits}
 
-    for {field, edits} <- fields do
+    for {field, edits} <- fields, name = to_string(field) do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "restore_edits",
@@ -8076,22 +8120,22 @@ defmodule BrandoAdmin.Components.Form do
         edits: edits,
         modules: (payload || %{})["modules"] || %{},
         # A working copy goes on as it was (`Drafts.unasked/2`)
-        unasked: opts[:unasked] == true and is_nil(revision)
+        unasked: opts[:unasked] == true and is_nil(revision),
+        beside: opts[:beside] && for({["blocks", ^name, uid], there} <- opts[:beside], into: %{}, do: {uid, there})
       )
     end
 
     length(fields)
   end
 
-  defp restore_rows(socket, %{"own" => []}), do: {socket, [], []}
+  defp restore_rows(socket, %{"own" => []}, _opts), do: {socket, [], []}
 
-  defp restore_rows(socket, rows) do
+  defp restore_rows(socket, rows, opts) do
     drawn = socket.assigns[:rows]
-    {socket, unavailable} = UnsavedRows.restore(socket, rows)
+    {socket, addresses, unavailable} = UnsavedRows.restore(socket, rows, opts)
     fields = EntryRows.fields(socket)
-    addresses = Enum.map(rows["own"], & &1["address"])
     socket = socket |> follow_changed_rows(drawn) |> Drafts.unavailable_assets(unavailable)
-    {socket, Enum.uniq(addresses), SharedText.row_changes(socket, fields)}
+    {socket, addresses, SharedText.row_changes(socket, fields)}
   end
 
   # A picked asset can be in the trash, or gone, since. The field keeps what it
@@ -8303,7 +8347,7 @@ defmodule BrandoAdmin.Components.Form do
        when not is_nil(id) do
     inputs = Enum.map(typed.inputs, &%{&1 | of: &1.of || {:entry, id}})
     {stored, apart} = socket |> apart(inputs) |> Enum.split_with(fn {_input, edits} -> stored?(edits, streams) end)
-    {kept, refused, failed} = Drafts.keep_apart(socket, apart)
+    {socket, kept, refused, failed} = Drafts.keep_apart(socket, apart)
     kept = Enum.map(stored, &elem(&1, 0)) ++ kept
     socket = assign(socket, :typed_waiting, nil)
 
@@ -8451,25 +8495,45 @@ defmodule BrandoAdmin.Components.Form do
       Enum.chunk_by(Enum.sort_by(rows ++ changes, & &1.stamp.sequence), &if(&1.list, do: &1.key, else: hd(&1.path)))
   end
 
-  defp take_inputs(inputs, {socket, apart}, streams) do
+  # The session makes nothing of one that a colleague has changed since it was compared
+  # (`compared/2`). It is compared again then.
+  @tries 10
+  defp take_inputs(inputs, {socket, apart}, streams, tries \\ @tries) do
     drawn = socket.assigns[:rows]
     {socket, apart, taken} = Enum.reduce(inputs, {socket, apart, []}, &take_input(&1, &2, streams))
+    {over, taken} = Enum.split_with(taken, &match?({:over, _input}, &1))
 
-    case taken do
-      [] ->
-        {socket, apart}
+    socket =
+      case taken do
+        [{_input, _placed, event} | _] ->
+          {:noreply, socket} = event |> with_shown(socket) |> validate(socket, drawn)
+          socket
 
-      [{_input, _placed, event} | _] ->
-        {:noreply, socket} = event |> with_shown(socket) |> validate(socket, drawn)
-        # The last input that is a part of a value has the others' parts too
-        lasts = Enum.uniq_by(taken, fn {_input, placed, _event} -> placed.address end)
-        lost = for {_input, placed, _event} <- lasts, not typed_in?(socket, placed), do: placed.address
-        lost = for {input, placed, _event} <- Enum.reverse(taken), placed.address in lost, do: input
-        {socket, apart ++ apart(socket, lost)}
-    end
+        [] ->
+          socket
+      end
+
+    # The last input that is a part of a value has the others' parts too
+    lasts = Enum.uniq_by(taken, fn {_input, placed, _event} -> placed.address end)
+    lost = for {_input, placed, event} <- lasts, not typed_in?(socket, placed), into: %{}, do: {placed.address, event}
+    another? = fn {_input, placed, event} -> tries > 0 and event.compared != compared(socket, placed) end
+
+    {again, lost} =
+      for({input, placed, _event} <- Enum.reverse(taken), event = lost[placed.address], do: {input, placed, event})
+      |> Enum.split_with(another?)
+
+    # A value with several parts is in a draft as it is now, with the one that was typed
+    left = Enum.map(lost, &elem(&1, 0)) ++ for({:over, input} <- Enum.reverse(over), do: input)
+    acc = {socket, apart ++ apart(socket, left)}
+    if again == [], do: acc, else: again |> Enum.map(&elem(&1, 0)) |> take_inputs(acc, streams, tries - 1)
   end
 
-  defp take_input(input, {socket, apart, taken}, streams) do
+  defp compared(socket, %{part: {address, _there, _was}}), do: EntryRows.compared(socket, address)
+  defp compared(_socket, %{column?: false}), do: %{}
+  defp compared(socket, %{address: ["rows" | _] = address}), do: EntryRows.compared(socket, address)
+  defp compared(socket, %{address: address}), do: SharedText.compared(socket, address)
+
+  defp take_input(input, {socket, apart, taken}, streams, tries \\ @tries) do
     placed = placed(socket, input)
     had = get_in(streams, [Access.key(placed.address, %{}), input.stamp.stream]) || 0
 
@@ -8482,18 +8546,65 @@ defmodule BrandoAdmin.Components.Form do
         {socket, apart ++ apart(socket, [input]), taken}
 
       input.list ->
-        {change_rows(socket, placed), apart, taken}
+        take_list_change(input, placed, {socket, apart, taken}, streams, tries)
+
+      # What a colleague has typed since the page went away stays there
+      over = changed_since(socket, placed) ->
+        {socket, apart, [{:over, Map.put(input, :over, TypedInput.over(placed, over).over)} | taken]}
 
       true ->
-        event = TypedInput.event(placed, socket.assigns.singular)
+        event = placed |> TypedInput.event(socket.assigns.singular) |> Map.put(:compared, compared(socket, placed))
         {take_row_event(socket, event, row_target(socket, event["_target"])), apart, [{input, placed, event} | taken]}
     end
   end
 
+  defp take_list_change(input, placed, {socket, apart, taken}, streams, tries) do
+    compared = in_row(socket, placed)
+
+    # A row a colleague has typed in since stays
+    if changed_in_row(socket, placed) do
+      {socket, apart, [{:over, Map.put(input, :over, nil)} | taken]}
+    else
+      socket = change_rows(socket, placed, compared)
+
+      if tries > 0 and in_row(socket, placed) != compared,
+        do: take_input(input, {socket, apart, taken}, streams, tries - 1),
+        else: {socket, apart, taken}
+    end
+  end
+
+  # Unless both have come to the same
+  defp changed_since(socket, %{part: {address, there, was}} = placed),
+    do: if(not typed_in?(socket, placed), do: EntryRows.changed_since(socket, address, there, was))
+
+  defp changed_since(_socket, %{column?: false}), do: nil
+
+  defp changed_since(socket, %{address: address, value: value, was: was} = placed) do
+    module = if hd(address) == "rows", do: EntryRows, else: SharedText
+    if not typed_in?(socket, %{placed | value: value}), do: module.changed_since(socket, address, was)
+  end
+
+  defp changed_in_row(socket, %{holds: holds}) do
+    Enum.any?(holds, fn held ->
+      placed = placed(socket, held)
+
+      placed.named? and placed.column? and match?(["rows" | _], placed.address) and
+        EntryRows.changed_since(socket, placed.address, placed.was) != nil
+    end)
+  end
+
+  # What the inputs of a row have, which the session takes it out with (`compared/2`)
+  defp in_row(socket, %{holds: holds}) do
+    for held <- holds, placed = placed(socket, held), %{compared: compared} <- [compared(socket, placed)], reduce: %{} do
+      all -> Map.update(all, :compared, compared, &Map.merge(&1, compared))
+    end
+  end
+
   # A list's order, or a row taken out of it
-  defp change_rows(socket, input) do
+  defp change_rows(socket, input, compared) do
     drawn = socket.assigns[:rows]
-    socket = UnsavedRows.change(socket, TypedInput.edits(input), Map.take(input.stamp, [:stream, :sequence]))
+    identity = input.stamp |> Map.take([:stream, :sequence]) |> Map.merge(compared)
+    socket = UnsavedRows.change(socket, TypedInput.edits(input), identity)
     changes = SharedText.row_changes(socket, EntryRows.fields(socket))
     socket |> follow_changed_rows(drawn) |> apply_remote(changes) |> Drafts.dirty()
   end
@@ -8554,7 +8665,7 @@ defmodule BrandoAdmin.Components.Form do
     {input, for({address, value} <- TypedInput.edits(input), do: {address, value, %{stamp.stream => stamp.sequence}})}
   end
 
-  defp with_edits(_socket, input, _entries), do: {input, [BlockField.Recovery.apart(input.field, input.form, input)]}
+  defp with_edits(_socket, input, _entries), do: {input, [BlockField.PageInput.apart(input.field, input.form, input)]}
 
   defp block_inputs_taken(%{assigns: %{typed_in_blocks: %{fields: fields, apart: earlier} = typed}} = socket, apart),
     do: socket |> assign(:typed_in_blocks, %{typed | fields: fields - 1, apart: earlier ++ apart}) |> typing_taken()
@@ -8585,7 +8696,7 @@ defmodule BrandoAdmin.Components.Form do
   defp keep_typing_apart(socket, []), do: socket
 
   defp keep_typing_apart(socket, apart) do
-    {kept, refused, failed} = Drafts.keep_apart(socket, apart)
+    {socket, kept, refused, failed} = Drafts.keep_apart(socket, apart)
     tell_kept(socket, kept, refused ++ failed)
   end
 
@@ -8608,11 +8719,13 @@ defmodule BrandoAdmin.Components.Form do
   # The page lets go of what is kept elsewhere, as it sent it, and holds `left`.
   # `more` is what it has to know by then.
   defp forget_typing(socket, inputs, left \\ [], more \\ %{}) do
-    sent = Enum.flat_map(inputs, & &1.sent)
+    sent = for input <- inputs, sent <- input.sent, do: {sent, input[:over]}
 
     forget = %{
-      forget: Enum.map(sent, & &1["key"]),
-      stamps: Enum.map(sent, & &1["stamp"]),
+      forget: for({%{"key" => key}, _shown} <- sent, do: key),
+      stamps: for({%{"stamp" => stamp}, _shown} <- sent, do: stamp),
+      # What a colleague has there, for an input that still has the focus
+      shows: for({_sent, shown} <- sent, do: shown),
       hold: Enum.flat_map(left, & &1.sent)
     }
 

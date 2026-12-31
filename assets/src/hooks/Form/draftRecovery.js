@@ -1,3 +1,4 @@
+import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
@@ -13,6 +14,23 @@ function showDraftPayload() {
 }
 
 export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
+
+// A colleague's text in an input its editor is still in
+export const showIn = (input, value) => {
+  if (input.brandoText) return
+  if (input.classList?.contains('tiptap-text')) {
+    pendingInputs.releaseRichChange(input)
+    draw(input, value)
+    input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
+    return
+  }
+  if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
+  const { selectionStart, selectionEnd, selectionDirection } = input
+  delete input.dataset.entryRetained
+  draw(input, value)
+  if (selectionStart != null) input.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+  input.dispatchEvent(new Event('autosize:update'))
+}
 
 // The first wait before what the server could not keep is sent again, and the
 // longest: each is twice the one before
@@ -199,7 +217,7 @@ export default function draftRecovery(hook) {
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
-    if (event.forget) buffer.release(event.forget, event.stamps)
+    if (event.forget) buffer.release(event.forget, event.stamps, event.shows, showIn)
     if (event.hold) buffer.hold(event.hold)
     if (event.created) created = event.created
     // Another of the editor's tabs takes over editing, or the page is led to the

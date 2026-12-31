@@ -25,8 +25,14 @@ defmodule Brando.EditSession.Data do
   * `marks` — `%{client => {rev, monotonic_ms}}`, one per save in flight.
   * `rev` — counts the ops applied to the field (and its rebases), so a
     replica can tell a gap from a duplicate.
+  * `touched` — by block, and by a block's place, the last revision that changed it
+    (`Ops.changed/2`), who made that, and the last one that anybody else did
+    (`changed_since/5`).
+  * `written` — the last revision that put it on other rows.
   * `begun?` — whether somebody has brought work into the field, or changed
     anything in it. A page that only follows seeds it with the bare rows.
+  * `began` — the revisions of earlier sessions the first editor back had seen,
+    and the operations in what they held (`began/2`).
   * `seqs` — `%{client => seq}`, the last of each editor's own ops the
     session has handled (applied or rejected). A replica that takes the
     session's state wholesale (a rebase, a resync, a join) drops the pending
@@ -46,6 +52,7 @@ defmodule Brando.EditSession.Data do
 
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
 
   require Logger
@@ -128,7 +135,7 @@ defmodule Brando.EditSession.Data do
   * Otherwise `:mismatch`: the editor's rows are older or newer than the
     session's, and the caller decides (see `Brando.EditSession.join/4`).
 
-  `opts` are that function's `:unconfirmed` and `:wrote`.
+  `opts` are that function's `:seen`, `:confirmed` and `:wrote`.
   """
   @spec join(t(), field(), Ops.t(), Ops.t(), Ops.t() | nil, keyword()) ::
           {:seeded | :joined | {:merged, [String.t()]} | :mismatch, t()}
@@ -147,7 +154,29 @@ defmodule Brando.EditSession.Data do
         state = if held_base == base, do: held, else: held |> Ops.carry(held_base, base) |> elem(0)
         state = Ops.keep_rel_ids(state, opts[:wrote] || [])
 
-        {:seeded, put_field(data, field, new_field(Ops.keep_rel_ids(base, Map.keys(state.rel_ids), rows: :all), state))}
+        base = Ops.keep_rel_ids(base, Map.keys(state.rel_ids), rows: :all)
+        {:seeded, put_field(data, field, base |> new_field(state) |> begin_with(opts))}
+    end
+  end
+
+  # What a session goes on from tells later who has the later of two changes
+  # (`BlockField.LateWork`): what the joiner had `:seen`, and the operations in it.
+  # An unconfirmed one gets its place here.
+  defp begin_with(entry, opts) do
+    if seen = opts[:seen] do
+      seen = if Replica.covers?(entry.began.seen, seen), do: entry.began.seen, else: seen
+      %{entry | began: %{seen: seen, known: List.wrap(opts[:confirmed])}}
+    else
+      entry
+    end
+  end
+
+  @doc "What `field` began with: the revisions its first editor had `:seen`, and the ids of the operations `:known` then."
+  @spec began(t(), field()) :: %{seen: [Replica.view()], known: [term()]}
+  def began(%__MODULE__{} = data, field) do
+    case data.fields do
+      %{^field => %{began: began}} -> began
+      _ -> %{seen: [], known: []}
     end
   end
 
@@ -171,8 +200,7 @@ defmodule Brando.EditSession.Data do
       # The session's rows, not the joiner's: a joiner whose blocks are the
       # session's may have loaded them before a save added rows to them.
       # The base keeps every block's row order for this (`keep_rel_ids/3`).
-      {state, conflicts} =
-        Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base, unconfirmed: opts[:unconfirmed])
+      {state, conflicts} = Ops.carry(held, held_base, entry.state, lists: :merge, rows: entry.base)
 
       state = state |> Ops.keep_rel_ids(Map.keys(entry.state.rel_ids)) |> Ops.take_rel_ids(entry.base, behind)
       rev = entry.rev + 1
@@ -181,7 +209,10 @@ defmodule Brando.EditSession.Data do
       # rows the merge kept, which that save may write (`Ops.rejoin_log/3`).
       log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, entry.state, state), held_base} end)
       begun? = entry.begun? or not Ops.pristine?(held, held_base)
-      {{:merged, conflicts}, put_field(data, field, %{entry | state: state, rev: rev, log: log, begun?: begun?})}
+      entry = if entry.begun?, do: entry, else: begin_with(entry, opts)
+      touched = touch(entry, state, rev, nil)
+      entry = %{entry | state: state, rev: rev, log: log, begun?: begun?, touched: touched}
+      {{:merged, conflicts}, put_field(data, field, entry)}
     end
   end
 
@@ -191,7 +222,18 @@ defmodule Brando.EditSession.Data do
   defp log(%{log: log}, rev, {op, by}), do: [{rev, op, by} | log]
 
   defp new_field(base, state),
-    do: %{base: base, state: state, rev: 0, log: [], marks: %{}, seqs: %{}, begun?: not Ops.pristine?(state, base)}
+    do: %{
+      base: base,
+      state: state,
+      rev: 0,
+      log: [],
+      marks: %{},
+      seqs: %{},
+      touched: %{},
+      written: 0,
+      begun?: not Ops.pristine?(state, base),
+      began: %{seen: [], known: []}
+    }
 
   @doc "The last of `client`'s ops the session has handled for `field` (0 for none)."
   @spec seq(t(), field(), term()) :: non_neg_integer()
@@ -253,6 +295,46 @@ defmodule Brando.EditSession.Data do
   end
 
   @doc """
+  What has come between since `client` compared `ops` with `field` as it was at `rev` in
+  `epoch`: `:saved` when rows were written that it is built on, `:joined` when somebody
+  else has changed a block that they change, or its place, or taken out what they need.
+  Nil when they still stand. What others do elsewhere says nothing of them.
+  """
+  @spec changed_since(t(), field(), {integer(), non_neg_integer()}, [Ops.op()], term()) :: :saved | :joined | nil
+  def changed_since(%__MODULE__{} = data, field, {epoch, rev}, ops, client) do
+    entry = Map.fetch!(data.fields, field)
+
+    cond do
+      data.epoch != epoch or entry.written > rev -> :saved
+      entry.rev > rev and touched?(entry, rev, ops, client) -> :joined
+      true -> nil
+    end
+  end
+
+  defp touched?(entry, rev, ops, client) do
+    made =
+      Enum.reduce_while(ops, entry.state, fn op, state ->
+        case safe_apply(state, op, nil) do
+          {:ok, state} -> {:cont, state}
+          {:error, _reason} -> {:halt, nil}
+        end
+      end)
+
+    is_nil(made) or Enum.any?(Ops.changed(entry.state, made), &(by_others(entry.touched[&1], client) > rev))
+  end
+
+  defp by_others(nil, _client), do: 0
+  defp by_others({_rev, client, others}, client), do: others
+  defp by_others({rev, _another, _others}, _client), do: rev
+
+  # What `state` changes, by `client`, nil when it is nobody's alone
+  defp touch(entry, state, rev, client) do
+    for changed <- Ops.changed(entry.state, state), reduce: entry.touched do
+      touched -> Map.put(touched, changed, {rev, client, by_others(touched[changed], client)})
+    end
+  end
+
+  @doc """
   Apply one op to `field`. On success the revision moves on by one and the
   op is what replicas apply. A rejected op changes nothing.
 
@@ -265,7 +347,8 @@ defmodule Brando.EditSession.Data do
     with %{} = entry <- Map.get(data.fields, field, {:error, {:unknown_field, field}}),
          {:ok, state} <- safe_apply(entry.state, op, by) do
       rev = entry.rev + 1
-      entry = %{entry | state: state, rev: rev, log: log(entry, rev, {op, by}), begun?: true}
+      touched = touch(entry, state, rev, origin && elem(origin, 0))
+      entry = %{entry | state: state, rev: rev, log: log(entry, rev, {op, by}), begun?: true, touched: touched}
       data = put_field(data, field, entry)
 
       case origin do
@@ -362,7 +445,8 @@ defmodule Brando.EditSession.Data do
         kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
         state = Ops.keep_rel_ids(state, kept)
         new_base = Ops.keep_rel_ids(new_base, Map.keys(state.rel_ids), rows: :all)
-        entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: entry.rev + 1})
+        rev = entry.rev + 1
+        entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: rev, written: rev, touched: %{}})
         {:ok, put_field(data, field, entry), conflicts}
     end
   end

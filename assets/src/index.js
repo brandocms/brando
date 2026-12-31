@@ -36,5 +36,6 @@
 
 // main app construction
 import buildApplication from './buildApplication'
+import { write as writeInput } from './Presence/drawn'
 
-export { buildApplication }
+export { buildApplication, writeInput }

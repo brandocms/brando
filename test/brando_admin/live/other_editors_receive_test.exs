@@ -246,7 +246,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       # B's join reply waits until A's recovered form is in
       :sys.suspend(b.pid)
       a = open(conn, article, "notes")
-      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe)])
+      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe, was: "<p>From B</p>")])
       :sys.resume(b.pid)
       settle_both(a, b)
 
@@ -270,7 +270,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       a = open(conn, article, "notes")
       settle_both(a, b)
       assert subtitle(a) == "<p>From B</p>"
-      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe)])
+      page_returns(a, page, "article_form", [typed_input("article[subtitle]", @unsafe, was: "<p>From B</p>")])
 
       pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(article))
       send(a.pid, {:edit_text, pid, {:fields, [:subtitle]}})

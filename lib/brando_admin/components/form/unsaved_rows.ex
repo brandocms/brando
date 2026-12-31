@@ -97,15 +97,45 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   end
 
   @doc """
-  This editor goes back to a draft's work, on the rows there are now. Returns
-  where media that is gone since was too (`Brando.Drafts.Media`).
+  This editor goes back to a draft's work, on the rows there are now. Returns the
+  addresses of what is made, and where media that is gone since was
+  (`Brando.Drafts.Media`). With `beside: true` it is some of it, and what this editor has
+  done to the rows since stays.
   """
-  def restore(socket, work) do
+  def restore(socket, work, opts \\ []) do
     ctx = socket |> EntryRows.context() |> Recovery.naming(work)
     {own, gone} = available(ctx, List.wrap(work["own"]))
     work = %{work | "own" => own}
-    edits = Recovery.edits(ctx, work, source: :restore, author: EntryRows.user_id(socket))
-    {socket |> remember_places(ctx, work) |> EntryRows.submit(edits), Enum.map(gone, &location(ctx, &1))}
+    author = EntryRows.user_id(socket)
+    edits = Recovery.edits(ctx, work, source: :restore, author: if(!opts[:beside], do: author))
+    id = %{restore: Ecto.UUID.generate()}
+    shared = EntryRows.shared(socket)
+    edits = for edit <- edits, do: %{edit | identity: compared(edit, shared, id)}
+    socket = socket |> remember_places(ctx, work) |> EntryRows.submit(edits)
+
+    # One that a colleague has just changed isn't made (`Entry.edit/4`)
+    now = EntryRows.context(socket).registers
+    refused = for edit <- edits, not made?(edit, ctx.registers[edit.key], now[edit.key], id), do: edit.key
+
+    made =
+      for %{"address" => address} = operation <- gone ++ own,
+          operation in gone or Recovery.key(ctx, operation) not in refused,
+          uniq: true,
+          do: address
+
+    {socket, made, Enum.map(gone, &location(ctx, &1))}
+  end
+
+  # A row goes with all there is in it
+  defp compared(%{key: {:member, list, row, _}, value: :absent}, registers, id),
+    do: Entry.compared_row(id, list, row, registers)
+
+  defp compared(%{key: key}, registers, id), do: Entry.compared(id, key, registers[key])
+
+  # Or it is as it would be: nothing was to be done
+  defp made?(edit, before, now, id) do
+    Entry.from?(now, id) or (now && now.value) == edit[:value] or
+      (match?({:order, _, _, _}, edit.key) and now[:order] == before[:order])
   end
 
   @doc """
@@ -240,6 +270,30 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
 
   def loose_in(_, _, _), do: []
 
+  @doc "What the input at `address`, a row's, is called: its list, its row and itself."
+  def title(socket, address), do: socket |> describe_at(address, nil) |> DraftPreview.loose_title()
+
+  @doc "What was typed in it, in lines."
+  def lines(socket, address, value), do: describe_at(socket, address, value).value
+
+  defp describe_at(%{assigns: %{schema: schema, form_blueprint: blueprint}} = socket, address, value) do
+    {:leaf, list, row, name} = EntryRows.register(socket, address)
+    place = socket |> EntryRows.context() |> Recovery.place(list, row, EntryRows.user_id(socket))
+    describe(schema, Labels.field_labels(schema, blueprint), list, name, place, value)
+  end
+
+  @doc "What the row `EntryRows.row/2` gave is called: its list, its place in it and its label."
+  def row_title(%{assigns: %{schema: schema, form_blueprint: blueprint}} = socket, %{list: list, row: row}) do
+    place = socket |> EntryRows.context() |> Recovery.place(list, row, EntryRows.user_id(socket))
+    names = list_title(Labels.field_labels(schema, blueprint), list)
+    DraftPreview.row_title(%{list: names, position: place[:at], row: place[:label]})
+  end
+
+  defp list_title(labels, list) do
+    fields = list |> Enum.take_every(2) |> Enum.map(&to_string/1)
+    Enum.map_join(Enum.scan(fields, &"#{&2}/#{&1}"), " › ", &label(labels, &1))
+  end
+
   defp id({key, held}), do: Brando.Drafts.checksum(inspect({key, held.order}))
 
   defp describe(schema, labels, list, name, place, value) do
@@ -248,7 +302,7 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
     field = Enum.join(fields, "/")
 
     %{
-      list: Enum.map_join(Enum.scan(fields, &"#{&2}/#{&1}"), " › ", &label(labels, &1)),
+      list: list_title(labels, list),
       position: place[:at],
       row: place[:label],
       input: Enum.join([label(labels, field <> "/" <> column) | language], " · "),

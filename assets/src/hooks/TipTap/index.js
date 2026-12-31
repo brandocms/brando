@@ -8,6 +8,7 @@ import { linkClass } from '../../components/TipTap/extensions/Link'
 import { normalizeUrl } from '../../components/TipTap/urlPolicy'
 import { resolveCapabilities } from '../../components/TipTap/config'
 import { defaultLabels } from '../../components/TipTap/labels'
+import { write } from '../../Presence/drawn'
 import pending from '../../Presence/pending'
 import RichTextPreview from './preview'
 import visitBlock from '../Form/visitBlock'
@@ -465,7 +466,7 @@ export default app => ({
     this._clearListener = () => {
       if (this.locked()) return
       if (this._editor) this.clearEditor()
-      else { this._input.value = ''; this._input.dispatchEvent(new Event('input', { bubbles: true })); this.renderPreview(); this.updateFootnoteNumbers() }
+      else { write(this._input, ''); this._input.dispatchEvent(new Event('input', { bubbles: true })); this.renderPreview(); this.updateFootnoteNumbers() }
     }
     this._aiListener = () => this.activate(null, () => this._instance?.openAi?.())
     this._activateListener = event => this.activate(null, null, event.detail?.signal)

@@ -1,12 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
 
 // What a block input does while another editor's changes arrive
-// (`assets/src/Presence/pendingInputs.js`, #2992). Loaded the way the other
-// hook tests load unbundled, dependency-free source.
-const source = await readFile(new URL('../../assets/src/Presence/pendingInputs.js', import.meta.url), 'utf8')
-const { default: pendingInputs } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+// (`assets/src/Presence/pendingInputs.js`, #2992).
 
 const block = {}
 

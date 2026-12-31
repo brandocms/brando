@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   use ExUnit.Case, async: true
 
   alias Brando.Content.Block
+  alias Brando.Content.BlockIdentifier
   alias Brando.Content.IdentifierMetas
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
@@ -15,6 +16,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.PageInput
   alias BrandoAdmin.Components.Form.BlockField.Recovery
 
   @ann {1, "default"}
@@ -158,6 +160,42 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {named(state, "a", 1), named(state, "a", 2), named(state, "a", 3)} == {"Ann", "Ann", "Ann"}
     end
 
+    test "what a colleague has changed to the same is on offer until it is saved" do
+      rows = [entry_block("a", 1, vars: vars([{"title", "Old"}]))]
+      values = stored(rows, state(rows, [{set_var("a", "title", "Same"), by(@ann)}]), @ann)
+      bobs = [{set_var("a", "title", "Same"), by(@bob)}]
+
+      # A value that is set to what it is stays Bob's, who can take it back
+      for unasked <- [true, false], do: assert({_now, ["a"]} = again(values, rows, bobs, account: @ann, unasked: unasked))
+
+      saved = [entry_block("a", 1, vars: vars([{"title", "Same"}]))]
+      assert {_now, []} = again(values, saved, [], account: @ann, unasked: true)
+    end
+
+    test "what an empty slot was given leaves what a colleague has set in it since" do
+      slot = %Ref{id: 3, uid: "r", name: "it", data: %Blocks.MediaBlock{type: "media"}}
+      rows = [entry_block("a", 1, refs: [slot])]
+      set = fn changes -> {:set_fields, "a", for({path, value} <- changes, do: {in_slot(path), value}), nil} end
+
+      ops = [
+        {set.([{["data"], %{"fetchpriority" => "auto"}}, {["type"], "picture"}]), by(@ann)},
+        {set.([{["data", "img_class"], "Bob's"}]), by(@bob)}
+      ]
+
+      bobs = [{set.([{["type"], "picture"}, {["data", "img_class"], "Bob's"}]), by(@bob)}]
+
+      for unasked <- [true, false] do
+        # The kind that both gave it is on offer until it is saved
+        {back, ["a"]} =
+          rows |> stored(state(rows, ops), @ann) |> again(rows, bobs, account: @ann, unasked: unasked)
+
+        assert [%{"data" => data}] = back.diffs["a"]["block"]["refs"]
+        assert data == %{"type" => "picture", "data" => %{"fetchpriority" => "auto", "img_class" => "Bob's"}}
+      end
+    end
+
+    defp in_slot(path), do: ["block", {:at, "refs", {"id", 3}, [%{"id" => 3}]}, {:map, "data", %{}} | path]
+
     test "a block or a variable that is gone is not made again" do
       rows = [entry_block("a", 1, vars: vars([{"title", "Old"}])), entry_block("b", 2)]
       state = state(rows, [{set_var("a", "title", "Ann"), by(@ann)}])
@@ -193,16 +231,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     test "typing in one of two variables with one key is never put in the other" do
       params = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]}
       path = ~w(block vars 1 value)
-      assert {:ok, [{"vars", {"id", "2"}}, "value"], _path} = Recovery.input_path(path, [%{"id" => "2"}], params)
+      assert {:ok, [{"vars", {"id", "2"}}, "value"], _path} = PageInput.input_path(path, [%{"id" => "2"}], params)
 
       # Neither has an ID in a block that isn't saved
       unsaved = %{"vars" => [%{"key" => "photo"}, %{"key" => "photo"}]}
-      assert Recovery.input_path(path, [%{"key" => "photo"}], unsaved) == :error
+      assert PageInput.input_path(path, [%{"key" => "photo"}], unsaved) == :error
       # nor one of them, where it is the saved one that would be found
       one_saved = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"key" => "photo"}]}
-      assert Recovery.input_path(path, [%{"key" => "photo"}], one_saved) == :error
+      assert PageInput.input_path(path, [%{"key" => "photo"}], one_saved) == :error
       input = %{path: path, rows: [%{"key" => "photo"}], value: "Ann", stamp: %{stream: "s", sequence: 1}}
-      assert {["blocks", "blocks", "a"], value, _streams} = Recovery.apart("blocks", "a", input)
+      assert {["blocks", "blocks", "a"], value, _streams} = PageInput.apart("blocks", "a", input)
       rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
       assert {_state, ["a"]} = again(%{"a" => value}, rows)
     end
@@ -269,6 +307,68 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
+    # A draft has the fields by their addresses, the tenth row before the ninth
+    test "one that was added leaves the others in their order, whichever of them its author typed in" do
+      saved = [nine, ten, eleven] = for id <- 9..11, do: {id, "r#{id}", "Saved"}
+      rows = [entry_block("a", 1, table_rows: Enum.map(saved, &row/1))]
+      cell = &["block", {:at, "table_rows", {"id", &1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      added = [nine, ten, @new, eleven]
+
+      for typed <- [[9, 10], [9, 11], [10, 11]], unasked <- [true, false] do
+        ops =
+          for(id <- typed, do: {{:set_field, "a", cell.(id), "Ann's", nil}, by(@ann, id)}) ++
+            [{list(saved, added), by(@ann)}, {list(added, added ++ [{nil, "bobs", "Bob's"}]), by(@bob)}]
+
+        {back, []} = rows |> stored(state(rows, ops), @ann) |> again(rows, [], account: @ann, unasked: unasked)
+        assert Enum.map(cells(back), &elem(&1, 0)) == [9, 10, "new", 11]
+        assert for({id, "Ann's"} <- cells(back), do: id) == typed
+      end
+    end
+
+    test "one that was added and is there in another place goes where it was put, when its author asks" do
+      rows = &[entry_block("a", 1, table_rows: Enum.map(&1, fn row -> row(row) end))]
+      bobs = {nil, "bobs", "Bob's"}
+
+      ops = [
+        {list([@one, @two], [@one, @new, @two]), by(@ann)},
+        {list([@one, @new, @two], [@one, @new, @two, bobs]), by(@bob)}
+      ]
+
+      values = stored(rows.([@one, @two]), state(rows.([@one, @two]), ops), @ann)
+      new = {9, "new", "New"}
+      since = rows.([new, @one, @two])
+
+      {left, ["a"]} = again(values, since, [], account: @ann, unasked: true)
+      assert left.diffs["a"] in [nil, %{}]
+      {back, []} = again(values, since)
+      assert Enum.map(cells(back), &elem(&1, 0)) == [1, 9, 2]
+
+      # Others can be between it and the one it was put after
+      for unasked <- [true, false] do
+        {back, []} = again(values, rows.([@one, @two, new]), [], account: @ann, unasked: unasked)
+        assert back.diffs["a"] in [nil, %{}]
+      end
+    end
+
+    # A block that has moved is saved with new rows
+    test "a removed entry goes again when the entries have other ids by now" do
+      picked = &for({id, entry} <- &1, do: %BlockIdentifier{id: id, identifier_id: entry})
+      rows = [entry_block("a", 1, block_identifiers: picked.([{1, 7}, {2, 8}]))]
+
+      [was, now] =
+        for entries <- [[{1, 7}, {2, 8}], [{2, 8}]],
+            do: Ops.block_params(block("a", 10, block_identifiers: picked.(entries)))
+
+      op =
+        {:set_field, "a", ["block", "block_identifiers"], {:list, was["block_identifiers"], now["block_identifiers"]},
+         nil}
+
+      values = stored(rows, state(rows, [{op, by(@ann)}]), @ann)
+
+      {back, []} = again(values, [entry_block("a", 1, block_identifiers: picked.([{11, 7}, {12, 8}]))])
+      assert [%{"id" => 12}] = back.diffs["a"]["block"]["block_identifiers"]
+    end
+
     test "one that was added and that a colleague has removed since is refused where that is known" do
       rows = [entry_block("a", 1, table_rows: [row(@one)])]
       added = {list([@one], [@one, @new]), by(@ann)}
@@ -302,6 +402,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       state = state(rows, [insert, {{:set_field, "n", ["block", "table_rows"], list, nil}, by(@ann)}])
       {back, _left} = rows |> stored(state, @ann) |> again(rows, [insert], account: @ann, unasked: true)
       assert Enum.map(back.diffs["n"]["block"]["table_rows"], & &1["sync_uid"]) == ~w(r1 mine r2)
+    end
+
+    test "unasked, one that a colleague has typed in since is not taken out" do
+      rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
+      cell = ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      values = stored(rows, state(rows, [{list([@one, @two], [@two]), by(@ann)}]), @ann)
+      bobs = [{{:set_field, "a", cell, "Bob's", nil}, by(@bob)}]
+
+      {back, ["a"]} = again(values, rows, bobs, account: @ann, unasked: true)
+      assert [{1, "Bob's"}, {2, _}] = cells(back)
+      {back, []} = again(values, rows, bobs)
+      assert [{2, _}] = cells(back)
     end
 
     test "one that a colleague took out is back with what was typed in it, beside one that was added since" do
@@ -350,7 +462,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         {back, []} = again(values, rows)
         {:ok, list} = Ops.fetch_part(back.diffs["a"]["block"], Authors.address(path))
 
-        assert for(row <- list, row[name] in [50, 60], do: {row[name], Map.take(row, Map.keys(fields))}) |> Enum.sort() ==
+        assert for(row <- list, row[name] in [50, 60], do: {row[name], Map.take(row, Map.keys(fields))}) ==
                  [{50, fields}, {60, fields}]
       end
     end
@@ -531,6 +643,35 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         now = Enum.reduce(made, now, fn {_uid, op}, now -> elem(Ops.apply_op(now, op, by(@bob)), 1) end)
         assert {now.order, now.child_order["q"]} == {["q"], ["k"]}
       end
+    end
+
+    test "a removal leaves what somebody has moved out of the block since" do
+      child = block("k", 30, [])
+      rows = [entry_block("p", 1, type: :container, children: [child]), entry_block("q", 2, type: :container)]
+      values = stored(rows, state(rows, [{{:delete, "p"}, by(@ann)}]), @ann)
+      move = {:move_to_parent, "k", "q", 0, Ops.saved_names(child)}
+
+      saved = [
+        entry_block("p", 1, type: :container),
+        entry_block("q", 2, type: :container, children: [block("k", 31, [])])
+      ]
+
+      for {rows, ops} <- [{rows, [{move, by(@bob)}]}, {saved, []}], unasked <- [false, true] do
+        {back, []} = again(values, rows, ops, account: @ann, unasked: unasked)
+        assert {back.order, back.child_order["q"]} == {["q"], ["k"]}
+      end
+    end
+
+    test "unasked, a block stays where a colleague has put it since, and one they have worked in is there" do
+      rows = for {uid, id} <- [{"a", 1}, {"b", 2}, {"c", 3}], do: entry_block(uid, id)
+      values = stored(rows, state(rows, [{{:move, "a", 2}, by(@ann)}, {{:delete, "b"}, by(@ann, 2)}]), @ann)
+      bobs = [{{:move, "a", 1}, by(@bob)}, {{:set_field, "b", ["block", "description"], "Bob's", nil}, by(@bob, 2)}]
+
+      {back, left} = again(values, rows, bobs, account: @ann, unasked: true)
+      assert back.order == ["b", "a", "c"]
+      assert Enum.sort(left) == ["a", "b"]
+      {back, []} = again(values, rows, bobs)
+      assert back.order == ["c", "a"]
     end
 
     test "a child that was moved to another parent is moved again" do
@@ -749,6 +890,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [{nil, "20", "Ann's"}, {3, _, _}, {4, _, _}] = shown(state)
     end
 
+    test "one that is picked a second time has a place in a ref with the id of the first", %{gallery: gallery} do
+      data = %Blocks.GalleryBlock{type: "gallery", data: %Blocks.GalleryBlock.Data{}}
+
+      rows = [
+        entry_block("a", 1, refs: [%Ref{id: 3, uid: "ref", name: "it", data: data, gallery_id: 9, gallery: gallery}])
+      ]
+
+      op = pictures(rows, gallery, %{gallery | gallery_objects: gallery.gallery_objects ++ [object(nil, 20, "Ann's")]})
+      {state, []} = rows |> stored(state(rows, [{op, by(@ann)}]), @ann) |> again(rows)
+      assert [{3, _, _}, {4, _, _}, {nil, "20", "Ann's"}] = shown(state)
+    end
+
     test "one that is picked again after the saved one of its image leaves that as it is", %{rows: rows, gallery: gallery} do
       saved = gallery.gallery_objects
       texts = &%{gallery | gallery_objects: saved ++ [object(nil, 20, &1)]}
@@ -806,6 +959,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     end
 
     # What came before captions had names. The form gives them their pictures'
+    # A block that has moved is written as new rows, and shows its pictures without ids
+    test "one that is saved has what was typed in it, in a block that has moved or is written anew", %{
+      rows: rows,
+      gallery: %{gallery_objects: saved} = gallery
+    } do
+      [%{block: %{refs: [ref]}}] = rows
+
+      path =
+        &[
+          "block",
+          {:at, "refs", {"id", 1}, []},
+          {:map, "gallery", %{"id" => 9}},
+          {:at, "gallery_objects", &1, []},
+          "config"
+        ]
+
+      set = &{:set_field, "a", path.(&1), %{"alt" => "Ann's"}, nil}
+      listed = pictures(rows, gallery, %{gallery | gallery_objects: [object(nil, 40, nil) | saved]})
+      written = &[entry_block("a", 1, refs: [%{ref | id: 2, gallery: %{gallery | gallery_objects: &1}}])]
+      anew = for object <- saved, do: %{object | id: object.id + 10}
+
+      for ops <- [[{set.({"id", 4}), by(@ann)}], [{listed, by(@bob)}, {set.({"image_id", 30}), by(@ann)}]] do
+        values = stored(rows, state(rows, ops), @ann)
+        assert {state, []} = again(values, rows, [], account: @ann, unasked: true)
+        assert [{3, _, "Saved"}, {4, _, "Ann's"}] = shown(state)
+
+        assert {state, []} = again(values, written.(anew))
+        assert [{13, _, "Saved"}, {14, _, "Ann's"}] = shown(state)
+
+        # Of two with one image nothing says which
+        assert {%{diffs: diffs}, ["a"]} = again(values, written.([object(15, 30, nil) | anew]))
+        assert diffs == %{}
+      end
+    end
+
     test "an added caption leaves the saved ones that have no names" do
       caption = &%Blocks.GalleryObjectOverride{uid: &1, object_id: &2, object_type: :image, title: &3}
 

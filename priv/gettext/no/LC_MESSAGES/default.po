@@ -1071,6 +1071,11 @@ msgstr "%{name} kan ikke lenger åpne %{site} i admin."
 msgid "%{name} can’t be reverted without a migration"
 msgstr "%{name} kan ikke tilbakestilles uten en migrering"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} changed %{fields} while you were away"
+msgstr "%{name} endret %{fields} mens du var borte"
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} changed here after the apply"
@@ -1847,6 +1852,11 @@ msgstr "En boks besøkende må krysse av, for eksempel for å godta personverner
 #, elixir-autogen, elixir-format
 msgid "A choice from predefined options"
 msgstr "Et valg fra forhåndsdefinerte alternativer"
+
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "A colleague changed this while you were away"
+msgstr "En kollega endret dette mens du var borte"
 
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
@@ -3403,16 +3413,6 @@ msgstr "En annen redaktør har endret blokkene her siden, så flyttingen ble ikk
 
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
-msgid "Another editor kept their version of a new block you had changed too. Your version is kept as a copy next to it."
-msgstr "En annen redaktør beholdt sin versjon av en ny blokk du også hadde endret. Din versjon er tatt vare på som en kopi ved siden av."
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor kept their version of a new block you had changed too. Yours could not be kept."
-msgstr "En annen redaktør beholdt sin versjon av en ny blokk du også hadde endret. Din versjon kunne ikke tas vare på."
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
 msgid "Another editor removed the block it was in, so the deleted block was not put back."
 msgstr "En annen redaktør fjernet blokken den lå i, så den slettede blokken ble ikke satt tilbake."
 
@@ -4132,7 +4132,9 @@ msgstr "Beste treff"
 #: lib/brando/translations/labels.ex
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/block_field.ex
+#: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
+#: lib/brando_admin/components/form/typed_over.ex
 #: lib/brando_admin/components/form/var_layout.ex
 #: lib/brando_admin/components/impact_visual.ex
 #: lib/brando_admin/components/release_changes.ex
@@ -4166,6 +4168,7 @@ msgstr "Blokk %{index}"
 
 #: lib/brando_admin/components/form/draft_preview.ex
 #: lib/brando_admin/components/form/draft_preview_structure.ex
+#: lib/brando_admin/components/form/typed_over.ex
 #, elixir-autogen, elixir-format
 msgid "Block %{number}"
 msgstr "Blokk %{number}"
@@ -5779,6 +5782,7 @@ msgstr "Kommentar — vises ikke i frontend"
 msgid "Common Crawl's open dataset, widely used for training"
 msgstr "Common Crawls åpne datasett, mye brukt til trening"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
@@ -11881,6 +11885,11 @@ msgstr "Behold operasjonen"
 #, elixir-autogen, elixir-format
 msgid "Keep the version edited here"
 msgstr "Behold versjonen som er endret her"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Keep theirs"
+msgstr "Behold endringen"
 
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
@@ -21330,6 +21339,11 @@ msgstr "Noen mediefiler eller stiler var utilgjengelige eller for store. Sjekk f
 msgid "Some of it could not be forgotten (see the log). Run it again to finish."
 msgstr "Noe kunne ikke glemmes (se loggen). Kjør det igjen for å fullføre."
 
+#: lib/brando_admin/components/form/block_field.ex
+#, elixir-autogen, elixir-format
+msgid "Some of what you changed in the blocks while you were away could not be read. Look over your blocks."
+msgstr "Noe av det du endret i blokkene mens du var borte, kunne ikke leses. Se over blokkene dine."
+
 #: lib/brando_admin/live/users/sign_in_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Some users"
@@ -21345,6 +21359,11 @@ msgstr "Noen videoer kunne ikke slås opp"
 #, elixir-autogen, elixir-format
 msgid "Somebody asked to reset the password for %{email}."
 msgstr "Noen har bedt om å tilbakestille passordet for %{email}."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Somebody else changed %{fields} while you were away"
+msgstr "Noen andre endret %{fields} mens du var borte"
 
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
@@ -23904,6 +23923,11 @@ msgstr "Webhooken ble lagret."
 msgid "The whole library. An image set up for another field is copied and cut to this field's sizes when you pick it."
 msgstr "Hele biblioteket. Et bilde som er satt opp for et annet felt, kopieres og beskjæres til dette feltets størrelser når du velger det."
 
+#: lib/brando_admin/components/form/loose_rows.ex
+#, elixir-autogen, elixir-format
+msgid "Their change is in the entry now. Yours can't be kept here, so copy what you need."
+msgstr "Endringen er i oppføringen nå. Det du skrev, kan ikke tas vare på her, så kopier det du trenger."
+
 #: lib/brando_admin/live/pages/fragments_without_page.ex
 #, elixir-autogen, elixir-format
 msgid "Their page is in the trash or gone, or they never had one. They still show on the site. Edit one to choose its page."
@@ -23913,6 +23937,16 @@ msgstr "Siden deres er i papirkurven eller finnes ikke lenger, eller de har aldr
 #, elixir-autogen, elixir-format
 msgid "Their revisions and notes are deleted with them. This can't be undone."
 msgstr "Revisjonene og notatene slettes sammen med dem. Dette kan ikke angres."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Their version is in the entry now, and yours is kept."
+msgstr "Endringen er i oppføringen nå. Det du skrev, er tatt vare på."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Theirs"
+msgstr "Den andre"
 
 #: lib/brando_admin/components/form/block/render.ex
 #, elixir-autogen, elixir-format
@@ -26036,6 +26070,16 @@ msgstr "Bruk dette etter at et skript eller en datamigrering har endret innhold 
 msgid "Use letters, digits, _ and - only"
 msgstr "Bruk bare bokstaver, sifre, _ og -"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Use mine"
+msgstr "Bruk min"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Use mine for"
+msgstr "Bruk min for"
+
 #: lib/brando_admin/live/content/module_form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Use references for editable content and variables for reusable values."
@@ -26062,6 +26106,11 @@ msgstr[1] "Bruk %{count} valgte"
 #, elixir-autogen, elixir-format
 msgid "Use the URL of a Teams workflow, on logic.azure.com or api.powerplatform.com."
 msgstr "Bruk URL-en til en arbeidsflyt i Teams, på logic.azure.com eller api.powerplatform.com."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Use the chosen ones"
+msgstr "Bruk de valgte"
 
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
@@ -26691,6 +26740,11 @@ msgstr "Hva som skjer med %{key}"
 #, elixir-autogen, elixir-format
 msgid "What happens to %{key} in this block"
 msgstr "Hva som skjer med %{key} i denne blokken"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What is in the entry now, and what you typed."
+msgstr "Det som står i oppføringen nå, og det du skrev."
 
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -27501,6 +27555,11 @@ msgid_plural "Your weekly summary: %{count} notifications"
 msgstr[0] "Ditt ukentlige sammendrag: 1 varsel"
 msgstr[1] "Ditt ukentlige sammendrag: %{count} varsler"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Yours"
+msgstr "Din"
+
 #: lib/brando_admin/components/form/image_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Zoom"
@@ -27564,12 +27623,14 @@ msgid "an apply drops no values in more than %{max_entries} entries or %{max_blo
 msgstr "verdier fjernes ikke i mer enn %{max_entries} oppføringer eller %{max_blocks} blokker om gangen; løs blokkene etter at endringene er tatt i bruk"
 
 #: lib/brando_admin/components/activity.ex
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen
 msgid "and"
 msgstr "og"
 
 #: lib/brando_admin/components/dashboard.ex
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/live/content/stale_blocks_live.ex
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format

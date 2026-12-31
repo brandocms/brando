@@ -94,6 +94,20 @@ defmodule E2eProject.Projects.InlineRow do
       end
     end
 
+    # Pickers of the entry's own that start with a value (offline-over-seen.spec.js).
+    # Opened at /admin/projects/inline_rows/create/defaults.
+    form :defaults do
+      tab "Defaults" do
+        fieldset do
+          size :half
+          input :title, :text, label: "Title"
+          input :starts_on, :date, label: "Date", default: ~D[2027-01-01]
+          input :starts_at, :datetime, label: "Date and time", default: ~U[2027-01-01 12:00:00Z]
+          input :color, :color, label: "Colour", default: "#112233"
+        end
+      end
+    end
+
     form :locked do
       tab "Locked" do
         fieldset do

@@ -324,3 +324,77 @@ test('typing while offline on a settings screen is offered in its language, when
   await page.getByTestId('draft-panel').getByRole('button', { name: 'Restore recovery copy' }).click()
   await expect(name).toHaveValue('MyApp, offline')
 })
+
+test("what a colleague types while an editor is offline stays, and the editor's goes in with one click", async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  await longPage(page, 6)
+  await peer.goto(new URL(page.url()).pathname)
+  await syncLV(peer)
+  const title = on => on.getByLabel('Title', { exact: true })
+  const heading = on => on.locator('.header-block textarea').last()
+  const notice = page.getByTestId('typed-over')
+  const type = async (on, field, text) => {
+    await field(on).click()
+    await field(on).fill(text)
+  }
+
+  await dropConnection(page)
+  await type(page, title, 'By the editor')
+  await type(page, heading, 'Heading by the editor')
+  await type(peer, title, 'By the colleague')
+  await type(peer, heading, 'Heading by the colleague')
+  // A block's text that somebody is in follows once they leave it
+  await heading(peer).blur()
+  await workStored(peer)
+  await restoreConnection(page)
+
+  // Also where the editor still has the focus
+  await expect(title(page)).toHaveValue('By the colleague')
+  await expect(heading(page)).toHaveValue('Heading by the colleague')
+  await expect(notice).toContainText(/changed Title and .+ while you were away/)
+  await expect(page.locator('.draft-pending')).toHaveCount(0)
+
+  // The notice comes along to the last block, and each name goes to its place
+  await expect(heading(page)).toBeInViewport()
+  await expect(notice).toBeInViewport()
+  await notice.getByRole('link', { name: 'Title' }).click()
+  await expect(title(page)).toBeInViewport()
+
+  await notice.getByRole('button', { name: 'Use mine' }).click()
+  await expect(notice).toHaveCount(0)
+  for (const on of [page, peer]) {
+    await expect(title(on)).toHaveValue('By the editor')
+    await expect(heading(on)).toHaveValue('Heading by the editor')
+  }
+})
+
+test("what an editor typed offline over text they had seen goes in, and the colleague's is kept with one click", async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  await longPage(page, 1)
+  await peer.goto(new URL(page.url()).pathname)
+  await syncLV(peer)
+  const title = on => on.getByLabel('Title', { exact: true })
+  const uri = on => on.getByLabel('URI')
+  await title(peer).fill('Seen by the editor')
+  await title(peer).blur()
+  await expect(title(page)).toHaveValue('Seen by the editor')
+
+  await dropConnection(page)
+  await title(page).fill('Typed over it')
+  await uri(page).fill('by-the-editor')
+  await uri(peer).fill('by-the-colleague')
+  await workStored(peer)
+  await restoreConnection(page)
+
+  for (const on of [page, peer]) {
+    await expect(title(on)).toHaveValue('Typed over it')
+    await expect(uri(on)).toHaveValue('by-the-colleague')
+  }
+  const notice = page.getByTestId('typed-over')
+  await expect(notice).toContainText('changed URI while you were away')
+  await notice.getByRole('button', { name: 'Keep theirs' }).click()
+  await expect(notice).toHaveCount(0)
+  await expect(uri(page)).toHaveValue('by-the-colleague')
+  await page.getByRole('button', { name: 'Recovery copies' }).click()
+  await expect(page.getByTestId('draft-panel')).toContainText('by-the-editor')
+})

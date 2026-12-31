@@ -126,6 +126,14 @@ defmodule Brando.EditSession.Rows do
     for {key, field} <- fields, key = unwrap(key), is_row_key(key), into: %{}, do: {key, field}
   end
 
+  @doc "The `registers` of a row: whether it is there, its inputs, and the rows in its lists."
+  def within(registers, list, row) do
+    for {{_kind, in_list, in_row, _name}, _held} = register <- registers,
+        List.starts_with?(in_list ++ List.wrap(in_row), list ++ [row]),
+        into: %{},
+        do: register
+  end
+
   defp unwrap({:entry, key}), do: key
   defp unwrap(key), do: key
 

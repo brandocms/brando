@@ -164,7 +164,7 @@ test('rows below one another editor removed while this one was away each show th
   expect(errors).toEqual([])
 })
 
-test('a row’s rich text typed in offline while another editor changed it shows what the recovery kept, in the editor and its input', async ({ page, secondUserPage }) => {
+test('a row’s rich text typed in offline while another editor changed it shows theirs, in the editor and its input, until its editor asks for their own', async ({ page, secondUserPage }) => {
   test.setTimeout(90000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -180,9 +180,14 @@ test('a row’s rich text typed in offline while another editor changed it shows
   await retype(secondUserPage, quoteRows(secondUserPage).nth(1), 'Endret')
   await restoreConnection(page)
 
-  // What the page held is newer than the other editor's change
-  await expectTexts(page, quoteRows, ['Første', 'Andre frakoblet'])
-  await expectInputs(page, quoteRows, ['Første', 'Andre frakoblet'])
+  // The page hadn't shown what it would have replaced
+  await expectTexts(page, quoteRows, ['Første', 'Endret'])
+  await expectInputs(page, quoteRows, ['Første', 'Endret'])
+  await page.getByTestId('typed-over').locator('[data-action=use]').click()
+  for (const p of [page, secondUserPage]) {
+    await expectTexts(p, quoteRows, ['Første', 'Andre frakoblet'])
+    await expectInputs(p, quoteRows, ['Første', 'Andre frakoblet'])
+  }
   expect(errors).toEqual([])
 })
 

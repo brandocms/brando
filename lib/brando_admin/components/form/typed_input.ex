@@ -8,11 +8,15 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:rows` — the rows it is in, from the outside in: their keys in the
       entry's form, and in a block every name the page has for each;
     * `:value` — as the form would send it;
+    * `:was` — what the page showed there before that (`shows?/2`), or nil when it
+      doesn't say, as for the hidden input of a picker;
     * `:list` — for a list's order or the rows taken out of it. In the entry's
       form `{field, moves}`, each row that was moved with the one it is after now
       (`[row, after]`), or `{field, row}`, the one that is taken out. In a block
       `{field, keys}`, the rows as the page had drawn them, and the value is
       positions among those;
+    * `:holds` — for a row that is taken out, what each input in it had shown, as
+      inputs of their own: a colleague can have typed in one since;
     * `:follows` — the slugs beside it that the page made from it, by their
       field: they have no typing of their own, and go with their source;
     * `:stamp` — which input of the page it is, so that one that did arrive is
@@ -23,9 +27,13 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       its form went on to another;
     * `:page` — what its page called its draft then, which says whether it showed
       the entry or a working copy (`Drafts.shows?/2`);
+    * `:over` — for one that a colleague's change stays in the place of, what its page
+      shows there from now on (`over/2`);
     * `:sent` — all of it as the page sent it, which is how it gets it back: a list,
       with the value and the label of a form builder's option when both were typed.
   """
+
+  import Bitwise, only: [bxor: 2]
 
   alias Brando.Drafts.Params
   alias Brando.EditSession.Rows, as: Registers
@@ -49,21 +57,70 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       stamp = Map.put(stamp, :again, true)
       typed = %{form: form, field: input["field"], path: path, rows: input["rows"], value: value, stamp: stamp, key: key}
 
-      [
+      typed =
         Map.merge(typed, %{
           follows: follows(input["follows"]),
           list: list(input),
           of: nil,
           page: page(input, page),
+          was: was(input["was"]),
           sent: [input]
         })
-      ]
+
+      [Map.put(typed, :holds, holds(input["holds"], typed))]
     else
       _ -> []
     end
   end
 
   def read(_input, _singular, _page), do: []
+
+  defp holds(inputs, typed) when is_list(inputs) do
+    for %{"name" => name} = input when is_binary(name) <- inputs, [_root | [_ | _] = path] <- [Drafts.name_path(name)] do
+      Map.merge(typed, %{path: path, rows: input["rows"], was: was(input["was"]), list: nil, follows: %{}})
+    end
+  end
+
+  defp holds(_none, _typed), do: []
+
+  defp was(%{"size" => size, "sum" => sum}) when is_integer(size) and is_integer(sum), do: %{size: size, sum: sum}
+  defp was(value) when is_binary(value) or is_list(value), do: value
+  defp was(_none), do: nil
+
+  @doc """
+  Whether an input that has `value` shows what the page says it did (`:was`): a long
+  text by its size and checksum (`print` in `assets/src/Presence/unstored.js`).
+  """
+  @spec shows?(term(), String.t() | list() | %{size: integer(), sum: integer()}) :: boolean()
+  def shows?(value, %{size: size, sum: sum}) do
+    text = displayed(value)
+    is_binary(text) and byte_size(text) == size and checksum(text) == sum
+  end
+
+  def shows?(value, was), do: displayed(value) == displayed(was) or (value in [nil, false] and was == "false")
+
+  @doc "`input` where a colleague's change stays, as `SharedText.changed_since/3` and the like have it."
+  def over(input, {:by, _author, value}) do
+    shown = displayed(value)
+    # One that is a part of the value isn't told by all of that, and two aren't by one
+    one? = not is_map_key(input, :change) or (is_map_key(input, :part) and match?([_], input.sent))
+    Map.put(input, :over, if(is_binary(shown) and one?, do: shown))
+  end
+
+  @doc "A value as an input shows it, which is the same typed and stored."
+  def displayed(nil), do: ""
+  def displayed(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")
+  def displayed(value) when is_atom(value) or is_number(value), do: to_string(value)
+  def displayed(values) when is_list(values), do: Enum.map(values, &displayed/1)
+
+  def displayed(%{} = values) when not is_struct(values),
+    do: Map.new(values, fn {key, value} -> {to_string(key), displayed(value)} end)
+
+  def displayed(value), do: value
+
+  # FNV-1a, of 32 bits
+  defp checksum(text),
+    do: for(<<byte <- text>>, reduce: 0x811C9DC5, do: (sum -> rem(bxor(sum, byte) * 0x01000193, 0x100000000)))
 
   defp page(%{"draft" => page}, _page), do: page
   defp page(_input, page), do: page
@@ -156,7 +213,9 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       addressed to a row that isn't there, as text whose row is gone. An item of a
       list that is one value has its place alone, and is kept in that;
     * `:column?` — whether the entry can be asked for its value. A list of picked
-      entries is no column, nor an input that a row's own changeset makes fields of.
+      entries is no column, nor an input that a row's own changeset makes fields of;
+    * `:part` — of such a one, the address of the column that has what it shows, what is
+      there now, and what the page had shown.
 
   A one-to-one field has one row, whose key the page needn't have. One of the
   inputs that make up a value, such as each day's hours, is that value: as it is
@@ -246,7 +305,10 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     # An index in a value says nothing more of an item than its place either
     named? = input.named? and not Enum.any?(part, &index?/1)
 
-    put_change(%{input | path: path, named?: named?}, [{address, value}], fn [value] ->
+    # The value as the page had it, when only this part of it is another now
+    was = if is_binary(input.was) or is_list(input.was), do: put_part(value, part, input.was)
+
+    put_change(%{input | path: path, named?: named?, was: was}, [{address, value}], fn [value] ->
       [{address, put_part(value, part, typed)}]
     end)
   end
@@ -258,8 +320,10 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     typed = Map.new(input.sent, &{&1["name"] |> Drafts.name_path() |> List.last(), &1["value"]})
     values = column.(:option_values) || []
     named? = was in values and new_value(typed, was) not in ["" | values -- [was]]
-    held = [{row ++ ["option_labels"], column.(:option_labels) || %{}}, {row ++ ["option_values"], values}]
-    input = put_change(input, held, &options(&1, row, was, typed))
+    labels = column.(:option_labels) || %{}
+    held = [{row ++ ["option_labels"], labels}, {row ++ ["option_values"], values}]
+    input = if named?, do: put_label(input, row ++ ["option_labels"], labels[was]), else: input
+    input = put_change(%{input | was: nil}, held, &options(&1, row, was, typed))
 
     rows =
       for [{_, labels}, {_, values}] <- [input.changed],
@@ -277,6 +341,15 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     })
   end
 
+  # Its value is as it was while there is one that has it. Its label can be another.
+  defp put_label(input, address, label) do
+    case Enum.find(input.sent, &(is_map_key(&1, "was") and label?(&1))) do
+      nil -> input
+      %{"was" => was} -> Map.put(input, :part, {address, label, was(was)})
+    end
+  end
+
+  defp label?(%{"name" => name}), do: name |> Drafts.name_path() |> List.last() == "label"
   defp new_value(typed, was), do: String.trim(typed["value"] || was)
   defp beside(row, was), do: List.update_at(row, -1, &"#{@nameless}#{&1}-#{was}")
 

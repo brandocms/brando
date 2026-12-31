@@ -131,6 +131,8 @@ blocks, and on settings screens. The latest edit to a field wins. A required tit
 an invalid date also reaches the other editor, who can correct it.
 Each language of a translated field has its own edit. If you type in
 Norwegian while offline, reconnecting keeps a colleague's English edit.
+If a colleague has changed the field you typed in while you were offline, their
+change stays, and yours is offered as a [recovery copy](revisions.md#draft-recovery).
 An array of tags selected with `:multi_select` counts as one field.
 
 Passwords, redacted fields and rejected rich text stay out of the session
@@ -916,6 +918,20 @@ place. An input that sends the form its `path`, as one that opens a media drawer
 does, sends the row's key with it:
 `row_key: BrandoAdmin.Components.Form.Input.SubformHelpers.row_key(@field.form)`.
 
+A script that puts a value in a hidden input does it with `writeInput`, and sends
+the `input` event after that:
+
+```js
+import { writeInput } from '@brandocms/brandojs'
+
+writeInput(input, '4')
+input.dispatchEvent(new Event('input', { bubbles: true }))
+```
+
+The page then knows what the value replaced. An editor who was offline is asked
+when a colleague has changed that meanwhile. Without `writeInput` they are asked only
+while the colleague's change isn't saved, and one that is saved is replaced.
+
 An atom type names a built-in input. An unknown atom is not caught when the
 Blueprint compiles; the form fails when it renders.
 
@@ -951,8 +967,8 @@ with AI) the same way. A value it refuses stays in that editor's form: the
 other editors of the entry see the field marked as being edited, and keep the
 last value it sent them until the editor corrects it. The value goes along,
 with its error, when the editor's other tab takes over. After a reconnect, a
-value typed while offline stays; one typed before the connection dropped
-gives way to an edit another editor made meanwhile.
+value typed while offline stays, unless another editor has changed the field
+meanwhile; one typed before the connection dropped gives way to such an edit.
 
 A template prints a top-level field as rich text when the default form draws
 it as a `:rich_text` input, or when only named forms draw it, each as a
