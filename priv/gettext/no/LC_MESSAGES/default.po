@@ -24392,6 +24392,7 @@ msgid "This environment already uses the shared version."
 msgstr "Dette miljøet bruker allerede den delte versjonen."
 
 #: lib/brando_admin/components/form/draft_recovery.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "This environment's content has been replaced"
 msgstr "Innholdet i dette miljøet er erstattet"
