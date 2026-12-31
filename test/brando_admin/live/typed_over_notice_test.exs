@@ -195,6 +195,12 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
 
   defp shown(button), do: button |> Floki.parse_fragment!() |> Floki.attribute("phx-value-shown") |> hd()
 
+  test "is told from another by each of what it names, however many" do
+    items = for n <- 1..60, do: %{offer: "an offer", address: ["blocks", "blocks", "block-#{n}"], there: "what is there"}
+    another = List.update_at(items, -1, &%{&1 | there: "something else"})
+    assert BrandoAdmin.Components.Form.TypedOver.print(items) != BrandoAdmin.Components.Form.TypedOver.print(another)
+  end
+
   test "goes on when the review is closed, and what was picked in one says nothing of another", c do
     typed = [{"title", "Ann's", "Blocks"}, {"year", "1999", ""}]
 
