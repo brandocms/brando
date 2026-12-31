@@ -9,6 +9,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
   import Brando.EditSessionRejoin, only: [hold: 1, release: 1]
+  import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [where: 2]
@@ -21,7 +22,6 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   alias Yex.Text
 
   @form "#brochure_form_form"
-  @variants for shared <- [true, false], mode <- [:legacy, :groups], do: [shared: shared, mode: mode]
 
   setup c do
     put_test_env(:collaborative_text, Map.get(c, :shared, false))
@@ -186,14 +186,21 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
   defp stored_headings(entry), do: Enum.map(stored(entry), & &1.heading)
 
   # Both editors, one who opens the entry now, the stored entry once it is
-  # saved, and one who opens it after that
+  # saved, and again once another editor has saved something else, and one who
+  # opens it after that
   defp ends_with(c, views, headings, saver \\ nil) do
     third = open(c.conns.third, c.entry)
     for view <- [third | views], do: await(fn -> headings(view) == headings end)
-    save(saver || hd(views))
+    saver = saver || hd(views)
+    save(saver)
     assert stored_headings(c.entry) == headings
-    assert ids_differ?(stored(c.entry))
+    rows = stored(c.entry)
+    assert ids_differ?(rows)
     for view <- [third | views], do: await(fn -> headings(view) == headings end)
+    other = Enum.find(views ++ [third], &(&1 != saver))
+    change(other, ["title"], "Saved after")
+    save(other)
+    assert %{title: "Saved after", sections: ^rows} = Repo.reload!(c.entry)
     assert headings(open(c.conns.third, c.entry)) == headings
   end
 
@@ -210,9 +217,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
   defp session(entry), do: EditSession.whereis(EditSession.ref_for(entry))
 
-  for variant <- @variants do
-    describe "shared typing #{variant[:shared]}, #{variant[:mode]}:" do
-      @describetag variant
+  for {[shared, mode], more?} <- combinations([[true, false], [:legacy, :groups]]) do
+    describe "shared typing #{shared}, #{mode}:" do
+      @describetag shared: shared, mode: mode, every_combination: more?
 
       for order <- [[:a, :b], [:b, :a]] do
         @tag order: order

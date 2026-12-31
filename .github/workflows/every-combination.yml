@@ -1,0 +1,73 @@
+name: Weekly test combinations
+on:
+  schedule:
+    # Mondays 03:23 UTC, before the coverage run.
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The tests tagged `every_combination: true`: more combinations of the
+  # settings that others run with, which every other run leaves out
+  # (test/support/combinations.ex). A pull request that adds or changes such a
+  # test can start this on its branch.
+  combinations:
+    name: Every combination
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MIX_ENV: test
+    steps:
+      # As in ci.yml's unit test shards, which say why.
+      - name: Start PostgreSQL
+        run: |
+          sudo systemctl start postgresql.service
+          timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
+          sudo -u postgres psql -q -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          sudo systemctl restart postgresql.service
+          timeout 60 sh -c 'until pg_isready -h localhost -q; do sleep 1; done'
+          sudo -u postgres psql -q -c "ALTER USER postgres PASSWORD 'postgres'"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: 1.20.4
+          otp-version: 28.5.0.8
+
+      - name: Restore deps and _build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps
+            _build
+          key: deps-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('**/mix.lock') }}-${{ github.sha }}
+          restore-keys: |
+            deps-${{ runner.os }}-28.5.0.8-1.20.4-${{ hashFiles('**/mix.lock') }}-
+            deps-${{ runner.os }}-28.5.0.8-1.20.4
+
+      - name: Install dependencies
+        run: mix deps.get --only test
+
+      - name: Run them
+        shell: bash
+        run: |
+          grep -rl --include='*_test.exs' every_combination test |
+            xargs scripts/test-partitions 2 --max-cases 4 --only every_combination:true 2>&1 |
+            tee "$RUNNER_TEMP/tests.log"
+
+      # In the run's summary, with the command that runs them
+      - name: Name what failed
+        if: failure()
+        run: |
+          failed=$(grep -A1 -E '^ +[0-9]+\) ' "$RUNNER_TEMP/tests.log" | grep -v '^--$' || true)
+          {
+            echo '## Failed'
+            echo '```'
+            echo "${failed:-No test failed: see the log.}"
+            echo '```'
+            echo 'Run one with `mix test <file>:<line>`, which runs every combination of the test there.'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

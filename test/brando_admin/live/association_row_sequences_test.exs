@@ -8,6 +8,7 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
 
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
+  import Brando.Test.Combinations
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2, where: 2]
 
@@ -199,52 +200,51 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
     end
   end
 
-  for shared <- [true, false] do
-    describe "shared typing #{shared}:" do
-      @describetag shared: shared
+  describe "with and without shared typing," do
+    for {[shared, order], more?} <- combinations([[true, false], [[:a, :b], [:b, :a]]]) do
+      @tag shared: shared, order: order, every_combination: more?
+      test "two inserts at one place are two rows, #{inspect(order)} first (shared: #{shared})", c do
+        {a, b} = editors(c)
+        views = %{a: a, b: b}
+        in_order(c.entry, for(name <- c.order, do: fn -> insert(views[name], 1) end))
+        for view <- [a, b], do: await(fn -> length(rows(view)) == 5 end)
+        assert Enum.map(rows(a), & &1["_key"]) == Enum.map(rows(b), & &1["_key"])
 
-      for order <- [[:a, :b], [:b, :a]] do
-        @tag order: order
-        test "two inserts at one place are two rows, #{inspect(order)} first", c do
-          {a, b} = editors(c)
-          views = %{a: a, b: b}
-          in_order(c.entry, for(name <- c.order, do: fn -> insert(views[name], 1) end))
-          for view <- [a, b], do: await(fn -> length(rows(view)) == 5 end)
-          assert Enum.map(rows(a), & &1["_key"]) == Enum.map(rows(b), & &1["_key"])
-
-          type(a, label(1), "First inserted")
-          type(b, label(2), "Second inserted")
-          ends_with(c, [a, b], ["One", "First inserted", "Second inserted", "Two", "Three"])
-        end
+        type(a, label(1), "First inserted")
+        type(b, label(2), "Second inserted")
+        ends_with(c, [a, b], ["One", "First inserted", "Second inserted", "Two", "Three"])
       end
+    end
 
-      for change <- [:add, :insert, :remove, :move] do
-        @tag change: change
-        test "typing from a page that is behind goes into its own row, after #{change}", c do
-          {a, b} = editors(c)
-          type(b, label(1), "Two by B")
-          drawn = render(b)
+    for {[shared, change], more?} <- combinations([[true, false], [:add, :insert, :remove, :move]]) do
+      @tag shared: shared, change: change, every_combination: more?
+      test "typing from a page that is behind goes into its own row, after #{change} (shared: #{shared})", c do
+        {a, b} = editors(c)
+        type(b, label(1), "Two by B")
+        drawn = render(b)
 
-          expected =
-            case c.change do
-              :add -> add(a) && ["One", "Two by B", "Three", ""]
-              :insert -> insert(a, 0) && ["", "One", "Two by B", "Three"]
-              :remove -> remove(a, 0) && ["Two by B", "Three"]
-              :move -> move(a, [2, 0, 1]) && ["Three", "One", "Two by B"]
-            end
+        expected =
+          case c.change do
+            :add -> add(a) && ["One", "Two by B", "Three", ""]
+            :insert -> insert(a, 0) && ["", "One", "Two by B", "Three"]
+            :remove -> remove(a, 0) && ["Two by B", "Three"]
+            :move -> move(a, [2, 0, 1]) && ["Three", "One", "Two by B"]
+          end
 
-          await(fn -> labels(b) == expected end)
-          change(b, ["stops", "1", "minutes"], "12", drawn)
-          for {"", at} <- Enum.with_index(expected), do: type(a, label(at), "New")
-          ends_with(c, [a, b], Enum.map(expected, &if(&1 == "", do: "New", else: &1)))
+        await(fn -> labels(b) == expected end)
+        change(b, ["stops", "1", "minutes"], "12", drawn)
+        for {"", at} <- Enum.with_index(expected), do: type(a, label(at), "New")
+        ends_with(c, [a, b], Enum.map(expected, &if(&1 == "", do: "New", else: &1)))
 
-          assert for(%{minutes: minutes} = stop when minutes != nil <- stored(c.entry).stops, do: stop.label) == [
-                   "Two by B"
-                 ]
-        end
+        assert for(%{minutes: minutes} = stop when minutes != nil <- stored(c.entry).stops, do: stop.label) == [
+                 "Two by B"
+               ]
       end
+    end
 
-      test "a row goes though the other editor typed in it, and its text is theirs to review", c do
+    for shared <- [true, false] do
+      @tag shared: shared
+      test "a row goes though the other editor typed in it, and its text is theirs to review (shared: #{shared})", c do
         {a, b} = editors(c)
         type(b, label(1), "Two by B")
         await(fn -> labels(a) == ["One", "Two by B", "Three"] end)
@@ -253,31 +253,32 @@ defmodule BrandoAdmin.AssociationRowSequencesTest do
         refute has_element?(a, "[data-testid=loose-rows]")
         ends_with(c, [a, b], ["One", "Three"], b)
       end
+    end
 
-      # An editor's rights in groups are told list by list
-      for mode <- [:legacy, :groups] do
-        @tag mode: mode
-        test "picks in a list and in a row, and a new guide, reach the other editor and are stored once, #{mode}", c do
-          {a, b} = editors(c)
-          [walk, swim, row] = c.modules
-          pick(a, "tour_modules", walk)
-          pick(b, "tour_modules", [swim])
-          pick(a, "stops_1_stop_modules", row)
-          change(b, ["guide", "name"], "Kari")
+    # An editor's rights in groups are told list by list
+    for {[shared, mode], more?} <- combinations([[true, false], [:legacy, :groups]]) do
+      @tag shared: shared, mode: mode, every_combination: more?
+      test "picks in a list and in a row, and a new guide, reach the other editor and are stored once, #{mode} (shared: #{shared})",
+           c do
+        {a, b} = editors(c)
+        [walk, swim, row] = c.modules
+        pick(a, "tour_modules", walk)
+        pick(b, "tour_modules", [swim])
+        pick(a, "stops_1_stop_modules", row)
+        change(b, ["guide", "name"], "Kari")
 
-          for view <- [a, b] do
-            await(fn -> picked(view) == [walk.id, swim.id] end)
-            await(fn -> picked(view, ["stops", "1", "stop_modules"]) == [row.id] end)
-            await(fn -> guide(view)["name"] == "Kari" end)
-          end
-
-          save(a)
-          save(b)
-          assert %{guide: %{name: "Kari"}, tour_modules: picks, stops: [_, second, _]} = stored(c.entry)
-          assert Enum.map(picks, &{&1.module_id, &1.sequence}) == [{walk.id, 0}, {swim.id, 1}]
-          assert Enum.map(second.stop_modules, & &1.module_id) == [row.id]
-          assert Repo.aggregate(where(TourModule, tour_id: ^c.entry.id), :count) == 2
+        for view <- [a, b] do
+          await(fn -> picked(view) == [walk.id, swim.id] end)
+          await(fn -> picked(view, ["stops", "1", "stop_modules"]) == [row.id] end)
+          await(fn -> guide(view)["name"] == "Kari" end)
         end
+
+        save(a)
+        save(b)
+        assert %{guide: %{name: "Kari"}, tour_modules: picks, stops: [_, second, _]} = stored(c.entry)
+        assert Enum.map(picks, &{&1.module_id, &1.sequence}) == [{walk.id, 0}, {swim.id, 1}]
+        assert Enum.map(second.stop_modules, & &1.module_id) == [row.id]
+        assert Repo.aggregate(where(TourModule, tour_id: ^c.entry.id), :count) == 2
       end
     end
   end

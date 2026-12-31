@@ -5,6 +5,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
+  import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
 
   alias Brando.Authorization.Boundary
@@ -374,8 +375,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for shared <- [false, true], stay <- [false, true], restart <- [false, true] do
-    @tag shared: shared, stay: stay, restart: restart
+  for {[shared, stay, restart], more?} <- combinations([[false, true], [false, true], [false, true]]) do
+    @tag shared: shared, stay: stay, restart: restart, every_combination: more?
     test "a callback leaves the overwritten field's draft, stay #{stay}, restart #{restart}, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "elsewhere")
@@ -450,8 +451,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert %{title: "Published separately", subtitle: "My pending note"} = Repo.reload!(entry)
   end
 
-  for shared <- [false, true], observer <- [:first, :late, :editing, :collecting, :verified] do
-    @tag shared: shared, observer: observer
+  for {[shared, observer], more?} <- combinations([[false, true], [:first, :late, :editing, :collecting, :verified]]) do
+    @tag shared: shared, observer: observer, every_combination: more?
     test "a save to listing confirms only the collected edit when the observer is #{observer}, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "elsewhere")
@@ -566,8 +567,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for shared <- [false, true], restart <- [false, true] do
-    @tag shared: shared, restart: restart
+  for {[shared, restart], more?} <- combinations([[false, true], [false, true]]) do
+    @tag shared: shared, restart: restart, every_combination: more?
     test "a pending undo moves onto the verified baseline, restart #{restart}, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "no-blocks")
@@ -672,8 +673,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert_redirect(a.view)
   end
 
-  for stay <- [false, true], peer <- [false, true] do
-    @tag stay: stay, peer: peer
+  for {[stay, peer], more?} <- combinations([[false, true], [false, true]]) do
+    @tag stay: stay, peer: peer, every_combination: more?
     test "a callback keeps the detached author's unsaved input, stay #{stay}, observer #{peer}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "elsewhere")
@@ -986,20 +987,21 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for form <- ["no-blocks", "notes"],
-      {event, public} <- [
-        collecting: "Public",
-        collecting: "",
-        patched: "Public",
-        queued: "Public",
-        validated: "Public",
-        edited: "Public",
-        untargeted: "Public",
-        custom: "Public",
-        submit: nil,
-        untargeted: nil
-      ] do
-    @tag event: event, public: public, form: form
+  echoes = [
+    collecting: "Public",
+    collecting: "",
+    patched: "Public",
+    queued: "Public",
+    validated: "Public",
+    edited: "Public",
+    untargeted: "Public",
+    custom: "Public",
+    submit: nil,
+    untargeted: nil
+  ]
+
+  for {[form, {event, public}], more?} <- combinations([["no-blocks", "notes"], echoes]) do
+    @tag event: event, public: public, form: form, every_combination: more?
     test "#{form} preserves a private save on an echo of #{inspect(public)} but accepts an edit, #{event}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "no-blocks")
@@ -1319,8 +1321,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for shared <- [false, true], via <- [:handover, :reload, :legacy] do
-    @tag shared: shared, via: via
+  for {[shared, via], more?} <- combinations([[false, true], [:handover, :reload, :legacy]]) do
+    @tag shared: shared, via: via, every_combination: more?
     test "a working copy via #{via} replaces only the edits seen before detaching, Yjs #{shared}", c do
       {entry, a, b} = preview_copy(c)
       replace(b, "title", "After preview", c.shared)
@@ -1438,8 +1440,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert unsaved(a) == %{}
   end
 
-  for mode <- [:legacy, :groups], shared <- [false, true], form <- ["entries", "no-blocks"] do
-    @tag shared: shared, mode: mode, form_name: form
+  for {[mode, shared, form], more?} <- combinations([[:legacy, :groups], [false, true], ["entries", "no-blocks"]]) do
+    @tag shared: shared, mode: mode, form_name: form, every_combination: more?
     test "#{mode} / #{form} / Yjs #{shared}: a title-only save leaves the author's subtitle pending", c do
       owner = editor()
       entry = article(owner)
@@ -1476,8 +1478,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for mode <- [:legacy, :groups], shared <- [false, true] do
-    @tag shared: shared, mode: mode
+  for {[mode, shared], more?} <- combinations([[:legacy, :groups], [false, true]]) do
+    @tag shared: shared, mode: mode, every_combination: more?
     test "#{mode} / Yjs #{shared}: a title saved for its author, and changed since, stays when the rest is restored", c do
       owner = editor()
       entry = article(owner)
@@ -1501,8 +1503,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for shared <- [false, true], form <- ["no-blocks", "entries"] do
-    @tag shared: shared, form_name: form
+  for {[shared, form], more?} <- combinations([[false, true], ["no-blocks", "entries"]]) do
+    @tag shared: shared, form_name: form, every_combination: more?
     test "the author leaves during a #{form} save and the exact receipt follows the field, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "no-blocks")
@@ -1832,8 +1834,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     shows(a, "subtitle", "Still pending")
   end
 
-  for shared <- [false, true], carried <- [false, true] do
-    @tag shared: shared, carried: carried
+  for {[shared, carried], more?} <- combinations([[false, true], [false, true]]) do
+    @tag shared: shared, carried: carried, every_combination: more?
     test "a delayed picker keeps its author's newer title, carried #{carried}, Yjs #{shared}", c do
       entry = article(c.current_user)
       a = open(c.current_user, entry, "entries")

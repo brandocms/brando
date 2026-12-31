@@ -7,6 +7,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2]
+  import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
@@ -25,7 +26,6 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
 
   @form "#article_form_form"
   @photos "#article_photos-gallery-upload-trigger"
-  @variants for shared <- [true, false], mode <- [:legacy, :groups], do: [shared: shared, mode: mode]
   @rights [
     {:publish, Article},
     {:read, Image} | for(schema <- [Article, Tour], action <- [:read, :update], do: {action, schema})
@@ -167,9 +167,9 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     end
   end
 
-  for variant <- @variants do
-    describe "shared typing #{variant[:shared]}, #{variant[:mode]}:" do
-      @describetag variant
+  for {[shared, mode], more?} <- combinations([[true, false], [:legacy, :groups]]) do
+    describe "shared typing #{shared}, #{mode}:" do
+      @describetag shared: shared, mode: mode, every_combination: more?
 
       test "each use of an image is changed, moved and removed by itself", c do
         [quay, ferry, _] = c.images
@@ -707,7 +707,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
   end
 
   for place <- [:entry, :row, :card], back <- [:reconnect, :restart, :visit] do
-    @tag place: place, back: back
+    @tag place: place, back: back, every_combination: place != :entry and back != :reconnect
     test "on #{place}, an editor's pictures, captions and order are back after a #{back}", c do
       [quay, ferry, reef] = c.images
       at = place(c, c.place)

@@ -7,6 +7,7 @@ defmodule BrandoAdmin.MovedBlockContentTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Ecto.Query, only: [from: 2]
 
@@ -43,9 +44,7 @@ defmodule BrandoAdmin.MovedBlockContentTest do
   @text ~w(child_block refs 0 data data text)
   @value ~w(child_block vars 0 value)
 
-  @kinds ~w(text header html markdown svg map comment picture video file media gallery conditional_ref
-            text_var select_var boolean_var hidden_var link_var image_var file_var video_var gallery_var
-            table entries region footnote multi container)a
+  @kinds ~w(refs vars media gallery conditional_ref table entries region footnote multi container)a
 
   setup c do
     uri = "moved-#{System.unique_integer([:positive])}"
@@ -102,35 +101,39 @@ defmodule BrandoAdmin.MovedBlockContentTest do
   end
 
   # The images are named by a letter, in the gallery's order. `twice` has the
-  # first one two times, each with a text of its own.
+  # first one two times, each with a text of its own. The one in front
+  # is who takes the steps before the move in a plain run: the rest are the same
+  # steps in more orders, and by the other editor.
   describe "a gallery in a moved block" do
     @describetag kind: :gallery
 
-    for {gallery, before, later, shown} <- [
-          {:once, [], [{:add, :c}], [a: "First", b: "", c: ""]},
-          {:once, [], [{:drop, 0}], [b: ""]},
-          {:once, [], [{:drop, 0}, {:drop, 0}], []},
-          {:once, [], [{:pick, :a}, {:pick, :b}], []},
-          {:once, [], [{:pick, :a}, {:pick, :b}, {:pick, :c}], [c: ""]},
-          {:once, [], [{:drag, 1, 0}, {:title, 0, "Second"}], [b: "Second", a: "First"]},
-          {:once, [{:add, :c}], [{:drop, 0}], [b: "", c: ""]},
-          {:once, [{:add, :c}], [{:pick, :a}, {:pick, :a}], [b: "", c: "", a: ""]},
-          {:once, [{:add, :c}], [{:drag, 2, 0}, {:add, :d}], [c: "", a: "First", b: "", d: ""]},
-          {:once, [{:pick, :a}, {:pick, :b}], [], []},
-          {:once, [{:pick, :a}, {:pick, :b}], [{:add, :c}, {:title, 0, "Third"}], [c: "Third"]},
-          {:once, [{:drop, 0}], [{:add, :c}, {:title, 0, "Second"}], [b: "Second", c: ""]},
-          {:once, [{:title, 1, "Second"}], [{:drop, 0}, {:add, :c}], [b: "Second", c: ""]},
-          {:twice, [], [{:drop, 0}], [a: "Two", b: ""]},
-          {:twice, [], [{:drop, 1}, {:add, :c}], [a: "One", b: "", c: ""]},
-          {:twice, [], [{:drag, 1, 0}, {:title, 0, "Second"}], [a: "Second", a: "One", b: ""]},
-          {:twice, [{:add, :c}], [{:drop, 0}], [a: "Two", b: "", c: ""]},
-          {:twice, [{:add, :c}], [{:drop, 1}, {:title, 0, "First"}], [a: "First", b: "", c: ""]},
-          {:twice, [{:add, :c}], [{:drag, 1, 0}, {:drop, 2}], [a: "Two", a: "One", c: ""]},
-          {:twice, [{:title, 1, "Second"}], [{:drag, 2, 0}, {:title, 1, "First"}], [b: "", a: "First", a: "Second"]},
-          {:twice, [{:drop, 0}], [{:add, :c}, {:drag, 1, 0}], [b: "", a: "Two", c: ""]}
+    for {plain, gallery, before, later, shown} <- [
+          {nil, :once, [], [{:add, :c}], [a: "First", b: "", c: ""]},
+          {nil, :once, [], [{:drop, 0}], [b: ""]},
+          {:mover, :once, [], [{:drop, 0}, {:drop, 0}], []},
+          {nil, :once, [], [{:pick, :a}, {:pick, :b}], []},
+          {:mover, :once, [], [{:pick, :a}, {:pick, :b}, {:pick, :c}], [c: ""]},
+          {:mover, :once, [], [{:drag, 1, 0}, {:title, 0, "Second"}], [b: "Second", a: "First"]},
+          {:colleague, :once, [{:add, :c}], [{:drop, 0}], [b: "", c: ""]},
+          {nil, :once, [{:add, :c}], [{:pick, :a}, {:pick, :a}], [b: "", c: "", a: ""]},
+          {nil, :once, [{:add, :c}], [{:drag, 2, 0}, {:add, :d}], [c: "", a: "First", b: "", d: ""]},
+          {nil, :once, [{:pick, :a}, {:pick, :b}], [], []},
+          {:mover, :once, [{:pick, :a}, {:pick, :b}], [{:add, :c}, {:title, 0, "Third"}], [c: "Third"]},
+          {nil, :once, [{:drop, 0}], [{:add, :c}, {:title, 0, "Second"}], [b: "Second", c: ""]},
+          {nil, :once, [{:title, 1, "Second"}], [{:drop, 0}, {:add, :c}], [b: "Second", c: ""]},
+          {nil, :twice, [], [{:drop, 0}], [a: "Two", b: ""]},
+          {:mover, :twice, [], [{:drop, 1}, {:add, :c}], [a: "One", b: "", c: ""]},
+          {nil, :twice, [], [{:drag, 1, 0}, {:title, 0, "Second"}], [a: "Second", a: "One", b: ""]},
+          {nil, :twice, [{:add, :c}], [{:drop, 0}], [a: "Two", b: "", c: ""]},
+          {nil, :twice, [{:add, :c}], [{:drop, 1}, {:title, 0, "First"}], [a: "First", b: "", c: ""]},
+          {nil, :twice, [{:add, :c}], [{:drag, 1, 0}, {:drop, 2}], [a: "Two", a: "One", c: ""]},
+          {:colleague, :twice, [{:title, 1, "Second"}], [{:drag, 2, 0}, {:title, 1, "First"}],
+           [b: "", a: "First", a: "Second"]},
+          {:mover, :twice, [{:drop, 0}], [{:add, :c}, {:drag, 1, 0}], [b: "", a: "Two", c: ""]}
         ],
         editor <- if(before == [], do: [:mover], else: [:mover, :colleague]) do
       @tag gallery: gallery, before: before, later: later, shown: shown, editor: editor
+      @tag every_combination: editor != plain
       test "(#{gallery}) by the #{editor}, #{inspect(before)} before and #{inspect(later)} after", c do
         mover = open(c)
         first = if c.editor == :mover, do: mover, else: c |> colleague() |> open()
@@ -150,16 +153,17 @@ defmodule BrandoAdmin.MovedBlockContentTest do
 
     # The colleague has the block where it was. Their change and the editor's
     # reach the session in either order.
-    for {mine, theirs, shown} <- [
-          {[{:drop, 0}], {:add, :c}, [b: "", c: ""]},
-          {[{:add, :c}], {:drop, 0}, [b: "", c: ""]},
-          {[{:title, 0, "Mine"}], {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
-          {[{:add, :c}, {:title, 2, "Mine"}], {:title, 0, "Theirs"}, [a: "Theirs", b: "", c: "Mine"]},
-          {[{:drop, 0}], {:drop, 1}, []},
-          {[{:drag, 1, 0}], {:drop, 1}, [a: "First"]}
-        ],
-        first <- [:mine, :theirs] do
-      @tag gallery: :once, mine: mine, theirs: theirs, shown: shown, first: first
+    steps = [
+      {[{:drop, 0}], {:add, :c}, [b: "", c: ""]},
+      {[{:add, :c}], {:drop, 0}, [b: "", c: ""]},
+      {[{:title, 0, "Mine"}], {:title, 1, "Theirs"}, [a: "Mine", b: "Theirs"]},
+      {[{:add, :c}, {:title, 2, "Mine"}], {:title, 0, "Theirs"}, [a: "Theirs", b: "", c: "Mine"]},
+      {[{:drop, 0}], {:drop, 1}, []},
+      {[{:drag, 1, 0}], {:drop, 1}, [a: "First"]}
+    ]
+
+    for {[{mine, theirs, shown}, first], more?} <- combinations([steps, [:mine, :theirs]]) do
+      @tag gallery: :once, mine: mine, theirs: theirs, shown: shown, first: first, every_combination: more?
       test "keeps #{inspect(mine)} after the move, and #{inspect(theirs)} by one who has not heard of it (first: #{first})",
            c do
         view = open(c)
@@ -325,38 +329,31 @@ defmodule BrandoAdmin.MovedBlockContentTest do
 
   defp kind(nil, c), do: %{block: text_block(c, "<p>One</p>")}
 
-  defp kind(kind, c) when kind in ~w(text header html markdown comment)a do
-    block = ref_block(c, to_string(kind), %{"text" => "One"})
-    %{block: block, before: set(@text, "Two"), change: set(@text, "Three")}
-  end
+  # Every kind a module has one row for, in one block. The gallery is its own.
+  defp kind(:refs, c) do
+    [image, image2, image3 | _] = c.images
+    [video, video2, video3] = videos()
+    [file, file2, file3] = files(c)
+    texts = for type <- ~w(text header html markdown comment), do: {type, %{"text" => "One"}, %{}, ["Two", "Three"]}
 
-  defp kind(:svg, c) do
-    path = ~w(child_block refs 0 data data code)
-    block = ref_block(c, "svg", %{"code" => "<svg></svg>"})
-    %{block: block, before: set(path, "<svg><g></g></svg>"), change: set(path, "<svg><a></a></svg>")}
-  end
+    kinds =
+      texts ++
+        [
+          {"svg", %{"code" => "<svg></svg>"}, %{}, ["<svg><g></g></svg>", "<svg><a></a></svg>"]},
+          {"map", %{"embed_url" => "https://a.example", "source" => "gmaps"}, %{},
+           ["https://b.example", "https://c.example"]},
+          {"picture", %{"title" => "Title", "alt" => "Alt"}, %{"image_id" => image.id}, [image2, image3]},
+          {"video", %{"title" => "Title"}, %{"video_id" => video.id}, [video2, video3]},
+          {"file", %{"title" => "Title", "description" => "About"}, %{"file_id" => file.id}, [file2, file3]}
+        ]
 
-  defp kind(:map, c) do
-    path = ~w(child_block refs 0 data data embed_url)
-    block = ref_block(c, "map", %{"embed_url" => "https://a.example", "source" => "gmaps"})
-    %{block: block, before: set(path, "https://b.example"), change: set(path, "https://c.example")}
-  end
+    code = Enum.map_join(kinds, fn {type, _, _, _} -> "{% ref refs.#{type} %}" end)
+    refs = for {type, _, _, _} <- kinds, do: ref(type, type)
+    module = Fixtures.module!(c.current_user, "Refs", code, refs: refs)
+    rows = for {type, data, fields, _} <- kinds, do: type |> ref_params(type, data) |> Map.merge(fields)
 
-  defp kind(:picture, %{images: [one, two, three | _]} = c) do
-    block = ref_block(c, "picture", %{"title" => "Title", "alt" => "Alt"}, %{"image_id" => one.id})
-    %{block: block, before: deliver("block_ref_picture", two), change: deliver("block_ref_picture", three)}
-  end
-
-  defp kind(:video, c) do
-    [one, two, three] = videos()
-    block = ref_block(c, "video", %{"title" => "Title"}, %{"video_id" => one.id})
-    %{block: block, before: deliver("block_ref_video", two), change: deliver("block_ref_video", three)}
-  end
-
-  defp kind(:file, c) do
-    [one, two, three] = files(c)
-    block = ref_block(c, "file", %{"title" => "Title", "description" => "About"}, %{"file_id" => one.id})
-    %{block: block, before: deliver("block_ref_file", two), change: deliver("block_ref_file", three)}
+    [before, change] = in_turn(for({type, _, _, values} <- kinds, do: {type, values}), &change_ref/3)
+    %{block: %{"module_id" => module.id, "refs" => in_sequence(rows)}, before: before, change: change}
   end
 
   # A slot that holds a picture
@@ -391,58 +388,37 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     }
   end
 
-  defp kind(:text_var, c),
-    do: %{block: var_block(c, "string", %{"value" => "One"}), before: set(@value, "Two"), change: set(@value, "Three")}
-
-  defp kind(:select_var, c) do
+  # The editor has no field for the last one
+  defp kind(:vars, c) do
     options = for value <- ~w(one two three), do: %{"label" => value, "value" => value}
-    block = var_block(c, "select", %{"value" => "one", "options" => options})
-    %{block: block, before: set(@value, "two"), change: set(@value, "three")}
-  end
-
-  defp kind(:boolean_var, c) do
-    path = ~w(child_block vars 0 value_boolean)
-    block = var_block(c, "boolean", %{"value_boolean" => true})
-    %{block: block, before: set(path, "false"), change: set(path, "true")}
-  end
-
-  # The editor has no field for the second one
-  defp kind(:hidden_var, c) do
-    vars = [
-      var("shown", "string", %{"value" => "One"}),
-      var("kept", "string", %{"value" => "Kept", "placement" => "hidden"})
-    ]
-
-    module = Fixtures.module!(c.current_user, "Kept", "{{ shown }}", vars: Enum.map(vars, &Map.delete(&1, "value")))
-    %{block: %{"module_id" => module.id, "vars" => vars}, before: set(@value, "Two"), change: set(@value, "Three")}
-  end
-
-  defp kind(:link_var, c) do
-    [one, two, three] = for n <- 1..3, do: identifier!(c, "Linked #{n}").id
-    path = ~w(child_block vars 0 identifier_id)
-    fields = %{"link_type" => "identifier", "link_text" => "Read", "identifier_id" => one}
-    %{block: var_block(c, "link", fields), before: set(path, to_string(two)), change: set(path, to_string(three))}
-  end
-
-  defp kind(kind, c) when kind in ~w(image_var file_var video_var)a do
-    {type, assets} =
-      case kind do
-        :image_var -> {"image", c.images}
-        :file_var -> {"file", files(c)}
-        :video_var -> {"video", videos()}
-      end
-
-    [one, two, three | _] = assets
-    field = ~s([data-kind="block_var"][data-var-key="it"])
-    %{block: var_block(c, type, %{"#{type}_id" => one.id}), before: deliver(field, two), change: deliver(field, three)}
-  end
-
-  defp kind(:gallery_var, %{images: [one, two, three | _]} = c) do
-    params = %{"config_target" => "default", "gallery_objects" => [%{"image_id" => one.id}]}
+    [link, link2, link3] = for n <- 1..3, do: identifier!(c, "Linked #{n}").id
+    [image, image2, image3 | _] = c.images
+    [file, file2, file3] = files(c)
+    [video, video2, video3] = videos()
+    params = %{"config_target" => "default", "gallery_objects" => [%{"image_id" => image.id}]}
     {:ok, gallery} = Brando.Galleries.create_gallery(params, c.current_user)
 
-    add = fn image -> &add_to_variable(&1, &2, image) end
-    %{block: var_block(c, "gallery", %{"gallery_id" => gallery.id}), before: add.(two), change: add.(three)}
+    kinds = [
+      {"string", %{"value" => "One"}, ["Two", "Three"]},
+      {"select", %{"value" => "one", "options" => options}, ["two", "three"]},
+      {"boolean", %{"value_boolean" => true}, ["false", "true"]},
+      {"link", %{"link_type" => "identifier", "link_text" => "Read", "identifier_id" => link}, [link2, link3]},
+      {"image", %{"image_id" => image.id}, [image2, image3]},
+      {"file", %{"file_id" => file.id}, [file2, file3]},
+      {"video", %{"video_id" => video.id}, [video2, video3]},
+      {"gallery", %{"gallery_id" => gallery.id}, [image2, image3]}
+    ]
+
+    vars =
+      for({type, fields, _} <- kinds, do: var(type, type, fields)) ++
+        [var("kept", "string", %{"value" => "Kept", "placement" => "hidden"})]
+
+    code = Enum.map_join(kinds, " ", fn {type, _, _} -> "{{ #{type} }}" end)
+    definitions = Enum.map(vars, &Map.take(&1, ~w(key label type link_type options placement)))
+    module = Fixtures.module!(c.current_user, "Variables", code, vars: definitions)
+
+    [before, change] = in_turn(for({type, _, values} <- kinds, do: {type, values}), &change_var/3)
+    %{block: %{"module_id" => module.id, "vars" => in_sequence(vars)}, before: before, change: change}
   end
 
   # Rows with an image and a file in their cells
@@ -558,18 +534,12 @@ defmodule BrandoAdmin.MovedBlockContentTest do
   defp ref(name, type, data \\ %{}), do: Fixtures.ref(name, %{type: type, data: data})
   defp ref_params(name, type, data), do: %{"uid" => uid(), "name" => name, "data" => %{"type" => type, "data" => data}}
 
-  defp ref_block(c, type, data, fields \\ %{}, defaults \\ %{}) do
+  defp ref_block(c, type, data, fields, defaults \\ %{}) do
     module = Fixtures.module!(c.current_user, type, "{% ref refs.it %}", refs: [ref("it", type, defaults)])
     %{"module_id" => module.id, "refs" => ["it" |> ref_params(type, data) |> Map.merge(fields)]}
   end
 
   defp var(key, type, fields), do: Map.merge(%{"key" => key, "label" => key, "type" => type}, fields)
-
-  defp var_block(c, type, fields) do
-    definition = var("it", type, Map.take(fields, ~w(link_type options)))
-    module = Fixtures.module!(c.current_user, type, "{{ it }}", vars: [definition])
-    %{"module_id" => module.id, "vars" => [var("it", type, fields)]}
-  end
 
   defp text_block(c, text),
     do: %{"uid" => uid(), "module_id" => c.plain.id, "refs" => [ref_params("body", "text", %{"text" => text})]}
@@ -778,6 +748,34 @@ defmodule BrandoAdmin.MovedBlockContentTest do
 
   defp deliver(field, asset), do: &BlockMedia.deliver(&1, &2, field, asset)
 
+  # A change to every row with its first value, and one with its second. Each is
+  # seen on the page.
+  defp in_turn(rows, change) do
+    for time <- 0..1 do
+      changes = for {{type, values}, at} <- Enum.with_index(rows), do: change.(type, at, Enum.at(values, time))
+      fn view, uid -> Enum.each(changes, &seen(&1, view, uid)) end
+    end
+  end
+
+  defp seen(change, view, uid) do
+    shown = content(view, uid)
+    change.(view, uid)
+    refute content(view, uid) == shown
+  end
+
+  defp change_ref(type, at, text) when is_binary(text) do
+    field = %{"svg" => "code", "map" => "embed_url"}[type] || "text"
+    set(["child_block", "refs", to_string(at), "data", "data", field], text)
+  end
+
+  defp change_ref(type, _at, asset), do: deliver("block_ref_#{type}", asset)
+
+  defp change_var("gallery", _at, image), do: &add_to_variable(&1, &2, image)
+  defp change_var("boolean", at, value), do: set(["child_block", "vars", to_string(at), "value_boolean"], value)
+  defp change_var("link", at, id), do: set(["child_block", "vars", to_string(at), "identifier_id"], to_string(id))
+  defp change_var(_type, at, text) when is_binary(text), do: set(["child_block", "vars", to_string(at), "value"], text)
+  defp change_var(type, _at, asset), do: deliver(~s([data-kind="block_var"][data-var-key="#{type}"]), asset)
+
   # The images of the block's gallery and their texts, as the page has them
   defp album_shown(view, c) do
     letters = Map.new(letters(c), fn {letter, id} -> {to_string(id), letter} end)
@@ -874,8 +872,8 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     BlockMedia.deliver(view, uid, ~s([data-kind="block_var_gallery"]), image)
 
     await(fn ->
-      [%{"vars" => [%{"album" => album}]}] = content(view, uid)
-      to_string(image.id) in album
+      [%{"vars" => vars}] = content(view, uid)
+      Enum.any?(vars, &(to_string(image.id) in (&1["album"] || [])))
     end)
   end
 
