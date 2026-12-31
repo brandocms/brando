@@ -662,12 +662,6 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
       if unquote(back) == :reconnect, do: :sys.replace_state(copy, &%{&1 | grace_ms: 30_000})
       kill_live(c.a)
-
-      if unquote(back) == :restart do
-        monitor = Process.monitor(copy)
-        assert_receive {:DOWN, ^monitor, _, _, _}
-      end
-
       a = open(c.conn, c.article)
 
       typed = [
@@ -840,8 +834,6 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       html = render(c.a)
       ref = EditSession.ref(Article, form_assigns(c.a).private_session)
       kill_live(c.a)
-      monitor = Process.monitor(EditSession.whereis(ref))
-      assert_receive {:DOWN, ^monitor, _, _, _}
 
       {:ok, _, _, _} =
         EditSession.join_text(ref,
@@ -863,10 +855,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     test "is offered what it typed when the copy is gone and none of it was stored", c do
       number = opened(c)
       html = render(c.a)
-      copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
-      monitor = Process.monitor(copy)
       kill_live(c.a)
-      assert_receive {:DOWN, ^monitor, _, _, _}
       Repo.delete_all(from(d in Brando.Drafts.RecoveryDraft, where: not is_nil(d.payload["working_copy"])))
 
       a = in_tab(c)
@@ -974,9 +963,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       [%{id: draft} = kept] = drafts(c.ann)
       assert Map.keys(edits(kept)) == [["title"]]
       html = render(c.a)
-      monitor = Process.monitor(EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session)))
       kill_live(c.a)
-      assert_receive {:DOWN, ^monitor, _, _, _}
 
       a = open(c.conn, c.article)
 

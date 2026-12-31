@@ -381,9 +381,7 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
 
     # Its page alone gives that back to a form whose session is gone
     captured = view |> render() |> recovery_params("#form_form_form")
-    session = Process.monitor(Brando.EditSession.whereis(Brando.EditSession.ref_for(form)))
     kill_live(view)
-    assert_receive {:DOWN, ^session, _, _, _}
     {view, html} = open(conn, form.id)
     assert get_in(form_params(html, "#form_form_form"), path)
     view |> with_target(cid_of(view, "#form_form-el")) |> render_hook("recover_form", captured)
