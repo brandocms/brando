@@ -441,11 +441,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # `stamp` names the input of the page it came from. There is no op when all the page
   # had was what it was behind in.
+  #
+  # A block that is taken out has its component until the page has drawn that, and its
+  # editor can type in it.
   def update(%{event: "block_op", uid: uid, op: op} = message, socket) do
     shown = socket.assigns.block_ops
-    socket = if op, do: socket |> assign(:input_stamp, message[:stamp]) |> apply_block_op(op), else: socket
-    another? = message[:behind?] || former_form?(socket, op, message[:form_number]) || Ops.removed_rows?(shown, op)
-    {:ok, socket |> assign(:input_stamp, nil) |> then(&if(another?, do: show_again(&1, uid), else: &1))}
+
+    if op && message[:stamp] && not Ops.known?(shown, uid) do
+      {:ok, ask_for_typing(socket, uid)}
+    else
+      socket = if op, do: socket |> assign(:input_stamp, message[:stamp]) |> apply_block_op(op), else: socket
+      another? = message[:behind?] || former_form?(socket, op, message[:form_number]) || Ops.removed_rows?(shown, op)
+      {:ok, socket |> assign(:input_stamp, nil) |> then(&if(another?, do: show_again(&1, uid), else: &1))}
+    end
   end
 
   # === Translate with AI (`Form.TranslationFill`) ===
@@ -1799,11 +1807,27 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp rejected(socket, _direction, op, reason), do: socket |> drop_history() |> report_rejection(op, reason)
 
+  # Nothing has taken what was typed in a block that is gone. The page has it until it hears
+  # that it is stored, which a later message can say of this push: it is asked here and now,
+  # not by way of the form. It sends all that it has again, and its editor is offered this.
+  #
+  # Once for a block: the page hears of its removal first, and nobody types in it after that.
+  defp ask_for_typing(socket, uid) do
+    asked = socket.assigns[:typed_in_gone] || []
+
+    if uid in asked,
+      do: socket,
+      else:
+        socket
+        |> assign(:typed_in_gone, [uid | asked])
+        |> push_event("b:recovery", %{id: socket.assigns.form_id, release: true})
+  end
+
   # An op turned away because another editor removed its block.
   defp report_rejection(socket, op, {:unknown_uid, _uid})
        when elem(op, 0) in [:update, :set_field, :set_fields, :insert_child, :move_to_parent, :reorder_children] do
     send(self(), {:toast, gettext("Another editor removed the block you were changing.")})
-    socket
+    if elem(op, 0) in [:update, :set_field, :set_fields], do: ask_for_typing(socket, elem(op, 1)), else: socket
   end
 
   # Typing in a block is refused as often as it is sent, and told of once
@@ -3520,6 +3544,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> tell_gone_media_drops(ops_state)
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
+    |> assign(:typed_in_gone, for(uid <- socket.assigns[:typed_in_gone] || [], not Ops.known?(ops_state, uid), do: uid))
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
     |> tell_typed_over()

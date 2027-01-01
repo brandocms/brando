@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { syncLV, entrySaved, routeLiveSocket, dropConnection, restoreConnection, workStored } from '../../utils'
+import { replies } from '../../test-support/latency'
 
 // A long entry whose connection drops while its editor types. The page sends
 // each input by where it is in the entry, so it makes no difference whether
@@ -287,6 +288,41 @@ test("typing in the options of a form's field while offline is in the option it 
   await workStored(page)
   await expect.poll(() => values(options)).toEqual(['site', 'Site, offline', 'app', 'App, offline'])
   await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+})
+
+// The page on a slow connection hasn't drawn that the block is gone
+test('what is typed on a slow connection in a block that a colleague has deleted is offered', async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  const response = await page.request.post('/e2e/drafts/long-page', { data: { count: 3 } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const { id } = await response.json()
+  const server = await replies(page)
+  const headings = on => on.locator('.header-block textarea')
+  for (const on of [page, peer]) {
+    await on.goto(`/admin/pages/update/${id}`)
+    await expect(headings(on)).toHaveCount(3)
+    await syncLV(on)
+  }
+
+  const typedIn = await headings(page).first().elementHandle()
+  await typedIn.focus()
+  await syncLV(page)
+  server.hold()
+  const deleted = server.received(message => message.includes('data-root-order'))
+  const actions = peer.locator('.entry-block').first().locator('.block-action-dropdown').first()
+  await actions.getByRole('button', { name: 'More actions', exact: true }).click()
+  await actions.locator('.block-action-dropdown-content').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(headings(peer)).toHaveCount(2)
+  await deleted
+
+  const sent = server.sent(message => message.includes('Waterfront'))
+  await typedIn.fill('Waterfront')
+  await sent
+  server.release()
+  await expect(headings(page)).toHaveCount(2)
+  await expect(page.locator('.draft-pending')).toHaveCount(0)
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+  await expect(page.getByTestId('draft-panel')).toContainText('Waterfront')
 })
 
 // The content language is the account's, and each has settings of its own
