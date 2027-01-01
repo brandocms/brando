@@ -33,6 +33,9 @@ import { draw } from './drawn.js'
 
 // An element taken out of the page lost the focus in the same patch
 const REMOVAL_BLUR_MS = 100
+// A block that is moved is drawn anew at once. One that comes back later, by Undo or a
+// colleague, doesn't take the focus from where its editor is by then
+const MOVE_MS = 500
 const TYPED_VALUES = 50
 
 export const blockInput = el =>
@@ -61,13 +64,16 @@ const entryRichText = el =>
   el.closest('[phx-hook="Brando.TipTap"]')?.dataset?.tiptapType === 'rich_text' &&
   !el.closest('[data-block-uid]')
 
-// The patch goes on, but with what the control has. What the server has stays its default.
+// The patch goes on, but with what the control has. What the server has stays the default
+// of a text. Of one with the focus, LiveView takes the attributes and no more.
 const keep = (from, to) => {
   if (from.options) {
     const chosen = Array.from(from.selectedOptions, option => option.value)
     for (const option of to.options) option.toggleAttribute('selected', chosen.includes(option.value))
-  } else if (from.type === 'checkbox' || from.type === 'radio') to.checked = from.checked
-  else {
+  } else if (from.type === 'checkbox' || from.type === 'radio') {
+    to.checked = from.checked
+    to.toggleAttribute('checked', from.checked)
+  } else {
     to.value = from.value
     if (from.type === 'hidden') to.setAttribute('value', from.value)
   }
@@ -75,7 +81,7 @@ const keep = (from, to) => {
 
 export default function pendingInputs({
   now = () => Date.now(), activeElement = () => document.activeElement, onPage = id => document.getElementById(id),
-  unheard = () => false, holds = () => true,
+  unheard = () => false, holds = () => true, where = () => null, samePlace = () => false,
 } = {}) {
   const lastInput = new WeakMap()
   const typedValues = new WeakMap()
@@ -84,7 +90,8 @@ export default function pendingInputs({
   const serverValue = new WeakMap()
   // What the server last rendered into a block's input
   const rendered = new WeakMap()
-  // block uid → [{ name, held, value, server, typed, focus }], from a block that went
+  // block uid → { at, inputs: [{ name, place, held, value, server, typed, focus }] }, from a block
+  // that went
   const carried = new Map()
   // When the connection was last lost
   let lostAt = -Infinity
@@ -112,10 +119,10 @@ export default function pendingInputs({
   // This editor typed into `input`.
   const typed = input => {
     if (!blockInput(input) && !entryRichText(input)) return
+    const values = (lastInput.get(input) > lostAt && typedValues.get(input)) || []
     unanswered.set(input, null)
     lastInput.set(input, now())
     serverValue.delete(input)
-    const values = typedValues.get(input) || []
     values.push(input.value)
     if (values.length > TYPED_VALUES) values.shift()
     typedValues.set(input, values)
@@ -251,18 +258,20 @@ export default function pendingInputs({
       .filter(({ input, held, focus }) => textInput(input) && (held || focus))
       .map(({ input, held, focus }) => ({
         name: input.name,
+        place: where(input),
         held,
         value: serverValue.get(input)?.value ?? input.value,
         server: rendered.has(input) ? rendered.get(input) : input.type === 'hidden' ? undefined : input.defaultValue,
         typed: typedValues.get(input) || [],
         focus,
       }))
-    if (inputs.length) carried.set(uid, inputs)
+    if (inputs.length) carried.set(uid, { at: now(), inputs })
   }
 
   // Block `uid` mounted: what its last element held is put back where the
   // render shows what the server had before it, and sent (an `input` event,
-  // as typing sends it), unless the server has it by now.
+  // as typing sends it), unless the server has it by now. An input is the one in
+  // the same row: the rows can have changed places.
   const came = (blockEl, uid) => {
     mountedIn.set(blockEl, page)
     const carry = uid && carried.get(uid)
@@ -270,16 +279,16 @@ export default function pendingInputs({
     carried.delete(uid)
 
     const inputs = ownInputs(blockEl)
-    carry.forEach(({ name, held, value, server, typed, focus }) => {
-      const input = inputs.find(el => el.name === name)
+    carry.inputs.forEach(({ name, place, held, value, server, typed, focus }) => {
+      const input = inputs.find(el => place ? samePlace(place, where(el)) : el.name === name)
       if (!input) return
-      const older = server === undefined || input.value === server || typed.includes(input.value)
+      const older = unheard(input) || server === undefined || input.value === server || typed.includes(input.value)
       if (held && input.value !== value && older && holds(input)) {
         input.value = value
         input.dispatchEvent(new Event('input', { bubbles: true }))
         input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
       }
-      if (focus && !activeInDocument()) {
+      if (focus && now() - carry.at < MOVE_MS && !activeInDocument()) {
         input.focus()
         if (SELECTABLE.includes(input.type)) input.setSelectionRange(input.value.length, input.value.length)
       }

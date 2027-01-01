@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
+import unstored, { samePlace } from '../../assets/src/Presence/unstored.js'
 
 // What a block input does while another editor's changes arrive
 // (`assets/src/Presence/pendingInputs.js`, #2992).
@@ -217,6 +218,22 @@ test('what the page holds goes in the copy that is drawn in while an answer is w
   assert.ok(main.brandoRetained, 'the form on the page sends what it was typed over')
   waits = false
   assert.equal(patch(inputs, copy, "A colleague's").value, "A colleague's")
+})
+
+test('what was typed before the connection was lost is no echo of what is typed after it', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  const type = value => { clock.now += 10; el.value = value; inputs.typed(el) }
+  for (const value of ['A', 'AB']) type(value)
+  clock.now += 10
+  inputs.lost()
+  type('ABC')
+  clock.now += 10
+  patch(inputs, el, 'A')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'A', 'a colleague has set it back to that')
 })
 
 test('inputs outside blocks and without the focus are left to LiveView', () => {
@@ -534,6 +551,57 @@ test('the focus goes along however long ago it was typed in, and with nothing ty
   assert.equal(newName.focused, true)
   assert.equal(newName.value, 'Robert')
   assert.deepEqual(newName.sent, [])
+})
+
+test('the focus stays where it is when a block comes back later, as when a colleague puts it back', () => {
+  for (const [later, focused] of [[300, true], [2000, undefined]]) {
+    const { clock, inputs } = setup()
+    const name = textInput('child_block[vars][0][value]', 'Bob')
+    inputs.focused(name)
+    inputs.went(blockElement([name]), 'uid')
+    clock.now += later
+    const newName = textInput('child_block[vars][0][value]', 'Bob')
+    inputs.came(blockElement([newName]), 'uid')
+    assert.equal(newName.focused, focused)
+  }
+})
+
+test('what was typed in a row goes to that row, wherever it is in the block that is drawn anew', () => {
+  const buffer = unstored(() => null)
+  const clock = { active: null }
+  const inputs = pendingInputs({
+    now: () => 1000, activeElement: () => clock.active, holds: buffer.holds, where: buffer.where, samePlace,
+  })
+  // A table of two rows with a cell each, in the order `uids`
+  const table = uids => {
+    const form = { elements: [], getAttribute: name => ({ 'phx-change': 'validate_block', id: 'child_block_form-b1' })[name] }
+    form.elements.namedItem = name => form.elements.find(el => el.name === name) ?? null
+    const cells = uids.map((uid, i) => {
+      const row = `child_block[table_rows][${i}]`
+      const cell = Object.assign(textInput(`${row}[vars][0][value]`, 'Saved'), { form, hasAttribute: () => false })
+      form.elements.push({ name: `${row}[sync_uid]`, value: uid, form }, { name: `${row}[vars][0][key]`, value: 'name', form }, cell)
+      return cell
+    })
+    return { cells, block: blockElement(cells) }
+  }
+  const type = (cell, value, stamp) => {
+    cell.value = value
+    inputs.typed(cell)
+    buffer.typed(cell, stamp)
+  }
+
+  const before = table(['one', 'two', 'gone'])
+  type(before.cells[0], 'In one', 's:1')
+  inputs.focused(before.cells[1])
+  type(before.cells[1], 'In two', 's:2')
+  type(before.cells[2], 'In one that is gone', 's:3')
+  inputs.went(before.block, 'b1')
+
+  const after = table(['two', 'one', 'new'])
+  inputs.came(after.block, 'b1')
+  assert.deepEqual(after.cells.map(({ value }) => value), ['In two', 'In one', 'Saved'])
+  assert.deepEqual(after.cells.map(({ sent }) => sent.length), [1, 1, 0])
+  assert.deepEqual(after.cells.map(({ focused }) => focused), [true, undefined, undefined])
 })
 
 test('the focus goes back to a carried number field, which has no caret to set', () => {
