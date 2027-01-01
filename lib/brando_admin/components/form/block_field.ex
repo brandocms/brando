@@ -193,6 +193,24 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   def update(%{event: "close_slot"}, socket), do: {:ok, assign(socket, :open_slot_uid, nil)}
 
+  # The blocks a save refused. A block's own form has the errors of what this editor typed
+  # in it, and a colleague can have made the change: they are shown from the store with
+  # their errors, now and whenever they are again. Then the page goes to the first.
+  def update(%{event: "show_refused", uids: uids}, socket) do
+    fields = MapSet.new(uids, &{:field, &1})
+
+    socket =
+      socket
+      |> assign(:refused_blocks, uids)
+      |> update(:remote_refresh, &MapSet.union(&1, fields))
+      |> flush_remote_refresh()
+
+    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown")
+    {:ok, socket}
+  end
+
+  def update(%{event: "refused_shown"}, socket), do: {:ok, push_event(socket, "b:scroll_to_first_error", %{})}
+
   # A root block's "Move up" / "Move down" (`Block.Events`, "move_block"):
   # the `reposition` a drag sends, so a locked source refuses it the same way.
   def update(%{event: "move_block", uid: uid, by: by}, socket) do
@@ -821,6 +839,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # On the first update no block has mounted yet: a session state shown
     # now only needs seed forms.
     mounted? = !!socket.assigns[:blocks_initialized]
+    was = socket.assigns[:focus]
 
     socket
     |> assign(assigns)
@@ -833,11 +852,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign_new(:current_user_superuser, fn -> Brando.Authorization.Boundary.superuser?(assigns.current_user) end)
     |> initialize_blocks(assigns)
     |> maybe_join_session(mounted?)
+    |> follow_focus(was)
     |> assign_module_set()
     |> assign_new(:templates, fn -> [] end)
     |> maybe_assign_starting_modules()
     |> then(&{:ok, &1})
   end
+
+  # Frontend edit mode draws the selected block and those it is in, no others. One that is
+  # drawn because the selection has moved mounts from what the store has now. In a root that
+  # stays, each block hands on what it is given here (`Block`, `follow_focus/2`).
+  defp follow_focus(%{assigns: %{focus: %{root: root} = focus, block_ops: ops}} = socket, was)
+       when was != nil and focus != was do
+    if root in ops.order, do: put_seed_form(socket, root, materialized_form(socket, ops, root)), else: socket
+  end
+
+  defp follow_focus(socket, _was), do: socket
 
   defp initialize_blocks(%{assigns: %{blocks_initialized: true}} = socket, _assigns), do: socket
 
@@ -860,6 +890,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
     |> assign(:form_numbers, %{})
+    |> assign(:refused_blocks, [])
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)
@@ -2150,14 +2181,33 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # A moved child mounts with the identity a save would write.
     socket
     |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
-    |> as_shown(socket)
+    |> as_shown(socket, refused_in?(socket, ops, root_uid))
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
   # What a form is made of. Without params: they say what the changes do, and a
-  # block casts the forms of the blocks in it once more, over them.
-  defp as_shown(changeset, socket),
-    do: changeset |> map_changesets(&%{&1 | params: nil}) |> show_galleries(socket.assigns.current_user.id)
+  # block casts the forms of the blocks in it once more, over them. With `errors?`
+  # the fields that are refused keep theirs: an error shows in a form with an
+  # action, at an input that has been used, one there are params for.
+  defp as_shown(changeset, socket, errors? \\ false) do
+    shown = map_changesets(changeset, &%{&1 | params: if(errors?, do: invalid_params(&1))})
+    show_galleries(if(errors?, do: %{shown | action: :validate}, else: shown), socket.assigns.current_user.id)
+  end
+
+  # A form reads a field from the changes, then from the params. A list or a map that
+  # is no change is left out, as its params are not what the field holds.
+  defp invalid_params(%{errors: [_ | _] = errors, params: %{} = params, changes: changes}) do
+    for {field, _error} <- errors,
+        {:ok, value} <- [Map.fetch(params, to_string(field))],
+        is_map_key(changes, field) or not (is_map(value) or is_list(value)),
+        into: %{},
+        do: {to_string(field), value}
+  end
+
+  defp invalid_params(_changeset), do: nil
+
+  defp refused_in?(%{assigns: %{refused_blocks: refused}}, ops, uid),
+    do: refused != [] and Enum.any?([uid | Ops.descendants(ops, uid)], &(&1 in refused))
 
   # A ref of a block moved to another parent has only the id of a gallery that
   # was not changed (`Ops.moved_params/2`). In a form it also has what the
@@ -2735,7 +2785,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
 
       {:ok, child} = build_child_changeset(moved_socket, uid)
-      moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket)
+      errors? = refused_in?(moved_socket, moved_socket.assigns.block_ops, uid)
+      moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket, errors?)
       show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket
@@ -3154,6 +3205,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     changeset |> Changeset.get_assoc(:block, :changeset) |> find_child_changeset(uid)
   end
 
+  # The place a block was moved from in its container still names it, as one that goes.
+  defp find_child_changeset(%Changeset{action: action}, _uid) when action in [:replace, :delete], do: nil
+
   defp find_child_changeset(%Changeset{} = changeset, uid) do
     if Changeset.get_field(changeset, :uid) == uid do
       changeset
@@ -3266,38 +3320,28 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     do: socket |> root_changeset(socket.assigns.block_ops, root_uid) |> Changeset.get_assoc(:block, :struct)
 
   # The mounted root takes its new form through `replace_form`. Its seed
-  # is only read when it mounts again, and writing `@seed_forms` would
-  # re-render every root's shell (AGENTS.md: derived assigns) — so it is left
-  # alone, except in frontend edit mode, where a root mounts again whenever
-  # the selection moves to it.
+  # is only read when it mounts, and writing `@seed_forms` would re-render
+  # every root's shell (AGENTS.md: derived assigns) — so it is left alone.
   defp replace_root_from_store(socket, root_uid, remount \\ true, targets \\ []) do
     form = materialized_form(socket, socket.assigns.block_ops, root_uid)
 
     # A structural refresh in the same batch subsumes all field updates.
     # Materialize once, through the same row-identity pass as a root refresh.
-    socket =
-      if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus),
-        do: replace_block(socket, root_uid, form, remount, true),
-        else: replace_fields(socket, root_uid, form, remount, targets)
-
-    if socket.assigns.focus, do: put_seed_form(socket, root_uid, form), else: socket
+    if targets == [] or root_uid in targets,
+      do: replace_block(socket, root_uid, form, remount, true),
+      else: replace_fields(socket, root_uid, form, remount, targets)
   end
 
   defp replace_fields(socket, root_uid, form, remount, targets) do
-    root = Changeset.get_assoc(form.source, :block, :struct)
-
     Enum.reduce(targets, socket, fn
       {:field, ^root_uid}, socket ->
         replace_block(socket, root_uid, form, remount, false)
 
       {:field, uid}, socket ->
         # A deferred refresh can outlive a move or removal.
-        case find_block_by_uid([root], uid) do
-          nil ->
-            socket
-
-          child ->
-            replace_block(socket, uid, Block.to_change_form(child, %{}, socket.assigns.current_user.id), remount, false)
+        case block_changeset(form.source, root_uid, uid) do
+          nil -> socket
+          child -> replace_block(socket, uid, Block.child_form(child, socket.assigns.current_user.id), remount, false)
         end
     end)
   end

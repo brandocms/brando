@@ -9292,8 +9292,33 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:active_tab, tab_with_first_error)
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
     |> push_event("b:alert", %{title: error_title, html: error_msg, type: "error"})
-    |> push_event("b:scroll_to_first_error", %{})
+    |> go_to_first_error(refused_blocks(changeset, form))
   end
+
+  # The page goes to the first error it shows. A block may not show its own yet, so the
+  # blocks that are refused come first (`BlockField`, "show_refused").
+  defp go_to_first_error(socket, []), do: push_event(socket, "b:scroll_to_first_error", %{})
+
+  defp go_to_first_error(socket, refused) do
+    for {field, uids} <- refused,
+        do: send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "show_refused", uids: uids)
+
+    socket
+  end
+
+  # The blocks with an error in them, by block field
+  defp refused_blocks(changeset, form) do
+    for %{name: name} <- form.blocks,
+        uids = changeset |> get_change(:"entry_#{name}", []) |> Enum.flat_map(&refused_uids/1),
+        uids != [],
+        do: {name, uids}
+  end
+
+  defp refused_uids(%Changeset{valid?: true}), do: []
+  defp refused_uids(%Changeset{changes: %{block: %Changeset{} = block}}), do: refused_uids(block)
+
+  defp refused_uids(%Changeset{changes: changes} = block),
+    do: [get_field(block, :uid) | changes |> Map.get(:children, []) |> Enum.flat_map(&refused_uids/1)]
 
   # The fields `changeset` refuses, apart from those in a `one_of` or
   # `exactly_one_of` set, as `{drawn, undrawn}` by `form`.

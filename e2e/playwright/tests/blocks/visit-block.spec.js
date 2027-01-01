@@ -137,34 +137,46 @@ test.describe('Going to a block', () => {
     await expect(plus).not.toBeInViewport()
   })
 
-  test('a refused save opens the block with the error', async ({ page }) => {
-    await openEditor(page)
-    await container(page).locator('.block-plus').first().click()
-    await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
-    await page.getByRole('button', { name: 'Stilisert overskrift', exact: true }).click()
-    await syncLV(page)
-    const header = container(page).locator('.block', { has: page.locator('[b-editor-tpl="styled-header"]') })
-    // An option this page still shows can have gone from the module.
-    await header.locator('.variable', { hasText: 'Alignment' }).locator('input[type="hidden"][name$="[value]"]').first().evaluate(input => {
-      input.value = 'gone'
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await syncLV(page)
-    await collapse(page, header)
-    await collapse(page, container(page))
-    await page.evaluate(() => window.scrollTo(0, 0))
+  for (const [who, variable] of [['this editor', 'Alignment'], ['a colleague', 'Text color']]) {
+    test(`a refused save opens the block with the error, which ${who} made`, async ({ page, secondUserPage }) => {
+      await openEditor(page)
+      await container(page).locator('.block-plus').first().click()
+      await page.getByRole('button', { name: '05 LIVE PREVIEW TEST' }).click()
+      await page.getByRole('button', { name: 'Stilisert overskrift', exact: true }).click()
+      await syncLV(page)
+      const headerOn = on => container(on).locator('.block', { has: on.locator('[b-editor-tpl="styled-header"]') })
+      const header = headerOn(page)
+      const inputOn = on => headerOn(on).locator('.variable', { hasText: variable }).locator('input[type="hidden"][name$="[value]"]').first()
+      const where = who === 'a colleague' ? secondUserPage : page
+      if (where !== page) {
+        await where.goto('/admin/pages/update/1')
+        await syncLV(where)
+      }
+      // What a page holds can have gone from the module.
+      await inputOn(where).evaluate(input => {
+        input.value = '#gone'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await expect(inputOn(page)).toHaveValue('#gone')
+      await syncLV(page)
+      await expect(header.locator('.field-error')).toHaveCount(where === page ? 1 : 0)
+      // Its own form goes with it, and has the error from then on.
+      if (where === page) await collapse(page, header)
+      await collapse(page, container(page))
+      await page.evaluate(() => window.scrollTo(0, 0))
 
-    await page.getByTestId('submit').click()
-    const alert = page.locator('dialog.admin-dialog')
-    await expect(alert).toBeVisible()
-    const field = header.locator('.field-wrapper', { has: page.locator('.field-error') })
-    await expect(field).toBeInViewport()
-    await alert.getByRole('button', { name: 'OK', exact: true }).click()
-    await expect(alert).toBeHidden()
-    await expect(field).toBeInViewport()
-    // A choice has no control that is marked invalid, so nothing takes the focus.
-    await expect(header.locator(':focus')).toHaveCount(0)
-  })
+      await page.getByTestId('submit').click()
+      const alert = page.locator('dialog.admin-dialog')
+      await expect(alert).toBeVisible()
+      const field = header.locator('.field-wrapper', { has: page.locator('.field-error') })
+      await expect(field).toBeInViewport()
+      await alert.getByRole('button', { name: 'OK', exact: true }).click()
+      await expect(alert).toBeHidden()
+      await expect(field).toBeInViewport()
+      // Neither has a control that is marked invalid, so nothing takes the focus.
+      await expect(header.locator(':focus')).toHaveCount(0)
+    })
+  }
 
   test('a link to a block waits for the blocks of a long page', async ({ page }) => {
     await post(page, '/e2e/setup_fixtures/long-linked-preview')

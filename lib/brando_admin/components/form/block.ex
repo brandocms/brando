@@ -361,6 +361,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   def update(assigns, socket) do
+    socket = follow_focus(socket, assigns)
     # After first mount this block owns its form exclusively — a parent
     # re-render must never overwrite local editing state with the parent's
     # seed copy (the historical clobber/FK-wipe class). Structural and shared
@@ -888,16 +889,14 @@ defmodule BrandoAdmin.Components.Form.Block do
     %{current_user_id: current_user_id, id: id} = socket.assigns
 
     children =
-      case Changeset.get_field(block_cs, :children) do
-        children when is_list(children) -> children
+      case Changeset.get_change(block_cs, :children, block_cs.data.children) do
+        children when is_list(children) -> held_children(children)
         _not_loaded -> []
       end
 
-    children_forms = Enum.map(children, &to_change_form(&1, %{}, current_user_id))
+    children_forms = Map.new(children, &{extract_uid(&1), child_form(&1, current_user_id)})
 
-    for child_form <- children_forms do
-      child_uid = Changeset.get_field(child_form.source, :uid)
-
+    for {child_uid, child_form} <- children_forms do
       send_update(__MODULE__,
         id: "#{id}-child-#{child_uid}",
         event: "replace_form",
@@ -907,8 +906,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     end
 
     socket
-    |> assign(:children_forms, Map.new(children_forms, &{Changeset.get_field(&1.source, :uid), &1}))
-    |> assign(:block_list, Enum.map(children, & &1.uid))
+    |> assign(:children_forms, children_forms)
+    |> assign(:block_list, Enum.map(children, &extract_uid/1))
     |> assign(:has_children?, children != [])
   end
 
@@ -1737,16 +1736,29 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp held_children(children), do: children
 
   defp do_assign_children(%{assigns: %{children: children}} = socket) do
-    current_user_id = socket.assigns.current_user_id
     children = held_children(children)
 
-    children_forms =
-      Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, current_user_id)})
-
     socket
-    |> assign(:children_forms, children_forms)
+    |> assign(:children_forms, child_seeds(socket, children))
     |> assign_new(:block_list, fn -> Enum.map(children, &extract_uid(&1)) end)
   end
+
+  # Frontend edit mode: the selection has moved, and this block draws others of those in
+  # it than before. They mount from `children`, which are what the store has now: the
+  # forms it has are from before they were edited. One that stays on the page has read
+  # its form and keeps what it has.
+  defp follow_focus(
+         %{assigns: %{block_initialized: true, focus: was}} = socket,
+         %{focus: focus, children: [_ | _]} = assigns
+       )
+       when focus != was do
+    update(socket, :children_forms, &Map.merge(&1, child_seeds(socket, held_children(assigns.children))))
+  end
+
+  defp follow_focus(socket, _assigns), do: socket
+
+  defp child_seeds(%{assigns: %{current_user_id: user_id}}, children),
+    do: Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, user_id, error_action(&1))})
 
   defp extract_uid(%{uid: uid}), do: uid
 
@@ -2740,6 +2752,17 @@ defmodule BrandoAdmin.Components.Form.Block do
 
     assign(socket, :liquid_splits, updated_liquid_splits)
   end
+
+  @doc """
+  The form a child gets from its root's: of its row with the changes made, or of the
+  changes when they are refused, for they have the errors.
+  """
+  def child_form(%Changeset{valid?: true} = child, user_id), do: child |> Changeset.apply_changes() |> child_form(user_id)
+  def child_form(child, user_id), do: to_change_form(child, %{}, user_id, error_action(child))
+
+  # A form without an action shows no errors, nor do those in it.
+  defp error_action(%Changeset{valid?: false}), do: :validate
+  defp error_action(_child), do: nil
 
   @doc "Builds a child block form for a direct update or a replacement of its whole tree."
   def to_change_form(child_block_or_cs, params, user, action \\ nil) do
