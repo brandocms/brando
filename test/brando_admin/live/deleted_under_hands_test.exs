@@ -9,7 +9,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
 
   alias Brando.EditSession
 
-  @notice "[data-testid=draft-notice][data-deleted]"
+  @notice "[data-testid=taken-out]"
 
   setup :two_editors
 
@@ -32,7 +32,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
 
     c.b |> element("#{@notice} button", "Put it back") |> render_click()
     for view <- [c.b, c.a], do: await(fn -> there?(view, "one") and shown_text(view, "one") == "<p>Bob writes</p>" end)
-    await(fn -> not has_element?(c.b, "[data-testid=draft-notice]") end)
+    await(fn -> not has_element?(c.b, @notice) end)
     save(c.b)
     assert List.keyfind(stored(c.article), "one", 0) == {"one", nil, "<p>Bob writes</p>"}
   end
@@ -79,20 +79,20 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     # There is nothing of it to see before it is saved away
     refute has_element?(c.b, "#{@notice} button", "Have a look")
     discard(c.b)
-    refute has_element?(c.b, "[data-testid=draft-notice]")
+    refute has_element?(c.b, @notice)
     refute there?(c.b, "one")
 
     save(c.a)
     flush_all()
     settle(c.b)
-    refute has_element?(c.b, "[data-testid=draft-notice]")
+    refute has_element?(c.b, @notice)
     assert [%{dismissed_at: %DateTime{}}] = drafts(c.bob)
 
     for view <- [c.b, c.a], do: kill_live(view)
     await(fn -> is_nil(EditSession.whereis(EditSession.ref_for(c.article))) end)
     b = open(c.bob_conn, c.article)
     settle(b)
-    refute has_element?(b, "[data-testid=draft-notice]")
+    refute has_element?(b, "#{@notice}, [data-testid=draft-notice]")
   end
 
   test "what they had begun on before is still on offer when they have discarded it", c do
@@ -109,6 +109,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       both_see(c, uid)
       blocks(c.a, event: "delete_block", uid: uid)
       await(fn -> has_element?(c.b, @notice) end)
+      # It stays where it is meanwhile, and nothing moves
+      assert has_element?(c.b, "[data-testid=draft-notice]", before)
 
       if saved? do
         save(c.a)
@@ -116,7 +118,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       end
 
       discard(c.b)
-      await(fn -> has_element?(c.b, "[data-testid=draft-notice]", before) end)
+      refute has_element?(c.b, @notice)
+      assert has_element?(c.b, "[data-testid=draft-notice]", before)
     end
   end
 
@@ -130,7 +133,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       for view <- [c.b, c.a], do: await(fn -> there?(view, uid) end)
     end
 
-    refute has_element?(c.b, "[data-testid=draft-notice]")
+    refute has_element?(c.b, @notice)
     for uid <- ~w(one two), do: assert(shown_text(c.b, uid) == "<p>Bob in #{uid}</p>")
     assert state(c.article).order == ~w(one two three)
   end
@@ -160,7 +163,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     for view <- [c.a, c.b] do
       settle(view)
       await(fn -> there?(view, "one") and shown_text(view, "one") == "<p>Bob in one</p>" end)
-      refute has_element?(view, "[data-testid=draft-notice], [data-testid=block-bin]")
+      refute has_element?(view, "#{@notice}, [data-testid=block-bin]")
     end
 
     refute_received %Phoenix.Socket.Broadcast{event: "toast"}

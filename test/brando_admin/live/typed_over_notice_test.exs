@@ -103,10 +103,10 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     type(a, "one", "<p>Ann's one</p>")
     await(fn -> shown_text(c.b, "one") == "<p>Ann's one</p>" end)
     blocks(c.b, event: "delete_block", uid: "one")
-    await(fn -> has_element?(a, "[data-testid=draft-notice][data-deleted]") end)
+    await(fn -> has_element?(a, "[data-testid=taken-out]") end)
     assert [_, _] = notice(c, a)
-    a |> element("[data-testid=draft-notice] button", "Discard") |> render_click()
-    refute has_element?(a, "[data-testid=draft-notice]")
+    a |> element("[data-testid=taken-out] button", "Discard") |> render_click()
+    refute has_element?(a, "[data-testid=taken-out]")
     assert ["Bob changed Title while you were away", _] = notice(c, a)
   end
 

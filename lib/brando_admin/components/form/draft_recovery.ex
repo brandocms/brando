@@ -42,7 +42,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     ~H"""
     <section
       id={@id}
-      class={["draft-recovery", over?(@state) && "form-over"]}
+      class="draft-recovery"
       aria-label={gettext("Recovery copies")}
       data-testid="draft-recovery"
     >
@@ -50,11 +50,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         <.save_status state={@state} saved_at={@saved_at} target={@target} />
       </div>
 
-      <.typed_over :if={@state && !@state.open? && @state[:notice]} notice={@state.notice} target={@target} />
-
-      <.taken_out :if={@state && !@state.open? && @state[:taken_out]} out={@state.taken_out} target={@target} />
-
-      <.notice :if={@state && !over?(@state) && !@state.open?} state={@state} offer={offer(@state)} target={@target} />
+      <.notice :if={@state && !@state.open?} state={@state} offer={offer(@state)} target={@target} />
 
       <div :if={@state && @state.open?} class="draft-recovery-panel" data-testid="draft-panel">
         <header class="draft-panel-header">
@@ -300,12 +296,16 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           </div>
         </footer>
       </div>
+
+      <%!-- What comes while its editor works stands over the page, and what they can come back to
+            stays where it is. --%>
+      <div :if={@state && !@state.open?} class="form-over">
+        <.typed_over :if={@state[:notice]} notice={@state.notice} target={@target} />
+        <.taken_out :if={@state[:taken_out]} out={@state.taken_out} target={@target} />
+      </div>
     </section>
     """
   end
-
-  # A notice that comes while its editor works stands over the page, under the form's bar
-  defp over?(state), do: state != nil and not state.open? and (state[:notice] || state[:taken_out]) != nil
 
   # The latest that its editor hasn't put away. What this form's own draft has on offer is
   # what somebody took out (`taken_out/1`).
@@ -365,12 +365,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   # there is to do
   defp taken_out(assigns) do
     ~H"""
-    <div
-      class="draft-recovery-notice draft-typed-over"
-      role="status"
-      data-testid="draft-notice"
-      data-deleted={@out[:uids] != nil}
-    >
+    <div class="draft-recovery-notice draft-typed-over" role="status" data-testid="taken-out">
       <div class="draft-notice-content">
         <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="users" class="draft-icon" /></span>
         <div>

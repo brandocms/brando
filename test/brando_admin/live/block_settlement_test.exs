@@ -19,6 +19,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
+  # By the session it was in, or from before it
+  @on_offer "[data-testid=taken-out] button, [data-testid=draft-notice] button"
+
   setup c do
     put_test_env(:collaborative_text, c[:shared] || false)
     two_editors(c)
@@ -468,7 +471,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     flush_all()
 
     a = open(c.conn, c.article)
-    a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
+    a |> element("[data-testid=taken-out] button", "Have a look") |> render_click()
     assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
     assert a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
 
@@ -544,7 +547,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       refute has_element?(a, "#entry_block_form-#{uid}")
 
       # It is there when she asks for it
-      a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
+      a |> element(@on_offer, "Have a look") |> render_click()
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
       await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
       assert shown_text(a, uid) == "<p>Written by Ann</p>"
@@ -562,7 +565,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       flush_all()
 
       a = open(c.conn, c.article)
-      a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
+      a |> element("[data-testid=taken-out] button", "Have a look") |> render_click()
       a |> element("[data-testid=draft-panel] button[phx-click=#{unquote(answer)}]") |> render_click()
       settle(a)
       type(a, "one", "<p>Since then</p>")
@@ -608,7 +611,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
 
     defp offered(view) do
-      view |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
+      view |> element(@on_offer, "Have a look") |> render_click()
       view |> element("[data-testid=draft-panel]") |> render()
     end
 
@@ -627,7 +630,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
       await(fn -> row_names(a) == ["Alice", "Carol by Ann"] end)
       assert description(a, "table") == "By Ann"
-      await(fn -> not has_element?(a, "[data-testid=draft-notice]") end)
+      await(fn -> not has_element?(a, "[data-testid=taken-out]") end)
     end
 
     test "is kept for who typed it when the colleague saves, and is no unsaved work of theirs", c do
@@ -699,12 +702,12 @@ defmodule BrandoAdmin.BlockSettlementTest do
         flush_all()
         settle(c.a)
         # A block is told of at once, and can be put back until it is saved away
-        put_back = "[data-testid=draft-notice] button[phx-click=put_back]"
+        put_back = "[data-testid=taken-out] button[phx-click=put_back]"
         assert has_element?(c.a, put_back) == (unquote(what) == :block)
-        assert has_element?(c.a, "[data-testid=draft-notice]") == (unquote(what) == :block)
+        assert has_element?(c.a, "[data-testid=taken-out]") == (unquote(what) == :block)
 
         save(c.b)
-        await(fn -> has_element?(c.a, "[data-testid=draft-notice] button", "Have a look") end)
+        await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
         refute has_element?(c.a, put_back)
 
         told =
@@ -712,22 +715,22 @@ defmodule BrandoAdmin.BlockSettlementTest do
             do: "The block you were writing in was deleted",
             else: "Somebody else took out what you were writing in"
 
-        assert has_element?(c.a, "[data-testid=draft-notice]", told)
+        assert has_element?(c.a, "[data-testid=taken-out]", told)
         assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
         assert offered(c.a) =~ "Carol by Ann"
 
         # Not while there is work in the same draft, and no more once she has put it away
         type(c.a, "one", "<p>One by Ann</p>")
-        await(fn -> not has_element?(c.a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+        await(fn -> not has_element?(c.a, "[data-testid=taken-out], [data-testid=draft-panel]") end)
         save(c.a)
-        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
-        c.a |> element("[data-testid=draft-notice] button", "Discard") |> render_click()
+        await(fn -> has_element?(c.a, "[data-testid=taken-out]") end)
+        c.a |> element("[data-testid=taken-out] button", "Discard") |> render_click()
         type(c.a, "one", "<p>One, on</p>")
         save(c.a)
         flush_all()
         settle(c.a)
         assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
-        refute has_element?(c.a, "[data-testid=draft-notice]")
+        refute has_element?(c.a, "[data-testid=taken-out]")
       end
     end
 
@@ -759,7 +762,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
       await(fn -> row_names(a) == ["Alicia by Ann", "Carol", "Dave by Ann"] end)
       assert description(a, "table") == "Described again by Ann"
-      await(fn -> not has_element?(a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
+      await(fn -> not has_element?(a, "[data-testid=taken-out], [data-testid=draft-panel]") end)
     end
   end
 

@@ -1,12 +1,11 @@
 .draft-recovery {
+  /* Its parts are the page's: the notice over that sticks for as long as the page goes */
+  display: contents;
   --draft-ink: var(--brando-ink);
   --draft-muted: var(--brando-muted);
   --draft-line: var(--brando-line);
   --draft-accent: var(--brando-accent);
   --draft-tint: var(--brando-surface-shaded);
-  /* The notice and the panel carry the spacing, so an editor without
-     either leaves no gap under its heading. */
-  margin-bottom: 0;
   color: var(--draft-ink);
   font-size: var(--brando-text-lg);
   line-height: 1.5;
