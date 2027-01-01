@@ -119,8 +119,8 @@ test('a renamed region keeps its content through remap, collaboration, recovery 
   // While a colleague has the entry open, everyone's unsaved work is in it
   await secondUserPage.goto('/admin')
   await page.reload()
-  await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
-  await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
+  await page.getByRole('button', { name: 'Look at it', exact: true }).click()
+  await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
   await expect(page.getByTestId('draft-panel')).toHaveCount(0)
   await expect(page.locator(`[data-block-slot="${uid}"] input[name$="[slot_name]"]`)).toHaveValue('related')
   await savePage(page, title)

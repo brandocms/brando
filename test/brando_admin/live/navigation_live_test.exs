@@ -108,7 +108,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
   test "a new menu item gets a key from its link text, and the site shows it", %{conn: conn, menu: menu} do
     view = open(conn, menu)
 
-    view |> element("#menu_form_form button", "Add entry") |> render_click()
+    view |> element("#menu_form_form button", "Add row") |> render_click()
     assert has_element?(view, "#var-menu_items_3_link_0-link-config input[type=radio][value=url]")
 
     link = %{
@@ -146,15 +146,15 @@ defmodule BrandoAdmin.NavigationLiveTest do
     assert Map.keys(site_menu()) |> Enum.sort() == ["documentation", "guides"]
   end
 
-  # Two clicks on "Add entry" that both reach the server before the form has
+  # Two clicks on "Add row" that both reach the server before the form has
   # re-rendered the subform. Each click is handled by the subform with the
   # form as it last rendered it; were each to build the whole changeset from
   # that copy, the second would overwrite the first and one row would be lost.
-  test "two quick clicks on Add entry add two rows", %{conn: conn, menu: menu} do
+  test "two quick clicks on Add row add two rows", %{conn: conn, menu: menu} do
     view = open(conn, menu)
     refute has_element?(view, "input[name='menu[items][3][key]']")
 
-    view |> element("#menu_form_form button", "Add entry") |> then(&queue_clicks(view, &1))
+    view |> element("#menu_form_form button", "Add row") |> then(&queue_clicks(view, &1))
 
     assert has_element?(view, "input[name='menu[items][3][key]']")
     assert has_element?(view, "input[name='menu[items][4][key]']")
@@ -171,7 +171,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
     view |> element("#menu_form_form") |> render_change(%{"menu" => %{"drop_items_ids" => ["0"]}})
     assert keys(view) == ["documentation", "guides"]
 
-    view |> element("#menu_form_form button", "Add entry") |> render_click()
+    view |> element("#menu_form_form button", "Add row") |> render_click()
     settle(view)
     assert keys(view) == ["documentation", "guides", "text"]
 
@@ -193,7 +193,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
     view = open(conn, menu)
     colleague = Phoenix.ConnTest.build_conn() |> log_in_user(Users.insert_user(role: :superuser)) |> open(menu)
 
-    view |> element("#menu_form_form button", "Add entry") |> render_click()
+    view |> element("#menu_form_form button", "Add row") |> render_click()
 
     await_selector(colleague, "input[name='menu[items][3][key]'][value='text']")
     assert has_element?(colleague, "#var-menu_items_3_link_0-link-config input[type=radio][value=url]")
@@ -217,7 +217,7 @@ defmodule BrandoAdmin.NavigationLiveTest do
     settle(view)
     :erlang.trace(view.pid, true, [:send])
 
-    view |> element("#menu_form_form button", "Add entry") |> render_click()
+    view |> element("#menu_form_form button", "Add row") |> render_click()
     settle(view)
 
     assert_receive {:trace, _, :send,

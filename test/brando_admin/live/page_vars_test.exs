@@ -108,7 +108,7 @@ defmodule BrandoAdmin.PageVarsTest do
       typed = %{typed_in_form(html, "page[vars][1][value]", "Typed offline") | "rows" => nil}
       assert recover(view, html, [typed]) == "<p>Saved</p>"
       assert view |> render() |> form_params("#page_form_form") |> get_in(["page", "vars", "1", "value"]) == "grid"
-      view |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+      view |> element("[data-testid=draft-notice] button", "Look at it") |> render_click()
       assert view |> element("[data-testid=draft-panel]") |> render() =~ "Typed offline"
     end
 

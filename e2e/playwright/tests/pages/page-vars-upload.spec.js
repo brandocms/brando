@@ -19,7 +19,7 @@ test.describe('Entry-level page var uploads', () => {
 
     // The page vars subform lives under the Advanced tab
     await page.getByRole('button', { name: 'Advanced' }).click()
-    await page.getByRole('button', { name: 'Add entry' }).click()
+    await page.getByRole('button', { name: 'Add row' }).click()
     await syncLV(page)
 
     // Expand the new var entry and switch its type to image

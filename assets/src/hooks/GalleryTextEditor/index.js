@@ -7,6 +7,12 @@ export default () => ({
   mounted() {
     this.place()
     this.focus()
+    this._drawn = this.value()
+    // The blocks around it clip what goes past their edges (Block.css)
+    for (let el = this.el.parentElement; el; el = el.parentElement) {
+      if (el.matches('.ref_block, [data-block-type="container"]')) this.js().addClass(el, 'has-popover')
+    }
+    this._clips = Array.from(document.querySelectorAll('.has-popover'))
 
     this._onClick = event => {
       if (event.target.closest('[data-gallery-text-save]')) this.save()
@@ -16,7 +22,7 @@ export default () => ({
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        this.close()
+        this.leave()
       } else if (event.key === 'Enter' && !event.shiftKey && event.target.matches('textarea.gallery-text-editor-input')) {
         // Alt text is one line; Enter saves it.
         event.preventDefault()
@@ -26,13 +32,13 @@ export default () => ({
         this.save()
       }
     }
-    // A click elsewhere closes the popover — but not one in the link dialog
+    // A click elsewhere leaves the popover — but not one in the link dialog
     // its caption editor opens, or in another dialog above it.
     this._onPointerDown = event => {
       if (this.el.contains(event.target)) return
       if (event.target.closest(OUTSIDE_IGNORED)) return
       if (event.target.closest('.gallery-tile-icon')) return
-      this.close()
+      this.leave()
     }
     this._onResize = () => this.place()
 
@@ -49,6 +55,7 @@ export default () => ({
   destroyed() {
     document.removeEventListener('pointerdown', this._onPointerDown, true)
     window.removeEventListener('resize', this._onResize)
+    this._clips.forEach(el => el.isConnected && this.js().removeClass(el, 'has-popover'))
   },
 
   // Opens under the square, aligned to its left edge, unless that would run
@@ -73,8 +80,10 @@ export default () => ({
     // In the block editor rich text starts as a preview until activated.
     const tiptap = this.el.querySelector('[data-name="TipTap"]')
     if (tiptap) {
-      tiptap.dispatchEvent(new Event('brando:tiptap:activate'))
-      requestAnimationFrame(() => tiptap.querySelector('[contenteditable="true"]')?.focus())
+      const into = () => tiptap.querySelector('[contenteditable="true"]')?.focus()
+      tiptap.addEventListener('brando:tiptap:activated', into, { once: true })
+      // Its own hook mounts after this one
+      queueMicrotask(() => tiptap.dispatchEvent(new Event('brando:tiptap:activate')))
     }
   },
 
@@ -88,6 +97,12 @@ export default () => ({
     let params = {}
     try { params = JSON.parse(this.el.dataset.params || '{}') } catch { params = {} }
     this.pushEventTo(this.el, this.el.dataset.saveEvent, { ...params, value: this.value() })
+  },
+
+  // Only Cancel drops what is typed
+  leave() {
+    if (this.value() === this._drawn) this.close()
+    else this.save()
   },
 
   close() {

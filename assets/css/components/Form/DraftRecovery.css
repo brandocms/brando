@@ -2,6 +2,8 @@
    at work, wherever in the form that is. */
 .draft-recovery--over {
   position: sticky;
+  /* It takes no room: what its editor is at doesn't move for it */
+  height: 0;
   z-index: 3;
   /* under the form's own bar, which has two rows on a narrow screen */
   top: 58px;

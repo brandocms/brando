@@ -370,6 +370,7 @@ defmodule BrandoAdmin.Components.Form do
     do: {:ok, Drafts.typed_over(socket, field, items)}
 
   def update(%{event: "typed_over_again", settled: settled}, socket), do: {:ok, Drafts.settle(socket, settled)}
+  def update(%{event: "block_deleted", deleted: deleted}, socket), do: {:ok, Drafts.deleted(socket, deleted)}
 
   ## One tab per user edits
   #
@@ -5158,7 +5159,7 @@ defmodule BrandoAdmin.Components.Form do
       <%= if @user.avatar do %>
         <Content.image image={@user.avatar} size={:thumb} />
       <% else %>
-        <.icon name="user" class="avatar-placeholder" />
+        <span class="avatar-placeholder user-initial" aria-hidden="true">{String.first(@user.name || "?")}</span>
       <% end %>
       <span :if={@user[:frontend?]} class="user-presence-website" aria-hidden="true">
         <.icon name="globe" />
@@ -5330,6 +5331,13 @@ defmodule BrandoAdmin.Components.Form do
   # An old page (`OldPages`) collects its forms, and holds its text nowhere
   # else. TODO: remove in 0.56
   def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
+
+  def handle_event("put_back", _, %{assigns: %{id: id, draft: %{deleted: %{field: field}}}} = socket) do
+    send_update(BlockField, id: "#{id}-blocks-#{field}", event: "put_back")
+    {:noreply, Drafts.put_back(socket)}
+  end
+
+  def handle_event("put_back", _, socket), do: {:noreply, socket}
 
   def handle_event("draft_open", _, socket) do
     case Drafts.offered(socket.assigns.draft) do

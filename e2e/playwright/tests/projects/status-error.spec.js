@@ -49,7 +49,7 @@ test('a save without a status marks the status in the body and in a row', async 
   await expect(status).toHaveAttribute('aria-describedby', 'client_status-instructions client_status-error')
 
   const table = page.locator('.subform--table')
-  await table.getByRole('button', { name: 'Add entry' }).click()
+  await table.getByRole('button', { name: 'Add row' }).click()
   const rowTrigger = page.locator('#status-dropdown-client_inline_rows_0_status-trigger')
   await expect(rowTrigger).toBeVisible()
   await syncLV(page)

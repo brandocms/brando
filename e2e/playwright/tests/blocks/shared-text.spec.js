@@ -700,7 +700,7 @@ test.describe('Shared text', () => {
       await user.goto(url)
       await syncLV(user)
     }
-    await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+    await page.getByRole('button', { name: 'Add row', exact: true }).click()
     await ready(name(page))
     await name(page).fill('Child')
     await expect(name(other)).toHaveValue('Child')

@@ -22,6 +22,18 @@ defmodule BrandoAdmin.DatesTest do
     assert Dates.full(@at) == "28. september 2026 kl. 18:40:12"
   end
 
+  test "today and yesterday by name, in a sentence" do
+    now = DateTime.now!(Brando.timezone())
+    noon = now |> DateTime.to_date() |> DateTime.new!(~T[12:05:00], Brando.timezone())
+    times = for days <- [0, -1], do: noon |> DateTime.add(days, :day) |> DateTime.shift_zone!("Etc/UTC")
+
+    Gettext.put_locale(Brando.Gettext, "en")
+    assert Enum.map(times, &Dates.said/1) == ["today at 12:05", "yesterday at 12:05"]
+    Gettext.put_locale(Brando.Gettext, "no")
+    assert Enum.map(times, &Dates.said/1) == ["i dag kl. 12:05", "i går kl. 12:05"]
+    assert Dates.said(~U[2025-09-28 16:40:12Z]) == "28. sep. 2025 kl. 18:40"
+  end
+
   test "English months, and a short Norwegian month written out" do
     Gettext.put_locale(Brando.Gettext, "en")
     assert Dates.long(@at) == "28 Sep 2026, 18:40"

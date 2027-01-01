@@ -59,9 +59,10 @@ an inactive working copy leaves the active marker where it was.
 
 A working copy is an older revision that you have opened to look at, change, and save
 over the entry or store as a revision of its own. It has a page of its own beside the
-entry's: a line above the form says which revision it is, with **Back to the entry**.
-The form's tab, the **History** drawer and live preview stay as you had them on the way
-there and back.
+entry's: a line above the form says which revision it is and where a save goes, with
+**Back to the entry**. The form's tab and live preview stay as you had them on the way
+there and back. You are asked before it opens only while you have unsaved changes in the
+entry, which stay there.
 
 The address says which copy it is, `?revision=12&copy=…` after the entry's own. It
 opens the same copy after a reload, in another tab and on another day, for as long as
@@ -80,7 +81,8 @@ without being named, and so do the expiry date and what is locked for you. A
 synchronized translation's pending version is not loaded in a working copy. It comes back
 in the entry when the copy is saved (see [Synchronized translations](i18n.md#synchronized-translations)).
 
-**Saving it.** The copy becomes the entry, and the page goes on as the entry's. That
+**Saving it.** **Save to the entry** makes the copy the entry, and the page goes on as the
+entry's. If the entry is published, so is what you save. That
 discards the unsaved changes there were in the entry when you opened the copy, and
 keeps what others have changed since. A row, or a text or variable in a block, that the
 revision doesn't have is taken out, with what was unsaved in it. Unsaved changes in what
@@ -307,18 +309,24 @@ meanwhile, a settings screen comes back in the new language, and offers what you
 typed when you switch back.
 
 **When you open the entry again** and there is a copy, the form shows **Pick up
-where you left off**. **Review recovery copy** lists the copies, compares each
+where you left off**. **Look at it** lists the copies, compares each
 with the saved entry and names the fields that have been saved since you changed
-them. You can copy its text or download it as JSON. **Restore recovery copy**
+them. You can copy its text or download it as JSON. **Bring it back**
 makes your changes in the editor again and leaves everything else as it is now.
 For changes you made in a [working copy](#working-copies) it opens the page of that
 copy. Text you typed in a revision that was open as a working copy, and that isn't any
 more, says which version it was typed in: restoring puts it in the entry itself.
-**Continue without restoring** closes the prompt; the copies stay under
+**Go on without** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
-another tab or for a colleague isn't offered: it is in that form already. A form
-you have open shows the prompt too, when a colleague saves without a block or a
-row you had changes in and you have nothing else unsaved.
+another tab or for a colleague isn't offered: it is in that form already. What you have
+begun on of a new entry is offered when you create another: **Go on with it** puts it
+right in the form.
+
+**When a colleague deletes the block you are writing in**, a line over the form says who
+did it. **Put it back** brings the block back with what you had written, for everybody,
+until the deletion is saved. After that **Look at it** shows your text. The form says so
+too when a colleague saves without a row you had changes in, once you have nothing else
+unsaved.
 
 A copy is yours alone. It opens only while you may edit the entry, and leaves
 out a field, language or row your form no longer lets you edit.

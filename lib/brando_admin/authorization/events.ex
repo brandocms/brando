@@ -103,7 +103,7 @@ defmodule BrandoAdmin.Authorization.Events do
         ~w(draft_capture draft_clean draft_discard draft_dismiss draft_restore draft_restore_compatible open_live_preview open_live_preview_standalone recover_live_preview_state refresh_live_preview select_preview_target typed_over_keep typed_over_pick typed_over_use unstored),
       checked: ~w(save save_form shared_text),
       write:
-        ~w(create_footnote create_permalink_redirect create_translation duplicate_image image_editor_save make_translation_independent make_translation_source reset_video_thumbnail run_field_action save_file save_image save_video save_video_authorized select_image share_link store_revision suggest_alt_text suggest_entry_alt_text tiptap_ai_generate translate_with_ai)
+        ~w(create_footnote create_permalink_redirect create_translation duplicate_image image_editor_save make_translation_independent make_translation_source put_back reset_video_thumbnail run_field_action save_file save_image save_video save_video_authorized select_image share_link store_revision suggest_alt_text suggest_entry_alt_text tiptap_ai_generate translate_with_ai)
     ],
     "BrandoAdmin.Components.EntryReview" => [
       read: ~w(compare_entries filter_consumers review_view review_consumers),

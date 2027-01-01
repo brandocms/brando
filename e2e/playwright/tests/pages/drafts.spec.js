@@ -25,7 +25,7 @@ test.describe('Entry recovery copies', () => {
     await page.reload()
     await expect(page.getByTestId('draft-notice')).toBeVisible()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('')
-    await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
+    await page.getByRole('button', { name: 'Look at it', exact: true }).click()
   }
 
   // Identical copies, the copy history's order, restoring past other copies,
@@ -119,7 +119,7 @@ test.describe('Entry recovery copies', () => {
     await page.setViewportSize({ width: 390, height: 1800 })
     await panel.screenshot({ path: testInfo.outputPath('recovery-compact.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 1440, height: 1100 })
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
+    await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
     await expect(page.locator('.header-block textarea')).toHaveValue('A new season of ideas')
     await workStored(page)
@@ -140,7 +140,7 @@ test.describe('Entry recovery copies', () => {
     await workStored(page)
     await page.reload()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign')
-    await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
+    await page.getByRole('button', { name: 'Look at it', exact: true }).click()
     await expect(page.locator('.draft-content-preview')).toContainText('Autumn campaign revised')
     // The diff itself is in draft_preview_test.exs. Copy text takes the
     // recovery side only, unchanged lines included.
@@ -150,7 +150,7 @@ test.describe('Entry recovery copies', () => {
     expect(copied).toContain('An updated season of ideas')
     expect(copied).not.toContain('A new season of ideas')
     expect(copied).toContain('Alignment')
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
+    await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Autumn campaign revised')
     await expect(page.locator('.header-block textarea')).toHaveValue('An updated season of ideas')
     await page.getByTestId('split-dropdown-button').click()
@@ -179,7 +179,7 @@ test.describe('Entry recovery copies', () => {
     await member.locator('.block-vars').getByLabel('Role').fill('Editor')
     await workStored(page)
     await review(page)
-    await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
+    await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
     await expect(member.locator('.block-vars').getByLabel('Name')).toHaveValue('Alex')
     await expect(member.locator('.block-vars').getByLabel('Role')).toHaveValue('Editor')
     await page.getByTestId('split-dropdown-button').click()

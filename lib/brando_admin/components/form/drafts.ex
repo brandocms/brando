@@ -52,6 +52,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # (`Recovery.kept?/2`), and what of it the editor has put away in this form
     kept?: false,
     put_away: [],
+    # a block that a colleague has deleted under this editor's hands, until they have
+    # answered: who did it, and whether unsaved work went with it. It can be put back
+    # (`:here`) until the deletion is `:saved`, and is then on offer as what else somebody
+    # took out. While it is on its way `:back` the session still has it as taken out.
+    deleted: nil,
     open?: false,
     selected: nil,
     preview: [],
@@ -129,11 +134,21 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # shows is that tab's work, so its status is the entry's: when it was saved.
   defp shown(socket, %{} = draft) do
     if socket.assigns[:tab_editing?] != false,
-      do: Map.merge(draft, %{offers: offered(draft), notice: notice(socket, draft), in_review: in_review(draft)}),
-      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false}
+      do:
+        Map.merge(draft, %{
+          offers: offered(draft),
+          notice: notice(socket, draft),
+          in_review: in_review(draft),
+          new_type: new_type(socket.assigns)
+        }),
+      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false, deleted: nil}
   end
 
   defp shown(_socket, nil), do: nil
+
+  # What is begun on, in a form for a new one
+  defp new_type(%{entry: %{id: nil}, schema: schema}), do: schema |> Brando.Blueprint.get_singular() |> String.downcase()
+  defp new_type(_assigns), do: nil
 
   # What the notice says: whose they are, if they are all of one who is here
   defp notice(socket, draft) do
@@ -413,12 +428,30 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def stored(socket, _event), do: socket
 
+  @doc "A colleague has deleted the block this editor was in, or it is back."
+  def deleted(%{assigns: %{draft: %{} = draft}} = socket, nil), do: put_draft(socket, %{draft | deleted: nil})
+
+  def deleted(%{assigns: %{draft: %{deleted: %{} = deleted} = draft}} = socket, :saved),
+    do: put_draft(socket, %{draft | deleted: if(deleted.text?, do: %{deleted | state: :saved})})
+
+  def deleted(%{assigns: %{draft: %{} = draft}} = socket, %{by: by} = deleted),
+    do: put_draft(socket, %{draft | deleted: Map.merge(deleted, %{name: name(socket, by), state: :here})})
+
+  def deleted(socket, _deleted), do: socket
+
+  @doc "The block is on its way back, and so is what this editor had in it: it needs no offer."
+  def put_back(%{assigns: %{draft: %{deleted: deleted, kept?: kept?} = draft}} = socket),
+    do: put_draft(socket, %{draft | deleted: if(kept?, do: %{deleted | state: :back})})
+
   # What a colleague took out is on offer once it is saved away, and not while its
   # author's draft has other work too
   defp offer_kept(%{assigns: %{draft: %{kept?: kept?}}} = socket, kept?), do: socket
 
   defp offer_kept(%{assigns: %{draft: draft}} = socket, kept?),
-    do: socket |> put_draft(%{draft | kept?: kept?}) |> refresh()
+    do:
+      socket
+      |> put_draft(%{draft | kept?: kept?, deleted: if(draft.deleted[:state] != :back, do: draft.deleted)})
+      |> refresh()
 
   @doc "A part of what was made again from the draft `source` is this session's (`taken/3`)."
   def restored(%{assigns: %{draft: %{taken: taken} = draft}} = socket, source, moving) do
@@ -770,7 +803,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def dismiss(%{assigns: %{draft: %{selected: %{over?: true}}}} = socket), do: close(socket)
 
   def dismiss(%{assigns: %{draft: draft}} = socket),
-    do: socket |> put_draft(%{draft | issues: [], unavailable: []}) |> dismiss_all() |> close() |> refresh()
+    do: socket |> put_draft(%{draft | issues: [], unavailable: [], deleted: nil}) |> dismiss_all() |> close() |> refresh()
 
   defp dismiss_all(%{assigns: %{draft: draft}} = socket) do
     offered = offered(draft)

@@ -1153,7 +1153,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     b = open(c.conns.b, c.entry, "custom")
     page_returns(b, page, "brochure_form", [typed_in_form(page, "brochure[sections][1][heading]", "New by B, offline")])
     assert headings(b) == ["One", "New by B", "Two", "Three"]
-    b |> element("[data-testid=draft-notice] button", "Review") |> render_click()
+    b |> element("[data-testid=draft-notice] button", "Look at it") |> render_click()
     assert b |> element("[data-testid=draft-panel]") |> render() =~ "New by B, offline"
     save(b)
     assert stored_headings(c.entry) == ["One", "New by B", "Two", "Three"]

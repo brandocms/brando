@@ -2347,6 +2347,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
     """
   end
 
+  defp text_type_label(type) when type in [:paragraph, "paragraph"], do: gettext("Paragraph")
+  defp text_type_label(type) when type in [:lede, "lede"], do: gettext("Lede")
+  defp text_type_label(type), do: type
+
   # The ref's own placeholder, when its module sets one, replaces the editor's
   # generic "Write something…".
   defp text_labels(placeholder) do
@@ -2412,7 +2416,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <%= if @ref_description not in [nil, ""] do %>
               {@ref_description}
             <% else %>
-              {@text_type}
+              {text_type_label(@text_type)}
             <% end %>
           </:description>
           <:config>
@@ -2424,8 +2428,8 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               label="Type"
               opts={[
                 options: [
-                  %{label: "Paragraph", value: "paragraph"},
-                  %{label: "Lede", value: "lede"}
+                  %{label: text_type_label(:paragraph), value: "paragraph"},
+                  %{label: text_type_label(:lede), value: "lede"}
                 ]
               ]}
             />

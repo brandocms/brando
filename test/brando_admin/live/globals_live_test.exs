@@ -24,7 +24,7 @@ defmodule BrandoAdmin.GlobalsLiveTest do
   end
 
   defp add_var(view, index, var) do
-    view |> element("#global_set_form_form button", "Add entry") |> render_click()
+    view |> element("#global_set_form_form button", "Add row") |> render_click()
     assert has_element?(view, "#global_set_vars_#{index}-edit")
 
     if var[:type], do: pick(view, index, "type", var.type)

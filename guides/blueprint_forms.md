@@ -1377,16 +1377,16 @@ whole subform.
   `entries`; `:one` for `belongs_to`, `has_one` and `embeds_one`.
 * `style`: `:regular` (the default), `:inline`, `:listing`, or
   `{:transformer, fields}`. See below.
-* `default`: the entry **Add entry** creates: a map, a struct, or a
+* `default`: the entry **Add row** creates: a map, a struct, or a
   function receiving the parent entry and `nil`. Give one for `:many`
-  subforms: without it, **Add entry** adds `nil` instead of an entry and the
+  subforms: without it, **Add row** adds `nil` instead of an entry and the
   form fails. Prefer a function or a
   map to a `%Struct{}` literal of another Blueprint: a literal makes this
   Blueprint compile against that one, which can close a compile-time cycle.
 * `label` and `instructions`: shown above the subform, translated through
   the parent Blueprint's domain. With `cardinality :one` they are also the
   fallback label of every input in it.
-* `add_entry: false`: hides the **Add entry** button while keeping editing,
+* `add_entry: false`: hides the **Add row** button while keeping editing,
   ordering and removal.
 * `listing`, `layout` and `listing_context`: see the styles below.
 * `component`: a custom renderer, see [Custom subform
@@ -1540,7 +1540,7 @@ that stands and the file stays in the library.
 * `listing_context: true`: the listing also gets `@index` (from 0) and
   `@entries`, and every entry re-renders when one changes. Leave it off
   unless the summary depends on its neighbours.
-* `add_entry: false`: removes **Add entry**, for schemas where an entry
+* `add_entry: false`: removes **Add row**, for schemas where an entry
   without media is never valid.
 
 Expanding an entry offers a picker for each of its asset fields, so media can

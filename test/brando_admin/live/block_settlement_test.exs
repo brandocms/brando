@@ -698,10 +698,21 @@ defmodule BrandoAdmin.BlockSettlementTest do
         if unquote(what) == :row, do: remove_row(c.b, "table", 1), else: remove(c.b, "table")
         flush_all()
         settle(c.a)
-        refute has_element?(c.a, "[data-testid=draft-notice]")
+        # A block is told of at once, and can be put back until it is saved away
+        put_back = "[data-testid=draft-notice] button[phx-click=put_back]"
+        assert has_element?(c.a, put_back) == (unquote(what) == :block)
+        assert has_element?(c.a, "[data-testid=draft-notice]") == (unquote(what) == :block)
 
         save(c.b)
-        await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice] button[phx-click=draft_open]") end)
+        refute has_element?(c.a, put_back)
+
+        told =
+          if unquote(what) == :block,
+            do: "The block you were writing in was deleted",
+            else: "Somebody else took out what you were writing in"
+
+        assert has_element?(c.a, "[data-testid=draft-notice]", told)
         assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
         assert offered(c.a) =~ "Carol by Ann"
 

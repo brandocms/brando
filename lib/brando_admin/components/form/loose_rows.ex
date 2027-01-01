@@ -20,7 +20,7 @@ defmodule BrandoAdmin.Components.Form.LooseRows do
 
   def notice(assigns) do
     ~H"""
-    <div id={@id} role="status">
+    <div id={@id} class="loose-rows-over" role="status">
       <section :if={@rows != []} class="loose-rows" aria-labelledby={"#{@id}-title"} data-testid="loose-rows">
         <h2 id={"#{@id}-title"}>{gettext("The row you typed in is gone")}</h2>
         <p>{gettext("Your text is not part of the entry any more. Copy what you need into another row.")}</p>

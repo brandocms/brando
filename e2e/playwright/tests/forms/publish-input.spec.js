@@ -65,7 +65,7 @@ test('inline rows keep their ticks while the title changes are in flight', async
   const table = page.locator('.subform--table')
   const rows = table.locator('.subform-table-body > .subform-entry')
   for (const count of [1, 2, 3]) {
-    await table.getByRole('button', { name: 'Ny rad' }).click()
+    await table.getByRole('button', { name: 'Legg til rad' }).click()
     await expect(rows).toHaveCount(count)
     await syncLV(page)
   }
