@@ -59,15 +59,38 @@ defmodule Brando.Drafts.Restore do
   def prepare_version(version, %schema{} = entry, blueprint, user, opts \\ []) do
     params = FormDrafts.main_params(schema, blueprint, Changeset.change(version))
 
-    blocks =
-      for %{name: name} <- blueprint.blocks, key = :"entry_#{name}", EntryDocument.held?(version, key), into: %{} do
-        {to_string(name), version |> Map.get(key) |> Params.snapshot()}
-      end
-
-    {blocks, issues} = Modules.check(blocks, Modules.manifest(blocks), keep_saved: true)
+    {blocks, issues} = blocks_of(version, Enum.map(blueprint.blocks, & &1.name))
     {:ok, build_changeset(params, entry, schema, user, blocks, opts), issues}
   rescue
     _ -> :error
+  end
+
+  @doc """
+  The changesets that put the block `fields` of `version` on `entry`, by field, as
+  `prepare_version/5` puts all of it, and as nobody's work. Without a field that
+  `version` does not have loaded, and without any that can't be made.
+  """
+  @spec version_blocks(struct(), struct(), [atom()]) :: %{optional(atom()) => [Changeset.t()]}
+  def version_blocks(version, %schema{} = entry, fields) do
+    {blocks, _issues} = blocks_of(version, fields)
+    changeset = Changeset.change(entry)
+
+    for field <- fields, rows = blocks[to_string(field)], into: %{} do
+      changeset = put_block_field(changeset, field, rows, entry, schema, %{id: :system})
+      {field, Changeset.get_assoc(changeset, :"entry_#{field}")}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  # What is taken from a version of the block `fields`, as params
+  defp blocks_of(version, fields) do
+    blocks =
+      for name <- fields, key = :"entry_#{name}", EntryDocument.held?(version, key), into: %{} do
+        {to_string(name), version |> Map.get(key) |> Params.snapshot()}
+      end
+
+    Modules.check(blocks, Modules.manifest(blocks), keep_saved: true)
   end
 
   defp available(%schema{} = entry, params, blocks, draft) do

@@ -1,0 +1,1 @@
+- What an editor types in a block that a colleague has just taken out is offered to them as a recovery copy, or is in the block when that is put back at once. Before, it was lost when the editor's page hadn't drawn the removal yet.

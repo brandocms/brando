@@ -77,7 +77,8 @@ that a colleague has removed since can be back in it. A field, a list or a block
 revision was stored shows what the entry has now, and the line above the form names
 those fields. A field that a list's rows, or the blocks, got since stays as it is too,
 without being named, and so do the expiry date and what is locked for you. A
-synchronized translation's pending version is not loaded in a working copy.
+synchronized translation's pending version is not loaded in a working copy. It comes back
+in the entry when the copy is saved (see [Synchronized translations](i18n.md#synchronized-translations)).
 
 **Saving it.** The copy becomes the entry, and the page goes on as the entry's. That
 discards the unsaved changes there were in the entry when you opened the copy, and

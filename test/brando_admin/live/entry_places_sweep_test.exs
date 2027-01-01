@@ -67,9 +67,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
-  # What is known to go wrong, and isn't drawn until it is mended
-  @gone "a page that is behind sends what is typed to a block that is gone"
-
+  # Sequences that were drawn once and failed
   @found [
     {"rows that are typed in offline are told from each other",
      [
@@ -115,13 +113,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     {"a picture that a colleague has just taken out of a block stays out when another goes",
      [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}]},
     {"what is typed in a block that a colleague has just taken out is kept",
-     [{:bob, :late, {:ann, :take_out, :block, 0}, {:type, :block, 0}}], skip: @gone}
+     [{:bob, :late, {:ann, :take_out, :block, 0}, {:type, :block, 0}}]}
   ]
 
-  for {name, steps, tags} <- Enum.map(@found, &if(tuple_size(&1) == 2, do: Tuple.insert_at(&1, 2, []), else: &1)) do
-    @tag tags
-    test(name, context, do: sound(context, unquote(Macro.escape(steps))))
-  end
+  for {name, steps} <- @found,
+      do: test(name, context, do: sound(context, unquote(Macro.escape(steps))))
 
   if sequence = System.get_env("SEQUENCE") do
     @tag sequence: sequence
@@ -158,17 +154,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp draw(w, 0), do: w
 
   defp draw(w, left) do
-    step = next(w)
-
-    case if(not waiting?(step), do: take(w, step)) do
+    case take(w, next(w)) do
       nil -> draw(w, left)
       w -> draw(w, left - 1)
     end
   end
-
-  # As the one that is left out in `@found`
-  defp waiting?({_, :late, {_, :take_out, :block, _}, {:type, :block, _}}), do: true
-  defp waiting?(_step), do: false
 
   ## What somebody does next
 
@@ -415,6 +405,13 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   defp asked(w, who), do: for({_, %{by: ^who, asked?: true, at: at}} = kept <- w.kept, there?(w.doc, at), do: kept)
 
+  # What is typed is sent while what the colleague did is on its way to the page. A
+  # picture's text has a script of its own, and goes as the rest does.
+  defp late(w, who, tab, {colleague, change}, {:type, place, n}) when place != :picture do
+    if w.tabs[colleague].online? and thing(w.doc, place, n) != nil,
+      do: EditorTab.late(tab, fn -> type_late(w, who, tab, {colleague, change}, {place, n}) end)
+  end
+
   defp late(w, who, tab, {colleague, change}, own) do
     was = w.doc
     html = tab.html
@@ -428,8 +425,16 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
-  defp behind(w, who, tab, _html, was, {:type, place, n}) do
-    with {_, _, _} <- thing(was, place, n), do: type(w, who, tab, was, place, n, behind: true)
+  defp type_late(%{doc: was} = w, who, tab, {colleague, change}, {place, n}) do
+    with %{} = w <- act(w, colleague, w.tabs[colleague], Tuple.delete_at(change, 0)) do
+      EditorTab.settle(w.tabs[colleague])
+      :sys.get_state(EntryPlaces.session(w.c))
+      %{type(%{w | n: w.n + 100}, who, tab, was, place, n, behind: true) | n: w.n}
+    end
+  end
+
+  defp behind(w, who, tab, _html, was, {:type, :picture, n}) do
+    with {_, _, _} <- thing(was, :picture, n), do: type(w, who, tab, was, :picture, n)
   end
 
   defp behind(w, _who, tab, html, was, {:take_out, place, n}) do

@@ -2441,6 +2441,49 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  @doc """
+  `state` with what `authors` have in rows of a block's lists that aren't there any more, as
+  the rows somebody has taken out (`rows_out/1`). `was` is what they changed, and has the
+  rows.
+  """
+  @spec keep_gone_rows(t(), t(), authors()) :: t()
+  def keep_gone_rows(%__MODULE__{} = state, %__MODULE__{} = was, authors) do
+    for {uid, marks} <- authors, known?(state, uid), known?(was, uid), reduce: state do
+      state ->
+        had = Map.reject(marks, fn {part, operations} -> pending?(state, %{uid => %{part => operations}}) end)
+        gone = if had != %{}, do: was |> own_diff(uid) |> taken_rows(row_lists(state, uid)), else: []
+        put_rows_out(state, was, uid, for({address, _new?} <- gone, do: address), had)
+    end
+  end
+
+  @doc "The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them."
+  @spec put_rows_out(t(), t(), uid(), [[Authors.step()]], Authors.marks()) :: t()
+  def put_rows_out(state, was, uid, gone, marks) do
+    had = Authors.from_block(marks)
+    before = Map.get(state.row_bins, uid, %{})
+    gone = for address <- gone, had_in(had, address, false) != %{}, do: {address, false}
+    bins = Enum.reduce(gone, before, &bin_row(&2, &1, own_diff(was, uid), had, %{author_id: nil}))
+    # What another operation of theirs had in the same row
+    had = fn {key, bin} ->
+      {key, if(old = before[key], do: %{bin | marks: Map.merge(old.marks, bin.marks)}, else: bin)}
+    end
+
+    others = %{state | row_bins: Map.delete(state.row_bins, uid)}
+    if gone == [], do: state, else: rows_written(others, %{state | row_bins: %{uid => Map.new(bins, had)}})
+  end
+
+  defp own_diff(state, uid) do
+    diff = Map.get(state.diffs, uid, %{})
+    if uid in state.order, do: as_map(diff["block"]), else: diff
+  end
+
+  # The rows there are, changed or as they are saved
+  defp row_lists(state, uid) do
+    diff = own_diff(state, uid)
+    saved = saved_row_lists(state, uid)
+    for {key, _field} <- @row_lists, rows = row_list(diff, key, false) || saved[key], into: %{}, do: {key, rows}
+  end
+
   @doc "`state`, on rows that were just written, with what was in the rows taken out of `before`."
   @spec rows_written(t(), t()) :: t()
   def rows_written(%__MODULE__{} = state, %__MODULE__{row_bins: bins}) do
@@ -2673,6 +2716,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec operation_ids(t()) :: [term()]
   def operation_ids(%__MODULE__{authors: authors}) do
     for {_uid, marks} <- authors, {_part, operations} <- marks, %{id: id} <- operations, uniq: true, do: id
+  end
+
+  @doc "What of the work in `state` is of the operation `by`."
+  @spec authors_by(t(), Authors.by()) :: authors()
+  def authors_by(%__MODULE__{}, nil), do: %{}
+  def authors_by(state, {:merged, operation}), do: authors_by(state, operation)
+
+  def authors_by(%__MODULE__{authors: authors}, %{id: id}) do
+    for {uid, marks} <- authors,
+        its = Map.filter(marks, fn {_part, operations} -> Enum.any?(operations, &(&1.id == id)) end),
+        its != %{},
+        into: %{},
+        do: {uid, its}
   end
 
   @doc """

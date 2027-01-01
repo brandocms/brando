@@ -16,12 +16,13 @@ defmodule BrandoAdmin.Components.Form.Translation do
   ## Which pending version the form holds
 
   The form's entry fields and its block fields load one version: the edit
-  session's (`Brando.EditSession.take_version/3`), the one the session's
+  session's (`Brando.EditSession.version/1`), the one the session's
   unsaved block state is built on. The form decides once, at mount (and so
-  at a reconnect), and again after its own save (`decide/2`); a parent
+  at a reconnect), and again after its own save and after a revision is
+  activated (`decide/2`); a parent
   update reads the database again only to say that a newer version waits
   (`waiting?`). When the session moves on to a version with changes the
-  form does not hold (another editor saved), the form is `behind?` and
+  form does not hold (another write), the form is `behind?` and
   refuses to save (`session_moved/2`). It catches up in place, as a reload
   would (`catch_up/2`): at once when the editor has no unsaved changes in
   the entry's own fields, otherwise when they press the notice's button,
@@ -92,8 +93,8 @@ defmodule BrandoAdmin.Components.Form.Translation do
       changes?: false,
       applied_version_id: nil,
       decided?: false,
-      saved?: false,
       waiting?: false,
+      older?: false,
       unreadable?: false,
       behind?: false,
       caught_up?: false,
@@ -127,9 +128,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
       items: items(schema, pending, payload, member.language),
       structure_changed?: payload != nil and structure(payload, schema) != structure(entry, schema),
       changes?: payload != nil and changes?(schema, payload, pending),
-      # what the form decides next follows its own save (`decide/2`), until
-      # it decides: a parent update in between keeps it
-      saved?: match?(%{saved?: true}, previous),
       behind?: match?(%{behind?: true}, previous),
       # it caught up with the session in place (`catch_up/2`), until it
       # decides again
@@ -152,6 +150,8 @@ defmodule BrandoAdmin.Components.Form.Translation do
       applied_version_id: held,
       decided?: decided?,
       waiting?: decided? and not unreadable? and waiting?(current, pending),
+      # Computed before the translation was last saved
+      older?: pending != nil and not match?(%{base_fingerprint: base} when base == pending.base_fingerprint, current),
       # A newer release stored it, and the form opens without it
       unreadable?: unreadable?
     }
@@ -304,27 +304,27 @@ defmodule BrandoAdmin.Components.Form.Translation do
   def apply?(_assigns), do: false
 
   @doc """
+  The pending version for the block fields, which bring it to the edit session
+  (`BlockField.Ground`): `{:version, version}`, with `nil` for a translation without one,
+  and `:unset` for any other entry. A working copy is what its revision was.
+  """
+  def for_blocks(%{role: :target, synchronized?: true, pending: pending}, nil), do: {:version, pending}
+  def for_blocks(_state, _copy), do: :unset
+
+  @doc """
   The form decides which pending version it holds: at mount, at a
-  reconnect, and after its own save (`saved?`). With block fields it asks
-  the edit session (`session`, a `Brando.EditSession.ref/3`, or `nil`
-  without block fields). Returns `{:load, socket}` when the version is the
-  form's to load into its fields and block fields, `{:keep, socket}` when
-  the block fields hold it already and the form loads only its own fields.
-  The state is the held version's either way.
+  reconnect, and after its own save. It is the one that its block fields hold
+  in the edit session (`session`, a `Brando.EditSession.ref/3`), or the current
+  one without block fields (`nil`).
   """
   def decide(%{assigns: %{translation: state}} = socket, session) do
-    wanted = state.pending && state.pending.id
-    # the session tells this LiveView when another form moves it
+    # the session tells this LiveView when it gets another
     if session, do: EditSession.subscribe(session)
 
-    answer =
-      case session && EditSession.take_version(session, wanted, saved: state.saved?) do
-        {how, version} when how in [:load, :keep] -> {how, version}
-        _ -> {:load, wanted}
-      end
-
-    {how, version} = answer
-    {how, hold(socket, version)}
+    case if(session, do: EditSession.version(session), else: :unset) do
+      :unset -> hold(socket, state.pending && state.pending.id)
+      version -> hold(socket, version)
+    end
   end
 
   @doc "The form loads `version`'s content from now on: the state is rebuilt on it."
@@ -333,7 +333,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
     |> assign(:translation, %{
       state
       | decided?: true,
-        saved?: false,
         applied_version_id: version,
         behind?: false,
         caught_up?: false
@@ -347,16 +346,9 @@ defmodule BrandoAdmin.Components.Form.Translation do
     end)
   end
 
-  @doc """
-  The form could not load the version it decided on: it decides again at the
-  next parent update. With `how` `:load` it took the version for the
-  session, which lets go of it; one it kept (`:keep`) is the other forms',
-  on their blocks, and stays the session's.
-  """
-  def undecide(%{assigns: %{translation: state}} = socket, session, how) do
-    if session && how == :load, do: EditSession.release_version(session, state.applied_version_id)
-    assign(socket, :translation, %{state | decided?: false, applied_version_id: nil})
-  end
+  @doc "The form could not load the version it decided on: it decides again at the next parent update."
+  def undecide(%{assigns: %{translation: state}} = socket),
+    do: assign(socket, :translation, %{state | decided?: false, applied_version_id: nil})
 
   @doc """
   Another form moved the edit session onto `version` (its save, or a
@@ -381,11 +373,9 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   @doc """
   A form behind the edit session takes its version in place, as a reload
-  would: it decides again (`decide/2`), which keeps the session's version
-  (or loads the current one, if the session holds none any more). The Form
-  puts its entry fields back as saved first. Returns what `decide/2`
-  returns; `nil` for the socket's state when the entry is no translation
-  any more.
+  would: it decides again (`decide/2`). The Form puts its entry fields back as
+  saved first. The socket's state is `nil` when the entry is no translation any
+  more.
   """
   #
   # A review tick stays only on an item that is the same in the version
@@ -399,17 +389,16 @@ defmodule BrandoAdmin.Components.Form.Translation do
     |> assign_state()
     |> case do
       %{assigns: %{translation: %{role: :target, synchronized?: true}}} = socket ->
-        {how, socket} = decide(socket, session)
-
-        {how,
-         update_state(socket, fn state ->
-           now = item_digests(state.pending)
-           ticks = Enum.filter(state.acknowledged, &(Map.has_key?(now, &1) and now[&1] == reviewed[&1]))
-           %{state | caught_up?: true, acknowledged: ticks}
-         end)}
+        socket
+        |> decide(session)
+        |> update_state(fn state ->
+          now = item_digests(state.pending)
+          ticks = Enum.filter(state.acknowledged, &(Map.has_key?(now, &1) and now[&1] == reviewed[&1]))
+          %{state | caught_up?: true, acknowledged: ticks}
+        end)
 
       socket ->
-        {:none, socket}
+        socket
     end
   end
 
@@ -423,20 +412,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
   @doc "Whether the form refuses to save: the edit session moved on to a version it does not hold."
   def behind?(%{translation: %{behind?: true}}), do: true
   def behind?(_assigns), do: false
-
-  @doc "After the form's own save: it decides again, from what the save left pending."
-  def after_save(%{assigns: %{translation: %{} = state}} = socket),
-    do: assign(socket, :translation, %{state | saved?: true})
-
-  def after_save(socket), do: socket
-
-  @doc """
-  Whether the pending version changes what the form holds. One that does not
-  is only held, so its work is resolved on save, without loading it into the
-  form as unsaved changes.
-  """
-  def changes?(%{translation: %{changes?: changes?}}), do: changes?
-  def changes?(_assigns), do: false
 
   @doc "The pending version the form holds, for the save."
   def version_id(%{translation: %{applied_version_id: id}}) when is_integer(id), do: id

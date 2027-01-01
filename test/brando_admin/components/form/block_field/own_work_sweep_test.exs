@@ -36,6 +36,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.LateWork
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Recovery
@@ -683,10 +684,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   @shape ~w(type name label key module_id container_id fragment_id multi slot_kind slot_name slot_module_set
             object_id object_type placement)
 
+  defp made_again(rows, left, was), do: rows |> Ops.from_entry_blocks() |> Settlement.make_again(left, was) |> elem(0)
+
   # Every way `state` is wrong, with the changes that led to it
   defp problems(c, state, run) do
-    left = Settlement.after_copy(state.ops, [], state.base, c.rows)
-    again = Settlement.state(c.rows, left)
+    left = Settlement.unsaved(state.ops, [], state.base, Ground.stored(c.rows))
+    again = made_again(c.rows, left, state.ops)
 
     found = [
       differ("the session's work made again", leaves(c, again), state.was),
@@ -1562,7 +1565,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       held_base: mine.base,
       seen: seen,
       confirmed: mine.confirmed,
-      late: %{version: Settlement.of_version(mine.ops, c.first_rows, c.rows), saved?: c.rows != c.first_rows}
+      late: %{base: mine.base, saved?: c.rows != c.first_rows}
     ]
 
     {:ok, info} = EditSession.join(ref, :blocks, {Ops.from_entry_blocks(c.rows), mine.ops}, opts)
@@ -1968,8 +1971,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {what, ops} <- [all: state.ops, nothing: state.base, some: some_of(state.ops)],
         stored = store(c, ops),
         stored != :invalid do
-      left = Settlement.after_save(state.ops, %{before: c.rows, changesets: asked, returned: stored}, stored)
-      again = leaves(%{c | rows: stored}, Settlement.state(stored, left))
+      left =
+        Settlement.after_save(state.ops, %{before: c.rows, changesets: asked, returned: stored}, Ground.stored(stored))
+
+      again = leaves(%{c | rows: stored}, made_again(stored, left, state.ops))
       [again, was] = for leaves <- [again, state.was], do: Map.drop(leaves, not_told_apart(c, stored, leaves))
       left = if what == :all, do: Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}"), else: []
 
@@ -2126,9 +2131,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp replaced_problems(c, state, rows, opened) do
     replaced = for who <- state.accounts, n <- 1..opened, do: "#{who}:#{n}"
-    left = Settlement.after_copy(state.ops, replaced, state.base, rows)
+    left = Settlement.unsaved(state.ops, replaced, state.base, Ground.stored(rows))
     there = %{c | rows: rows}
-    [stored, now] = for ops <- [Ops.from_entry_blocks(rows), Settlement.state(rows, left)], do: leaves(there, ops)
+
+    [stored, now] =
+      for ops <- [Ops.from_entry_blocks(rows), made_again(rows, left, state.ops)], do: leaves(there, ops)
+
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
     for part <- parts -- not_told_apart(c, rows, Map.merge(state.last, state.was)),
