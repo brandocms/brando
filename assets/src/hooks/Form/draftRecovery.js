@@ -1,5 +1,7 @@
 import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
+import { TEXTS } from '../../Presence/plainText.js'
+import { giveBack, own } from '../../Presence/theirs.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
 
@@ -24,7 +26,7 @@ export const showIn = (input, value) => {
     input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
     return
   }
-  if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
+  if (!input.matches?.(`${TEXTS}, input[type=number]`)) return
   const { selectionStart, selectionEnd, selectionDirection } = input
   delete input.dataset.entryRetained
   draw(input, value)
@@ -192,6 +194,9 @@ export default function draftRecovery(hook) {
     })
   }
 
+  // After what LiveView, or a card, does when an input is left
+  const onLeave = () => setTimeout(() => { if (enabled()) giveBack(buffer.settled, showIn) })
+
   const copyContent = async event => {
     const button = event.target.closest('[data-draft-copy]')
     if (!button || !hook.el.contains(button)) return
@@ -219,6 +224,7 @@ export default function draftRecovery(hook) {
   }
   hook.el.addEventListener('formdata', onFormData)
   hook.el.addEventListener('phx:push', onPush)
+  hook.el.addEventListener('focusout', onLeave)
   hook.el.addEventListener('click', copyContent)
   window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('click', beforeNavigate, true)
@@ -241,6 +247,7 @@ export default function draftRecovery(hook) {
       else sendLeft(asked && event.forget && !leadsTo)
     }
     if (event.release || event.forget) asked = !!event.release
+    onLeave()
     tryAgain()
     showPending()
   })
@@ -254,6 +261,7 @@ export default function draftRecovery(hook) {
     mayClose: () => !buffer.refused || window.confirm(hook.el.dataset.draftLeaveMessage),
     typed(input, stamp) {
       if (!enabled()) return
+      own(input)
       buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },
@@ -284,6 +292,7 @@ export default function draftRecovery(hook) {
       clearTimeout(retry)
       hook.el.removeEventListener('formdata', onFormData)
       hook.el.removeEventListener('phx:push', onPush)
+      hook.el.removeEventListener('focusout', onLeave)
       hook.el.removeEventListener('click', copyContent)
       window.removeEventListener('beforeunload', beforeUnload)
       window.removeEventListener('click', beforeNavigate, true)
