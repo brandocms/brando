@@ -124,7 +124,7 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
     shown = for {_index, row, at} <- posted, into: %{}, do: {at, posted_row(row, at, rows)}
     here = for at <- 0..(length(rows) - 1)//1, do: "#{at}"
     [names, new] = [for({index, _row, at} <- posted, do: {index, at}), for("new-" <> _ = at <- Map.keys(shown), do: at)]
-    order = PostedList.order(names, params["sort_table_row_ids"], params["drop_table_row_ids"], here, new)
+    order = PostedList.order(names, {params, "sort_table_row_ids", "drop_table_row_ids"}, target, here, new)
 
     {put_rows(params, order, shown, rows), put_target(target, posted, order)}
   end

@@ -31,7 +31,7 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
     order =
       indexes
       |> Enum.zip(names(shown))
-      |> PostedList.order(posted["sort_gallery_object_ids"], posted["drop_gallery_object_ids"], names(pictures))
+      |> PostedList.order({posted, "sort_gallery_object_ids", "drop_gallery_object_ids"}, target, names(pictures))
 
     pictures_by_name = Map.new(pictures)
     left = for name <- order, do: {name, pictures_by_name[name]}

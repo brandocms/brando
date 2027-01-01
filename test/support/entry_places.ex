@@ -475,6 +475,18 @@ defmodule Brando.Test.EntryPlaces do
     blocks(view, event: "insert_block", sequence: at, module_id: c.text_module.id)
   end
 
+  @doc """
+  Types in the thing at `index` of a list in a block, on the page that `html` was before it
+  dragged them into this order and hasn't drawn since.
+  """
+  def type_dragged(view, place, order, {index, text}, html) do
+    {uid, sort} = @sorts[place]
+    {form, path} = input(html, place, index)
+    params = html |> form_params("#" <> form) |> put_in(["entry_block", "block" | sort], Enum.map(order, &to_string/1))
+    view |> element("#entry_block_form-#{uid}") |> render_change(params |> put_in(path, text) |> Map.put("_target", path))
+    settle(view)
+  end
+
   defp validate(view, html, event) do
     params = html |> form_params(@form) |> event.() |> with_operation(view)
     view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("validate", params)

@@ -25,22 +25,34 @@ defmodule BrandoAdmin.Components.Form.Block.PostedList do
 
   @doc """
   The names of the rows there are after an event, in their order. `posted` has the index
-  and the name of each the page shows, `sort` and `drop` are its params, and `now` has the
-  names of the ones in the form. One that the form doesn't have is gone, unless it is
-  among the `new`.
+  and the name of each the page shows, `{params, sort, drop}` are its params and the inputs
+  for an order and for a removal among them, and `now` has the names of the ones in the
+  form. One that the form doesn't have is gone, unless it is among the `new`.
+
+  A page posts both inputs with everything else. They say what its editor does when the
+  event names them (`target`), and else what the page was drawn with, or an earlier drag
+  that it hasn't been answered yet.
   """
-  @spec order([{String.t(), String.t()}], term(), term(), [String.t()], [String.t()]) :: [String.t()]
-  def order(posted, sort, drop, now, new \\ []) do
+  @spec order([{String.t(), String.t()}], {map(), String.t(), String.t()}, [String.t()] | nil, [String.t()], [String.t()]) ::
+          [String.t()]
+  def order(posted, {params, sort, drop}, target, now, new \\ []) do
+    [sort, drop] = for input <- [sort, drop], do: if(input in List.wrap(target), do: List.wrap(params[input]), else: [])
     names = Map.new(posted)
     indexes = Enum.map(posted, &elem(&1, 0))
     # One the page has no place for is where it was drawn
-    sorted = sort |> List.wrap() |> Enum.filter(&is_map_key(names, &1)) |> Rows.merge(indexes)
-    left = for index <- sorted -- List.wrap(drop), do: names[index]
+    sorted = sort |> Enum.filter(&is_map_key(names, &1)) |> Rows.merge(indexes)
+    left = for index <- sorted -- drop, do: names[index]
     drawn = Enum.map(posted, &elem(&1, 1)) -- new
+    {drawn, left} = if sort == [], do: {drawn, left}, else: put_in_order(drawn, left, now, new)
 
     [drawn, left, now] = for names <- [drawn, left, now], do: Enum.map(names, &%{"uid" => &1})
     for %{"uid" => name} <- Ops.merge_list(drawn, left, now), do: name
   end
+
+  # A drag back to where the page had drawn a row is one too: what the editor has moved is
+  # told from how the rows are now
+  defp put_in_order(drawn, left, now, new),
+    do: {Enum.filter(now, &(&1 in drawn)), Enum.filter(left, &(&1 in now or &1 in new))}
 
   @doc """
   Where the input at `steps` is in `params`, by the names its rows are posted with, as a

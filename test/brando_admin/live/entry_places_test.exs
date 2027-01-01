@@ -201,6 +201,34 @@ defmodule BrandoAdmin.EntryPlacesTest do
       agree([a, b], everywhere(["three", "last by Ann"]))
     end
 
+    test "drags one and then back before the page has drawn the first drag, and it is back", c do
+      {a, b} = editors(c)
+
+      # Known: an entry's rows stay where the first drag put them. What the page says it was
+      # drawn with is the order that it has again.
+      for place <- lists() -- [:item, :quote, :block] do
+        html = render(a)
+        move(a, place, 2, 0, html)
+        move(a, place, 0, 0, html)
+        agree([a, b], %{place => ~w(one two three)})
+      end
+    end
+
+    test "leaves the order a colleague has given the things when it types after a drag of its own", c do
+      {a, b} = editors(c)
+
+      for place <- [:cell, :block_picture, :picked] do
+        html = render(a)
+        move(a, place, 2, 0, html)
+        agree([b], %{place => ~w(three one two)})
+        move(b, place, 0, 2)
+        move(b, place, 1, 0)
+        agree([b], %{place => ~w(two one three)})
+        type_dragged(a, place, [2, 0, 1], {0, "by Ann"}, html)
+        agree([a, b], %{place => ["two", "by Ann", "three"]})
+      end
+    end
+
     # Known: an alt text for an entry's picture that is gone is nowhere. What is typed in a
     # block that is gone its page is asked for, which has no script here
     # (`gone_block_typing_test.exs`).

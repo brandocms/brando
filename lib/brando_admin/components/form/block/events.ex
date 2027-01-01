@@ -921,11 +921,11 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   # The entries of a selection, as a table's rows (`TableRows.settle/3`)
-  defp settle_selection(%{"drop_block_identifier_ids" => drop} = params, target, block) do
+  defp settle_selection(%{"drop_block_identifier_ids" => _drop} = params, target, block) do
     there = selected(block)
     now = Enum.map(there, &elem(&1, 0))
     shown = for {index, row} <- PostedList.rows(params, "block_identifiers"), do: {index, "#{row["identifier_id"]}"}
-    order = PostedList.order(shown, params["sort_block_identifier_ids"], drop, now)
+    order = PostedList.order(shown, {params, "sort_block_identifier_ids", "drop_block_identifier_ids"}, target, now)
     there = Map.new(there)
     rows = for {name, index} <- Enum.with_index(order), into: %{}, do: {"#{index}", there[name]}
     shown = Enum.map(shown, &elem(&1, 1))

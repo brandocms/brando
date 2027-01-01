@@ -30,6 +30,10 @@ export default (app) => ({
       forceFallback: true,
       onStart: (e) => detachFallback(e.item),
       onEnd: (e) => {
+        // A row dropped where it stood changed nothing. Sending it would put this
+        // browser's order over one that another editor has given the list meanwhile.
+        if (e.from === e.to && e.oldIndex === e.newIndex) return
+
         // A row without a sort input changes the form as a whole.
         if (this.sortableDispatchEvent && !sorted(e.item, this.el)) {
           this.el.closest('form').querySelector('input').dispatchEvent(new Event('input', { bubbles: true }))
