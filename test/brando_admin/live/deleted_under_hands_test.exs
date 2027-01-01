@@ -60,12 +60,12 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert shown_text(c.b, "one") == "<p>Bob writes</p>"
   end
 
-  test "its editor lets it go", c do
+  test "its editor discards it", c do
     type(c.b, "one", "<p>Bob writes</p>")
     await(fn -> shown_text(c.a, "one") == "<p>Bob writes</p>" end)
     blocks(c.a, event: "delete_block", uid: "one")
     await(fn -> has_element?(c.b, @notice) end)
-    c.b |> element("#{@notice} button", "Let it go") |> render_click()
+    c.b |> element("#{@notice} button", "Discard") |> render_click()
     refute has_element?(c.b, "[data-testid=draft-notice]")
     refute there?(c.b, "one")
   end

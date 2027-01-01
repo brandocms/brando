@@ -391,7 +391,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           {gettext("Put it back")}
         </button>
         <.look_at :if={@offer} target={@target} class="btn">{gettext("Have a look")}</.look_at>
-        <.let_go target={@target}>{gettext("Let it go")}</.let_go>
+        <.let_go target={@target}>{gettext("Discard")}</.let_go>
       </div>
     </div>
     """
