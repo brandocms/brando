@@ -93,11 +93,11 @@ not deploy application code or service credentials.
    it back. The record of a one-to-one subform is always the saved one. A new entry
    that needs such a value, as an image needs its `path`, is refused; images
    come over as media dependencies instead.
-   What isn't in the bundle because its Blueprint redacts it is listed in the review
-   as **Not imported**, for a superuser too. An entry that is updated keeps its own, and
-   so does a row that is a saved one, as above, or that no form shows and has the same
-   in its other attributes. A new entry and a new row start without it, and are refused
-   if they need it. A value that an older bundle has is not written. A module put in the trash since
+   What a Blueprint redacts isn't in the bundle, and the review lists it as **Not
+   imported**, for a superuser too. An entry that is updated keeps its own values. So do
+   its saved rows, which are told as above, or by all their other attributes when no form
+   shows them. A new entry and a new row start without the values, and are refused if they
+   need one. A value that an older bundle has is not written. A module put in the trash since
    the review refuses the import, naming the entry, the block and the module:
    restore the module from the trash, then review the import again. A preview
    that maps a module in the trash names it as a problem to whoever may read
