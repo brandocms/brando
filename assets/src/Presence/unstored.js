@@ -31,8 +31,13 @@ const sameRows = (a, b) => a.length === b.length &&
 
 const withoutPlaces = name => name.replace(/\[\d+\]/g, '[]')
 
-// A block that has moved, or a row that is saved, has other ids than it had
-const sameInBlock = (a, b) => !!a.items && !!b.items && withoutPlaces(a.name) === withoutPlaces(b.name) && sameItems(a.items, b.items)
+// Whether two elements are of the same input in a block: of two, only the names of their
+// rows can tell. A block that has moved has no ids, and a row that is saved has more.
+const LASTING = ['id', 'uid', 'sync_uid']
+const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
+  NAMES.some(name => a[name] && a[name] === b[name])
+const sameInBlock = (a, b) => !!a.items && a.items.length === b.items?.length &&
+  withoutPlaces(a.name) === withoutPlaces(b.name) && a.items.every((item, i) => sameItem(item, b.items[i]))
 
 // The keys of the rows an input is in, from the outside in, but for the `own`
 // innermost ones. Null when one of them has no key (`data-row-key`).
