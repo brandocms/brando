@@ -489,6 +489,34 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     assert Enum.map(objects, & &1.creator_id) == [c.current_user.id, c.current_user.id]
   end
 
+  # A name is what a site's own code says, and two that are stored can have the same one
+  for stored <- [[], [0, 1, 2, 3]] do
+    @tag album: "abcd", stored: stored
+    test "pictures whose names are alike, or are no IDs, are shown and have their texts (stored: #{inspect(stored)})",
+         c do
+      [%{block: %{refs: [%{gallery: %{gallery_objects: objects}}]}}] = saved(c)
+
+      for {object, uid} <- Enum.zip(objects, ["same", "same", "hero.jpg", "a/b [c]"]),
+          do: Repo.update!(Ecto.Changeset.change(object, uid: uid))
+
+      {a, b} = editors(c)
+
+      ids =
+        a
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("#block-#{c.uid} .gallery-object, #block-#{c.uid} .gallery-object [id]")
+        |> LazyHTML.attribute("id")
+
+      assert ids != [] and ids == Enum.uniq(ids)
+      assert Enum.reject(ids, &(&1 =~ ~r/^[\w-]+$/)) == []
+      for index <- 0..3, do: change(a, c, {:title, index, "Title #{index}"})
+      expected = [a: "Title 0", b: "Title 1", c: "Title 2", d: "Title 3"]
+      for view <- [a, b], do: await(fn -> shown(view, c) == expected end)
+      ends_with(c, a, expected)
+    end
+  end
+
   # Whoever has the page open and does nothing
   @tag album: "ab"
   test "a saved picture is the same one once its image or its video is processed", c do
