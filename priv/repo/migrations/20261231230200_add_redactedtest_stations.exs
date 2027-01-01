@@ -40,6 +40,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
 
     create table(:redactedtest_towers) do
       add :title, :text
+      add :masts, :jsonb
     end
 
     create table(:redactedtest_floors) do

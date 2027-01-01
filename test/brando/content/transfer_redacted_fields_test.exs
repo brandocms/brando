@@ -3,15 +3,15 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   # leaves it as it is, in the entry and in its rows.
   use Brando.ConnCase, async: true
 
-  alias Brando.Content.{Block, Ref}
+  alias Brando.Content.Block
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.{Archive, EntryCodec, Labels, Receipt}
   alias Brando.Factory
-  alias Brando.RedactedTransferTest.{Door, Floor, Hinge, Keeper, Link, Stamp, Station, Tower, Vault}
+  alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.RedactedTransferTest.{Door, Floor, Hinge, Keeper, Link, Mast, Stamp, Station, Tower, Vault}
   alias Brando.Repo
   alias Brando.Test.Users
   alias Brando.Villain.Blocks.TextBlock
-  alias BrandoAdmin.Components.Form.LockedFields
 
   @values ~w(station-code relay-pass front-key back-key front-pin keeper-phone stamp-seal ink-pass)
 
@@ -34,14 +34,14 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     %{station: station, editor: editor, superuser: Users.insert_user(role: :superuser)}
   end
 
-  defp exported(%{id: id}, user) do
-    assert {:ok, exported} = Transfer.export([%{schema: Station, id: id}], user, media: false)
+  defp exported(%schema{id: id}, user) do
+    assert {:ok, exported} = Transfer.export([%{schema: schema, id: id}], user, media: false)
     exported
   end
 
-  # A bundle of `station`, its data changed by `fun`
-  defp bundle(station, user, fun) do
-    exported = exported(station, user)
+  # A bundle of `entry`, its data changed by `fun`
+  defp bundle(entry, user, fun) do
+    exported = exported(entry, user)
     edited = update_in(exported.bundle, ["entries", Access.at(0), "data"], fun)
     assert {:ok, binary} = Archive.export(edited, exported.files)
     assert {:ok, archive} = Transfer.read(binary)
@@ -245,7 +245,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
       assert {:error, _} = Transfer.restore(receipt.id, user)
       Door |> Repo.get!(back.id) |> Ecto.Changeset.change(key: "back-key") |> Repo.update!()
 
-      assert {:ok, _} = Transfer.restore(receipt.id, user)
+      assert {:ok, %{before: nil}} = Transfer.restore(receipt.id, user)
       assert %{code: "station-code", doors: [front, back, side], stamps: [stamp]} = now = saved(station)
       assert {"front-key", "back-key", nil} = {front.key, back.key, side.key}
       assert [%{pin: "front-pin"}] = front.hinges
@@ -315,31 +315,71 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     assert %{code: "another-code"} = saved(station)
   end
 
-  # Nothing says of those that they are the stored ones
-  test "a row with blocks, or with data that says its type, is another one" do
-    text = %TextBlock{type: "text", data: %TextBlock.Data{text: "<p>One</p>"}}
-    ref = %Ref{name: "body", data: text}
-    blocks = [struct!(Floor.Blocks, block: %Block{uid: "one", type: :module, refs: [ref]})]
+  defp floors(%Tower{id: id}) do
+    floors = (Tower |> Repo.get!(id) |> Repo.preload(floors: [entry_blocks: [block: :refs]])).floors
 
-    data = %{"type" => "text", "data" => %{"text" => "<p>One</p>"}}
-    block = %{"uid" => "new", "type" => "module", "refs" => [%{"name" => "body", "data" => data}]}
+    for floor <- Enum.sort_by(floors, & &1.label) do
+      texts = for %{block: %{refs: [ref]}} <- floor.entry_blocks, do: ref.data.data.text
+      {floor.label, floor.alarm, floor.plan && floor.plan.data.text, texts}
+    end
+  end
 
-    tower = %Tower{
-      floors: [
-        %Floor{id: 1, label: "One", entry_blocks: blocks},
-        %Floor{id: 2, label: "Two", entry_blocks: [], plan: text},
-        %Floor{id: 3, label: "Three", entry_blocks: []}
-      ]
-    }
+  # An import doesn't write the blocks of a row
+  test "a row with blocks of its own keeps them, and what is redacted", %{superuser: user} do
+    module =
+      Fixtures.module!(user, "Text", "{% ref refs.body %}", refs: [Fixtures.ref("body", %{type: "text", data: %{}})])
 
-    rows = [
-      %{"label" => "One", "entry_blocks" => [%{"block" => block, "sequence" => 0}], "plan" => nil},
-      %{"label" => "Two", "entry_blocks" => [], "plan" => data},
-      %{"label" => "Three", "entry_blocks" => [], "plan" => nil}
-    ]
+    text = %{"type" => "text", "data" => %{"text" => "<p>One</p>"}}
+    refs = [%{"uid" => "floor-ref", "name" => "body", "data" => text}]
+    params = %{"uid" => "floor", "type" => "module", "module_id" => module.id, "refs" => refs}
+    params = Map.put(params, "source", to_string(Floor.Blocks))
+    block = %Block{} |> Block.recursive_block_changeset(params, user) |> Repo.insert!()
+    blocks = [struct!(Floor.Blocks, block_id: block.id, sequence: 0)]
+    floors = [%Floor{label: "One", alarm: "A1", entry_blocks: blocks}, %Floor{label: "Two", alarm: "A2"}]
+    tower = Repo.insert!(%Tower{title: "Tower", floors: floors})
+    assert [{"One", "A1", nil, ["<p>One</p>"]}, {"Two", "A2", nil, []}] = before = floors(tower)
 
-    assert %{"floors" => floors} = LockedFields.identify_rows(%{"floors" => rows}, Tower, tower, true)
-    assert Enum.map(floors, & &1["id"]) == [nil, nil, 3]
+    bundle = bundle(tower, user, &attributes(&1, %{"title" => "Renamed"}))
+    import_bundle(bundle, %{"mode" => "update", "id" => tower.id}, user)
+    assert Repo.get!(Tower, tower.id).title == "Renamed"
+    assert floors(tower) == before
+  end
+
+  # Nothing says that it is the stored one
+  test "a row with data that says its type is made anew, and put back by a recovery", %{superuser: user} do
+    plan = %TextBlock{type: "text", data: %TextBlock.Data{text: "<p>Plan</p>"}}
+    floors = [%Floor{label: "One", alarm: "A1", plan: plan}, %Floor{label: "Two", alarm: "A2"}]
+    tower = Repo.insert!(%Tower{title: "Tower", floors: floors})
+    before = floors(tower)
+    bundle = bundle(tower, user, &attributes(&1, %{"title" => "Renamed"}))
+    target = %{"mode" => "update", "id" => tower.id}
+    assert [{:floors, _, :alarm}] = bundle |> plan(target, user) |> lost()
+
+    receipt = import_bundle(bundle, target, user)
+    assert [{"One", nil, "<p>Plan</p>", []}, {"Two", "A2", nil, []}] = floors(tower)
+    assert {:ok, _} = Transfer.restore(receipt.id, user)
+    assert floors(tower) == before
+  end
+
+  test "a password that is put in a row's map after an import refuses its recovery", %{superuser: user} do
+    tower = Repo.insert!(%Tower{title: "Tower", masts: [%Mast{label: "One", settings: %{"host" => "a"}}]})
+    bundle = bundle(tower, user, &attributes(&1, %{"title" => "Renamed"}))
+    receipt = import_bundle(bundle, %{"mode" => "update", "id" => tower.id}, user)
+
+    %{masts: [mast]} = tower = Repo.get!(Tower, tower.id)
+    mast = %{mast | settings: %{"host" => "a", "smtp_password" => "S"}}
+    tower |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:masts, [Map.from_struct(mast)]) |> Repo.update!()
+
+    assert {:error, _} = Transfer.restore(receipt.id, user)
+    assert %{masts: [%{settings: %{"smtp_password" => "S"}}]} = Repo.get!(Tower, tower.id)
+  end
+
+  test "of two with one password, the one that goes is named", %{station: station, superuser: user} do
+    relays = for host <- ~w(one two), do: %{"host" => host, "relay_password" => "R"}
+    station |> saved() |> Ecto.Changeset.change(settings: %{"relays" => relays}) |> Repo.update!()
+    bundle = bundle(station, user, &attributes(&1, %{"settings" => %{"relays" => [%{"host" => "two"}]}}))
+    lost = bundle |> plan(%{"mode" => "update", "id" => station.id}, user) |> lost()
+    assert [{:settings, nil, {"relays", nil, "relay_password"}}] == for({:settings, _, _} = field <- lost, do: field)
   end
 
   test "a bundle can only name what the Blueprint redacts", %{station: station, superuser: user} do

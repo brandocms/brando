@@ -86,7 +86,8 @@ not deploy application code or service credentials.
    input's `default:` or a slug generated from its source fills it. The same goes
    for a locked input in a subform's row. A bundle has no ids for its rows, so a
    row is a saved one when it has the same in everything that the import writes,
-   wherever it stands; of several alike, each is used once, in order. Any other is
+   wherever it stands: nothing in it may have changed, also what a site's own changeset
+   puts there. Of several alike, each is used once, in order. Any other is
    a new row. When a saved row is in none of the bundle's, the review names what it
    has in its locked inputs under **Review fields & content** ("Quotes, row 2 ›
    Credit"), but for a default that a new row has too, and the import takes it out

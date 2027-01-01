@@ -37,7 +37,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   alias Brando.Blueprint.Forms.Form
   alias Brando.Blueprint.Forms.Subform
   alias Brando.Blueprint.Sensitive
-  alias Brando.Content.Transfer.EntryCodec
+  alias Brando.Content.Transfer.{Catalog, EntryCodec}
   alias Brando.HTML.Tree
   alias Brando.Trait.Creator
   alias BrandoAdmin.Components.Form.SlugHook
@@ -271,11 +271,12 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # The fields that the params of rows have: each with its type, or with the fields in it
   # for a gallery, a record or a list of them. The order of a list tells, and not its numbers.
   # Data that is cast by the type it says it has can't be told from the stored one, and is
-  # another (`:anew`). So is a block, which a bundle has under a new uid.
+  # another (`:anew`). An import doesn't write the blocks of a row.
   defp fields_in(rows, related) do
     # A record that isn't there is an empty text
     rows = Enum.filter(rows, &is_map/1)
-    keys = related.__schema__(:fields) ++ related.__schema__(:associations)
+    blocks = for %{association: association} <- Catalog.fields(related), do: association
+    keys = related.__schema__(:fields) ++ (related.__schema__(:associations) -- blocks)
     names = rows |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
 
     for name <- names, key = Enum.find(keys, &(to_string(&1) == name)) do

@@ -250,6 +250,93 @@ defmodule Brando.RedactedTransferTest.Stamp do
   end
 end
 
+# One whose rows have blocks of their own and data of one type or another. Its masts have
+# nothing redacted, and `settings`, a map.
+defmodule Brando.RedactedTransferTest.Tower do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Tower",
+    singular: "tower",
+    plural: "towers",
+    gettext_module: Brando.Gettext
+
+  table "redactedtest_towers"
+  authorization(key: "brando.redacted_transfer_test.tower")
+
+  identifier "{{ entry.title }}"
+
+  attributes do
+    attribute :title, :string
+  end
+
+  relations do
+    relation :floors, :has_many,
+      module: Brando.RedactedTransferTest.Floor,
+      on_replace: :delete,
+      cast: true
+
+    relation :masts, :embeds_many,
+      module: Brando.RedactedTransferTest.Mast,
+      on_replace: :delete
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Floor do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Floor",
+    singular: "floor",
+    plural: "floors",
+    gettext_module: Brando.Gettext
+
+  table "redactedtest_floors"
+  trait Brando.Trait.Blocks
+  trait :cast_polymorphic_embeds
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :label, :string
+    attribute :alarm, :string, redact: true
+
+    attribute :plan, PolymorphicEmbed,
+      types: [text: Brando.Villain.Blocks.TextBlock],
+      type_field_name: :type,
+      on_type_not_found: :raise,
+      on_replace: :update
+  end
+
+  relations do
+    relation :blocks, :has_many, module: :blocks
+    relation :tower, :belongs_to, module: Brando.RedactedTransferTest.Tower
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Mast do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Mast",
+    singular: "mast",
+    plural: "masts",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :label, :string
+    attribute :settings, :map
+  end
+end
+
 defmodule Brando.RedactedTransferTest do
   @moduledoc false
   use BrandoAdmin, :context
@@ -257,7 +344,20 @@ defmodule Brando.RedactedTransferTest do
 
   import Ecto.Query
 
-  alias Brando.RedactedTransferTest.{Station, Vault}
+  alias Brando.RedactedTransferTest.{Station, Tower, Vault}
+
+  query :single, Tower, do: fn query -> from(q in query) end
+
+  matches Tower do
+    fn
+      {:id, id}, query -> from t in query, where: t.id == ^id
+    end
+  end
+
+  query :list, Tower, do: fn query -> from(q in query) end
+
+  mutation :create, Tower
+  mutation :update, Tower
 
   query :single, Vault, do: fn query -> from(q in query) end
 
@@ -284,65 +384,4 @@ defmodule Brando.RedactedTransferTest do
 
   mutation :create, Station
   mutation :update, Station
-end
-
-# One whose rows have blocks of their own and data of one type or another
-defmodule Brando.RedactedTransferTest.Tower do
-  @moduledoc false
-  use Brando.Blueprint,
-    application: "Brando",
-    domain: "RedactedTransferTest",
-    schema: "Tower",
-    singular: "tower",
-    plural: "towers",
-    gettext_module: Brando.Gettext
-
-  table "redactedtest_towers"
-
-  identifier false
-  persist_identifier false
-
-  attributes do
-    attribute :title, :string
-  end
-
-  relations do
-    relation :floors, :has_many,
-      module: Brando.RedactedTransferTest.Floor,
-      on_replace: :delete,
-      cast: true
-  end
-end
-
-defmodule Brando.RedactedTransferTest.Floor do
-  @moduledoc false
-  use Brando.Blueprint,
-    application: "Brando",
-    domain: "RedactedTransferTest",
-    schema: "Floor",
-    singular: "floor",
-    plural: "floors",
-    gettext_module: Brando.Gettext
-
-  table "redactedtest_floors"
-  trait Brando.Trait.Blocks
-
-  identifier false
-  persist_identifier false
-
-  attributes do
-    attribute :label, :string
-    attribute :alarm, :string, redact: true
-
-    attribute :plan, PolymorphicEmbed,
-      types: [text: Brando.Villain.Blocks.TextBlock],
-      type_field_name: :type,
-      on_type_not_found: :raise,
-      on_replace: :update
-  end
-
-  relations do
-    relation :blocks, :has_many, module: :blocks
-    relation :tower, :belongs_to, module: Brando.RedactedTransferTest.Tower
-  end
 end
