@@ -1,5 +1,5 @@
 import { test, expect } from '../test-support/setupAuth'
-import { syncLV } from '../utils'
+import { caretTo, syncLV } from '../utils'
 import { serverLatency } from '../test-support/latency'
 
 // The command palette (⌘K, Ctrl+K elsewhere): BrandoAdmin.CommandPaletteLive
@@ -49,7 +49,7 @@ test('opens with the shortcut inside the entry editor and gives focus back on es
   // Typing in a field is left alone until the keys are pressed
   const title = page.locator('input[name$="[title]"]').first()
   await title.click()
-  await title.press('End')
+  await title.press(caretTo.lineEnd)
   await title.pressSequentially(' k')
   await expect(title).toHaveValue('Palette focus k')
   await expect(palette(page)).toBeHidden()
