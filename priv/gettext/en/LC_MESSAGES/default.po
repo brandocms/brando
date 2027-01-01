@@ -4142,11 +4142,6 @@ msgstr ""
 msgid "Before → applied (%{version})"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Begin afresh"
-msgstr ""
-
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "Behavior"
@@ -6368,9 +6363,20 @@ msgstr ""
 msgid "Continue"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgctxt "offer of unsaved work"
+msgid "Continue"
+msgstr ""
+
 #: lib/brando_admin/components/entry_review.ex
 #, elixir-autogen, elixir-format
 msgid "Continue editing"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Continue without"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -10487,16 +10493,6 @@ msgstr ""
 #: lib/brando_web/controllers/error_html/406.html.heex
 #, elixir-autogen, elixir-format
 msgid "Go back <a href=\"/\">to the main page</a>"
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Go on with it"
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Go on without"
 msgstr ""
 
 #: lib/brando_admin/components/shortcut_sheet.ex
@@ -21558,6 +21554,11 @@ msgstr ""
 msgid "Start from a template"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Start over"
+msgstr ""
+
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "Start this %{type}"
@@ -27423,16 +27424,6 @@ msgstr ""
 msgid "You get this because an administrator added you to a notification route. Choose a daily or weekly summary instead in your profile."
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "You have begun on a new %{type}"
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "You have begun on a new %{type}: “%{title}”"
-msgstr ""
-
 #: lib/brando/uploads/store.ex
 #, elixir-autogen, elixir-format
 msgid "You have selected an unacceptable file type"
@@ -27677,6 +27668,16 @@ msgstr[1] ""
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Yours"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "You’ve started a new %{type}"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "You’ve started a new %{type}: “%{title}”"
 msgstr ""
 
 #: lib/brando_admin/components/form/image_drawer.ex

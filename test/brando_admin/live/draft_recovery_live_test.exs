@@ -119,10 +119,10 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
       view = come_back(conn, view)
       notice = view |> element("[data-testid=draft-notice]") |> render()
-      assert notice =~ "You have begun on a new page: “Autumn campaign”"
+      assert notice =~ "You’ve started a new page: “Autumn campaign”"
       assert notice =~ ~r/It is from (to|yester)day at \d\d:\d\d, and isn’t saved\./
 
-      view |> element("[data-testid=draft-notice] button", "Go on with it") |> render_click()
+      view |> element("[data-testid=draft-notice] button", "Continue") |> render_click()
       flush_all()
       render(view)
       assert {field(view, "title"), field(view, "uri")} == {"Autumn campaign", "autumn-campaign"}

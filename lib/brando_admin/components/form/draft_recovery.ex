@@ -350,13 +350,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           phx-value-id={@offer.id}
           phx-target={@target}
         >
-          {gettext("Go on with it")}
+          {pgettext("offer of unsaved work", "Continue")}
         </button>
         <.look_at target={@target} class={if @state[:new_type] && @one?, do: "btn", else: "btn btn--primary"}>
           {gettext("Have a look")}
         </.look_at>
         <.let_go target={@target}>
-          {if @state[:new_type], do: gettext("Begin afresh"), else: gettext("Go on without")}
+          {if @state[:new_type], do: gettext("Start over"), else: gettext("Continue without")}
         </.let_go>
       </div>
     </div>
@@ -401,8 +401,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   defp taken_out_by(%{name: nil}), do: gettext("The block you were writing in was deleted")
   defp taken_out_by(%{name: name}), do: gettext("%{name} deleted the block you were writing in", name: name)
 
-  defp begun(type, nil), do: gettext("You have begun on a new %{type}", type: type)
-  defp begun(type, title), do: gettext("You have begun on a new %{type}: “%{title}”", type: type, title: title)
+  defp begun(type, nil), do: gettext("You’ve started a new %{type}", type: type)
+  defp begun(type, title), do: gettext("You’ve started a new %{type}: “%{title}”", type: type, title: title)
 
   attr :target, :any, required: true
   attr :class, :string, default: "btn btn--primary"

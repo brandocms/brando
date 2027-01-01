@@ -316,11 +316,11 @@ makes your changes in the editor again and leaves everything else as it is now.
 For changes you made in a [working copy](#working-copies) it opens the page of that
 copy. Text you typed in a revision that was open as a working copy, and that isn't any
 more, says which version it was typed in: restoring puts it in the entry itself.
-**Go on without** closes the prompt; the copies stay under
+**Continue without** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
-another tab or for a colleague isn't offered: it is in that form already. What you have
-begun on of a new entry is offered when you create another: **Go on with it** puts it
-right in the form.
+another tab or for a colleague isn't offered: it is in that form already. A new
+entry you have started on is offered when you create another: **Continue** puts it right
+in the form, and **Start over** leaves you an empty one.
 
 **When a colleague deletes the block you are writing in**, a line over the form says who
 did it. **Put it back** brings the block back with what you had written, for everybody,
