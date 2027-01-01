@@ -42,6 +42,8 @@ test.describe('A page that is back from a server that stopped', () => {
       enter: async page => {
         await page.locator('[data-tiptap-type="block"] .tiptap-activate').first().click()
         await expect(page.locator('[data-tiptap-type="block"] [contenteditable=true]').first()).toBeFocused()
+        // The editor puts the caret where it was clicked in the next frame
+        await page.evaluate(() => new Promise(requestAnimationFrame))
       },
     },
     'a variable of a block': { open: openPage, of: page => page.getByLabel('Headline', { exact: true }) },
@@ -65,8 +67,9 @@ test.describe('A page that is back from a server that stopped', () => {
     for (const page of pages) await dropConnection(page)
     await post(pages[0], '/e2e/drafts/stop-session', entry)
   }
+  // Within the 30s after which LiveView loads a page anew for a push that had no answer
   const start = async (...pages) => {
-    for (const page of pages) await page.clock.runFor(30000)
+    for (const page of pages) await page.clock.runFor(15000)
     for (const page of pages) await restoreConnection(page)
   }
 
