@@ -3159,7 +3159,7 @@ defmodule Brando.Content.Proposals do
           do: (acc -> Map.merge(acc, fields))
 
     entry = entries |> Map.fetch!(target) |> EntryFields.preload(Map.keys(fields))
-    params = EntryFields.params(schema, fields)
+    params = EntryFields.params(schema, fields, entry)
     # So has a row that is added
     params = if by_superuser?(proposal), do: params, else: LockedFields.hold_rows(params, schema, nil, entry, added: true)
     schema.changeset(entry, params, user, nil, [])

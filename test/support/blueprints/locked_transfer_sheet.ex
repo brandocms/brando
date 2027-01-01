@@ -1,6 +1,7 @@
 # A content type to import whose rows are records of their own, with inputs that
 # are locked for anyone but a superuser (TransferLockedFieldsTest): in its items `cover`,
 # the gallery `plans` and `minutes`, which may not be shown, and in its one author `phone`.
+# Its people are a list of pages, each with a locked `credit` (Proposals.LockedFieldsTest).
 defmodule Brando.LockedTransferTest.Sheet do
   @moduledoc false
   use Brando.Blueprint,
@@ -33,6 +34,14 @@ defmodule Brando.LockedTransferTest.Sheet do
       module: Brando.LockedTransferTest.Author,
       on_replace: :delete,
       cast: true
+
+    relation :people, :has_many,
+      module: Brando.LockedTransferTest.Person,
+      on_replace: :delete,
+      preload_order: [asc: :sequence],
+      cast: true,
+      sort_param: :sort_people_ids,
+      drop_param: :drop_people_ids
   end
 
   listings do
@@ -64,6 +73,12 @@ defmodule Brando.LockedTransferTest.Sheet do
 
             input :name, :text
             input :phone, :phone, disabled: :unless_superuser
+          end
+
+          inputs_for :people do
+            cardinality :many
+
+            input :credit, :text, readonly: :unless_superuser, default: "Desk"
           end
         end
       end
@@ -125,6 +140,32 @@ defmodule Brando.LockedTransferTest.Author do
 
   relations do
     relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
+  end
+end
+
+defmodule Brando.LockedTransferTest.Person do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "LockedTransferTest",
+    schema: "Person",
+    singular: "person",
+    plural: "people",
+    gettext_module: Brando.Gettext
+
+  table "lockedtest_people"
+  trait :sequenced
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :credit, :string
+  end
+
+  relations do
+    relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
+    relation :page, :belongs_to, module: Brando.Pages.Page
   end
 end
 

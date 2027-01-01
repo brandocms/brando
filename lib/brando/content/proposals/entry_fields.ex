@@ -6,7 +6,7 @@ defmodule Brando.Content.Proposals.EntryFields do
   case's categories, rows of `ProjectCategory` pointing at a `Category` — set
   as the related records' ids, or an `:entries` relation, set as entries
   (`{:entry, schema, id}`) and saved through their identifiers. Either list
-  is replaced as a whole, in the order given.
+  is given as a whole, in its order.
 
   `display/3` and `current/2` read a list for someone: under an admin scope,
   a record that scope may not read keeps its place without its title.
@@ -134,27 +134,55 @@ defmodule Brando.Content.Proposals.EntryFields do
 
   @doc """
   Changeset params for `fields`: media as their ids, lists as the rows of
-  their join schema.
+  their join schema. A row that points at what a row of `entry` points at is that
+  row, each used once, in order, and keeps what else it has, as in the form.
   """
-  @spec params(module(), map()) :: map()
-  def params(schema, fields) do
+  @spec params(module(), map(), struct() | nil) :: map()
+  def params(schema, fields, entry \\ nil) do
     lists = lists(schema)
 
     Map.new(fields, fn {name, value} ->
       case {Map.get(lists, name), value} do
-        {nil, {kind, id}} when kind in [:image, :video, :file] -> {name, id}
-        {nil, value} -> {name, value}
-        {{:join, key, _related, join}, ids} -> {name, rows(join, Enum.map(ids, &%{to_string(key) => &1}))}
-        {{:entries, join}, entries} -> {name, rows(join, Enum.map(entries, &%{"identifier_id" => identifier_id(&1)}))}
+        {nil, {kind, id}} when kind in [:image, :video, :file] ->
+          {name, id}
+
+        {nil, value} ->
+          {name, value}
+
+        {{:join, key, _related, join}, ids} ->
+          {name, rows(join, key, ids, stored(entry, name))}
+
+        {{:entries, join}, ids} ->
+          {name, rows(join, :identifier_id, Enum.map(ids, &identifier_id/1), stored(entry, name))}
       end
     end)
   end
 
-  defp rows(join, rows) do
-    if :sequence in join.__schema__(:fields),
-      do: rows |> Enum.with_index() |> Enum.map(fn {row, index} -> Map.put(row, "sequence", index) end),
-      else: rows
+  defp stored(nil, _name), do: []
+
+  defp stored(entry, name),
+    do: with(rows when not is_list(rows) <- Map.get(entry, String.to_existing_atom(name)), do: [])
+
+  defp rows(join, key, ids, stored) do
+    sequenced? = :sequence in join.__schema__(:fields)
+
+    {rows, _left} =
+      ids
+      |> Enum.with_index()
+      |> Enum.map_reduce(stored, fn {id, index}, left ->
+        row = if sequenced?, do: %{to_string(key) => id, "sequence" => index}, else: %{to_string(key) => id}
+
+        case Enum.find(left, &(Map.get(&1, key) == id)) do
+          nil -> {row, left}
+          stored -> {Map.merge(row, primary_key(join, stored)), List.delete(left, stored)}
+        end
+      end)
+
+    rows
   end
+
+  defp primary_key(join, row),
+    do: for(key <- join.__schema__(:primary_key), into: %{}, do: {to_string(key), Map.get(row, key)})
 
   defp identifier_id({:entry, schema, id}) do
     {:ok, identifier} = Content.get_identifier(schema, %{id: id})

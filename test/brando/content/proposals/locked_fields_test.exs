@@ -14,13 +14,15 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
   alias Brando.Content.Proposals.{Codec, CreateEntry, SetFields, Tools, Translate}
   alias Brando.Factory
   alias Brando.LockedProposalTest.{Note, Quote}
+  alias Brando.LockedTransferTest.{Person, Sheet}
   alias Brando.SyncLockedTest.Article
   alias Brando.Test.Users
 
   @group ~w(brando.admin.access brando.locked_proposal_test.note.create brando.locked_proposal_test.note.read
             brando.locked_proposal_test.note.update brando.locked_proposal_test.note.publish
             brando.sync_locked_test.article.create brando.sync_locked_test.article.read
-            brando.sync_locked_test.article.update)
+            brando.sync_locked_test.article.update brando.locked_transfer_test.sheet.read
+            brando.locked_transfer_test.sheet.update)
 
   defp editor(:legacy), do: Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
 
@@ -95,6 +97,8 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
     refute Boundary.superuser?(user)
     user
   end
+
+  defp people(%{id: id}), do: (Sheet |> Repo.get!(id) |> Repo.preload(:people)).people
 
   defp codes(proposal), do: Enum.map(proposal.problems, & &1.code)
   defp messages(proposal), do: Enum.map(proposal.problems, & &1.message)
@@ -253,6 +257,28 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
         ops = [%CreateEntry{schema: Note, ref: "new", fields: %{title: "New", quotes: [%{text: "New", credit: "Own"}]}}]
         assert {:ok, proposal} = Proposals.prepare(ops, user)
         assert messages(proposal) == ["quotes.credit cannot be changed by a proposal."]
+      end
+
+      # A proposal names the pages alone. In the form the others stay as they are too.
+      test "a person that a proposal adds to a list leaves the others as they are", c do
+        [one, two, three] = for _ <- 1..3, do: Factory.insert(:page).id
+        people = for {id, n} <- Enum.with_index([one, two, one]), do: %Person{page_id: id, credit: "#{n}", sequence: n}
+
+        for {user, credit} <- [{editor(unquote(mode)), "Desk"}, {c.superuser, nil}] do
+          %{people: [first, second, again]} = sheet = Repo.insert!(%Sheet{title: "Sheet", people: people})
+          ops = [%SetFields{target: {Sheet, sheet.id}, fields: %{people: [two, three, one]}}]
+          assert {:ok, %{problems: []} = proposal} = Proposals.propose(ops, user)
+          assert {:ok, _} = approve_and_apply(proposal, user)
+
+          assert [kept, added, moved] = people(sheet)
+          assert {kept.id, kept.page_id, kept.credit} == {second.id, two, "1"}
+          assert {added.page_id, added.credit} == {three, credit}
+          assert {moved.id, moved.page_id, moved.credit} == {first.id, one, "0"}
+
+          assert {:ok, _} = Proposals.undo(proposal.id, user)
+          assert for(row <- people(sheet), do: {row.page_id, row.credit}) == [{one, "0"}, {two, "1"}, {one, "2"}]
+          assert again.credit == "2"
+        end
       end
 
       # One that shows for another text only, and one that is a list
