@@ -91,6 +91,11 @@ msgstr "%{entry} ble kilden til synkroniserte oversettelser etter importen, og e
 msgid "%{entry} became the source of synchronized translations after this import. Make them independent, or make one of them the source, before recovering."
 msgstr "%{entry} ble kilden til synkroniserte oversettelser etter importen. Gjør dem selvstendige, eller gjør en av dem til kilde, før gjenoppretting."
 
+#: lib/brando/content/transfer/labels.ex
+#, elixir-autogen, elixir-format
+msgid "%{list}, row %{number} › %{input}"
+msgstr "%{list}, rad %{number} › %{input}"
+
 #: lib/brando/content/transfer/entries.ex
 #, elixir-autogen, elixir-format
 msgid "%{value1} is already in use. Update the matching entry or choose another value."
@@ -1175,6 +1180,11 @@ msgstr "Ikke importert: i «%{entry}» bruker %{block} modulen «%{module}», so
 #, elixir-autogen, elixir-format
 msgid "Not recorded"
 msgstr "Ikke registrert"
+
+#: lib/brando/content/transfer/entries.ex
+#, elixir-autogen, elixir-format
+msgid "Not shown"
+msgstr "Vises ikke"
 
 #: lib/brando_admin/live/sites/content_transfer_live.ex
 #, elixir-autogen, elixir-format

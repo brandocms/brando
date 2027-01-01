@@ -265,7 +265,7 @@ msgstr ""
 
 #: lib/brando/content/proposals.ex
 #, elixir-autogen, elixir-format
-msgid "A proposal cannot change %{name}."
+msgid "A proposal cannot change %{name}. Prepare it again without that text."
 msgstr ""
 
 #: lib/brando/content/proposals/codec.ex

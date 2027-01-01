@@ -19,7 +19,7 @@ defmodule BrandoAdmin.Components.Form.TranslationFillTest do
         form: Phoenix.Component.to_form(Changeset.change(article))
       }
 
-      %{fillable: TranslationFill.fillable(assigns)}
+      %{fillable: TranslationFill.fillable(assigns), assigns: assigns}
     end
 
     test "an address is not filled: it stays the editor's", %{fillable: fillable} do
@@ -42,6 +42,18 @@ defmodule BrandoAdmin.Components.Form.TranslationFillTest do
       refute fillable.("language", {:field, "language"})
       refute fillable.("items/gone/label", {:row, "items", "gone", "label"})
       refute fillable.("notes/s1/refs/body/text", {:block, "b1", "m1", ["refs", "body", "text"]})
+    end
+
+    test "nor is one that is locked for this editor in a row", %{assigns: assigns} do
+      for {role, link?} <- [editor: false, superuser: true] do
+        user = %Brando.Users.User{role: role}
+
+        fillable =
+          TranslationFill.fillable(%{assigns | form_blueprint: Article.__form__(:superuser_rows), current_user: user})
+
+        assert fillable.("items/i1/label", {:row, "items", "i1", "label"})
+        assert fillable.("items/i1/link", {:row, "items", "i1", "link"}) == link?
+      end
     end
   end
 

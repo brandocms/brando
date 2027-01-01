@@ -175,8 +175,8 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
     * a gallery's per-image texts, which are translated in the block
     * an address (a link's `url`, `address?/2`), which is not sent to the
       model and stays the editor's
-    * a field or a subform's row locked for this editor (`LockedFields`:
-      read-only, or in a fieldset only superusers may change)
+    * a field, a subform or an input in its rows locked for this editor
+      (`LockedFields`: read-only, or in a fieldset only superusers may change)
     * a field or a row's field the form has no input for, or hides
       (`hidden:`, `show_if:`): a text put there would not reach the browser
       and would be lost at its next `validate`. The Meta drawer's title and
@@ -191,7 +191,8 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
 
   defp fillable(%{schema: schema, form_blueprint: blueprint, current_user: user} = assigns, context) do
     rows = index_rows(context.rows, assigns[:translation])
-    locked = schema |> LockedFields.keys(blueprint, BrandoAdmin.Authorization.superuser?(user)) |> Enum.map(&to_string/1)
+    superuser? = BrandoAdmin.Authorization.superuser?(user)
+    locked = schema |> LockedFields.keys(blueprint, superuser?) |> Enum.map(&to_string/1)
     inputs = top_inputs(blueprint)
     meta = meta_fields(schema)
 
@@ -208,7 +209,8 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
       _key, {:row, subform, key, field} = target ->
         row = get_in(rows, [subform, key])
 
-        subform not in locked and not address?(schema, target) and row_shown?(inputs[subform], row, field) and
+        subform not in locked and not address?(schema, target) and
+          row_shown?(inputs[subform], row, field, superuser?) and
           not hidden_link_text?(schema, subform, row, field)
 
       _key, _target ->
@@ -270,21 +272,25 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
     Map.put_new(index, row_key(row), row)
   end
 
-  defp row_shown?(_input, nil, _field), do: false
+  defp row_shown?(_input, nil, _field, _superuser?), do: false
 
   # A subform its own component draws, with no inputs declared
-  defp row_shown?(%Brando.Blueprint.Forms.Subform{component: component, sub_fields: []}, row, field)
+  defp row_shown?(%Brando.Blueprint.Forms.Subform{component: component, sub_fields: []}, row, field, _superuser?)
        when component != nil,
        do: match?({:ok, _}, field_name(row, field))
 
-  defp row_shown?(%Brando.Blueprint.Forms.Subform{sub_fields: inputs}, row, field) do
+  defp row_shown?(%Brando.Blueprint.Forms.Subform{sub_fields: inputs}, row, field, superuser?) do
     case Enum.find(inputs, &(match?(%{name: name} when name != nil, &1) and to_string(&1.name) == field)) do
-      %{opts: opts} -> not Visibility.hidden?(opts, Phoenix.HTML.FormData.to_form(row, []))
-      _ -> false
+      %{opts: opts} = input ->
+        not LockedFields.locked_input?(input, superuser?) and
+          not Visibility.hidden?(opts, Phoenix.HTML.FormData.to_form(row, []))
+
+      _ ->
+        false
     end
   end
 
-  defp row_shown?(_subform, _row, _field), do: false
+  defp row_shown?(_subform, _row, _field, _superuser?), do: false
 
   defp hidden_link_text?(schema, subform, row, "link_text"),
     do: variables?(schema, subform) and Changeset.get_field(row, :link_allow_custom_text) != true

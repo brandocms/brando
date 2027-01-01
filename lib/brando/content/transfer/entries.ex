@@ -109,11 +109,13 @@ defmodule Brando.Content.Transfer.Entries do
     entries =
       Enum.with_index(bundle["entries"], 1)
       |> Enum.map(fn {source, n} -> preview_entry(source, n, targets, actor) end)
+      |> Enum.map(&Map.put(&1, :recovery?, opts[:recovery] == true))
+      |> Enum.map(&Map.put(&1, :taken, Map.update!(&1.source, "data", fn data -> taken(data, &1, actor) end)))
 
     bundled = bundled_bindings(bundle, entries, supplied, :preview)
     # Reused entries only provide an identity. Their incoming fields and media
     # must not require mappings or create unused assets on the destination.
-    incoming = for item <- entries, item.mode != "reuse", do: item.source
+    incoming = for item <- entries, item.mode != "reuse", do: item.taken
     content_bundle = Map.merge(bundle, %{"entries" => incoming, "fields" => fields(incoming)})
     {dependencies, bindings} = Transfer.resolve_dependencies(content_bundle, supplied, archive.files, actor, bundled)
     preview_bindings = Transfer.preview_bindings(bundle, bindings)
@@ -126,7 +128,7 @@ defmodule Brando.Content.Transfer.Entries do
         "bundle" => bundle,
         "targets" => targets,
         "supplied" => supplied,
-        "entries" => Enum.map(entries, &Map.take(&1, [:mode, :before, :issue, :status])),
+        "entries" => Enum.map(entries, &Map.take(&1, [:mode, :before, :held, :issue, :status])),
         "dependencies" => Enum.map(dependencies, &Map.take(&1, [:token, :id, :fingerprint, :action, :issue]))
       })
 
@@ -223,6 +225,20 @@ defmodule Brando.Content.Transfer.Entries do
       destination: Catalog.describe(stub),
       before: if(mode == "update", do: EntryCodec.fingerprint(entry))
     })
+    |> Map.merge(if(mode == "update", do: held(entry), else: %{}))
+  end
+
+  # A fingerprint is of what may be shown. What a form locks and may not be shown is
+  # somebody's too, so it is compared by a keyed digest, which can't be guessed from
+  defp held(%schema{id: id} = entry) do
+    case LockedFields.secrets(entry) do
+      [] ->
+        %{}
+
+      secrets ->
+        said = :erlang.term_to_binary({schema, id, secrets}, [:deterministic])
+        %{held: said |> Brando.Crypto.hmac("content transfer") |> Base.encode16(case: :lower)}
+    end
   end
 
   defp load_target_entry!(schema, target, mode, actor) do
@@ -288,13 +304,13 @@ defmodule Brando.Content.Transfer.Entries do
   defp check_preview_entry(%{issue: nil} = item, bundle, bindings, preview_bindings, actor) do
     case Error.protect(fn ->
            validate_contracts!(item.data, bundle, bindings)
-           params = EntryCodec.decode(item.data, item.entry.__struct__, preview_bindings, actor)
+           params = item.data |> taken(item, actor) |> EntryCodec.decode(item.entry.__struct__, preview_bindings, actor)
            cs = changeset!(item, params, actor)
 
            %{
              item
              | params: params,
-               changes: changes(item, cs),
+               changes: changes(item, cs) ++ lost_values(cs, actor),
                status: Changeset.get_field(cs, :status),
                unique_keys: unique_keys(cs)
            }
@@ -372,6 +388,21 @@ defmodule Brando.Content.Transfer.Entries do
     end)
   end
 
+  # What anyone but a superuser can't put in the rows they import, and isn't in one of
+  # those: somebody else's value, by its row and its input
+  defp lost_values(cs, actor) do
+    for {field, value} <- if(Boundary.superuser?(actor), do: [], else: LockedFields.lost_values(cs)) do
+      before =
+        case value do
+          :secret -> dgettext("content_transfer", "Not shown")
+          {:record, id} -> "##{id}"
+          value -> Params.snapshot(value)
+        end
+
+      %{field: field, before: before, after: nil, incoming: nil}
+    end
+  end
+
   defp changeset!(item, params, actor) do
     cs = held_changeset(item, params, actor) |> Brando.Publisher.maybe_override_status()
 
@@ -397,21 +428,43 @@ defmodule Brando.Content.Transfer.Entries do
   # A bundle sets no field the forms lock for anyone but a superuser, on an
   # existing entry or a new one: those keep their value, or the input's default
   # or derived slug as a form's new entry has them. An image's `path` has neither,
-  # so a new image can't be created this way (dependencies upload its file).
-  defp held_changeset(%{entry: %schema{} = entry}, params, actor) do
+  # so a new image can't be created this way (dependencies upload its file). Nor does
+  # it in a row. An import that is undone gives the rows back as they were.
+  defp held_changeset(%{entry: %schema{} = entry} = item, params, actor) do
     cast = &Transfer.field_changeset(entry, &1, actor)
-    if Boundary.superuser?(actor), do: cast.(params), else: LockedFields.cast_held(params, schema, entry, cast)
-  end
+    rows = &(&1 |> LockedFields.identify_rows(schema, entry) |> LockedFields.hold_rows(schema, nil, entry))
 
-  # What `held_changeset/3` holds, on the relations claimed after the cast
-  defp held_references(node, schema, actor) do
-    if Boundary.superuser?(actor) do
-      node
-    else
-      held = schema |> LockedFields.held_keys(nil) |> Enum.map(&to_string/1)
-      Map.update(node, "references", %{}, &Map.drop(&1, held))
+    cond do
+      Boundary.superuser?(actor) -> cast.(params)
+      item.recovery? -> LockedFields.cast_held(params, schema, entry, cast)
+      true -> params |> rows.() |> LockedFields.cast_held(schema, entry, cast) |> LockedFields.lock_added_rows()
     end
   end
+
+  # What an import takes of an entry's `data`: without what `held_changeset/3` holds, which
+  # is no dependency then, and claims no gallery
+  defp taken(data, %{entry: %schema{}} = item, actor) do
+    if Boundary.superuser?(actor) do
+      data
+    else
+      held = schema |> LockedFields.held_keys(nil) |> Enum.map(&to_string/1)
+      in_rows = if item.recovery?, do: [], else: LockedFields.held_in_rows(schema)
+
+      for {relation, name} <- in_rows, reduce: without(data, held) do
+        data -> update_in(data, ["owned", relation], &without(&1, [name]))
+      end
+    end
+  end
+
+  # One that couldn't be matched
+  defp taken(data, _item, _actor), do: data
+
+  defp without(rows, names) when is_list(rows), do: Enum.map(rows, &without(&1, names))
+
+  defp without(%{} = node, names),
+    do: Enum.reduce(~w(attributes references owned), node, &Map.update!(&2, &1, fn said -> Map.drop(said, names) end))
+
+  defp without(nil, _names), do: nil
 
   @doc """
   Raise if a unique attribute of `cs` is already taken.
@@ -554,7 +607,7 @@ defmodule Brando.Content.Transfer.Entries do
 
     pending =
       Enum.map(entries, fn item ->
-        refs = if item.mode == "reuse", do: [], else: Requirements.references(item.source["data"], bundle["dependencies"])
+        refs = if item.mode == "reuse", do: [], else: Requirements.references(item.taken["data"], bundle["dependencies"])
 
         required =
           for token <- refs,
@@ -743,6 +796,7 @@ defmodule Brando.Content.Transfer.Entries do
       "title" => Catalog.describe(entry).title,
       "fingerprint" => EntryCodec.fingerprint(entry)
     }
+    |> Map.merge(Map.new(held(entry), fn {:held, digest} -> {"held", digest} end))
   end
 
   defp persist!(plan, bindings, actor) do
@@ -778,11 +832,11 @@ defmodule Brando.Content.Transfer.Entries do
 
   defp persist_entry!(item, {bindings, available}, plan, reserved_ids, actor) do
     validate_contracts!(item.data, plan.archive.bundle, bindings)
-    params = EntryCodec.decode(item.data, item.entry.__struct__, bindings, actor)
+    data = taken(item.data, item, actor)
+    params = EntryCodec.decode(data, item.entry.__struct__, bindings, actor)
     {params, available} = Ownership.galleries(params, actor, available)
     cs = changeset!(item, params, actor) |> Transfer.stamp_versions(bindings)
-    node = held_references(item.data, item.entry.__struct__, actor)
-    {cs, available} = claim_galleries(cs, node, bindings, actor, available)
+    {cs, available} = claim_galleries(cs, data, bindings, actor, available)
     cs = if item.mode == "create", do: Changeset.put_change(cs, :id, reserved_ids[item.source["key"]]), else: cs
     entry = if item.mode == "create", do: Repo.insert!(cs), else: Transfer.update_entry!(cs)
 
@@ -865,7 +919,7 @@ defmodule Brando.Content.Transfer.Entries do
         Transfer.lock_records!(%{fields: [%{entry: entry}], bindings: %{}})
         entry = EntryCodec.load!(expected["schema"], expected["id"], actor)
 
-        unless EntryCodec.fingerprint?(entry, expected["fingerprint"]),
+        unless EntryCodec.fingerprint?(entry, expected["fingerprint"]) and expected["held"] in [nil, held(entry)[:held]],
           do:
             Error.fail!(
               dgettext(
@@ -938,7 +992,7 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp recovery_plan!(bundle, targets, mappings, actor) do
-    plan = preview!(%{bundle: bundle, files: %{}}, targets, actor, dependencies: mappings)
+    plan = preview!(%{bundle: bundle, files: %{}}, targets, actor, dependencies: mappings, recovery: true)
 
     unless Transfer.applicable?(plan),
       do:

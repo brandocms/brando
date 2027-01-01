@@ -892,7 +892,7 @@ defmodule Brando.Revisions do
   (`Brando.Authorization.Catalog.superuser_only_fields/1`, a fragment's
   `wrapper`) and those a form locks (`form`, or any of the schema's that none
   offers unlocked: `LockedFields.held_keys/2`) stay as the entry has them now,
-  and a row's are as a save by `user` gives them (`LockedFields.hold_rows/4`).
+  and a row's are as a save by `user` gives them (`LockedFields.hold_rows/5`).
 
   What stays as the entry has it is no key in them: a working copy asks them what
   it replaces of others' unsaved work (`Brando.EntryDocument.says?/2`).

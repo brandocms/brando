@@ -447,11 +447,16 @@ defmodule Brando.Content.Transfer.EntryCodec do
   defp gallery_params(bindings, value) do
     if value do
       gallery = resolve!(bindings, value)
-      objects = if gallery.id && gallery.id > 0, do: Repo.preload(gallery, :gallery_objects).gallery_objects, else: []
+
+      # A preview's own has the params (`Transfer.preview_bindings/2`)
+      objects =
+        if gallery.id && gallery.id > 0,
+          do: Enum.map(Repo.preload(gallery, :gallery_objects).gallery_objects, &Params.snapshot/1),
+          else: gallery.gallery_objects
 
       %{
         "config_target" => gallery.config_target,
-        "gallery_objects" => Enum.map(objects, &(Params.snapshot(&1) |> Map.take(~w(image_id video_id config sequence))))
+        "gallery_objects" => Enum.map(objects, &Map.take(&1, ~w(image_id video_id config sequence)))
       }
     else
       ""

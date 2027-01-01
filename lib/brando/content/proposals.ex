@@ -1464,7 +1464,9 @@ defmodule Brando.Content.Proposals do
       key_problem(
         :protected_field,
         key,
-        dgettext("content_proposals", "A proposal cannot change %{name}.", name: names[key] || key)
+        dgettext("content_proposals", "A proposal cannot change %{name}. Prepare it again without that text.",
+          name: names[key] || key
+        )
       )
     end
   end
@@ -1472,15 +1474,28 @@ defmodule Brando.Content.Proposals do
   @doc """
   Whether a translation unit `key` of `schema` is in a field a proposal by
   `actor` may not write: one no proposal writes, or one the forms lock for
-  anyone but a superuser. Text in blocks is never locked.
+  anyone but a superuser, in a row (`quotes/<uid>/credit`) too. Text in blocks is
+  never locked.
   """
   @spec locked_unit?(module(), String.t(), term()) :: boolean()
   def locked_unit?(schema, key, actor) do
     blocks = Enum.map(schema.__blocks_fields__(), &"entry_#{&1.name}")
-    field = key |> String.split("/", parts: 2) |> hd()
+    {field, _input} = in_row = unit_field(key)
     fields = %{field => nil}
 
-    field not in blocks and protected_fields(fields, schema) ++ locked_fields(fields, schema, actor) != []
+    field not in blocks and
+      (protected_fields(fields, schema) ++ locked_fields(fields, schema, actor) != [] or
+         (in_row in LockedFields.held_in_rows(schema) and not Boundary.superuser?(actor)))
+  end
+
+  @doc """
+  The field a translation unit's `key` is in, and the input of a row in it. The row's
+  uid is between them, whatever a site has put in that.
+  """
+  @spec unit_field(String.t()) :: {String.t(), String.t() | nil}
+  def unit_field(key) do
+    [field | path] = String.split(key, "/")
+    {field, List.last(path)}
   end
 
   defp translated_links(texts) when is_map(texts), do: link_problems(%{texts: texts})
@@ -3128,12 +3143,15 @@ defmodule Brando.Content.Proposals do
     cast = &schema.changeset(entry, Map.put(&1, "status", "draft"), user, nil, [])
 
     # What a non-superuser can't name (`locked_fields/3`) it has as a form's new
-    # entry has it. The role is the author's here too: a colleague may be
-    # reading the review.
+    # entry has it.
     changeset =
-      if Boundary.superuser?(%Brando.Users.User{id: proposal.actor_id}),
+      if by_superuser?(proposal),
         do: cast.(params),
-        else: LockedFields.cast_held(params, schema, entry, cast)
+        else:
+          params
+          |> LockedFields.hold_rows(schema, nil, entry)
+          |> LockedFields.cast_held(schema, entry, cast)
+          |> LockedFields.lock_added_rows()
 
     put_new_entry_language(changeset, schema)
   end
@@ -3145,8 +3163,17 @@ defmodule Brando.Content.Proposals do
           do: (acc -> Map.merge(acc, fields))
 
     entry = entries |> Map.fetch!(target) |> EntryFields.preload(Map.keys(fields))
-    schema.changeset(entry, EntryFields.params(schema, fields), user, nil, [])
+    params = EntryFields.params(schema, fields, entry)
+    cast = &schema.changeset(entry, &1, user, nil, [])
+
+    # So has a row that is added
+    if by_superuser?(proposal),
+      do: cast.(params),
+      else: params |> LockedFields.hold_rows(schema, nil, entry, added: true) |> cast.() |> LockedFields.lock_added_rows()
   end
+
+  # The role is the author's here too: a colleague may be reading the review
+  defp by_superuser?(proposal), do: Boundary.superuser?(%Brando.Users.User{id: proposal.actor_id})
 
   defp put_blocks(changeset, target, proposal, entries, user) do
     schema = changeset.data.__struct__

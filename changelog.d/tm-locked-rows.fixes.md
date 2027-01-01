@@ -1,0 +1,1 @@
+- A content proposal that changes a list of related records keeps the rows that stay in it, with what else they hold. Before, all of them were made anew.

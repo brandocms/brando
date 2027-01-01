@@ -254,8 +254,9 @@ its source.
   the tool, and is translated in the entry's form. A *review* unit that fits a
 result only without its `source_previous` is listed without it. A text in a field the
   person may not change through a proposal (one the forms lock for anyone
-  but a superuser) is listed in its place with `locked` and a `reason`: it is
-  not answerable either, and is outside the batch's token. Links waiting for a translation and values updated from
+  but a superuser, in a subform's row too) is listed in its place with `locked`
+  and a `reason`, without its text: it is not answerable either, and is outside
+  the batch's token. Links waiting for a translation and values updated from
   the source are listed under `other` with the first batch, as many as fit,
   with their count in `other_total`; they are not answered with text. The
   *relinked* and *shared_update* ones are taken with `sync_translation`
@@ -549,7 +550,8 @@ is applied.
 
 - Create entries, as drafts. For anyone but a superuser, a field the forms lock
   takes its input's default or, for a slug, the value derived from its source,
-  as a new entry in the form does.
+  as a new entry in the form does. So does a locked input in a subform's row that
+  the proposal adds, to a new entry or an existing one.
 - Create a synchronized entry's translation into another language, unpublished
   and with its texts marked to translate ([Language versions](#language-versions)).
 - Change fields of existing entries, including their status where the editor

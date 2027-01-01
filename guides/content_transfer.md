@@ -79,7 +79,15 @@ not deploy application code or service credentials.
    media processing. Static sites still use their normal build/deploy workflow.
    For anyone but a superuser, a field the destination's forms lock keeps its
    value whatever the bundle says, on an existing entry and a new one: only an
-   input's `default:` or a slug generated from its source fills it. A new entry
+   input's `default:` or a slug generated from its source fills it. The same goes
+   for a locked input in a subform's row. A bundle has no ids for its rows, so a
+   row is a saved one when it has the same in every input that isn't locked and
+   points at the same records, wherever it stands; of several alike, each is used once, in order. Any other is
+   a new row. When a saved row is in none of the bundle's, the review names what it
+   has in its locked inputs under **Review fields & content** ("Quotes, row 2 ›
+   Credit"), but for a default that a new row has too, and the import takes it out
+   with the row. Recovering the import puts
+   it back. The record of a one-to-one subform is always the saved one. A new entry
    that needs such a value, as an image needs its `path`, is refused; images
    come over as media dependencies instead. A module put in the trash since
    the review refuses the import, naming the entry, the block and the module:
