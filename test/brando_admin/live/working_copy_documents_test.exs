@@ -71,6 +71,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   alias Brando.Translations
   alias Brando.Translations.Sync
   alias Brando.Translations.WorkItem
+  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
   alias Ecto.Changeset
 
@@ -1233,10 +1234,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     if diff(shown, stored) == %{}, do: stored, else: shown
   end
 
-  # What a colleague has saved meanwhile is in the save too. Of a version that came then each
-  # place can be, but for those that somebody has typed in (`had`).
+  # What a colleague has saved meanwhile is in the save too. Of a version that came then, or
+  # that their save told of, each place can be, but for those that somebody has typed in (`had`).
   defp came(shown, stored, w, had) do
-    version = if match?({_who, :save, {:source, _what}}, List.last(Process.get(:steps))), do: w.version || w.saved
+    version = if moved?(List.last(Process.get(:steps))), do: w.version || w.saved
     theirs = for {value, %{n: n, part: part}} when n == w.n <- w.texts, value in w.ever, do: {part, value}
 
     source =
@@ -1247,6 +1248,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
     theirs ++ source
   end
+
+  defp moved?({_who, :save, {:source, _what}}), do: true
+  defp moved?({_who, :save, {_other, :save, _part}}), do: true
+  defp moved?(_step), do: false
 
   # The fields are read as the page answers, so what came in one is in the save
   defp typed_meanwhile(w),
@@ -1994,21 +1999,27 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # The form without blocks writes at once, and the other when it has collected them
   defp save(%{c: c} = w, %{view: view}, meanwhile) do
     push_save(view, c.form, %{"stay" => true})
-    w = answer(w, view, meanwhile, if(c.kind == :note, do: 0, else: 5_000))
+    w = answer(w, view, meanwhile, System.monotonic_time(:millisecond) + 10_000)
     settle(view)
     w
   end
 
   # The page is asked once more when its blocks are others by the time it has answered
-  defp answer(w, %{proxy: {ref, _, _}} = view, meanwhile, wait) do
+  defp answer(w, %{proxy: {ref, _, _}} = view, meanwhile, until) do
     receive do
       {^ref, {:push_event, "b:submit", %{token: token}}} ->
         w = meanwhile.(w)
         push_save(view, w.c.form, %{"token" => token})
-        answer(w, view, & &1, 100)
+        answer(w, view, & &1, until)
     after
-      wait -> w
+      10 ->
+        if saves?(view) and System.monotonic_time(:millisecond) < until, do: answer(w, view, meanwhile, until), else: w
     end
+  end
+
+  defp saves?(view) do
+    {components, _, _} = :sys.get_state(view.pid).components
+    Enum.any?(components, fn {_cid, {module, _id, assigns, _, _}} -> module == Form and assigns[:processing] == true end)
   end
 
   defp in_blocks(w, message) do
