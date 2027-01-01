@@ -625,20 +625,18 @@ defmodule BrandoAdmin.EntryPlacesTest do
   end
 
   describe "things that are gone" do
-    # Known: a picture comes back in a block's gallery that somebody adds one to
     test "from the stored entry stay away, whatever an editor had done to them", c do
       a = open(c, :ann)
       for place <- lists(), do: type(a, place, 1, by("Ann", place))
       for place <- lists(), do: add(c, a, place, "new")
       take_out_elsewhere(c.article)
       expected = everywhere(~w(one three new))
-      known = %{block_picture: ["one", by("Ann", :block_picture), "three", "new"]}
       # A block with work in it comes back as a copy
-      agree([a], expected |> but(known) |> Map.delete(:block))
+      agree([a], Map.delete(expected, :block))
       assert Enum.sort(shown(a, [:block]).block) == Enum.sort(["one", "three", "new", "block by Ann"])
       assert not_kept(c, :ann, by("Ann")) == []
       save(a)
-      saved(c, expected |> but(known) |> Map.delete(:block))
+      saved(c, Map.delete(expected, :block))
     end
 
     defp take_out_elsewhere(%{id: id} = article) do
@@ -654,13 +652,11 @@ defmodule BrandoAdmin.EntryPlacesTest do
       EditSession.sync_saved(article)
     end
 
-    # Known: the order of a list in a block is its editor's once they have added to it
     test "from their places are where the stored entry has them, and what is new beside its neighbour", c do
       {a, b} = editors(c)
       for place <- lists(), do: add(c, a, place, "new")
       turn_round_elsewhere(c.article)
-      known = ~w(one two three new)
-      expected = but(everywhere(~w(three new two one)), %{cell: known, block_picture: known})
+      expected = everywhere(~w(three new two one))
       agree([a, b], expected)
       save(a)
       saved(c, expected)
