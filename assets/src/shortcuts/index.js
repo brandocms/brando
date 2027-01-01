@@ -14,7 +14,8 @@
  * Single keys and sequences never fire while typing (inputs, textareas,
  * contenteditable, CodeMirror, TipTap) or while a dialog has the focus, and
  * not at all when the user has turned them off on the shortcut sheet: that is
- * kept in this browser, per user (`characterKeysEnabled`).
+ * kept in this browser, per user (`characterKeysEnabled`). Nor does what is typed
+ * on when the field has gone away under it (`writesNowhere`).
  */
 import {
   SHORTCUTS,
@@ -179,11 +180,42 @@ function target(event) {
   return (event.composedPath && event.composedPath()[0]) || event.target
 }
 
+// The field somebody writes in, until they leave it themselves. A colleague can take
+// out the row or the block it is in, and the letters that were meant for it are no
+// shortcuts then, nor is a space to scroll by: they do nothing until the editor has put
+// the cursor somewhere. What they press with ⌘, Ctrl or Alt is meant.
+let writing = null
+
+const gone = el => !el.getClientRects().length
+
+function noteWriting({ type, target: el }) {
+  if (type === 'focusin') writing = isTextTarget(el) ? el : null
+  else if (type === 'pointerdown') writing = null
+  // Chromium sends a focusout for a field that is being taken out, too
+  else setTimeout(() => { if (el === writing && el !== document.activeElement && !gone(el)) writing = null })
+}
+
+function writesNowhere(event) {
+  const meant = event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key)
+  const leaves = event.key === 'Tab' || event.key === 'Escape'
+  const el = target(event)
+  if (isTextTarget(el)) writing = meant || leaves || (event.key === 'Enter' && el.tagName === 'INPUT') ? null : el
+  else if (leaves) writing = null
+  return !meant && !!writing && gone(writing) && [null, document.body].includes(document.activeElement)
+}
+
 export default function installShortcuts(app) {
   if (installed) return
   installed = true
 
   for (const type of ['pointerdown', 'focusin', 'keydown']) document.addEventListener(type, noteBlockField, true)
+  for (const type of ['pointerdown', 'focusin', 'focusout']) document.addEventListener(type, noteWriting, true)
+  window.addEventListener('phx:page-loading-start', ({ detail }) => { if (detail?.kind === 'redirect') writing = null })
+  window.addEventListener('keydown', event => {
+    if (!writesNowhere(event)) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }, true)
 
   window.addEventListener(
     'keydown',
