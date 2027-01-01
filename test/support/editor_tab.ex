@@ -92,7 +92,8 @@ defmodule Brando.Test.EditorTab do
     path = tab.path
     tab = visit(tab)
     push(tab, "recover_form", form)
-    tab = tab |> draw() |> script(:online)
+    # Another page than the one it was without a connection, also where it is as it opened
+    tab = %{tab | html: nil} |> draw() |> script(:online)
     if tab.path == path, do: tab, else: patched(tab, tab.path)
   end
 
