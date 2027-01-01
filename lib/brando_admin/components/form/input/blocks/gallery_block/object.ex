@@ -23,10 +23,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       |> Enum.with_index(&{&2, &1})
       |> Map.new()
 
+    forms_of_objects = Brando.Utils.forms_from_field(assigns.gallery_form[:gallery_objects])
+
     rows =
-      for form <- Brando.Utils.forms_from_field(assigns.gallery_form[:gallery_objects]) do
+      for {form, object_key} <- Enum.zip(forms_of_objects, object_keys(forms_of_objects)) do
         {obj, key} = Map.get(objects, form.index, {nil, nil})
-        preview = preview_data(assigns, form, obj, key)
+        preview = preview_data(assigns, {form, object_key}, obj, key)
         {preview, hidden_fields(form), forms[key]}
       end
 
@@ -92,8 +94,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     for form <- Brando.Utils.forms_from_field(field),
         {type, id} <- [GalleryObjectOverride.media_key(form.source)],
         into: %{} do
-      uid = GalleryObjectOverride.uid(form.source)
-      form = %{form | name: "#{field.name}[#{uid}]", id: "#{field.id}_#{uid}", hidden: []}
+      name = BrandoAdmin.Utils.id_part(GalleryObjectOverride.uid(form.source))
+      form = %{form | name: "#{field.name}[#{name}]", id: "#{field.id}_#{name}", hidden: []}
       {{type, id, GalleryObjectOverride.placement(form.source)}, form}
     end
   end
@@ -104,11 +106,25 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     for key <- [:id, :uid, :gallery_id, :image_id, :video_id, :creator_id], do: {form[key].name, form[key].value}
   end
 
-  defp preview_data(assigns, form, obj, key) do
+  # What each picture goes by in the page: its name. Two that are stored can have the same
+  # one, and go by their IDs then. One without a name is on its way to get it.
+  defp object_keys(forms) do
+    names = Enum.map(forms, &object_name/1)
+    alike = names -- Enum.uniq(names)
+
+    for {form, name} <- Enum.zip(forms, names) do
+      cond do
+        name not in [nil | alike] -> BrandoAdmin.Utils.id_part(name)
+        form[:id].value in [nil, ""] -> "new-#{form.index}"
+        true -> "id-#{form[:id].value}"
+      end
+    end
+  end
+
+  defp object_name(form), do: GalleryObject.name(%{uid: form[:uid].value, id: form[:id].value})
+
+  defp preview_data(assigns, {form, object_key}, obj, key) do
     {type, id, placement} = key || {nil, nil, nil}
-    name = GalleryObject.name(%{uid: form[:uid].value, id: form[:id].value})
-    # One without a name is on its way to get one
-    object_key = name || "new-#{form.index}"
 
     %{
       uid: assigns.uid,
@@ -118,7 +134,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       index: form.index,
       image_id: form[:image_id].value,
       object_key: object_key,
-      name: name,
+      name: object_name(form),
       object_modal_id: "gallery-object-modal-#{assigns.uid}-#{object_key}",
       object_type: type,
       placement_key: key,

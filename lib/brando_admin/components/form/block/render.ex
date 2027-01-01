@@ -3074,7 +3074,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   """
   def table_row_var_id(uid, row_key, var_key), do: "#{table_row_id(uid, row_key)}-#{var_key}"
 
-  defp table_row_id(uid, row_key), do: "block-#{uid}-table-row-#{row_key}"
+  defp table_row_id(uid, row_key), do: "block-#{uid}-table-row-#{BrandoAdmin.Utils.id_part(row_key)}"
 
   attr :block_data, :any, required: true
   attr :uid, :string, required: true
