@@ -26,6 +26,10 @@ defmodule Brando.LockedTransferTest.Sheet do
     attribute :title, :string, required: true
   end
 
+  assets do
+    asset :banner, :gallery, cfg: :default
+  end
+
   relations do
     relation :items, :has_many,
       module: Brando.LockedTransferTest.Item,
@@ -63,10 +67,6 @@ defmodule Brando.LockedTransferTest.Sheet do
       drop_param: :drop_seals_ids
 
     relation :home, :belongs_to, module: Brando.Pages.Page
-  end
-
-  assets do
-    asset :banner, :gallery, cfg: :default
   end
 
   listings do
