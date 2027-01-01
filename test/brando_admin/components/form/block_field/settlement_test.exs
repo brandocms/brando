@@ -353,6 +353,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {state.parents["x"], who(state, "x")} == {"b", [:ann, :bob]}
     end
 
+    test "leaves nothing of two with one key that are stored, in a block or a row" do
+      two = fn ids, images ->
+        for {id, image} <- Enum.zip(ids, images), do: %Var{id: id, key: "photo", image_id: image}
+      end
+
+      row = &%TableRow{id: &1, sync_uid: "row", vars: two.(&2, &3)}
+      x = &[vars: two.(&1, &2), table_rows: [row.(List.first(&1), &1, &2)]]
+      rows = [entry_block("a", 1, children: [block("x", 50, x.([1, 2], [nil, nil]))]), entry_block("b", 2)]
+      twins = for id <- [1, 2], do: %{"id" => id, "key" => "photo", "twin_id" => "#{id}"}
+      pick = &[{:at, "vars", {"twin_id", &1}, twins}, "image_id"]
+      in_row = [{:at, "table_rows", {"sync_uid", "row"}, [%{"id" => 1, "sync_uid" => "row"}]}]
+
+      ops = [
+        {{:set_fields, "x", [{pick.("1"), 7}, {in_row ++ pick.("1"), 7}], nil}, by(:bob, 1)},
+        {{:move_to_parent, "x", "b", :end}, by(:ann, 1)},
+        {{:set_fields, "x", [{pick.("2"), 8}, {in_row ++ pick.("2"), 8}], nil}, by(:ann, 2)}
+      ]
+
+      there = &[entry_block("a", 1), entry_block("b", 2, children: [block("x", List.first(&1), x.(&1, [7, &2]))])]
+      assert {[], _state} = after_save(ops, rows, there.([nil, nil], 8), there.([11, 12], 8), there.([11, 12], 8))
+      # What a callback put back is left, in the right one of them
+      left = [{"vars", {"twin_id", "2"}}, "image_id"]
+      {[_ | _] = work, _state} = after_save(ops, rows, there.([nil, nil], 8), there.([11, 12], 8), there.([11, 12], nil))
+
+      assert for({_op, %{"x" => marks}} <- work, part <- Map.keys(marks), do: part) --
+               [left, [{"table_rows", {"sync_uid", "row"}} | left]] == []
+    end
+
     test "is not removed with the block it was dragged out of", %{rows: rows, drag: drag} do
       state = after_copy([{drag, by(:bob, 1)}, {{:delete, "a"}, by(:bob, 2)}], [], rows, rows)
       assert {state.order, state.deleted, state.child_order["b"]} == {["b"], ["a"], ["x"]}

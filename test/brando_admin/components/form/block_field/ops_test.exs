@@ -1311,6 +1311,41 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       for op <- [Ops.with_ids_of(late, c.child), late], do: assert(apply!(since, op).diffs == %{"c" => %{}})
     end
 
+    # Two variables of a block, or cells of a row, can have one key. Saved ones have an ID to
+    # tell them apart. In a moved block they have a place alone.
+    test "are told apart by their places when two have one key", c do
+      cells = for id <- [1, 2], do: %Var{id: id, key: "photo"}
+      child = %{c.child | vars: cells, table_rows: [%TableRow{id: 5, sync_uid: "s", vars: cells}]}
+      base = Ops.from_entry_blocks([%{id: 1, block: %{c.from | children: [child]}}, %{id: 2, block: c.to}])
+      [ann, bob] = for n <- [1, 2], do: Authors.operation(n, :default, "#{n}")
+      show = &for(image <- &1, do: %Var{key: "photo", image_id: image})
+
+      for {step, show} <- [
+            {[], &%Block{uid: "c", vars: show.(&1), table_rows: []}},
+            {[{"table_rows", {"sync_uid", "s"}}],
+             &%Block{uid: "c", vars: [], table_rows: [%TableRow{sync_uid: "s", vars: show.(&1)}]}}
+          ] do
+        shown = &Changeset.change(show.(&1))
+        at = &(step ++ [{"vars", {"twin_id", &1}}, "image_id"])
+        names = for id <- ~w(1 2), do: %{"key" => "photo", "twin_id" => id}
+        rows = for {"table_rows", name} <- step, do: {:at, "table_rows", name, [%{"sync_uid" => "s"}]}
+        before = {:set_field, "c", rows ++ [{:at, "vars", {"twin_id", "1"}, names}, "image_id"], 10, nil}
+        {:ok, after_move} = Ops.field_op(shown.([10, nil]), shown.([10, 20]), "c")
+        {:ok, again} = Ops.field_op(shown.([10, 20]), shown.([10, 21]), "c")
+        ops = [{before, bob}, {c.move, ann}, {after_move, ann}, {again, bob}]
+
+        state =
+          for {op, by} <- ops, reduce: base do
+            state -> with({:ok, state} <- Ops.apply_op(state, Ops.with_ids_of(op, child), by), do: state)
+          end
+
+        diff = state.diffs["c"]
+        assert for(id <- ~w(1 2), do: Ops.fetch_part(diff, at.(id))) == [{:ok, 10}, {:ok, 21}]
+        assert Ops.marks(state, "c") == %{:place => [ann], at.("1") => [bob], at.("2") => [bob]}
+        assert Ops.rows_out(state) == []
+      end
+    end
+
     test "are the other editors' too when the block was moved into a new one and is carried", c do
       theirs = apply!(c.base, {:update, "c", %{"anchor" => "theirs"}})
 

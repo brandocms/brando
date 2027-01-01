@@ -1,0 +1,1 @@
+- When a block with two variables, or two cells in a table row, that share a key is dragged to another parent while two editors work in it, the edit session no longer ends at the next save, and the save stores what each of them set.

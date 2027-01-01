@@ -18,7 +18,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #
   # Who changed what last is kept here apart from `Ops`: by comparing the whole
   # field before and after each change. The changes are drawn by a fixed seed;
-  # `SWEEP=50` draws more.
+  # `SWEEP=1..50` draws more, and `SWEEP=17..17` one of them.
   use Brando.ConnCase, async: true
 
   alias Brando.Content.Block
@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.Test.EditorSequences
   alias Brando.Villain.Blocks
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
@@ -48,7 +49,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
             table same_cells same_rows entries region footnote fragment multi container)a
 
   # Galleries and slots for media hold the most that two can do together
-  @runs String.to_integer(System.get_env("SWEEP", "8"))
+  @runs 8
   @more_runs [gallery: 5, media: 3]
   @changes 9
 
@@ -92,14 +93,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   for kind <- @kinds do
-    @tag kind: kind
+    @tag kind: kind, runs: EditorSequences.runs(1..(@runs * Keyword.get(@more_runs, kind, 1)))
     test "#{kind}: each account's draft has its own work, all of it and nothing else", c do
       problems =
-        for run <- 1..(@runs * Keyword.get(@more_runs, c.kind, 1)) do
+        for run <- c.runs do
           :rand.seed(:exsss, {:erlang.phash2(c.kind), run, 4})
           # A run is the same whatever came before it
           Process.put(:uids, {c.kind, run * 1000})
-          problems(c, run(c, accounts(run)), run)
+          for problem <- List.flatten([problems(c, run(c, accounts(run)), run)]), do: {run, problem}
         end
 
       assert List.flatten(problems) == []
@@ -317,11 +318,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     for {uid, path, value} <- values_set(op),
         address = path |> Authors.address() |> List.delete("block"),
         address = if(match?([{"refs", _}, "data", "type"], address), do: Enum.drop(address, -1), else: address),
-        List.last(address) == "data" or (List.last(address) == "vars" and match?([%{} | _], value)),
+        List.last(address) == "data" or (List.last(address) == "vars" and two_alike?(value)),
         {^uid, [_ | _] = part} <- parts,
         in_value?(part, address),
         do: {uid, part}
   end
+
+  defp two_alike?({:list, _before, vars}), do: two_alike?(vars)
+  defp two_alike?([_ | _] = vars), do: vars != Enum.uniq_by(vars, &Ops.row_key(&1, "vars"))
+  defp two_alike?(_value), do: false
 
   defp values_set({:set_field, uid, path, value, _rev}), do: [{uid, path, value}]
   defp values_set({:set_fields, uid, changes, _rev}), do: for({path, value} <- changes, do: {uid, path, value})

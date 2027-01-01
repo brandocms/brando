@@ -333,6 +333,60 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert state(c.article).authors == %{}
     end
 
+    # Dragged to another row, a block has new variables in its form, without an ID to tell
+    # the two apart
+    test "what a colleague picked before a drag is saved with what is picked after it", %{images: images} = c do
+      [first, second] = images
+      rows_with_photos(c)
+      pick_in_row(c.b, 0, first)
+      await(fn -> photos_in_row(c.a) == [first, nil] end)
+      drag(c.a, "pair", {"from", 0}, {"to", 0})
+      await(fn -> photos_in_row(c.a) == [first, nil] and state(c.article).parents["pair"] == "to" end)
+      pick_in_row(c.a, 1, second)
+      await(fn -> photos_in_row(c.b) == [first, second] end)
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+
+      save(c.a)
+      assert %{vars: vars, parent_id: parent} = Block |> Repo.get_by!(uid: "pair") |> Repo.preload(:vars)
+      assert {Enum.map(vars, & &1.image_id), parent} == {[first, second], Repo.get_by!(Block, uid: "to").id}
+      assert EditSession.whereis(EditSession.ref_for(c.article)) == session
+      assert {state(c.article).authors, Ops.rows_out(state(c.article))} == {%{}, []}
+      flush_all()
+      assert {drafts(c.ann), drafts(c.bob)} == {[], []}
+    end
+
+    defp rows_with_photos(c) do
+      row = Fixtures.module!(c.user, "Row", "<section>{{ content }}</section>", multi: true)
+      %{module_id: module, vars: vars} = Block |> Repo.get_by!(uid: "photos") |> Repo.preload(:vars)
+      vars = for var <- vars, do: %{"type" => "image", "key" => var.key, "label" => "Photo", "sequence" => var.sequence}
+      pair = %{"uid" => "pair", "type" => "module_entry", "module_id" => module, "vars" => vars, "sequence" => 0}
+
+      for {uid, children} <- [{"from", [pair]}, {"to", []}],
+          do:
+            add_root!(c, %{
+              "uid" => uid,
+              "type" => "module",
+              "module_id" => row.id,
+              "multi" => true,
+              "children" => children
+            })
+    end
+
+    defp pick_in_row(view, index, image) do
+      form = "#child_block_form-pair"
+      path = ["child_block", "vars", to_string(index), "image_id"]
+      params = view |> render() |> form_params(form) |> put_in(path, to_string(image)) |> Map.put("_target", path)
+      view |> element(form) |> render_change(params)
+    end
+
+    defp photos_in_row(view) do
+      params = view |> render() |> form_params("#child_block_form-pair")
+
+      for n <- ~w(0 1),
+          id = get_in(params, ["child_block", "vars", n, "image_id"]),
+          do: if(id != "", do: String.to_integer(id))
+    end
+
     defp insert_photos(c) do
       module = Repo.get_by!(Block, uid: "photos").module_id
       blocks(c.a, event: "insert_block", sequence: 0, module_id: module)
