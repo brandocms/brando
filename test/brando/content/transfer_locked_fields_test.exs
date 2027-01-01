@@ -731,7 +731,20 @@ defmodule Brando.Content.TransferLockedFieldsTest do
       params = %{title: "Unread", quotes: [%{id: hd(quotes).id, text: "Two"}]}
       LockedFields.lock_added_rows(Note.changeset(%Note{quotes: quotes}, params, :system, nil, []))
       LockedFields.hold_rows(params, Note, nil, %Note{title: "Unread", quotes: quotes})
+      LockedFields.written_rows(params, Note, nil, %Note{title: "Unread", quotes: quotes})
       refute_received :asked_unread
+    end
+
+    test "asks for a one-to-one's default row when there is none" do
+      added = fn sheet, author ->
+        LockedFields.lock_added_rows(Sheet.changeset(sheet, %{author: author}, :system, nil, []))
+      end
+
+      added.(%Sheet{title: "Sheet", author: %Author{id: 1, name: "Ann"}}, %{id: 1, name: "Bo"})
+      refute_received :asked_author
+
+      added.(%Sheet{title: "Sheet", author: nil}, %{name: "Bo"})
+      assert_received :asked_author
     end
 
     test "asks once for a default row that can't be made" do

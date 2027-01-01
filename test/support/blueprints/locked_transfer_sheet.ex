@@ -98,6 +98,7 @@ defmodule Brando.LockedTransferTest.Sheet do
 
           inputs_for :author do
             cardinality :one
+            default &__MODULE__.unsigned/2
 
             input :name, :text
             input :phone, :phone, disabled: :unless_superuser
@@ -139,6 +140,11 @@ defmodule Brando.LockedTransferTest.Sheet do
         end
       end
     end
+  end
+
+  def unsigned(_sheet, _asset) do
+    send(self(), :asked_author)
+    struct!(Brando.LockedTransferTest.Author)
   end
 end
 
