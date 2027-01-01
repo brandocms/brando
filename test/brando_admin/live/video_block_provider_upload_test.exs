@@ -436,8 +436,8 @@ defmodule BrandoAdmin.VideoBlockProviderUploadTest do
     {view, _html} = live_form(ctx.conn, "/admin/pages/update/#{page.id}")
     await_selector(view, "[data-block-uid]")
 
-    assert has_element?(view, ~s([id*="table_rows_0_vars_0"][id$="-video-media"][data-upload-enabled="false"]))
-    refute has_element?(view, ~s([id*="table_rows"][id$="-video-uploader"]))
+    assert has_element?(view, ~s(.table-row [id$="-video-media"][data-upload-enabled="false"]))
+    refute has_element?(view, ~s(.table-row [id$="-video-uploader"]))
   end
 
   defp page_with_video_table_row(user) do

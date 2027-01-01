@@ -12,7 +12,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
   alias Phoenix.LiveView.JS
 
   # Gallery objects follow the sort order. Overrides keep their stored order,
-  # so join the two by placement and keep each form's own names and DOM ids.
+  # so join the two by placement and keep each form's own names. Every DOM id in a
+  # picture has the picture's name: what one types in is never another one's.
   def rows(assigns) do
     forms = override_forms(assigns.block_data)
 
@@ -22,10 +23,12 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       |> Enum.with_index(&{&2, &1})
       |> Map.new()
 
+    forms_of_objects = Brando.Utils.forms_from_field(assigns.gallery_form[:gallery_objects])
+
     rows =
-      for form <- Brando.Utils.forms_from_field(assigns.gallery_form[:gallery_objects]) do
+      for {form, object_key} <- Enum.zip(forms_of_objects, object_keys(forms_of_objects)) do
         {obj, key} = Map.get(objects, form.index, {nil, nil})
-        preview = preview_data(assigns, form, obj, key)
+        preview = preview_data(assigns, {form, object_key}, obj, key)
         {preview, hidden_fields(form), forms[key]}
       end
 
@@ -40,7 +43,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       data-id={row.index}
       data-list-row-key={row.name}
     >
-      <input :for={{id, name, value} <- fields} type="hidden" name={name} id={id} value={value} />
+      <input :for={{name, value} <- fields} type="hidden" name={name} value={value} />
       <input
         type="hidden"
         name={"#{row.gallery_name}[sort_gallery_object_ids][]"}
@@ -91,8 +94,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     for form <- Brando.Utils.forms_from_field(field),
         {type, id} <- [GalleryObjectOverride.media_key(form.source)],
         into: %{} do
-      uid = GalleryObjectOverride.uid(form.source)
-      form = %{form | name: "#{field.name}[#{uid}]", id: "#{field.id}_#{uid}", hidden: []}
+      name = BrandoAdmin.Utils.id_part(GalleryObjectOverride.uid(form.source))
+      form = %{form | name: "#{field.name}[#{name}]", id: "#{field.id}_#{name}", hidden: []}
       {{type, id, GalleryObjectOverride.placement(form.source)}, form}
     end
   end
@@ -100,19 +103,27 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
   # A validation can change every changeset's action. Let LiveView compare
   # the actual input attributes separately from what the tile displays.
   defp hidden_fields(form) do
-    ids =
-      for key <- [:uid, :gallery_id, :image_id, :video_id, :creator_id] do
-        field = form[key]
-        {field.id, field.name, field.value}
-      end
-
-    [
-      {nil, form[:id].name, form[:id].value},
-      {nil, form[:_persistent_id].name, form.index}
-    ] ++ ids
+    for key <- [:id, :uid, :gallery_id, :image_id, :video_id, :creator_id], do: {form[key].name, form[key].value}
   end
 
-  defp preview_data(assigns, form, obj, key) do
+  # What each picture goes by in the page: its name. Two that are stored can have the same
+  # one, and go by their IDs then. One without a name is on its way to get it.
+  defp object_keys(forms) do
+    names = Enum.map(forms, &object_name/1)
+    alike = names -- Enum.uniq(names)
+
+    for {form, name} <- Enum.zip(forms, names) do
+      cond do
+        name not in [nil | alike] -> BrandoAdmin.Utils.id_part(name)
+        form[:id].value in [nil, ""] -> "new-#{form.index}"
+        true -> "id-#{form[:id].value}"
+      end
+    end
+  end
+
+  defp object_name(form), do: GalleryObject.name(%{uid: form[:uid].value, id: form[:id].value})
+
+  defp preview_data(assigns, {form, object_key}, obj, key) do
     {type, id, placement} = key || {nil, nil, nil}
 
     %{
@@ -122,9 +133,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       gallery_name: assigns.gallery_form.name,
       index: form.index,
       image_id: form[:image_id].value,
-      object_key: gallery_object_key(form),
-      name: GalleryObject.name(%{uid: form[:uid].value, id: form[:id].value}),
-      object_modal_id: "gallery-object-modal-#{assigns.uid}-#{form.index}",
+      object_key: object_key,
+      name: object_name(form),
+      object_modal_id: "gallery-object-modal-#{assigns.uid}-#{object_key}",
       object_type: type,
       placement_key: key,
       media: type && Map.get(obj, type),
@@ -156,7 +167,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
 
     ~H"""
     <Tile.tile
-      id={"gallery-tile-#{@uid}-#{@index}"}
+      id={"gallery-tile-#{@uid}-#{@object_key}"}
       number={@index + 1}
       media_type={@tile.media_type}
       thumb_url={@tile.thumb_url}
@@ -178,7 +189,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       </:actions>
       <:editor :if={@editing}>
         <Tile.text_editor
-          id={"gallery-tile-#{@uid}-#{@index}-#{@editing}-editor"}
+          id={"gallery-tile-#{@uid}-#{@object_key}-#{@editing}-editor"}
           kind={@editing}
           filename={@tile.filename}
           value={@editor_value}
@@ -290,16 +301,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
 
     if Map.get(override, :"use_default_#{field}", true) != true and is_binary(value) and String.trim(value) != "",
       do: value
-  end
-
-  # Names the gallery object, not its media: a gallery may hold one image twice.
-  # A saved object by its id; one not saved yet by its position in the form.
-  defp gallery_object_key(gallery_object_form) do
-    case gallery_object_form[:id].value do
-      id when is_integer(id) -> to_string(id)
-      id when is_binary(id) and id != "" -> id
-      _ -> "new-#{gallery_object_form.index}"
-    end
   end
 
   # The list identifies uncaptioned media by filename or player title.

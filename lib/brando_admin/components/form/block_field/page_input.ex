@@ -83,10 +83,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   defp named([], [], _params, address), do: Enum.reverse(address)
 
   # A caption's input has the caption's name for an index, and no row that says what it is
-  defp named([@captions = key, uid | rest], [], params, address) do
-    case one_row(List.wrap(params[key]), {"uid", uid}) do
+  defp named([@captions = key, name | rest], [], params, address) do
+    case Enum.find(List.wrap(params[key]), &(BrandoAdmin.Utils.id_part(&1["uid"]) == name)) do
       nil -> :error
-      caption -> named(rest, [], caption, [{key, {"uid", uid}} | address])
+      caption -> named(rest, [], caption, [{key, Ops.row_key(caption, key)} | address])
     end
   end
 

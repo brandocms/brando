@@ -251,8 +251,7 @@ test('a row is told by its key, wherever it has moved, and by its first name onc
   ])
 })
 
-// Rows are drawn by position: LiveView gives an element, and the name on it, to
-// the row that comes to its place
+// A row without a name of its own, as one that is stored in its entry, goes by its place
 test('typing in an element that another row has now is held in that row', () => {
   const main = form()
   const buffer = unstored(() => main)
@@ -265,18 +264,19 @@ test('typing in an element that another row has now is held in that row', () => 
   assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['id-1'], 'In A'], [['id-2'], 'In B']])
 })
 
-test("the same in the rows of a block's table", () => {
+// The parameters of an HTML block have no name but the key that is typed in them
+test('typing in a row of a block that has only a key is sent for that row when another has its element', () => {
   const block = form({ block: 'b1' })
   const buffer = unstored(() => form())
-  const row = 'entry_block[block][table_rows][0]'
-  const uid = input(block, `${row}[sync_uid]`, 'row-1', { type: 'hidden' })
-  input(block, `${row}[vars][0][key]`, 'cell', { type: 'hidden' })
-  const cell = input(block, `${row}[vars][0][value]`, 'In A')
-  buffer.typed(cell, 's:1')
-  uid.value = 'row-2'
-  cell.value = 'In B'
-  buffer.typed(cell, 's:2')
-  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows[0].sync_uid, value]), [['row-1', 'In A'], ['row-2', 'In B']])
+  const param = 'entry_block[block][refs][0][data][data][params][1]'
+  const key = input(block, `${param}[key]`, 'b')
+  const label = input(block, `${param}[label]`, 'In b')
+  buffer.typed(label, 's:1')
+  key.value = 'c'
+  assert.deepEqual(buffer.left().inputs.map(({ rows, value }) => [rows.at(-1).key, value]), [['b', 'In b']])
+  label.value = 'In c'
+  buffer.typed(label, 's:2')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows.at(-1).key, value]), [['b', 'In b'], ['c', 'In c']])
 })
 
 test('a push of an element that another row has got meanwhile carries nothing of the first', () => {
