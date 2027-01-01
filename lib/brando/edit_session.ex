@@ -983,11 +983,7 @@ defmodule Brando.EditSession do
         {:reply, {:error, :unknown_field}, session}
 
       _state ->
-        data =
-          if purpose in [:save, :settle],
-            do: Data.mark_save(session.data, field, if(purpose == :save, do: pid, else: {:settle, pid}), now()),
-            else: session.data
-
+        data = marked(session.data, field, pid, purpose)
         session = %{session | data: data}
         info = info(session, field, pid, false)
         info = if purpose == :settle, do: Map.put(info, :base, Data.base(data, field)), else: info
@@ -1571,6 +1567,11 @@ defmodule Brando.EditSession do
     |> Enum.filter(fn {_key, pending} -> pending.rescuer == pid end)
     |> Enum.reduce(session, fn {{field, group}, _}, session -> reassign_rescue(session, field, group) end)
   end
+
+  # A save, or a settling, that reads the state: what comes after that is kept for it
+  defp marked(data, field, pid, :save), do: Data.mark_save(data, field, pid, now())
+  defp marked(data, field, pid, :settle), do: Data.mark_save(data, field, {:settle, pid}, now())
+  defp marked(data, _field, _pid, _purpose), do: data
 
   defp info(session, field, pid, seeded?) do
     %{

@@ -72,6 +72,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   alias Brando.Translations.Sync
   alias Brando.Translations.WorkItem
   alias BrandoAdmin.Components.Form.BlockField
+  alias Ecto.Changeset
 
   # A site's session waits for its editors, and writes once a second. Every other run has
   # those, where the tests have neither.
@@ -616,19 +617,19 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp set_text(%{block: %{refs: [ref | _]}} = join, text) do
     %{block: %{refs: [changed | _]}} = texted(join, text)
-    ref |> Ecto.Changeset.change(data: changed.data) |> Repo.update!()
+    ref |> Changeset.change(data: changed.data) |> Repo.update!()
   end
 
   defp change_quotes(%{quotes: quotes} = article, text) do
     quotes = if quotes == [], do: for(_ <- @quotes, do: %Quote{uid: Brando.Utils.generate_uid()}), else: quotes
-    quotes = for {row, n} <- Enum.with_index(quotes, 1), do: Ecto.Changeset.change(row, text: "#{text} #{n}")
-    article |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:quotes, quotes) |> Repo.update!()
+    quotes = for {row, n} <- Enum.with_index(quotes, 1), do: Changeset.change(row, text: "#{text} #{n}")
+    article |> Changeset.change() |> Changeset.put_embed(:quotes, quotes) |> Repo.update!()
   end
 
   defp change_shots(%{block: %{refs: [_body, %{data: %{data: data} = photos} = ref]}}, text) do
     titles = for {shot, n} <- Enum.with_index(data.gallery_object_overrides, 1), do: %{shot | title: "#{text} #{n}"}
     data = %{photos | data: %{data | gallery_object_overrides: titles}}
-    ref |> Ecto.Changeset.change(data: data) |> Repo.update!()
+    ref |> Changeset.change(data: data) |> Repo.update!()
   end
 
   defp article!(c, title, language, blocks) do
@@ -1203,10 +1204,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       w = w |> save(tab, meanwhile) |> heard()
       stored = stored(w.c)
       shown = update_in(shown.fields, &Map.merge(&1, typed_meanwhile(w)))
-
-      came = came(shown, stored, w, had)
-      shown = if came == [], do: shown, else: put_parts(shown, came)
-      shown = if came != [] and diff(shown, stored) == %{}, do: stored, else: shown
+      shown = with_came(shown, stored, came(shown, stored, w, had))
       w = if stored == shown, do: quiet(w), else: w
 
       cond do
@@ -1221,6 +1219,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           problem("#{who} saved #{inspect(shown)}, and stored is #{inspect(stored)}")
       end
     end
+  end
+
+  defp with_came(shown, _stored, []), do: shown
+
+  defp with_came(shown, stored, came) do
+    shown = put_parts(shown, came)
+    if diff(shown, stored) == %{}, do: stored, else: shown
   end
 
   # What a colleague has saved meanwhile is in the save too. Of a version that came then each
@@ -1283,32 +1288,20 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp changed_source?(w, what) do
     blocks = EditSession.saved_rows(Article, w.c.source).blocks
-
-    if what != :takes or length(blocks) > 2 do
-      case what do
-        :adds ->
-          block!(w.c, %{id: w.c.source}, "more#{w.n}", length(blocks))
-
-        :takes ->
-          blocks |> List.last() |> Repo.delete!()
-
-        :changes ->
-          blocks |> Enum.at(1) |> set_text("<p>source #{w.n}</p>")
-
-        :cuts ->
-          hd(blocks).block.table_rows |> Enum.drop(1) |> Enum.each(&Repo.delete!/1)
-
-        :shots ->
-          blocks |> hd() |> change_shots("Bilde #{w.n}")
-
-        :quotes ->
-          Article |> Repo.get!(w.c.source) |> change_quotes("sitat #{w.n}")
-
-        :renames ->
-          Article |> Repo.get!(w.c.source) |> Ecto.Changeset.change(title: "Tittel #{w.n}", year: w.n) |> Repo.update!()
-      end
-    end
+    if what != :takes or length(blocks) > 2, do: change_source(what, w, blocks)
   end
+
+  defp change_source(:adds, w, blocks), do: block!(w.c, %{id: w.c.source}, "more#{w.n}", length(blocks))
+  defp change_source(:takes, _w, blocks), do: blocks |> List.last() |> Repo.delete!()
+  defp change_source(:changes, w, blocks), do: blocks |> Enum.at(1) |> set_text("<p>source #{w.n}</p>")
+  defp change_source(:shots, w, blocks), do: blocks |> hd() |> change_shots("Bilde #{w.n}")
+  defp change_source(:quotes, w, _blocks), do: Article |> Repo.get!(w.c.source) |> change_quotes("sitat #{w.n}")
+
+  defp change_source(:cuts, _w, blocks),
+    do: hd(blocks).block.table_rows |> Enum.drop(1) |> Enum.each(&Repo.delete!/1)
+
+  defp change_source(:renames, w, _blocks),
+    do: Article |> Repo.get!(w.c.source) |> Changeset.change(title: "Tittel #{w.n}", year: w.n) |> Repo.update!()
 
   ## What a step does to the documents
 

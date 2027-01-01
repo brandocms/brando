@@ -1384,9 +1384,8 @@ defmodule Brando.Translations do
   defp digests(%PendingVersion{work_items: items}), do: Map.new(items, &{&1.path, &1.source_digest})
 
   defp go_through(%{resolved_at: nil, path: path, source_digest: digest} = item, reviewed, work, timestamp) do
-    {typed_on, text} = work.typed[path] || {nil, work.saved[path]}
-    typed? = item.kind in [:translate, :review] and not blank?(work.saved[path]) and work.saved[path] != text
-    drawn? = is_map_key(work.drawn, path) and work.drawn[path] == digest
+    {typed?, typed_on} = typed(item, work)
+    drawn? = Map.fetch(work.drawn, path) == {:ok, digest}
 
     cond do
       within?(path, work.left) ->
@@ -1409,6 +1408,14 @@ defmodule Brando.Translations do
   end
 
   defp go_through(item, _reviewed, _work, _timestamp), do: item
+
+  # Whether somebody has written the saved text, and what the source's was then
+  defp typed(%{kind: kind, path: path}, %{saved: saved, typed: typed}) when kind in [:translate, :review] do
+    {typed_on, text} = typed[path] || {nil, saved[path]}
+    {not blank?(saved[path]) and saved[path] != text, typed_on}
+  end
+
+  defp typed(_item, _work), do: {false, nil}
 
   # The blocks, refs, vars and rows whose structure or shared values the save
   # left as they were, not the reviewed version's: a form without their field
@@ -1951,10 +1958,7 @@ defmodule Brando.Translations do
         %PendingVersion{work_items: items} ->
           for item <- items,
               is_nil(item.resolved_at),
-              if(item.kind in [:review, :translate],
-                do: MapSet.member?(result.paths, item.path),
-                else: item in Map.get(result, :unseen, [])
-              ),
+              carried?(item, result),
               not MapSet.member?(new_paths, item.path),
               do: Map.take(item, @item_fields)
       end
@@ -1985,6 +1989,11 @@ defmodule Brando.Translations do
       version
     end
   end
+
+  defp carried?(%{kind: kind, path: path}, result) when kind in [:review, :translate],
+    do: MapSet.member?(result.paths, path)
+
+  defp carried?(item, result), do: item in Map.get(result, :unseen, [])
 
   defp keep_previous_texts(items, nil), do: items
 

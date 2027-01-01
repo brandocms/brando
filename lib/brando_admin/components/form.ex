@@ -6617,8 +6617,12 @@ defmodule BrandoAdmin.Components.Form do
   # and all of it is collected again: what was collected before can lack rows
   # that another writer has stored since, and would write them away. So it is when
   # something else has been saved while this save waited for its page.
-  defp cast_save(socket, params, turn \\ nil) do
-    socket = if turn || socket.assigns[:take_after_save?], do: take_ground(socket), else: socket
+  defp cast_save(socket, params) do
+    socket = if socket.assigns[:take_after_save?], do: take_ground(socket), else: socket
+    cast_save(socket, params, nil)
+  end
+
+  defp cast_save(socket, params, turn) do
     %{schema: schema, singular: singular} = socket.assigns
     entry_or_default = socket.assigns.entry || struct(schema)
     access = SharedText.save_access(socket, params)
@@ -6626,7 +6630,7 @@ defmodule BrandoAdmin.Components.Form do
 
     case if(turn || not EntryRows.writes?(socket, cast), do: :none, else: SharedText.begin_write(socket)) do
       {:ok, session} ->
-        cast_save(socket, params, %{turn: session})
+        socket |> take_ground() |> cast_save(params, %{turn: session})
 
       :none ->
         snapshot = Map.merge(snapshot, turn || %{})
