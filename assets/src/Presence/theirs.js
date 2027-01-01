@@ -7,15 +7,23 @@
 // Dependency free, so `test/javascript/theirs.test.mjs` runs it in Node.
 
 const theirs = new Map()
+// The inputs the server has drawn in the copy LiveView has of what waits for an answer
+const drawnInCopy = new WeakSet()
 
 const inUse = input => (input.closest('[phx-hook="Brando.TipTap"]') || input).contains(document.activeElement)
 
-// LiveView draws `value` in `from`: the input, or its copy in one that waits for an answer,
-// which the input gets all of but this.
-export function drawing(from, value) {
-  const input = from.isConnected ? from : document.getElementById(from.id)
-  if (!input || input.value === value || !inUse(input) || input.closest('[data-block-uid]')) theirs.delete(input)
-  else theirs.set(input, { value, over: input.value })
+// LiveView draws `to` in `from`. What waits for an answer it draws in a copy, and with the
+// answer the copy in the page: what the server didn't draw there has what was typed when the
+// copy was made, so that the input keeps what it has.
+export function drawing(from, to) {
+  const drawn = to.getRootNode().nodeType !== 1 || drawnInCopy.has(to)
+  if (!from.isConnected) return void (drawn && drawnInCopy.add(from))
+  if (from.type === 'file' || from.closest('[data-block-uid]')) return
+  if (!drawn) {
+    to.defaultValue = from.defaultValue
+    to.value = from.value
+  } else if (from.value === to.value || !inUse(from)) theirs.delete(from)
+  else theirs.set(from, { value: to.value, over: from.value })
 }
 
 // Shows it where its editor has left the input and typed no more since. `settled` says

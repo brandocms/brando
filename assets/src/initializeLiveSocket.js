@@ -215,7 +215,7 @@ export default (hooks) => {
           if (from.tagName === 'TEXTAREA') to.textContent = from.value
           else to.setAttribute('value', from.value)
         } else if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') {
-          drawing(from, to.value)
+          drawing(from, to)
           pending.patching(from, to)
         }
         // morphdom draws the value of one that was empty, and not its default (`Presence/drawn.js`)
