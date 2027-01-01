@@ -181,22 +181,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   has deleted.
   """
   @spec make_again(Ops.t(), left(), Ops.t(), Authors.by()) :: {Ops.t(), [Ops.uid()]}
-  def make_again(state, work, was, by \\ nil) do
-    Enum.reduce(work, {state, []}, fn {op, authors}, {state, gone} ->
-      case apply_op(state, op, by) do
-        {:ok, state} ->
-          state = if by, do: state, else: Ops.put_authors(state, authors)
-          {Ops.keep_gone_rows(state, was, authors), gone}
+  def make_again(state, work, was, by \\ nil), do: Enum.reduce(work, {state, []}, &make(&1, &2, was, by))
 
-        # A block somebody deleted is gone as they wanted
-        {:error, {:unknown_uid, _uid}} when elem(op, 0) != :delete ->
-          {state, Map.keys(authors) ++ gone}
+  defp make({op, authors}, {state, gone}, was, by) do
+    case apply_op(state, op, by) do
+      {:ok, state} ->
+        state = if by, do: state, else: Ops.put_authors(state, authors)
+        {Ops.keep_gone_rows(state, was, authors), gone}
 
-        # A block that the rows have already
-        {:error, _reason} ->
-          {state, gone}
-      end
-    end)
+      # A block somebody deleted is gone as they wanted
+      {:error, {:unknown_uid, _uid}} when elem(op, 0) != :delete ->
+        {state, Map.keys(authors) ++ gone}
+
+      # A block that the rows have already
+      {:error, _reason} ->
+        {state, gone}
+    end
   end
 
   @doc """

@@ -883,7 +883,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         :adds -> block!(w.c, %{id: w.c.source}, "more#{w.n}", length(blocks))
         :takes -> blocks |> List.last() |> Repo.delete!()
         :changes -> blocks |> Enum.at(1) |> set_text("<p>source #{w.n}</p>")
-        :cuts -> with [_, row] <- hd(blocks).block.table_rows, do: Repo.delete!(row)
+        :cuts -> hd(blocks).block.table_rows |> Enum.drop(1) |> Enum.each(&Repo.delete!/1)
       end
 
       Translations.source_saved(%Article{id: w.c.source})
@@ -1052,9 +1052,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       shown = shown(w, who)
       w = w |> save(tab, meanwhile) |> heard()
       stored = stored(w.c)
-      # The fields are read as the page answers, so what came in one can be in the save
-      during = for {{:field, name}, op} <- w.ops, op.id == w.n, name not in @cells, into: %{}, do: {name, op.value}
-      shown = update_in(shown.fields, &Map.merge(&1, during))
+      shown = update_in(shown.fields, &Map.merge(&1, typed_meanwhile(w)))
       w = if stored == shown, do: quiet(w), else: w
 
       cond do
@@ -1073,6 +1071,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       end
     end
   end
+
+  # The fields are read as the page answers, so what came in one is in the save
+  defp typed_meanwhile(w),
+    do: for({{:field, name}, op} <- w.ops, op.id == w.n, name not in @cells, into: %{}, do: {name, op.value})
 
   # A session that ended before it had stored a push doesn't say of that. The next one says
   # it of the pushes it gets.

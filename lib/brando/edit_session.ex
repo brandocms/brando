@@ -989,10 +989,9 @@ defmodule Brando.EditSession do
         :carry -> :carry
       end
 
-    reason = if mode == :carry or opts[:outside], do: :external, else: :saved
     exclude = if opts[:replica], do: pid
 
-    case do_rebase(session, field, base, mode, {pid, reason, exclude}, opts[:left] || [], opts[:over]) do
+    case do_rebase(session, field, base, mode, {pid, written(mode, opts), exclude}, opts[:left] || [], opts[:over]) do
       {:error, _reason} = error -> {:reply, error, session}
       session -> {:reply, {:ok, info(session, field, pid, false)}, session}
     end
@@ -1301,6 +1300,9 @@ defmodule Brando.EditSession do
 
     Map.put(info(session, field, pid, false), :rescues, rescues)
   end
+
+  defp written(:carry, _opts), do: :external
+  defp written(_mode, opts), do: if(opts[:outside], do: :external, else: :saved)
 
   # `exclude`: an editor whose replica moves on with the reply of the call
   # that caused this rebase (a join, the replica's own rebase), and never
