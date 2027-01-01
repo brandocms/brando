@@ -120,7 +120,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
   defp shows(view, c, names), do: await(fn -> Enum.map(shown_rows(view, c), &elem(&1, 0)) == names end)
 
   # The portrait field of a row
-  defp portrait(view, index), do: cid_of(view, ~s(.media-field--line[id*="table_rows_#{index}_vars_1"]))
+  defp portrait(view, index), do: cid_of(view, ".table-row:nth-of-type(#{index + 1}) .media-field--line")
 
   defp pick(view, c, media),
     do: view |> with_target(media) |> render_click("select_image", %{"id" => to_string(c.image.id)})
@@ -173,7 +173,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
   test "review immediately after choosing a portrait includes it in the right row", c do
     view = open(c)
-    media = cid_of(view, ~s(.media-field--line[id*="table_rows_0_vars_1"]))
+    media = portrait(view, 0)
     form = cid_of(view, "#page_form-el")
 
     queue_events(view, fn push ->
@@ -189,7 +189,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
   test "a reorder carrying stale portraits keeps the choice and the moved input can still clear it", c do
     view = open(c)
-    media = cid_of(view, ~s(.media-field--line[id*="table_rows_0_vars_1"]))
+    media = portrait(view, 0)
     sort = ~w(entry_block block sort_table_row_ids)
     params = view |> render() |> form_params(block_form(c)) |> put_in(sort, ["1", "0"]) |> Map.put("_target", sort)
 
@@ -228,11 +228,10 @@ defmodule BrandoAdmin.TableRowUploadTest do
 
   test "removing another editor's just-picked portrait saves the removal", c do
     {a, b, _edit} = shared_editors(c)
-    cell = ~s(.media-field--line[id*="table_rows_0_vars_1"])
-    a |> with_target(cid_of(a, cell)) |> render_click("select_image", %{"id" => to_string(c.image.id)})
+    a |> with_target(portrait(a, 0)) |> render_click("select_image", %{"id" => to_string(c.image.id)})
     Brando.EditSessionEditors.await(fn -> shown_rows(b, c) == [{"Alice", to_string(c.image.id)}, {"Bob", ""}] end)
 
-    b |> with_target(cid_of(b, cell)) |> render_click("reset_image", %{})
+    b |> with_target(portrait(b, 0)) |> render_click("reset_image", %{})
     save_and_stay(b)
     assert saved_portraits(c) == [{"Alice", nil}, {"Bob", nil}]
   end

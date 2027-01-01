@@ -971,6 +971,7 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
                                 value={SubformHelpers.new_row_key(opt)}
                               />
                               <div
+                                id={"#{opt.id}-option"}
                                 class="input-group variable-option draggable drag-item"
                                 {SubformHelpers.row_attrs(opt, @var[:options])}
                               >

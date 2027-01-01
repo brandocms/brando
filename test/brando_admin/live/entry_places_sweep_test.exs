@@ -120,6 +120,17 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
      [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}]},
     {"a note to an entry that was taken out and picked again is on offer",
      [{:bob, :take_out, :picked, 0}, {:bob, :add, :picked}]},
+    {"what is typed on in a thing goes on in it when a colleague drags another past it",
+     for place <- ~w(item quote cell block_picture picked block)a,
+         step <- [
+           {:ann, :type, place, 1, :heard},
+           {:bob, :move, place, 2, 0},
+           {:ann, :type_on},
+           {:bob, :take_out, place, 0},
+           {:ann, :type_on}
+         ] do
+       step
+     end},
     {"what is typed in a block that a colleague has just taken out is kept",
      [{:bob, :late, {:ann, :take_out, :block, 0}, {:type, :block, 0}}]}
   ]
@@ -236,6 +247,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
       {2, {who, :add, list}},
       {2, {who, :take_out, list, place()}},
       {2, {who, :move, list, place(), place()}},
+      {4, {who, :type_on}},
       {4, {who, :late, change(other), {:type, Enum.random(@typed), place()}}},
       {1, {who, :late, change(other), {:take_out, list, place()}}},
       {1, {who, :late, {other, :type, Enum.random(@typed), place(), :heard}, {:move, list, place(), place()}}},
@@ -267,9 +279,9 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   # `doc` has the things in each place, as `{number, text, image}`. `kept` has what was
   # typed and isn't shown, with whose it is, where that was and whether it is asked about.
-  # `typed` has who typed each text.
+  # `typed` has who typed each text, and `focus` where each of them is typing.
   defp world(c) do
-    w = %{c: c, n: 0, tabs: %{}, offline: %{}, doc: nil, saved: nil, kept: %{}, typed: %{}}
+    w = %{c: c, n: 0, tabs: %{}, offline: %{}, doc: nil, saved: nil, kept: %{}, typed: %{}, focus: %{}}
     w = Enum.reduce([:ann, :bob], w, &open(&2, &1))
 
     doc =
@@ -336,8 +348,19 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp step(w, step) do
     w = there(w, step)
     [who | action] = Tuple.to_list(step)
-    act(w, who, w.tabs[who], List.to_tuple(action))
+    action = List.to_tuple(action)
+    w = act(w, who, w.tabs[who], action)
+    if w && not stays?(action), do: leaves_input(w, who), else: w
   end
+
+  # Whether they are in the input they type in after it. A picture's text has one of its own.
+  defp stays?({:type, place, _, _}), do: place != :picture
+  defp stays?({:late, _, {:type, place, _}}), do: place != :picture
+  defp stays?({action}), do: action in [:type_on, :more]
+  defp stays?(_action), do: false
+
+  defp leaves_input(w, who),
+    do: %{put_tab(w, who, EditorTab.blur(w.tabs[who])) | focus: Map.delete(w.focus, who)}
 
   defp act(w, who, %{online?: false} = tab, {:type, place, n, _heard}) do
     %{doc: doc, typed: typed} = w.offline[who]
@@ -378,6 +401,18 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     roots = tab.html |> Floki.parse_document!() |> Floki.find(".entry-block")
     waiting = Enum.find(roots, &(Floki.find(&1, "[data-block-waits]") != []))
     if waiting, do: put_tab(w, who, EditorTab.reach(tab, waiting |> Floki.attribute("data-uid") |> hd()))
+  end
+
+  # The input keeps the focus and its text while the page is drawn around it. It is in the
+  # same thing, wherever that is by now.
+  defp act(w, who, tab, {:type_on}) do
+    with %{^who => at} <- w.focus,
+         true <- there?(w.doc, at),
+         {text, tab} <- EditorTab.type_on(tab, " on") do
+      w |> put_tab(who, tab) |> let_go(who, at) |> typed(who, at, text)
+    else
+      _ -> nil
+    end
   end
 
   defp act(w, who, tab, {:type, place, n, heard}) do
@@ -542,6 +577,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
       end
 
     w = w |> put_tab(who, tab) |> let_go(who, {place, id})
+    w = put_in(w.focus[who], {place, id})
     if there?(w.doc, {place, id}), do: typed(w, who, {place, id}, text), else: keep(w, who, {place, id}, text, false)
   end
 

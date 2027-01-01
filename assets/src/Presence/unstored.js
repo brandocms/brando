@@ -23,13 +23,11 @@ const NAMES = ['id', 'uid', 'key', 'sync_uid']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 
-// Rows are drawn by position, so an element can be another row's from one patch
-// to the next, under the same name. Whether it is still in the row it was in: a
-// block's row is told by every name it has, and gets more when it is saved.
-const LASTING = ['id', 'uid', 'sync_uid']
-const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
-  NAMES.some(name => a[name] && a[name] === b[name])
-const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
+// An input of a block stays in its row, which gets more names when it is saved. A row that
+// has only a key, as a parameter of an HTML block, is drawn by its place: its element can be
+// another's.
+const sameRows = (a, b) => a.length === b.length &&
+  a.every((item, i) => item.id || item.uid || item.sync_uid || item.key === b[i].key)
 
 const withoutPlaces = name => name.replace(/\[\d+\]/g, '[]')
 
@@ -245,8 +243,8 @@ export default function unstored(main, number = counter()) {
     const found = input.name ? place(input, main()) : null
     if (!found) return null
     const known = places.get(input)
-    const same = known?.items && found.items && known.name === input.name && sameItems(known.items, found.items)
-    const at = { name: input.name, ...found, key: same ? known.key : JSON.stringify(found.key) }
+    const stays = known?.items && found.items && sameRows(known.items, found.items)
+    const at = { name: input.name, ...found, key: stays ? known.key : JSON.stringify(found.key) }
     places.set(input, at)
     return at
   }
