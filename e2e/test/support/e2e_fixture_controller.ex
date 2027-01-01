@@ -368,6 +368,22 @@ defmodule E2EFixtureController do
     user
   end
 
+  # The newest project with more footnotes in its introduction than are drawn at first
+  defp build_scenario("many-field-footnotes") do
+    import Ecto.Query, only: [from: 2]
+
+    user = get_admin_user()
+    project = Repo.one!(from(p in E2eProject.Projects.Project, order_by: [desc: p.id], limit: 1))
+    join = E2eProject.Projects.Project.IntroductionNotes
+
+    for sequence <- 0..15 do
+      note = Brando.Content.BlockSlots.build(:footnote, "introduction", "Footnotes", join, user.id, Utils.generate_uid())
+      Repo.insert!(struct(join, entry_id: project.id, block_id: Repo.insert!(note).id, sequence: sequence))
+    end
+
+    user
+  end
+
   defp build_scenario("frontend-edit-planted") do
     plant_frontend_edit_lookalikes()
   end

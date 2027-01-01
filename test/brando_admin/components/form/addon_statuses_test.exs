@@ -72,17 +72,8 @@ defmodule BrandoAdmin.Components.Form.AddonStatusesTest do
     assert Map.take(socket.assigns, Map.keys(expected)) == expected
   end
 
-  test "has_meta? is still derived from the schema, not left at mount's false", ctx do
-    # `mount/1` seeds `has_meta?: false` so the async-load render has it. That
-    # seed is exactly why this one cannot become an `assign_new`.
-    socket = mounted_form(ctx)
-
-    assert socket.assigns.has_meta? == Brando.Pages.Page.has_trait(Brando.Trait.Meta)
-    assert socket.assigns.has_meta? == true
-  end
-
   test "has_alternates? still tracks the entry, not the first render", ctx do
-    # The other plain assign: it reads `entry.id`, which is nil on a create form
+    # The one plain assign: it reads `entry.id`, which is nil on a create form
     # and set once that form saves.
     socket = mounted_form(ctx)
 

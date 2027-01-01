@@ -79,7 +79,8 @@ defmodule Brando.EditSessionEditors do
   @doc """
   A change to one field of a block's form (`path` as the form names it,
   e.g. `["entry_block", "block", "table_rows", "0", "vars", "0", "value"]`),
-  sent as the browser sends it. `stamp` says which input of its page it is.
+  sent as the browser sends it, and on its way to the session when this returns.
+  `stamp` says which input of its page it is.
   """
   def set(view, uid, path, value, stamp \\ nil) do
     selector = "#entry_block_form-#{uid}"
@@ -93,6 +94,7 @@ defmodule Brando.EditSessionEditors do
 
     params = if stamp, do: Map.put(params, "__entry_operation", stamp), else: params
     view |> element(selector) |> render_change(params)
+    Brando.LiveCase.settle(view)
   end
 
   @doc "Types `text` at the start of a block's shared text, whose input the form has at `path`."

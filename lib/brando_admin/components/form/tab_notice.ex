@@ -18,7 +18,6 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
 
   attr :id, :string, required: true
   attr :access, :map, required: true, doc: "`LiveView.Form.Tabs.current/0`"
-  attr :ready?, :boolean, default: true, doc: "false while the entry's blocks load: nothing to take over yet"
   attr :close_to, :string, default: nil, doc: "where Close goes when the browser keeps the tab open"
 
   def render(%{access: %{mode: :editing}} = assigns), do: ~H""
@@ -31,7 +30,7 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
         <span :if={!@access.closed?}>{gettext("You are editing this entry in another tab. This tab only shows it.")}</span>
         <span :if={@access.closed?}>{gettext("The tab you were editing this entry in was closed.")}</span>
       </p>
-      <button type="button" class="btn" phx-click="brando_tab_claim" disabled={!@ready?}>
+      <button type="button" class="btn" phx-click="brando_tab_claim">
         {gettext("Take editing back")}
       </button>
     </div>
@@ -62,7 +61,7 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
           type="button"
           class="btn btn--primary"
           phx-click="brando_tab_claim"
-          disabled={@access.mode == :taking or !@ready?}
+          disabled={@access.mode == :taking}
         >
           {gettext("Edit here")}
         </button>

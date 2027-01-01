@@ -1,10 +1,9 @@
-/* Opening an entry (approved October 2026, see EntrySkeleton): skeleton
-   bars, a block field's outlines, the toolbar's status and its 2px line, and
-   the listing row the entry was opened from.
+/* Opening an entry (approved October 2026): the listing row it was opened from,
+   the outline of the whole form on a reload (`EntrySkeleton`), and the blocks of
+   a long entry that are still on their way.
 
-   The states are classes: `is-loading-blocks` on the form root, from the
-   server, and `is-opening` on a listing row, from sticky JS
-   (`openingRow.js`). Nothing here keys on `:has()` above the block editor. */
+   `is-opening` on a listing row comes from sticky JS (`openingRow.js`). Nothing
+   here keys on `:has()` above the block editor. */
 
 /* ---------- skeleton bars ---------- */
 
@@ -157,20 +156,12 @@
   .form-loading .entry-header, .form-loading .form-tabs, .form-skeleton-field, .sk-block { animation: none; }
 }
 
-/* ---------- a form whose blocks are loading ---------- */
-
-.brando-form.is-loading-blocks {
-  /* Not ready to save: the tools stay where they are, quieter */
-  .form-tab-builtins > :is(.form-tool-notes, .form-tool-preview, .form-tool-more, .form-tool-save) {
-    opacity: 0.45;
-  }
-
-  .form-tab-builtins .page-presences .user-presence {
-    pointer-events: none;
-  }
+/* Not ready to save: the tools stay where they are, quieter */
+.form-loading .form-tab-builtins > :is(.form-tool-notes, .form-tool-preview, .form-tool-more, .form-tool-save) {
+  opacity: 0.45;
 }
 
-/* "Loading 115 blocks", where "Saved 23:20" goes */
+/* "Opening", where "Saved 23:20" goes */
 .form-load-state {
   display: inline-flex;
   align-items: center;
@@ -266,11 +257,25 @@
   }
 }
 
-/* The frontend editor's panel while a heavy page's blocks load */
-.frontend-edit-loading {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* ---------- blocks that wait for their turn (`BlockField`) ---------- */
+
+/* One that comes fades in. Until then it is nothing, but for the last two: the frame of a
+   block each, faint and still, where the next ones come. Those begin as faint, so the
+   frame stays and only gets clearer. Footnotes have no place on the page, and no frames. */
+.entry-block > div {
+  transition: opacity var(--motion-enter) var(--motion-ease);
+}
+
+.entry-block > [data-block-waits] {
+  opacity: 0.4;
+}
+
+.blocks-wrapper:not(.footnote-storage) .entry-block:nth-last-child(-n + 2) > [data-block-waits] {
+  height: 120px;
+  /* Room for the row with a plus between two blocks */
+  margin-top: 70px;
+  border: 1px solid var(--brando-line);
+  background: linear-gradient(var(--brando-surface-shaded) 34px, var(--brando-line) 34px 35px, var(--brando-surface) 35px);
 }
 
 /* ---------- the listing row an entry is opening from ---------- */

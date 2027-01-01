@@ -154,7 +154,7 @@ defmodule Brando.Test.Forms do
     Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.BlockField,
       id: field_id,
       event: "insert_block",
-      sequence: Keyword.get(opts, :sequence, length(known)),
+      sequence: Keyword.get(opts, :sequence, :end),
       module_id: module_id(module)
     )
 

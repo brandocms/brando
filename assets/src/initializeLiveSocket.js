@@ -182,12 +182,15 @@ export default (hooks) => {
   let liveSocket = new LiveSocket('/live', AdminSocket, {
     hooks: hooks,
     // A function, so every join (a reconnect, a live navigation) sends the
-    // tab as it is now. brando_context: the site and environment of the page
-    // load, which the sticky views keep (Brando.Tenant.LiveView)
+    // tab as it is now. brando_asks_for_blocks: a long entry's later blocks are
+    // drawn when this script asks for them (`hooks/BlockField`). brando_context:
+    // the site and environment of the page load, which the sticky views keep
+    // (Brando.Tenant.LiveView)
     params: () => ({
       _csrf_token: csrfToken,
       brando_tab: tab,
       brando_tab_seq: nextSeq(),
+      brando_asks_for_blocks: true,
       brando_context: document.querySelector('meta[name="brando_context"]')?.content,
     }),
     timeout: 70000,
