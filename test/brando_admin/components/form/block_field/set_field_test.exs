@@ -783,9 +783,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       end
     end
 
-    # A removal and another editor's value for the entry it removed: the
-    # later one wins, and neither order fails to save or to show.
-    test "a value set for an entry another editor removed: the order of the two decides", c do
+    # A removal and another editor's value for the entry it removed: the value is nowhere,
+    # in either order. It is its author's to have back (`Ops.set_in_gone_rows/3`).
+    test "a value set for an entry another editor removed stays away", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
       left = metas_keystroke(intro, Map.delete(@metas, @one), c.user)
@@ -805,24 +805,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       {:ok, params} = Ops.materialize_root(set_last, intro.block.uid)
       assert Changeset.apply_changes(Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)).block
 
-      # the entry holds only what was set after the removal
       BlockFixtures.save_from_ops!(c.work, rows, set_last, c.user)
-      assert saved_metas(c.work) == %{@one => %{"day" => "by B"}, @two => @metas[@two]}
+      assert saved_metas(c.work) == Map.take(@metas, [@two])
+
+      assert [{["identifier_metas", @one, "day"], "by B"}] =
+               rows |> Ops.from_entry_blocks() |> apply!(left) |> Ops.set_in_gone_rows(by_b, fn _entry, _ids -> true end)
     end
 
-    # An editor takes an entry out and puts it back: its inputs are blank,
-    # so nothing is sent until a value is typed. The stored values the
-    # editor no longer saw do not come back with it.
+    # An editor takes an entry out and picks it again: its inputs are blank. The stored
+    # values the editor no longer saw do not come back with it.
     test "an entry put back in the selection holds only the values set since", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
       left = metas_keystroke(intro, Map.delete(@metas, @one), c.user)
-      back = showing(intro, Map.delete(@metas, @one))
+      out = showing(intro, Map.delete(@metas, @one))
+      picked = metas_keystroke(out, Map.put(@metas, @one, %{}), c.user)
+      back = showing(intro, Map.put(@metas, @one, %{}))
       day = metas_keystroke(back, Map.put(@metas, @one, %{"day" => "again", "starts_at" => ""}), c.user)
       starts = metas_keystroke(back, Map.put(@metas, @one, %{"day" => "", "starts_at" => "11:00"}), c.user)
 
       base = Ops.from_entry_blocks(rows)
-      state = base |> apply!(left) |> apply!(day)
+      state = base |> apply!(left) |> apply!(picked) |> apply!(day)
       {:ok, params} = Ops.materialize_root(state, intro.block.uid)
       cast = Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)
       assert Changeset.apply_changes(cast).block.identifier_metas == %{@one => %{"day" => "again"}, @two => @metas[@two]}

@@ -429,7 +429,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     shows.([three, five])
 
     # What is typed for an entry that is gone, as far as its form knows or not before the
-    # session has it, is theirs to look at. What the session has comes back with the entry.
+    # session has it, is theirs to look at and nowhere else: the entry comes back without it
     drop = fn -> drop_entry(a, uid, 1) end
     late = fn html, way -> post(b, html, uid, note(five), "Of five by #{way}") end
 
@@ -465,13 +465,15 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     b = open(c.other_conn, page)
     page_returns(b, html, "page_form", [offline.("drop", ["0"])])
     for view <- [a, b], do: await(fn -> picked(view, uid) == [five.id, one.id] end)
+    # One that is picked again starts without its note
     pick(b, uid, three)
+    set(b, uid, note(one), "Of one")
 
     save(b)
     assert saved_picks(page) == [five.id, one.id, three.id]
     [%{block: %{identifier_metas: metas}}] = rows(page)
-    notes = for entry <- [two, three, five], do: get_in(metas, [List.last(Enum.drop(note(entry), -1)), "note"])
-    assert notes == [nil, "Of three", "Of five by form"]
+    notes = for entry <- [one, two, three, five], do: get_in(metas, [List.last(Enum.drop(note(entry), -1)), "note"])
+    assert notes == ["Of one", nil, nil, nil]
 
     # Nobody has touched the selection since
     set(a, uid, note(three), "Of three, again")

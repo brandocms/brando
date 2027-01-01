@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   (`BlockField.Recovery`) when it can't go there.
   """
 
+  alias Brando.Content.IdentifierMetas
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -110,8 +111,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
         taken -> Enum.reject(now, fn row -> Enum.any?(taken, &Ops.same_row?(&1, row, list)) end)
       end
 
-    [{path, {:list, now, rows}} | captions(address, there, rows, params)]
+    [{path, {:list, now, rows}} | metas(address, path, now -- rows, params) ++ captions(address, there, rows, params)]
   end
+
+  # An entry's go with it
+  defp metas(["block_identifiers"], path, taken, %{"identifier_metas" => %{} = metas}) do
+    for entry <- IdentifierMetas.keys(for(row <- taken, do: row["identifier_id"])),
+        is_map_key(metas, entry),
+        do: {List.replace_at(path, -1, {:merge, "identifier_metas"}) ++ [entry], IdentifierMetas.removed()}
+  end
+
+  defp metas(_address, _path, _taken, _params), do: []
 
   defp captions([{"refs", _name} = ref, "gallery", list], there, rows, params) do
     address = [ref, "data", "data", "gallery_object_overrides"]

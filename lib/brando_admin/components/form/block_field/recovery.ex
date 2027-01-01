@@ -295,7 +295,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     case {saved[address], Ops.fetch_part(diff, address)} do
       {%{was: [_ | _] = was}, {:ok, rows}} -> row_keys(rows, address) == row_keys(was, address)
-      {%{base: base}, {:ok, value}} -> checksum(address, value) == base
+      # The metas of an entry that was picked, and is no more
+      {%{base: base}, {:ok, value}} -> checksum(address, if(value != IdentifierMetas.removed(), do: value)) == base
       _ -> false
     end
   rescue
@@ -513,6 +514,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   defp dump(["identifier_metas" | _], value, _was, _added), do: dump_metas(value)
+  defp dump([{"block_identifiers", _}, "identifier_metas" | _], value, _was, _added), do: dump_metas(value)
   defp dump(_address, value, _was, _added), do: Params.snapshot(value)
 
   # What an editor took out of a selection's metas is no value of theirs
@@ -544,10 +546,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end)
   end
 
-  @doc "What was typed at `address` in the block `params` as a field of a draft, and the module the block follows."
+  @doc """
+  What was typed at `address` in the block `params` as a field of a draft, and the module the
+  block follows. What has no place has no params: the metas of an entry then go by its row,
+  which says whether they have one when the draft is looked at.
+  """
   @spec typed_field([Authors.step()], term(), Ops.params()) :: {map(), map()}
+  def typed_field(["identifier_metas", entry | _] = address, value, params) when params == %{},
+    do: address |> Ops.in_row_of(IdentifierMetas.identifier_id(entry)) |> typed_field(value, params)
+
   def typed_field(address, value, params) do
-    field = %{"at" => dump_address(address), "value" => value, "base" => checksum(address, saved_part(params, address))}
+    base = checksum(address, saved_part(params, address))
+    field = %{"at" => dump_address(address), "value" => dump(address, value, nil, []), "base" => base}
     field = field |> put_known("id", variable_id(params, address)) |> put_known("kind", kind(params, address))
     {field, module(params)}
   end
@@ -957,8 +967,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     fields
     |> Enum.sort_by(&{not first?.(&1), not match?([["refs", _by, _name], _ | _], &1["at"])})
-    |> Enum.map(&{&1, &1 |> as_listed() |> parts(shown, twins)})
+    |> Enum.map(&{&1, &1 |> as_listed() |> parts(with_picks(shown, &1, fields), twins)})
   end
+
+  # What is in the metas of an entry that the draft picks again has its place by then
+  defp with_picks(shown, %{"at" => [["block_identifiers" | _], "identifier_metas" | _]}, fields) do
+    picks = for %{"at" => [["block_identifiers", by, id]]} <- fields, do: %{by => id}
+    Map.update(shown, "block_identifiers", picks, &(List.wrap(&1) ++ picks))
+  end
+
+  defp with_picks(shown, _field, _fields), do: shown
 
   defp parts(field, shown, twins) do
     case place(field, shown) do
@@ -1016,6 +1034,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # when it isn't there. `nil` for what is in a row that is gone, or that can't be
   # told from another.
   defp find([], _params), do: {:there, []}
+
+  # The metas of a picked entry are the block's, and have a place while it is picked
+  defp find([{"block_identifiers", name}, "identifier_metas" = key | below], params),
+    do: if(Ops.named(params["block_identifiers"] || [], name) != [], do: {:there, [key | below]})
 
   defp find([{key, {field, _value} = name} | below], params) do
     case {params |> step(key) |> List.wrap() |> Ops.named(name), below} do

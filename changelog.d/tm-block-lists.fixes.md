@@ -7,3 +7,7 @@
 - A drag or a removal in a block's gallery or selection while the connection is down is done once it is back.
 
 - What an editor types in a table row, for a picture or for a picked entry that a colleague takes out at that moment is offered to them, with the text to copy. It was told as stored and was nowhere.
+
+- A gallery in a block that is emptied in the picker stays empty. The next thing changed in the block used to bring its saved pictures back.
+
+- The notes of an entry in a block's selection go with it when it is taken out, and an entry that is picked starts without any. They stayed until something else in the block was changed.

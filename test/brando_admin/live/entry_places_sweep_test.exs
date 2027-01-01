@@ -104,7 +104,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
      [
        {:bob, :late, {:ann, :take_out, :item, 0}, {:type, :item, 0}},
        {:bob, :late, {:ann, :take_out, :quote, 2}, {:type, :quote, 2}},
-       {:bob, :late, {:ann, :take_out, :block_picture, 1}, {:type, :block_picture, 1}}
+       {:bob, :late, {:ann, :take_out, :block_picture, 1}, {:type, :block_picture, 1}},
+       {:bob, :late, {:ann, :take_out, :picked, 1}, {:type, :picked, 1}}
      ]},
     {"what is typed in a table's row that a colleague has just taken out is kept",
      [{:bob, :late, {:ann, :take_out, :cell, 2}, {:type, :cell, 2}}]},
@@ -217,7 +218,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
     doc =
       for {place, texts} <- EntryPlaces.shown(w.tabs.ann.view, places()), into: %{} do
-        {place, for({text, n} <- Enum.with_index(texts), do: {n, text, if(place in [:picture, :block_picture], do: n)})}
+        {place,
+         for({text, n} <- Enum.with_index(texts), do: {n, text, if(place in [:picture, :block_picture, :picked], do: n)})}
       end
 
     %{w | doc: doc, saved: texts(doc)}
@@ -493,8 +495,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end)
   end
 
-  # One that isn't there: a text goes by its picture
-  defp image(w, place) when place in [:picture, :block_picture] do
+  # One that isn't there: a text goes by its picture, and a note by its entry
+  defp image(w, place) when place in [:picture, :block_picture, :picked] do
     with n when n != nil <- Enum.find(0..5, &(&1 not in for({_, _, image} <- w.doc[place], do: image))), do: {:ok, n}
   end
 

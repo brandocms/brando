@@ -32,11 +32,22 @@ defmodule Brando.Content.IdentifierMetas do
   @spec removed() :: :removed
   def removed, do: @removed
 
-  @doc "Whether the metadata at `entry` is of one of the identifiers `ids`: it goes by the entry's schema and ID"
-  @spec of_any?(String.t(), [pos_integer() | String.t()]) :: boolean()
-  def of_any?(entry, ids) do
+  @doc "What the metadata of each of the identifiers `ids` is under: the entry's schema and ID"
+  @spec keys([pos_integer() | String.t()]) :: [String.t()]
+  def keys([]), do: []
+
+  def keys(ids) do
     entries = from i in Identifier, where: i.id in ^ids, select: {i.schema, i.entry_id}
-    Enum.any?(Repo.all(entries), fn {schema, id} -> "#{inspect(schema)}_#{id}" == entry end)
+    for {schema, id} <- Repo.all(entries), do: "#{inspect(schema)}_#{id}"
+  end
+
+  @doc "The ID of the identifier that the metadata at `entry` is of, nil when there is none any more"
+  @spec identifier_id(String.t()) :: pos_integer() | nil
+  def identifier_id(entry) do
+    with [schema, id] <- Regex.run(~r/^(.+)_(\d+)$/, entry, capture: :all_but_first),
+         identifiers = Repo.all(from i in Identifier, where: i.entry_id == ^id, select: {i.id, i.schema}),
+         {id, _schema} <- Enum.find(identifiers, fn {_id, of} -> inspect(of) == schema end),
+         do: id
   end
 
   @doc """

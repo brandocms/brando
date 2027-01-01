@@ -201,39 +201,44 @@ defmodule BrandoAdmin.EntryPlacesTest do
       agree([a, b], everywhere(["three", "last by Ann"]))
     end
 
-    # Known: what is typed in a block that is gone by the time the session hears of it is
-    # nowhere, and so is an alt text for an entry's picture that is gone. What is typed in
-    # a block whose form is gone, its page sends once more, as what was typed offline.
+    # Known: an alt text for an entry's picture that is gone is nowhere. What is typed in a
+    # block that is gone its page is asked for, which has no script here
+    # (`gone_block_typing_test.exs`).
     for behind <- [:page, :form] do
       @tag behind: behind
       test "has what they type in a thing that is gone (behind: the #{behind})", c do
         {a, b} = editors(c)
         places = if c.behind == :page, do: lists() -- [:block], else: lists()
-        for place <- places, do: type_in_gone(c, {a, b}, place)
+        for place <- places, do: type_in_gone(c, {a, b}, place, [by("Bob", place)])
         agree([a, b], Map.take(everywhere(["one", "three"]), places))
         ended(c, [a, b])
         assert not_kept(c, :bob, by("Bob")) == if(c.behind == :page, do: [:picture, :block], else: [:block])
       end
 
-      for place <- [:cell, :block_picture] do
+      for place <- [:cell, :block_picture, :picked] do
         @tag behind: behind, place: place
         test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
           {a, b} = editors(c)
-          type_in_gone(c, {a, b}, c.place)
+          type_in_gone(c, {a, b}, c.place, [by("Bob", c.place)])
           settle(b)
           b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
-          assert b |> element("[data-testid=draft-panel]") |> render() =~ by("Bob", c.place)
+          panel = b |> element("[data-testid=draft-panel]") |> render()
+          assert panel =~ by("Bob", c.place)
           refute offered?(a)
         end
       end
     end
 
-    defp type_in_gone(%{behind: :page}, {a, b} = views, place),
-      do: late(views, place, fn -> take_out(a, place, 1) end, &type(b, place, 1, by("Bob", place), &1))
+    defp type_in_gone(%{behind: :page}, {a, b} = views, place, texts) do
+      late(views, place, fn -> take_out(a, place, 1) end, fn html ->
+        for text <- texts, do: type(b, place, 1, text, html)
+      end)
+    end
 
-    defp type_in_gone(%{behind: :form} = c, {a, b}, place) do
+    defp type_in_gone(%{behind: :form} = c, {a, b}, place, texts) do
       html = render(b)
-      in_order(c.article, [fn -> take_out(a, place, 1) end, fn -> type(b, place, 1, by("Bob", place), html) end])
+      typed = for text <- texts, do: fn -> type(b, place, 1, text, html) end
+      in_order(c.article, [fn -> take_out(a, place, 1) end | typed])
     end
   end
 
@@ -278,12 +283,13 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
     test "is theirs when the block that the thing was in goes later", c do
       {a, b} = editors(c)
-      for place <- [:cell, :block_picture], do: type(a, place, 1, by("Ann", place))
+      places = [:cell, :block_picture, :picked]
+      for place <- places, do: type(a, place, 1, by("Ann", place))
       leave(a)
-      agree([b], Map.take(everywhere(["one", by("Ann"), "three"]), [:cell, :block_picture]))
-      for place <- [:cell, :block_picture], do: take_out(b, place, 1)
-      for uid <- ~w(table album), do: blocks(b, event: "delete_block", uid: uid)
-      await(fn -> shown(b, [:cell, :block_picture]) == %{cell: [], block_picture: []} end)
+      agree([b], Map.take(everywhere(["one", by("Ann"), "three"]), places))
+      for place <- places, do: take_out(b, place, 1)
+      for uid <- ~w(table album picks), do: blocks(b, event: "delete_block", uid: uid)
+      agree([b], Map.take(everywhere([]), places))
       flush_all()
       assert not_kept(c, :ann, by("Ann")) == [:item, :quote, :picture, :block]
     end
@@ -327,7 +333,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
       restore(a)
       to_copy?.()
-      in_blocks = Map.new([:cell, :block_picture, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
+
+      in_blocks =
+        Map.new([:cell, :block_picture, :picked, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
+
       agree([a], Map.merge(everywhere([by("Ann"), "two", "three"]), in_blocks))
       # Nobody types who has put a picture in
       refute loose(a) =~ "Creator"
@@ -670,6 +679,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       Repo.delete!(blocks["two"])
       Repo.delete!(second.(blocks["table"].table_rows))
       Repo.delete!(second.(hd(blocks["album"].refs).gallery.gallery_objects))
+      Repo.delete!(second.(Repo.preload(blocks["picks"], :block_identifiers).block_identifiers))
       EditSession.sync_saved(article)
     end
 
@@ -687,15 +697,17 @@ defmodule BrandoAdmin.EntryPlacesTest do
       stored = Article |> Repo.get!(id) |> Repo.preload([:items, photos: :gallery_objects])
       stored |> Ecto.Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
       entry_blocks = EditSession.saved_rows(Article, id).blocks
-      [table, album] = for uid <- ~w(table album), %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
-      blocks = Enum.reject(entry_blocks, &(&1.block.uid in ~w(table album)))
+      apart = ~w(table album picks)
+      [table, album, picks] = for uid <- apart, %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
+      blocks = Enum.reject(entry_blocks, &(&1.block.uid in apart))
 
       for rows <- [
             stored.items,
             stored.photos.gallery_objects,
             blocks,
             table.table_rows,
-            hd(album.refs).gallery.gallery_objects
+            hd(album.refs).gallery.gallery_objects,
+            Repo.preload(picks, :block_identifiers).block_identifiers
           ],
           {row, n} <- rows |> Enum.sort_by(& &1.sequence, :desc) |> Enum.with_index(),
           do: row |> Ecto.Changeset.change(sequence: n) |> Repo.update!()
@@ -724,7 +736,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
     # The lists of an entry itself: embedded_row_sequences_test.exs
     test "or have moved are where a page drags them, or takes them out, offline", c do
       {a, b} = editors(c)
-      places = [:cell, :block_picture]
+      places = [:cell, :block_picture, :picked]
       html = leave(a)
       for place <- places, do: add(c, b, place, "new")
       for place <- places, do: type(b, place, 2, by("Bob", place))
@@ -744,7 +756,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
     test "stay when a colleague has typed in them since, and the page took them out offline", c do
       {a, b} = editors(c)
-      places = [:cell, :block_picture]
+      places = [:cell, :block_picture, :picked]
       html = leave(a)
       for place <- places, do: type(b, place, 1, by("Bob", place))
 
@@ -779,7 +791,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       for place <- [:item, :quote], do: assert(loose =~ "#{place} 1 by Ann")
       a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
       offer = a |> element("[data-testid=draft-panel]") |> render()
-      for place <- [:cell, :block_picture, :block], do: assert(offer =~ "#{place} 1 by Ann")
+      for place <- [:cell, :block_picture, :picked, :block], do: assert(offer =~ "#{place} 1 by Ann")
     end
   end
 end

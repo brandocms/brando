@@ -249,7 +249,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # A block's lists of rows, and the field that names one. A row has its name from
   # when it is made, whatever ID it gets.
-  @row_lists [{"refs", :uid}, {"vars", :key}, {"table_rows", :sync_uid}]
+  @row_lists [{"refs", :uid}, {"vars", :key}, {"table_rows", :sync_uid}, {"block_identifiers", :identifier_id}]
 
   # Lists whose items are merged field by field (`merge_list/4`)
   @merged_by_field ~w(table_rows gallery_object_overrides)
@@ -299,6 +299,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp saved_name(%{uid: uid}, "refs"), do: %{"uid" => uid}
   defp saved_name(%{key: name}, "vars"), do: %{"key" => name}
   defp saved_name(row, "table_rows"), do: %{"sync_uid" => TableRow.name(row)}
+  defp saved_name(%{identifier_id: name}, "block_identifiers"), do: %{"identifier_id" => name}
   defp saved_name(object, "gallery_objects"), do: %{"uid" => GalleryObject.name(object)}
 
   # Two saved variables of a block, or cells of a row, can have one key, and two saved
@@ -2200,6 +2201,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     |> Enum.flat_map(fn entry ->
       case {Map.fetch(old, entry), Map.fetch(new, entry)} do
         {{:ok, _}, :error} -> [metas_leaf(raw, acc, [entry], IdentifierMetas.removed())]
+        # One that was picked just now
+        {:error, {:ok, none}} when none == %{} -> [metas_leaf(raw, acc, [entry], IdentifierMetas.replaced(none))]
         {_, {:ok, %{} = fields}} when not is_struct(fields) -> entry_changes(entry, Map.get(old, entry), fields, raw, acc)
         {_, {:ok, value}} -> [metas_leaf(raw, acc, [entry], value)]
       end
@@ -2328,7 +2331,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp set_fields(state, uid, changes, by) do
     if known?(state, uid) do
       root? = uid in state.order
-      was = Map.get(state.diffs, uid, %{})
+      was = state.diffs |> Map.get(uid, %{}) |> open_metas(changes)
       removed = Map.get(state.removed_rows, uid, MapSet.new())
       saved = saved_row_lists(state, uid)
       had = marks(state, uid)
@@ -2345,7 +2348,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       state = state |> put_removed_rows(uid, removed) |> put_marks(uid, marks)
       state = Map.update!(state, :diffs, &Map.put(&1, uid, diff))
-      {:ok, if(Enum.any?(changes, &sets_rows_of?/1), do: bin_rows(state, uid, was, had, by), else: state)}
+
+      {:ok,
+       if(Enum.any?(changes, &sets_rows_of?/1), do: bin_rows(state, uid, was, had, by, unpicked(changes)), else: state)}
     else
       {:error, {:unknown_uid, uid}}
     end
@@ -2509,9 +2514,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp sets_rows_of?({_path, value}), do: is_nil(value) or is_list(value) or is_map(value) or is_tuple(value)
 
   # What `by` took out of a block, which was `was` with the marks `had`
-  defp bin_rows(state, _uid, _was, _had, nil), do: state
+  defp bin_rows(state, uid, was, had, by, unpicked \\ nil)
+  defp bin_rows(state, _uid, _was, _had, nil, _unpicked), do: state
 
-  defp bin_rows(state, uid, was, had, by) do
+  defp bin_rows(state, uid, was, had, by, unpicked) do
     root? = uid in state.order
     [was, now] = for diff <- [was, state.diffs[uid] || %{}], do: if(root?, do: as_map(diff["block"]), else: diff)
     {back, bins} = state.row_bins |> Map.get(uid, %{}) |> Map.split_with(&as_it_was?(&1, now))
@@ -2523,80 +2529,120 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     state = put_marks(state, uid, state |> marks(uid) |> Map.merge(theirs))
     had = Authors.from_block(had)
     bins = was |> taken_rows(now) |> Enum.reduce(bins, &bin_row(&2, &1, was, had, by))
+
+    bins =
+      was
+      |> taken_metas(now, had, unpicked)
+      |> Enum.reduce(bins, fn {row, was, had}, bins -> bin_row(bins, row, was, had, by) end)
+
     %{state | row_bins: if(bins == %{}, do: Map.delete(state.row_bins, uid), else: Map.put(state.row_bins, uid, bins))}
   end
 
   @doc """
   What `op` sets in rows that somebody has taken out of its block, in `state`: the address
   of each, and the value. It is its author's to look at. `picked?` tells whether the metas
-  of an entry are of one of the identifiers it is given (`IdentifierMetas.of_any?/2`).
+  of an entry are of one of the identifiers it is given (`IdentifierMetas.keys/1`).
   """
   @spec set_in_gone_rows(t(), op(), (String.t(), [term()] -> boolean())) :: [{[Authors.step()], term()}]
   def set_in_gone_rows(state, {:set_field, uid, path, value, rev}, picked?),
     do: set_in_gone_rows(state, {:set_fields, uid, [{path, value}], rev}, picked?)
 
   def set_in_gone_rows(%__MODULE__{} = state, {:set_fields, uid, changes, _rev}, picked?) do
-    before = {Map.get(state.diffs, uid, %{}), Map.get(state.removed_rows, uid, MapSet.new())}
-    {root?, saved} = {uid in state.order, saved_row_lists(state, uid)}
+    {diff, saved} = {own_diff(state, uid), saved_row_lists(state, uid)}
+    picks = diff["block_identifiers"] || saved["block_identifiers"]
 
     for {path, value} <- changes,
         value not in [nil, "", IdentifierMetas.removed()],
-        address = in_gone_row(path, before, root?, saved, picked?),
+        address = List.delete(Authors.address(path), "block"),
+        in_gone_row?(address, diff, state.removed_rows[uid], saved) or unpicked?(address, picks, picked?),
         do: {address, value}
   end
 
   def set_in_gone_rows(_state, _op, _picked?), do: []
 
-  defp in_gone_row(["block" | path], {diff, removed}, true, saved, picked?),
-    do: in_gone_row(path, {as_map(diff["block"]), removed}, false, saved, picked?)
+  # None may have been stored for the entry that could say that they went
+  defp unpicked?(["identifier_metas", entry, _field | _], picks, picked?) when is_list(picks),
+    do: not picked?.(entry, ids_of_picks(picks))
 
-  # A selection that isn't in the diff has the entries it was saved with
-  defp in_gone_row(path, {diff, _removed} = before, false, saved, picked?) do
-    case {Authors.address(path), diff["block_identifiers"]} do
-      {["identifier_metas", entry | [_ | _] = field], rows} when is_list(rows) ->
-        if not picked?.(entry, Enum.map(rows, & &1["identifier_id"])), do: meta_address(entry, field)
+  defp unpicked?(_address, _picks, _picked?), do: false
 
-      {address, _rows} ->
-        if in_gone_row?(path, before, false, saved), do: address
-    end
-  end
-
-  defp in_gone_row(_path, _before, _root?, _saved, _picked?), do: nil
-
-  @doc "Where the meta `field` of an entry that isn't picked any more was: in a row that isn't there, as what is typed in one."
-  @spec meta_address(String.t(), [String.t()]) :: [Authors.step()]
-  def meta_address(entry, field), do: [{"block_identifiers", {"entry", entry}} | field]
+  @doc """
+  Where the metas at `address` are as something in the row of the identifier `id`: they have
+  a place as long as that is picked (`Recovery`). Without an `id` they have none.
+  """
+  @spec in_row_of([Authors.step()], term()) :: [Authors.step()]
+  def in_row_of(address, id), do: [{"block_identifiers", {"identifier_id", to_string(id || "none")}} | address]
 
   # A value that is set in a row that is gone is set nowhere
-  defp put_there(before, path, value, root?, saved),
-    do: if(in_gone_row?(path, before, root?, saved), do: before, else: put_field(before, path, value, root?, saved))
+  defp put_there({diff, removed} = before, path, value, root?, saved) do
+    own = if root?, do: as_map(diff["block"]), else: diff
+    address = if path != :gone, do: List.delete(Authors.address(path), "block")
+    if in_gone_row?(address, own, removed, saved), do: before, else: put_field(before, path, value, root?, saved)
+  end
 
-  # Whether a value is set in a row of a table, or the caption of a picture, that is gone
-  defp in_gone_row?(["block" | path], {diff, removed}, true, saved),
-    do: in_gone_row?(path, {as_map(diff["block"]), removed}, false, saved)
+  # Whether what is at an address is in a row of a table that is gone, or for a picture or a
+  # picked entry
+  defp in_gone_row?([{"table_rows", name}, _in_row | _below], diff, removed, saved) do
+    rows = diff["table_rows"] || saved["table_rows"]
+    name in (removed || []) or (rows != nil and find_item(rows, name) == nil)
+  end
 
-  defp in_gone_row?([{:at, "table_rows" = key, identity, names}, _step | _below], {diff, removed}, false, saved),
-    do:
-      diff[key]
-      |> Kernel.||(saved[key])
-      |> Kernel.||(names)
-      |> Enum.reject(&removed_row?(&1, removed))
-      |> find_item(identity) == nil
-
-  defp in_gone_row?(
-         [{:at, "refs", ref, _refs}, {:map, "data", _data}, "data", {:at, key, identity, _names}, _step | _below],
-         {diff, _removed},
-         false,
-         _saved
-       )
-       when key == "gallery_object_overrides" do
-    case fetch_part(diff, [{"refs", ref}, "data", "data", key]) do
-      {:ok, rows} when is_list(rows) -> find_item(rows, identity) == nil
+  defp in_gone_row?([{"refs", _}, "data", "data", {"gallery_object_overrides", name}, _in_row | _] = address, diff, _, _) do
+    case fetch_part(diff, Enum.take(address, 3) ++ ["gallery_object_overrides"]) do
+      {:ok, rows} when is_list(rows) -> find_item(rows, name) == nil
       _ -> false
     end
   end
 
-  defp in_gone_row?(_path, _before, _root?, _saved), do: false
+  # Its metas went with it, and one that is picked again has none (`metas_changes/4`)
+  defp in_gone_row?(["identifier_metas", entry, _field | _], diff, _removed, _saved),
+    do: match?({:merge, %{^entry => change}} when change == :removed, diff["identifier_metas"])
+
+  defp in_gone_row?(_address, _diff, _removed, _saved), do: false
+
+  # The entry that a change takes out of a selection, by its identifier
+  defp unpicked(changes) do
+    with [{before, left}] <- picks_changed(changes), [id] <- before -- left, do: id, else: (_ -> nil)
+  end
+
+  # The picks before and after each change to a selection, by their identifiers
+  defp picks_changed(changes) do
+    for {path, {:list, before, left}} <- changes,
+        List.last(path) == "block_identifiers",
+        do: {ids_of_picks(before), ids_of_picks(left)}
+  end
+
+  defp ids_of_picks(rows), do: Enum.map(rows, &to_string(&1["identifier_id"]))
+
+  # Which entry a pick is of isn't told here. Once one is put back, from a draft or with a
+  # revision, notes can be set again for any that was taken out (`in_gone_row?/4`).
+  defp open_metas(diff, changes),
+    do: if(Enum.any?(picks_changed(changes), fn {before, left} -> left -- before != [] end), do: opened(diff), else: diff)
+
+  defp opened(%{"block" => %{} = block} = diff), do: %{diff | "block" => opened(block)}
+
+  defp opened(%{"identifier_metas" => {:merge, metas}} = diff) do
+    open = &if(&1 == IdentifierMetas.removed(), do: IdentifierMetas.replaced(%{}), else: &1)
+    %{diff | "identifier_metas" => {:merge, Map.new(metas, fn {entry, change} -> {entry, open.(change)} end)}}
+  end
+
+  defp opened(diff), do: diff
+
+  # The metas of each entry that is no longer picked, and who set them, in its row. Who takes
+  # one out takes its metas along, and no other's.
+  defp taken_metas(was, now, had, unpicked) do
+    [was, now] =
+      for diff <- [was, now], do: with({:merge, changes} <- as_map(diff)["identifier_metas"], do: changes) || %{}
+
+    for {entry, change} <- was,
+        %{} = fields <- [with({:replace, set} <- change, do: set)],
+        now[entry] in [nil, IdentifierMetas.removed()] do
+      [{_list, row}, _metas, _entry] = address = in_row_of(["identifier_metas", entry], unpicked)
+      rows = [Map.new([row, {"identifier_metas", %{entry => fields}}])]
+      in_row = for {["identifier_metas", ^entry | field], by} <- had, into: %{}, do: {address ++ field, by}
+      {{address, false}, %{"block_identifiers" => rows}, in_row}
+    end
+  end
 
   defp bin_row(bins, {address, new?}, was, had, by) do
     marks = had_in(had, address, new?)
@@ -2628,9 +2674,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc "The rows before the one at `address` in its list, in `params`, the nearest first: what names each."
   @spec rows_before(params(), [Authors.step()]) :: [params()]
   def rows_before(params, address) do
-    {{key, name}, above} = List.pop_at(address, -1)
-    {:ok, rows} = fetch_part(params, above ++ [key])
-    rows |> Enum.take(item_index(rows, name) || 0) |> Enum.reverse() |> Enum.map(&identity_only(&1, key))
+    with {{key, name}, above} <- List.pop_at(address, -1),
+         {:ok, rows} <- fetch_part(params, above ++ [key]) do
+      rows |> Enum.take(item_index(rows, name) || 0) |> Enum.reverse() |> Enum.map(&identity_only(&1, key))
+    else
+      # What is in a row, and no row
+      _ -> []
+    end
   end
 
   # The parts of the row `at` that have been changed again since, in the one at
@@ -2781,6 +2831,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     do: marks |> mark_started(path, was, by) |> mark_list(path, value, by) |> only_held(diff)
 
   defp mark_field(marks, path, _value, was, _diff, {:merged, _} = by), do: mark_merged(marks, path, was, by)
+
+  # The metas of an entry that was picked just now: there is nothing in them yet
+  defp mark_field(marks, path, {:replace, none}, _was, _diff, _by) when none == %{},
+    do: Map.delete(marks, Authors.address(path))
 
   defp mark_field(marks, path, value, _was, _diff, by) do
     address = Authors.address(path)
@@ -3269,7 +3323,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   after it, else last. Of two with one neighbour, this editor's is nearer.
 
   A row that has been saved since it was put in has the id it has in `current`.
-  A picture's `"sequence"` is its place, so one that only moved is not changed.
+  A picture's `"sequence"`, or a picked entry's, is its place, so one that only moved is
+  not changed.
 
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
@@ -3344,7 +3399,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp kept_version(_item, _was, nil, key) when key in @merged_by_field, do: []
   defp kept_version(item, was, now, key) when key in @merged_by_field, do: [changed_row(now, was, item)]
 
-  defp kept_version(item, was, now, "gallery_objects"),
+  defp kept_version(item, was, now, key) when key in ~w(gallery_objects block_identifiers),
     do: if(Map.delete(item, "sequence") == Map.delete(was, "sequence"), do: List.wrap(now), else: [item])
 
   defp kept_version(item, was, _now, _key) when was != item, do: [item]

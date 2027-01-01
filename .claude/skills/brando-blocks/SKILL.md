@@ -287,7 +287,14 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   place. Its author gets it as a draft, on offer with the text to copy
   (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row
   is gone (`keep_typed/3` in `Block.Events`), else when the op comes back from the session
-  (`Ops.set_in_gone_rows/3`).
+  (`Ops.set_in_gone_rows/3`). It is set nowhere. Typed again, it takes the place of the offer
+  before (`Drafts.typed_again/3`).
+- A page posts the inputs for a list's order and for a removal with everything else. They say
+  what its editor does when the event names them (`PostedList.order/5`).
+- The notes of a picked entry (`identifier_metas`) go with it, and one that is picked starts
+  without any (`follow_picks/3` in `Block.Events`). They are named by the entry and not by its
+  row, so a draft has what was in one that is gone as something in that row
+  (`Ops.in_row_of/2`): it has a place as long as the entry is picked.
 - In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
   the name of a removed row, so a cell edit, a move or a browser's old list
   that still has it changes nothing, in either arrival order, after a save and
@@ -956,8 +963,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   saved whole) go by leaf too: the diff holds `{:merge, changes}`, each
   changed value under its entry, and an entry or field that left the
   selection as `Brando.Content.IdentifierMetas.removed/0` (never nil: the
-  JSON type cannot dump a nil entry). A value set in a removed entry makes
-  it `{:replace, fields}` (`IdentifierMetas.put/3`): it holds what was set
+  JSON type cannot dump a nil entry). A value set in a removed entry is set nowhere. One that is
+  picked again is `{:replace, fields}` (`IdentifierMetas.put/3`): it holds what was set
   since, never the stored values the editor no longer saw. The block's cast puts them over the
   stored map (`IdentifierMetas.cast_param/2` in `Block.cast_block`), so a
   save, a materialized form, preview and a recovery copy all get a whole,
