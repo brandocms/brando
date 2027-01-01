@@ -7,23 +7,28 @@
 // Dependency free, so `test/javascript/theirs.test.mjs` runs it in Node.
 
 const theirs = new Map()
-// The inputs the server has drawn in the copy LiveView has of what waits for an answer
-const drawnInCopy = new WeakSet()
 
 const inUse = input => (input.closest('[phx-hook="Brando.TipTap"]') || input).contains(document.activeElement)
 
+const inBlock = input => input.closest('[data-block-uid]')
+
+// An input whose text is its editor's has a mark, `data-own-text`. The server never sends it,
+// so the input loses it when it is drawn.
+export const own = input => { if (!inBlock(input)) input.dataset.ownText = '' }
+
 // LiveView draws `to` in `from`. What waits for an answer it draws in a copy, and with the
-// answer the copy in the page: what the server didn't draw there has what was typed when the
-// copy was made, so that the input keeps what it has.
+// answer the page from that. What still has the mark there is as it was copied, with what had
+// been typed by then, and the input keeps what it has. All else has what the server says.
 export function drawing(from, to) {
-  const drawn = to.getRootNode().nodeType !== 1 || drawnInCopy.has(to)
-  if (!from.isConnected) return void (drawn && drawnInCopy.add(from))
-  if (from.type === 'file' || from.closest('[data-block-uid]')) return
-  if (!drawn) {
+  if (!from.isConnected || from.type === 'file' || inBlock(from)) return
+  if ('ownText' in to.dataset) {
     to.defaultValue = from.defaultValue
     to.value = from.value
   } else if (from.value === to.value || !inUse(from)) forget(from)
-  else theirs.set(from, { value: to.value, over: from.value })
+  else {
+    theirs.set(from, { value: to.value, over: from.value })
+    own(to)
+  }
 }
 
 export const forget = input => theirs.delete(input)

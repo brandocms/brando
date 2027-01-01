@@ -1,7 +1,7 @@
 import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { TEXTS } from '../../Presence/plainText.js'
-import { giveBack } from '../../Presence/theirs.js'
+import { giveBack, own } from '../../Presence/theirs.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
 
@@ -261,6 +261,7 @@ export default function draftRecovery(hook) {
     mayClose: () => !buffer.refused || window.confirm(hook.el.dataset.draftLeaveMessage),
     typed(input, stamp) {
       if (!enabled()) return
+      own(input)
       buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },

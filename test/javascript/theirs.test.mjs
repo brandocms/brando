@@ -1,13 +1,27 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { drawing, forget, giveBack } from '../../assets/src/Presence/theirs.js'
+import { drawing, forget, giveBack, own } from '../../assets/src/Presence/theirs.js'
 
-const input = value => ({ value, isConnected: true, closest: () => null, contains(el) { return el === this } })
+const input = value =>
+  ({ value, defaultValue: value, dataset: {}, isConnected: true, closest: () => null, contains(el) { return el === this } })
 
-// What the server sends, and an input of the copy that LiveView has of a card or a form
-// that waits for an answer: it draws in that, and then what is in the page from it
-const server = value => ({ value, getRootNode: () => ({ nodeType: 11 }) })
-const copy = value => ({ ...input(value), isConnected: false, getRootNode: () => ({ nodeType: 1 }) })
+// The input as the server has it
+const server = value => ({ value, defaultValue: value, dataset: {}, closest: () => null })
+// LiveView's copy of it, in one of a card or a form that waits for an answer. What the server
+// draws goes in that, and with the answer in the page
+const copy = el => ({ ...el, dataset: { ...el.dataset }, isConnected: false })
+
+// As LiveView does: the input with the focus keeps its text, and gets the attributes
+function draw(from, to) {
+  drawing(from, to)
+  from.dataset = { ...to.dataset }
+  if (from !== document.activeElement) Object.assign(from, { value: to.value, defaultValue: to.defaultValue })
+}
+
+function type(el, value) {
+  el.value = value
+  own(el)
+}
 
 // What the page does with its inputs, and what each shows then
 function page() {
@@ -33,37 +47,62 @@ test('a colleague\'s text is shown when its editor leaves the input', () => {
 })
 
 test('also when what is around the input was waiting for an answer', () => {
-  const title = input('by Ann')
+  const title = input('')
   const { focus, give } = page()
   focus(title)
-  const copied = copy('by Ann')
-  drawing(copied, server('by Bo'))
-  copied.value = 'by Bo'
-  drawing(title, copied)
+  type(title, 'by Ann')
+  const copied = copy(title)
+  draw(copied, server('by Bo'))
+  draw(title, copied)
+  assert.equal(title.value, 'by Ann')
   focus()
   give()
   assert.equal(title.value, 'by Bo')
 })
 
 test('what the server has drawn nothing in meanwhile goes on as it is when the answer comes', () => {
-  const title = input('by Ann')
+  const title = input('')
   const { focus, give } = page()
   focus(title)
-  drawing(title, server('by Bo'))
-  drawing(title, copy('by Ann'))
+  // Ann has typed nothing, and then something
+  for (const typed of ['', 'by Ann']) {
+    if (typed) type(title, typed)
+    draw(title, server('by Bo'))
+    draw(title, copy(title))
+  }
+  // It has been shown since the copy was made
+  const copied = copy(title)
   focus()
   give()
+  draw(title, copied)
   assert.equal(title.value, 'by Bo')
 
-  // It has been shown, or typed in, since the copy was made
-  const copied = copy('by Ann')
-  drawing(title, copied)
-  assert.equal(copied.value, 'by Bo')
+  // A letter that was in the copy has been deleted
   focus(title)
-  drawing(title, copy('by Box'))
+  type(title, 'by Box')
+  const late = copy(title)
+  type(title, 'by Bo')
+  draw(title, late)
   focus()
   give()
   assert.equal(title.value, 'by Bo')
+})
+
+// It can be one that the server has put in the copy, there or in the place of another, and one
+// in a portal, which LiveView draws from a copy of its own
+test('what its editor hasn\'t typed in has what the server says', () => {
+  const name = input('Editors')
+  const { focus, give } = page()
+  const added = copy(input(''))
+  draw(name, added)
+  assert.deepEqual([name.value, name.defaultValue], ['', ''])
+
+  focus(name)
+  type(name, 'Edi')
+  draw(name, { ...added, value: 'Writers', defaultValue: 'Writers' })
+  focus()
+  give()
+  assert.equal(name.value, 'Writers')
 })
 
 test('a colleague\'s text is not shown in another entry', () => {
