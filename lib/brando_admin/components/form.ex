@@ -148,6 +148,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:take_after_save?, false)
      |> assign(:earlier_versions, [])
      |> assign(:in_block?, false)
+     |> assign(:stands_on, nil)
      |> assign(:replaced_values, %{})
      # The working copy the form shows (`WorkingCopy`), and whether anything has been
      # changed in it beside what its revision has
@@ -1205,7 +1206,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # The editor is in a block
   def update(%{event: "block_focused", uid: uid}, socket),
-    do: {:ok, socket |> assign(:in_block?, uid != nil) |> stand_on(:version) |> Translation.seen(uid)}
+    do: {:ok, socket |> assign(:in_block?, uid != nil) |> stand_on_version() |> Translation.seen(uid)}
 
   # The translation has another pending version, or none any more: its source was saved,
   # or the translation was (`Brando.EditSession.version_computed/2`, routed by the
@@ -3054,20 +3055,26 @@ defmodule BrandoAdmin.Components.Form do
     |> Drafts.joined()
     |> assign(:draft_token, Drafts.token(socket))
     |> assign(:holds_typing?, socket.assigns[:holds_typing?] || SharedText.joined?(socket))
-    |> stand_on(:version)
+    |> stand_on_new()
   end
 
-  # Another version came. The input that its editor is in goes on showing the one before, and
-  # what they type there is from that, until they leave it.
-  defp stand_on_new(%{assigns: %{in_block?: false} = assigns} = socket),
-    do: if(assigns[:focused_field], do: socket, else: stand_on(socket, :version))
+  # The page stands on the version it shows. When another has come, the input that its editor
+  # is in goes on showing the one before, and what they type there is from that, until they
+  # leave it. The session is told each time: it can be another one.
+  defp stand_on_new(%{assigns: assigns} = socket) do
+    if assigns[:in_block?] || assigns[:focused_field],
+      do: stand_on(socket, assigns[:stands_on]),
+      else: stand_on_version(socket)
+  end
 
-  defp stand_on_new(socket), do: socket
+  defp stand_on_version(socket) do
+    version = Translation.version_id(socket.assigns)
+    socket |> assign(:stands_on, version) |> stand_on(version)
+  end
 
   # What is typed here is from a page with this version, or from before (`nil`)
   # (`EditSession.stands_on/2`)
   defp stand_on(socket, version) do
-    version = if version == :version, do: Translation.version_id(socket.assigns)
     with %{pid: pid} <- SharedText.member(socket), do: EditSession.stands_on(pid, version)
     socket
   end
@@ -5517,7 +5524,7 @@ defmodule BrandoAdmin.Components.Form do
   # the field.
   def handle_event("focus", %{"field" => field}, socket) do
     if entry_field?(socket, field) do
-      socket = if socket.assigns[:focused_field] == field, do: socket, else: stand_on(socket, :version)
+      socket = if socket.assigns[:focused_field] == field, do: socket, else: stand_on_version(socket)
       {:noreply, socket |> focus_field(field) |> Translation.seen(EntryRows.shared_name(socket, field))}
     else
       {:noreply, socket}
@@ -8020,7 +8027,7 @@ defmodule BrandoAdmin.Components.Form do
       for(inputs <- in_lists(socket, main), do: Enum.map(inputs, &with_theirs(socket, &1, streams)))
       |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
 
-    socket = stand_on(socket, :version)
+    socket = stand_on_new(socket)
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))

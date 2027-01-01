@@ -2094,6 +2094,42 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert {work(c, "title"), work(c, path)} == {nil, nil}
     end
 
+    # The page is the same after a save, and when the session begins again
+    test "it is to review as long as its editor is in it, whatever they save", %{conn: conn} = c do
+      c = untranslated(c)
+      view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
+      [%{block: block}] = load(c.source.id).entry_blocks
+      uid = shown_uid(c, %{block: block})
+      path = "entry_blocks/#{block.uid}/refs/body/text"
+      focus_field(view, "title")
+      rename_source(c, "Nyere kilde", 2030)
+      await(fn -> shown_year(view) == "2030" end)
+
+      for title <- ["New sourc", "New source"] do
+        type_title(view, title)
+        save_and_stay(view)
+        assert {load(c.target.id).title, work(c, "title")} == {title, {:review, nil}}
+      end
+
+      Brando.EditSessionRejoin.kill_session(load(c.target.id))
+      Brando.EditSessionRejoin.await_joined(view, load(c.target.id))
+      type_title(view, "New sources")
+      save_and_stay(view)
+      assert work(c, "title") == {:review, nil}
+      blur_field(view, "title")
+
+      render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
+      set_text(block, "Avsnitt, endret")
+      change_year(c, 2031)
+      await(fn -> shown_year(view) == "2031" end)
+
+      for text <- ["Paragrap", "Paragraph"] do
+        Brando.EditSessionEditors.type(view, uid, text)
+        save_and_stay(view)
+        assert {texts(load(c.target.id)), work(c, path)} == {[text], {:review, nil}}
+      end
+    end
+
     test "the field an editor is in is the source's once they leave it, and the others at once", %{conn: conn} = c do
       c = untranslated(c)
       view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
