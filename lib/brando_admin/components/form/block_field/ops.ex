@@ -2359,28 +2359,25 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp as_there({[{:at, key, identity, names} | rest], value}, diff, false, saved) when key in ~w(vars table_rows) do
-    [row] = named_as_there([find_item(names, identity) || identity_map(identity)], key, diff, saved)
+    [row] = named_as_in([find_item(names, identity) || identity_map(identity)], diff[key] || saved[key] || [], key)
     {[{:at, key, identity(row, key), names} | rest], value}
   end
 
   defp as_there({[key], {:list, before, after_list}}, diff, false, saved) when key in ~w(vars table_rows) do
-    [before, after_list] =
-      for rows <- [before, after_list], do: named_as_there(rows, key, diff, Map.put_new(saved, key, before))
-
-    {[key], {:list, before, after_list}}
+    there = diff[key] || saved[key] || before
+    {[key], {:list, named_as_in(before, there, key), named_as_in(after_list, there, key)}}
   end
 
   defp as_there(change, _diff, _root?, _saved), do: change
 
-  defp named_as_there(rows, key, diff, saved) do
-    names = for row <- diff[key] || saved[key] || [], saved_row?(row), into: %{}, do: {to_string(row["id"]), row}
+  # `rows` by the names they have in `there`. Of two alike each has its ID for a name
+  # (`mark_twins/2`), and one that is left has the one they shared.
+  defp named_as_in(rows, there, key) do
+    names = Map.get(@names, key, [])
+    there = for row <- there, saved_row?(row), into: %{}, do: {to_string(row["id"]), Map.take(row, names)}
 
-    for row <- rows do
-      case names[to_string(row["id"])] do
-        nil -> row
-        there -> row |> Map.drop(@names[key]) |> Map.merge(Map.take(there, @names[key]))
-      end
-    end
+    for row <- rows,
+        do: if(named = there[to_string(row["id"])], do: row |> Map.drop(names) |> Map.merge(named), else: row)
   end
 
   # The path of a change in a ref's data has the data as it is after all of the
@@ -3012,17 +3009,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     row_names(rows || Map.get(saved_row_lists(state, uid), "table_rows", []))
   end
 
-  # The saved rows of `old` that `new` lacks, where both know theirs. One that had another
-  # one's sync uid can go by its own there (`mark_twins/2`).
+  # The saved rows of `old` that `new` lacks, where both know theirs
   defp rows_gone(old, new) do
     for {uid, %{"table_rows" => rows}} <- old.row_order,
         is_map_key(new.row_order, uid),
         there = new |> saved_row_lists(uid) |> Map.get("table_rows", []),
-        [names, ids] = [row_names(there), MapSet.new(there, & &1["id"])],
-        gone = Enum.reject(rows, &(&1["id"] in ids or row_key(&1, "table_rows") in names)),
-        gone != [],
+        gone = rows |> named_as_in(there, "table_rows") |> row_names() |> MapSet.difference(row_names(there)),
+        MapSet.size(gone) > 0,
         into: %{},
-        do: {uid, row_names(gone)}
+        do: {uid, gone}
   end
 
   # A change in a ref whose row is gone, where the block has another of its name.
