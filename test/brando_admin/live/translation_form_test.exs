@@ -1518,8 +1518,11 @@ defmodule BrandoAdmin.TranslationFormTest do
       gallery = fn -> Enum.find(load(c.target.id).entry_blocks, &(hd(&1.block.refs).name == "photos")) end
       uid = gallery.().block.uid
       await_selector(view, "#block-#{uid} .gallery-object")
-      path = ~w(entry_block block refs 0 data data gallery_object_overrides 1 title)
-      Brando.EditSessionEditors.set(view, uid, path, "Coast")
+      captions = ~w(entry_block block refs 0 data data gallery_object_overrides)
+      second = to_string(List.last(images))
+      posted = view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(captions)
+      [caption] = for {name, %{"object_id" => ^second}} <- posted, do: name
+      Brando.EditSessionEditors.set(view, uid, captions ++ [caption, "title"], "Coast")
       save(view)
 
       assert [%{data: %{data: %{gallery_object_overrides: texts}}}] = gallery.().block.refs

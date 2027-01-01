@@ -72,9 +72,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
-  # What is known to go wrong, and isn't drawn until it is mended
-  @lists "a block's list takes what a page posts that is behind"
-
+  # Sequences that were drawn once and failed
   @found [
     {"rows that are typed in offline are told from each other",
      [
@@ -111,20 +109,23 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
      [
        {:bob, :late, {:ann, :take_out, :item, 0}, {:type, :item, 0}},
        {:bob, :late, {:ann, :take_out, :quote, 2}, {:type, :quote, 2}},
-       {:bob, :late, {:ann, :take_out, :block_picture, 1}, {:type, :block_picture, 1}}
+       {:bob, :late, {:ann, :take_out, :block_picture, 1}, {:type, :block_picture, 1}},
+       {:bob, :late, {:ann, :take_out, :picked, 1}, {:type, :picked, 1}}
      ]},
     {"what is typed in a table's row that a colleague has just taken out is kept",
-     [{:bob, :late, {:ann, :take_out, :cell, 2}, {:type, :cell, 2}}], skip: @lists},
+     [{:bob, :late, {:ann, :take_out, :cell, 2}, {:type, :cell, 2}}]},
+    {"what is typed in a table's row that a colleague had just added and has taken out is kept",
+     [{:ann, :add, :cell}, {:bob, :late, {:ann, :take_out, :cell, 3}, {:type, :cell, 3}}]},
     {"a picture that a colleague has just taken out of a block stays out when another goes",
-     [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}], skip: @lists},
+     [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}]},
+    {"a note to an entry that was taken out and picked again is on offer",
+     [{:bob, :take_out, :picked, 0}, {:bob, :add, :picked}]},
     {"what is typed in a block that a colleague has just taken out is kept",
      [{:bob, :late, {:ann, :take_out, :block, 0}, {:type, :block, 0}}]}
   ]
 
-  for {name, steps, tags} <- Enum.map(@found, &if(tuple_size(&1) == 2, do: Tuple.insert_at(&1, 2, []), else: &1)) do
-    @tag tags
-    test(name, context, do: sound(context, unquote(Macro.escape(steps))))
-  end
+  for {name, steps} <- @found,
+      do: test(name, context, do: sound(context, unquote(Macro.escape(steps))))
 
   if sequence = System.get_env("SEQUENCE") do
     @tag sequence: sequence
@@ -164,16 +165,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp draw(w, left) do
     step = next(w)
 
-    case if(not waiting?(step) and (near?(w, step) or :rand.uniform(4) == 1), do: take(w, step)) do
+    case if(near?(w, step) or :rand.uniform(4) == 1, do: take(w, step)) do
       nil -> draw(w, left)
       w -> draw(w, left - 1)
     end
   end
-
-  # As those that are left out in `@found`
-  defp waiting?({_, :late, {_, :take_out, place, _}, {:type, place, _}}), do: place == :cell
-  defp waiting?({_, :late, {_, :take_out, place, _}, {:take_out, place, _}}), do: place == :block_picture
-  defp waiting?(_step), do: false
 
   # Editors begin with what they see: most of what they do is in blocks that are drawn
   defp near?(w, {who, _, _, _, _} = step), do: near?(w, who, step)
@@ -278,7 +274,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
     doc =
       for {place, texts} <- EntryPlaces.stored(c), into: %{} do
-        {place, for({text, n} <- Enum.with_index(texts), do: {n, text, if(place in [:picture, :block_picture], do: n)})}
+        {place,
+         for({text, n} <- Enum.with_index(texts), do: {n, text, if(place in [:picture, :block_picture, :picked], do: n)})}
       end
 
     %{w | doc: doc, saved: texts(doc)}
@@ -564,8 +561,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end)
   end
 
-  # One that isn't there: a text goes by its picture
-  defp image(w, place) when place in [:picture, :block_picture] do
+  # One that isn't there: a text goes by its picture, and a note by its entry
+  defp image(w, place) when place in [:picture, :block_picture, :picked] do
     with n when n != nil <- Enum.find(0..5, &(&1 not in for({_, _, image} <- w.doc[place], do: image))), do: {:ok, n}
   end
 

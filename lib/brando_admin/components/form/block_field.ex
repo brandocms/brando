@@ -628,6 +628,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:ok, tell_restored(socket, session, source, Map.put(found, :left, left))}
   end
 
+  def update(%{event: "typed_in_gone_row", uid: uid, typed: typed}, socket),
+    do: {:ok, keep_typed_in_gone(socket, uid, typed)}
+
   # What this editor typed where a colleague's change stays, by offer
   # (`Form.TypedOver`): the form's notice follows what is there
   def update(%{event: "typed_over", offers: offers}, socket) do
@@ -1209,18 +1212,29 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         late
       end)
 
-    field = to_string(assigns.block_field)
-
-    for {left, over?} <- [{Map.drop(left, gone), true}, {Map.take(left, gone), false}], left != %{} do
-      edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
-      update = [event: "late_work", edits: edits, titles: items(socket, left), over?: over?]
-      send_update(BrandoAdmin.Components.Form, [id: assigns.form_id] ++ update)
-    end
-
-    socket
+    socket |> offer(Map.drop(left, gone), true) |> offer(Map.take(left, gone), false)
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  # What this editor typed in a row, or for a picture, that a colleague had taken out: as far
+  # as the form knew when the page sent it, or before the session had it
+  defp keep_typed_in_gone(socket, uid, typed) do
+    fields =
+      for {address, value} <- typed, value not in [nil, ""], do: address |> Recovery.typed_field(value, %{}) |> elem(0)
+
+    if fields == [], do: socket, else: offer(socket, %{uid => %{"fields" => fields, "module" => %{}}}, false)
+  end
+
+  # Work of this editor's without a place, by block: the form keeps it as a draft, and offers
+  # it. `over?`, when that is for what somebody else has done there.
+  defp offer(%{assigns: assigns} = socket, left, over?) do
+    field = to_string(assigns.block_field)
+    edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
+    message = [id: assigns.form_id, event: "late_work", edits: edits, titles: items(socket, left), over?: over?]
+    if edits != [], do: send_update(BrandoAdmin.Components.Form, message)
+    socket
+  end
 
   # The blocks of a restore. One that its editor was `asked` about goes in the place of
   # what stood there then (`TypedOver.in_place/2`), and stays on offer when that is
@@ -1476,8 +1490,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :op} = message) do
     case Replica.receive_op(replica, message) do
-      {:own, replica} ->
-        assign(socket, :edit_session, replica)
+      {:own, confirmed} ->
+        typed = Ops.set_in_gone_rows(replica.confirmed, message.op)
+        socket |> assign(:edit_session, confirmed) |> keep_typed_in_gone(List.first(Ops.op_uids(message.op)), typed)
 
       {:remote, replica, displayed} ->
         typed_here? = own_text?(socket, message)
@@ -2672,19 +2687,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {assign(socket, :input_stamp, nil), rest}
   end
 
-  # The rows a page took out of a block's table, or moved
-  defp placed_input(socket, %{uid: uid, list: {list, _drawn}} = input, how) do
-    with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
-         {:ok, params} <- block_params(socket, uid) do
+  # The rows a page took out of a list in a block, or moved
+  defp placed_input(socket, %{uid: uid, list: {_list, _drawn}} = input, how) do
+    with {:ok, params} <- block_params(socket, uid),
+         {:ok, address, _path} <- PageInput.list_path(input, params),
+         false <- Recovery.stream(input.stamp.stream, address) |> taken?(input) do
       known = Map.take(input, [:taken, :stores?])
 
       # A row a colleague has typed in since stays
       if how == :aside or Enum.any?(input.holds, &changed_in_block?(socket, uid, Map.merge(&1, known), params)) do
         input = Map.put(input, :over, nil)
-        {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, [list], input, params)}}
+        {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, address, input, params)}}
       else
-        change = input |> TypedInput.rows_left() |> PageInput.rows_left(params)
-        {[set_input(socket, uid, [list], PageInput.rows_change(change, params))], :ok}
+        {[set_inputs(socket, uid, PageInput.rows_changes(input, params))], :ok}
       end
     else
       true -> {[], :ok}
@@ -2702,7 +2717,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
           {[], :ok}
 
-        Ops.fetch_part(params, address) == {:ok, input.value} ->
+        Ops.fetch_part(params, address) in [{:ok, input.value}, if(input.value == "", do: :error)] ->
           {[], :ok}
 
         # What a colleague has typed since the page went away stays there
@@ -2713,7 +2728,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           apart.(input)
 
         true ->
-          {[set_input(socket, uid, path, input.value)], :ok}
+          {[set_inputs(socket, uid, [PageInput.change(address, path, input.value, params)])], :ok}
       end
     else
       _ -> {[], :gone}
@@ -2763,9 +2778,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          else: (_ -> :error)
   end
 
-  defp set_input(socket, uid, path, value) do
-    path = if uid in socket.assigns.block_ops.order, do: ["block" | path], else: path
-    {:set_field, uid, path, value, nil}
+  defp set_inputs(socket, uid, changes) do
+    root? = uid in socket.assigns.block_ops.order
+    changes = for {path, value} <- changes, do: {if(root?, do: ["block" | path], else: path), value}
+
+    case changes do
+      [{path, value}] -> {:set_field, uid, path, value, nil}
+      changes -> {:set_fields, uid, changes, nil}
+    end
   end
 
   defp restore_into_session(socket, ops, base) do

@@ -93,7 +93,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
         )
 
       assert [_] = left
-      assert [{1, _}, {2, _}, {"new", "New"}] = rows(state)
+      assert [{1, _}, {"new", "New"}, {2, _}] = rows(state)
       assert who(state, "a") == [:ann]
     end
 

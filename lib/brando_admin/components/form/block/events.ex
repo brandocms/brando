@@ -5,7 +5,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   import Brando.Utils, only: [without_null_characters: 1]
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.Blocks
+  alias Brando.Content.IdentifierMetas
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Block.GalleryPictures
+  alias BrandoAdmin.Components.Form.Block.PostedList
   alias BrandoAdmin.Components.Form.Block.TableRows
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -202,14 +205,14 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       block_identifiers
       |> Enum.find(&(Changeset.get_field(&1, :identifier_id) == identifier_id))
       |> case do
-        nil ->
-          Block.insert_identifier(block_identifiers, identifier_id, original_identifiers)
-
-        %{action: :replace} = replaced_changeset ->
-          restore_replaced_identifier(block_identifiers, identifier_id, replaced_changeset)
+        # One that was taken out since it was saved goes last too, and is the saved row
+        %{action: action} when action != :replace ->
+          Block.remove_identifier(block_identifiers, identifier_id)
 
         _ ->
-          Block.remove_identifier(block_identifiers, identifier_id)
+          block_identifiers
+          |> Block.remove_identifier(identifier_id)
+          |> Block.insert_identifier(identifier_id, original_identifiers)
       end
       |> Enum.filter(fn
         %Ecto.Changeset{action: :replace} -> false
@@ -217,11 +220,9 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       end)
 
     updated_block_changeset =
-      Changeset.put_assoc(
-        block_changeset,
-        :block_identifiers,
-        updated_block_identifiers
-      )
+      block_changeset
+      |> Changeset.put_assoc(:block_identifiers, updated_block_identifiers)
+      |> put_picked_metas(block_changeset, socket)
 
     updated_changeset =
       Block.update_block_changeset(
@@ -466,8 +467,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event("validate_block", %{"_target" => target, "child_block" => params} = event, socket) do
-    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_rows(target, socket)
+  def handle_block_event("validate_block", %{"_target" => _target, "child_block" => params} = event, socket) do
+    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_posted(event, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -526,8 +527,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> then(&{:halt, &1})
   end
 
-  def handle_block_event("validate_block", %{"_target" => target, "entry_block" => params} = event, socket) do
-    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_rows(target, socket)
+  def handle_block_event("validate_block", %{"_target" => _target, "entry_block" => params} = event, socket) do
+    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_posted(event, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -858,6 +859,40 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> restore_row_media(socket, target)
   end
 
+  # The params of an event, and the input it names, with the rows the form has
+  defp settle_posted(params, event, socket) do
+    {settled, target} = settle_rows(params, about(event["_target"], params), socket)
+    if "removed" in List.wrap(target), do: keep_typed(params["block"] || params, event, socket)
+    {settled, target}
+  end
+
+  # A page of an older version, and a list that has no input for its order, tell of a drag by
+  # the first input of the form, which nobody types in
+  defp about(["entry_block", "sequence"] = first, %{"block" => %{} = params}),
+    do: if(order = PostedList.dragged(params), do: ["entry_block", "block" | order], else: first)
+
+  defp about(["child_block", "uid"] = first, params),
+    do: if(order = PostedList.dragged(params), do: ["child_block" | order], else: first)
+
+  defp about(target, _params), do: target
+
+  # What is typed in a row, for a picture or for a picked entry that somebody has taken out
+  # has no place. It is its author's to have back.
+  defp keep_typed(params, event, socket) do
+    with [_ | _] = target <- media_target(event) do
+      typed = {typed_address(params, target, block_changeset(socket)), get_in(params, target)}
+      Block.send_to_block_field(socket, %{event: "typed_in_gone_row", uid: socket.assigns.uid, typed: [typed]})
+    end
+  end
+
+  defp typed_address(params, ["refs", key | in_ref], block) do
+    {ref, _index} = form_ref(block, {key, params["refs"][key]})
+    [{"refs", {"uid", ref.uid}} | PostedList.address(params["refs"][key], in_ref, %{})]
+  end
+
+  defp typed_address(_params, ["identifier_metas" | _] = target, _block), do: target
+  defp typed_address(params, target, block), do: PostedList.address(params, target, Ops.block_params(block.data))
+
   # Root params nest the block one level down, as in `restore_media/4`.
   defp settle_rows(%{"block" => nested} = params, target, socket) when is_map(nested) do
     {nested, target} = settle_rows(nested, target, socket)
@@ -865,9 +900,70 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   defp settle_rows(params, target, socket) do
-    params
-    |> keep_unseen(socket)
-    |> TableRows.settle(target, block_changeset(socket))
+    block = block_changeset(socket)
+    {params, target} = params |> keep_unseen(socket) |> settle_selection(target, block)
+    {params, target} = settle_galleries(params, target, block)
+    TableRows.settle(params, target, block)
+  end
+
+  defp settle_galleries(%{"refs" => %{} = posted} = params, target, block) do
+    for {key, %{} = ref_params} <- posted,
+        {ref, _index} <- [form_ref(block, {key, ref_params})],
+        reduce: {params, target} do
+      {params, target} ->
+        {above, in_ref} =
+          case Enum.split_while(List.wrap(target), &(&1 != "refs")) do
+            {above, ["refs", ^key | in_ref]} -> {above ++ ["refs", key], in_ref}
+            _ -> {target, nil}
+          end
+
+        {ref_params, in_ref} = GalleryPictures.settle(ref_params, in_ref, ref)
+        {put_in(params, ["refs", key], ref_params), if(in_ref, do: above ++ in_ref, else: above)}
+    end
+  end
+
+  defp settle_galleries(params, target, _block), do: {params, target}
+
+  # The ref in the form that the page has posted
+  defp form_ref(block, posted) do
+    refs = block |> Changeset.apply_changes() |> Map.get(:refs) |> loaded() |> Enum.with_index()
+    Enum.find(refs, fn {ref, index} -> posted_ref?(posted, ref, index) end)
+  end
+
+  # The entries of a selection, as a table's rows (`TableRows.settle/3`)
+  defp settle_selection(%{"drop_block_identifier_ids" => _drop} = params, target, block) do
+    there = selected(block)
+    now = Enum.map(there, &elem(&1, 0))
+    shown = for {index, row} <- PostedList.rows(params, "block_identifiers"), do: {index, "#{row["identifier_id"]}"}
+    order = PostedList.order(shown, {params, "sort_block_identifier_ids", "drop_block_identifier_ids"}, target, now)
+    there = Map.new(there)
+    rows = for {name, index} <- Enum.with_index(order), into: %{}, do: {"#{index}", there[name]}
+    shown = Enum.map(shown, &elem(&1, 1))
+    entry = meta_entry(target)
+    gone? = entry != nil and shown -- now != [] and not IdentifierMetas.picked?(entry, Map.values(there))
+    params = if shown == now, do: params, else: keep_metas(params, {entry, gone?}, block)
+    params = Map.replace_lazy(params, "identifier_metas", &follow_picks(&1, now, order))
+    params = Map.drop(params, ~w(drop_block_identifier_ids sort_block_identifier_ids))
+    {Map.put(params, "block_identifiers", rows), if(gone?, do: ["identifier_metas", "removed"], else: target)}
+  end
+
+  defp settle_selection(params, target, _block), do: {params, target}
+
+  # An entry's metas go with it, and one that is picked starts without any
+  defp follow_picks(metas, was, now) do
+    metas = metas |> Kernel.||(%{}) |> Map.drop(IdentifierMetas.keys(was -- now))
+    for entry <- IdentifierMetas.keys(now -- was), into: metas, do: {entry, %{}}
+  end
+
+  # The entry whose meta the event names
+  defp meta_entry(target), do: target |> List.wrap() |> Enum.drop_while(&(&1 != "identifier_metas")) |> Enum.at(1)
+
+  # Each entry has its metas posted with it. Those of one the page hasn't seen stay, and
+  # none come back for one that is gone, or are set there.
+  defp keep_metas(params, {entry, gone?}, block) do
+    metas = Changeset.get_field(block, :identifier_metas) || %{}
+    taken = if gone?, do: Map.keys(metas) -- [entry], else: [entry | Map.keys(metas)]
+    Map.update(params, "identifier_metas", metas, &Map.merge(metas, Map.take(&1, taken)))
   end
 
   # A variable that was added after the browser drew the form isn't in what it
@@ -1008,11 +1104,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
       applied ->
         # put_new: params already carrying the FK are newer and must win
-        Enum.reduce(
-          @ref_media_fk_params,
-          ref_params,
-          &Map.put_new(&2, &1, Map.get(applied, String.to_existing_atom(&1)))
-        )
+        @ref_media_fk_params
+        |> Enum.reduce(ref_params, &Map.put_new(&2, &1, Map.get(applied, String.to_existing_atom(&1))))
     end
   end
 
@@ -1063,7 +1156,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         do: ref |> unposted_fields(params) |> Map.merge(params) |> Map.put("id", ref.id && to_string(ref.id)),
         else: params
 
-    restore_gallery(params, ref.gallery)
+    # The id a save has given its gallery since
+    if is_map(params["gallery"]) and blank?(params["gallery"]["id"]) and match?(%{gallery: %{id: id}} when id != nil, ref),
+      do: params |> put_in(["gallery", "id"], to_string(ref.gallery.id)) |> Map.delete("gallery_id"),
+      else: params
   end
 
   # Its content is posted whole, or not at all
@@ -1079,29 +1175,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     if is_map_key(posted, key), do: unused_index(posted, index + 1), else: key
   end
 
-  # Nor does the page post an unsaved gallery object's own settings, or the ids a
-  # save has given a gallery since
-  defp restore_gallery(%{"gallery" => %{"gallery_objects" => %{} = posted}} = params, %{gallery_objects: held} = gallery)
-       when is_list(held) do
-    objects =
-      for {object, index} <- Enum.with_index(held),
-          row = posted[to_string(index)],
-          is_map(row) and Enum.all?([:image_id, :video_id], &(row[to_string(&1)] == to_string(Map.get(object, &1)))),
-          into: %{},
-          do: {to_string(index), restore_object(row, object)}
-
-    params = put_in(params, ["gallery", "gallery_objects"], Map.merge(posted, objects))
-
-    if gallery.id && blank?(params["gallery"]["id"]),
-      do: params |> put_in(["gallery", "id"], to_string(gallery.id)) |> Map.delete("gallery_id"),
-      else: params
-  end
-
-  defp restore_gallery(params, _gallery), do: params
-
-  defp restore_object(row, %{id: nil, config: config}), do: Map.put_new(row, "config", config)
-  defp restore_object(row, %{id: id}), do: if(blank?(row["id"]), do: Map.put(row, "id", to_string(id)), else: row)
-
   defp blank?(value), do: value in [nil, ""]
 
   # As the picker shows it: by the first match (`Entries.entry_picker/1`)
@@ -1113,15 +1186,23 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> then(&(&1 != nil and &1.action != :replace))
   end
 
-  defp restore_replaced_identifier(block_identifiers, identifier_id, replaced_changeset) do
-    Enum.map(block_identifiers, fn block_identifier ->
-      if Changeset.get_field(block_identifier, :identifier_id) == identifier_id do
-        action = (Changeset.get_field(block_identifier, :id) == nil && :insert) || nil
-        Map.put(replaced_changeset, :action, action)
-      else
-        block_identifier
-      end
-    end)
+  # `block`, whose selection was that of `before`, with the metas that go with the picks
+  defp put_picked_metas(block, before, %{assigns: assigns}) do
+    if assigns[:datasource_meta] in [nil, []] do
+      block
+    else
+      [was, now] = for block <- [before, block], do: block |> selected() |> Enum.map(&elem(&1, 0))
+      metas = block |> Changeset.get_field(:identifier_metas) |> follow_picks(was, now)
+      Changeset.put_change(block, :identifier_metas, metas)
+    end
+  end
+
+  # The entries that a block's form has picked, each by its identifier's ID
+  defp selected(block) do
+    for %{action: action} = row when action != :replace <- get_assoc_list(block, :block_identifiers) do
+      row = Map.new([:id, :identifier_id], &{"#{&1}", Changeset.get_field(row, &1)})
+      {"#{row["identifier_id"]}", row}
+    end
   end
 
   defp get_assoc_list(changeset, field) do

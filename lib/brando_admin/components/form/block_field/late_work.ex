@@ -343,9 +343,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
       pending?(operation, ctx) -> pending(at, unseen?(at, ctx), ctx)
       own(there, ctx) != nil -> nil
       ctx.had? -> if saved_since?(at, ctx) or operation.id in ctx.kept, do: nil, else: :late
-      others?(there(at, ctx) ++ along(part, uid, ctx), ctx) or saved_since?(at, ctx) -> :late
+      overtaken?(at, ctx) -> :late
       true -> :in
     end
+  end
+
+  defp overtaken?({uid, part} = at, ctx) do
+    had = if is_list(part), do: rows_of(ctx.loaded[uid], part), else: []
+
+    if told_apart?(had, part),
+      do: list_unseen?(at, had, rows_of(diff(ctx.held, uid), part), ctx),
+      else: others?(there(at, ctx) ++ along(part, uid, ctx), ctx) or saved_since?(at, ctx)
   end
 
   # Nowhere what its op does again
@@ -415,7 +423,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     [shown, saved, loaded] = for blocks <- [ctx.shown, saved, ctx.loaded], do: rows_of(blocks[uid], part)
     gone = without(had, mine, key)
 
-    (moved?(had, shown, key) and moved?(had, mine, key)) or
+    (Ops.moved?(had, shown, key) and Ops.moved?(had, mine, key)) or
       same_ref?(without(shown, had, key), without(mine, had, key), key) or
       Enum.any?(gone, &saved_as_another?(&1, saved, loaded, key)) or
       others?(in_rows(part, gone, uid, ctx), ctx)
@@ -425,12 +433,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   defp without(rows, others, key) do
     names = Enum.map(others, &Ops.row_key(&1, key))
     Enum.reject(rows, &(Ops.row_key(&1, key) in names))
-  end
-
-  # Whether the rows both have are in another order
-  defp moved?(rows, others, key) do
-    [one, other] = for {rows, others} <- [{rows, others}, {others, rows}], do: rows -- without(rows, others, key)
-    Enum.map(one, &Ops.row_key(&1, key)) != Enum.map(other, &Ops.row_key(&1, key))
   end
 
   defp same_ref?(there, added, "refs"), do: Enum.any?(there, &(&1["name"] in for(%{"name" => name} <- added, do: name)))

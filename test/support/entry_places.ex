@@ -3,14 +3,15 @@ defmodule Brando.Test.EntryPlaces do
   One article with everything two editors, Ann and Bob, can be in at once: its
   title, three rows of an association (`:item`) and of an embed (`:quote`), three
   pictures in a gallery, and in its blocks a table with three rows (`:cell`), a
-  gallery with three pictures (`:block_picture`) and three blocks. What holds in
+  gallery with three pictures (`:block_picture`), a selection of three entries
+  (`:picked`) and three blocks. What holds in
   one of these places has to hold in the others, so a test does the same in all of
   them, through real LiveViews and what the browser sends. With the tag `card: true`
   there is a block with a text, and a string, a toggle and a select for its variables
   (`card/0`).
 
   A place's things are told by their text: a row's label, a picture's alt text or
-  title, a cell, a block's description.
+  title, a cell, a picked entry's note, a block's description.
   """
 
   import Brando.EditSessionEditors, only: [await: 1]
@@ -26,6 +27,7 @@ defmodule Brando.Test.EntryPlaces do
   alias Brando.Factory
   alias Brando.Galleries.Gallery
   alias Brando.Galleries.GalleryObject
+  alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.Repo
   alias Brando.SyncTest.Article
@@ -40,7 +42,7 @@ defmodule Brando.Test.EntryPlaces do
   @blocks "article_form-blocks-blocks"
   @gallery ~w(refs 0 gallery)
   @rows %{item: {"items", "label"}, quote: {"quotes", "text"}}
-  @lists [:item, :quote, :picture, :cell, :block_picture, :block]
+  @lists [:item, :quote, :picture, :cell, :block_picture, :picked, :block]
   @card %{
     card_text: ~w(refs 0 data data text),
     name: ~w(vars 0 value),
@@ -48,6 +50,12 @@ defmodule Brando.Test.EntryPlaces do
     size: ~w(vars 2 value)
   }
   @in_card Map.keys(@card)
+  # The block of each list in a block, and the input for its order
+  @sorts %{
+    cell: {"table", ["sort_table_row_ids"]},
+    block_picture: {"album", @gallery ++ ["sort_gallery_object_ids"]},
+    picked: {"picks", ["sort_block_identifier_ids"]}
+  }
 
   @doc "The places that hold a list of things. `:field` is the other one."
   def lists, do: @lists
@@ -59,14 +67,16 @@ defmodule Brando.Test.EntryPlaces do
 
   @doc """
   The setup: `ann` and `bob`, their connections, and the `article`, whose things are
-  called one, two and three. With the tag `empty: true` its lists are empty.
+  called one, two and three. With the tag `empty: true` its lists are empty, and with
+  `titles: false` nobody has written a title for a picture in a block.
   """
   def article_with_places(%{current_user: ann} = tags) do
     c = Fixtures.context()
     bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     images = for _ <- 1..6, do: Factory.insert(:image, creator_id: ann.id, status: :processed)
+    entries = for n <- 1..6, do: entry!(ann, "Entry #{n}")
     names = if tags[:empty], do: [], else: ~w(one two three)
-    c = Map.merge(c, %{ann: ann, bob: bob, images: images})
+    c = Map.merge(c, %{ann: ann, bob: bob, images: images, entries: entries})
     c = Map.put(c, :article, insert_article!(c, names))
 
     for {name, n} <- Enum.with_index(names),
@@ -79,8 +89,9 @@ defmodule Brando.Test.EntryPlaces do
           })
 
     insert_block!(c, 3, table(c, names))
-    insert_block!(c, 4, album(c, names))
-    if tags[:card], do: insert_block!(c, 5, card(c))
+    insert_block!(c, 4, album(c, names, tags[:titles] != false))
+    insert_block!(c, 5, picks(c, names))
+    if tags[:card], do: insert_block!(c, 6, card(c))
     conns = for {who, user} <- [ann: ann, bob: bob], into: %{}, do: {who, log_in_user(admin_conn(), user)}
     Map.put(c, :conns, conns)
   end
@@ -134,11 +145,11 @@ defmodule Brando.Test.EntryPlaces do
     %{"uid" => "table", "module_id" => module.id, "table_rows" => rows}
   end
 
-  defp album(c, names) do
+  defp album(c, names, titles?) do
     pictures = names |> Enum.zip(c.images) |> Enum.with_index()
 
     titles =
-      for {{name, image}, _n} <- pictures do
+      for titles? <- [titles?], titles?, {{name, image}, _n} <- pictures do
         %{"title" => name, "use_default_title" => false, "uid" => "text-#{name}"}
         |> Map.merge(%{"object_id" => to_string(image.id), "object_type" => "image"})
       end
@@ -157,6 +168,34 @@ defmodule Brando.Test.EntryPlaces do
       "refs" => [%{"uid" => "album-ref", "name" => "it", "data" => data, "gallery" => gallery}]
     }
   end
+
+  defp entry!(user, title) do
+    page = Factory.insert(:page, creator: user, title: title, uri: "entry-#{System.unique_integer([:positive])}")
+    {:ok, identifier} = Brando.Content.create_identifier(Page, page)
+    identifier
+  end
+
+  defp picks(c, names) do
+    module =
+      Fixtures.module!(c.user, "Picks", "{% for entry in entries %}{{ entry.title }}{% endfor %}",
+        datasource: true,
+        datasource_module: inspect(Article),
+        datasource_type: :selection,
+        datasource_query: "picked"
+      )
+
+    picked = names |> Enum.zip(c.entries) |> Enum.with_index()
+
+    %{
+      "uid" => "picks",
+      "module_id" => module.id,
+      "block_identifiers" => for({{_name, entry}, n} <- picked, do: %{"identifier_id" => entry.id, "sequence" => n}),
+      "identifier_metas" => for({{name, entry}, _n} <- picked, into: %{}, do: {meta_key(entry), %{"note" => name}})
+    }
+  end
+
+  # By which a picked entry has its note
+  defp meta_key(entry), do: "#{inspect(entry.schema)}_#{entry.entry_id}"
 
   defp card(c) do
     vars = [
@@ -185,7 +224,7 @@ defmodule Brando.Test.EntryPlaces do
   def shown(%{} = view, places), do: view |> render() |> shown(places)
 
   def shown(html, places) when is_binary(html) do
-    main = if places -- [:cell, :block_picture, :block | @in_card] != [], do: form_params(html, @form)["article"]
+    main = if places -- [:cell, :block_picture, :picked, :block | @in_card] != [], do: form_params(html, @form)["article"]
     Map.new(places, &{&1, if(in_waiting?(html, &1), do: :waits, else: texts(&1, html, main))})
   end
 
@@ -209,6 +248,11 @@ defmodule Brando.Test.EntryPlaces do
         do: picture |> LazyHTML.query(~s(input[name$="[title]"])) |> LazyHTML.attribute("value") |> List.first()
   end
 
+  defp texts(:picked, html, _main) do
+    metas = block_params(html, "picks")["identifier_metas"]
+    for path <- notes(html), do: get_in(metas, tl(path)) || ""
+  end
+
   defp texts(place, html, _main) when place in @in_card, do: [get_in(block_params(html, "card"), @card[place])]
 
   defp texts(:block, html, _main),
@@ -220,6 +264,7 @@ defmodule Brando.Test.EntryPlaces do
   def block_of(_html, place, _index) when place in @in_card, do: "card"
   def block_of(_html, :cell, _index), do: "table"
   def block_of(_html, :block_picture, _index), do: "album"
+  def block_of(_html, :picked, _index), do: "picks"
   def block_of(html, :block, index), do: block_uid(html, index)
   def block_of(_html, _place, _index), do: nil
 
@@ -248,7 +293,7 @@ defmodule Brando.Test.EntryPlaces do
 
   # Of the blocks that are nothing but a block
   defp uids(html) do
-    (html |> find(".entry-block") |> LazyHTML.attribute("data-uid")) -- ~w(table album card)
+    (html |> find(".entry-block") |> LazyHTML.attribute("data-uid")) -- ~w(table album picks card)
   end
 
   defp block_uid(html, index), do: html |> uids() |> Enum.at(index)
@@ -280,6 +325,7 @@ defmodule Brando.Test.EntryPlaces do
 
   defp send_text(view, :block_picture, index, text, html), do: post(view, "album", title_path(html, index), text, html)
 
+  defp send_text(view, :picked, index, text, html), do: post(view, "picks", Enum.at(notes(html), index), text, html)
   defp send_text(view, :block, index, text, html), do: post(view, block_uid(html, index), ["description"], text, html)
 
   defp send_text(view, place, _index, text, html) when place in @in_card, do: post(view, "card", @card[place], text, html)
@@ -299,6 +345,7 @@ defmodule Brando.Test.EntryPlaces do
 
   def input(_html, :cell, index), do: in_form("table", ["table_rows", to_string(index), "vars", "0", "value"])
   def input(html, :block_picture, index), do: in_form("album", title_path(html, index))
+  def input(html, :picked, index), do: in_form("picks", Enum.at(notes(html), index))
   def input(html, :block, index), do: in_form(block_uid(html, index), ["description"])
   def input(_html, place, _index) when place in @in_card, do: in_form("card", @card[place])
 
@@ -318,15 +365,47 @@ defmodule Brando.Test.EntryPlaces do
     do: in_block(html, "table", ["table_rows", to_string(index), "vars", "0", "value"], text)
 
   def typed_offline(html, :block_picture, index, text), do: in_block(html, "album", title_path(html, index), text)
+  def typed_offline(html, :picked, index, text), do: in_block(html, "picks", Enum.at(notes(html), index), text)
   def typed_offline(html, :block, index, text), do: in_block(html, block_uid(html, index), ["description"], text)
 
   defp in_block(html, uid, path, text), do: typed_in_block(html, uid, "blocks", ["entry_block", "block" | path], text)
+
+  # Where the note of each picked entry is, in their order
+  defp notes(html) do
+    for name <- html |> find(~s(#block-picks .identifier input[name$="[note]"])) |> LazyHTML.attribute("name") do
+      ["entry_block", "block" | path] = name |> String.replace("]", "") |> String.split("[")
+      path
+    end
+  end
 
   defp title_path(html, index) do
     picture = html |> find("#block-album .gallery-object") |> Enum.at(index)
     [name] = picture |> LazyHTML.query(~s(input[name$="[title]"])) |> LazyHTML.attribute("name")
     ["entry_block", "block" | path] = name |> String.replace("]", "") |> String.split("[")
     path
+  end
+
+  @doc """
+  What the page of `html` did to a list in a block offline, for `page_returns/4`: it took the
+  thing at `index` out, or gave them this order. Both go by the places they were drawn in.
+  """
+  def listed_offline(html, place, {change, indexes}) do
+    {uid, path, list, key} =
+      case place do
+        :cell ->
+          {"table", "[#{change}_table_row_ids]", "table_rows", "data-table-row-key"}
+
+        :block_picture ->
+          {"album", "[refs][0][gallery][#{change}_gallery_object_ids]", "gallery_objects", "data-list-row-key"}
+
+        :picked ->
+          {"picks", "[#{change}_block_identifier_ids]", "block_identifiers", "data-list-row-key"}
+      end
+
+    drawn = html |> find("#block-#{uid} [#{key}]") |> LazyHTML.attribute(key)
+    rows = if place == :block_picture, do: [%{"uid" => "album-ref"}], else: []
+    change = [in: {uid, "blocks"}, rows: rows, list: {list, %{drawn: drawn}}]
+    typed_input("entry_block[block]#{path}[]", Enum.map(indexes, &to_string/1), change)
   end
 
   @doc "Takes the thing at `index` of `place` out."
@@ -349,6 +428,9 @@ defmodule Brando.Test.EntryPlaces do
 
   defp drop(view, :block_picture, index, html),
     do: post(view, "album", @gallery ++ ["drop_gallery_object_ids"], ["", to_string(index)], html)
+
+  defp drop(view, :picked, index, html),
+    do: post(view, "picks", ["drop_block_identifier_ids"], ["", to_string(index)], html)
 
   defp drop(view, :block, index, html) do
     uid = block_uid(html, index)
@@ -379,11 +461,10 @@ defmodule Brando.Test.EntryPlaces do
     photos(view, "reposition", %{"order" => Enum.map(order, &Enum.at(keys, &1))})
   end
 
-  defp drag(view, :cell, order, _drag, html),
-    do: post(view, "table", ["sort_table_row_ids"], Enum.map(order, &to_string/1), html)
-
-  defp drag(view, :block_picture, order, _drag, html),
-    do: post(view, "album", @gallery ++ ["sort_gallery_object_ids"], Enum.map(order, &to_string/1), html)
+  defp drag(view, place, order, _drag, html) when is_map_key(@sorts, place) do
+    {uid, path} = @sorts[place]
+    post(view, uid, path, Enum.map(order, &to_string/1), html)
+  end
 
   defp drag(view, :block, _order, {from, to}, html) do
     view
@@ -391,7 +472,23 @@ defmodule Brando.Test.EntryPlaces do
     |> render_hook("reposition", %{"uid" => block_uid(html, from), "old" => from, "new" => to})
   end
 
-  @doc "Adds a thing with `text` last in `place`. A picture is the image `n` of the setup's, counted from 0."
+  @doc "Drags the last thing of each of `places` first, as `elsewhere` writes the entry, which the form hears after."
+  def drag_during(view, places, elsewhere) do
+    html = render(view)
+
+    events =
+      for place <- places, {uid, path} = @sorts[place] do
+        order = order(Enum.to_list(0..(length(shown(html, [place])[place]) - 1)), -1, 0)
+        {cid_of(view, "#entry_block_form-#{uid}"), posted(uid, path, Enum.map(order, &to_string/1), html)}
+      end
+
+    queue_events(view, fn push ->
+      for {cid, params} <- events, do: push.(cid, "form", "validate_block", Plug.Conn.Query.encode(params))
+      elsewhere.()
+    end)
+  end
+
+  @doc "Adds a thing with `text` last in `place`. A picture or a picked entry is the one `n` of the setup's, counted from 0."
   def add(c, view, place, text, n \\ 3) do
     length = length(shown(view, [place])[place])
     add_thing(c, view, place, n)
@@ -413,9 +510,35 @@ defmodule Brando.Test.EntryPlaces do
   defp add_thing(c, view, :block_picture, n),
     do: BlockMedia.deliver(view, "album", "block_ref_gallery", Enum.at(c.images, n))
 
+  defp add_thing(c, view, :picked, n) do
+    form = with_target(view, cid_of(view, "#entry_block_form-picks"))
+    render_click(form, "assign_available_identifiers", %{})
+    render_click(form, "select_identifier", %{"id" => to_string(Enum.at(c.entries, n).id)})
+  end
+
   defp add_thing(c, view, :block, _n) do
     at = length(shown(view, [:block]).block)
     blocks(view, event: "insert_block", sequence: at, module_id: c.text_module.id)
+  end
+
+  @doc """
+  Types in the thing at `index` of a list in a block, on the page that `html` was before it
+  dragged them into this order and hasn't drawn since.
+  """
+  def type_dragged(view, place, order, {index, text}, html) do
+    {uid, sort} = @sorts[place]
+    {form, path} = input(html, place, index)
+    params = html |> form_params("#" <> form) |> put_in(["entry_block", "block" | sort], Enum.map(order, &to_string/1))
+    view |> element("#entry_block_form-#{uid}") |> render_change(params |> put_in(path, text) |> Map.put("_target", path))
+    settle(view)
+  end
+
+  @doc "Gives the things of a list in a block this order as a page does that names the block's first input for it."
+  def drag_by_form(view, place, order, html) do
+    {uid, sort} = @sorts[place]
+    params = uid |> posted(sort, Enum.map(order, &to_string/1), html) |> Map.put("_target", ~w(entry_block sequence))
+    view |> element("#entry_block_form-#{uid}") |> render_change(params)
+    settle(view)
   end
 
   defp validate(view, html, event) do
@@ -423,11 +546,12 @@ defmodule Brando.Test.EntryPlaces do
     view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("validate", params)
   end
 
-  defp post(view, uid, path, value, html) do
-    selector = "#entry_block_form-#{uid}"
+  defp post(view, uid, path, value, html),
+    do: view |> element("#entry_block_form-#{uid}") |> render_change(posted(uid, path, value, html))
+
+  defp posted(uid, path, value, html) do
     path = ["entry_block", "block" | path]
-    params = html |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
-    view |> element(selector) |> render_change(params)
+    html |> form_params("#entry_block_form-#{uid}") |> put_in(path, value) |> Map.put("_target", path)
   end
 
   # Their keys
@@ -452,9 +576,17 @@ defmodule Brando.Test.EntryPlaces do
       picture: article.photos.gallery_objects |> Enum.sort_by(&{&1.sequence, &1.id}) |> Enum.map(& &1.config["alt"]),
       cell: for(row <- (by_uid["table"] || %{table_rows: []}).table_rows, do: hd(row.vars).value),
       block_picture: album_titles(by_uid["album"]),
-      block: for(%{uid: uid} = block <- blocks, uid not in ~w(table album card), do: block.description)
+      picked: stored_notes(by_uid["picks"]),
+      block: for(%{uid: uid} = block <- blocks, uid not in ~w(table album picks card), do: block.description)
     }
     |> Map.merge(in_card(by_uid["card"]))
+  end
+
+  defp stored_notes(nil), do: []
+
+  defp stored_notes(%{identifier_metas: metas} = block) do
+    %{block_identifiers: picked} = Repo.preload(block, [block_identifiers: :identifier], force: true)
+    for %{identifier: entry} <- picked, do: get_in(metas, [meta_key(entry), "note"]) || ""
   end
 
   defp in_card(nil), do: %{}
