@@ -3271,6 +3271,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     changeset |> Changeset.get_assoc(:block, :changeset) |> find_child_changeset(uid)
   end
 
+  # The place a block was moved from in its container still names it, as one that goes.
+  defp find_child_changeset(%Changeset{action: action}, _uid) when action in [:replace, :delete], do: nil
+
   defp find_child_changeset(%Changeset{} = changeset, uid) do
     if Changeset.get_field(changeset, :uid) == uid do
       changeset

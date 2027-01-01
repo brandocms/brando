@@ -1,14 +1,16 @@
 defmodule BrandoAdmin.ShownFromStoreTest do
   # A block is drawn from what the block field holds as it is now: one that the editor on
-  # the website goes back to.
+  # the website goes back to, and one that was moved since it was saved.
   #
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Phoenix.LiveView, only: [send_update: 3]
 
   alias Brando.BlockFixtures
   alias Brando.ProposalFixtures, as: Fixtures
+  alias BrandoAdmin.Components.Form.BlockField
 
   @text ~w(child_block refs 0 data data text)
   @root_text ~w(entry_block block refs 0 data data text)
@@ -25,8 +27,9 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     options = [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
     size = %{type: "select", key: "size", label: "Size", value: "half", options: options}
     sized = Fixtures.module!(user, "Sized", "{{ size }}", vars: [size])
+    team = Fixtures.module!(user, "Team", "<section>{{ content }}</section>", multi: true)
     page = Factory.insert(:page, creator: user, title: "Blocks", uri: "blocks-#{System.unique_integer([:positive])}")
-    {:ok, page: page, text: text, sized: sized}
+    {:ok, page: page, text: text, sized: sized, team: team}
   end
 
   describe "a block gone back to in the editor on the website" do
@@ -111,6 +114,24 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       assert shown(view, "inner", @size) == "full"
       assert shown(view, copy, @size) == "full"
     end
+  end
+
+  # The reply of "Translate with AI" (`TranslationFill`)
+  test "a text is filled in a block that has another parent than when it was saved", c do
+    team = &%{"uid" => &1, "module_id" => c.team.id, "multi" => true, "children" => &2}
+    roots!(c, [container("box", [team.("from", [text(c, "moved", "Saved")]), team.("to", [text(c, "one", "One")])])])
+    view = open(c)
+
+    to = %{"from" => %{"parentUid" => "from"}, "to" => %{"parentUid" => "to"}, "uid" => "moved", "old" => 0, "new" => 1}
+    view |> with_target(cid_of(view, "#block-field-blocks")) |> render_hook("outline_reposition", to)
+    settle(view)
+
+    path = ["refs", "body", "text"]
+    tell = &send_update(view.pid, BlockField, [id: "page_form-blocks-blocks", run: 1] ++ &1)
+    tell.(event: "translation_fill_start", field: :blocks, targets: [{"text", "moved", path}])
+    tell.(event: "translation_fill", generation: 0, texts: [{"text", "moved", path, "<p>Filled</p>"}])
+    settle(view)
+    assert shown(view, "moved", @text) == "<p>Filled</p>"
   end
 
   ## The page
