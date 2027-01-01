@@ -5,20 +5,21 @@ import { readFile } from 'node:fs/promises'
 const read = name => readFile(new URL(`../../assets/src/hooks/shared/${name}.js`, import.meta.url), 'utf8')
 const url = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 // `keepPlaces` does so to a page (`test/javascript/tiptap/keep_places.spec.js`)
-const putInOrder = url(`export function putInOrder(list, order) {
-  const places = list.children.filter(el => order.includes(el))
-  const wanted = order.filter(el => places.includes(el))
-  const marks = places.map(el => { const mark = document.createComment(''); el.replaceWith(mark); return mark })
-  marks.forEach((mark, i) => mark.replaceWith(wanted[i]))
+const keepPlaces = url(`export const move = (list, el, before) => list.moveBefore(el, before)
+export function putInOrder(list, order) {
+  const wanted = order.filter(el => list.children.includes(el))
+  let placed = 0
+  const now = list.children.map(el => wanted.includes(el) ? wanted[placed++] : el)
+  now.forEach((el, i) => el === list.children[i] || move(list, el, list.children[i]))
 }`)
 const source = (await read('heldRow'))
   .replace("import Sortable from 'sortablejs'", 'const Sortable = globalThis.Sortable')
-  .replace("'../../keepPlaces'", `'${putInOrder}'`)
+  .replace("'../../keepPlaces'", `'${keepPlaces}'`)
 
 // As much of the DOM as a list is
 class El {
   constructor(name, children = []) {
-    this.name = name
+    this.name = this.id = name
     this.parentElement = null
     this.children = []
     this.append(...children)
@@ -26,39 +27,43 @@ class El {
 
   get isConnected() { return this.page === true || !!this.parentElement?.isConnected }
   get previousElementSibling() { return this.parentElement?.children[this.place - 1] ?? null }
+  get nextSibling() { return this.parentElement?.children[this.place + 1] ?? null }
+  get firstChild() { return this.children[0] ?? null }
   get place() { return this.parentElement.children.indexOf(this) }
   matches() { return this.name !== 'input' }
   contains(el) { return !!el && (el === this || this.contains(el.parentElement)) }
 
+  // An embed in it loads again when it is back
   remove() {
-    if (!this.parentElement) return
-    this.parentElement.children.splice(this.place, 1)
+    if (this.isConnected) this.taken = true
+    this.parentElement?.children.splice(this.place, 1)
     this.parentElement = null
   }
 
-  #put(el, place) {
-    this.children.splice(place, 0, el)
+  insertBefore(el, next) {
+    el.remove()
+    this.children.splice(next ? next.place : this.children.length, 0, el)
     el.parentElement = this
   }
 
-  append(...els) { for (const el of els) { el.remove(); this.#put(el, this.children.length) } }
-  prepend(el) { el.remove(); this.#put(el, 0) }
-  after(el) { el.remove(); this.parentElement.#put(el, this.place + 1) }
-
-  replaceWith(el) {
-    const { parentElement: parent, place } = this
-    el.remove()
-    this.remove()
-    parent.#put(el, Math.min(place, parent.children.length))
+  moveBefore(el, next) {
+    const taken = el.taken
+    this.insertBefore(el, next)
+    el.taken = taken
   }
+
+  append(...els) { for (const el of els) this.insertBefore(el, null) }
+  prepend(el) { this.insertBefore(el, this.firstChild) }
+  after(el) { this.parentElement.insertBefore(el, this.nextSibling) }
 }
 
-globalThis.document = { createComment: () => new El('mark') }
 const names = list => list.children.map(el => el.name).join('').replaceAll('input', '-')
 
 // A page whose lists have these rows, one letter each, with `row` picked up in the first
 async function held(t, letters, row) {
   const Sortable = globalThis.Sortable = { get: () => ({ option: () => '.row' }) }
+  // The browser takes the pointer away, and Sortable ends the drag
+  globalThis.document = { dispatchEvent: ({ type }) => { if (type === 'pointercancel') Sortable.dragged = null } }
   const { afterPatch, beforePatch, drawnAs, rowDropped, rowHeld } = await import(url(`${source}\n//${t.name}`))
   const lists = letters.map(rows => new El('list', [...rows].map(name => new El(name))))
   const page = Object.assign(new El('page', lists), { page: true })
@@ -82,9 +87,11 @@ async function held(t, letters, row) {
       const gone = [...all.keys()].filter(name => !now.join('').includes(name))
       for (const name of gone) { all.get(name).remove(); all.delete(name) }
       lists.forEach((list, n) => {
+        if (now[n] === undefined) return list.remove()
         for (const name of now[n]) if (!all.has(name)) all.set(name, new El(name))
-        list.append(...[...now[n]].map(name => all.get(name)))
+        for (const name of now[n]) list.moveBefore(all.get(name), null)
       })
+      this.updated?.()
       afterPatch(page)
       return seen
     },
@@ -133,6 +140,16 @@ test('a new row and one that is gone are so while another is held', async t => {
   assert.equal(names(list), 'cade')
 })
 
+test('a row of a list that was taken down is where it was drawn', async t => {
+  const page = await held(t, ['abcd'], 'c')
+  const [list] = page.lists
+  page.over(list, 0)
+  // `VarLayout` does so as LiveView has drawn it
+  page.updated = () => { page.Sortable.dragged = null }
+  page.draws('abcd')
+  assert.equal(names(list), 'abcd')
+})
+
 test('a row that is held over another list goes there, and back to its own for the event', async t => {
   const page = await held(t, ['ab', 'xy'], 'b')
   const [first, second] = page.lists
@@ -144,16 +161,15 @@ test('a row that is held over another list goes there, and back to its own for t
   assert.deepEqual([from === first, to === second, oldIndex, newIndex], [true, true, 1, 2])
 })
 
-test('a row that a colleague has taken out stays out, and nothing is said of it', async t => {
+test('a row that a colleague has taken out is held no more, and the list is as it was drawn', async t => {
   const page = await held(t, ['abc'], 'b')
   const [list] = page.lists
   page.over(list, 0)
+  page.draws('ca')
+  assert.equal(names(list), 'ca')
+  assert.equal(page.Sortable.dragged, null)
   page.draws('ac')
-  // Under the pointer still
-  page.over(list, 2)
-  const { oldIndex, newIndex } = page.drop()
   assert.equal(names(list), 'ac')
-  assert.equal(oldIndex, newIndex)
 })
 
 test('one that a colleague has moved to another list is theirs', async t => {

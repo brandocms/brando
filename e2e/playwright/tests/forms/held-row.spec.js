@@ -220,25 +220,38 @@ for (const [name, list] of Object.entries(lists)) {
   })
 }
 
-test('a row that a colleague takes out while it is held is gone when it is dropped', async ({ page, secondUserPage }) => {
+test.describe('a row of a table that is held', () => {
   const list = lists["a table's rows"]
-  const url = await list.create(page)
-  const views = [page, secondUserPage]
-  for (const view of views) {
-    await view.goto(url)
-    await expect(list.rows(view)).toHaveCount(4)
-    await syncLV(view)
+  const names = page => list.names(list.rows(page).and(page.locator(':not(.sortable-fallback)')))
+  const open = async (page, other) => {
+    const url = await list.create(page)
+    for (const view of [page, other]) {
+      await view.goto(url)
+      await expect(list.rows(view)).toHaveCount(4)
+      await syncLV(view)
+    }
   }
-  await hold(page, list, 2, 1)
-  await list.rows(secondUserPage).nth(2).locator('.subform-delete').click()
-  await expect(list.rows(secondUserPage)).toHaveCount(3)
-  await secondUserPage.getByLabel('Title', { exact: true }).fill('Theirs')
-  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Theirs')
-  await page.mouse.up()
-  for (const view of views) await expect.poll(() => list.names(list.rows(view))).toEqual(['one', 'two', 'four'])
-  await expect(page.locator('.sortable-fallback')).toHaveCount(0)
-  // And the next drag is as any other
-  await hold(page, list, 2, 0)
-  await page.mouse.up()
-  for (const view of views) await expect.poll(() => list.names(list.rows(view))).toEqual(['four', 'one', 'two'])
+  // What comes before it has come, too
+  const heard = async (page, other) => {
+    await other.getByLabel('Title', { exact: true }).fill('Theirs')
+    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Theirs')
+  }
+
+  test('is held no more when a colleague takes it out', async ({ page, secondUserPage: other }) => {
+    await open(page, other)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await hold(page, list, 2, 1)
+    await list.rows(other).nth(2).locator('.subform-delete').click()
+    await expect(list.rows(other)).toHaveCount(3)
+    await heard(page, other)
+    await expect(page.locator('.sortable-fallback')).toHaveCount(0)
+    await page.mouse.up()
+    for (const view of [page, other]) await expect.poll(() => names(view)).toEqual(['one', 'two', 'four'])
+    expect(errors).toEqual([])
+    // And the next drag is as any other
+    await hold(page, list, 2, 0)
+    await page.mouse.up()
+    for (const view of [page, other]) await expect.poll(() => names(view)).toEqual(['four', 'one', 'two'])
+  })
 })

@@ -49,11 +49,20 @@ export function beforePatch(container) {
 export function afterPatch() {
   if (!held?.patch) return
   const { item, from, drawn, patch: { at, copy, seen } } = held
+  // The list is another one with each patch (`VarLayout`), or somebody has taken the row
+  // out: it is held no more, and the page is as it was drawn. Sortable ends a drag when the
+  // browser takes the pointer away.
+  if (Sortable.dragged !== item || !item.isConnected) {
+    held = null
+    if (Sortable.dragged === item) document.dispatchEvent(new Event('pointercancel'))
+    return
+  }
+
   held.patch = null
   held.redrawn = true
-  // Another list, or none, when somebody has moved it or taken it out
-  held.home = item.isConnected ? item.parentElement : null
-  for (const list of new Set([...seen.keys(), held.home])) if (list) drawn.set(list, rows(list))
+  // Another list when somebody has moved it there
+  held.home = item.parentElement
+  for (const list of new Set([...seen.keys(), held.home])) drawn.set(list, rows(list))
 
   if (held.home === from) {
     if (at !== from && at.isConnected) at.append(item)
@@ -71,13 +80,13 @@ export function rowDropped(event) {
   const to = item.parentElement
   const drag = held
   held = null
-  if (!redrawn) return
+  if (!redrawn || !to) return
 
   const seen = rows(to)
   const stood = to === from && same(common(seen, first), common(first, seen))
   asDrawn(drag, home)
   // One that somebody has taken elsewhere is theirs
-  const list = home === from ? to : home ?? from
+  const list = home === from ? to : home
   const index = () => [...list.children].indexOf(item)
   event.from = home === from ? from : list
   event.to = list
@@ -95,8 +104,7 @@ export function drawnAs(list, order) {
 
 // The lists as they were drawn last, with the row in `home`
 function asDrawn({ item, drawn }, home) {
-  if (home && item.parentElement !== home) home.append(item)
-  if (!home) item.remove()
+  if (item.parentElement !== home) home.append(item)
   const order = drawn.get(home)
   if (order) putBeside(item, home, order)
   for (const [list, order] of drawn) putInOrder(list, order)
