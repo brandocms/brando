@@ -405,6 +405,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {_state, []} = rebased([{change, by(:bob)}], ["bob:1"], rows, tl(rows))
     end
 
+    # Nobody but the rows it was saved in has another name for its ref than the id
+    test "is named: a text in a saved block" do
+      rows = [%{id: 1, block: full("a", 10, "Stored")}, entry_block("b", 2)]
+      {:set_field, "a", path, text, nil} = set_text("a", {"id", 10}, "By Bob")
+      change = {:set_field, "a", ["block" | path], text, nil}
+      assert {_state, ["a"]} = rebased([{change, by(:bob)}], [], rows, tl(rows))
+    end
+
     test "is named: a new block in one that is gone" do
       rows = [entry_block("a", 1), entry_block("b", 2)]
 

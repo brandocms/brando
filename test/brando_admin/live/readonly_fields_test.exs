@@ -167,22 +167,16 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
 
     {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}/locked", "article_form")
 
-    Phoenix.LiveView.send_update(view.pid, Form,
-      id: "article_form",
-      action: :load_working_copy,
-      revision: 1,
-      revision_entry: %{article | subtitle: "From the revision", title: "Revised"}
-    )
-
+    view = open_revision(view, %{article | subtitle: "From the revision", title: "Revised"})
     save(view, %{"subtitle" => "Crafted"})
 
     saved = Repo.get!(Article, article.id)
     assert {saved.title, saved.subtitle} == {"Revised", "From the revision"}
   end
 
-  # The form offers no input for them. What they hold is the revision's, not a
-  # colleague's, who has no part in a working copy's session.
-  test "a working copy whose only changes are in locked fields is kept", %{conn: conn, current_user: user} do
+  # The form offers no input for them, and nothing is stored of the copy. Its page has
+  # them again from the revision.
+  test "a working copy whose only changes are in locked fields has them after a reload", %{conn: conn, current_user: user} do
     {:ok, article} =
       SyncTest.create_article(
         %{title: "Locked", slug: "locked", subtitle: "From the revision", language: "en", status: "published"},
@@ -191,23 +185,19 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
 
     number = TwoArticleEditors.revision!(article, user)
     article = article |> Ecto.Changeset.change(subtitle: "Stored") |> Repo.update!()
-    path = "/admin/articles/update/#{article.id}/locked"
-    {view, _html} = live_form(conn, path, "article_form")
+    {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}/locked", "article_form")
+    view = open_revision(view, number)
     assert drafts(user) == []
 
-    TwoArticleEditors.load_revision(view, number)
-    assert [draft] = drafts(user)
-
-    # and is the revision's again when its page is gone
+    path = opened_at(view)
     kill_live(view)
     {view, _html} = live_form(conn, path, "article_form")
-    view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
     save(view, %{})
     assert Repo.get!(Article, article.id).subtitle == "From the revision"
     assert drafts(user) == []
   end
 
-  # Another revision loaded after it replaces the first one's values
+  # Another revision opened from it has its own
   test "a second working copy replaces the first one's locked values", %{conn: conn, current_user: user} do
     {:ok, article} =
       SyncTest.create_article(
@@ -217,14 +207,10 @@ defmodule BrandoAdmin.ReadonlyFieldsTest do
 
     {view, _html} = live_form(conn, "/admin/articles/update/#{article.id}/locked", "article_form")
 
-    for {revision, subtitle} <- [{1, "Older"}, {2, "Stored"}] do
-      Phoenix.LiveView.send_update(view.pid, Form,
-        id: "article_form",
-        action: :load_working_copy,
-        revision: revision,
-        revision_entry: %{article | subtitle: subtitle, title: "Revision #{revision}"}
-      )
-    end
+    view =
+      for {revision, subtitle} <- [{1, "Older"}, {2, "Stored"}], reduce: view do
+        view -> open_revision(view, %{article | subtitle: subtitle, title: "Revision #{revision}"})
+      end
 
     save(view, %{})
 

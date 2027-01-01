@@ -174,6 +174,8 @@ function place(input, main) {
 // What an input showed before the typing in it, as the server can tell it again:
 // a long text by its size and a checksum of its bytes (FNV-1a)
 const SHORT = 1000
+// An input says of so many of its pushes that had no answer what was in them
+const PUSHED = 50
 
 export function print(value) {
   if (typeof value !== 'string' || value.length <= SHORT) return value
@@ -210,9 +212,26 @@ export default function unstored(main, number = counter()) {
       if (!at || at.list) continue
       const held = entries.get(at.key)
       const shown = drawn(el) ?? (el.type === 'hidden' ? valueOf(el) : undefined)
-      inputs.set(el.name, { name: at.name, rows: at.rows, was: held ? held.was : print(shown) })
+      const was = held ? showed(el, held) : print(shown)
+      inputs.set(el.name, { name: at.name, rows: at.rows, was, ...sentOf(sentSince(held, was)) })
     }
     return [...inputs.values()]
+  }
+
+  // What the page has sent of an input and has had no answer about, with the stamp of
+  // each. The server knows which of it was taken: that is no colleague's.
+  const sentOf = held => held?.pushed.length ? { pushed: [...held.pushed] } : {}
+
+  // What was sent before the server drew something else is no longer what it showed
+  const sentSince = (held, was) => held && same(held.was, was) ? held : null
+
+  // The server can draw it back, before it says that it's stored
+  const goes = (entry, push) => {
+    const { pushed, stamp, value } = entry
+    entry.sent = push
+    if (pushed.length && pushed.at(-1)[0] === stamp) return
+    pushed.push([stamp, print(value)])
+    if (pushed.length > PUSHED) pushed.shift()
   }
 
   const placeOf = input => {
@@ -233,7 +252,7 @@ export default function unstored(main, number = counter()) {
   // unless the server has drawn something else there since, which isn't theirs
   const showed = (input, held) => {
     const now = print(drawn(input))
-    const known = held && [held.was, ...held.pushed].some(value => same(value, now))
+    const known = held && [held.was, ...held.pushed.map(([, value]) => value)].some(value => same(value, now))
     return held && (known || now === undefined) ? held.was : now
   }
 
@@ -241,9 +260,10 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      entry.sent = push
       const { input, sent, refused, inForm, pushed, ...typed } = entry
-      return { key, ...typed }
+      const its = { key, ...typed, ...sentOf(entry) }
+      goes(entry, push)
+      return its
     })
     return { number: push, inputs }
   }
@@ -275,7 +295,8 @@ export default function unstored(main, number = counter()) {
         ...(list ? { list, ...rowsOfList } : before !== undefined && { was: before }),
         ...(change === 'drop' && takesOut && { holds: was?.holds ?? rowOf(input) }),
       }
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed: was?.pushed ?? [] })
+      const pushed = (list ? was : sentSince(was, before))?.pushed ?? []
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -291,12 +312,7 @@ export default function unstored(main, number = counter()) {
     sent(push, { input, form }) {
       const uid = form === main() ? 'main' : form && blockOf(form)
       const inPush = input ? [entries.get(placeOf(input)?.key)] : [...entries.values()].filter(entry => entry.form === uid)
-      for (const entry of inPush) {
-        if (!entry) continue
-        entry.sent = push
-        // The server can draw it back
-        entry.pushed.push(print(entry.value))
-      }
+      for (const entry of inPush) if (entry) goes(entry, push)
     },
 
     // What was sent up to `push` is stored, but for the inputs in `keep`,

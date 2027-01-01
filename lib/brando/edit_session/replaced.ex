@@ -6,7 +6,7 @@ defmodule Brando.EditSession.Replaced do
   A working copy is edited in a session of its own, and its entry's goes on beside
   it. When a copy is opened, the entry's session is told what its editor had seen
   there (`seen/3`), and which of that the copy replaces (`by/4`). It keeps both under
-  the copy's ID (`Brando.EditSession.note_copy/4`), so the boundary is the same after
+  the copy's session (`Brando.EditSession.note_copy/3`), so the boundary is the same after
   a reload and in another tab. What others do since isn't replaced. Nothing is once
   that session is gone: everybody's work stays then.
 

@@ -1,6 +1,7 @@
 defmodule Brando.EditSessionTest do
   use ExUnit.Case, async: true
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
 
   alias Brando.EditSession
@@ -98,6 +99,77 @@ defmodule Brando.EditSessionTest do
         {:cont, nil}
       end
     end) || flunk("editor never caught up with the session")
+  end
+
+  describe "the turn to put a working copy in its session" do
+    # Nobody has joined it yet
+    setup do: put_test_env(EditSession, grace_period: 30_000)
+
+    # Each has it until it is told how it went
+    defp seeder(ref) do
+      test = self()
+
+      spawn(fn ->
+        Process.put(:"$callers", [test])
+
+        seeded =
+          EditSession.seed(ref, :form, fn ->
+            send(test, {:has_it, self()})
+            receive do: (done -> {done, :mine})
+          end)
+
+        send(test, {:done, self(), seeded})
+      end)
+    end
+
+    defp waiting(ref, seeders) do
+      await(fn -> waiting(ref) == seeders end)
+    end
+
+    defp waiting(ref) do
+      %{seeds: seeds} = ref |> EditSession.whereis() |> :sys.get_state()
+      with %{form: {_pid, waiting}} <- seeds, do: Enum.map(waiting, &elem(&1, 0))
+    end
+
+    defp gone(pid) do
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+    end
+
+    test "goes on to one who is there" do
+      ref = new_ref()
+      first = seeder(ref)
+      assert_receive {:has_it, ^first}
+
+      [second, third, fourth] = for _ <- 1..3, reduce: [], do: (before -> tap(before ++ [seeder(ref)], &waiting(ref, &1)))
+
+      # One gave up while it waited, and one goes as it gets it
+      gone(second)
+      gone(first)
+      assert_receive {:has_it, ^third}
+      gone(third)
+      assert_receive {:has_it, ^fourth}
+      send(fourth, :ok)
+      assert_receive {:done, ^fourth, :mine}
+      assert EditSession.seed(ref, :form, fn -> flunk("it is there") end) == :seeded
+    end
+
+    test "goes on from one who couldn't, and passes over one who no longer asks" do
+      ref = new_ref()
+      first = seeder(ref)
+      assert_receive {:has_it, ^first}
+      second = seeder(ref)
+      waiting(ref, [second])
+      third = seeder(ref)
+      waiting(ref, [second, third])
+
+      # As its call does when it has waited too long
+      ref |> EditSession.whereis() |> GenServer.cast({:not_seeded, second, :form})
+      send(first, :error)
+      assert_receive {:has_it, ^third}
+      refute_received {:has_it, ^second}
+    end
   end
 
   describe "ordering" do
@@ -1659,6 +1731,30 @@ defmodule Brando.EditSessionTest do
 
       assert EditSession.whereis(before) == session
       assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id)) == nil
+    end
+
+    test "a block that two working copies bring back is each one's own" do
+      put_test_env(EditSession, rescue_timeout: 500)
+
+      kept =
+        for content <- [nil, Ecto.UUID.generate()],
+            [one, other] = [Ecto.UUID.generate(), Ecto.UUID.generate()],
+            # The address of one can be shared
+            {user, id} <- [{2, one}, {2, other}, {3, one}] do
+          open_site("tenant_acme_production")
+          EditSession.put_content({:ok, content})
+          ref = EditSession.copy_ref(%Brando.Pages.Page{id: 1}, user, id)
+          Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
+          {editor, %{session: session}} = editor(ref)
+          send(editor, {:local, anchor("b", "In the copy")})
+          assert_receive {:edit_session, @field, %{kind: :op, origin: {^editor, _}}}
+          rows = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+          {:ok, _} = EditSession.rebase(session, @field, rows, :carry)
+          assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{kept: "b-kept" <> _ = kept}]}}
+          kept
+        end
+
+      assert length(Enum.uniq(kept)) == 6
     end
 
     test "the starting process's site is part of the key and set in the session" do

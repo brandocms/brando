@@ -31,6 +31,25 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     {:ok, body: body, aside: aside}
   end
 
+  # Its fields are drawn before its blocks have loaded
+  test "a revision of an entry with 22 blocks opens, and comes back with what was changed in it", c do
+    page = c.current_user |> page_of(c.body, 22) |> Map.put(:title, "Of the revision")
+    [first | _] = uids(open(c.conn, page))
+    copy = open_revision(open(c.conn, page), page)
+    await_selector(copy, "[data-block-uid]")
+    assert form_params(render(copy), "#page_form_form")["page"]["title"] == "Of the revision"
+    type(copy, first, "<p>In the copy</p>")
+    await(fn -> shown_text(copy, first) == "<p>In the copy</p>" end)
+    flush_all()
+    kill_live(copy)
+
+    {copy, _html} = live_form(c.conn, opened_at(copy))
+    await_selector(copy, "[data-block-uid]")
+    assert form_params(render(copy), "#page_form_form")["page"]["title"] == "Of the revision"
+    assert shown_text(copy, first) == "<p>In the copy</p>"
+    assert length(uids(copy)) == 22
+  end
+
   for back <- [:reconnect, :restart] do
     describe "after a #{back}" do
       @describetag back: back

@@ -20,28 +20,9 @@ Revision operations run in the entry's environment and obey the entry's
    an **inactive** revision.
    The public entry is unchanged.
 3. Give the revision a useful description, such as **Autumn launch**. Make another
-   temporary edit, then select the stored revision to preview it. Confirm the
-   replacement of unsaved editor changes. The revision loads as an **unsaved
-   working copy**; selecting it has not changed the database entry.
-   Other editors keep working in the entry and do not see what you change in the
-   working copy until you save it. Saving or activating it discards the unsaved
-   changes there were when you opened it, and keeps what others have changed since.
-   What they save meanwhile shows in your working copy too, wherever the revision
-   has the same as the entry had: the blocks they add, move or remove, and their text.
-   If the server restarts while the working copy is open, nothing unsaved in the entry
-   is discarded: what others have changed stays, and what you had changed too.
-   A field, a list or a block field the content type got after the revision was stored shows
-   what the entry has now, and **History** names those fields. A field that a list's rows, or the blocks,
-   got since stays as it is too, without being named, and so do the expiry date and what is locked for you.
-   Unsaved changes in all of these, yours and others', aren't discarded: they are back in the editor once
-   the working copy is saved or activated. A row, or a text or variable in a block, that the revision
-   doesn't have is taken out, with what was unsaved in it.
-   A working copy is saved over the entry once. When it is saved in another tab, or a
-   revision is activated from it there, this tab shows the entry instead, and a save
-   from it is refused. What you typed after a save is on offer as a recovery copy;
-   activating a revision discards what was in the working copy.
-   When an environment copy has replaced the content since you opened the working copy,
-   it is neither saved nor activated: open the entry again.
+   temporary edit, then select the number of the stored revision and confirm. The
+   revision opens as a **working copy**, on [a page of its own](#working-copies).
+   Opening it has not changed the entry, and your temporary edit is kept.
 4. Inspect that working copy with live preview. Choose **Activate revision** when
    you want to restore it to the entry. Reload the editor and check both its
    scalar fields and block content.
@@ -64,15 +45,62 @@ block of a module in the trash is not activated: the message names the module an
 is one holding a block that is gone, or that belongs to another entry by now.
 
 For anyone but a superuser, a field the form locks, and a locked input in a subform's row, keeps its
-value when a revision is activated or loaded as a working copy, whatever the snapshot holds; the rest of
+value when a revision is activated or opened as a working copy, whatever the snapshot holds; the rest of
 the revision restores. A row that has been removed since comes back as a new one: its locked inputs get
 what they do in a row added in the form. When one of them is required and gets nothing, the revision is
 not activated, and a superuser has to do it. A scheduled revision goes by the rights of whoever scheduled
-it, as they are when it is activated. The drawer names what was not restored when the revision is
-activated or loaded, and **Activity** when it is activated, also on a schedule.
+it, as they are when it is activated. The editor is told what was not restored when the revision is
+activated or opened, and **Activity** when it is activated, also on a schedule.
 
 Ordinary successful context saves capture revisions synchronously. There is one active revision per entry; storing
 an inactive working copy leaves the active marker where it was.
+
+## Working copies
+
+A working copy is an older revision that you have opened to look at, change, and save
+over the entry or store as a revision of its own. It has a page of its own beside the
+entry's: a line above the form says which revision it is, with **Back to the entry**.
+The form's tab, the **History** drawer and live preview stay as you had them on the way
+there and back.
+
+The address says which copy it is, `?revision=12&copy=…` after the entry's own. It
+opens the same copy after a reload, in another tab and on another day, for as long as
+the copy is there. For anybody else the address opens a copy of their own of that
+revision. The entry and a working copy can be open side by side in two tabs.
+
+**What you see.** Other editors keep working in the entry and do not see what you change
+in the working copy until you save it. What they save meanwhile shows in your copy too,
+wherever it has the same as the entry: the blocks they add, move or remove, and their
+text. What you have entered yourself stays, also where the entry had the same. When you
+open the copy again it starts from the revision and the entry as they are then, so a block
+that a colleague has removed since can be back in it. A field, a list or a block field the content type got after the
+revision was stored shows what the entry has now, and the line above the form names
+those fields. A field that a list's rows, or the blocks, got since stays as it is too,
+without being named, and so do the expiry date and what is locked for you. A
+synchronized translation's pending version is not loaded in a working copy.
+
+**Saving it.** The copy becomes the entry, and the page goes on as the entry's. That
+discards the unsaved changes there were in the entry when you opened the copy, and
+keeps what others have changed since. A row, or a text or variable in a block, that the
+revision doesn't have is taken out, with what was unsaved in it. Unsaved changes in what
+the revision says nothing of, such as a field from after it, are kept, yours and
+others'. If the server restarts while the copy is open, nothing unsaved in the entry is
+discarded: what others have changed stays, and what you had changed too.
+
+**Once.** A working copy is saved over the entry once. When it is saved in another tab,
+or a revision is activated from it there, this page goes to the entry, and a save from
+it is refused. What you typed after a save is on offer as a recovery copy. Activating a
+revision from a working copy discards what you have changed in the copy; the question
+says so when there is something.
+
+**Leaving it.** What you have changed in a working copy is kept as other unsaved work is
+([Draft recovery](#draft-recovery)): it is there when you open its address again, and the
+entry offers it on your next visit. One you have only looked at is not kept, and isn't
+asked about.
+
+When an environment copy has replaced the content since you opened the working copy, it
+is neither saved nor activated. Its address leads to the entry then, where what you changed is
+there to compare and copy.
 
 ## Compare versions
 
@@ -92,7 +120,7 @@ with its ID.
 Brando renders the stored revision with today's preview template, styles
 and associated assets. The comparison cannot recreate a past frontend
 release or simulate what publishing will do at a future date. Return to
-**Revisions** to load the chosen version into the editor or activate it.
+**Revisions** to open the chosen version as a working copy or activate it.
 
 ## Work with a numbered snapshot
 
@@ -282,7 +310,8 @@ where you left off**. **Review recovery copy** lists the copies, compares each
 with the saved entry and names the fields that have been saved since you changed
 them. You can copy its text or download it as JSON. **Restore recovery copy**
 makes your changes in the editor again and leaves everything else as it is now.
-Text you typed in a revision that was open as a working copy, and that isn't any
+For changes you made in a [working copy](#working-copies) it opens the page of that
+copy. Text you typed in a revision that was open as a working copy, and that isn't any
 more, says which version it was typed in: restoring puts it in the entry itself.
 **Continue without restoring** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
@@ -318,17 +347,17 @@ the notice refer to the order in the recovery copy.
 
 ### One tab per user
 
-An editor edits an entry in one of their browser tabs at a time. A second tab
+An editor edits an entry in one of their browser tabs at a time, and so it is for a
+[working copy](#working-copies) of a revision, which is a page beside it. A second tab
 on the same entry opens read-only with **You have this entry open in another
 tab**, saying when that tab was opened, and **Edit here** and **Close**. Edit
 here moves editing to it: the first tab stops editing and shows a banner with
 **Take editing back**. The tab that takes over goes on with the other tab's
-unsaved changes, the last keystroke included, and with a revision it had open as
-a working copy. When the editing tab closes, the other tab says so and waits: it
-does not start editing by itself. The closed tab's unsaved changes are still in
-the form, and a working copy it had open is on offer as a recovery copy. Close
-closes the tab where the browser lets a script do so, and goes to the listing
-where it doesn't.
+unsaved changes, the last keystroke included. When the editing tab closes, the
+other tab says so and waits: it does not start editing by itself. The closed tab's
+unsaved changes are still in the form. When a working copy is saved, its tab goes on
+editing the entry, and another tab of yours that did stops. Close closes the tab
+where the browser lets a script do so, and goes to the listing where it doesn't.
 
 A tab that doesn't edit still follows the entry, and its live preview and
 notes stay available. It saves nothing, and an upload that finishes in it

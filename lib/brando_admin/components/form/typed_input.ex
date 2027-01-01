@@ -10,6 +10,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     * `:value` — as the form would send it;
     * `:was` — what the page showed there before that (`shows?/2`), or nil when it
       doesn't say, as for the hidden input of a picker;
+    * `:pushed` — what the page has sent from it since without an answer,
+      `{stamp, value}` each, oldest first (`shown/2`);
     * `:list` — for a list's order or the rows taken out of it. In the entry's
       form `{field, moves}`, each row that was moved with the one it is after now
       (`[row, after]`), or `{field, row}`, the one that is taken out. In a block
@@ -64,6 +66,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
           of: nil,
           page: page(input, page),
           was: was(input["was"]),
+          pushed: pushed(input["pushed"]),
           sent: [input]
         })
 
@@ -77,7 +80,8 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
 
   defp holds(inputs, typed) when is_list(inputs) do
     for %{"name" => name} = input when is_binary(name) <- inputs, [_root | [_ | _] = path] <- [Drafts.name_path(name)] do
-      Map.merge(typed, %{path: path, rows: input["rows"], was: was(input["was"]), list: nil, follows: %{}})
+      said = %{was: was(input["was"]), pushed: pushed(input["pushed"])}
+      Map.merge(typed, Map.merge(said, %{path: path, rows: input["rows"], list: nil, follows: %{}}))
     end
   end
 
@@ -86,6 +90,27 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp was(%{"size" => size, "sum" => sum}) when is_integer(size) and is_integer(sum), do: %{size: size, sum: sum}
   defp was(value) when is_binary(value) or is_list(value), do: value
   defp was(_none), do: nil
+
+  defp pushed(sent) when is_list(sent) do
+    for [stamp, value] <- sent,
+        %{stream: _, sequence: _} = stamp <- [SharedText.identity(%{"__entry_operation" => stamp})],
+        do: {stamp, was(value)}
+  end
+
+  defp pushed(_none), do: []
+
+  @doc """
+  What the page has shown where `input` is, for `SharedText.changed_since/3`: the last of
+  what it sent (`:pushed`) that was taken, which its editor had before them without the
+  page hearing of it, or else what the server had drawn (`:was`). `had` gives the number
+  of the last input that was taken of a page. And the last it sent: no draft may say
+  that it was taken, as when there is none, or when the session died before it was stored.
+  """
+  @spec shown(map(), (String.t() -> non_neg_integer()) | nil) :: [term()]
+  def shown(%{was: was, pushed: pushed}, had) do
+    taken = for {%{stream: page, sequence: number}, value} <- pushed, had && number <= had.(page), do: value
+    [List.last(taken, was) | for({_stamp, value} <- Enum.take(pushed, -1), do: value)]
+  end
 
   @doc """
   Whether an input that has `value` shows what the page says it did (`:was`): a long
@@ -306,9 +331,10 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     named? = input.named? and not Enum.any?(part, &index?/1)
 
     # The value as the page had it, when only this part of it is another now
-    was = if is_binary(input.was) or is_list(input.was), do: put_part(value, part, input.was)
+    had = &if is_binary(&1) or is_list(&1), do: put_part(value, part, &1)
+    said = %{was: had.(input.was), pushed: for({stamp, value} <- input.pushed, do: {stamp, had.(value)})}
 
-    put_change(%{input | path: path, named?: named?, was: was}, [{address, value}], fn [value] ->
+    put_change(Map.merge(input, Map.merge(said, %{path: path, named?: named?})), [{address, value}], fn [value] ->
       [{address, put_part(value, part, typed)}]
     end)
   end
@@ -323,7 +349,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     labels = column.(:option_labels) || %{}
     held = [{row ++ ["option_labels"], labels}, {row ++ ["option_values"], values}]
     input = if named?, do: put_label(input, row ++ ["option_labels"], labels[was]), else: input
-    input = put_change(%{input | was: nil}, held, &options(&1, row, was, typed))
+    input = put_change(%{input | was: nil, pushed: []}, held, &options(&1, row, was, typed))
 
     rows =
       for [{_, labels}, {_, values}] <- [input.changed],
@@ -345,7 +371,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp put_label(input, address, label) do
     case Enum.find(input.sent, &(is_map_key(&1, "was") and label?(&1))) do
       nil -> input
-      %{"was" => was} -> Map.put(input, :part, {address, label, was(was)})
+      %{"was" => was} = sent -> Map.put(input, :part, {address, label, %{was: was(was), pushed: pushed(sent["pushed"])}})
     end
   end
 

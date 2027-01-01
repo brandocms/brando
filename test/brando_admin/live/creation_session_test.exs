@@ -359,7 +359,7 @@ defmodule BrandoAdmin.CreationSessionTest do
 
     path = "/admin/pages/update/#{id}"
     render_hook(form, "unstored", push.(fields))
-    assert_push_event(b, "b:recovery", %{created: ^path})
+    assert_push_event(b, "b:recovery", %{leads_to: ^path})
     assert_redirect(b, path)
 
     {view, _html} = live_form(c.conn, path)
@@ -396,12 +396,20 @@ defmodule BrandoAdmin.CreationSessionTest do
       path = "/admin/pages/update/#{id}"
       key = typed["key"]
       # In one word: what is typed when the page hears it goes along
-      assert_push_event(b, "b:recovery", %{forget: [^key], hold: [], created: ^path})
+      assert_push_event(b, "b:recovery", %{forget: [^key], hold: [], leads_to: ^path})
       assert_redirect(b, path)
       offers = for draft <- drafts(c.current_user), draft.entry_id == id, do: edits(draft)
       assert Enum.reduce(offers, %{}, &Map.merge/2) == offered
       Repo.delete!(Repo.get!(Page, id))
     end
+  end
+
+  # It leaves the session that would have told it so
+  test "a page is told by its first save what it needn't hold any more", c do
+    page = %{"title" => "Just before"}
+    c.a |> element("#page_form_form") |> render_change(%{"page" => page, "__entry_push" => "7"})
+    save(c.a)
+    assert_push_event(c.a, "b:recovery", %{saved: true, stored: 7})
   end
 
   # The page keeps such a value until it hears that the entry is saved
@@ -418,7 +426,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     [title, note] = for name <- ~w(title note), do: typed_input("category[#{name}]", "Typed offline")
     hand_typing(b, "category_form", [title, note])
     key = title["key"]
-    assert_push_event(b, "b:recovery", %{forget: [^key], hold: [^note], created: ^entry})
+    assert_push_event(b, "b:recovery", %{forget: [^key], hold: [^note], leads_to: ^entry})
     refute_push_event(b, "b:alert", %{}, 0)
     assert_redirect(b, entry)
     # beside that of the page the setup leaves open

@@ -57,14 +57,15 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
 
     # Ann opens the revision, saves it, and has stored what it holds
     defp save_revision(c, meanwhile) do
-      load_revision(c.a, c.number)
+      c = %{c | a: open_revision(c.a, c.number)}
       meanwhile.()
       save(c.a)
       assert hd(stored(c.article)) == {"one", nil, "<p>one</p>"}
+      c
     end
 
     test "a block dragged to another row since goes there with all it holds", c do
-      save_revision(c, fn -> drag(c.b, "x", {"left", 0}, {"right", 0}) end)
+      c = save_revision(c, fn -> drag(c.b, "x", {"left", 0}, {"right", 0}) end)
       assert stored_rows(c.article) == [{"left", [@x, @y]}, {"right", [@z]}]
       assert who(c.article, "x", :place) == [c.bob.id]
       await_rows([c.a, c.b], [@y], [@x, @z])
@@ -76,14 +77,24 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       assert state(c.article).authors == %{}
     end
 
+    # Each row takes its form in an update of its own, and the one that gets the block is
+    # the first of them here. LiveViewTest raises when it is drawn in both.
+    test "also one dragged to a row before its own", c do
+      c = save_revision(c, fn -> drag(c.b, "z", {"right", 0}, {"left", 0}) end)
+      await_rows([c.a, c.b], [@z, @x, @y], [])
+      save(c.b)
+      assert stored_rows(c.article) == [{"left", [@z, @x, @y]}, {"right", []}]
+    end
+
     test "what was typed in it before and after the drag goes along", c do
       type_item(c.b, "x", "<p>Before</p>")
 
-      save_revision(c, fn ->
-        drag(c.b, "x", {"left", 0}, {"right", 1})
-        type_item(c.b, "x", "<p>After</p>")
-        type_item(c.b, "y", "<p>y by Bob</p>")
-      end)
+      c =
+        save_revision(c, fn ->
+          drag(c.b, "x", {"left", 0}, {"right", 1})
+          type_item(c.b, "x", "<p>After</p>")
+          type_item(c.b, "y", "<p>y by Bob</p>")
+        end)
 
       await_rows([c.a, c.b], [{"y", "<p>y by Bob</p>"}], [@z, {"x", "<p>After</p>"}])
       save(c.a)
@@ -91,11 +102,12 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
     end
 
     test "a block dragged out of a row before that row was removed is still there", c do
-      save_revision(c, fn ->
-        drag(c.b, "x", {"left", 0}, {"right", 0})
-        blocks(c.b, event: "delete_block", uid: "left")
-        await(fn -> "left" in state(c.article).deleted end)
-      end)
+      c =
+        save_revision(c, fn ->
+          drag(c.b, "x", {"left", 0}, {"right", 0})
+          blocks(c.b, event: "delete_block", uid: "left")
+          await(fn -> "left" in state(c.article).deleted end)
+        end)
 
       assert %{deleted: deleted, child_order: %{"right" => ["x", "z"]}} = state(c.article)
       assert Enum.sort(deleted) == ["left", "y"]
@@ -107,15 +119,14 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
     # own, though it was he who moved it before too
     test "a second move made since is not taken for the first", c do
       drag(c.b, "x", {"left", 0}, {"right", 0})
-      save_revision(c, fn -> drag(c.b, "x", {"right", 0}, {"left", 1}) end)
+      c = save_revision(c, fn -> drag(c.b, "x", {"right", 0}, {"left", 1}) end)
       await_rows([c.a, c.b], [@y, @x], [@z])
       save(c.b)
       assert stored_rows(c.article) == [{"left", [@y, @x]}, {"right", [@z]}]
     end
 
-    # The page shows the entry, with the move, until the copy is there
     test "a copy that is restored has a block where it is stored, though a colleague has moved it", c do
-      load_revision(c.a, c.number)
+      c = %{c | a: open_revision(c.a, c.number)}
       type(c.a, "two", "<p>In the copy</p>")
       copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
       kill_live(c.a)
@@ -124,7 +135,8 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       a = open(c.conn, c.article)
       await_rows([a], [@y], [@x, @z])
       a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
-      await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
+      a = led_on(a)
+      assert shown_text(a, "two") == "<p>In the copy</p>"
       await_rows([a], [@x, @y], [@z])
       await_rows([c.b], [@y], [@x, @z])
     end
@@ -139,10 +151,11 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
     test "a block added since to a row the revision replaced comes back in a copy of the row", c do
       row = add_row(c.b, c)
 
-      save_revision(c, fn ->
-        uid = add_item(c.b, row, c)
-        type_item(c.b, uid, "<p>New by Bob</p>")
-      end)
+      c =
+        save_revision(c, fn ->
+          uid = add_item(c.b, row, c)
+          type_item(c.b, uid, "<p>New by Bob</p>")
+        end)
 
       kept = row <> "-kept"
       await(fn -> Ops.known?(state(c.article), kept) end)
@@ -157,7 +170,7 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       save(c.a)
       [uid | _] = state(c.article).order
 
-      load_revision(c.a, c.number)
+      c = %{c | a: open_revision(c.a, c.number)}
       describe(c.b, uid, "By Bob, after")
       save(c.a)
       refute uid in Enum.map(stored(c.article), &elem(&1, 0))
@@ -171,13 +184,14 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
     test "a block removed and put back since is as it was", c do
       describe(c.b, "two", "By Bob, before")
 
-      save_revision(c, fn ->
-        describe(c.b, "three", "By Bob, after")
-        blocks(c.b, event: "delete_block", uid: "three")
-        await(fn -> "three" in state(c.article).deleted end)
-        c.b |> with_target(cid_of(c.b, "#article_form-blocks-blocks-wrapper")) |> render_hook("restore_block", %{})
-        await(fn -> state(c.article).deleted == [] end)
-      end)
+      c =
+        save_revision(c, fn ->
+          describe(c.b, "three", "By Bob, after")
+          blocks(c.b, event: "delete_block", uid: "three")
+          await(fn -> "three" in state(c.article).deleted end)
+          c.b |> with_target(cid_of(c.b, "#article_form-blocks-blocks-wrapper")) |> render_hook("restore_block", %{})
+          await(fn -> state(c.article).deleted == [] end)
+        end)
 
       assert state(c.article).order == ~w(one two three left right)
       assert {unsaved(c.article, "two"), unsaved(c.article, "three")} == {[], [c.bob.id]}

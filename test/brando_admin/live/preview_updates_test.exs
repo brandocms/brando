@@ -234,11 +234,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
       upload(view, c.second)
       assert form_assigns(view).updated_entry_assocs.meta_image.id == c.second.id
 
-      drawer = cid_of(view, "#page_form-revisions-drawer-tab-activity")
-      view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      render(view)
-
-      assert preview_image_id(view) == c.first.id
+      assert view |> open_revision(revision.revision) |> preview_image_id() == c.first.id
     end
 
     test "a restored recovery copy brings its own image", c do
