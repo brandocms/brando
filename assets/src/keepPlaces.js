@@ -12,8 +12,9 @@ import { visits } from './hooks/Form/visitBlock'
 
 const added = []
 
-// What morphdom takes for the same child. One without an id goes by its kind.
-const same = (a, b) => a.nodeName === b.nodeName && a.id === b.id
+// What LiveView tells a child by: its id, or the one it gives the root of a component
+// itself. Those are others when it has joined again, and it goes by the first alone then.
+const keyOf = (node, joins) => node.id || (!joins && node.getAttribute?.('data-phx-id')) || ''
 
 // Where the browser can move a child that stays in the page, an embed in it goes on
 const move = (list, child, before) =>
@@ -24,10 +25,12 @@ export function keepPlaces(list, to) {
   if (!list.hasAttribute('data-sortable-id') && (list === active || !list.contains(active))) return
   if (list.hasAttribute('phx-update')) return
 
+  const joins = !!list.closest('.phx-loading')
+  const same = (a, b) => a.nodeName === b.nodeName && keyOf(a, joins) === keyOf(b, joins)
   let [is, will] = [list.firstChild, to.firstChild]
   while (is && will && same(is, will)) [is, will] = [is.nextSibling, will.nextSibling]
   const left = [...list.children]
-  if (!is || !will || !left.some(el => el.id)) return
+  if (!is || !will || !left.some(el => keyOf(el, joins))) return
 
   const nodes = [...to.childNodes].map(node => {
     if (node.nodeType !== Node.ELEMENT_NODE) return node
@@ -39,8 +42,9 @@ export function keepPlaces(list, to) {
     added.push({ list, node, marks })
     return marks[0]
   })
-  // What goes away waits at the end, where it isn't between two that stay
-  left.forEach(el => move(list, el, null))
+  // What goes away waits at the end, where it isn't between two that stay. The one with
+  // the focus is LiveView's to take out.
+  left.forEach(el => el.contains(active) || move(list, el, null))
   arrange(list, nodes)
 }
 

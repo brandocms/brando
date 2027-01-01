@@ -64,6 +64,13 @@ async function open(page, html) {
       this.send(html)
       await expect(page.locator('#drawn')).toHaveText(String(revision))
     },
+    // The connection breaks, and the page is drawn with `next` when it is back
+    rejoin: async next => {
+      html = next
+      revision++
+      await socket.close({ code: 4001 })
+      await expect(page.locator('#drawn')).toHaveText(String(revision))
+    },
     pushed,
   }
 }
@@ -309,6 +316,32 @@ test('what the editor scrolls in the same frame stays', async ({ page }) => {
   await server.show(drawer('NABC'))
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   expect(await scrolled()).toBe(before + 150 + 40)
+})
+
+// The root of a component has LiveView's own id (`data-phx-id`), if it has none itself
+test('components without an id are told apart', async ({ page }) => {
+  const parts = (names, count) => `<div id="list" class="list"><p id="head">${count}</p>${names.map(name => `<div data-phx-id="${name}" class="row"><b>${name}</b>${fields['rich text'](name.slice(0, 1))}</div>`).join('')}</div>`
+  const server = await open(page, parts(['a1', 'b2', 'c3'], 3))
+  await page.evaluate(() => document.querySelectorAll('.row').forEach(row => { row.querySelector('.text').name = row.textContent }))
+  const write = () => page.locator('#b-text .text').evaluate(el => { el.focus(); getSelection().collapse(el.firstChild, 7); window.writing = el })
+  const still = () => page.evaluate(() => [document.activeElement === window.writing, getSelection().anchorOffset])
+  await write()
+  await server.show(parts(['n9', 'a1', 'b2', 'c3'], 4))
+  await expect(page.locator('#list b')).toHaveText(['n9', 'a1', 'b2', 'c3'])
+  expect(await still()).toEqual([true, 7])
+  await server.show(parts(['c3', 'b2', 'm8'], 3))
+  await expect(page.locator('#list b')).toHaveText(['c3', 'b2', 'm8'])
+  expect(await still()).toEqual([true, 7])
+})
+
+// LiveView has numbered them anew by then
+test('a component without an id keeps the caret when LiveView joins again', async ({ page }) => {
+  const parts = (ids, name) => `<div id="list" class="list">${[...ids].map(id => row(id)).join('')}<div data-phx-id="${name}" class="row">${fields['rich text']('own')}</div></div>`
+  const server = await open(page, parts('A', 'c1'))
+  await page.locator('#own-text .text').evaluate(el => { el.focus(); getSelection().collapse(el.firstChild, 7); window.writing = el })
+  await server.rejoin(parts('NA', 'c9'))
+  expect(await page.evaluate(() => [document.activeElement === window.writing, getSelection().anchorOffset])).toEqual([true, 7])
+  await expect(page.locator('.row')).toHaveCount(3)
 })
 
 test('a text being composed goes on being composed', async ({ page, browserName }) => {
