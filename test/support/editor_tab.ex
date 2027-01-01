@@ -196,6 +196,23 @@ defmodule Brando.Test.EditorTab do
     typed(tab, input, path, value, document, opts[:behind])
   end
 
+  @doc """
+  Types `more` at the end of the input that was typed in last, where it is by now: it keeps
+  its text, and its element, while the page is drawn around it. Returns what is in it with
+  the tab, or nil when it is gone.
+  """
+  @spec type_on(t(), String.t()) :: {String.t(), t()} | nil
+  def type_on(tab, more) do
+    {%{"input" => input}, tab} = tab |> draw() |> command(:focused, [])
+
+    with %{"form" => form, "name" => name, "value" => value} <- input do
+      value =
+        if String.ends_with?(value, "</p>"), do: String.replace_suffix(value, "</p>", more <> "</p>"), else: value <> more
+
+      {value, type(tab, form, String.split(name, ["[", "]"], trim: true), value)}
+    end
+  end
+
   defp typed(%{online?: false} = tab, input, _path, value, _document, _behind?),
     do: script(tab, :type, [value: value] ++ input)
 
@@ -349,13 +366,28 @@ defmodule Brando.Test.EditorTab do
           reduce: %{},
           do: (rows -> Map.update(rows, name, [Map.new(attrs)], &(&1 ++ [Map.new(attrs)])))
 
-    inputs =
-      for {tag, attrs, children} <- Floki.find(form, "input[name], textarea[name]"),
-          input = input(tag, Map.new(attrs), children),
-          do: Map.merge(input, %{field: field, rows: rows[input.name] || []})
+    {inputs, _numbers} =
+      form
+      |> inputs_in(nil)
+      |> Enum.map_reduce(%{}, fn {input, id, around}, numbers ->
+        number = Map.get(numbers, around, 0)
+        its = %{field: field, rows: rows[input.name] || [], element: id || "#{number} in #{around}"}
+        {Map.merge(input, its), Map.put(numbers, around, number + 1)}
+      end)
 
     %{attrs: Map.new(attrs), inputs: inputs}
   end
+
+  # LiveView goes on with an element by its ID. One without goes by its place in the one
+  # around it that has an ID.
+  defp inputs_in({tag, attrs, children}, around) do
+    attrs = Map.new(attrs)
+    id = attrs["id"]
+    own = if tag in ~w(input textarea) and attrs["name"], do: [{input(tag, attrs, children), id, around}], else: []
+    own ++ Enum.flat_map(children, &inputs_in(&1, id || around))
+  end
+
+  defp inputs_in(_text, _around), do: []
 
   defp input(tag, attrs, children) do
     textarea? = tag == "textarea"
