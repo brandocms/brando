@@ -77,6 +77,7 @@ Load only what the change touches:
 ## LiveView components
 - **Stable component IDs**: a live_component `id` must be stable (not nil, not derived from rebuilt form internals). LiveView raises for a nil ID; a changed ID, a fresh random UID included, mounts a new component with a new CID.
 - **`form.index` for DOM IDs** in nested forms: new records have no database ID yet.
+- **A list's rows have an `id` of their own**, not one by their place: by it `assets/src/keepPlaces.js` puts a list in its new order before LiveView patches it, around the row an editor writes in. Without one, LiveView takes that row out of the page when another comes in above it, and the cursor is lost.
 - **CID stability**: a remounted component gets a new `@myself`; stored references to the old CID go dead.
 - **Constants in templates**: assign a constant list once in `mount/1` with `assign_new/3` and reference the assign (`opts={[options: @my_options]}`) rather than calling `my_options()` in HEEx. The gain is an explicit dependency and no rebuild per component invocation; a call with no assign dependencies is already skipped in tracked patches.
 - **Derived assigns in function components are always "changed"**: a function

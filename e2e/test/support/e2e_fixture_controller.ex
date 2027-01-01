@@ -4073,13 +4073,14 @@ defmodule E2EFixtureController do
     json(conn, %{ok: true})
   end
 
-  # A saved page of `count` headings, each with its number
-  def drafts(conn, %{"action" => "long-page", "count" => count}) do
+  # A saved page of `count` headings, each with its number, and then a block of each of
+  # the modules in `modules`
+  def drafts(conn, %{"action" => "long-page", "count" => count} = params) do
     [beam | _] = Conn.get_req_header(conn, "user-agent")
     Phoenix.Ecto.SQL.Sandbox.allow(beam, Ecto.Adapters.SQL.Sandbox)
     user = get_admin_user()
     Brando.Authorization.Boundary.put_scope(Brando.Authorization.Scope.current(user))
-    header = Enum.find(Repo.all(Brando.Content.Module), &(&1.name["en"] == "Styled Header"))
+    modules = Map.new(Repo.all(Brando.Content.Module), &{&1.name["en"], &1})
 
     {:ok, page} =
       Pages.create_page(
@@ -4087,9 +4088,11 @@ defmodule E2EFixtureController do
         user
       )
 
+    headings = for n <- 1..count, do: {"Styled Header", refs: %{"h1" => %{text: "Heading #{n}"}}}
+
     blocks =
-      for n <- 1..count,
-          do: Brando.Content.Seed.block(header, user, refs: %{"h1" => %{text: "Heading #{n}"}})
+      for {name, opts} <- headings ++ Enum.map(params["modules"] || [], &{&1, []}),
+          do: Brando.Content.Seed.block(Map.fetch!(modules, name), user, opts)
 
     {:ok, page} = Brando.Content.Seed.add_blocks(page, blocks, user)
     json(conn, %{id: page.id})

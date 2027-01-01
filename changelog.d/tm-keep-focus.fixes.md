@@ -1,0 +1,1 @@
+- An editor keeps the cursor, and the text its place on the screen, when a colleague adds, moves or deletes blocks or rows around what they write.

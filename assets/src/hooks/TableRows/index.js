@@ -4,7 +4,8 @@
 // In a table block and a variable list rows are keyed by position: after an
 // insert the server patches the existing row elements with shifted content and
 // adds one at the end. A subform's row keeps its element. The new row is the
-// one at the clicked position, whichever element now holds it.
+// one at the clicked position, whichever element now holds it; a colleague's
+// is the element that is new.
 // The Web Animations API leaves no inline style for a patch to strip.
 import revealRow from '../../rowMotion'
 
@@ -14,6 +15,7 @@ export default () => ({
   mounted() {
     this.pending = null
     this.count = this.rows().length
+    this.drawn = new Set(this.rows())
 
     this.onRemove = event => {
       if (event.target.closest('[phx-hook="Brando.TableRows"]') !== this.el) return
@@ -137,10 +139,13 @@ export default () => ({
     const rows = this.rows()
     if (this.removing && (rows.length < this.removing.count || !this.removing.row.isConnected)) this.finishRemove()
     const added = rows.length - this.count
+    const fresh = rows.filter(row => !this.drawn.has(row))
     this.count = rows.length
+    this.drawn = new Set(rows)
     if (added <= 0) return
-    const index = this.pending?.index ?? rows.length - added
+    const index = this.pending?.index
     this.pending = null
-    rows.slice(index, index + added).forEach(row => revealRow(row))
+    const revealed = index === undefined ? fresh : rows.slice(index, index + added)
+    revealed.forEach(row => revealRow(row))
   }
 })

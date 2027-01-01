@@ -1,8 +1,22 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
+import { arrange } from '../../keepPlaces'
 import { inInnerList } from '../shared/innerList'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { beside } from '../PushSource'
+
+// The order the editor dropped a block in, by its list, until the server has
+// answered the last such drop: what it sends before then can have the order from
+// before. LiveView's callback asks, as it puts the list in the order of what is sent
+// (`keepPlaces`) before the list's own hook hears of it.
+const drops = new WeakMap()
+
+export function keepDropped(list, to) {
+  const dropped = drops.get(list)
+  if (!dropped) return
+  dropped.sent = [...to.children].map(el => el.id)
+  putBack(to, dropped.order)
+}
 
 export default app => ({
   mounted() {
@@ -64,34 +78,20 @@ export default app => ({
     })
   },
 
-  // The order the editor dropped a block in, until the server has answered the
-  // last such drop: what it sends before then can have the order from before.
   hold(answer) {
     const dropped = { order: [...this.el.children].map(el => el.id) }
-    this.dropped = dropped
+    drops.set(this.el, dropped)
     const letGo = () => {
-      if (this.dropped !== dropped) return
-      this.dropped = null
-      if (dropped.sent) arrange(this.el, dropped.sent)
+      if (drops.get(this.el) !== dropped) return
+      drops.delete(this.el)
+      if (dropped.sent) putBack(this.el, dropped.sent)
     }
     answer.then(letGo, letGo)
   },
 
   // Back with a new process, which draws the list as the server has it
   disconnected() {
-    this.dropped = null
-  },
-
-  beforeUpdate(toEl) {
-    if (this.dropped) {
-      this.dropped.sent = [...toEl.children].map(el => el.id)
-      arrange(toEl, this.dropped.order)
-    }
-    // Only the root list carries this hint. A collision just leaves the
-    // move to LiveView, as do ongoing drags and browsers without moveBefore.
-    const order = this.el.dataset.rootOrder
-    if (!order || order === toEl.dataset.rootOrder || Sortable.dragged || !this.el.moveBefore) return
-    swapAdjacentRoots(this.el, toEl)
+    drops.delete(this.el)
   },
 
   destroyed() {
@@ -108,42 +108,11 @@ export default app => ({
 
 // Puts `list`'s children in `order`, by their ids. One that `order` has not
 // heard of keeps its place.
-export function arrange(list, order) {
+function putBack(list, order) {
   const children = [...list.children]
   const wanted = order.map(id => children.find(el => el.id === id)).filter(Boolean)
-  const places = children.filter(el => wanted.includes(el))
-  if (places.every((el, i) => el === wanted[i])) return
-  const marks = places.map(el => {
-    const mark = document.createComment('')
-    el.replaceWith(mark)
-    return mark
-  })
-  marks.forEach((mark, i) => mark.replaceWith(wanted[i]))
-}
-
-// On a swap morphdom can reinsert every block that follows, taking focus
-// out of an editor further down. Match just one transposition of unique
-// root ids, then let LiveView patch the blocks in place as usual.
-function swapAdjacentRoots(list, incoming) {
-  if (list.childElementCount !== incoming.childElementCount) return
-  const blocks = [...list.children]
-  const rootId = el => el.classList.contains('entry-block') && el.id
-  const ids = blocks.map(rootId)
-  const next = [...incoming.children].map(rootId)
-  const i = ids.findIndex((id, index) => id !== next[index])
-  if (i < 0 || ids[i + 1] !== next[i] || ids[i] !== next[i + 1]) return
-  if (!ids.every(Boolean) || new Set(ids).size !== ids.length) return
-  if (ids.some((id, index) => index > i + 1 && id !== next[index])) return
-
-  // Even moveBefore can collapse a contenteditable selection. Move the
-  // other block, putting the whitespace and HEEx comments back between them.
-  const first = blocks[i]
-  const second = blocks[i + 1]
-  const gap = []
-  for (let node = first.nextSibling; node !== second; node = node.nextSibling) gap.push(node)
-  if (first.contains(document.activeElement)) list.moveBefore(second, first)
-  else list.moveBefore(first, second.nextSibling)
-  first.before(...gap)
+  let placed = 0
+  arrange(list, [...list.childNodes].map(node => (wanted.includes(node) ? wanted[placed++] : node)))
 }
 
 // The element under the pointer where a drag ended. Sortable's clone that
