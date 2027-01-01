@@ -6,7 +6,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, count_drawn: 1]
 
   alias Brando.BlockFixtures
   alias Brando.EditSession
@@ -366,24 +366,9 @@ defmodule BrandoAdmin.BlocksInTurnTest do
 
   # The blocks that are given their form again while `fun` runs
   defp forms_sent(view, fun) do
-    {id, test, pid} = {make_ref(), self(), view.pid}
-
-    sent = fn _event, _measurements, %{assigns_sockets: updates}, _config ->
-      for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
-    end
-
-    :telemetry.attach(id, [:phoenix, :live_component, :update, :start], sent, nil)
+    drawn = count_drawn(view)
     fun.()
-    :telemetry.detach(id)
-    received(id)
-  end
-
-  defp received(id) do
-    receive do
-      {^id, uid} -> [uid | received(id)]
-    after
-      0 -> []
-    end
+    for {uid, times} <- drawn.(), _time <- 1..times, do: uid
   end
 
   defp diffs(c) do

@@ -593,13 +593,7 @@ defmodule Brando.EditSession.Text do
   def stored(%Rows.Read{} = read, key) when is_row_key(key), do: Rows.stored(read, key)
   def stored(%Rows.Read{entry: entry}, key), do: stored(entry, key)
 
-  def stored(entry, {key, language}) do
-    case Brando.Type.I18nString.cast(Map.get(entry, key)) do
-      {:ok, values} -> values[language] || ""
-      :error -> ""
-    end
-  end
-
+  def stored(entry, {key, language}), do: Rows.languages(Map.get(entry, key))[language] || ""
   def stored(entry, key), do: Map.get(entry, key)
 
   def values(nil), do: %{}
