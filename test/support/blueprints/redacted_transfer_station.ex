@@ -15,7 +15,7 @@ end
 # `relay_password`, which goes by its name, the `key` of its doors, the `pin` of a door's
 # hinges, which no form shows, the `secret` of its links, whose `service` is locked for
 # anyone but a superuser and whose `place` no form shows, and the `phone` of its one
-# keeper, which is required. Its
+# keeper, which is required. A station and a door have `settings`, a map. Its
 # stamps, with a `seal` and an `ink_password`, have no id to tell them by.
 defmodule Brando.RedactedTransferTest.Station do
   @moduledoc false
@@ -38,6 +38,7 @@ defmodule Brando.RedactedTransferTest.Station do
     attribute :title, :string, required: true
     attribute :code, :text, redact: true
     attribute :relay_password, :string
+    attribute :settings, :map
   end
 
   relations do
@@ -149,6 +150,7 @@ defmodule Brando.RedactedTransferTest.Door do
   attributes do
     attribute :label, :string
     attribute :key, :string, redact: true
+    attribute :settings, :map
   end
 
   relations do

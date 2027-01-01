@@ -16,6 +16,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
       add :title, :text
       add :code, :text
       add :relay_password, :text
+      add :settings, :jsonb
       add :stamps, :jsonb
       add :links, :jsonb
     end
@@ -24,6 +25,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
       add :station_id, references(:redactedtest_stations, on_delete: :delete_all)
       add :label, :text
       add :key, :text
+      add :settings, :jsonb
       add :hinges, :jsonb
       add :sequence, :integer
     end

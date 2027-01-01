@@ -5,7 +5,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
 
   alias Brando.Content.{Block, Ref}
   alias Brando.Content.Transfer
-  alias Brando.Content.Transfer.{Archive, EntryCodec, Receipt}
+  alias Brando.Content.Transfer.{Archive, EntryCodec, Labels, Receipt}
   alias Brando.Factory
   alias Brando.RedactedTransferTest.{Door, Floor, Hinge, Keeper, Link, Stamp, Station, Tower, Vault}
   alias Brando.Repo
@@ -76,7 +76,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     for value <- @values, do: refute(inspect(exported.bundle, limit: :infinity, printable_limit: :infinity) =~ value)
 
     %{"attributes" => own, "owned" => owned} = data = hd(exported.bundle["entries"])["data"]
-    assert own == %{"title" => "Station"}
+    assert own == %{"title" => "Station", "settings" => nil}
     assert Enum.sort(data["left_out"]) == ["code", "relay_password"]
 
     # One that has nothing in it isn't named
@@ -84,7 +84,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     refute is_map_key(side, "left_out")
     assert [%{"left_out" => ["pin"], "attributes" => %{"label" => "Top"}}] = front["owned"]["hinges"]
     assert %{"left_out" => ["phone"], "attributes" => %{"name" => "Ann"}} = owned["keeper"]
-    assert [%{"left_out" => ["seal", "ink_password"]}] = owned["stamps"]
+    assert [%{"left_out" => ["ink_password", "seal"]}] = owned["stamps"]
   end
 
   test "a bundle calls an entry by its type and its id when its name is redacted", %{station: station} = context do
@@ -103,6 +103,68 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   end
 
   for role <- [:superuser, :editor] do
+    test "a password in a map is named, kept and put back, for #{role}", %{station: %{id: id} = station} = context do
+      user = context[unquote(role)]
+      relay = &%{"host" => &1, "relay_password" => &2}
+
+      settings = %{
+        "host" => "mail",
+        "updated_at" => "then",
+        "smtp_password" => "S1",
+        "empty_password" => "",
+        "relays" => [relay.("one", "R1"), relay.("two", "R2")]
+      }
+
+      station |> saved() |> Ecto.Changeset.change(settings: settings) |> Repo.update!()
+
+      for door <- saved(station).doors,
+          do: door |> Ecto.Changeset.change(settings: relay.(door.label, "D-" <> door.label)) |> Repo.update!()
+
+      data = hd(exported(station, user).bundle["entries"])["data"]
+
+      assert %{"host" => "mail", "updated_at" => "then", "relays" => [%{"host" => "one"}, _]} =
+               data["attributes"]["settings"]
+
+      refute inspect(data, limit: :infinity) =~ ~r/S1|R1|R2|D-/
+      names = Enum.map(EntryCodec.left_out(data), &Labels.field/1)
+      assert ["Settings › Smtp password", "Settings › Relays › Relay password"] -- names == []
+      assert "Doors › Settings › Relay password" in names
+      refute "Settings › Empty password" in names
+
+      # The host is another, a relay is new and one is gone, and so for the doors
+      bundle =
+        bundle(station, user, fn data ->
+          data
+          |> update_in(
+            ["attributes", "settings"],
+            &%{&1 | "host" => "post", "relays" => [%{"host" => "two"}, %{"host" => "three"}]}
+          )
+          |> rows("doors", fn [front, back, _side] ->
+            put_places([back, attributes(front, %{"settings" => %{"host" => "Gate"}})])
+          end)
+        end)
+
+      target = %{"mode" => "update", "id" => id}
+      lost = bundle |> plan(target, user) |> lost()
+      assert {:settings, nil, {"relays", nil, "relay_password"}} in lost
+      assert [1, 3] == for({:doors, n, {:settings, nil, "relay_password"}} <- lost, do: n)
+      receipt = import_bundle(bundle, target, user)
+
+      assert %{settings: %{"host" => "post", "smtp_password" => "S1"} = now, doors: doors} = saved(station)
+      assert now["relays"] == [relay.("two", "R2"), %{"host" => "three"}]
+      assert [%{"relay_password" => "D-Back"}, %{"host" => "Gate"} = gate] = Enum.map(doors, & &1.settings)
+      refute is_map_key(gate, "relay_password")
+
+      assert {:ok, _} = Transfer.restore(receipt.id, user)
+      assert %{settings: ^settings, doors: doors} = saved(station)
+      assert ["D-Front", "D-Back", "D-Side"] = Enum.map(doors, & &1.settings["relay_password"])
+
+      # One in a bundle from before, or that somebody has written
+      written = update_in(data, ["attributes", "settings"], &Map.put(&1, "smtp_password", "theirs"))
+      import_bundle(bundle(station, user, fn _ -> written end), target, user)
+      assert saved(station).settings == settings
+    end
+
     test "an entry that is here keeps its own, in its rows too, for #{role}", %{station: station} = context do
       user = context[unquote(role)]
 
@@ -282,7 +344,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   test "a bundle can only name what the Blueprint redacts", %{station: station, superuser: user} do
     exported = exported(station, user)
 
-    for names <- [["title"], "code", [1]] do
+    for names <- [["title"], "code", [1], [["settings", "host"]], [["nothing", "smtp_password"]], [["settings"]], [[]]] do
       edited = put_in(exported.bundle, ["entries", Access.at(0), "data", "left_out"], names)
       assert {:ok, binary} = Archive.export(edited, exported.files)
       assert {:error, _} = Transfer.read(binary)

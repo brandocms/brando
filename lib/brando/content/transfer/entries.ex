@@ -407,24 +407,20 @@ defmodule Brando.Content.Transfer.Entries do
         do: %{field: field, before: before, after: nil, incoming: nil}
   end
 
-  # Of the rows alone: the entry's own stays. One that the Blueprint's changeset writes anew
-  # isn't gone
+  # Of the rows and the maps alone: an attribute of the entry's own stays. One that the
+  # Blueprint's changeset writes anew isn't gone
   defp lost_redacted(cs) do
     now =
-      for {_, attribute, value} <- cs |> Changeset.apply_changes() |> EntryCodec.redacted_values(),
+      for {_, place, value} <- cs |> Changeset.apply_changes() |> EntryCodec.redacted_values(),
           value not in [nil, ""],
           into: MapSet.new(),
-          do: told(attribute, value)
+          do: place
 
-    for {{_, _, _} = field, {schema, _, name} = attribute, value} <- EntryCodec.redacted_values(cs.data),
-        value not in ["", Map.get(struct(schema), name)],
-        told(attribute, value) not in now,
+    for {{_, _, _} = field, {schema, _, [name | keys], _} = place, value} <- EntryCodec.redacted_values(cs.data),
+        value not in [nil, ""] and (keys != [] or value != Map.get(struct(schema), name)),
+        place not in now,
         do: field
   end
-
-  # Without an id by what it has
-  defp told({_schema, [], _name} = attribute, value), do: {attribute, value}
-  defp told(attribute, _value), do: attribute
 
   defp changeset!(item, params, actor) do
     cs = held_changeset(item, params, actor) |> Brando.Publisher.maybe_override_status()
@@ -456,6 +452,7 @@ defmodule Brando.Content.Transfer.Entries do
   defp held_changeset(%{entry: %schema{} = entry} = item, params, actor) do
     cast = &Transfer.field_changeset(entry, &1, actor)
     superuser? = Boundary.superuser?(actor)
+    params = EntryCodec.keep_passwords(params, entry)
     params = if item.recovery?, do: params, else: LockedFields.identify_rows(params, schema, entry, superuser?)
     held = &LockedFields.cast_held(&1, schema, entry, cast)
 

@@ -253,7 +253,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   defp identify(row, %{__struct__: related} = stored, _held, related) do
-    row = identify_rows(row, related, stored, true)
+    row = row |> EntryCodec.keep_passwords(stored) |> identify_rows(related, stored, true)
     for key <- related.__schema__(:primary_key), into: row, do: {to_string(key), Map.get(stored, key)}
   end
 
@@ -324,7 +324,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp id_of(%{id: id}), do: id
   defp id_of(id), do: id
 
-  defp value_in(row, _name, key) when is_struct(row), do: Map.get(row, key)
+  defp value_in(row, _name, key) when is_struct(row), do: row |> Map.get(key) |> EntryCodec.without_passwords()
   defp value_in(row, name, _key), do: row[name]
 
   # Whether two values of `type` are the same when they are equal terms. A type of its own
