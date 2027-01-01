@@ -83,10 +83,16 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     """
   end
 
+  # The inputs of an override go by its name and not by its place: one that is written first
+  # is stored before those of the pictures above it, while somebody types in it.
   defp override_forms(block_data) do
-    for form <- Brando.Utils.forms_from_field(block_data[:gallery_object_overrides]),
+    field = block_data[:gallery_object_overrides]
+
+    for form <- Brando.Utils.forms_from_field(field),
         {type, id} <- [GalleryObjectOverride.media_key(form.source)],
         into: %{} do
+      uid = GalleryObjectOverride.uid(form.source)
+      form = %{form | name: "#{field.name}[#{uid}]", id: "#{field.id}_#{uid}", hidden: []}
       {{type, id, GalleryObjectOverride.placement(form.source)}, form}
     end
   end

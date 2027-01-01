@@ -21,8 +21,8 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
   pictures that `ref`, the one the form has, has now (`PostedList`). A caption goes with its
   picture, and the input of one is `"removed"` when its picture is gone.
 
-  A page has inputs for the caption of every picture. There is a caption once somebody
-  writes something in one of them.
+  A page has inputs for the caption of every picture, by its name. There is a caption once
+  somebody writes something in one of them.
   """
   @spec settle(map(), [String.t()] | nil, struct()) :: {map(), [String.t()] | nil}
   def settle(%{"gallery" => %{} = posted} = params, target, %{gallery: gallery} = ref)

@@ -426,6 +426,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {_state, ["a"]} = again(%{"a" => value}, rows)
     end
 
+    # One from a page of an older version by the row it was in
+    test "a caption goes by the name that its input has" do
+      captions = for uid <- ~w(g1 g2), do: %{"uid" => uid, "title" => uid}
+      data = %{"data" => %{"gallery_object_overrides" => captions}}
+      params = %{"refs" => [%{"uid" => "r", "data" => data}]}
+      at = [{"refs", {"uid", "r"}}, "data", "data", {"gallery_object_overrides", {"uid", "g2"}}, "title"]
+
+      for {name, rows} <- [{"g2", []}, {"1", [%{"uid" => "g2"}]}] do
+        path = ~w(refs 0 data data gallery_object_overrides) ++ [name, "title"]
+        rows = [%{"uid" => "r"} | rows]
+        assert {:ok, ^at, _path} = PageInput.input_path(path, rows, params)
+        assert PageInput.input_path(path, rows, %{"refs" => [%{"uid" => "r", "data" => %{"data" => %{}}}]}) == :error
+        input = %{path: path, rows: rows, value: "Typed", stamp: %{stream: "s", sequence: 1}}
+        assert {_address, %{"fields" => [%{"at" => offered}]}, _streams} = PageInput.apart("blocks", "a", input)
+        assert Recovery.load_address(offered) == at
+      end
+    end
+
     test "a selection's metas, a removal among them" do
       rows = [entry_block("a", 1, identifier_metas: %{"P_1" => %{"day" => "1"}, "P_2" => %{"day" => "2"}})]
       set = &{:set_field, "a", ["block", {:merge, "identifier_metas"} | &1], &2, nil}

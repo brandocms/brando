@@ -82,6 +82,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
   defp named([], [], _params, address), do: Enum.reverse(address)
 
+  # A caption's input has the caption's name for an index, and no row that says what it is
+  defp named([@captions = key, uid | rest], [], params, address) do
+    case one_row(List.wrap(params[key]), {"uid", uid}) do
+      nil -> :error
+      caption -> named(rest, [], caption, [{key, {"uid", uid}} | address])
+    end
+  end
+
   defp named([key, index | rest], [names | rows], params, address) do
     if match?({_, ""}, Integer.parse(index)) do
       list = List.wrap(params[key])
@@ -248,5 +256,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     end
   end
 
-  defp page_address(path, _rows), do: path
+  defp page_address([@captions, uid | rest], []), do: [{@captions, {"uid", uid}} | rest]
+  defp page_address([key | rest], rows), do: [key | page_address(rest, rows)]
+  defp page_address([], _rows), do: []
 end

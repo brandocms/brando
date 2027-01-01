@@ -295,7 +295,8 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   is, and who put it in, comes from the form: the page has no say in it.
 - A gallery's form has inputs for a caption of every picture. A caption is stored once
   somebody writes something in one: the empty ones that are made to be shown
-  (`GalleryObjectOverride.for_objects/3`) are in no op.
+  (`GalleryObjectOverride.for_objects/3`) are in no op. The inputs have the caption's name
+  where other lists have an index, so they stay the same ones when another is stored.
 - What is typed in a row, for a picture or for a picked entry that is gone by then has no
   place. Its author gets it as a draft, on offer with the text to copy
   (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row
