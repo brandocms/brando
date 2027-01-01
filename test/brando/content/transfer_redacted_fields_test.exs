@@ -4,7 +4,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   use Brando.ConnCase, async: true
 
   alias Brando.Content.Transfer
-  alias Brando.Content.Transfer.{Archive, EntryCodec}
+  alias Brando.Content.Transfer.{Archive, EntryCodec, Receipt}
   alias Brando.Factory
   alias Brando.RedactedTransferTest.{Door, Hinge, Keeper, Stamp, Station}
   alias Brando.Repo
@@ -188,6 +188,30 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
       import_bundle(bundle, %{"mode" => "update", "id" => station.id}, user)
       assert %{code: "station-code", doors: [%{key: "front-key"}]} = saved(station)
     end
+  end
+
+  test "an import from before this is undone", %{station: station, superuser: user} do
+    bundle = bundle(station, user, &attributes(&1, %{"title" => "Renamed"}))
+    receipt = import_bundle(bundle, %{"mode" => "update", "id" => station.id}, user)
+
+    # It wrote the bundle's code. Its receipt says nothing of that, nor of a password
+    station |> saved() |> Ecto.Changeset.change(code: "theirs") |> Repo.update!()
+    [{key, _}] = Enum.to_list(receipt.after)
+    before = Repo.one!(from r in Receipt, where: r.id == ^receipt.id, select: r.before)
+    {"relay-pass", before} = pop_in(before, [key, "entry", "data", "attributes", "relay_password"])
+    {_digest, later} = pop_in(receipt.after, [key, "held"])
+    Repo.update_all(from(r in Receipt, where: r.id == ^receipt.id), set: [before: before, after: later])
+
+    assert {:ok, _} = Transfer.restore(receipt.id, user)
+    assert %{title: "Station", code: "station-code", relay_password: "relay-pass"} = saved(station)
+  end
+
+  test "an entry whose own changeset rewrites one is reviewed", %{station: station, superuser: user} do
+    bundle = bundle(station, user, &attributes(&1, %{"title" => "Recoded"}))
+    plan = plan(bundle, %{"mode" => "update", "id" => station.id}, user)
+    assert [%{field: "title"} | _stamps] = hd(plan.entries).changes
+    assert {:ok, _} = Transfer.apply(plan, user)
+    assert %{code: "another-code"} = saved(station)
   end
 
   test "a bundle can only name what the Blueprint redacts", %{station: station, superuser: user} do

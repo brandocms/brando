@@ -1,3 +1,16 @@
+# A code goes with the title "Recoded", whatever it was
+defmodule Brando.RedactedTransferTest.Recoded do
+  @moduledoc false
+  use Brando.Trait
+
+  @impl true
+  def changeset_mutator(_module, _config, changeset, _user, _opts) do
+    if Ecto.Changeset.get_change(changeset, :title) == "Recoded",
+      do: Ecto.Changeset.put_change(changeset, :code, "another-code"),
+      else: changeset
+  end
+end
+
 # A content type with redacted attributes (TransferRedactedFieldsTest): its `code` and its
 # `relay_password`, which goes by its name, the `key` of its doors, the `pin` of a door's
 # hinges, which no form shows, and the `phone` of its one keeper, which is required. Its
@@ -14,6 +27,8 @@ defmodule Brando.RedactedTransferTest.Station do
 
   table "redactedtest_stations"
   authorization(key: "brando.redacted_transfer_test.station")
+
+  trait Brando.RedactedTransferTest.Recoded
 
   identifier "{{ entry.title }}"
 

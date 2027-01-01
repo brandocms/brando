@@ -407,17 +407,24 @@ defmodule Brando.Content.Transfer.Entries do
         do: %{field: field, before: before, after: nil, incoming: nil}
   end
 
+  # Of the rows alone: the entry's own stays. One that the Blueprint's changeset writes anew
+  # isn't gone
   defp lost_redacted(cs) do
-    kept =
-      for {_, attribute, value} <- cs |> Changeset.apply_changes() |> EntryCodec.redacted_values(), do: {attribute, value}
+    now =
+      for {_, attribute, value} <- cs |> Changeset.apply_changes() |> EntryCodec.redacted_values(),
+          value not in [nil, ""],
+          into: MapSet.new(),
+          do: told(attribute, value)
 
-    kept = MapSet.new(kept)
-
-    for {field, {schema, _, name} = attribute, value} <- EntryCodec.redacted_values(cs.data),
+    for {{_, _, _} = field, {schema, _, name} = attribute, value} <- EntryCodec.redacted_values(cs.data),
         value not in ["", Map.get(struct(schema), name)],
-        {attribute, value} not in kept,
+        told(attribute, value) not in now,
         do: field
   end
+
+  # Without an id by what it has
+  defp told({_schema, [], _name} = attribute, value), do: {attribute, value}
+  defp told(attribute, _value), do: attribute
 
   defp changeset!(item, params, actor) do
     cs = held_changeset(item, params, actor) |> Brando.Publisher.maybe_override_status()
