@@ -1138,6 +1138,11 @@ msgstr "Ny oppføring · alt innhold legges til"
 
 #: lib/brando_admin/live/sites/content_transfer_live.ex
 #, elixir-autogen, elixir-format
+msgid "New rows in %{lists} start without them: fill them in after the import."
+msgstr "Nye rader i %{lists} starter uten dem: fyll dem ut etter importen."
+
+#: lib/brando_admin/live/sites/content_transfer_live.ex
+#, elixir-autogen, elixir-format
 msgid "No"
 msgstr "Nei"
 

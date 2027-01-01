@@ -449,9 +449,19 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
     change(view, "#transfer-entry-mappings", "Import action", "update")
     [_none, destination] = option_texts(view, "#transfer-entry-mappings", "Destination entry")
     change(view, "#transfer-entry-mappings", "Destination entry", {:option, destination})
-    assert text(view, "#transfer-entry-mappings") =~ "Not imported: Door code, Doors › Key. This entry keeps its own."
+
+    assert text(view, "#transfer-entry-mappings") =~
+             "Not imported: Door code, Doors › Key. This entry keeps its own. " <>
+               "New rows in Doors start without them: fill them in after the import."
+
     assert texts(view, ".transfer-change-row [role=cell]") == ["Doors, row 1 › Key", "Not shown", "—"]
     for value <- ~w(station-code front-key back-key), do: refute(render(view) =~ value)
+
+    # The row is a saved one again
+    Repo.get_by!(Door, label: "Gate") |> Ecto.Changeset.change(label: "Front") |> Repo.update!()
+    change(view, "#transfer-entry-mappings", "Publication", "draft")
+    assert text(view, "#transfer-entry-mappings") =~ "This entry keeps its own."
+    refute text(view, "#transfer-entry-mappings") =~ "New rows"
   end
 
   test "media replacements and moves stay in their block context", %{conn: conn, current_user: user} do

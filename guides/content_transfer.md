@@ -40,8 +40,9 @@ not deploy application code or service credentials.
    missing module lineages available on the destination. Unsaved editor changes
    are excluded: save the entry before exporting. Saved draft entries can be exported.
    Attributes with `redact: true`, and those named as a password (`relay_password`),
-   stay out of the bundle, in the rows of subforms too. It has their names, and the
-   page lists them under **Not in the bundle**.
+   stay out of the bundle, in the rows of subforms too. So does a key named as a
+   password in an attribute that is a map. The bundle has their names, and the page
+   lists them under **Not in the bundle**.
    **Related entries** shows each entry's content type and which selected entry
    and field reference it. **Include entry** moves it into the main export; its
    own references can then appear in the related list. References left outside
@@ -95,8 +96,9 @@ not deploy application code or service credentials.
    come over as media dependencies instead.
    What a Blueprint redacts isn't in the bundle, and the review lists it as **Not
    imported**, for a superuser too. An entry that is updated keeps its own values. So do
-   its saved rows, which are told as above. A new entry and a new row start without the values, and are refused if they
-   need one. A value that an older bundle has is not written. A module put in the trash since
+   its saved rows, which are told as above. A new entry and a new row start without the
+   values: fill them in after the import. One that needs such a value is refused. A
+   value that an older bundle has is not written. A module put in the trash since
    the review refuses the import, naming the entry, the block and the module:
    restore the module from the trash, then review the import again. A preview
    that maps a module in the trash names it as a problem to whoever may read

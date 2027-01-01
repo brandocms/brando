@@ -171,6 +171,7 @@ defmodule Brando.Content.Transfer.Entries do
       entry: nil,
       params: nil,
       changes: [],
+      unfilled: [],
       status: nil,
       unique_keys: [],
       incoming_count: source["data"] |> EntryCodec.block_fields() |> List.flatten() |> Portable.count()
@@ -317,6 +318,7 @@ defmodule Brando.Content.Transfer.Entries do
              item
              | params: params,
                changes: changes(item, cs) ++ lost_values(cs, actor),
+               unfilled: unfilled(item, cs),
                status: Changeset.get_field(cs, :status),
                unique_keys: unique_keys(cs)
            }
@@ -392,6 +394,15 @@ defmodule Brando.Content.Transfer.Entries do
          &(&1 == change.field)
        ) || 99, change.field}
     end)
+  end
+
+  # The relations with a new row, that starts without what the bundle leaves out
+  defp unfilled(item, cs) do
+    for {name, rows} <- Enum.sort(item.source["data"]["owned"]),
+        rows |> List.wrap() |> Enum.any?(&(EntryCodec.left_out(&1) != [])),
+        {relation, written} <- cs.changes,
+        to_string(relation) == name and written |> List.wrap() |> Enum.any?(&match?(%{action: :insert}, &1)),
+        do: name
   end
 
   # What a row has that goes, and that isn't in the bundle or that only a superuser can

@@ -881,6 +881,11 @@ defmodule BrandoAdmin.Sites.ContentTransferLive do
                   dgettext("content_transfer", "Not imported: %{fields}. This entry keeps its own.",
                     fields: left_out(item.source)
                   )}
+              {if item.mode == "update" && item.unfilled != [],
+                do:
+                  dgettext("content_transfer", "New rows in %{lists} start without them: fill them in after the import.",
+                    lists: Enum.map_join(item.unfilled, ", ", &field_label/1)
+                  )}
             </p>
             <p
               :if={item.status == :published && item.mode != "reuse"}
