@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   import Brando.Utils, only: [without_null_characters: 1]
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.Blocks
+  alias Brando.Content.IdentifierMetas
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Block.GalleryPictures
   alias BrandoAdmin.Components.Form.Block.PostedList
@@ -468,8 +469,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
-  def handle_block_event("validate_block", %{"_target" => target, "child_block" => params} = event, socket) do
-    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_rows(target, socket)
+  def handle_block_event("validate_block", %{"_target" => _target, "child_block" => params} = event, socket) do
+    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_posted(event, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -528,8 +529,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> then(&{:halt, &1})
   end
 
-  def handle_block_event("validate_block", %{"_target" => target, "entry_block" => params} = event, socket) do
-    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_rows(target, socket)
+  def handle_block_event("validate_block", %{"_target" => _target, "entry_block" => params} = event, socket) do
+    {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_posted(event, socket)
     form = socket.assigns.form
     changeset = form.source
     uid = socket.assigns.uid
@@ -848,6 +849,30 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     |> restore_row_media(socket, target)
   end
 
+  # The params of an event, and the input it names, with the rows the form has
+  defp settle_posted(params, event, socket) do
+    {settled, target} = settle_rows(params, event["_target"], socket)
+    if "removed" in List.wrap(target), do: keep_typed(params["block"] || params, event, socket)
+    {settled, target}
+  end
+
+  # What is typed in a row, for a picture or for a picked entry that somebody has taken out
+  # has no place. It is its author's to have back.
+  defp keep_typed(params, event, socket) do
+    with [_ | _] = target <- media_target(event) do
+      typed = {typed_address(params, target, block_changeset(socket)), get_in(params, target)}
+      Block.send_to_block_field(socket, %{event: "typed_in_gone", uid: socket.assigns.uid, typed: [typed]})
+    end
+  end
+
+  defp typed_address(params, ["refs", key | in_ref], block) do
+    {ref, _index} = form_ref(block, {key, params["refs"][key]})
+    [{"refs", {"uid", ref.uid}} | PostedList.address(params["refs"][key], in_ref)]
+  end
+
+  defp typed_address(_params, ["identifier_metas", entry | field], _block), do: Ops.meta_address(entry, field)
+  defp typed_address(params, target, _block), do: PostedList.address(params, target)
+
   # Root params nest the block one level down, as in `restore_media/4`.
   defp settle_rows(%{"block" => nested} = params, target, socket) when is_map(nested) do
     {nested, target} = settle_rows(nested, target, socket)
@@ -856,15 +881,14 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp settle_rows(params, target, socket) do
     block = block_changeset(socket)
-    {params, target} = params |> keep_unseen(socket) |> settle_selection(target, block) |> settle_galleries(target, block)
+    {params, target} = params |> keep_unseen(socket) |> settle_selection(target, block)
+    {params, target} = settle_galleries(params, target, block)
     TableRows.settle(params, target, block)
   end
 
   defp settle_galleries(%{"refs" => %{} = posted} = params, target, block) do
-    refs = block |> Changeset.apply_changes() |> Map.get(:refs) |> loaded() |> Enum.with_index()
-
     for {key, %{"gallery" => _} = ref_params} <- posted,
-        {ref, _index} <- [Enum.find(refs, fn {ref, index} -> posted_ref?({key, ref_params}, ref, index) end)],
+        {ref, _index} <- [form_ref(block, {key, ref_params})],
         reduce: {params, target} do
       {params, target} ->
         {above, in_ref} =
@@ -880,6 +904,12 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp settle_galleries(params, target, _block), do: {params, target}
 
+  # The ref in the form that the page has posted
+  defp form_ref(block, posted) do
+    refs = block |> Changeset.apply_changes() |> Map.get(:refs) |> loaded() |> Enum.with_index()
+    Enum.find(refs, fn {ref, index} -> posted_ref?(posted, ref, index) end)
+  end
+
   # The entries of a selection, as a table's rows (`TableRows.settle/3`)
   defp settle_selection(%{"drop_block_identifier_ids" => drop} = params, target, block) do
     there =
@@ -893,27 +923,25 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     order = PostedList.order(shown, params["sort_block_identifier_ids"], drop, now)
     there = Map.new(there)
     rows = for {name, index} <- Enum.with_index(order), into: %{}, do: {"#{index}", there[name]}
-    params = if Enum.map(shown, &elem(&1, 1)) == now, do: params, else: keep_metas(params, target, block)
-
-    params
-    |> Map.drop(~w(drop_block_identifier_ids sort_block_identifier_ids))
-    |> Map.put("block_identifiers", rows)
+    shown = Enum.map(shown, &elem(&1, 1))
+    entry = meta_entry(target)
+    gone? = entry != nil and shown -- now != [] and not IdentifierMetas.of_any?(entry, now)
+    params = if shown == now, do: params, else: keep_metas(params, {entry, gone?}, block)
+    params = Map.drop(params, ~w(drop_block_identifier_ids sort_block_identifier_ids))
+    {Map.put(params, "block_identifiers", rows), if(gone?, do: ["identifier_metas", "removed"], else: target)}
   end
 
-  defp settle_selection(params, _target, _block), do: params
+  defp settle_selection(params, target, _block), do: {params, target}
+
+  # The entry whose meta the event names
+  defp meta_entry(target), do: target |> List.wrap() |> Enum.drop_while(&(&1 != "identifier_metas")) |> Enum.at(1)
 
   # Each entry has its metas posted with it. Those of one the page hasn't seen stay, and
-  # none come back for one that is gone.
-  defp keep_metas(params, target, block) do
+  # none come back for one that is gone, or are set there.
+  defp keep_metas(params, {entry, gone?}, block) do
     metas = Changeset.get_field(block, :identifier_metas) || %{}
-
-    set =
-      with [_ | _] <- target,
-           [_, entry | _] <- Enum.drop_while(target, &(&1 != "identifier_metas")),
-           do: [entry],
-           else: (_ -> [])
-
-    Map.update(params, "identifier_metas", metas, &Map.merge(metas, Map.take(&1, set ++ Map.keys(metas))))
+    taken = if gone?, do: Map.keys(metas) -- [entry], else: [entry | Map.keys(metas)]
+    Map.update(params, "identifier_metas", metas, &Map.merge(metas, Map.take(&1, taken)))
   end
 
   # A variable that was added after the browser drew the form isn't in what it

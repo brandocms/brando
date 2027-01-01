@@ -428,6 +428,24 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     post(b, html, uid, note(three), "Of three")
     shows.([three, five])
 
+    # What is typed for an entry that is gone, as far as its form knows or not before the
+    # session has it, is theirs to look at. What the session has comes back with the entry.
+    drop = fn -> drop_entry(a, uid, 1) end
+    late = fn html, way -> post(b, html, uid, note(five), "Of five by #{way}") end
+
+    for way <- [:form, :page] do
+      html = render(b)
+      if way == :page, do: drop.(), else: in_order(page, [drop, fn -> late.(html, way) end])
+      shows.([three])
+      if way == :page, do: late.(html, way)
+      settle(b)
+      b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      assert b |> element("[data-testid=draft-panel]") |> render() =~ "Of five by #{way}"
+      b |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+      pick(a, uid, five)
+      shows.([three, five])
+    end
+
     # And what it did without a connection
     html = render(b)
     kill_live(b)
@@ -453,7 +471,12 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert saved_picks(page) == [five.id, one.id, three.id]
     [%{block: %{identifier_metas: metas}}] = rows(page)
     notes = for entry <- [two, three, five], do: get_in(metas, [List.last(Enum.drop(note(entry), -1)), "note"])
-    assert notes == [nil, "Of three", "Of five"]
+    assert notes == [nil, "Of three", "Of five by form"]
+
+    # Nobody has touched the selection since
+    set(a, uid, note(three), "Of three, again")
+    settle(a)
+    refute has_element?(a, "[data-testid=draft-notice]")
   end
 
   defp note(entry), do: ["entry_block", "block", "identifier_metas", "#{inspect(Page)}_#{entry.entry_id}", "note"]

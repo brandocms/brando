@@ -115,6 +115,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
+  alias Brando.Content.IdentifierMetas
   alias Brando.Content.Ref
   alias Brando.EditSession
   alias Brando.EditSession.Entry
@@ -616,6 +617,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {:ok, tell_restored(socket, session, source, Map.put(found, :left, left))}
   end
 
+  def update(%{event: "typed_in_gone", uid: uid, typed: typed}, socket),
+    do: {:ok, keep_typed_in_gone(socket, uid, typed)}
+
   # What this editor typed where a colleague's change stays, by offer
   # (`Form.TypedOver`): the form's notice follows what is there
   def update(%{event: "typed_over", offers: offers}, socket) do
@@ -1072,18 +1076,29 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         late
       end)
 
-    field = to_string(assigns.block_field)
-    edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
-
-    if edits != [] do
-      update = [id: assigns.form_id, event: "late_work", edits: edits, titles: items(socket, left)]
-      send_update(BrandoAdmin.Components.Form, update)
-    end
-
-    socket
+    offer(socket, left)
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  # What this editor typed in a row, or for a picture, that a colleague had taken out: as far
+  # as the form knew when the page sent it, or before the session had it
+  defp keep_typed_in_gone(socket, _uid, []), do: socket
+
+  defp keep_typed_in_gone(socket, uid, typed) do
+    fields = for {address, value} <- typed, do: address |> Recovery.typed_field(value, %{}) |> elem(0)
+    offer(socket, %{uid => %{"fields" => fields, "module" => %{}}}, over?: false)
+  end
+
+  # Work of this editor's without a place, by block: the form keeps it as a draft, and offers
+  # it. `over?`, when that is for what somebody else has done there.
+  defp offer(%{assigns: assigns} = socket, left, opts \\ [over?: true]) do
+    field = to_string(assigns.block_field)
+    edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
+    message = [id: assigns.form_id, event: "late_work", edits: edits, titles: items(socket, left), over?: opts[:over?]]
+    if edits != [], do: send_update(BrandoAdmin.Components.Form, message)
+    socket
+  end
 
   # The blocks of a restore. One that its editor was `asked` about goes in the place of
   # what stood there then (`TypedOver.in_place/2`), and stays on offer when that is
@@ -1339,8 +1354,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :op} = message) do
     case Replica.receive_op(replica, message) do
-      {:own, replica} ->
-        assign(socket, :edit_session, replica)
+      {:own, confirmed} ->
+        typed = Ops.set_in_gone_rows(replica.confirmed, message.op, &IdentifierMetas.of_any?/2)
+        socket |> assign(:edit_session, confirmed) |> keep_typed_in_gone(List.first(Ops.op_uids(message.op)), typed)
 
       {:remote, replica, displayed} ->
         typed_here? = own_text?(socket, message)

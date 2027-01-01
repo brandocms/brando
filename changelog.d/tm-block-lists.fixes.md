@@ -5,3 +5,5 @@
 - A picture that is removed from a block's gallery elsewhere, or moved there, is so in an open editor too, whatever its editor has changed in the gallery.
 
 - A drag or a removal in a block's gallery or selection while the connection is down is done once it is back.
+
+- What an editor types in a table row, for a picture or for a picked entry that a colleague takes out at that moment is offered to them, with the text to copy. It was told as stored and was nowhere.

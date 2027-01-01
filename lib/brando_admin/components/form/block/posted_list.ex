@@ -11,7 +11,9 @@ defmodule BrandoAdmin.Components.Form.Block.PostedList do
   A row goes by a name, a string that is the same in the page and in the form.
   """
 
+  alias Brando.Content.TableRow
   alias Brando.EditSession.Rows
+  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
 
   @doc "The rows of `params[list]`, each with its index, in the order the server drew them."
@@ -38,5 +40,29 @@ defmodule BrandoAdmin.Components.Form.Block.PostedList do
 
     [drawn, left, now] = for names <- [drawn, left, now], do: Enum.map(names, &%{"uid" => &1})
     for %{"uid" => name} <- Ops.merge_list(drawn, left, now), do: name
+  end
+
+  @doc """
+  Where the input at `steps` is in `params`, by the names its rows are posted with, as a
+  draft has it (`Authors.address/1`): for what is typed in a row that the form doesn't
+  have any more.
+  """
+  @spec address(map(), [String.t()]) :: [Authors.step()]
+  def address(params, steps)
+  def address(_params, []), do: []
+
+  def address(params, [key | below]) do
+    with [index | in_row] <- below,
+         %{^index => %{} = row} <- params[key],
+         {_field, _name} = name <- row |> names(key) |> Ops.row_key(key) do
+      [{key, name} | address(row, in_row)]
+    else
+      _ -> [key | address(params[key], below)]
+    end
+  end
+
+  defp names(row, list) do
+    names = row |> Map.take(~w(id uid key)) |> Map.reject(fn {_field, name} -> name == "" end)
+    if list == "table_rows", do: Map.put(names, "sync_uid", TableRow.name(row)), else: names
   end
 end

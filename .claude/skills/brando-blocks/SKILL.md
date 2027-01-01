@@ -283,6 +283,11 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   numbered the rows in, and is done to the rows the form has (`Block.PostedList`, with
   `Ops.merge_list/4`). The rows and the event's `_target` get new indexes. What a picture
   is, and who put it in, comes from the form: the page has no say in it.
+- What is typed in a row, for a picture or for a picked entry that is gone by then has no
+  place. Its author gets it as a draft, on offer with the text to copy
+  (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row
+  is gone (`keep_typed/3` in `Block.Events`), else when the op comes back from the session
+  (`Ops.set_in_gone_rows/3`).
 - In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
   the name of a removed row, so a cell edit, a move or a browser's old list
   that still has it changes nothing, in either arrival order, after a save and

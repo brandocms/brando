@@ -70,6 +70,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
   end
 
   defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+
   defp loose(view), do: view |> element("[data-testid=loose-rows]") |> render()
 
   defp restore(view) do
@@ -198,6 +199,41 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
 
       agree([a, b], everywhere(["three", "last by Ann"]))
+    end
+
+    # Known: what is typed in a block that is gone by the time the session hears of it is
+    # nowhere, and so is an alt text for an entry's picture that is gone. What is typed in
+    # a block whose form is gone, its page sends once more, as what was typed offline.
+    for behind <- [:page, :form] do
+      @tag behind: behind
+      test "has what they type in a thing that is gone (behind: the #{behind})", c do
+        {a, b} = editors(c)
+        places = if c.behind == :page, do: lists() -- [:block], else: lists()
+        for place <- places, do: type_in_gone(c, {a, b}, place)
+        agree([a, b], Map.take(everywhere(["one", "three"]), places))
+        ended(c, [a, b])
+        assert not_kept(c, :bob, by("Bob")) == if(c.behind == :page, do: [:picture, :block], else: [:block])
+      end
+
+      for place <- [:cell, :block_picture] do
+        @tag behind: behind, place: place
+        test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
+          {a, b} = editors(c)
+          type_in_gone(c, {a, b}, c.place)
+          settle(b)
+          b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          assert b |> element("[data-testid=draft-panel]") |> render() =~ by("Bob", c.place)
+          refute offered?(a)
+        end
+      end
+    end
+
+    defp type_in_gone(%{behind: :page}, {a, b} = views, place),
+      do: late(views, place, fn -> take_out(a, place, 1) end, &type(b, place, 1, by("Bob", place), &1))
+
+    defp type_in_gone(%{behind: :form} = c, {a, b}, place) do
+      html = render(b)
+      in_order(c.article, [fn -> take_out(a, place, 1) end, fn -> type(b, place, 1, by("Bob", place), html) end])
     end
   end
 

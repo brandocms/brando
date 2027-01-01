@@ -1024,9 +1024,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   can't be stored, it is tried again once the session says it has stored something.
   Where nothing can be, for an entry whose key isn't a number or a site without an
   environment, the form shows their text, for its editor to copy (`Form.LooseRows`),
-  by what the notice would call each (`titles`, by uid).
+  by what the notice would call each (`titles`, by uid). `over?` is false for what was
+  typed in a row that is gone: nothing is there in its place.
   """
-  def keep_late(%{assigns: %{draft: draft}} = socket, edits, titles \\ %{}) do
+  def keep_late(%{assigns: %{draft: draft}} = socket, edits, titles \\ %{}, over? \\ true) do
     cond do
       is_nil(SharedText.header(socket)) ->
         show_text(socket, for({[_blocks, _field, uid], _value, _streams} = edit <- edits, do: {titles[uid], [edit]}))
@@ -1034,7 +1035,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       is_nil(draft) ->
         socket
 
-      store_draft(socket, draft.late ++ edits, nil, %{"apart" => true, "over" => true}) == :ok ->
+      store_draft(
+        socket,
+        draft.late ++ edits,
+        nil,
+        if(over?, do: %{"apart" => true, "over" => true}, else: %{"apart" => true})
+      ) == :ok ->
         socket |> put_draft(%{draft | late: []}) |> refresh()
 
       true ->

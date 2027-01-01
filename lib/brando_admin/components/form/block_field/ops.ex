@@ -2337,7 +2337,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         Enum.reduce(changes, {{was, removed}, had}, fn change, {before, marks} ->
           {path, value} = as_there(change, elem(before, 0), root?, saved)
           path = follow_ref(path, elem(before, 0), root?)
-          now = put_field(before, path, value, root?, saved)
+          now = put_there(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
           changed? = now != before or came_along?(was, path, value, elem(now, 0))
           {now, if(changed?, do: mark_field(marks, path, value, elem(before, 0), elem(now, 0), by), else: marks)}
@@ -2482,6 +2482,78 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     bins = was |> taken_rows(now) |> Enum.reduce(bins, &bin_row(&2, &1, was, had, by))
     %{state | row_bins: if(bins == %{}, do: Map.delete(state.row_bins, uid), else: Map.put(state.row_bins, uid, bins))}
   end
+
+  @doc """
+  What `op` sets in rows that somebody has taken out of its block, in `state`: the address
+  of each, and the value. It is its author's to look at. `picked?` tells whether the metas
+  of an entry are of one of the identifiers it is given (`IdentifierMetas.of_any?/2`).
+  """
+  @spec set_in_gone_rows(t(), op(), (String.t(), [term()] -> boolean())) :: [{[Authors.step()], term()}]
+  def set_in_gone_rows(state, {:set_field, uid, path, value, rev}, picked?),
+    do: set_in_gone_rows(state, {:set_fields, uid, [{path, value}], rev}, picked?)
+
+  def set_in_gone_rows(%__MODULE__{} = state, {:set_fields, uid, changes, _rev}, picked?) do
+    before = {Map.get(state.diffs, uid, %{}), Map.get(state.removed_rows, uid, MapSet.new())}
+    {root?, saved} = {uid in state.order, saved_row_lists(state, uid)}
+
+    for {path, value} <- changes,
+        value not in [nil, "", IdentifierMetas.removed()],
+        address = in_gone_row(path, before, root?, saved, picked?),
+        do: {address, value}
+  end
+
+  def set_in_gone_rows(_state, _op, _picked?), do: []
+
+  defp in_gone_row(["block" | path], {diff, removed}, true, saved, picked?),
+    do: in_gone_row(path, {as_map(diff["block"]), removed}, false, saved, picked?)
+
+  # A selection that isn't in the diff has the entries it was saved with
+  defp in_gone_row(path, {diff, _removed} = before, false, saved, picked?) do
+    case {Authors.address(path), diff["block_identifiers"]} do
+      {["identifier_metas", entry | [_ | _] = field], rows} when is_list(rows) ->
+        if not picked?.(entry, Enum.map(rows, & &1["identifier_id"])), do: meta_address(entry, field)
+
+      {address, _rows} ->
+        if in_gone_row?(path, before, false, saved), do: address
+    end
+  end
+
+  defp in_gone_row(_path, _before, _root?, _saved, _picked?), do: nil
+
+  @doc "Where the meta `field` of an entry that isn't picked any more was: in a row that isn't there, as what is typed in one."
+  @spec meta_address(String.t(), [String.t()]) :: [Authors.step()]
+  def meta_address(entry, field), do: [{"block_identifiers", {"entry", entry}} | field]
+
+  # A value that is set in a row that is gone is set nowhere
+  defp put_there(before, path, value, root?, saved),
+    do: if(in_gone_row?(path, before, root?, saved), do: before, else: put_field(before, path, value, root?, saved))
+
+  # Whether a value is set in a row of a table, or the caption of a picture, that is gone
+  defp in_gone_row?(["block" | path], {diff, removed}, true, saved),
+    do: in_gone_row?(path, {as_map(diff["block"]), removed}, false, saved)
+
+  defp in_gone_row?([{:at, "table_rows" = key, identity, names}, _step | _below], {diff, removed}, false, saved),
+    do:
+      diff[key]
+      |> Kernel.||(saved[key])
+      |> Kernel.||(names)
+      |> Enum.reject(&removed_row?(&1, removed))
+      |> find_item(identity) == nil
+
+  defp in_gone_row?(
+         [{:at, "refs", ref, _refs}, {:map, "data", _data}, "data", {:at, key, identity, _names}, _step | _below],
+         {diff, _removed},
+         false,
+         _saved
+       )
+       when key == "gallery_object_overrides" do
+    case fetch_part(diff, [{"refs", ref}, "data", "data", key]) do
+      {:ok, rows} when is_list(rows) -> find_item(rows, identity) == nil
+      _ -> false
+    end
+  end
+
+  defp in_gone_row?(_path, _before, _root?, _saved), do: false
 
   defp bin_row(bins, {address, new?}, was, had, by) do
     marks = had_in(had, address, new?)

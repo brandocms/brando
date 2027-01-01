@@ -17,6 +17,11 @@ defmodule Brando.Content.IdentifierMetas do
   reaches `Brando.Type.Json`, which cannot dump an entry that is not a map.
   """
 
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Identifier
+  alias Brando.Repo
+
   @removed :removed
 
   @typedoc "What the block editor's diff holds for the field"
@@ -26,6 +31,13 @@ defmodule Brando.Content.IdentifierMetas do
   @doc "What an entry, or a field of one, that left the selection is in the diff"
   @spec removed() :: :removed
   def removed, do: @removed
+
+  @doc "Whether the metadata at `entry` is of one of the identifiers `ids`: it goes by the entry's schema and ID"
+  @spec of_any?(String.t(), [pos_integer() | String.t()]) :: boolean()
+  def of_any?(entry, ids) do
+    entries = from i in Identifier, where: i.id in ^ids, select: {i.schema, i.entry_id}
+    Enum.any?(Repo.all(entries), fn {schema, id} -> "#{inspect(schema)}_#{id}" == entry end)
+  end
 
   @doc """
   What an entry is in the diff after it left the selection and had `fields`
