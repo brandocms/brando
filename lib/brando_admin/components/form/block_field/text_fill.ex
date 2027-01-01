@@ -56,11 +56,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
     with {:ok, params_path, _value} <- locate(block, path), do: {:ok, named(params_path, block)}
   end
 
-  # A row by what names it, in place of its index
+  # A row by what names it, in place of its index. A list whose rows have no names is set whole.
   defp named([key, index | path], owner) when is_integer(index) do
     row = owner |> Map.get(String.to_existing_atom(key)) |> Enum.at(index)
-    {name, value} = Ops.identity(Map.new(Map.from_struct(row), fn {name, value} -> {to_string(name), value} end), key)
-    [{key, {name, to_string(value)}} | named(path, row)]
+
+    case Ops.row_key(Map.new(Map.from_struct(row), fn {name, value} -> {to_string(name), value} end), key) do
+      :none -> [key]
+      name -> [{key, name} | named(path, row)]
+    end
   end
 
   defp named([key | path], %{} = owner), do: [key | named(path, Map.get(owner, String.to_existing_atom(key)))]
