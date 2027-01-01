@@ -642,20 +642,25 @@ defmodule Brando.EditSession do
   end
 
   @doc """
-  The translation `entry` has another pending `version`. Its session goes on over that, and
-  every form in the entry hears so, on every node. A session on another node than the
-  caller's is put on it by a form there, or else by what moves it next: a save, any other
-  write or a page that opens.
+  The translation `entry` has another pending `version`, or `:unset`: it follows its source no
+  more. Its session goes on over that, and every form in the entry hears so, on every node. A
+  session on another node than the caller's is put on it by a form there, or else by what
+  moves it next: a save, any other write or a page that opens. The forms hear of it also
+  when the session can't be put on it, which is `{:error, exception}`.
   """
-  @spec version_computed(struct(), nil | integer()) :: :ok
+  @spec version_computed(struct(), :unset | nil | integer()) :: :ok | {:error, Exception.t()}
   def version_computed(entry, version) do
     ref = ref_for(entry)
-    if pid = whereis(ref), do: on_version(pid, entry)
-    PubSub.broadcast(Brando.pubsub(), ref.topic, {:edit_session_version, version})
-  rescue
-    error ->
-      Logger.error("[EditSession] a pending version could not be put in: " <> Exception.message(error))
-      :ok
+
+    try do
+      if pid = whereis(ref), do: on_version(pid, entry), else: :ok
+    rescue
+      error ->
+        Logger.error("[EditSession] a pending version could not be put in: " <> Exception.message(error))
+        {:error, error}
+    after
+      PubSub.broadcast(Brando.pubsub(), ref.topic, {:edit_session_version, version})
+    end
   end
 
   @doc """

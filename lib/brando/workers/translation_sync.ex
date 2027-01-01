@@ -53,15 +53,18 @@ defmodule Brando.Worker.TranslationSync do
   # Listings show each language's open work (`Brando.Translations.listing_status/2`).
   defp tell(group_id, computed? \\ fn _member -> true end) do
     if schema = Translations.group_schema(group_id) do
-      for %{role: :target, synchronized: true, entry_id: id} = member <- Translations.list_members(group_id),
-          computed?.(member) do
-        version = Translations.current_pending_for_member(member.id)
-        EditSession.version_computed(struct(schema, id: id), version && version.id)
-      end
+      told =
+        for %{role: :target, synchronized: true, entry_id: id} = member <- Translations.list_members(group_id),
+            computed?.(member) do
+          version = Translations.current_pending_for_member(member.id)
+          EditSession.version_computed(struct(schema, id: id), version && version.id)
+        end
 
       BrandoAdmin.LiveView.Listing.update_list_entries(schema)
+      # A session that couldn't be put on its version is when the job is tried again
+      Enum.find(told, :ok, &(&1 != :ok))
+    else
+      :ok
     end
-
-    :ok
   end
 end

@@ -1675,6 +1675,17 @@ defmodule Brando.EditSessionTest do
       assert {description(state, "b"), get_in(state.diffs, ["a", "block", "anchor"])} == {"Version 9", "brought"}
     end
 
+    test "the forms hear of one that the session can't be put on, and whoever computed it does" do
+      # No entry of that kind has such an id, so its blocks can't be read
+      entry = %Brando.SyncTest.Article{id: "none"}
+      ref = EditSession.ref_for(entry)
+      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
+      {:ok, _info} = EditSession.join(ref, :blocks, {rows(), rows()}, held_base: rows(), over: {7, rows()})
+      assert_receive {:edit_session_version, 7}
+      assert {:error, %Ecto.Query.CastError{}} = EditSession.version_computed(entry, 9)
+      assert_receive {:edit_session_version, 9}
+    end
+
     test "it is not carried, whatever a page without one brings" do
       ref = version_ref()
       {:ok, _info} = join_over(ref, over(7))
