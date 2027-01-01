@@ -225,7 +225,7 @@ defmodule Brando.Test.EntryPlaces do
 
   def shown(html, places) when is_binary(html) do
     main = if places -- [:cell, :block_picture, :picked, :block | @in_card] != [], do: form_params(html, @form)["article"]
-    Map.new(places, &{&1, texts(&1, html, main)})
+    Map.new(places, &{&1, if(in_waiting?(html, &1), do: :waits, else: texts(&1, html, main))})
   end
 
   defp texts(:field, _html, main), do: [main["title"]]
@@ -254,17 +254,46 @@ defmodule Brando.Test.EntryPlaces do
   end
 
   defp texts(place, html, _main) when place in @in_card, do: [get_in(block_params(html, "card"), @card[place])]
-  defp texts(:block, html, _main), do: for(uid <- uids(html), do: block_params(html, uid)["description"])
+
+  defp texts(:block, html, _main),
+    do: for(uid <- uids(html), do: if(waits?(html, uid), do: :waits, else: block_params(html, uid)["description"]))
+
+  defp waits?(html, uid), do: html |> find("[data-uid='#{uid}'] > [data-block-waits]") |> Enum.any?()
+
+  @doc "The block that the thing at `index` of `place` is in, if it is in one."
+  def block_of(_html, place, _index) when place in @in_card, do: "card"
+  def block_of(_html, :cell, _index), do: "table"
+  def block_of(_html, :block_picture, _index), do: "album"
+  def block_of(_html, :picked, _index), do: "picks"
+  def block_of(html, :block, index), do: block_uid(html, index)
+  def block_of(_html, _place, _index), do: nil
+
+  @doc "Whether a page that shows `shown` has the `texts`, apart from those in blocks that it hasn't drawn."
+  def same?(shown, texts) do
+    Map.keys(shown) == Map.keys(texts) and
+      Enum.all?(shown, fn {place, things} ->
+        there = texts[place]
+        things == :waits or (length(things) == length(there) and things |> Enum.zip(there) |> Enum.all?(&one?/1))
+      end)
+  end
+
+  defp one?({shown, text}), do: shown in [:waits, text]
 
   defp ordered(%{} = rows), do: Enum.sort_by(rows, &String.to_integer(elem(&1, 0)))
   defp ordered(_), do: []
 
   defp block_params(html, uid), do: form_params(html, "#entry_block_form-#{uid}")["entry_block"]["block"] || %{}
 
+  defp in_waiting?(_html, :block), do: false
+
+  defp in_waiting?(html, place) do
+    uid = block_of(html, place, 0)
+    uid != nil and waits?(html, uid)
+  end
+
   # Of the blocks that are nothing but a block
   defp uids(html) do
-    ids = html |> find("form[id^=entry_block_form-]") |> LazyHTML.attribute("id")
-    Enum.map(ids, &String.replace_prefix(&1, "entry_block_form-", "")) -- ~w(table album picks card)
+    (html |> find(".entry-block") |> LazyHTML.attribute("data-uid")) -- ~w(table album picks card)
   end
 
   defp block_uid(html, index), do: html |> uids() |> Enum.at(index)

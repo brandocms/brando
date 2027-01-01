@@ -2754,11 +2754,8 @@ defmodule Brando.Content.Blocks do
   @doc """
   Counts an entry's blocks in each of its block fields, nested blocks
   included: the number of blocks the block editor renders. Returns a map of
-  field name to count, empty for a schema without blocks.
-
-  The entry form reads it before the block preloads run, to decide whether
-  the blocks render with the rest of the form or after it, and to say how many
-  are on their way. One recursive query per block field.
+  field name to count, empty for a schema without blocks. One recursive query
+  per block field.
   """
   def count_entry_blocks_by_field(schema, entry_id) do
     if schema.has_trait(Brando.Trait.Blocks) do

@@ -331,8 +331,8 @@ its changes reach the session as registers or block ops.
    anywhere on one: ask for the rest (`release: true`).
 3. A page that is back names its draft (`__entry_draft`, `Drafts.token/1`) in
    `"recover_form"`, which takes nothing else from the form but review
-   ticks, and sends what it holds as `"unstored"`. Both wait
-   for a heavy entry's blocks (`take_waiting/1`). Its own draft comes back
+   ticks, and sends what it holds as `"unstored"`
+   (`take_waiting/1` takes them as they come). Its own draft comes back
    unasked, without what somebody has changed since (`Drafts.unasked/2`). A
    fresh visit is asked, but not about a draft a session with somebody in it
    works on (`EditSession.writes?/2`). Each input it sends has the name its form

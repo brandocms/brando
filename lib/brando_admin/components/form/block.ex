@@ -69,6 +69,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   def mount(socket) do
     socket
     |> assign(:block_initialized, false)
+    |> assign(:waits, nil)
     # A block can own several ref configs. Only the open one renders its modal.
     |> assign(:config_open, nil)
     |> assign(:config_options, [])
@@ -97,6 +98,18 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> Events.attach_block_events()
     |> then(&{:ok, &1})
   end
+
+  # A root that waits for its turn (`BlockField`, "Drawn in turn") has what it shares with
+  # the others. It is drawn once it gets its form, which the store makes then: what it is
+  # told before that is in it.
+  def update(%{event: "draw"} = own, %{assigns: %{waits: %{} = shared}} = socket),
+    do: shared |> Map.merge(Map.delete(own, :event)) |> update(assign(socket, :waits, nil))
+
+  def update(%{event: event}, %{assigns: %{waits: waits}} = socket) when waits != nil or event == "draw",
+    do: {:ok, socket}
+
+  def update(%{form: nil} = shared, %{assigns: %{block_initialized: false}} = socket),
+    do: {:ok, assign(socket, :waits, shared)}
 
   # A module was saved. A block using it reads the settings that change its
   # editor again (Write with AI in its text blocks); the module's other
@@ -364,7 +377,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   def update(assigns, socket) do
-    socket = follow_focus(socket, assigns)
+    socket = socket |> assign(:waits, nil) |> follow_focus(assigns)
     # After first mount this block owns its form exclusively — a parent
     # re-render must never overwrite local editing state with the parent's
     # seed copy (the historical clobber/FK-wipe class). Structural and shared

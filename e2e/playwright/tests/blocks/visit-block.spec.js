@@ -325,11 +325,8 @@ test.describe('Going to a block', () => {
     await page.goto(`/admin/pages/update/1?block=${uid}`)
     await expect(member(page)).toBeInViewport()
 
-    // Its blocks are drawn anew.
-    const drawn = await member(page).elementHandle()
     await dropConnection(page)
     await restoreConnection(page)
-    await expect.poll(() => drawn.evaluate(el => el.isConnected)).toBe(false)
     await expect(member(page)).toBeVisible()
     await togglerOf(holder).click()
     await expect(member(page)).toBeHidden()

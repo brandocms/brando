@@ -28,12 +28,13 @@ defmodule Brando.Test.ScopedEnvTest do
     {Brando.MCP, [requests_per_minute: 1], [requests_per_minute: 2], &__MODULE__.mcp_rate/0},
     {Brando.Figma, [guidance: "a"], [guidance: "b"], &__MODULE__.figma/0},
     {Brando.Crypto, [secret: String.duplicate("a", 32)], [secret: String.duplicate("b", 32)], &__MODULE__.hmac/0},
-    # BrandoAdmin.FormEntryOpenTest "while a heavy entry's blocks are held back",
-    # BrandoAdmin.EntrySavedElsewhereTest.LoadGateTest
-    {:form_load_gate, &__MODULE__.gate_a/1, &__MODULE__.gate_b/1, &__MODULE__.form_load_gate/0},
     # BrandoAdmin.FieldActionsLiveTest "an action whose blocks do not come in
     # time says so, without asking the model"
     {:ai_blocks_collect_ms, 1, 2, &__MODULE__.ai_blocks_collect_ms/0},
+    # BrandoAdmin.EntryPlacesSweepTest and BrandoAdmin.WorkingCopyDocumentsTest
+    {:blocks_in_turn, {1, 1}, {2, 2}, &__MODULE__.blocks_in_turn/0},
+    # BrandoAdmin.BlocksInTurnTest
+    {:remote_refresh_ms, 1, 2, &__MODULE__.remote_refresh_ms/0},
     {:default_site_frontend, A, B, &Brando.Site.Frontend.current/0},
     {:site_frontends, %{"a" => A}, %{"b" => B}, &__MODULE__.site_frontends/0},
     {:page_html_module, A, B, &Brando.Site.Frontend.page_html/0},
@@ -103,10 +104,9 @@ defmodule Brando.Test.ScopedEnvTest do
   def mcp_rate, do: Brando.MCP.config(:requests_per_minute, nil)
   def figma, do: Brando.AI.Agent.Guidance.code_figma_guidance()
   def hmac, do: Brando.Crypto.hmac("data", "scoped env test")
-  def gate_a(_key), do: :a
-  def gate_b(_key), do: :b
-  def form_load_gate, do: Brando.config(:form_load_gate)
   def ai_blocks_collect_ms, do: Brando.RuntimeConfig.get_or(:ai_blocks_collect_ms, nil)
+  def blocks_in_turn, do: Brando.RuntimeConfig.get_or(:blocks_in_turn, nil)
+  def remote_refresh_ms, do: Brando.RuntimeConfig.get_or(:remote_refresh_ms, nil)
 
   def site_frontends do
     Brando.Site.Frontend.validate_config!()

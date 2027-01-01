@@ -23,6 +23,11 @@ cd e2e/playwright
 pnpm playwright test --config bench/playwright.bench.config.js
 ```
 
+LiveView's debug mode is on for `localhost`, and looks through the whole page for
+doubled ids at every patch. A site doesn't have that. A spec that measures time
+in the browser keeps it off: `sessionStorage["phx:live-socket:debug"] = "false"`,
+which the E2E application sets to true itself as it starts.
+
 Records, per entry size: mount payload + wall clock, single-edit in/out bytes
 (first block and last block), insert latency, save latency. Prints `BENCH_ROW`
 JSON per entry.

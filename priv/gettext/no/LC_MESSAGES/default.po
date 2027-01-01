@@ -4260,7 +4260,6 @@ msgid "Blockquote (optional)"
 msgstr "Sitatblokk (valgfritt)"
 
 #: lib/brando_admin/components/form/block_field.ex
-#: lib/brando_admin/components/form/entry_skeleton.ex
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -12595,22 +12594,10 @@ msgstr "Last eldre hendelser"
 msgid "Load the newer changes"
 msgstr "Last inn de nyere endringene"
 
-#: lib/brando_admin/components/form/entry_skeleton.ex
-#, elixir-autogen, elixir-format
-msgid "Loading %{count} block"
-msgid_plural "Loading %{count} blocks"
-msgstr[0] "Laster %{count} blokk"
-msgstr[1] "Laster %{count} blokker"
-
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Loading activity..."
 msgstr "Laster aktivitet …"
-
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Loading blocks"
-msgstr "Laster blokker"
 
 #: lib/brando_admin/components/form/image_drawer.ex
 #, elixir-autogen, elixir-format
@@ -16123,7 +16110,6 @@ msgid "Opened a preview of a proposed page"
 msgstr "Åpnet en forhåndsvisning av en foreslått side"
 
 #: lib/brando/blueprint/listings/components/core.ex
-#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
 #, elixir-autogen, elixir-format
 msgid "Opening"
