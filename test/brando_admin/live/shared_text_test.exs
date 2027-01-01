@@ -2031,8 +2031,7 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{value: "Replacement"} = text(b, %{bind: true}, path)
   end
 
-  # B's form was read before the save it undoes. It is read again as the save writes.
-  test "a peer's undo of a title is stored before that title's save is announced", c do
+  test "a peer save that omitted the title undo leaves it pending through an outside transfer", c do
     {article, _, a, b} = article_forms(c)
     path = ~w(article title)
     pid = EditSession.whereis(EditSession.ref_for(article))
@@ -2041,9 +2040,12 @@ defmodule BrandoAdmin.SharedTextTest do
     before_announcement(a, task, fn ->
       assert %{ok: true} = text(b, replace(text(b, %{bind: true}, path), "Rows"), path)
       save(b, "article", article_params(b))
-      assert Repo.reload!(article).title == "Rows"
+      # The undo matches B's old base, so Ecto leaves A's title in place.
+      assert Repo.reload!(article).title == "First"
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
       article |> Ecto.Changeset.change(slug: "outside") |> Brando.Content.Transfer.update_entry!()
       assert %{name: ^name, value: "Rows"} = text(b, %{bind: true}, path)
+      assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
     end)
 
     for view <- [a, b] do
@@ -2056,7 +2058,7 @@ defmodule BrandoAdmin.SharedTextTest do
     refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)
   end
 
-  test "a peer's undo of a title is stored while the notice of that title's save is on its way", c do
+  test "a peer awaiting the first save notice can omit its undo after the writer finishes", c do
     {article, _, a, b} = article_forms(c)
     path = ~w(article title)
     pid = EditSession.whereis(EditSession.ref_for(article))
@@ -2069,7 +2071,8 @@ defmodule BrandoAdmin.SharedTextTest do
     refute Map.has_key?(:sys.get_state(pid).clients[a.pid], :text_written)
     assert source(b).data.title == "Rows"
     save(b, "article", article_params(b))
-    assert Repo.reload!(article).title == "Rows"
+    assert Repo.reload!(article).title == "First"
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
     article |> Ecto.Changeset.change(slug: "outside") |> Brando.Content.Transfer.update_entry!()
 
     for view <- [a, b] do
@@ -2078,6 +2081,7 @@ defmodule BrandoAdmin.SharedTextTest do
     end
 
     send(b.pid, notice)
+    assert Brando.EditSession.Text.dirty(:sys.get_state(pid).text).title == "Rows"
     save(b, "article", article_params(b))
     assert %{title: "Rows", slug: "outside"} = Repo.reload!(article)
     refute Map.has_key?(Brando.EditSession.Text.dirty(:sys.get_state(pid).text), :title)

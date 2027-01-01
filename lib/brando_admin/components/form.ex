@@ -1359,11 +1359,13 @@ defmodule BrandoAdmin.Components.Form do
   defp unedited(%{assigns: %{schema: schema, entry: entry, current_user: user} = assigns} = socket, before) do
     saved = schema.changeset(entry, %{}, user)
 
-    if Translation.version_id(before.assigns) ||
-         (Translation.locked?(assigns[:translation]) and is_nil(assigns[:copy])),
-       do: socket |> reset_locked_values() |> disown_server_assets() |> on_version(saved),
-       else: {socket, saved}
+    if Translation.version_id(before.assigns) || on_version?(assigns),
+      do: socket |> reset_locked_values() |> disown_server_assets() |> on_version(saved),
+      else: {socket, saved}
   end
+
+  # A form of a translation that is kept in step has the version there is over the entry
+  defp on_version?(assigns), do: Translation.locked?(assigns[:translation]) and is_nil(assigns[:copy])
 
   defp on_version(%{assigns: %{translation: %{applied_version_id: id, payload: version}} = assigns} = socket, saved) do
     # The blocks are the block fields' to put in
@@ -1397,7 +1399,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_version(socket) do
     %{assigns: %{entry: entry} = assigns} = socket = take_saved_entry(socket, %{})
 
-    with true <- Translation.locked?(assigns[:translation]) and is_nil(assigns.copy),
+    with true <- on_version?(assigns),
          session when is_pid(session) <- EditSession.whereis(EditSession.ref_for(entry)),
          false <- EditSession.version(session) in [:unset, Translation.version_id(assigns)],
          do: EditSession.on_version(session, entry)
@@ -6613,12 +6615,13 @@ defmodule BrandoAdmin.Components.Form do
   # it open, and closing it asked again.
   # What a save writes: collected from the session, and cast. Only that says
   # whether it writes a list, which can hold rows this form has yet to hear
-  # of. Writers of a list take turns. Once it is ours the entry is read again
+  # of. Writers of a list take turns. Once it is ours the stored rows are read
   # and all of it is collected again: what was collected before can lack rows
-  # that another writer has stored since, and would write them away. So it is when
-  # something else has been saved while this save waited for its page.
-  defp cast_save(socket, params) do
-    socket = if socket.assigns[:take_after_save?], do: take_ground(socket), else: socket
+  # that another writer has stored since, and would write them away. What a translation
+  # stands on is read again also when something was saved, by anyone or in the source, while
+  # this save waited for its page.
+  defp cast_save(%{assigns: assigns} = socket, params) do
+    socket = if assigns[:take_after_save?] && on_version?(assigns), do: take_ground(socket), else: socket
     cast_save(socket, params, nil)
   end
 
@@ -6630,7 +6633,7 @@ defmodule BrandoAdmin.Components.Form do
 
     case if(turn || not EntryRows.writes?(socket, cast), do: :none, else: SharedText.begin_write(socket)) do
       {:ok, session} ->
-        socket |> take_ground() |> cast_save(params, %{turn: session})
+        socket |> read_rows_again() |> cast_save(params, %{turn: session})
 
       :none ->
         snapshot = Map.merge(snapshot, turn || %{})
@@ -6639,6 +6642,22 @@ defmodule BrandoAdmin.Components.Form do
 
       :busy ->
         :busy
+    end
+  end
+
+  # The rows alone: the browser's other values are the ones it was drawn
+  # with, and a newer base would make edits of them. A translation has a version over them,
+  # which is read with all the rest.
+  defp read_rows_again(%{assigns: %{entry: entry} = assigns} = socket) do
+    if on_version?(assigns) do
+      take_ground(socket)
+    else
+      socket = EntryRows.read_at(socket)
+
+      case fetch_entry(entry_source(socket), skip_blocks: true) do
+        {:ok, stored} -> assign(socket, :entry, Map.merge(entry, Map.take(stored, EntryRows.fields(socket))))
+        :not_found -> socket
+      end
     end
   end
 
