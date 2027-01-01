@@ -391,9 +391,13 @@ defmodule Brando.EditSession.Data do
   @doc "The blocks that something was done in since `client` read `field` for its save (`mark_save/4`)."
   @spec since_mark(t(), field(), term()) :: [String.t()]
   def since_mark(%__MODULE__{fields: fields}, field, client) do
-    with %{marks: %{^client => {read, _at}}, log: log} <- fields[field],
-         do: for({rev, op, _by} <- log, rev > read, uid <- Ops.op_uids(op), do: uid),
-         else: (_ -> [])
+    case fields[field] do
+      %{marks: %{^client => {read, _at}}, log: log} ->
+        for {rev, op, _by} <- log, rev > read, uid <- Ops.op_uids(op), do: uid
+
+      _unread ->
+        []
+    end
   end
 
   @doc "Forget the save `client` had in flight on any field: it failed."
