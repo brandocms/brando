@@ -214,6 +214,21 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
+    # So does the page of an older version, and a site's own list without an input for its order
+    test "drags a thing also when the event names the form's first input", c do
+      {a, b} = editors(c)
+
+      for place <- [:cell, :block_picture, :picked] do
+        html = render(a)
+        add(c, b, place, "by Bob")
+        drag_by_form(a, place, [2, 0, 1], html)
+        agree([a, b], %{place => ["three", "by Bob", "one", "two"]})
+        # Nothing else that is told of so is one
+        drag_by_form(a, place, [0, 1, 2], html)
+        agree([a, b], %{place => ["three", "by Bob", "one", "two"]})
+      end
+    end
+
     test "leaves the order a colleague has given the things when it types after a drag of its own", c do
       {a, b} = editors(c)
 

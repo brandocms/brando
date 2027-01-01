@@ -54,6 +54,18 @@ defmodule BrandoAdmin.Components.Form.Block.PostedList do
   defp put_in_order(drawn, left, now, new),
     do: {Enum.filter(now, &(&1 in drawn)), Enum.filter(left, &(&1 in now or &1 in new))}
 
+  @doc "The input for the order of the list in `params`, a block's, that isn't in the one the server drew it in."
+  @spec dragged(map()) :: [String.t()] | nil
+  def dragged(params) do
+    galleries =
+      for {ref, %{"gallery" => %{}}} <- params["refs"] || %{}, do: ["refs", ref, "gallery", "sort_gallery_object_ids"]
+
+    Enum.find([["sort_table_row_ids"], ["sort_block_identifier_ids"] | galleries], fn order ->
+      indexes = params |> get_in(order) |> List.wrap()
+      indexes != Enum.sort_by(indexes, &Integer.parse/1)
+    end)
+  end
+
   @doc """
   Where the input at `steps` is in `params`, by the names its rows are posted with, as a
   draft has it (`Authors.address/1`): for what is typed in a row that the form doesn't

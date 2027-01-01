@@ -504,6 +504,14 @@ defmodule Brando.Test.EntryPlaces do
     settle(view)
   end
 
+  @doc "Gives the things of a list in a block this order as a page does that names the block's first input for it."
+  def drag_by_form(view, place, order, html) do
+    {uid, sort} = @sorts[place]
+    params = uid |> posted(sort, Enum.map(order, &to_string/1), html) |> Map.put("_target", ~w(entry_block sequence))
+    view |> element("#entry_block_form-#{uid}") |> render_change(params)
+    settle(view)
+  end
+
   defp validate(view, html, event) do
     params = html |> form_params(@form) |> event.() |> with_operation(view)
     view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("validate", params)

@@ -861,10 +861,20 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   # The params of an event, and the input it names, with the rows the form has
   defp settle_posted(params, event, socket) do
-    {settled, target} = settle_rows(params, event["_target"], socket)
+    {settled, target} = settle_rows(params, about(event["_target"], params), socket)
     if "removed" in List.wrap(target), do: keep_typed(params["block"] || params, event, socket)
     {settled, target}
   end
+
+  # A page of an older version, and a list that has no input for its order, tell of a drag by
+  # the first input of the form, which nobody types in
+  defp about(["entry_block", "sequence"] = first, %{"block" => %{} = params}),
+    do: if(order = PostedList.dragged(params), do: ["entry_block", "block" | order], else: first)
+
+  defp about(["child_block", "uid"] = first, params),
+    do: if(order = PostedList.dragged(params), do: ["child_block" | order], else: first)
+
+  defp about(target, _params), do: target
 
   # What is typed in a row, for a picture or for a picked entry that somebody has taken out
   # has no place. It is its author's to have back.
