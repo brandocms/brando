@@ -310,7 +310,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
 
       # nobody has replaced it since: the session has it by the name it had
       session = rows |> Ops.from_entry_blocks() |> apply_all(ops)
-      assert Ops.pending?(session, authors, Ops.from_entry_blocks(stored))
+      assert Ops.pending?(session, authors, Ops.from_entry_blocks(rows), Ops.from_entry_blocks(stored))
       # and nothing is left when it is stored
       stored = there.("By Ann", "by-cat", 70)
       assert {[], _state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
@@ -399,6 +399,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {_state, ["a"]} = rebased([{change, by(:bob)}], [], rows, tl(rows))
       # not one the copy replaced
       assert {_state, []} = rebased([{change, by(:bob)}], ["bob:1"], rows, tl(rows))
+    end
+
+    # Nobody but the rows it was saved in has another name for its ref than the id
+    test "is named: a text in a saved block" do
+      rows = [%{id: 1, block: full("a", 10, "Stored")}, entry_block("b", 2)]
+      {:set_field, "a", path, text, nil} = set_text("a", {"id", 10}, "By Bob")
+      change = {:set_field, "a", ["block" | path], text, nil}
+      assert {_state, ["a"]} = rebased([{change, by(:bob)}], [], rows, tl(rows))
     end
 
     test "is named: a new block in one that is gone" do

@@ -5,6 +5,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
 
   alias Brando.Blueprint.ErrorTranslator
   alias Brando.EntryDocument
+  alias Brando.Revisions
   alias BrandoAdmin.Authorization
   alias BrandoAdmin.Components.Activity, as: Events
   alias BrandoAdmin.Components.Activity.Comparison
@@ -15,6 +16,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   alias BrandoAdmin.Components.Form.LockedFields
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.WorkingCopy
   alias Phoenix.LiveView.AsyncResult
 
   @page_size 50
@@ -38,24 +40,8 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
      |> assign_new(:activity, fn -> nil end)
      |> assign_new(:comparison, fn -> nil end)
      |> assign_new(:show_publish_at, fn -> nil end)
-     |> assign_new(:revision_data, fn -> AsyncResult.loading() end)
-     |> assign_copy()}
+     |> assign_new(:revision_data, fn -> AsyncResult.loading() end)}
   end
-
-  # The revision's working copy that the form shows (`:working_copy`, its
-  # number), and the fields the entry got after that was stored. Read once the
-  # drawer is open.
-  defp assign_copy(%{assigns: %{working_copy: number, status: :open}} = socket) when not is_nil(number) do
-    if match?(%{number: ^number}, socket.assigns[:copy]) do
-      socket
-    else
-      document = document(socket, number)
-      older_than = if document, do: older_than(document, socket.assigns.form_blueprint)
-      assign(socket, :copy, %{number: number, older_than: older_than})
-    end
-  end
-
-  defp assign_copy(socket), do: assign(socket, :copy, nil)
 
   def render(assigns) do
     ~H"""
@@ -101,19 +87,10 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           </p>
           <p :if={@tab == :revisions}>
             {gettext(
-              "Compare revisions without changing your work. Select a revision number to load it and replace unsaved edits."
+              "Compare revisions without changing your work. Select a revision number to open it as a working copy, beside the entry."
             )}
           </p>
         </:info>
-
-        <div :if={@copy} class="revision-preview-notice" role="status">
-          {gettext("Revision %{revision} is loaded as an unsaved working copy.", revision: @copy.number)}
-          <span :if={@copy.older_than}>
-            {gettext("It is from before these fields, which keep what the entry has now: %{fields}.",
-              fields: @copy.older_than
-            )}
-          </span>
-        </div>
 
         <.activity
           :if={@status == :open and @tab == :activity}
@@ -186,8 +163,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         type="button"
                         id={"preview-revision-#{revision.revision}"}
                         class="revision-preview-button"
+                        data-collect-entry="revision"
                         phx-hook="Brando.ConfirmClick"
-                        phx-confirm-click-message={preview_confirmation(revision, @schema_version)}
+                        {preview_confirmation(revision, @schema_version)}
                         phx-confirm-click={
                           JS.push("select_revision",
                             value: %{revision: revision.revision},
@@ -250,7 +228,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         <CircleDropdown.render id={"revision-dropdown-#{revision.revision}"}>
                           <Button.dropdown
                             :if={!revision.active}
-                            confirm={activation_confirmation(revision, @schema_version)}
+                            confirm={activation_confirmation(revision, @schema_version, @copy_changed?)}
                             value={revision.revision}
                             event={
                               JS.push("activate_revision",
@@ -432,14 +410,14 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
 
   def handle_event("purge_inactive_revisions", _, socket) do
     {count, _} =
-      Brando.Revisions.purge_revisions(entry_schema(socket), socket.assigns.entry_id, socket.assigns.current_user)
+      Revisions.purge_revisions(entry_schema(socket), socket.assigns.entry_id, socket.assigns.current_user)
 
     send(self(), {:toast, gettext("Purged %{count} revisions", %{count: count})})
     {:noreply, load_revisions(socket)}
   end
 
   def handle_event("delete_revision", %{"value" => revision}, socket) do
-    case Brando.Revisions.delete_revision(
+    case Revisions.delete_revision(
            entry_schema(socket),
            socket.assigns.entry_id,
            revision,
@@ -508,31 +486,23 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   end
 
   def handle_event("select_revision", %{"revision" => revision_number}, socket) do
-    case Brando.Revisions.get_revision(
+    case Revisions.get_revision(
            socket.assigns.entry_type,
            socket.assigns.entry_id,
            revision_number
          ) do
-      {:ok, {_revision, {_revision_id, decoded_entry}}} ->
-        # A colour stored before values were checked would refuse the save:
-        # it comes back empty, as when the revision is activated.
-        {decoded_entry, cleared} = Brando.Color.clear_invalid(decoded_entry)
-        socket = socket |> warn_cleared_colors(cleared) |> warn_not_restored(not_restored(socket, decoded_entry))
-
-        # The revision becomes unsaved changes to the entry as it is now,
-        # this editor's alone: its blocks leave the entry's edit session
-        # until it is saved.
-        send_update(BrandoAdmin.Components.Form,
-          id: socket.assigns.form_id,
-          action: :load_working_copy,
-          revision: revision_number,
-          revision_entry: decoded_entry
-        )
-
+      {:ok, {%{revision: number}, {_revision_id, document}}} ->
+        {document, _cleared} = Brando.Color.clear_invalid(document)
+        %{form_id: form, form: %{source: %{data: entry}}, current_user: user, form_blueprint: blueprint} = socket.assigns
+        params = Revisions.restore_params(document, entry, user, blueprint)
+        copy = %{id: Ecto.UUID.generate(), revision: number}
+        # What it replaces of the unsaved work in the entry is what there is as it opens
+        note = fn -> SharedText.note_copy(form, copy.id, document, params) end
+        send_update(BrandoAdmin.Components.Form, id: form, event: "open_copy", copy: copy, note: note)
         {:noreply, socket}
 
       {:error, {:revision, reason}} ->
-        {:noreply, alert_error(socket, Brando.Revisions.unreadable_message(reason))}
+        {:noreply, alert_error(socket, Revisions.unreadable_message(reason))}
 
       :error ->
         {:noreply, alert_error(socket, gettext("This revision no longer exists."))}
@@ -542,37 +512,37 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   def handle_event("activate_revision", %{"value" => revision_number}, socket) do
     # `set_entry_to_revision/5` restores these colours empty, and what is
     # locked for the user not at all
-    {cleared, locked} = left_out(socket, document(socket, revision_number))
+    left_out = left_out(socket, document(socket, revision_number))
 
     case restore(socket, revision_number) do
       {:ok, new_entry} ->
-        SharedText.copy_over(socket.assigns.form_id)
-
-        send_update(BrandoAdmin.Components.Form,
-          id: socket.assigns.form_id,
-          action: :update_entry_hard_reset,
-          updated_entry: new_entry
-        )
-
         send(self(), {:toast, gettext("Revision activated")})
+        socket = tell_left_out(socket, entry_schema(socket), left_out)
+        {:noreply, socket |> show_activated(new_entry) |> load_revisions() |> load_activity()}
 
-        {:noreply,
-         socket
-         |> warn_cleared_colors(cleared)
-         |> warn_not_restored(locked)
-         |> load_revisions()
-         |> load_activity()}
+      {:error, :copy_over} ->
+        send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "copy_over")
+        {:noreply, socket}
 
       {:error, reason} ->
-        if reason == :copy_over,
-          do: send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "copy_over")
-
         {:noreply, alert_error(socket, activation_error(socket, reason))}
     end
   end
 
-  # The form's fields the entry got after the revision was stored, in words
-  defp older_than(%schema{} = document, blueprint) do
+  # The copy it was activated from is over, and its page goes to the entry. What was
+  # typed there is discarded, as its editor was told.
+  defp show_activated(%{assigns: %{copy: %{}, form_id: form}} = socket, _entry) do
+    SharedText.copy_over(form)
+    push_navigate(socket, to: WorkingCopy.path())
+  end
+
+  defp show_activated(%{assigns: %{form_id: form}} = socket, entry) do
+    send_update(BrandoAdmin.Components.Form, id: form, action: :update_entry_hard_reset, updated_entry: entry)
+    socket
+  end
+
+  @doc "The form's fields the entry got after the revision `document` was stored, in words. Nil when it has them all."
+  def older_than(%schema{} = document, blueprint) do
     unsaid = document |> EntryDocument.unsaid() |> MapSet.new(&to_string/1)
     fields = for name <- Drafts.input_names(blueprint), key <- [name, name <> "_id"], key in unsaid, uniq: true, do: name
     blocks = for %{name: name} <- blueprint.blocks, "entry_#{name}" in unsaid, do: to_string(name)
@@ -583,7 +553,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   # editor's save, a release apply moving values in the entry's blocks). The
   # restore is one transaction: nothing was written
   defp restore(socket, revision_number) do
-    Brando.Revisions.set_entry_to_revision(
+    Revisions.set_entry_to_revision(
       entry_schema(socket),
       socket.assigns.entry_id,
       revision_number,
@@ -628,12 +598,6 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
         "Another change to the same content was saved at the same moment, and the revision was not activated. Activate it again."
       )
 
-  defp activation_error(_socket, :copy_over),
-    do:
-      gettext(
-        "This working copy has been saved, or a revision was activated from it, in another tab. Nothing was changed now, and the form shows the entry as it is."
-      )
-
   defp activation_error(_socket, :content_replaced),
     do:
       gettext(
@@ -650,7 +614,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
       )
 
   defp activation_error(_socket, {:revision, reason}) when reason != :not_found,
-    do: Brando.Revisions.unreadable_message(reason)
+    do: Revisions.unreadable_message(reason)
 
   defp activation_error(_socket, _reason), do: gettext("The revision could not be activated.")
 
@@ -664,7 +628,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     offset = length(loaded_revisions)
 
     {:ok, revisions} =
-      Brando.Revisions.list_revision_metadata(entry_type, entry_id,
+      Revisions.list_revision_metadata(entry_type, entry_id,
         limit: @page_size + 1,
         offset: offset
       )
@@ -750,12 +714,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
               type="button"
               id={"#{@id}-#{event.id}-revision"}
               class="activity-revision"
+              data-collect-entry="revision"
               phx-hook="Brando.ConfirmClick"
-              phx-confirm-click-message={
-                gettext("Load revision %{revision} into the editor? Unsaved editor changes will be replaced.",
-                  revision: event.revision
-                )
-              }
+              {preview_confirmation(%{revision: event.revision}, @schema_version)}
               phx-confirm-click={JS.push("select_revision", value: %{revision: event.revision}, target: @myself)}
             >
               {gettext("Revision #%{revision}", revision: event.revision)}
@@ -794,7 +755,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   end
 
   defp update_protection(socket, revision, protect?) do
-    case Brando.Revisions.protect_revision(
+    case Revisions.protect_revision(
            entry_schema(socket),
            socket.assigns.entry_id,
            revision,
@@ -814,37 +775,37 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   defp creator_name(%{creator: %{name: nil}}), do: gettext("Unknown user")
   defp creator_name(%{creator: %{name: name}}), do: name
 
-  defp preview_confirmation(revision, current_schema_version) do
-    confirmation =
-      gettext(
-        "Load revision %{revision} into the editor? Unsaved editor changes will be replaced.",
-        %{revision: revision.revision}
-      )
+  defp preview_confirmation(%{revision: number} = revision, current_schema_version) do
+    outdated? = Map.get(revision, :schema_version, current_schema_version) != current_schema_version
 
-    if revision.schema_version == current_schema_version do
-      confirmation
-    else
-      confirmation <>
-        " " <>
-        gettext("Its schema version differs from the current schema, so some fields may not load correctly.")
-    end
+    %{
+      "phx-confirm-click-title": gettext("Open revision %{revision} as a working copy?", revision: number),
+      "phx-confirm-click-message":
+        sentences([
+          gettext("What is unsaved in the entry stays there until the working copy is saved."),
+          outdated? &&
+            gettext("Its schema version differs from the current schema, so some fields may not load correctly.")
+        ]),
+      "phx-confirm-click-confirm": gettext("Open working copy")
+    }
   end
 
-  defp activation_confirmation(revision, current_schema_version) do
-    confirmation =
-      gettext(
-        "Activate revision %{revision}? This immediately replaces the saved entry.",
-        %{revision: revision.revision}
-      )
-
-    if revision.schema_version == current_schema_version do
-      confirmation
-    else
-      confirmation <>
-        " " <>
-        gettext("Its schema version differs from the current schema, so some fields may not restore correctly.")
-    end
+  defp activation_confirmation(revision, current_schema_version, copy_changed?) do
+    %{
+      "phx-confirm-click-title": gettext("Activate revision %{revision}?", revision: revision.revision),
+      "phx-confirm-click-message":
+        sentences([
+          gettext("This immediately replaces the saved entry."),
+          copy_changed? && gettext("What you have changed in this working copy is discarded."),
+          revision.schema_version != current_schema_version &&
+            gettext("Its schema version differs from the current schema, so some fields may not restore correctly.")
+        ]),
+      "phx-confirm-click-confirm": gettext("Activate revision"),
+      "phx-confirm-click-destructive": copy_changed?
+    }
   end
+
+  defp sentences(sentences), do: sentences |> Enum.filter(& &1) |> Enum.join(" ")
 
   defp schedule_error(:invalid_publish_at), do: gettext("Choose a valid publishing date and time.")
 
@@ -855,11 +816,11 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     do: gettext("The active revision cannot be scheduled.")
 
   defp schedule_error(:revision_not_found), do: gettext("This revision no longer exists.")
-  defp schedule_error({:revision, reason}), do: Brando.Revisions.unreadable_message(reason)
+  defp schedule_error({:revision, reason}), do: Revisions.unreadable_message(reason)
   defp schedule_error(_reason), do: gettext("Scheduled publishing could not be updated.")
 
   defp document(socket, revision_number) do
-    case Brando.Revisions.get_document(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
+    case Revisions.get_document(socket.assigns.entry_type, socket.assigns.entry_id, revision_number) do
       {:ok, {_revision, document}} -> document
       _ -> nil
     end
@@ -873,7 +834,11 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   end
 
   defp not_restored(%{assigns: %{current_user: user, form_blueprint: form}}, document),
-    do: Brando.Revisions.not_restored(document, user, form)
+    do: Revisions.not_restored(document, user, form)
+
+  @doc "Tells the editor what a revision has that isn't shown, or restored: colours that are none, and what is locked for them."
+  def tell_left_out(socket, schema, {cleared, locked}),
+    do: socket |> warn_cleared_colors(cleared) |> warn_not_restored(schema, locked)
 
   defp warn_cleared_colors(socket, []), do: socket
 
@@ -890,14 +855,14 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
     })
   end
 
-  defp warn_not_restored(socket, []), do: socket
+  defp warn_not_restored(socket, _schema, []), do: socket
 
-  defp warn_not_restored(socket, fields) do
+  defp warn_not_restored(socket, schema, fields) do
     push_event(socket, "b:alert", %{
       title: gettext("Not everything was restored"),
       message:
         gettext("Only a superuser can restore what is locked for you: %{fields}.",
-          fields: Events.names_phrase(entry_schema(socket), fields)
+          fields: Events.names_phrase(schema, fields)
         ),
       type: "warning"
     })

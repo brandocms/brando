@@ -76,6 +76,15 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     focusedEl = null
     blurred = null
   }
+  // The page is left for another in the same window. A working copy has the blocks of its
+  // entry, and nothing that was typed in those is for it, whenever their hooks are
+  // destroyed.
+  const mountedIn = new WeakMap()
+  let page = {}
+  const turned = () => {
+    clear()
+    page = {}
+  }
   // The element with the focus, as focus events last said, and the one
   // that last lost it: a browser takes the focus from an element as it
   // takes the element out of the page, or does not, and sends no focusout.
@@ -219,7 +228,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
   // attribute is its value, so only a render tells) and what this editor
   // typed.
   const went = (blockEl, uid) => {
-    if (!uid) return
+    if (!uid || (mountedIn.get(blockEl) ?? page) !== page) return
     const inputs = ownInputs(blockEl)
       .filter(input => textInput(input) && now() - (lastInput.get(input) || -Infinity) < PENDING_INPUT_MS)
       .map(input => ({
@@ -240,6 +249,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
   // render shows what the server had before it, and sent (an `input` event,
   // as typing sends it).
   const came = (blockEl, uid) => {
+    mountedIn.set(blockEl, page)
     const carry = uid && carried.get(uid)
     if (!carry) return
     forget(uid)
@@ -276,5 +286,5 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
     blurred = { el: new WeakRef(el), at: now() }
   }
 
-  return { typed, pushed, offline, recovered, releaseRichChange, patching, keepsRichText, left, went, came, focused, unfocused, clear }
+  return { typed, pushed, offline, recovered, releaseRichChange, patching, keepsRichText, left, went, came, turned, focused, unfocused, clear }
 }

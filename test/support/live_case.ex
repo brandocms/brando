@@ -44,7 +44,13 @@ defmodule Brando.LiveCase do
 
   use ExUnit.CaseTemplate
 
+  import Phoenix.ConnTest, only: [get: 2]
+
   alias Brando.Test.AdminPage
+
+  require Phoenix.LiveViewTest
+
+  @endpoint BrandoIntegrationWeb.Endpoint
 
   using do
     quote do
@@ -262,7 +268,7 @@ defmodule Brando.LiveCase do
         is_pid(watcher),
         {:dictionary, dictionary} <- [Process.info(watcher, :dictionary)],
         match?({Brando.EditSession, _init, _arity}, dictionary[:"$initial_call"]),
-        match?(%{clients: clients, grace_ms: 0} when map_size(clients) == 1, :sys.get_state(watcher)),
+        match?(%{clients: %{^pid => _} = clients, grace_ms: 0} when map_size(clients) == 1, :sys.get_state(watcher)),
         do: watcher
   end
 
@@ -538,9 +544,11 @@ defmodule Brando.LiveCase do
     # A macro, not a function: `Phoenix.LiveViewTest.live/2` is itself a macro
     # that reads `@endpoint` from the calling module.
     quote do
-      {:ok, view, _html} = Phoenix.LiveViewTest.live(unquote(conn), unquote(path))
+      {conn, path, form_id} = {unquote(conn), unquote(path), unquote(form_id)}
+      {:ok, view, _html} = Phoenix.LiveViewTest.live(conn, path)
+      Process.put({Brando.LiveCase, :page, view.pid}, {conn, form_id, path})
       Phoenix.LiveViewTest.render_async(view, 5_000)
-      {view, Brando.Test.await_selector(view, "##{unquote(form_id)}_form input")}
+      {view, Brando.Test.await_selector(view, "##{form_id}_form input")}
     end
   end
 
@@ -556,6 +564,62 @@ defmodule Brando.LiveCase do
       []
     end
   end
+
+  @doc """
+  Opens `revision`, by its number, from the revisions drawer of a `live_form/3`. Gives
+  the view of its working copy, which is a page of its own. An entry is stored as a
+  revision first.
+  """
+  def open_revision(view, %_{} = entry) do
+    user = :sys.get_state(view.pid).socket.assigns.current_user
+    {:ok, revision} = Brando.Revisions.create_revision(entry, user, false)
+    open_revision(view, revision.revision)
+  end
+
+  def open_revision(view, number) do
+    in_drawer(view, "select_revision", %{"revision" => number})
+    led_on(view)
+  end
+
+  @doc """
+  Follows `view` to where the server leads its page. The page is asked for what it holds
+  first, and says `typed`.
+  """
+  def led_on(view, typed \\ []) do
+    {_conn, form_id, _path} = page(view)
+    Phoenix.LiveViewTest.assert_push_event(view, "b:recovery", %{release: true}, 5_000)
+    hand_typing(view, form_id, typed)
+    follow(view)
+  end
+
+  @doc "Pushes an event to the revisions drawer of a `live_form/3`."
+  def in_drawer(view, event, params) do
+    {_conn, form_id, _path} = page(view)
+    drawer = Phoenix.LiveViewTest.with_target(view, cid_of(view, "##{form_id}-revisions-drawer-tab-activity"))
+    Phoenix.LiveViewTest.render_hook(drawer, event, params)
+  end
+
+  @doc "The view of the page that a `live_form/3` navigates to, with the same form."
+  def follow(view) do
+    {conn, form_id, _path} = page(view)
+    {path, _flash} = Phoenix.LiveViewTest.assert_redirect(view, 5_000)
+    {view, _html} = conn |> next_mount() |> live_form(path, form_id)
+    settle(view)
+    view
+  end
+
+  @doc "The address that `view` was opened at, by `live_form/3` or a navigation."
+  def opened_at(view), do: view |> page() |> elem(2)
+
+  # A browser tab counts its mounts (`BrandoAdmin.LiveView.Form.Tabs`)
+  defp next_mount(%{private: %{live_view_connect_params: %{"brando_tab_seq" => _} = params}} = conn) do
+    seq = System.unique_integer([:monotonic, :positive])
+    Phoenix.LiveViewTest.put_connect_params(conn, %{params | "brando_tab_seq" => seq})
+  end
+
+  defp next_mount(conn), do: conn
+
+  defp page(view), do: Process.get({__MODULE__, :page, view.pid}) || raise("not a live_form/3")
 
   @doc """
   Events a hook pushes to a component (`pushEventTo`) have no element a test
@@ -700,6 +764,7 @@ defmodule Brando.LiveCase do
       keys}}`, the rows that the value has positions of;
     * `:follows` — the slugs the page made from it, by name;
     * `:was` — what the page showed in it before that, when it says so;
+    * `:pushed` — what it has sent from it since without an answer, `{stamp, value}` each;
     * `:stamp` — `"stream:sequence"`, for one that may have arrived before.
   """
   def typed_input(name, value, opts \\ []) do
@@ -717,6 +782,7 @@ defmodule Brando.LiveCase do
       "rows" => opts[:rows] || [],
       "follows" => opts[:follows] || %{},
       "was" => opts[:was],
+      "pushed" => for({stamp, value} <- opts[:pushed] || [], do: [stamp, value]),
       "stamp" => opts[:stamp] || "#{Ecto.UUID.generate()}:#{System.unique_integer([:positive, :monotonic])}",
       "key" => "#{form}:#{name}:#{inspect(opts[:rows])}"
     })
@@ -772,16 +838,27 @@ defmodule Brando.LiveCase do
   end
 
   @doc """
-  Has the form of `view` store no drafts, as that of an entry whose key isn't a
+  The pages that `fun` opens store no drafts, as those of an entry whose key isn't a
   number, or on a site without an environment.
   """
-  def stores_nothing(view) do
-    :sys.replace_state(view.pid, fn state ->
-      Process.put({BrandoAdmin.Components.Form.SharedText, :content, Brando.Drafts.scope()}, :error)
-      state
-    end)
+  def storing_nothing(fun) do
+    {test, handler, scope} = {self(), make_ref(), Brando.Drafts.scope()}
 
-    view
+    :telemetry.attach(
+      handler,
+      [:phoenix, :live_view, :mount, :start],
+      fn _event, _took, _view, _config ->
+        if test in Process.get(:"$callers", []),
+          do: Process.put({BrandoAdmin.Components.Form.SharedText, :content, scope}, :error)
+      end,
+      nil
+    )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(handler)
+    end
   end
 
   @doc """

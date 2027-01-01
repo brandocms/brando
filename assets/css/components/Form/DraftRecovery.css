@@ -469,6 +469,9 @@
     height: 16px;
   }
 
+  .draft-error + .draft-content-preview {
+    margin-top: 20px;
+  }
   .draft-error, .draft-block-issue {
     margin-top: 20px;
     padding: 16px 18px;

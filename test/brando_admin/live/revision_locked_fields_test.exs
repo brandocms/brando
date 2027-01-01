@@ -188,33 +188,6 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
         assert (view |> render() |> form_params(@form))["article"]["year"] == "2024"
       end
 
-      test "a recovered working copy renders them as the revision has them",
-           %{article: article, superuser: superuser} do
-        number = revision_with_changed_values(article, superuser)
-        {_number, revision_entry} = snapshot(article)
-        view = open(editor(unquote(mode)), article, "locked")
-
-        Phoenix.LiveView.send_update(view.pid, Form,
-          id: "article_form",
-          action: :load_working_copy,
-          revision: number,
-          revision_entry: revision_entry
-        )
-
-        render(view)
-        capture(view, %{})
-
-        # A copy stored before this rule still holds what the browser sent
-        copy = latest_copy(article)
-        main = Map.merge(copy.payload["main"], %{"subtitle" => "Crafted", "year" => 1999})
-        copy |> Ecto.Changeset.change(payload: %{copy.payload | "main" => main}) |> Repo.update!()
-
-        restore_latest_copy(view, article)
-
-        rendered = view |> render() |> form_params(@form)
-        assert {rendered["article"]["subtitle"], rendered["article"]["year"]} == {"Stored", "2020"}
-      end
-
       test "a revision stored after a recovery copy holds the saved values", %{article: article} do
         view = open(editor(unquote(mode)), article, "locked")
 
@@ -230,16 +203,7 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
       test "a working copy of a revision that holds other values saves the rest",
            %{article: article, superuser: superuser} do
         number = revision_with_changed_values(article, superuser)
-        {_number, revision_entry} = snapshot(%{article | id: article.id})
-        view = open(editor(unquote(mode)), article, "locked")
-
-        Phoenix.LiveView.send_update(view.pid, Form,
-          id: "article_form",
-          action: :load_working_copy,
-          revision: number,
-          revision_entry: revision_entry
-        )
-
+        view = editor(unquote(mode)) |> open(article, "locked") |> open_revision(number)
         assert source_field(view, :title) == "Revised"
         save(view, %{"subtitle" => "Crafted"})
 
@@ -248,23 +212,21 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
         assert {saved.subtitle, saved.year} == {"Stored", 2020}
       end
 
-      test "a recovered working copy holds them too", %{article: article, superuser: superuser} do
+      test "a working copy that is opened again from what was typed in it holds them too",
+           %{article: article, superuser: superuser} do
         number = revision_with_changed_values(article, superuser)
-        {_number, revision_entry} = snapshot(article)
-        view = open(editor(unquote(mode)), article, "locked")
+        editor = editor(unquote(mode))
+        view = editor |> open(article, "locked") |> open_revision(number)
+        typed = %{"title" => "Typed", "subtitle" => "Crafted", "year" => "1999"}
+        params = view |> render() |> form_params(@form) |> update_in(["article"], &Map.merge(&1, typed))
+        view |> element(@form) |> render_change(Map.put(params, "_target", ["article", "title"]))
+        assert [_draft] = Brando.Test.EditSessionFlushes.drafts(editor)
+        copy = form_assigns(view).copy
+        kill_live(view)
 
-        Phoenix.LiveView.send_update(view.pid, Form,
-          id: "article_form",
-          action: :load_working_copy,
-          revision: number,
-          revision_entry: revision_entry
-        )
-
-        render(view)
-        capture(view, %{"subtitle" => "Crafted", "year" => "1999"})
-        restore_latest_copy(view, article)
-
-        assert source_field(view, :title) == "Revised"
+        view = open(editor, article, "locked?revision=#{number}&copy=#{copy.id}")
+        assert form_assigns(view).copy == copy
+        assert source_field(view, :title) == "Typed"
         assert {source_field(view, :subtitle), source_field(view, :year)} == {"Stored", 2020}
       end
 

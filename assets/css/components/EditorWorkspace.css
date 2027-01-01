@@ -64,7 +64,7 @@
   .revisions-footer { margin-top: 16px; }
   .current-schema-version { color: var(--workspace-muted); font-size: var(--brando-text-sm); }
   .current-schema-version .version { font-family: var(--brando-font-mono); color: var(--workspace-ink); }
-  .revision-preview-notice, .revisions-empty {
+  .revisions-empty {
     background: var(--brando-surface-tint);
     border-radius: var(--brando-radius-md);
     color: var(--workspace-ink);

@@ -170,9 +170,8 @@ defmodule BrandoAdmin.SharedTextTest do
     await(fn -> Repo.get_by(Brando.Revisions.Revision, entry_id: page.id, entry_type: to_string(Page)) != nil end)
     assert %{ok: true} = text(b, insert(initial, "Shared "))
     await(fn -> shown(a) == "Shared Om oss" end)
-    drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-    a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
-    await(fn -> shown(a) == "Om oss" end)
+    a = open_revision(a, 0)
+    assert shown(a) == "Om oss"
     refute has_element?(a, "[data-text-session]")
     assert %{error: true} = text(a, insert(initial, "Wrong "))
     assert shown(b) == "Shared Om oss"
@@ -184,9 +183,8 @@ defmodule BrandoAdmin.SharedTextTest do
     initial = text(b, %{bind: true})
     assert %{ok: true} = text(b, insert(initial, "Earlier "))
     await(fn -> shown(a) == "Earlier Om oss" end)
-    drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-    a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
-    await(fn -> shown(a) == "Om oss" end)
+    a = open_revision(a, 0)
+    assert shown(a) == "Om oss"
     task = pause_after_save(a, "page")
     assert_receive {:written, %{title: "Om oss"}}, 5_000
     assert %{ok: true} = text(b, insert(text(b, %{bind: true}), "Later "))
@@ -427,7 +425,7 @@ defmodule BrandoAdmin.SharedTextTest do
     field = text(view, %{bind: true}, path)
     store_note_revision(view, note)
     assert %{ok: true} = text(view, insert(field, "Discard "), path)
-    select_note_revision(view)
+    view = select_note_revision(view)
     params = form_params(render(view), "#note_form_form")
     type_and_save(view, params, path, "")
     refute has_element?(view, "[data-text-session]")
@@ -457,9 +455,9 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp select_note_revision(view) do
-    drawer = cid_of(view, "#note_form-revisions-drawer-tab-activity")
-    view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
+    view = open_revision(view, 0)
     refute has_element?(view, "[data-text-session]")
+    view
   end
 
   test "a row edit accepted while saving remains in both forms for the next save", c do
@@ -1548,7 +1546,7 @@ defmodule BrandoAdmin.SharedTextTest do
     {older, versions, seen} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
     assert older.subtitle == "<p>Stored earlier</p>"
 
-    select_note_revision(a)
+    a = select_note_revision(a)
     type_and_save(a, form_params(render(a), "#note_form_form"), path, restored)
     assert Repo.reload!(note).subtitle == restored
     assert %{unsupported: _, value: ^restored} = text(a, %{bind: true}, path)

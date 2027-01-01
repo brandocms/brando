@@ -683,17 +683,17 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def register(socket, address), do: with({key, _spec, _leaf, _held} <- held(socket, address), do: key)
 
   @doc "`SharedText.changed_since/3` for a row's input. What was typed in a row that is gone has a place of its own."
-  def changed_since(socket, address, was) do
+  def changed_since(socket, address, shown) do
     with {{:leaf, list, row, _name}, spec, leaf, held} <- held(socket, address) do
       if Recovery.shown?(context(socket), list, row),
-        do: Entry.changed_since(held, user_id(socket), was, &same?(spec, leaf, held, &1))
+        do: Entry.changed_since(held, user_id(socket), shown, &same?(spec, leaf, held, &1))
     end
   end
 
   @doc "The same for `part` of that, which is all that the input shows."
-  def changed_since(socket, address, part, was) do
+  def changed_since(socket, address, part, shown) do
     with {_key, _spec, _leaf, held} <- held(socket, address),
-         {:by, author, _value} <- Entry.changed_since(held, user_id(socket), was, &TypedInput.shows?(part, &1)),
+         {:by, author, _value} <- Entry.changed_since(held, user_id(socket), shown, &TypedInput.shows?(part, &1)),
          do: {:by, author, part}
   end
 

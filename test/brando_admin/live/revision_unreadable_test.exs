@@ -52,7 +52,7 @@ defmodule BrandoAdmin.RevisionUnreadableTest do
     assert message =~ "Language: is invalid"
     assert Repo.get!(Page, c.page.id).title == "Now"
 
-    render_hook(drawer, "select_revision", %{"revision" => "2"})
+    view = open_revision(view, 2)
     assert has_element?(view, "input[name='page[title]'][value='Then']")
     assert has_element?(view, ".field-error", "is invalid")
   end

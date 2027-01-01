@@ -104,7 +104,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
 
   defp asked_of(socket, edits) do
     for %{address: [first | _] = address} = edit <- edits,
-        first not in ["blocks", "working_copy"],
+        first != "blocks",
         first != "rows" or (match?(["rows", "leaf" | _], address) and EntryRows.register(socket, address) != nil),
         do: {edit, if(first == "rows", do: EntryRows, else: SharedText)}
   end

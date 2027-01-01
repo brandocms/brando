@@ -109,12 +109,6 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
     for event <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(event)
   end
 
-  defp load_working_copy(view, number) do
-    view
-    |> with_target(cid_of(view, "#article_form-revisions-drawer"))
-    |> render_hook("select_revision", %{"revision" => number})
-  end
-
   defp save(view) do
     view |> form(@form) |> render_submit()
     assert_push_event(view, "b:submit", %{})
@@ -289,7 +283,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
         before = items(article)
         number = article |> changed(c.superuser) |> revision(c.superuser)
         view = open(c.editor, article)
-        load_working_copy(view, number)
+        view = open_revision(view, number)
         assert not_restored(view) == ["items → cover", "items → link", "items → uid", "quotes → credit"]
 
         params = (view |> render() |> form_params(@form))["article"]
@@ -315,7 +309,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
               do: type(theirs, path, "By a superuser")
 
           await(fn -> shown(mine, ["items", "0", "label"]) == "By a superuser" end)
-          load_working_copy(mine, number)
+          mine = open_revision(mine, number)
           await(fn -> shown(mine, ["items", "0", "label"]) == "A then" end)
           assert shown(mine, ["items", "0", "link"]) == "https://a.example"
 
@@ -346,7 +340,7 @@ defmodule BrandoAdmin.RevisionLockedRowsTest do
         theirs = open(c.superuser, article, "superuser_rows")
         for key <- ["label", "link"], do: type(theirs, ["items", "0", key], "By a superuser")
         await(fn -> shown(mine, ["items", "0", "label"]) == "By a superuser" end)
-        load_working_copy(mine, number)
+        mine = open_revision(mine, number)
         await(fn -> shown(mine, ["items", "0", "label"]) == "A then" end)
         save(mine)
         assert [{"A then", "https://then.example", _, _}, _] = items(article)

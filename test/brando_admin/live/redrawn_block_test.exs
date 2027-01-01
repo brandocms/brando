@@ -4,14 +4,20 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   # field has the text, and the block would show what was there before.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0]
+  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
   import Brando.TwoArticleEditors
-  import Phoenix.LiveViewTest, only: [render: 1]
+  import Phoenix.LiveViewTest, only: [has_element?: 2, render: 1]
 
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
 
+  @updated [:phoenix, :live_component, :update, :stop]
+
   setup :two_editors
+
+  setup do
+    on_exit(fn -> for %{id: {__MODULE__, _} = id} <- :telemetry.list_handlers(@updated), do: :telemetry.detach(id) end)
+  end
 
   @item_text ["child_block", "refs", "0", "data", "data", "text"]
 
@@ -48,48 +54,106 @@ defmodule BrandoAdmin.RedrawnBlockTest do
     for view <- [c.b, c.a], do: await(fn -> shown_row(view, "left") == [{"x", "<p>x</p>"}, {"y", "<p>Typed</p>"}] end)
   end
 
-  # After an activated revision the form has no block fields for a moment. On a slow
-  # line the page has yet to say that they are gone when they are drawn again.
-  test "typing that crosses the start of a new block field stays on the screen", c do
-    [value, cid] =
-      for f <- [&typed(&1, &2, text_path(), "<p>Typed</p>"), &cid_of/2], do: f.(c.a, "#entry_block_form-two")
+  # Each row takes its form in an update of its own. Drawn in both, the block is left as an
+  # empty box, and LiveViewTest raises.
+  for {from, old, to} <- [{"left", 0, "right"}, {"right", 0, "left"}] do
+    test "a block goes back to the row that an activated revision has it in, from #{to} to #{from}", c do
+      c = two_rows(c)
+      number = revision!(c.article, c.ann)
+      [{uid, text} | _] = shown_row(c.a, unquote(from))
+      drag(c.b, uid, {unquote(from), unquote(old)}, {unquote(to), 0})
+      save(c.b)
+      for view <- [c.a, c.b], do: await(fn -> {uid, text} in shown_row(view, unquote(to)) end)
 
-    keystroke = %Phoenix.Socket.Message{
-      topic: "lv:" <> c.a.id,
-      event: "event",
-      payload: %{"type" => "form", "event" => "validate_block", "value" => value, "cid" => cid}
-    }
+      drawer(c.a, "activate_revision", %{"value" => number})
+      for view <- [c.a, c.b], do: await(fn -> {uid, text} in shown_row(view, unquote(from)) end)
+      for view <- [c.a, c.b], do: refute(List.keymember?(shown_row(view, unquote(to)), uid, 0))
+      blocks(c.a, event: "delete_block", uid: uid)
+      for view <- [c.a, c.b], do: await(fn -> not List.keymember?(shown_row(view, unquote(from)), uid, 0) end)
+    end
+  end
 
-    when_starting_over(c.a, fn ->
-      update_form(c.a, event: "set_block_map")
-      send(self(), keystroke)
-    end)
+  test "a row that an activated revision brings back has the block that another row had meanwhile", c do
+    c = two_rows(c)
+    number = revision!(c.article, c.ann)
+    drag(c.b, "x", {"left", 0}, {"right", 0})
+    blocks(c.b, event: "delete_block", uid: "left")
+    await(fn -> not has_element?(c.b, "#entry_block_form-left") end)
+    save(c.b)
+    for view <- [c.a, c.b], do: await(fn -> shown_row(view, "right") == [{"x", "<p>x</p>"}, {"z", "<p>z</p>"}] end)
 
+    drawer(c.a, "activate_revision", %{"value" => number})
+    rows = {[{"x", "<p>x</p>"}, {"y", "<p>y</p>"}], [{"z", "<p>z</p>"}]}
+    for view <- [c.a, c.b], do: await(fn -> {shown_row(view, "left"), shown_row(view, "right")} == rows end)
+  end
+
+  # A revision that is activated, or the site's own code, gives the form the entry again,
+  # and its block fields start over on other rows. What its editor types comes before that
+  # or after it.
+  for given <- [:activated, :updated], comes <- [:before, :after] do
+    test "typing that crosses the start of a block field on other rows stays on the screen, #{given}, #{comes}", c do
+      number = revision!(c.article, c.ann)
+      for uid <- ~w(one two), do: type(c.b, uid, "<p>Since</p>")
+      # The keystroke posts it too, as the page has it
+      describe(c.b, "two", "Since")
+      type_title(c.b, "Since")
+      save(c.b)
+      await(fn -> shown_text(c.a, "two") == "<p>Since</p>" end)
+      settle(c.a)
+      keystrokes = [keystroke(c.a), keystroke(c.a, "#article_form_form", "validate", ~w(article title), "Typed")]
+
+      {component, event} =
+        if unquote(comes) == :after,
+          do: {BlockField, :start_over},
+          else: {Form, if(unquote(given) == :activated, do: :update_entry_hard_reset, else: :update_entry)}
+
+      at_update(c.a, component, event, fn -> Enum.each(keystrokes, &send(self(), &1)) end)
+
+      if unquote(given) == :activated,
+        do: drawer(c.a, "activate_revision", %{"value" => number}),
+        else: update_form(c.a, action: :update_entry, updated_entry: entry(c.a))
+
+      {one, about} = if unquote(given) == :activated, do: {"<p>one</p>", ""}, else: {"<p>Since</p>", "Since"}
+      shown = &{title(&1), shown_text(&1, "one"), shown_text(&1, "two"), description(&1, "two") || ""}
+      for view <- [c.b, c.a], do: await(fn -> shown.(view) == {"Typed", one, "<p>Typed</p>", about} end)
+
+      # It goes on from there
+      type(c.a, "one", "<p>And on</p>")
+      for view <- [c.b, c.a], do: await(fn -> shown_text(view, "one") == "<p>And on</p>" end)
+    end
+  end
+
+  defp keystroke(view), do: keystroke(view, "#entry_block_form-two", "validate_block", text_path(), "<p>Typed</p>")
+
+  defp keystroke(view, form, event, path, text) do
+    payload = %{"type" => "form", "event" => event, "value" => typed(view, form, path, text), "cid" => cid_of(view, form)}
+    %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", payload: payload}
+  end
+
+  defp entry(view) do
     test = self()
-    in_form(c.a, &tap(&1, fn %{entry: entry} -> send(test, {:entry, entry}) end))
+    in_form(view, &tap(&1, fn %{entry: entry} -> send(test, {:entry, entry}) end))
     assert_receive {:entry, entry}
-    update_form(c.a, action: :update_entry, updated_entry: entry)
-    for view <- [c.b, c.a], do: await(fn -> shown_text(view, "two") == "<p>Typed</p>" end)
+    entry
   end
 
   defp update_form(view, message), do: Phoenix.LiveView.send_update(view.pid, Form, [{:id, "article_form"} | message])
 
-  # In the page's process, once its block field has let go of its session
-  defp when_starting_over(%{pid: pid}, fun) do
-    handler = {__MODULE__, pid}
+  # In the page's process, once `component` has taken `event`. What it sent itself then
+  # comes before what `fun` sends.
+  defp at_update(%{pid: pid}, component, event, fun) do
+    handler = {__MODULE__, make_ref()}
 
     :telemetry.attach(
       handler,
-      [:phoenix, :live_component, :update, :stop],
-      fn _event, _took, %{component: component, assigns_sockets: updated}, _config ->
-        if self() == pid and component == BlockField and match?([{%{event: "remount"}, _socket}], updated) do
+      @updated,
+      fn _event, _took, %{component: updated, assigns_sockets: [{message, _socket} | _]}, _config ->
+        if self() == pid and updated == component and to_string(event) == to_string(message[:event] || message[:action]) do
           :telemetry.detach(handler)
           fun.()
         end
       end,
       nil
     )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
   end
 end

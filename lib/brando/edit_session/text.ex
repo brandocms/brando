@@ -216,6 +216,11 @@ defmodule Brando.EditSession.Text do
 
   def pending?(field), do: field.rev > 0 and field[:saved_rev] != field.rev
 
+  # In a working copy what somebody has put there is a change also where the entry has the
+  # same: the revision has something else
+  def chosen?(%{operation: %{copy?: true, author_id: author}}), do: not is_nil(author)
+  def chosen?(_field), do: false
+
   def block_values(nil, _, _), do: []
 
   def block_values(text, field, uid) do
@@ -494,7 +499,8 @@ defmodule Brando.EditSession.Text do
   end
 
   defp outside_value(field, value, earlier) when earlier == %{} do
-    if field.initial == field.value and not (field.value == value and pending?(field)), do: :take, else: :keep
+    same? = field.initial == field.value and not chosen?(field)
+    if same? and not (field.value == value and pending?(field)), do: :take, else: :keep
   end
 
   defp outside_value(field, value, earlier) do
