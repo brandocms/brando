@@ -592,14 +592,20 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   end
 
   describe "LockedFields.identify_rows/4" do
-    # Two rows are the same when they have the same in every input that some form leaves
-    # open and point at the same records. Of each case: the relation, what is stored, what
-    # the bundle has, and which of the stored ones each of those is. What is locked is
-    # another in all of them.
+    # Two rows are the same when they have the same in everything that the import writes.
+    # Of each case: the relation, what is stored, what the bundle has, and which of the
+    # stored ones each of those is. What is locked is another in all of them.
+    #
+    # Where an import writes nothing, as in the seals for anyone but a superuser, every row
+    # is the same as any other, and they go by their order. That is no mistake: a stored
+    # row then keeps all it has, so nothing can move to another. Were they new, each import
+    # would clear what the editor can't fill in again.
     for {name, relation, stored, rows, expected} <- [
           {"all locked, told by the record they point at", :people, [%{page_id: 1}, %{page_id: 2}],
            [%{page_id: 2}, %{page_id: 3}, %{page_id: 1}], [1, nil, 0]},
-          {"all locked, and nothing to tell them by", :seals, [%{}, %{}], [%{}, %{}, %{}], [0, 1, nil]},
+          {"all locked, and nothing written", :seals, [%{}, %{}], [%{}, %{}], [0, 1]},
+          {"all locked, and one taken out", :seals, [%{}, %{}], [%{}], [0]},
+          {"all locked, and one added, which is the last", :seals, [%{}, %{}], [%{}, %{}, %{}], [0, 1, nil]},
           {"a record and an input", :crew, [%{page_id: 1, role: "Cook"}, %{page_id: 2, role: "Cook"}],
            [%{page_id: 2, role: "Cook"}, %{page_id: 1, role: "Host"}, %{page_id: 1, role: "Cook"}], [1, nil, 0]},
           {"no record, and an input", :crew, [%{role: "Cook"}, %{role: "Host"}], [%{role: "Host"}, %{role: nil}],

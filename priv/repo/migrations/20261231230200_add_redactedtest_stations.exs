@@ -11,6 +11,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
       add :code, :text
       add :relay_password, :text
       add :stamps, :jsonb
+      add :links, :jsonb
     end
 
     create table(:redactedtest_doors) do

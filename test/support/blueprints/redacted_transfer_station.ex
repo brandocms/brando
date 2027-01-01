@@ -13,7 +13,9 @@ end
 
 # A content type with redacted attributes (TransferRedactedFieldsTest): its `code` and its
 # `relay_password`, which goes by its name, the `key` of its doors, the `pin` of a door's
-# hinges, which no form shows, and the `phone` of its one keeper, which is required. Its
+# hinges, which no form shows, the `secret` of its links, whose `service` is locked for
+# anyone but a superuser and whose `place` no form shows, and the `phone` of its one
+# keeper, which is required. Its
 # stamps, with a `seal` and an `ink_password`, have no id to tell them by.
 defmodule Brando.RedactedTransferTest.Station do
   @moduledoc false
@@ -55,6 +57,10 @@ defmodule Brando.RedactedTransferTest.Station do
     relation :stamps, :embeds_many,
       module: Brando.RedactedTransferTest.Stamp,
       on_replace: :delete
+
+    relation :links, :embeds_many,
+      module: Brando.RedactedTransferTest.Link,
+      on_replace: :delete
   end
 
   listings do
@@ -84,6 +90,13 @@ defmodule Brando.RedactedTransferTest.Station do
 
             input :name, :text
             input :phone, :phone
+          end
+
+          inputs_for :links do
+            cardinality :many
+
+            input :service, :text, readonly: :unless_superuser
+            input :secret, :text
           end
         end
       end
@@ -163,6 +176,27 @@ defmodule Brando.RedactedTransferTest.Keeper do
 
   relations do
     relation :station, :belongs_to, module: Brando.RedactedTransferTest.Station
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Link do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Link",
+    singular: "link",
+    plural: "links",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :service, :string
+    attribute :place, :string
+    attribute :secret, :string, redact: true
   end
 end
 

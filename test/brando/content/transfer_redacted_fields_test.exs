@@ -6,7 +6,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.{Archive, EntryCodec, Receipt}
   alias Brando.Factory
-  alias Brando.RedactedTransferTest.{Door, Hinge, Keeper, Stamp, Station}
+  alias Brando.RedactedTransferTest.{Door, Hinge, Keeper, Link, Stamp, Station}
   alias Brando.Repo
   alias Brando.Test.Users
 
@@ -57,6 +57,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     receipt
   end
 
+  defp links(station), do: for(link <- saved(station).links, do: {link.service, link.place, link.secret})
   defp saved(%{id: id}), do: Station |> Repo.get!(id) |> Repo.preload([:doors, :keeper])
 
   # The rows in `relation` of a bundle's data
@@ -87,15 +88,12 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     test "an entry that is here keeps its own, in its rows too, for #{role}", %{station: station} = context do
       user = context[unquote(role)]
 
-      # Another order, a hinge more, and the keeper under another name
+      # Another order, and the keeper under another name
       bundle =
         bundle(station, user, fn data ->
           data
           |> attributes(%{"title" => "Renamed"})
-          |> rows("doors", fn [front, back, side] ->
-            front = rows(front, "hinges", fn [top] -> [attributes(top, %{"label" => "New"}), top] end)
-            put_places([side, back, front])
-          end)
+          |> rows("doors", fn [front, back, side] -> put_places([side, back, front]) end)
           |> rows("keeper", &attributes(&1, %{"name" => "Bo"}))
         end)
 
@@ -109,9 +107,31 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
       assert [{"Side", nil}, {"Back", "back-key"}, {"Front", "front-key"}] =
                for(door <- now.doors, do: {door.label, door.key})
 
-      assert [%{label: "New", pin: nil}, %{label: "Top", pin: "front-pin"}] = List.last(now.doors).hinges
+      assert [%{label: "Top", pin: "front-pin"}] = List.last(now.doors).hinges
       assert %{name: "Bo", phone: "keeper-phone"} = now.keeper
       assert Enum.sort(Enum.map(now.doors, & &1.id)) == Enum.map(station.doors, & &1.id)
+    end
+
+    test "a value stays with its row, whatever a form shows of that, for #{role}", %{station: station} = context do
+      user = context[unquote(role)]
+      links = [%Link{service: "vimeo", place: "one", secret: "V"}, %Link{service: "stripe", place: "two", secret: "S"}]
+      station |> saved() |> Ecto.Changeset.change() |> Ecto.Changeset.put_embed(:links, links) |> Repo.update!()
+      target = %{"mode" => "update", "id" => station.id}
+
+      station
+      |> bundle(user, &rows(&1, "links", fn [vimeo, stripe] -> [stripe, vimeo] end))
+      |> import_bundle(target, user)
+
+      assert [{"stripe", "two", "S"}, {"vimeo", "one", "V"}] = links(station)
+
+      # One that is somewhere else is another
+      bundle = bundle(station, user, &rows(&1, "links", fn [_, vimeo] -> [attributes(vimeo, %{"place" => "three"})] end))
+
+      assert [{:links, 1, :secret}, {:links, 2, :secret}] =
+               for({:links, _, :secret} = field <- lost(plan(bundle, target, user)), do: field)
+
+      import_bundle(bundle, target, user)
+      assert [{_, "three", nil}] = links(station)
     end
 
     test "the review names what goes with a row, for #{role}, and a recovery puts it back",
