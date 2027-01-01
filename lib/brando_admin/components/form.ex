@@ -3788,8 +3788,7 @@ defmodule BrandoAdmin.Components.Form do
     if fields == [] do
       %{}
     else
-      version? = Translation.locked?(socket.assigns[:translation]) and is_nil(socket.assigns.copy)
-      version? = version? and EditSession.version(SharedText.session_ref(socket.assigns)) != :unset
+      version? = on_version?(socket.assigns) and EditSession.version(SharedText.session_ref(socket.assigns)) != :unset
 
       for {field, ground} <- Ground.read(save.schema, entry.id, fields, version?),
           into: %{},
