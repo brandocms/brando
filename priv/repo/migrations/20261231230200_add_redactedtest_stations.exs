@@ -2,7 +2,7 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
   use Ecto.Migration
 
   @moduledoc """
-  An entry with redacted attributes, in its rows too
+  An entry with redacted attributes, in its rows too, and one whose rows have blocks
   (`Brando.Content.TransferRedactedFieldsTest`).
   """
   def change do
@@ -29,5 +29,26 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
     end
 
     create unique_index(:redactedtest_keepers, [:station_id])
+
+    create table(:redactedtest_towers) do
+      add :title, :text
+    end
+
+    create table(:redactedtest_floors) do
+      add :tower_id, references(:redactedtest_towers, on_delete: :delete_all)
+      add :label, :text
+      add :alarm, :text
+      add :plan, :jsonb
+      add :rendered_blocks, :text
+      add :rendered_blocks_at, :utc_datetime
+    end
+
+    create table(:redactedtest_floors_blocks) do
+      add :entry_id, references(:redactedtest_floors, on_delete: :delete_all)
+      add :block_id, references(:content_blocks, on_delete: :delete_all)
+      add :sequence, :integer
+    end
+
+    create unique_index(:redactedtest_floors_blocks, [:entry_id, :block_id])
   end
 end

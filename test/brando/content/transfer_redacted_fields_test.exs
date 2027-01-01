@@ -3,12 +3,15 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   # leaves it as it is, in the entry and in its rows.
   use Brando.ConnCase, async: true
 
+  alias Brando.Content.{Block, Ref}
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.{Archive, EntryCodec, Receipt}
   alias Brando.Factory
-  alias Brando.RedactedTransferTest.{Door, Hinge, Keeper, Link, Stamp, Station}
+  alias Brando.RedactedTransferTest.{Door, Floor, Hinge, Keeper, Link, Stamp, Station, Tower}
   alias Brando.Repo
   alias Brando.Test.Users
+  alias Brando.Villain.Blocks.TextBlock
+  alias BrandoAdmin.Components.Form.LockedFields
 
   @values ~w(station-code relay-pass front-key back-key front-pin keeper-phone stamp-seal ink-pass)
 
@@ -232,6 +235,33 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     assert [%{field: "title"} | _stamps] = hd(plan.entries).changes
     assert {:ok, _} = Transfer.apply(plan, user)
     assert %{code: "another-code"} = saved(station)
+  end
+
+  # Nothing says of those that they are the stored ones
+  test "a row with blocks, or with data that says its type, is another one" do
+    text = %TextBlock{type: "text", data: %TextBlock.Data{text: "<p>One</p>"}}
+    ref = %Ref{name: "body", data: text}
+    blocks = [struct!(Floor.Blocks, block: %Block{uid: "one", type: :module, refs: [ref]})]
+
+    data = %{"type" => "text", "data" => %{"text" => "<p>One</p>"}}
+    block = %{"uid" => "new", "type" => "module", "refs" => [%{"name" => "body", "data" => data}]}
+
+    tower = %Tower{
+      floors: [
+        %Floor{id: 1, label: "One", entry_blocks: blocks},
+        %Floor{id: 2, label: "Two", entry_blocks: [], plan: text},
+        %Floor{id: 3, label: "Three", entry_blocks: []}
+      ]
+    }
+
+    rows = [
+      %{"label" => "One", "entry_blocks" => [%{"block" => block, "sequence" => 0}], "plan" => nil},
+      %{"label" => "Two", "entry_blocks" => [], "plan" => data},
+      %{"label" => "Three", "entry_blocks" => [], "plan" => nil}
+    ]
+
+    assert %{"floors" => floors} = LockedFields.identify_rows(%{"floors" => rows}, Tower, tower, true)
+    assert Enum.map(floors, & &1["id"]) == [nil, nil, 3]
   end
 
   test "a bundle can only name what the Blueprint redacts", %{station: station, superuser: user} do

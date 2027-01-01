@@ -270,6 +270,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   # The fields that the params of rows have: each with its type, or with the fields in it
   # for a gallery, a record or a list of them. The order of a list tells, and not its numbers.
+  # Data that is cast by the type it says it has can't be told from the stored one, and is
+  # another (`:anew`). So is a block, which a bundle has under a new uid.
   defp fields_in(rows, related) do
     # A record that isn't there is an empty text
     rows = Enum.filter(rows, &is_map/1)
@@ -278,10 +280,18 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
     for name <- names, key = Enum.find(keys, &(to_string(&1) == name)) do
       case row_key(related, key) != key && (related.__schema__(:association, key) || related.__schema__(:embed, key)) do
-        false -> {name, key, related.__schema__(:type, key)}
+        false -> {name, key, type_of(related, key)}
         %Ecto.Association.ManyToMany{} -> {name, key, :ids}
         inner -> {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related) |> unnumbered()}
       end
+    end
+  end
+
+  defp type_of(related, key) do
+    case related.__schema__(:type, key) do
+      {:parameterized, {PolymorphicEmbed, _}} -> :anew
+      {:array, {:parameterized, {PolymorphicEmbed, _}}} -> :anew
+      type -> type
     end
   end
 
@@ -295,13 +305,14 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   defp comparable(value, _fields, asked) when value in [nil, "", []], do: {nil, asked}
+  defp comparable(_value, :anew, asked), do: {make_ref(), asked}
   # A many-to-many has no order
   defp comparable(records, :ids, asked), do: {Enum.sort(for(record <- records, do: id_of(record))), asked}
   defp comparable(rows, fields, asked) when is_list(rows), do: Enum.map_reduce(rows, asked, &comparable(&1, fields, &2))
 
   defp comparable(%{} = row, fields, asked) do
     Enum.map_reduce(fields, asked, fn
-      {name, key, inner}, asked when is_list(inner) or inner == :ids ->
+      {name, key, inner}, asked when is_list(inner) or inner in [:ids, :anew] ->
         row |> value_in(name, key) |> comparable(inner, asked)
 
       {name, key, type}, asked ->
