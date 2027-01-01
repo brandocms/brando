@@ -1,0 +1,1 @@
+- Grabbing a row of a block's table, or a block in a row, just after another was dropped no longer drags the whole block around it.

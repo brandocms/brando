@@ -171,6 +171,12 @@ const restoreConnection = async page => {
   await syncLV(page, 30000)
 }
 
+// The keys that move the caret in a text: to the ends of its line, and of all of it. On
+// macOS, End and Home scroll the page and leave the caret where it is.
+const caretTo = process.platform === 'darwin'
+  ? { lineStart: 'Meta+ArrowLeft', lineEnd: 'Meta+ArrowRight', start: 'Meta+ArrowUp', end: 'Meta+ArrowDown' }
+  : { lineStart: 'Home', lineEnd: 'End', start: 'ControlOrMeta+Home', end: 'ControlOrMeta+End' }
+
 export async function dragAndDrop(page, dragLocator, dropLocator, targetPosition) {
   const dragBoundingBox = await dragLocator.boundingBox()
   const dropBoundingBox = await dropLocator.boundingBox()
@@ -420,6 +426,7 @@ const withRealMotion = page =>
 
 module.exports = {
   syncLV,
+  caretTo,
   withRealMotion,
   awaitFieldDebounce,
   awaitBlockDebounce: awaitFieldDebounce,
