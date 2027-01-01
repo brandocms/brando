@@ -130,9 +130,7 @@
 
 .progress-popup {
   position: fixed;
-  font-family: var(--brando-font-mono);
   font-size: var(--brando-text-sm);
-  text-transform: uppercase;
   background-color: var(--brando-ink);
   color: var(--brando-ink-inverse);
   width: 400px;

@@ -6731,8 +6731,6 @@ defmodule BrandoAdmin.Components.Form do
     mutation_type = (get_field(changeset, :id) && :update) || :create
     Tracing.set_attributes(%{"brando.mutation": mutation_type})
 
-    send(self(), {:progress_popup, "Associating block fields..."})
-
     # The blocks join the entry only here, after its changeset ran, so the
     # creator trait is asked again whether this save edited anything — before
     # rendering, which would otherwise read as an edit.
@@ -6746,11 +6744,11 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, :review_guard, nil)
     fence = Blocks.render_fence(new_changeset)
 
-    send(self(), {:progress_popup, "Rendering blocks for entry..."})
+    tell_saving()
 
     {rendered_changeset, render_failures} = render_blocks_for_save(block_map, new_changeset)
 
-    send(self(), {:progress_popup, "Saving entry..."})
+    tell_saving()
 
     socket = Translation.put_acknowledged(socket, params)
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
@@ -6862,10 +6860,8 @@ defmodule BrandoAdmin.Components.Form do
             )
   defp saved_entry_with_blocks(socket, entry, save) do
     save = record_written_rows(socket, entry, save)
-    %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
-    translated_singular = Brando.Blueprint.get_singular(schema)
+    %{schema: schema, current_user: current_user} = save
 
-    send(self(), {:progress_popup, "Entry saved."})
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saved(socket, entry)
     {socket, save} = render_failed_after_save(socket, entry, save)
 
@@ -6879,14 +6875,17 @@ defmodule BrandoAdmin.Components.Form do
     save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
     socket = remember_saved_rows(socket, entry, save)
 
-    mutation_message =
-      Brando.Gettext
-      |> Gettext.dgettext("mutations", "#{mutation_type}", singular: translated_singular)
-      |> String.capitalize()
-
-    send(self(), {:toast, mutation_message})
-
+    tell_saved(save)
     finish_save(socket, entry, baseline, save, &redirect_after_save_with_blocks(&1, entry, stale?, save))
+  end
+
+  # A form that stays open says itself that it is saved (`DraftRecovery`)
+  defp tell_saved(%{save_redirect_target: :self}), do: :ok
+
+  defp tell_saved(%{schema: schema, mutation_type: mutation_type}) do
+    singular = Brando.Blueprint.get_singular(schema)
+    message = Gettext.dgettext(Brando.Gettext, "mutations", "#{mutation_type}", singular: singular)
+    send(self(), {:toast, String.capitalize(message)})
   end
 
   # The entry saved, but a block template failed, so its stored HTML is
@@ -7065,8 +7064,6 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp refused_save_error(socket, reason) do
-    send(self(), {:progress_popup, "Saving entry failed..."})
-
     BrandoAdmin.Toast.send_to(socket.assigns.current_user, refused_save_text(reason), %{
       level: :error,
       type: :notification
@@ -7120,7 +7117,6 @@ defmodule BrandoAdmin.Components.Form do
 
   defp failed_save_with_blocks(socket, changeset, save) do
     log_rejected_save(changeset)
-    send(self(), {:progress_popup, "Saving entry failed..."})
     if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
     if FrontendEditor.frontend?(socket),
@@ -7193,8 +7189,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp saved_entry(socket, entry, save) do
     save = record_written_rows(socket, entry, save)
-    %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
-    singular = schema.__naming__().singular
+    %{schema: schema, current_user: current_user} = save
 
     Brando.Blueprint.AfterSave.run(schema, entry, save.changeset, current_user)
 
@@ -7202,8 +7197,7 @@ defmodule BrandoAdmin.Components.Form do
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     baseline = announce_save(socket, entry, save)
     socket = remember_saved_rows(socket, entry, save)
-    send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
-
+    tell_saved(save)
     finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, stale?, save))
   end
 
@@ -7602,12 +7596,15 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
+  # The box goes away a moment after it is last told (`progressPopup`, assets/src/Toast)
+  defp tell_saving, do: send(self(), {:progress_popup, gettext("Saving…")})
+
   defp collect_for_save(socket) do
     socket = if SharedText.joined?(socket), do: socket, else: join_text(socket)
     socket = collect_review_guard(socket)
     tell_transformers(socket, event: "saving")
     socket = EntryRows.use_rows(socket, for({name, _, _} <- socket.assigns.form_blueprint.transformers, do: name))
-    send(self(), {:progress_popup, "Saving..."})
+    tell_saving()
 
     socket =
       socket
@@ -8686,7 +8683,6 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, :save_mode, nil)
     require Logger
     Logger.warning("Refused a translation save that changed source-controlled content: #{inspect(paths)}")
-    send(self(), {:progress_popup, "Saving entry failed..."})
 
     send(
       self(),

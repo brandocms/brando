@@ -1086,6 +1086,16 @@ msgstr "%{name} ble endret her etter at releasen ble tatt i bruk"
 msgid "%{name} copy"
 msgstr "%{name} kopi"
 
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} created the %{type} “%{title}”"
+msgstr "%{name} opprettet %{type} «%{title}»"
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted the %{type} “%{title}”"
+msgstr "%{name} slettet %{type} «%{title}»"
+
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted this page."
@@ -1146,6 +1156,11 @@ msgstr "%{name} lagret denne siden etter at du åpnet redigeringen. Last inn blo
 #, elixir-autogen, elixir-format
 msgid "%{name} saved."
 msgstr "%{name} er lagret."
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} updated the %{type} “%{title}”"
+msgstr "%{name} oppdaterte %{type} «%{title}»"
 
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
@@ -19852,6 +19867,7 @@ msgstr "Lagrer du filen, importeres den. Endringer her gjør filen utdatert, så
 msgid "Saving..."
 msgstr "Lagrer..."
 
+#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #: lib/brando_admin/components/suggestion_review.ex
 #: lib/brando_admin/live/ai/guidance_live.ex
@@ -23689,6 +23705,11 @@ msgstr "De strukturerte dataene (JSON-LD) som siden til denne oppføringen gir s
 #, elixir-autogen, elixir-format
 msgid "The structured data could not be checked."
 msgstr "De strukturerte dataene kunne ikke sjekkes."
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "The system"
+msgstr "Systemet"
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format

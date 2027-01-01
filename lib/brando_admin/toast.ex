@@ -11,6 +11,9 @@ defmodule BrandoAdmin.Toast do
 
   use Gettext, backend: Brando.Gettext
 
+  import Brando.Blueprint, only: [get_singular: 1]
+  import String, only: [downcase: 1]
+
   @doc """
   Tells the editor in this tab that an upload stays in the library: the row
   it was uploaded into was removed before it arrived. The editor's other
@@ -50,27 +53,39 @@ defmodule BrandoAdmin.Toast do
   def send(payload, opts \\ %{type: :mutation, level: :success})
 
   def send(payload, %{type: :mutation} = opts) do
-    schema = payload.identifier.schema
+    {actor_id, payload} = Map.pop(payload, :actor_id)
 
-    translated_type = Brando.Blueprint.get_singular(schema)
-
-    identifier_with_type =
-      payload.identifier
-      |> identifier_fields()
-      |> Map.put(:type, translated_type)
-
-    payload = put_in(payload, [:identifier], identifier_with_type)
+    %{identifier: %{schema: schema, entry_id: entry_id}} =
+      payload = Map.update!(payload, :identifier, &identifier_fields/1)
 
     map =
       Map.merge(%{payload: payload}, opts)
       |> Map.put(:authorization, %{
         prefix: Brando.Tenant.current_prefix(),
         schema: schema,
-        entry_id: payload.identifier.entry_id
+        entry_id: entry_id,
+        actor_id: actor_id
       })
 
     Brando.endpoint().broadcast("lobby", "toast", map)
   end
+
+  @doc """
+  What another editor has changed, as `BrandoAdmin.LobbyChannel` tells it: who, and the
+  sentence, in the language of the process.
+  """
+  def words(%{action: action, identifier: %{schema: schema} = identifier, user: user}) do
+    name = if is_map(user) and user.name, do: user.name, else: gettext("The system")
+    title = identifier[:title] || "##{identifier.entry_id}"
+    %{name: name, message: sentence(action, name: name, type: downcase(get_singular(schema)), title: title)}
+  end
+
+  def words(other), do: other
+
+  defp sentence("created", words), do: gettext("%{name} created the %{type} “%{title}”", words)
+  defp sentence("updated", words), do: gettext("%{name} updated the %{type} “%{title}”", words)
+  defp sentence("deleted", words), do: gettext("%{name} deleted the %{type} “%{title}”", words)
+  defp sentence(action, words), do: "#{words[:name]} #{action} #{words[:type]} “#{words[:title]}”"
 
   def send_to(user, message, opts \\ %{level: :success, type: :notification})
 

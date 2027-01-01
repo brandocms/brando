@@ -82,7 +82,7 @@ test('the progress panel and popup show filenames and messages as text', async (
   await expect(item.locator('.filename')).toHaveText(MARKUP)
   await expect(item.locator('.description')).toHaveText(`Status ${MARKUP}`)
   await expect(item.locator('.percent')).toHaveText('10%')
-  await expect(page.locator('.progress-popup .message')).toHaveText(`[1] → Popup ${MARKUP}`)
+  await expect(page.locator('.progress-popup .message')).toHaveText(`Popup ${MARKUP}`)
   await expect(page.locator('.progress-item img, .progress-popup img')).toHaveCount(0)
   expect(await ran(page)).toBeNull()
 })

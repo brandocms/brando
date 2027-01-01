@@ -1086,6 +1086,16 @@ msgstr ""
 msgid "%{name} copy"
 msgstr ""
 
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} created the %{type} “%{title}”"
+msgstr ""
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted the %{type} “%{title}”"
+msgstr ""
+
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted this page."
@@ -1145,6 +1155,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} saved."
+msgstr ""
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} updated the %{type} “%{title}”"
 msgstr ""
 
 #: lib/brando_admin/live/content/release_changes_live.ex
@@ -19852,6 +19867,7 @@ msgstr ""
 msgid "Saving..."
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #: lib/brando_admin/components/suggestion_review.ex
 #: lib/brando_admin/live/ai/guidance_live.ex
@@ -23686,6 +23702,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "The structured data could not be checked."
+msgstr ""
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "The system"
 msgstr ""
 
 #: lib/brando_admin/components/form/tab_notice.ex
