@@ -35,6 +35,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     edited the copy: a tab only showed it, or the process of a page that was left had
   #     it. Nobody can bring the block back then, and its editor is told. One that the
   #     revision only has in another place can be there again when the copy is opened anew;
+  #   * a block of its own that a copy brings back to a translation, where the source's was
+  #     stored anew meanwhile, isn't the source's: the next version is without it;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
   #
@@ -67,7 +69,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   alias Brando.Translations
   alias Brando.Translations.Sync
   alias Brando.Translations.WorkItem
-  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
 
   # A site's session waits for its editors, and writes once a second. Every other run has
@@ -1392,7 +1393,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     source =
       for %{block: %{uid: uid}} <- EditSession.saved_rows(Article, w.c.source).blocks, do: hd(String.split(uid, "-"))
 
-    texts = for name <- source, do: {:text, name}
+    texts = for name <- source, name not in twice(w.saved.order), do: {:text, name}
     fields = for name <- ["title", "subtitle"] ++ @cells ++ @shots ++ @quotes, do: {:field, name}
 
     for part <- texts ++ fields,
