@@ -259,6 +259,27 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
         assert messages(proposal) == ["quotes.credit cannot be changed by a proposal."]
       end
 
+      # The subform's `default` row can read the entry: as it is written, as in the form
+      test "an added row's locked input has what the entry gives a new row, or else its default" do
+        user = editor(unquote(mode))
+        sources = fn id -> for(quote <- Repo.get!(Note, id).quotes, do: {quote.source, quote.credit}) end
+
+        for {title, source} <- [{"Renamed", "Of Renamed"}, {"Unread", nil}] do
+          note = note()
+          fields = %{title: title, quotes: [%{text: "New"}]}
+          assert {:ok, proposal} = Proposals.propose([%SetFields{target: {Note, note.id}, fields: fields}], user)
+          assert proposal.problems == []
+          assert {:ok, _} = approve_and_apply(proposal, user)
+          assert sources.(note.id) == [{source, "Desk"}]
+
+          assert {:ok, proposal} = Proposals.propose([%CreateEntry{schema: Note, ref: "new", fields: fields}], user)
+          assert proposal.problems == []
+          assert {:ok, _} = approve_and_apply(proposal, user)
+          [created] = Repo.all(from n in Note, where: n.title == ^title and n.id != ^note.id)
+          assert sources.(created.id) == [{source, "Desk"}]
+        end
+      end
+
       # A proposal names the pages alone. In the form the others stay as they are too.
       test "a person that a proposal adds to a list leaves the others as they are", c do
         [one, two, three] = for _ <- 1..3, do: Factory.insert(:page).id

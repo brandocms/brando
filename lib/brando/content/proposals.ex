@@ -3147,7 +3147,11 @@ defmodule Brando.Content.Proposals do
     changeset =
       if by_superuser?(proposal),
         do: cast.(params),
-        else: params |> LockedFields.hold_rows(schema, nil, entry) |> LockedFields.cast_held(schema, entry, cast)
+        else:
+          params
+          |> LockedFields.hold_rows(schema, nil, entry)
+          |> LockedFields.cast_held(schema, entry, cast)
+          |> LockedFields.lock_added_rows()
 
     put_new_entry_language(changeset, schema)
   end
@@ -3160,9 +3164,12 @@ defmodule Brando.Content.Proposals do
 
     entry = entries |> Map.fetch!(target) |> EntryFields.preload(Map.keys(fields))
     params = EntryFields.params(schema, fields, entry)
+    cast = &schema.changeset(entry, &1, user, nil, [])
+
     # So has a row that is added
-    params = if by_superuser?(proposal), do: params, else: LockedFields.hold_rows(params, schema, nil, entry, added: true)
-    schema.changeset(entry, params, user, nil, [])
+    if by_superuser?(proposal),
+      do: cast.(params),
+      else: params |> LockedFields.hold_rows(schema, nil, entry, added: true) |> cast.() |> LockedFields.lock_added_rows()
   end
 
   # The role is the author's here too: a colleague may be reading the review

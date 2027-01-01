@@ -275,6 +275,22 @@ defmodule Brando.Content.TransferLockedFieldsTest do
                  [{one.id, "Ann", "Archive"}, {two.id, "Bob", "Desk"}]
       end
 
+      # As the form asks: of the entry as it is written
+      test "a new row's locked input has what the entry gives a new row, or else its default" do
+        user = user(:editor, unquote(mode))
+
+        for {title, source} <- [{"Renamed", "Of Renamed"}, {"Unread", nil}] do
+          note = note([%Quote{text: "One", credit: "Ann"}])
+          rename = &put_in(&1, ["attributes", "title"], title)
+          {archive, key} = rows_bundle(note, user, "quotes", [{0, %{"text" => "Another"}}], rename)
+
+          assert {:ok, _} =
+                   archive |> plan(%{key => %{"mode" => "update", "id" => note.id}}, user) |> Transfer.apply(user)
+
+          assert [%{source: ^source, credit: "Desk"}] = Repo.get!(Note, note.id).quotes
+        end
+      end
+
       test "nothing is made for a locked input, nor made twice when the import is undone" do
         user = user(:editor, unquote(mode))
 

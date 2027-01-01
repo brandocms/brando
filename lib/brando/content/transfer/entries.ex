@@ -437,7 +437,7 @@ defmodule Brando.Content.Transfer.Entries do
     cond do
       Boundary.superuser?(actor) -> cast.(params)
       item.recovery? -> LockedFields.cast_held(params, schema, entry, cast)
-      true -> params |> rows.() |> LockedFields.cast_held(schema, entry, cast)
+      true -> params |> rows.() |> LockedFields.cast_held(schema, entry, cast) |> LockedFields.lock_added_rows()
     end
   end
 

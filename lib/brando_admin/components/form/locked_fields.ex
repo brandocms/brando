@@ -42,6 +42,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   alias BrandoAdmin.Components.Form.SlugHook
   alias Ecto.Changeset
 
+  require Logger
+
   @doc """
   `params` without the fields a user may not change in `schema`'s `blueprint`
   form. `superuser?` answers for the user, with
@@ -490,10 +492,26 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
       case Enum.reject(inputs, &(&1.name in taken)) do
         [] -> held
-        inputs -> [%{locked | locked: inputs} | held]
+        inputs -> [%{locked | locked: inputs, subform: Map.update!(locked.subform, :default, &readable/1)} | held]
       end
     end)
   end
+
+  # Outside the form an entry has only what was read for the write. When a subform's
+  # `default` needs more, its new rows have the inputs' own
+  defp readable(default) when is_function(default, 2) do
+    fn entry, asset ->
+      try do
+        default.(entry, asset)
+      rescue
+        error ->
+          Logger.warning("A subform's default row can't be made outside its form: #{inspect(error.__struct__)}")
+          nil
+      end
+    end
+  end
+
+  defp readable(default), do: default
 
   @doc """
   `params` (after `hold/3`) with a slug for each locked `:slug` input of
@@ -562,6 +580,19 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   def lock_rows(changeset, _schema, _blueprint, _superuser?), do: changeset
+
+  @doc """
+  `changeset`, cast from params that `hold_rows/5` has had without a form, with what a
+  subform's `default` row gives its new rows from the entry as it is written. That is
+  how the form asks, in `lock_rows/4`.
+  """
+  @spec lock_added_rows(Changeset.t()) :: Changeset.t()
+  def lock_added_rows(%Changeset{data: %schema{}} = changeset) do
+    for %{subform: %{default: default}} = locked when is_function(default, 2) <- held_subforms(schema, nil),
+        reduce: changeset do
+      changeset -> locked |> Map.put(:added?, true) |> lock_subform_rows(changeset) |> revalidate()
+    end
+  end
 
   @doc """
   `params`, the browser's for `entry`, with the locked inputs of its
@@ -729,6 +760,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   defp row_id(%Changeset{data: data}, related), do: row_id(data, related)
   defp row_id(row, related), do: Enum.map(related.__schema__(:primary_key), &Map.get(row, &1))
+
+  defp lock_row(row, {:saved, _stored}, %{added?: true}, _changeset), do: row
 
   defp lock_row(%Changeset{action: action} = row, {:saved, stored}, locked, _changeset)
        when action in [:insert, :update] do

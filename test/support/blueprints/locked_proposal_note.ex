@@ -4,7 +4,7 @@
 # `synctest_articles` table. Its identifier shows the two required ones, so a draft
 # needs them too. In its quotes `credit` and `anchor` are locked the same way, and
 # `note`, which shows for one text only, and `tags`, a list. Another form locks their
-# `source`.
+# `source`, which a new one has from the note's title.
 defmodule Brando.LockedProposalTest.Note do
   @moduledoc false
   use Brando.Blueprint,
@@ -80,6 +80,7 @@ defmodule Brando.LockedProposalTest.Note do
 
           inputs_for :quotes do
             cardinality :many
+            default &__MODULE__.sourced/2
 
             input :text, :text
             input :term, :text
@@ -89,6 +90,10 @@ defmodule Brando.LockedProposalTest.Note do
       end
     end
   end
+
+  # As one that reads a relation that isn't loaded
+  def sourced(%{title: "Unread"} = note, _asset), do: note.nothing.name
+  def sourced(note, _asset), do: struct!(Brando.LockedProposalTest.Quote, source: "Of #{note.title}")
 end
 
 defmodule Brando.LockedProposalTest.Term do
