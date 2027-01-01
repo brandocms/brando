@@ -230,22 +230,16 @@ defmodule Brando.Content.Transfer.Entries do
       data: data,
       stub: stub,
       destination: Catalog.describe(stub),
-      before: if(mode == "update", do: EntryCodec.fingerprint(entry))
+      before: if(mode == "update", do: EntryCodec.fingerprint(entry)),
+      held: if(mode == "update", do: held(entry))
     })
-    |> Map.merge(if(mode == "update", do: held(entry), else: %{}))
   end
 
   # A fingerprint is of what may be shown. The rest is compared by a keyed digest, which
   # can't be guessed from
   defp held(%schema{id: id} = entry) do
-    case EntryCodec.redacted_values(entry) do
-      [] ->
-        %{}
-
-      values ->
-        said = :erlang.term_to_binary({schema, id, values}, [:deterministic])
-        %{held: said |> Brando.Crypto.hmac("content transfer") |> Base.encode16(case: :lower)}
-    end
+    said = :erlang.term_to_binary({schema, id, EntryCodec.redacted_values(entry)}, [:deterministic])
+    said |> Brando.Crypto.hmac("content transfer") |> Base.encode16(case: :lower)
   end
 
   defp load_target_entry!(schema, target, mode, actor) do
@@ -424,13 +418,20 @@ defmodule Brando.Content.Transfer.Entries do
     now =
       for {_, place, value} <- cs |> Changeset.apply_changes() |> EntryCodec.redacted_values(),
           value not in [nil, ""],
-          into: MapSet.new(),
           do: place
 
-    for {{_, _, _} = field, {schema, _, [name | keys], _} = place, value} <- EntryCodec.redacted_values(cs.data),
-        value not in [nil, ""] and (keys != [] or value != Map.get(struct(schema), name)),
-        place not in now,
-        do: field
+    before =
+      for {{_, _, _}, {schema, _, [name | keys], _}, value} = had <- EntryCodec.redacted_values(cs.data),
+          value not in [nil, ""] and (keys != [] or value != Map.get(struct(schema), name)),
+          do: had
+
+    # Two items of a list can have the same value, and one of them go
+    {lost, _left} =
+      Enum.flat_map_reduce(before, Enum.frequencies(now), fn {field, place, _value}, left ->
+        if Map.get(left, place, 0) > 0, do: {[], Map.update!(left, place, &(&1 - 1))}, else: {[field], left}
+      end)
+
+    lost
   end
 
   defp changeset!(item, params, actor) do
@@ -828,9 +829,9 @@ defmodule Brando.Content.Transfer.Entries do
       "schema" => to_string(entry.__struct__),
       "id" => entry.id,
       "title" => Catalog.describe(entry).title,
-      "fingerprint" => EntryCodec.fingerprint(entry)
+      "fingerprint" => EntryCodec.fingerprint(entry),
+      "held" => held(entry)
     }
-    |> Map.merge(Map.new(held(entry), fn {:held, digest} -> {"held", digest} end))
   end
 
   defp persist!(plan, bindings, actor) do
@@ -953,7 +954,8 @@ defmodule Brando.Content.Transfer.Entries do
         Transfer.lock_records!(%{fields: [%{entry: entry}], bindings: %{}})
         entry = EntryCodec.load!(expected["schema"], expected["id"], actor)
 
-        unless EntryCodec.fingerprint?(entry, expected["fingerprint"]) and expected["held"] in [nil, held(entry)[:held]],
+        # A receipt of an older release has no digest
+        unless EntryCodec.fingerprint?(entry, expected["fingerprint"]) and expected["held"] in [nil, held(entry)],
           do:
             Error.fail!(
               dgettext(

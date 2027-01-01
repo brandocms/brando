@@ -1025,7 +1025,8 @@ defmodule Brando.Content.Transfer do
       Enum.each(receipt.after, &restore_field!(&1, receipt, actor))
     end
 
-    receipt |> Changeset.change(restored_at: DateTime.utc_now()) |> Repo.update!()
+    receipt = receipt |> Changeset.change(restored_at: DateTime.utc_now()) |> Repo.update!()
+    %{receipt | before: nil}
   end
 
   defp restore_field!({key, expected}, receipt, actor) do
