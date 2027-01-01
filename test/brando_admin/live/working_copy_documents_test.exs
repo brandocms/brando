@@ -3,11 +3,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # documents. Ann has the entry open in one or two browser tabs, opens revisions,
   # leaves them, loses her connection, types online and offline, takes over from her
   # other tab, activates and saves. Bob types, adds, moves, deletes and saves beside
-  # her in the entry. In any order, and whatever session ends, after each step:
+  # her in the entry, or opens the address of her copy, which gives him one of his own. In
+  # any order, and whatever session ends, after each step:
   #
   #   * the fields and the blocks of a page are those of one document, and that is the
   #     one the page says it shows;
-  #   * nothing typed in a copy is in the entry, and nothing typed in the entry in a copy;
+  #   * nothing typed in a copy is in the entry or in somebody else's copy, and nothing
+  #     typed in the entry in a copy;
   #   * a save has stored what the page showed;
   #   * every typed text is shown, or stored, or in a draft of whoever typed it. When
   #     all have left, it is offered to them in words.
@@ -18,7 +20,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #
   #   * what was unsaved in the entry when a revision was opened there goes when that
   #     copy is saved or activated: its editor has been asked. When the entry's session
-  #     has begun again since, it can stay;
+  #     has begun again since, it can stay. A copy opened by its address replaces nothing;
   #   * what was typed in a copy goes when a revision is activated from it;
   #   * typing over a text one sees lets go of it, and typing in a place in the entry of
   #     what one had typed there and a colleague's was kept instead of;
@@ -41,7 +43,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # with this file draws more sequences, and `SWEEP=17..17` one of them; once a week others
   # are drawn (`.github/workflows/every-combination.yml`). `SHRINK=1` leaves out steps as
   # long as it fails. A failure prints its steps, which `KIND=article` and
-  # `SEQUENCE='[{:ann, :revision, 1}, …]'` play.
+  # `SEQUENCE='[{:ann, :revision, 1}, …]'` play, and with `SITE=1` as an even run has them.
   #
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
@@ -62,6 +64,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
 
+  # A site's session waits for its editors, and writes once a second. Every other run has
+  # those, where the tests have neither.
+  @site [grace_period: 30_000, flush_interval: 1_000]
+
   # How many of each kind a run plays when it isn't asked for more
   @played %{article: 3, long: 1, note: 3}
   @runs (case System.get_env("SWEEP", "") |> String.split("..") |> Enum.map(&Integer.parse/1) do
@@ -80,7 +86,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     @moduletag skip: "needs Node on the path"
   end
 
-  setup %{current_user: ann, conn: conn} do
+  setup %{current_user: ann, conn: conn} = c do
+    if c[:site?], do: put_test_env(EditSession, @site)
     bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     # What a translation has from its source comes in a while after the form
     put_test_env(:translation_apply_gate, self())
@@ -95,7 +102,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   @reloaded "a pending version that is loaded again goes over what is unsaved"
 
   for run <- @runs, {kind, played} <- @played do
-    @tag kind: kind, timeout: 200_000, every_combination: run > played
+    @tag kind: kind, site?: rem(run, 2) == 0, timeout: 200_000, every_combination: run > played
     test "#{kind} #{run}: a page shows one document, and nothing typed is lost", c do
       :rand.seed(:exsss, {:erlang.phash2(c.kind), unquote(run), 1})
       sound(c, @steps)
@@ -312,6 +319,20 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:bob, :open},
        {:bob, :move, 2, 1}
      ]},
+    {:article, "a block that two editors of one address have each changed is there from both when it was taken out",
+     [
+       {:bob, :delete, 1},
+       {:bob, :save},
+       {:ann, :activate, 1},
+       {:ann, :revision, 2},
+       {:bob, :follow},
+       {:ann, :type, 2, :heard},
+       {:bob, :type, 2, :heard},
+       {:ann2, :open},
+       {:ann2, :activate, 3},
+       {:ann, :save},
+       {:bob, :save}
+     ]},
     {:note, "a page holds nothing any more that it typed before its copy was saved",
      [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
   ]
@@ -328,7 +349,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   if sequence = System.get_env("SEQUENCE") do
-    @tag kind: String.to_atom(System.get_env("KIND", "article")), timeout: 200_000
+    @tag kind: String.to_atom(System.get_env("KIND", "article")), site?: System.get_env("SITE") == "1", timeout: 200_000
     @sequence sequence |> Code.eval_string() |> elem(0)
     test("the sequence asked for", c, do: sound(c, @sequence))
   end
@@ -429,20 +450,27 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         ]
   end
 
-  defp others(%{tabs: %{bob: nil}}, _n), do: [{3, {:bob, :open}}, {1, {:server, :notices}}]
+  defp others(%{tabs: %{bob: nil}}, _n),
+    do: [{3, {:bob, :open}}, {1, {:bob, :follow}}, {1, {:server, :notices}}, {1, {:server, :waits}}]
 
   defp others(w, n) do
     [
       {3, {:bob, :type, part(w), :heard}},
-      {1, {:bob, :insert, n}},
-      {1, {:bob, :move, n, Enum.random([1, -1])}},
-      {1, {:bob, :delete, n}},
       {1, {:bob, :save}},
       {1, {:bob, :close}},
       {2, {:ann2, :open}},
       {2, {:ann2, :beside}},
-      {1, {:server, :notices}}
-    ]
+      {1, {:server, :notices}},
+      {1, {:server, :waits}}
+    ] ++
+      if w.shows.bob == :entry,
+        do: [
+          {1, {:bob, :insert, n}},
+          {1, {:bob, :move, n, Enum.random([1, -1])}},
+          {1, {:bob, :delete, n}},
+          {2, {:bob, :follow}}
+        ],
+        else: [{1, {:bob, :activate, n}}, {1, {:bob, :back}}, {1, {:crash, :bob}}]
   end
 
   # A field, or a block by its place on the page
@@ -605,7 +633,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp named_document(fields, blocks) do
     texts = for {_uid, text} <- blocks, do: text
     order = names(blocks)
-    %{fields: fields, texts: order |> Enum.zip(texts) |> Map.new(), order: order}
+    # `all`: two blocks can have one name
+    %{fields: fields, texts: order |> Enum.zip(texts) |> Map.new(), order: order, all: texts}
   end
 
   defp shown(w, who, uids \\ nil) do
@@ -728,12 +757,29 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
+  # The time that the sessions wait for their editors is over
+  defp step(w, {:server, :waits}), do: if(out_of_time(), do: left(w))
+
   defp step(w, {who, :open}), do: if(is_nil(w.tabs[who]), do: open(w, who))
 
   # The address of the copy in her other tab
   defp step(w, {who, :beside}) do
     other = if who == :ann, do: :ann2, else: :ann
     if (is_nil(w.tabs[who]) and w.tabs[other]) && w.shows[other] != :entry, do: open(w, who, w.tabs[other].path)
+  end
+
+  # The address of a copy that Ann shows gives him his own, which replaces nothing in the
+  # entry. He can have left it there, or saved it.
+  defp step(w, {:bob, :follow}) do
+    with of when of != nil <- Enum.find_value([:ann, :ann2], &(is_map_key(w.copies, w.shows[&1]) && w.shows[&1])),
+         %{id: id, number: number} = hers when hers.by == :ann <- w.copies[of] do
+      w = if w.tabs.bob, do: close(w, :bob, :noticed), else: w
+      theirs? = Enum.any?(w.copies, fn {_of, copy} -> copy.id == id and copy.by == :bob end)
+      w = if theirs?, do: w, else: put_in(w.copies[{:copy, w.n}], copy(w, :bob, number, id, []))
+      w |> open(:bob, "#{w.c.path}?revision=#{number}&copy=#{id}") |> anew(:bob)
+    else
+      _ -> nil
+    end
   end
 
   defp step(w, {who, action}) when who != :server, do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action))
@@ -769,14 +815,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp act(w, who, tab, :revision, n) do
     if edits?(tab, "#{w.c.form}_form") do
       {number, revision} = revision(w, n)
-      seen = seen(w, w.shows[who])
-      copy = %{number: number, own: diff(w.saved, revision), before: w.saved, moved?: false, seen: seen}
-      copy = Map.merge(copy, %{over?: false, sure?: true})
       # Blocks with one text are called in the order the revision has them
       Process.put(:names, Enum.uniq((revision.order || []) ++ Process.get(:names)))
       tab = to_revision(tab, number)
       %{"copy" => id} = address(tab)
-      w = put_in(w.copies[{:copy, w.n}], Map.merge(copy, %{id: id, typed?: false, closed?: false, same: [], perhaps: []}))
+      w = put_in(w.copies[{:copy, w.n}], copy(w, owner(who), number, id, seen(w, w.shows[who])))
       %{w | focus: Map.delete(w.focus, who)} |> put_tab(who, tab) |> put_in([:shows, who], {:copy, w.n})
     end
   end
@@ -789,7 +832,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
-  defp act(%{c: %{kind: kind}} = w, :bob, _tab, action, how)
+  defp act(%{c: %{kind: kind}, shows: %{bob: :entry}} = w, :bob, _tab, action, how)
        when kind in [:article, :long] and action in [:insert, :move, :delete] do
     n = if is_tuple(how), do: elem(how, 0), else: how
     %{order: order} = shown(w, :bob)
@@ -929,6 +972,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp op(w, value), do: %{value: value, id: w.n}
   defp any_order(ops), do: if(ops[:order], do: put_in(ops[:order].value, nil), else: ops)
 
+  # A copy as it is opened. `seen`: what it replaces in the entry.
+  defp copy(w, by, number, id, seen) do
+    copy = %{id: id, by: by, number: number, seen: seen, over?: false, sure?: true, typed?: false, closed?: false}
+    Map.merge(copy, %{own: diff(w.saved, w.revisions[number]), before: w.saved, moved?: false, same: [], perhaps: []})
+  end
+
   defp edited(w, who, part, value) do
     case w.shows[who] do
       :entry -> put_in(w.ops[part], op(w, value))
@@ -953,7 +1002,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp owner(who), do: who
 
   defp stored_now(w, document) do
-    ever = document.fields |> Map.values() |> Enum.concat(Map.values(document.texts)) |> Enum.into(w.ever)
+    ever = document.fields |> Map.values() |> Enum.concat(document.all) |> Enum.into(w.ever)
 
     copies =
       Map.new(w.copies, fn {of, copy} ->
@@ -1082,8 +1131,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp addressed(w, who) do
     case address(w.tabs[who])["copy"] do
-      nil -> :entry
-      id -> Enum.find_value(w.copies, fn {of, copy} -> copy.id == id and not copy.over? and of end)
+      nil ->
+        :entry
+
+      id ->
+        Enum.find_value(w.copies, fn {of, copy} -> {copy.id, copy.by, copy.over?} == {id, owner(who), false} and of end)
     end
   end
 
@@ -1255,7 +1307,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     w = Enum.reduce([:ann, :ann2], w, fn who, w -> take(w, {who, :online}) || w end)
     w = Enum.reduce([:ann, :ann2, :bob], w, fn who, w -> if w.tabs[who], do: close(w, who, :noticed), else: w end)
     w = step(w, {:server, :notices}) || w
-    EditSessionFlushes.flush_all()
+    out_of_time()
 
     for who <- [:ann, :bob], left = for({value, %{by: ^who}} <- w.typed, value not in w.ever, do: value), left != [] do
       w = w |> open(who) |> quiet()
@@ -1266,6 +1318,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           do: problem("#{value} is not on offer to #{who}: #{inspect(w.typed[value])}")
 
       close(w, who, :noticed)
+      out_of_time()
     end
   end
 
@@ -1328,27 +1381,46 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp left(w) do
     EditSessionFlushes.flush_all()
 
-    for {_, session, _, _} <- DynamicSupervisor.which_children(EditSession.Supervisor),
-        empty?(session),
-        do: await_end(session)
+    for {session, %{grace_ms: 0}} <- empty(), do: await_end(session)
 
     w = if EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: w, else: %{w | ops: %{}, unsure: []}
     %{w | copies: Map.new(w.copies, fn {of, copy} -> {of, reopened(w, copy)} end)}
   end
 
   defp reopened(w, copy) do
-    open? = EditSession.whereis(EditSession.ref(w.c.schema, EditSession.copy_name(w.c.id, w.c.ann.id, copy.id))) != nil
+    name = EditSession.copy_name(w.c.id, w.c[copy.by].id, copy.id)
+    open? = EditSession.whereis(EditSession.ref(w.c.schema, name)) != nil
 
     if copy.closed? and open? and not copy.typed?,
       do: %{copy | own: diff(w.saved, w.revisions[copy.number]), before: w.saved, moved?: false, same: [], closed?: false},
       else: %{copy | closed?: not open?}
   end
 
-  defp empty?(session) do
-    {:dictionary, dictionary} = Process.info(session, :dictionary) || {:dictionary, []}
-    self() in List.wrap(dictionary[:"$callers"]) and :sys.get_state(session).clients == %{}
+  # Whether any session was waiting
+  defp out_of_time do
+    EditSessionFlushes.flush_all()
+
+    for {session, %{stop_timer: {token, _timer}}} <- empty(), reduce: false do
+      _ ->
+        send(session, {:stop_if_idle, token})
+        await_end(session)
+        true
+    end
+  end
+
+  # The sessions of this test that nobody is in, with their state
+  defp empty do
+    for {_, session, _, _} <- DynamicSupervisor.which_children(EditSession.Supervisor),
+        {:dictionary, dictionary} <- [Process.info(session, :dictionary)],
+        self() in List.wrap(dictionary[:"$callers"]),
+        %{clients: clients} = state when clients == %{} <- [state_of(session)],
+        do: {session, state}
+  end
+
+  defp state_of(session) do
+    :sys.get_state(session)
   catch
-    :exit, _ended -> false
+    :exit, _ended -> nil
   end
 
   defp await_end(session) do

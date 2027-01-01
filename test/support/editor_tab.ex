@@ -48,8 +48,8 @@ defmodule Brando.Test.EditorTab do
 
   defp visit(tab) do
     params = %{"brando_tab" => to_string(tab.name), "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    {view, _html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form)
-    %{tab | view: view, online?: true, path: address(view) || tab.path}
+    {view, html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form)
+    %{tab | view: view, html: html, online?: true, path: address(view) || tab.path}
   end
 
   # A page can be on another address once it is there. The browser gets that with the
