@@ -590,7 +590,8 @@ Every input type reads these:
   proposal by anyone but a superuser is refused when it sets one or translates
   the text in one, and a row it adds has them as a new row in the form does.
   Importing a [transfer bundle](content_transfer.md) keeps them too: a row of the
-  bundle is the saved one that has the same in every other input.
+  bundle is the saved one that has the same in every other input and points at the
+  same records.
 * `monospace`: a monospace font, for keys and codes.
 * `class`: extra classes on the input's wrapper.
 * `debounce`: milliseconds after the last keystroke before validation.

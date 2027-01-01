@@ -223,7 +223,11 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         rows = params[to_string(name)],
         reduce: params do
       params ->
-        Map.put(params, to_string(name), identify(rows, Map.get(entry, name), open_keys(schema, name, related), related))
+        Map.put(
+          params,
+          to_string(name),
+          identify(rows, Map.get(entry, name), telling_keys(schema, name, related), related)
+        )
     end
   end
 
@@ -257,16 +261,28 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  # The params of the inputs in these rows that some form offers
-  defp open_keys(schema, name, related) do
-    held = held_in_rows(schema)
+  # The params that tell a row: of the inputs that some form leaves open, and of the
+  # records it points at, which no input need show
+  defp telling_keys(schema, name, related) do
+    held = for {relation, input} <- held_in_rows(schema), relation == to_string(name), do: input
 
-    for form <- forms(schema),
-        %{name: ^name, sub_fields: inputs} <- inputs(form),
-        %{name: input} <- inputs,
-        {to_string(name), to_string(input)} not in held,
-        key <- Enum.uniq([input, row_key(related, input) || input]),
-        do: to_string(key)
+    inputs =
+      for form <- forms(schema),
+          %{name: ^name, sub_fields: inputs} <- inputs(form),
+          %{name: input} <- inputs,
+          do: [input, row_key(related, input) || input]
+
+    records =
+      for assoc <- related.__schema__(:associations),
+          %Ecto.Association.BelongsTo{owner_key: key} <- [related.__schema__(:association, assoc)],
+          do: [assoc, key]
+
+    for names <- inputs ++ records,
+        names = Enum.map(names, &to_string/1),
+        not Enum.any?(names, &(&1 in held)),
+        name <- names,
+        uniq: true,
+        do: name
   end
 
   # The fields that the params of rows have: each with its type, or with the fields in it
