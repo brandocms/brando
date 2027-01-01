@@ -385,6 +385,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert %{"a" => %{"fields" => [%{"at" => ["table_rows"], "value" => [%{"id" => 2}]}]}} = left
     end
 
+    # A list is told by the saved rows it is without, whoever took them out
+    test "keep one that a colleague had taken out, and has typed in since the session was lost", c do
+      [alice, bob] = c.saved
+      held = state(c.rows, [{c.list.([alice, bob], [bob]), by(:bob, 1)}])
+
+      typed =
+        {:set_field, "a",
+         ["block", {:at, "table_rows", {"sync_uid", "r1"}, []}, {:at, "vars", {"key", "name"}, []}, "value"], "Al", nil}
+
+      for {now, expected} <- [{[], []}, {[{typed, by(:bob, 2)}], [1, 2]}] do
+        {after_it, left} = late(held, state(c.rows, now), c.rows, pending: [c.list.([bob], [])], began: [])
+        assert names(after_it) == expected
+        assert Map.keys(left) == if(now == [], do: [], else: ["a"])
+      end
+    end
+
     test "are without the ones their editor has taken out of a new block that a save has stored", c do
       cells = [%Var{id: 30, key: "name", type: :string, value: "Carol"}]
       rows = c.rows ++ [entry_block("n", 2, table_rows: [%TableRow{id: 3, sync_uid: "new", vars: cells}])]
