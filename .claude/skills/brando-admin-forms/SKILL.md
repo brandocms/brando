@@ -253,7 +253,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
   lives in `test/brando_admin/live/entry_saved_elsewhere_test.exs` and
   `transformer_saved_elsewhere_test.exs`.
 - A synchronized translation's form is made of the stored entry, the changes of the pending
-  version there is now, and what somebody has unsaved, in that order (`rebuild/2`, `unedited/1`),
+  version there is now, and what somebody has unsaved, in that order (`rebuild/2`, `unedited/2`),
   as its blocks are (the `brando-blocks` skill). The version's changes are nobody's: never
   submit them to the edit session, or keep one from an earlier version. The form is made again at
   mount, when the entry is written and on `{:edit_session_version, …}`, which the job that
