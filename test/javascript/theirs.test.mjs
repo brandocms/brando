@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { drawing, giveBack } from '../../assets/src/Presence/theirs.js'
+import { drawing, forget, giveBack } from '../../assets/src/Presence/theirs.js'
 
 const input = value => ({ value, isConnected: true, closest: () => null, contains(el) { return el === this } })
 
@@ -64,6 +64,17 @@ test('what the server has drawn nothing in meanwhile goes on as it is when the a
   focus()
   give()
   assert.equal(title.value, 'by Bo')
+})
+
+test('a colleague\'s text is not shown in another entry', () => {
+  const title = input('by Ann')
+  const { focus, give } = page()
+  focus(title)
+  drawing(title, server('by Bo'))
+  forget(title)
+  focus()
+  give()
+  assert.equal(title.value, 'by Ann')
 })
 
 test('what its editor typed stays until the server has it, and then what the server drew last counts', () => {

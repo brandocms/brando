@@ -3,7 +3,7 @@ import AdminSocket from './adminSocket'
 import { keepDropped } from './hooks/SortableBlocks'
 import { holdPlace, keepPlaces, placeAdded } from './keepPlaces'
 import pending from './Presence/pending'
-import { drawing } from './Presence/theirs'
+import { drawing, forget } from './Presence/theirs'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
 // LiveView-rendered tree.
@@ -175,6 +175,7 @@ function ofAnotherEntry(from, to) {
   }
   if (!switched?.contains(from) || !['INPUT', 'TEXTAREA'].includes(from.tagName)) return false
   if (from === document.activeElement && !['checkbox', 'radio', 'file'].includes(from.type)) from.value = to.value
+  forget(from)
   return true
 }
 

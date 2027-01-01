@@ -22,9 +22,11 @@ export function drawing(from, to) {
   if (!drawn) {
     to.defaultValue = from.defaultValue
     to.value = from.value
-  } else if (from.value === to.value || !inUse(from)) theirs.delete(from)
+  } else if (from.value === to.value || !inUse(from)) forget(from)
   else theirs.set(from, { value: to.value, over: from.value })
 }
+
+export const forget = input => theirs.delete(input)
 
 // Shows it where its editor has left the input and typed no more since. `settled` says
 // whether the server has all they typed there: until then it can be an echo of that.
