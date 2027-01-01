@@ -25,8 +25,9 @@ defmodule BrandoAdmin.LateRejoinTest do
   defp close_both(c) do
     refusing = shut_out(EditSession.ref_for(c.article), [c.a, c.b])
     for view <- [c.a, c.b], do: await(fn -> has_element?(view, "[data-testid=blocks-closed]") end)
-    # The form tries to get in by itself, and can do so after its field
-    for view <- [c.a, c.b], do: settle(view)
+    # The form tries to get in by itself, and can do so after its field. In vain, it asks
+    # its page for what that holds.
+    for view <- [c.a, c.b], do: assert_push_event(view, "b:recovery", %{release: true}, 5_000)
     let_in(refusing)
   end
 

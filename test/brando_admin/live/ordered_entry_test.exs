@@ -11,7 +11,6 @@ defmodule BrandoAdmin.OrderedEntryTest do
   alias Brando.Authorization.Boundary
   alias Brando.Authorization.Membership
   alias Brando.Authorization.Migration
-  alias Brando.Drafts
   alias Brando.EditSession
   alias Brando.SelectCreateTest.Category
   alias Brando.SyncTest
@@ -57,8 +56,19 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
   defp open_form(user, url, root) do
     {view, _} = live_form(log_in_user(build_conn(), user), url, root <> "_form")
-    %{view: view, root: root, selector: "##{root}_form_form", target: with_target(view, cid_of(view, "##{root}_form-el"))}
+    editor(view, root)
   end
+
+  defp editor(view, root),
+    do: %{
+      view: view,
+      root: root,
+      selector: "##{root}_form_form",
+      target: with_target(view, cid_of(view, "##{root}_form-el"))
+    }
+
+  # The page of the working copy that opens
+  defp opened(e, revision), do: e.view |> open_revision(revision) |> editor(e.root)
 
   defp params(e), do: form_params(render(e.view), e.selector)
   defp shown(e, key), do: params(e)[e.root][key]
@@ -683,14 +693,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
       a = open(c.current_user, entry, "elsewhere")
       b = if c.peer, do: open(editor(), entry, "no-blocks")
 
-      Phoenix.LiveView.send_update(a.view.pid, Form,
-        id: "article_form",
-        action: :load_working_copy,
-        revision: 1,
-        revision_entry: %{entry | title: "From revision"}
-      )
-
-      shows(a, "title", "From revision")
+      a = opened(a, %{entry | title: "From revision"})
+      assert shown(a, "title") == "From revision"
       if b, do: type(b, "title", "Only the peer edited this"), else: await(fn -> is_nil(session(entry)) end)
       type(a, "title", "Written after save")
       type(a, "subtitle", "My pending note")
@@ -714,7 +718,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       assert draft.copy_id == nil
       again = open(c.current_user, entry, "elsewhere")
       render_click(again.target, "draft_restore", %{"id" => draft.id})
-      assert assigns(again).working_copy == nil
+      assert assigns(again).copy == nil
       assert shown(again, "title") == if(b, do: "Only the peer edited this", else: "Written after save")
       assert shown(again, "subtitle") == "My pending note"
     end
@@ -732,9 +736,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
       Repo.get_by(Brando.Revisions.Revision, entry_id: note.id, entry_type: to_string(note.__struct__)) != nil
     end)
 
-    drawer = cid_of(a.view, "#note_form-revisions-drawer-tab-activity")
-    a.view |> with_target(drawer) |> render_hook("select_revision", %{"revision" => 0})
-    await(fn -> assigns(a).working_copy == 0 end)
+    a = opened(a, 0)
     type(a, ["quotes", "no"], "Min tekst")
 
     callback = fn written, _ ->
@@ -1291,14 +1293,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
     replace(b, "subtitle", "Earlier", c.shared)
     shows(a, "subtitle", "Earlier")
 
-    Phoenix.LiveView.send_update(a.view.pid, Form,
-      id: "article_form",
-      action: :load_working_copy,
-      revision: 1,
-      revision_entry: %{entry | title: "From revision", subtitle: "Restored"}
-    )
-
-    shows(a, "title", "From revision")
+    a = opened(a, %{entry | title: "From revision", subtitle: "Restored"})
+    assert shown(a, "title") == "From revision"
     {entry, a, b}
   end
 
@@ -1326,19 +1322,20 @@ defmodule BrandoAdmin.OrderedEntryTest do
     end
   end
 
-  for {[shared, via], more?} <- combinations([[false, true], [:handover, :reload, :legacy]]) do
+  for {[shared, via], more?} <- combinations([[false, true], [:handover, :reload]]) do
     @tag shared: shared, via: via, every_combination: more?
     test "a working copy via #{via} replaces only the edits seen before detaching, Yjs #{shared}", c do
       {entry, a, b} = preview_copy(c)
       replace(b, "title", "After preview", c.shared)
       shows(b, "title", "After preview")
       later = operations(entry).title.operation
-      again = resume_copy(a, entry, c)
-      assert assigns(again).working_copy == 1
+      %{copy: copy} = assigns(a)
+      again = resume_copy(a, c)
+      assert assigns(again).copy == copy
       assert shown(again, "title") == "From revision"
       save(again)
       assert %{title: "From revision", subtitle: "Restored"} = Repo.reload!(entry)
-      assert operations(entry).subtitle.pending? == (c.via == :legacy)
+      refute operations(entry).subtitle.pending?
       assert %{title: %{operation: ^later, pending?: true}} = operations(entry)
       shows(b, "title", "After preview")
       save(b)
@@ -1356,18 +1353,12 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert [%{payload: payload}] = drafts(c.current_user)
     refute payload["working_copy"]
 
-    Phoenix.LiveView.send_update(a.view.pid, Form,
-      id: "article_form",
-      action: :load_working_copy,
-      revision: 1,
-      revision_entry: %{entry | title: "From revision", subtitle: "Restored"}
-    )
-
-    await(fn -> assigns(a).working_copy == 1 end)
+    a = opened(a, %{entry | title: "From revision", subtitle: "Restored"})
+    %{copy: copy} = assigns(a)
     type(b, "title", "After preview")
     later = operations(entry).title.operation
-    again = resume_copy(a, entry, Map.put(c, :via, :reload))
-    assert assigns(again).working_copy == 1
+    again = resume_copy(a, Map.put(c, :via, :reload))
+    assert assigns(again).copy == copy
     assert %{title: %{operation: ^later, pending?: true}} = operations(entry)
     save(again)
     assert %{title: "From revision", subtitle: "Restored"} = Repo.reload!(entry)
@@ -1377,40 +1368,18 @@ defmodule BrandoAdmin.OrderedEntryTest do
     assert Repo.reload!(entry).title == "After preview"
   end
 
-  defp resume_copy(a, entry, %{via: :reload, current_user: user}) do
-    draft = Enum.find(drafts(user), & &1.payload["working_copy"])
-    refute Jason.encode!(draft.payload["working_copy"]) =~ "author_id"
-    reopen_copy(a, entry, user, draft.id)
+  defp resume_copy(a, %{via: :reload, current_user: user}) do
+    path = opened_at(a.view)
+    kill_live(a.view)
+    open_form(user, path, "article")
   end
 
-  # A whole copy, from a release that didn't say what the working copy replaced
-  defp resume_copy(a, entry, %{via: :legacy, current_user: user}) do
-    %{form: form, form_blueprint: blueprint, draft: _} = assigns(a)
-    main = Form.Drafts.main_params(Article, blueprint, form.source)
-    payload = %{"main" => main, "blocks" => %{}, "transformers" => %{}, "modules" => %{}}
-    payload = Map.put(payload, "working_copy", %{"revision" => 1})
-    identity = Drafts.identity(Article, entry.id, user.id, blueprint.name)
-    fingerprint = Drafts.fingerprint(form.source.data)
-    version = Brando.Blueprint.Snapshot.get_current_version(Article)
-    {:ok, copy} = Drafts.write(identity, Ecto.UUID.generate(), 1, payload, fingerprint, version)
-    reopen_copy(a, entry, user, copy.id)
-  end
-
-  defp resume_copy(a, entry, %{via: :handover, current_user: user}) do
-    again = open(user, entry, "no-blocks")
-    shows(again, "title", "After preview")
+  defp resume_copy(a, %{via: :handover, current_user: user}) do
+    again = open_form(user, opened_at(a.view), "article")
     again.view |> element("[data-testid=tab-notice] button[phx-click=brando_tab_claim]") |> render_click()
     assert_push_event(a.view, "b:recovery", %{release: true}, 5_000)
     hand_typing(a.view, "article_form", [])
-    await(fn -> assigns(again).working_copy == 1 end)
-    again
-  end
-
-  defp reopen_copy(a, entry, user, id) do
-    kill_live(a.view)
-    again = open(user, entry, "no-blocks")
-    shows(again, "title", "After preview")
-    render_click(again.target, "draft_restore", %{"id" => id})
+    await(fn -> assigns(again).tab_editing? end)
     again
   end
 

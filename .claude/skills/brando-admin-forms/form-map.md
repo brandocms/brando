@@ -28,8 +28,8 @@ inputs: the `-- Locked media inputs --` comment, `locked_field?`,
 `edit_asset_locked?`. Writing the form:
 `put_form` (every write; also sets `hidden_block_fields` and calls
 `assign_header_status`), `assign_form`, `assign_refreshed_form`,
-`maybe_assign_block_map` (on load) and `assign_block_map` (after a save and on
-`event: "set_block_map"`).
+`maybe_assign_block_map` (on load) and `assign_block_map` (after a save, and on
+`event: "set_block_map"`, when the entry was read again: `start_block_fields_over`).
 Drawing it: `assign_fields_seed` (all of the fields, with a new `ref`) and
 `update_fields` (an edit, through `Fields.send_edit`).
 
@@ -52,6 +52,16 @@ Another tab's save: `announce_save`, `event: "take_saved_entry"`,
 `take_saved_entry`, `unsaved_edits`, `carry_edit`, `rebase_on_blocks`; a save
 during this form's save: `take_after_save`.
 
+## Working copies
+
+The `## Working copies` comment in form.ex: `find_copy` (what the address named),
+`join_copy` (what the first form puts in the copy's session), `put_copy`,
+`put_revision`, `show_revision` (what is locked), `seed_draft`; the way to it from the
+entry: `open_copy`, `leave_when_taken` (its typing in, the note, stored, away); the way out:
+`leave_copy` and `event: "copy_over"`, `lead_to`, `lead_away`; a saved copy:
+`leave_saved_copy`. The address and the notice are in `Form.WorkingCopy`, what the
+session is told in `Form.SharedText` (`note_copy`, `settle_copy`, `seeding`).
+
 ## Rows
 
 `take_row_event` (a browser event), `action: :edit_rows` (what a transformer,
@@ -71,10 +81,8 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
   `:update_changeset`, `:update_entry`, `:update_entry_hard_reset`,
   `:refresh_entry`, `event: "append_embed"`, subform ops (`action: :update_entries`,
   `SubformHelpers.apply_op`).
-- Revisions and translations: `action: :load_working_copy`, `:apply_translation`,
-  `apply_restored_changeset`. A working copy's session: `enter_copy`, `leave_copy`,
-  `event: "copy_entered"`, `"copy_saved"`, `SharedText.open_copy`, `take_copy`,
-  `copy?`, `show_entry`. A block field without one: `event: "block_session"`.
+- Translations: `action: :apply_translation`, `apply_restored_changeset`. A block field
+  without a session: `event: "block_session"`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
   `event: "clear_entry_field_asset"`; processing finished:
@@ -111,8 +119,7 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 there, and the blocks), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
 in one list is cast once), `take_input`, `change_rows`, `apart`, `typing_taken`,
 `keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
-`available_fields`, `open_restored_copy`, `leave_copy`; another tab:
-`hand_over_tab`, `take_handed_copy`. The rest is in `Form.Drafts`,
+`make_again`, `available_fields`; another tab: `hand_over_tab`, `take_handed`. The rest is in `Form.Drafts`,
 `Form.DraftOffer`, `Form.TypedInput` and `Form.RecoveryAccess`.
 
 ## Save

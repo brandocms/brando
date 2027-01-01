@@ -46,12 +46,6 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     [%{kind: :content, title: gettext("Typed in rows that are gone"), before: [], after: lines}]
   end
 
-  @doc "The fields, by their `labels`, a working copy has as its version `number` has them, as one more comparison."
-  def revised(number, labels) do
-    lines = for label <- labels, do: %{text: label, key: label, type: :heading}
-    %{kind: :content, title: gettext("As in version %{number}", number: number), before: [], after: lines}
-  end
-
   @doc """
   The work in blocks that has no place in the entry (`BlockField.Recovery`), as
   one more comparison.

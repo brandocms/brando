@@ -573,7 +573,8 @@ defmodule Brando.EditSession.Recovery do
   end
 
   # An input that is still empty says so with an empty text
-  defp changed?(%{value: value, initial: initial}), do: value != initial and {value, initial} != {"", nil}
+  defp changed?(%{value: value, initial: initial} = field),
+    do: Text.chosen?(field) or (value != initial and {value, initial} != {"", nil})
 
   # An order is stored by who moved which row
   defp authors(rows, {:order, list, _, _}, field, _operation),
@@ -591,9 +592,6 @@ defmodule Brando.EditSession.Recovery do
   defp added_by?(_row, _author), do: false
 
   defp known(authors), do: Enum.reject(authors, &is_nil/1)
-
-  @doc "Where a working copy's draft says which fields are as its revision has them. They come back with the revision."
-  def revised_address, do: ["working_copy", "revision", "fields"]
 
   @doc "The name a draft has for the form `author` made `operation` in."
   def form_name(author, operation, forms) do

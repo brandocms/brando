@@ -47,10 +47,12 @@ defmodule Brando.Test.EditSessionFlushes do
 
   @doc "Waits until every session of the test's has stored what it holds."
   def flush_all(test \\ self()) do
-    # One that ends meanwhile has stored it first
-    for pid <- sessions(test), EditSession.flush(pid) == :error, do: false = Process.alive?(pid)
+    # One that ends meanwhile has stored it first, and what is refused is stored nowhere
+    for pid <- sessions(test), EditSession.flush(pid) == :error, do: true = not Process.alive?(pid) or refused?(pid)
     :ok
   end
+
+  defp refused?(pid), do: MapSet.size(:sys.get_state(pid).recovery.refused) > 0
 
   defp sessions(test) do
     for {_, pid, _, _} <- DynamicSupervisor.which_children(EditSession.Supervisor),

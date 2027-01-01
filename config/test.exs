@@ -52,11 +52,8 @@ config :brando, Brando.EditSession, grace_period: 0, flush_interval: 0
 # (`Brando.Test.ScopedEnv`). Compiled in: a site never builds the lookup.
 config :brando, scoped_test_env: true
 # Lets tests hold an entry form's load back (`:form_load_gate`), and shorten
-# the form's own waits that are not what a test is about. The block map wait
-# must still outlast the client's round trip that removes the old block
-# fields, or they are not mounted again.
+# the form's own waits that are not what a test is about.
 config :brando, :form_load_gate?, true
-config :brando, form_block_map_ms: 200
 config :brando, remote_refresh_ms: 20
 config :brando, active_field_write_ms: 100
 # One node: an environment delete need not wait for others to refresh

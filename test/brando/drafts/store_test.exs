@@ -435,9 +435,6 @@ defmodule Brando.Drafts.StoreTest do
 
     test "is saved once, and what the save didn't take is the entry's", c do
       theirs = %{draft(c.page, c.other) | copy_id: c.copy.copy_id}
-      # Of a copy that has nothing but what is locked for its editor
-      revised = %{draft(c.page, c.owner) | copy_id: c.copy.copy_id}
-      store(revised, [edit("fields", ["featured"], 1, address: Brando.EditSession.Recovery.revised_address())])
       store(c.copy, [edit("title", "A", 1), edit("subtitle", "Not in the save", 2)])
       for draft <- [c.elsewhere, theirs], do: store(draft, [edit("title", "B", 1)])
 
@@ -447,7 +444,6 @@ defmodule Brando.Drafts.StoreTest do
       assert Repo.reload!(c.page).title == "A"
 
       for draft <- [c.copy, c.elsewhere], do: assert(%{status: :open, copy_id: nil} = header(draft))
-      assert header(revised).status == :settled
       assert row(c.copy, "title").collected == 1
       # Whoever else has the link has a copy of their own
       assert header(theirs).copy_id == c.copy.copy_id

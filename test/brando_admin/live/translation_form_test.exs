@@ -2128,40 +2128,25 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert ticked?(other, item.path)
     end
 
-    # A revision's working copy holds the form, its blocks detached from the
-    # session: loading the session's version would leave them shown as the
-    # session's. The form does not catch up by itself (the revision is the
-    # saved entry, so there is no typing), the button is not offered, and a
-    # forged click does nothing.
-    test "a form behind with a revision's working copy open offers no button and ignores a click", %{conn: conn} = c do
-      first = change_source(c)
+    # The page of a revision's working copy has nothing of a pending version, and is
+    # not to get it: it is what its revision was.
+    test "a revision's working copy offers no button for a newer version, and ignores a click", %{conn: conn} = c do
       {:ok, %{revision: number}} = Brando.Revisions.create_revision(load(c.target.id), c.current_user, false)
-      {:ok, {_revision, {^number, revision_entry}}} = Brando.Revisions.get_revision(Article, c.target.id, number)
+      first = change_source(c)
       view = open_version(conn, c.target.id, first)
       {_other, other_conn} = other_conn()
-      other = open_version(other_conn, c.target.id, first)
-      type_title(other, "Typed title")
-
-      Phoenix.LiveView.send_update(other.pid, BrandoAdmin.Components.Form,
-        id: "article_form",
-        action: :load_working_copy,
-        revision: number,
-        revision_entry: revision_entry
-      )
-
-      render(other)
+      other = other_conn |> open_version(c.target.id, first) |> open_revision(number)
+      year = fn -> other |> render() |> form_params("#article_form_form") |> get_in(~w(article year)) end
+      was = year.()
+      refute was == "2030"
 
       change_source_again(c, 2030)
-      save_and_stay(view)
-      await_selector(view, "input[name='article[year]'][value='2030']")
-      await_selector(other, "#translation-panel [data-translation-behind]")
+      settle(view)
+      settle(other)
       refute has_element?(other, "#translation-panel [data-testid=translation-load-version]")
-
       other |> with_target(cid_of(other, "#article_form-el")) |> render_click("load_session_version", %{})
-      assert behind?(other)
-      assert held_version(other) == to_string(first.id)
-      {components, _, _} = :sys.get_state(other.pid).components
-      assert Enum.any?(components, fn {_cid, {_mod, _id, assigns, _, _}} -> assigns[:working_copy] == number end)
+      assert year.() == was
+      refute held_version(other) == to_string(first.id)
     end
 
     # The session moves on while the form's save collects its blocks: the

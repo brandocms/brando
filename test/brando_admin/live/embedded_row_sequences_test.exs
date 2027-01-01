@@ -1351,7 +1351,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       page = render(b)
       kill_live(b)
       for {index, heading} <- [{0, "One by A"}, {1, "Two by A"}], do: change(a, heading(index), heading)
-      b = c.conns.b |> open(c.entry) |> stores_nothing()
+      b = storing_nothing(fn -> open(c.conns.b, c.entry) end)
       returns(b, page, [{0, "heading", "One offline", "One"}, drop: 1])
       assert headings(b) == ["One by A", "Two by A", "Three"]
 
@@ -1851,16 +1851,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     change(b, heading(0), "One by B")
     await(fn -> hd(headings(a)) == "One by B" end)
     [one, two, _] = c.entry.sections
-    revision = %{c.entry | sections: [%{two | heading: "Two then"}, one]}
-
-    Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form,
-      id: "brochure_form",
-      action: :load_working_copy,
-      revision: 1,
-      revision_entry: revision
-    )
-
-    await(fn -> headings(a) == ["Two then", "One"] end)
+    a = open_revision(a, %{c.entry | sections: [%{two | heading: "Two then"}, one]})
+    assert headings(a) == ["Two then", "One"]
     change(b, heading(2), "Three by B")
     settle(a)
     assert headings(a) == ["Two then", "One"]
@@ -1972,9 +1964,9 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
 
       [one, two, _] = c.entry.sections
       revision = %{c.entry | sections: [%{one | links: [Map.delete(hd(one.links), :label)]}, Map.delete(two, :links)]}
-      load = [id: "brochure_form", action: :load_working_copy, revision: 1, revision_entry: revision]
-      Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form, load)
-      await(fn -> labels(a) == [["1a"], ["2a", "2b"]] end)
+      Brando.StoredVersions.revision!(c.entry, 1, fn _entry -> revision end)
+      a = open_revision(a, 1)
+      assert labels(a) == [["1a"], ["2a", "2b"]]
       change(a, heading(1), "Two in the copy")
       save(a)
 

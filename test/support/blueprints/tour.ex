@@ -18,6 +18,7 @@ defmodule Brando.RowsTest.Tour do
   authorization(key: "brando.rows_test.tour")
 
   trait Brando.RowsTest.BeforeSave
+  trait :revisioned
 
   attributes do
     attribute :title, :string, required: true
