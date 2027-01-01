@@ -313,6 +313,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     there != nil and not fits?(part, had, there, refs)
   end
 
+  # A variable that is reset has another type and other options, and a value of those
+  defp of_another_kind?(uid, [{"vars", _name} = var, of | _], _sorted, ctx)
+       when of in ~w(type options value) or elem(of, 0) == "options" do
+    value_unseen?({uid, [var, if(of == "value", do: "type", else: "value")]}, ctx)
+  end
+
   defp of_another_kind?(_uid, _part, _sorted, _ctx), do: false
 
   defp own(operations, ctx), do: Enum.find(operations, &(&1.author_id == ctx.author))
