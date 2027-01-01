@@ -3,7 +3,10 @@
 # the gallery `plans` and `minutes`, which may not be shown, and in its one author `phone`.
 # Its people are a list of pages, each with a locked `credit` (Proposals.LockedFieldsTest).
 # So are its crew, which have an open `role` and a locked `stand_in` too, and its seals have
-# a locked `mark` and nothing else. Its `home` is locked by its key.
+# a locked `mark` and nothing else. Its `home` and `banner`, and the `sketches` of an item,
+# are locked by their keys. Of the crew, `second` is open by its key in one form and locked by
+# its name in the other. The pages that a member has are in no form, and those of a person
+# are.
 defmodule Brando.LockedTransferTest.Sheet do
   @moduledoc false
   use Brando.Blueprint,
@@ -62,6 +65,10 @@ defmodule Brando.LockedTransferTest.Sheet do
     relation :home, :belongs_to, module: Brando.Pages.Page
   end
 
+  assets do
+    asset :banner, :gallery, cfg: :default
+  end
+
   listings do
     listing do
       query %{order: [{:asc, :id}]}
@@ -74,6 +81,7 @@ defmodule Brando.LockedTransferTest.Sheet do
         fieldset do
           input :title, :text
           input :home_id, :select, options: [], readonly: :unless_superuser
+          input :banner_id, :number, readonly: :unless_superuser
         end
 
         fieldset do
@@ -85,6 +93,7 @@ defmodule Brando.LockedTransferTest.Sheet do
             input :minutes, :number, readonly: :unless_superuser, default: 5
             input :cover, :image, disabled: :unless_superuser
             input :plans, :gallery, disabled: :unless_superuser
+            input :sketches_id, :number, disabled: :unless_superuser
           end
 
           inputs_for :author do
@@ -98,6 +107,7 @@ defmodule Brando.LockedTransferTest.Sheet do
             cardinality :many
 
             input :credit, :text, readonly: :unless_superuser, default: "Desk"
+            input :places, :multi_select, options: []
           end
 
           inputs_for :crew do
@@ -106,12 +116,25 @@ defmodule Brando.LockedTransferTest.Sheet do
             input :role, :text
             input :credit, :text, readonly: :unless_superuser, default: "Desk"
             input :stand_in_id, :select, options: [], readonly: :unless_superuser
+            input :second_id, :select, options: []
           end
 
           inputs_for :seals do
             cardinality :many
 
             input :mark, :text, readonly: :unless_superuser
+          end
+        end
+      end
+    end
+
+    form :seconds do
+      tab "Content" do
+        fieldset do
+          inputs_for :crew do
+            cardinality :many
+
+            input :second, :text, readonly: :unless_superuser
           end
         end
       end
@@ -144,6 +167,7 @@ defmodule Brando.LockedTransferTest.Item do
     asset :cover, :image, cfg: :default
     asset :photos, :gallery, cfg: :default
     asset :plans, :gallery, cfg: :default
+    asset :sketches, :gallery, cfg: :default
   end
 
   relations do
@@ -199,6 +223,12 @@ defmodule Brando.LockedTransferTest.Person do
   relations do
     relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
     relation :page, :belongs_to, module: Brando.Pages.Page
+
+    relation :places, :many_to_many,
+      module: Brando.Pages.Page,
+      join_through: "lockedtest_people_pages",
+      on_replace: :delete,
+      cast: true
   end
 end
 
@@ -227,6 +257,13 @@ defmodule Brando.LockedTransferTest.Member do
     relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
     relation :page, :belongs_to, module: Brando.Pages.Page
     relation :stand_in, :belongs_to, module: Brando.Pages.Page
+    relation :second, :belongs_to, module: Brando.Pages.Page
+
+    relation :places, :many_to_many,
+      module: Brando.Pages.Page,
+      join_through: "lockedtest_crew_pages",
+      on_replace: :delete,
+      cast: true
   end
 end
 

@@ -19,6 +19,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   alias Brando.Images.Image
   alias Brando.LockedProposalTest.{Note, Quote}
   alias Brando.LockedTransferTest.{Author, Item, Member, Person, Sheet}
+  alias Brando.Pages.Page
   alias Brando.RowsTest.Tour
   alias Brando.Tenant.Storage
   alias Brando.Test.Users
@@ -380,6 +381,38 @@ defmodule Brando.Content.TransferLockedFieldsTest do
         assert for(member <- crew, do: {member.id, member.credit}) == [{second.id, "1"}, {first.id, "0"}]
       end
 
+      test "a gallery that is locked by its key stays" do
+        user = user(:editor, unquote(mode))
+
+        sheet =
+          Repo.insert!(%Sheet{
+            title: "Sheet",
+            banner: gallery(),
+            items: [%Item{label: "One", sketches: gallery(), sequence: 0}]
+          })
+
+        {archive, key} = edited(sheet, user, &put_in(&1, ["attributes", "title"], "Renamed"))
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user)
+        assert for(%{dependency: %{"kind" => "gallery"}} = dependency <- plan.dependencies, do: dependency) == []
+        assert {:ok, _} = Transfer.apply(plan, user)
+        assert %{title: "Renamed", banner_id: banner} = Repo.get!(Sheet, sheet.id)
+        assert banner == sheet.banner_id
+        assert [%{sketches_id: sketches}] = items(sheet)
+        assert sketches == hd(sheet.items).sketches_id
+      end
+
+      # An editor writes it in the one form, so a bundle does too
+      test "a record that one form leaves open by its key and another locks by its name is taken" do
+        user = user(:editor, unquote(mode))
+        [one, two] = for _ <- 1..2, do: Factory.insert(:page, creator: user).id
+        crew = for {id, n} <- Enum.with_index([one, two]), do: %Member{second_id: id, credit: "#{n}", sequence: n}
+        %{crew: [first, _second]} = sheet = Repo.insert!(%Sheet{title: "Sheet", crew: crew})
+        {archive, key} = rows_bundle(sheet, user, "crew", [{0, %{}}])
+        assert {:ok, _} = archive |> plan(%{key => %{"mode" => "update", "id" => sheet.id}}, user) |> Transfer.apply(user)
+        assert [%{credit: "0", second_id: ^one, id: id}] = (Sheet |> Repo.get!(sheet.id) |> Repo.preload(:crew)).crew
+        assert id == first.id
+      end
+
       test "a record that is locked by its key needs no place here" do
         user = user(:editor, unquote(mode))
         [home, page, stand_in] = for _ <- 1..3, do: Factory.insert(:page, creator: user).id
@@ -573,6 +606,52 @@ defmodule Brando.Content.TransferLockedFieldsTest do
            [1, nil]},
           {"two alike", :crew, [%{page_id: 1, role: "Cook"}, %{page_id: 1, role: "Cook"}],
            [%{page_id: 1, role: "Cook"}, %{page_id: 1, role: "Cook"}, %{page_id: 1, role: "Cook"}], [0, 1, nil]},
+          {"one with a gallery and one without", :items,
+           [
+             %{label: "One", photos: nil},
+             %{label: "One", photos: %Gallery{config_target: "default", gallery_objects: [%GalleryObject{image_id: 1}]}}
+           ],
+           [
+             %{label: "One", photos: %{"config_target" => "default", "gallery_objects" => [%{"image_id" => 1}]}},
+             %{label: "One", photos: ""}
+           ], [1, 0]},
+          {"pictures, and how many there are", :items,
+           [
+             %{
+               label: "One",
+               photos: %Gallery{gallery_objects: [%GalleryObject{image_id: 1}, %GalleryObject{image_id: 2}]}
+             }
+           ],
+           [
+             %{label: "One", photos: %{"gallery_objects" => [%{"image_id" => 1}]}},
+             %{label: "One", photos: %{"gallery_objects" => [%{"image_id" => 1}, %{"image_id" => 2}]}}
+           ], [nil, 0]},
+          {"a list with gaps in its numbers", :items,
+           [
+             %{
+               label: "One",
+               photos: %Gallery{
+                 gallery_objects: [%GalleryObject{image_id: 1, sequence: 0}, %GalleryObject{image_id: 2, sequence: 1}]
+               }
+             }
+           ],
+           [
+             %{
+               label: "One",
+               photos: %{"gallery_objects" => [%{"image_id" => 2, "sequence" => 1}, %{"image_id" => 1, "sequence" => 5}]}
+             },
+             %{
+               label: "One",
+               photos: %{"gallery_objects" => [%{"image_id" => 1, "sequence" => 1}, %{"image_id" => 2, "sequence" => 5}]}
+             }
+           ], [nil, 0]},
+          {"a many-to-many that is shown, in any order", :people,
+           [%{places: [%Page{id: 1}, %Page{id: 2}]}, %{places: [%Page{id: 1}]}, %{places: []}],
+           [%{places: []}, %{places: [2, 1]}, %{places: [2]}, %{places: [1]}], [2, 0, nil, 1]},
+          {"a many-to-many that no input shows", :crew, [%{places: [%Page{id: 1}]}, %{places: [%Page{id: 2}]}],
+           [%{places: [2]}, %{places: [1]}], [1, 0]},
+          {"a record that one form leaves open by its key and another locks by its name", :crew,
+           [%{second_id: 1}, %{second_id: 2}], [%{second_id: 2}, %{second_id: 3}], [1, nil]},
           {"none stored", :crew, [], [%{page_id: 1, role: "Cook"}], [nil]},
           {"none in the bundle", :crew, [%{page_id: 1, role: "Cook"}], [], []},
           {"no input locked, which an import replaces as they are", :stops, [%{label: "One"}], [%{label: "One"}], [nil]}
@@ -645,6 +724,14 @@ defmodule Brando.Content.TransferLockedFieldsTest do
 
       work.(20)
       assert work.(200) < 20 * work.(20)
+    end
+
+    test "asks for none when no row is new" do
+      quotes = [%Quote{id: Ecto.UUID.generate(), text: "One"}]
+      params = %{title: "Unread", quotes: [%{id: hd(quotes).id, text: "Two"}]}
+      LockedFields.lock_added_rows(Note.changeset(%Note{quotes: quotes}, params, :system, nil, []))
+      LockedFields.hold_rows(params, Note, nil, %Note{title: "Unread", quotes: quotes})
+      refute_received :asked_unread
     end
 
     test "asks once for a default row that can't be made" do

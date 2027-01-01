@@ -451,11 +451,11 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     params = string_keys(params)
 
     for %{subform: %{name: name}} = locked <- held_subforms(schema, form),
-        is_map_key(params, to_string(name)),
-        locked = for_new_rows(locked, entry),
+        rows = params[to_string(name)] |> param_rows(locked) |> Enum.map(&string_keys/1),
         stored = stored_row(locked, entry),
-        %{} = row <- param_rows(params[to_string(name)], locked),
-        input <- written_inputs(string_keys(row), stored, locked),
+        locked = for_new_rows(locked, entry, Enum.any?(rows, &new_params?(&1, stored))),
+        %{} = row <- rows,
+        input <- written_inputs(row, stored, locked),
         uniq: true,
         do: "#{name}.#{input}"
   end
@@ -463,6 +463,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # The rows of a list can come by their index too
   defp param_rows(%{} = rows, %{kind: :many}), do: Map.values(rows)
   defp param_rows(rows, _locked), do: List.wrap(rows)
+
+  defp new_params?(row, stored), do: is_map(row) and stored.(row) == nil
 
   defp written_inputs(row, stored, %{locked: inputs, related: related} = locked) do
     stored = stored.(row)
@@ -651,7 +653,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   defp lock_params(rows, locked, entry, opts) when is_map(rows) or is_list(rows) do
     stored = stored_row(locked, entry)
-    locked = for_new_rows(locked, entry)
+    locked = for_new_rows(locked, entry, rows |> param_rows(locked) |> Enum.any?(&new_params?(&1, stored)))
 
     lock = fn row ->
       is = if is_map(row), do: stored.(row)
@@ -764,18 +766,20 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # insert replaced it, unless the rows have no id to tell them apart
   defp lock_subform(%Changeset{} = row, %{kind: :one, related: related} = locked, changeset) do
     stored = Map.get(changeset.data, locked.subform.name)
-    locked = for_new_rows(locked, changeset)
 
-    if is_struct(stored, related) and
-         (row.action == :update or (row.action == :insert and related.__schema__(:primary_key) == [])),
-       do: lock_row(row, {:saved, stored}, locked),
-       else: lock_row(row, nil, locked)
+    saved? =
+      is_struct(stored, related) and
+        (row.action == :update or (row.action == :insert and related.__schema__(:primary_key) == []))
+
+    new? = row.action == :insert and not saved?
+    lock_row(row, if(saved?, do: {:saved, stored}), for_new_rows(locked, changeset, new?))
   end
 
   defp lock_subform(rows, %{kind: :many} = locked, changeset) when is_list(rows) do
     stored = stored_rows(changeset.data, locked)
-    locked = for_new_rows(locked, changeset)
-    Enum.map(rows, &lock_row(&1, Map.get(stored, row_id(&1, locked.related)), locked))
+    rows = for row <- rows, do: {row, Map.get(stored, row_id(row, locked.related))}
+    locked = for_new_rows(locked, changeset, Enum.any?(rows, &match?({%{action: :insert}, nil}, &1)))
+    for {row, stored} <- rows, do: lock_row(row, stored, locked)
   end
 
   defp lock_subform(rows, _locked, _changeset), do: rows
@@ -885,14 +889,16 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp input_default(_input, _related, _key), do: nil
 
   # `locked` with what makes the row that the subform's **Add entry** makes, as `Subform`
-  # makes it: of `entry`, or of the one that a changeset writes, put together once
-  defp for_new_rows(%{subform: %{default: default}} = locked, entry) when is_function(default, 2) do
+  # makes it: of `entry`, or of the one that a changeset writes, put together once, and not
+  # when no row is new
+  defp for_new_rows(%{subform: %{default: default}} = locked, entry, true) when is_function(default, 2) do
     entry = with %Changeset{} <- entry, do: Changeset.apply_changes(entry)
     readable? = not is_map_key(locked, :outside?) or readable?(default, entry)
     Map.put(locked, :new_row, fn -> if readable?, do: default.(entry, nil) end)
   end
 
-  defp for_new_rows(%{subform: %{default: default}} = locked, _entry), do: Map.put(locked, :new_row, fn -> default end)
+  defp for_new_rows(%{subform: %{default: default}} = locked, _entry, _new?),
+    do: Map.put(locked, :new_row, fn -> default end)
 
   # Outside the form an entry has only what was read for the write. When a subform's
   # `default` needs more, its new rows have the inputs' own

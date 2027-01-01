@@ -19,12 +19,28 @@ defmodule BrandoIntegration.Repo.Migrations.AddLockedtestPeople do
       add :sheet_id, references(:lockedtest_sheets, on_delete: :delete_all)
       add :page_id, references(:pages, on_delete: :delete_all)
       add :stand_in_id, references(:pages, on_delete: :nilify_all)
+      add :second_id, references(:pages, on_delete: :nilify_all)
       add :role, :text
       add :credit, :text
       add :sequence, :integer
     end
 
+    for {table, key, rows} <- [
+          {:lockedtest_crew_pages, :member_id, :lockedtest_crew},
+          {:lockedtest_people_pages, :person_id, :lockedtest_people}
+        ] do
+      create table(table, primary_key: false) do
+        add key, references(rows, on_delete: :delete_all)
+        add :page_id, references(:pages, on_delete: :delete_all)
+      end
+    end
+
+    alter table(:lockedtest_items) do
+      add :sketches_id, references(:galleries, on_delete: :nilify_all)
+    end
+
     alter table(:lockedtest_sheets) do
+      add :banner_id, references(:galleries, on_delete: :nilify_all)
       add :home_id, references(:pages, on_delete: :nilify_all)
       add :seals, :jsonb
     end
