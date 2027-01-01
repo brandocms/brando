@@ -21,8 +21,9 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
   picture, and the input of one is `"removed"` when its picture is gone.
   """
   @spec settle(map(), [String.t()] | nil, struct()) :: {map(), [String.t()] | nil}
-  def settle(%{"gallery" => %{} = posted} = params, target, %{gallery: %{gallery_objects: held}} = ref)
-      when is_list(held) do
+  def settle(%{"gallery" => %{} = posted} = params, target, %{gallery: gallery} = ref)
+      when is_nil(gallery) or is_list(gallery.gallery_objects) do
+    held = if gallery, do: gallery.gallery_objects, else: []
     pictures = held |> Enum.map(&picture_params/1) |> named(held)
     {indexes, shown} = posted |> PostedList.rows("gallery_objects") |> Enum.unzip()
     shown = named(shown, shown)
@@ -37,7 +38,9 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
     objects = for {{_name, picture}, index} <- Enum.with_index(left), into: %{}, do: {to_string(index), picture}
     posted = Map.drop(posted, ~w(sort_gallery_object_ids drop_gallery_object_ids))
 
-    params = Map.put(params, "gallery", Map.put(posted, "gallery_objects", objects))
+    # One whose last picture was taken out is none
+    gallery = if gallery, do: Map.put(posted, "gallery_objects", objects)
+    params = Map.put(params, "gallery", gallery)
 
     case params["data"]["data"] do
       %{} = data -> settle_captions(params, target, PostedList.rows(data, @captions), {ref, shown, pictures, left})
@@ -81,6 +84,8 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
 
     Ops.row_params(ref)["data"]["data"][@captions]
   end
+
+  defp captions(_ref, _pictures), do: []
 
   # The names of `pictures`, by what says in a caption which of them it is for
   defp by_key(pictures), do: pictures |> placements() |> Enum.zip(names(pictures)) |> Map.new()

@@ -111,6 +111,33 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
       post(b, c, put_in(drawn, @gallery ++ ["drop_gallery_object_ids"], ["", "2"]), ["drop_gallery_object_ids"])
       for view <- [a, b], do: await(fn -> Enum.sort(shown(view, c)) == [a: "0", b: "1", c: ""] end)
     end
+
+    @tag album: "ab"
+    test "brings nothing back into a gallery that is empty by now", c do
+      {a, b} = editors(c)
+      drawn = params(b, c)
+      for letter <- [:a, :b], do: change(a, c, {:pick, letter})
+      await(fn -> shown(b, c) == [] end)
+      post(b, c, put_in(drawn, @gallery ++ ["drop_gallery_object_ids"], ["", "1"]), ["drop_gallery_object_ids"])
+      for view <- [a, b], do: assert(shown(view, c) == [])
+      ends_with(c, b, [])
+    end
+  end
+
+  @tag album: "ab"
+  test "a gallery that is emptied stays so when something else in its block is changed", c do
+    {a, b} = editors(c)
+    for letter <- [:a, :b], do: change(a, c, {:pick, letter})
+    await(fn -> shown(b, c) == [] end)
+
+    for view <- [a, b] do
+      path = ~w(entry_block block description)
+      view |> element(form(c)) |> render_change(view |> params(c) |> put_in(path, "Again") |> Map.put("_target", path))
+      settle(view)
+      assert shown(view, c) == []
+    end
+
+    ends_with(c, a, [])
   end
 
   # The texts of two uses of one image say which one each is of
