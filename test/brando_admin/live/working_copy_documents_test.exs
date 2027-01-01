@@ -411,6 +411,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:bob, :type, "cell2", :heard}, {:source, :cuts}, {:server, :answers}]},
     {"what was typed in a block the source takes out before the session began again is in the draft",
      [{:source, :takes, :unheard}, {:bob, :type, 3, :unheard}, {:crash, :entry}]},
+    {"what somebody types in a block during a save is in the draft when the source has taken it out since",
+     [{:bob, :save}, {:ann, :save, {:bob, 3}}, {:source, :takes}, {:crash, :entry}]},
+    {"what was typed offline in a row where a colleague's is stays on offer when the source changes that",
+     [{:ann, :offline, :noticed}, {:bob, :type, "quote1", :heard}, {:ann, :type, "quote1", :heard}] ++
+       [{:source, :quotes}, {:ann, :online}]},
     {"what was typed in a row the source takes out before the session began again is in the draft",
      [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]},
     {"what a colleague has translated and saved stays when that is announced during a save",
@@ -1311,7 +1316,18 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # A copy as it is opened. `seen`: what it replaces in the entry.
   defp copy(w, by, number, id, seen) do
     copy = %{id: id, by: by, number: number, seen: seen, over?: false, sure?: true, typed?: false, closed?: false}
-    Map.merge(copy, %{own: diff(w.saved, w.revisions[number]), before: w.saved, moved?: false, same: [], perhaps: []})
+    Map.merge(copy, %{own: own(w, number), before: w.saved, moved?: false, same: [], perhaps: []})
+  end
+
+  # What a revision has otherwise than the entry. The titles in a gallery are one there.
+  defp own(w, number), do: with_gallery(diff(w.saved, w.revisions[number]), w.revisions[number])
+
+  defp with_gallery(own, document) do
+    shots = for shot <- @shots, do: {:field, shot}
+
+    if Enum.any?(shots, &is_map_key(own, &1)),
+      do: Map.merge(Map.new(shots, &{&1, value(document, &1)}), own),
+      else: own
   end
 
   defp edited(w, who, part, value) do
@@ -1321,11 +1337,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
-  # The titles in a gallery are one there
   defp in_copy(copy, document, part, value) do
-    shots = if match?({:field, shot} when shot in @shots, part), do: for(shot <- @shots, do: {:field, shot}), else: []
-    own = for shot <- shots, into: copy.own, do: {shot, value(document, shot)}
-    %{copy | own: Map.put(own, part, value), same: copy.same -- [part | shots], typed?: true}
+    own = with_gallery(Map.put(copy.own, part, value), document)
+
+    own_now =
+      if match?({:field, shot} when shot in @shots, part), do: for(shot <- @shots, do: {:field, shot}), else: [part]
+
+    %{copy | own: own, same: copy.same -- own_now, typed?: true}
   end
 
   defp typed(w, who, part, value) do
@@ -1830,7 +1848,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     open? = EditSession.whereis(EditSession.ref(w.c.schema, name)) != nil
 
     if copy.closed? and open? and not copy.typed?,
-      do: %{copy | own: diff(w.saved, w.revisions[copy.number]), before: w.saved, moved?: false, same: [], closed?: false},
+      do: %{copy | own: own(w, copy.number), before: w.saved, moved?: false, same: [], closed?: false},
       else: %{copy | closed?: not open?}
   end
 
