@@ -896,14 +896,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # The first field to come to a working copy puts in what the copy has there
   # (`copied/2`). The save gives the blocks it writes with the revision's content the
-  # module version they had in it (`restored_blocks`, see `Brando.Content.BlockIdentity`).
+  # module version they had in it (`restored_blocks`, see `Brando.Content.BlockIdentity`),
+  # and one that it brings back the sync uid too: a translation's is that of the source's.
   defp join(%{assigns: %{form_id: form, block_field: field}} = socket, opts),
     do: join(socket, SharedText.block_seed(form, field), opts)
 
   defp join(socket, nil, opts), do: join_session(socket, opts)
 
   defp join(socket, seed, opts) do
-    socket = assign(socket, :restored_blocks, BlockIdentity.index(seed.revision))
+    blocks = BlockIdentity.index(seed.revision)
+    brought_back = Map.new(blocks, fn {uid, block} -> {uid_in_copy(socket, uid), block} end)
+    socket = assign(socket, :restored_blocks, Map.merge(brought_back, blocks))
 
     case EditSession.seed(session_ref(socket), socket.assigns.block_field, fn -> join_with_copy(socket, seed, opts) end) do
       :seeded -> join_session(socket, opts)
@@ -2365,7 +2368,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp as_new_block(%{} = block, socket) do
     block
-    |> without_sync_uids()
+    |> Map.delete("sync_uid")
     |> Map.update!("uid", &uid_in_copy(socket, &1))
     |> Map.update("refs", [], fn refs ->
       Enum.map(refs, &Map.put(&1, "uid", uid_in_copy(socket, &1["uid"] || "#{block["uid"]}:#{&1["name"]}")))
@@ -2939,8 +2942,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       user || socket.assigns.current_user.id,
       true
     )
-    |> BlockIdentity.keep_entry_block(identities, socket.assigns[:restored_blocks] || %{})
+    |> BlockIdentity.keep_entry_block(identities, restored_blocks(socket, ops, identities))
   end
+
+  # One that another stored block is by now, and stays, gets a sync uid of its own
+  defp restored_blocks(%{assigns: %{restored_blocks: blocks}}, ops, identities) when blocks != %{} do
+    there = for {uid, %{sync_uid: sync_uid}} <- identities, Ops.known?(ops, uid), into: MapSet.new(), do: sync_uid
+
+    Map.new(blocks, fn {uid, block} ->
+      {uid, if(Map.get(block, :sync_uid) in there, do: Map.put(block, :sync_uid, nil), else: block)}
+    end)
+  end
+
+  defp restored_blocks(_socket, _ops, _identities), do: %{}
 
   # The texts `{key, uid, path}` as the store has them (`TextFill.read/2`),
   # by key, `:error` for a block or text the store no longer has. Each root

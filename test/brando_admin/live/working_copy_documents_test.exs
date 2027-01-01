@@ -11,6 +11,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #   * nothing typed in a copy is in the entry or in somebody else's copy, and nothing
   #     typed in the entry in a copy;
   #   * a save has stored what the page showed;
+  #   * what is stored in a block of the source's is its translation, also in what the
+  #     source has changed since;
   #   * every typed text is shown, or stored, or in a draft of whoever typed it. When
   #     all have left, it is offered to them in words.
   #
@@ -354,6 +356,25 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :save}, {:ann, :activate, 1}, {:ann, :save}, {:ann, :activate, 3}, {:ann, :save}]},
     {"a copy brings back a block of the source's",
      [{:ann, :save}, {:ann, :activate, 1}, {:ann, :save}, {:ann, :revision, 3}, {:ann, :save}]},
+    {"a translated block that a copy brings back is a translation still",
+     [
+       {:bob, :type, 3, :heard},
+       {:bob, :save},
+       {:ann, :activate, 1},
+       {:ann, :revision, 3},
+       {:ann, :save},
+       {:bob, :save}
+     ]},
+    {"a translated block that a copy brings back is a translation still, in the place of the source's own",
+     [
+       {:bob, :type, 3, :heard},
+       {:bob, :save},
+       {:ann, :activate, 1},
+       {:ann, :save},
+       {:ann, :revision, 3},
+       {:ann, :save},
+       {:bob, :save}
+     ]},
     {"a copy from before a stored block of the source's can be saved",
      [{:ann, :save}, {:ann, :revision, 1}, {:ann, :save}, {:bob, :save}]},
     {"what somebody types in a block during the save that takes it out is in their draft",
@@ -1157,10 +1178,24 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp versioned(%{c: %{kind: :translation}} = w) do
     w = %{w | version: version(w.c)}
     now = w.version || w.saved
+    translations_stay(w, now)
     %{w | ops: Map.reject(w.ops, fn {part, _op} -> part != :order and is_nil(value(now, part)) end)}
   end
 
   defp versioned(w), do: w
+
+  # What somebody has typed and saved. Another text there is the source's own, put in as
+  # if nobody had translated it.
+  defp translations_stay(w, now) do
+    source =
+      for %{block: %{uid: uid}} <- EditSession.saved_rows(Article, w.c.source).blocks, do: hd(String.split(uid, "-"))
+
+    for {name, text} <- w.saved.texts,
+        name in source,
+        is_map_key(w.texts, text),
+        now.texts[name] != text,
+        do: problem("#{text} is no translation any more: #{inspect(now.texts)}")
+  end
 
   # A block it had something in, and that was taken out now, is back in it as its editor's work
   defp back?(w, copy, document) do

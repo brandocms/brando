@@ -1030,6 +1030,26 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert_follows_source(c, version)
     end
 
+    # They are new rows, which the source's are still translated in
+    test "a working copy brings back blocks, with the ones and the rows in them, as the source's", %{conn: conn} = c do
+      c =
+        pair(c, fn source ->
+          add_container(c, source, ["Første barn"])
+          add_table_block(c, source, ["r1", "r2"])
+        end)
+
+      %{entry_blocks: [_ | gone]} = translation = load(c.target.id)
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+      Enum.each(gone, &drop_block/1)
+      address = "/admin/articles/update/#{c.target.id}?revision=#{number}&copy=#{Ecto.UUID.generate()}"
+      {view, _html} = live_form(conn, address, "article_form")
+      save(view)
+
+      assert %{entry_blocks: [_ | back]} = saved = load(c.target.id)
+      assert block_ids(saved) == block_ids(translation)
+      assert Enum.map(back, & &1.block.uid) -- Enum.map(gone, & &1.block.uid) == Enum.map(back, & &1.block.uid)
+    end
+
     test "a container whose only child the source moved out shows as empty to a second editor", %{conn: conn} = c do
       c =
         pair(c, fn source ->
