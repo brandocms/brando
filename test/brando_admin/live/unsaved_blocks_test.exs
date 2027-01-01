@@ -166,7 +166,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert {shown_text(b, saved), shown_text(b, new)} == {"<p>1</p>", "<p>Twenty-second</p>"}
 
     await(fn -> has_element?(b, "[data-testid=draft-notice]") end)
-    b |> element("[data-testid=draft-notice] button", "Look at it") |> render_click()
+    b |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
     b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
     await(fn -> shown_text(b, new) == "<p>Offline #{new}</p>" end)
     save(b)
@@ -360,7 +360,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
           do: typed_in_block(html, uid, "blocks", path, text)
 
     page_returns(view, html, "page_form", typed)
-    view |> element("[data-testid=draft-notice] button", "Look at it") |> render_click()
+    view |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
     offered = view |> element("[data-testid=draft-panel]") |> render()
     assert offered =~ "Offline text"
     assert offered =~ "Offline note"
@@ -381,7 +381,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     settle(view)
     key = typed["key"]
     assert_push_event(view, "b:recovery", %{forget: [^key], hold: []})
-    view |> element("[data-testid=draft-notice] button", "Look at it") |> render_click()
+    view |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
     assert view |> element("[data-testid=draft-panel]") |> render() =~ "Not sent yet"
     assert uids(view) == [other]
   end

@@ -353,7 +353,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           {gettext("Go on with it")}
         </button>
         <.look_at target={@target} class={if @state[:new_type] && @one?, do: "btn", else: "btn btn--primary"}>
-          {if @one?, do: gettext("Look at it"), else: gettext("Look at them")}
+          {gettext("Have a look")}
         </.look_at>
         <.let_go target={@target}>
           {if @state[:new_type], do: gettext("Begin afresh"), else: gettext("Go on without")}
@@ -390,7 +390,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         >
           {gettext("Put it back")}
         </button>
-        <.look_at :if={@offer} target={@target} class="btn">{gettext("Look at it")}</.look_at>
+        <.look_at :if={@offer} target={@target} class="btn">{gettext("Have a look")}</.look_at>
         <.let_go target={@target}>{gettext("Let it go")}</.let_go>
       </div>
     </div>

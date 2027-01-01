@@ -182,7 +182,7 @@ test('a recovery copy restores an unsaved note and keeps it through the next sav
   await workStored(page)
 
   await page.reload()
-  await page.getByRole('button', { name: 'Look at it', exact: true }).click()
+  await page.getByRole('button', { name: 'Have a look', exact: true }).click()
   await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
   await expect(editor.locator('p')).toHaveText(`${originalText}1`)
   await page.getByRole('button', { name: 'Edit footnote 1', exact: true }).click()

@@ -5,7 +5,7 @@ defmodule Brando.Notifications do
   """
   alias BrandoAdmin.Toast
 
-  @doc "`action` is `\"created\"`, `\"updated\"` or `\"deleted\"`. Any other word is shown as it is."
+  @doc ~S(`action` is "created", "updated" or "deleted". Any other word is shown as it is.)
   def push_mutation(action, identifier, :system) do
     payload = %{
       action: action,

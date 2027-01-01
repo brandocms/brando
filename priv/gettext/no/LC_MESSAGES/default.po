@@ -3061,6 +3061,11 @@ msgstr "Alle medlemmer"
 msgid "All modules…"
 msgstr "Alle moduler…"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "All of it, as data (JSON)"
+msgstr "Alt sammen, som data (JSON)"
+
 #: lib/brando_admin/components/environment_review.ex
 #, elixir-autogen, elixir-format
 msgid "All pages"
@@ -4462,6 +4467,11 @@ msgstr "Brødsmulesti"
 msgid "Breadcrumbs"
 msgstr "Brødsmulesti"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Bring it back"
+msgstr "Hent det tilbake"
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Bringing this archive up to date failed in %{name}. Nothing was restored."
@@ -5826,11 +5836,6 @@ msgstr "Sammenlign revisjoner"
 #, elixir-autogen, elixir-format
 msgid "Compare revisions without changing your work. Select a revision number to open it as a working copy, beside the entry."
 msgstr "Sammenlign revisjoner uten å endre arbeidet ditt. Velg et revisjonsnummer for å åpne revisjonen som arbeidskopi, ved siden av oppføringen."
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen
-msgid "Compare the saved entry with this recovery copy before restoring."
-msgstr "Sammenlign den lagrede versjonen med denne gjenopprettingskopien før du gjenoppretter."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -7955,6 +7960,7 @@ msgid "Disabled account"
 msgstr "Deaktivert konto"
 
 #: lib/brando_admin/components/form/alt_text_suggestion.ex
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/field_actions.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/loose_rows.ex
@@ -7971,11 +7977,6 @@ msgstr "Forkast"
 msgid "Discard changes"
 msgstr "Forkast endringer"
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Discard copy"
-msgstr "Forkast kopi"
-
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
 msgid "Discard this environment's customization and use shared again?"
@@ -7983,8 +7984,8 @@ msgstr "Forkaste tilpasningen i dette miljøet og bruke den delte versjonen igje
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
-msgid "Discard this recovery copy?"
-msgstr "Forkaste denne gjenopprettingskopien?"
+msgid "Discard what you had written?"
+msgstr "Forkaste det du hadde skrevet?"
 
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -10737,6 +10738,11 @@ msgstr "En halv rad – 6 av 12 enheter"
 msgid "Half — 6 units"
 msgstr "Halv – 6 enheter"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Have a look"
+msgstr "Ta en titt"
+
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "Header"
@@ -12811,16 +12817,6 @@ msgstr "Lengre ren tekst"
 msgid "Longitude"
 msgstr "Lengdegrad"
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Look at it"
-msgstr "Se på den"
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Look at them"
-msgstr "Se på dem"
-
 #: lib/brando_admin/live/videos/video_list_live.ex
 #, elixir-autogen, elixir-format
 msgid "Look up thumbnails, titles and durations at each video's source"
@@ -14583,11 +14579,6 @@ msgstr "Ingen publiserte oppføringer i de valgte innholdstypene for dette språ
 #, elixir-autogen, elixir-format
 msgid "No re-render"
 msgstr "Ingen ny gjengivelse"
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "No readable fields in this copy. View or download the full recovery data below."
-msgstr "Ingen lesbare felter i denne kopien. Se eller last ned alle gjenopprettingsdataene nedenfor."
 
 #: lib/brando_admin/components/dashboard.ex
 #, elixir-autogen, elixir-format
@@ -18952,11 +18943,6 @@ msgstr "Gjenopprett tidligere HTML"
 msgid "Restore previous HTML?"
 msgstr "Gjenopprette tidligere HTML?"
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Restore recovery copy"
-msgstr "Gjenopprett fra kopi"
-
 #: lib/brando_admin/components/form/block/render.ex
 #, elixir-autogen, elixir-format
 msgid "Restore reference"
@@ -19806,6 +19792,7 @@ msgid "Save your changes before you leave this block?"
 msgstr "Vil du lagre endringene før du forlater denne blokken?"
 
 #: lib/brando/frontend_edit/text.ex
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #, elixir-autogen, elixir-format
 msgid "Saved"
@@ -24076,6 +24063,11 @@ msgstr "Det er ingen metatittel å sammenligne med andre oppføringer."
 msgid "There is no meta title to measure."
 msgstr "Det er ingen metatittel å måle."
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "There is nothing in this that can be shown as text. All of it is below, as data."
+msgstr "Det er ingenting her som kan vises som tekst. Alt sammen ligger nedenfor, som data."
+
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
 msgid "These accounts have no site assignment and will receive no site access: %{ids}."
@@ -26619,11 +26611,6 @@ msgstr "Vis endringer"
 msgid "View deleted"
 msgstr "Visningen er slettet"
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "View full recovery data (JSON)"
-msgstr "Vis alle gjenopprettingsdata (JSON)"
-
 #: lib/brando_admin/components/content/list/saved_views.ex
 #, elixir-autogen, elixir-format
 msgid "View no longer shared"
@@ -26845,6 +26832,11 @@ msgstr "Hva som skjer med %{key} i denne blokken"
 msgid "What is in the entry now, and what you typed."
 msgstr "Det som står i oppføringen nå, og det du skrev."
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What is saved, and what you had written."
+msgstr "Det som er lagret, og det du hadde skrevet."
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "What is this group for?"
@@ -26929,6 +26921,11 @@ msgstr "Dette går tapt"
 #, elixir-autogen, elixir-format
 msgid "What will go out"
 msgstr "Dette blir publisert"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What you had written stays here if this fails, or if you start fresh."
+msgstr "Det du hadde skrevet, blir liggende her om dette går galt, eller om du begynner på nytt."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -27611,11 +27608,6 @@ msgstr "Innloggingen tok for lang tid. Logg inn på nytt."
 #, elixir-autogen, elixir-format
 msgid "Your message could not be sent. Check the form and try again."
 msgstr "Meldingen kunne ikke sendes. Sjekk skjemaet og prøv igjen."
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Your original recovery copy stays available if restoring fails or you start fresh."
-msgstr "Den opprinnelige gjenopprettingskopien forblir tilgjengelig hvis gjenopprettingen mislykkes eller du begynner på nytt."
 
 #: lib/brando_admin/live/users/user_update_password_live.ex
 #, elixir-autogen, elixir-format

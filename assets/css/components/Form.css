@@ -1293,7 +1293,7 @@ html.not-mac .shortcut-other { display: inline; }
 
       /* Field presence clones the toolbar avatar into this smaller circle. */
       .avatar-placeholder {
-        font-size: 8px;
+        font-size: var(--brando-text-2xs);
       }
 
       /* Pulsing glow on a pseudo-element so we animate opacity (GPU-composited)

@@ -132,7 +132,7 @@ test.describe('Block recovery', () => {
     await expect(headers(page)).toHaveCount(2)
     await expect(title(page)).toHaveValue('Lost first save')
     await expect(page.locator('.draft-pending')).toHaveCount(0)
-    await page.getByTestId('draft-notice').getByRole('button', { name: 'Look at it' }).click()
+    await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
     const panel = page.getByTestId('draft-panel')
     for (const text of ['Lost first save, offline', 'lost-first-save-offline', 'Two, offline']) {
       await expect(panel).toContainText(text)

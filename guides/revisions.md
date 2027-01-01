@@ -309,7 +309,7 @@ meanwhile, a settings screen comes back in the new language, and offers what you
 typed when you switch back.
 
 **When you open the entry again** and there is a copy, the form shows **Pick up
-where you left off**. **Look at it** lists the copies, compares each
+where you left off**. **Have a look** lists the copies, compares each
 with the saved entry and names the fields that have been saved since you changed
 them. You can copy its text or download it as JSON. **Bring it back**
 makes your changes in the editor again and leaves everything else as it is now.
@@ -324,7 +324,7 @@ right in the form.
 
 **When a colleague deletes the block you are writing in**, a line over the form says who
 did it. **Put it back** brings the block back with what you had written, for everybody,
-until the deletion is saved. After that **Look at it** shows your text. The form says so
+until the deletion is saved. After that **Have a look** shows your text. The form says so
 too when a colleague saves without a row you had changes in, once you have nothing else
 unsaved.
 

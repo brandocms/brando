@@ -281,7 +281,7 @@ test("typing in a card after a first save whose answer never came is on offer wi
   // A client is made in another of its forms, which has the offer
   await page.goto(`/admin/projects/clients/transformer/${page.url().split('/').pop()}/created`)
   await syncLV(page)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Look at it' }).click()
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
   for (const text of ['Lost client, offline', 'Card, offline', 'card-offline']) {
     await expect(page.getByTestId('draft-panel')).toContainText(text)
   }
@@ -362,7 +362,7 @@ test('what is typed on a slow connection in a block that a colleague has deleted
   server.release()
   await expect(headings(page)).toHaveCount(2)
   await expect(page.locator('.draft-pending')).toHaveCount(0)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Look at it' }).click()
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
   await expect(page.getByTestId('draft-panel')).toContainText('Waterfront')
 })
 
@@ -396,7 +396,7 @@ test('typing while offline on a settings screen is offered in its language, when
 
   await switchTo(page, 'English')
   await expect(name).toHaveValue(before)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Look at it' }).click()
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
   await expect(page.getByTestId('draft-panel')).toContainText('MyApp, offline')
   await page.getByTestId('draft-panel').getByRole('button', { name: 'Bring it back' }).click()
   await expect(name).toHaveValue('MyApp, offline')

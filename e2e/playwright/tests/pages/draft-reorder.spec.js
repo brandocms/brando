@@ -80,7 +80,7 @@ test('recovery shows block and gallery moves, preserves accompanying edits and l
     return state.drafts.some(copy => JSON.stringify(copy).includes('Closing story, revised'))
   }, { timeout: 25000 }).toBe(true)
   await page.reload()
-  await page.getByRole('button', { name: 'Look at it', exact: true }).click()
+  await page.getByRole('button', { name: 'Have a look', exact: true }).click()
   const preview = page.locator('.draft-content-preview')
   const orders = preview.locator('.draft-order-diff')
   await expect(orders).toHaveCount(2)

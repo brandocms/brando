@@ -17,7 +17,7 @@ const waitForCopy = async (page, schema, id, predicate) => {
 
 const restore = async page => {
   await page.reload()
-  await page.getByRole('button', { name: 'Look at it', exact: true }).click()
+  await page.getByRole('button', { name: 'Have a look', exact: true }).click()
   await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
   await expect(page.getByTestId('draft-panel')).toHaveCount(0)
   await syncLV(page)
@@ -132,7 +132,7 @@ test.describe('Media in entry recovery copies', () => {
     await waitForCopy(page, 'page', id, draft =>
       edited(draft, 'title')?.title === 'An actual unsaved edit' && edited(draft, 'meta_image_id')?.meta_image_id === metaImageId)
     await page.reload()
-    await page.getByRole('button', { name: 'Look at it', exact: true }).click()
+    await page.getByRole('button', { name: 'Have a look', exact: true }).click()
     await expect(page.locator('.draft-copy-table tbody tr')).toHaveCount(1)
     await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
     await expect(page.locator('#page_title')).toHaveValue('An actual unsaved edit')
