@@ -83,6 +83,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   alias Brando.Content.Var
   alias Brando.Content.VarGuard
   alias Brando.Drafts.Params
+  alias Brando.EditSession.Rows
   alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Authors
@@ -3141,17 +3142,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   what an editor made of `before`, `current` what the list is now, with other
   editors' changes since.
 
-  The editor's order and its additions, removals and item changes win;
-  items it left as they were take their current version, items others
-  removed stay removed, and items others added are kept, after the item
-  they follow in `current`. So when an editor adds or removes items, its
-  order wins over a reorder someone else made meanwhile.
+  The editor's additions, removals and item changes win; items it left as they
+  were take their current version, items others removed stay removed, and items
+  others added are kept.
+
+  The order is that of an entry's lists (`Brando.EditSession.Rows.merge/2`). An
+  editor who moved none of the rows both have leaves them in the order others
+  gave them. Otherwise this editor's order is the one there is. A new row stands
+  beside its neighbour, wherever that stands by now: after the nearest row before
+  it, in the list it was put in, that is still there, else before the nearest one
+  after it, else last. Of two with one neighbour, this editor's is nearer.
 
   A row that has been saved since it was put in has the id it has in `current`.
   A picture's `"sequence"` is its place, so one that only moved is not changed.
-
-  An editor who put in or took out objects of a gallery and moved none has the
-  order others gave them meanwhile.
 
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
@@ -3163,38 +3166,46 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       iex> alias BrandoAdmin.Components.Form.BlockField.Ops
       iex> before = [%{"uid" => "a"}, %{"uid" => "b"}]
       iex> mine = before ++ [%{"uid" => "c"}]
-      iex> theirs = before ++ [%{"uid" => "d"}]
+      iex> theirs = [%{"uid" => "b"}, %{"uid" => "d"}, %{"uid" => "a"}]
       iex> Ops.merge_list(before, mine, theirs) |> Enum.map(& &1["uid"])
-      ["a", "b", "d", "c"]
+      ["b", "c", "d", "a"]
 
   """
   @spec merge_list([map()], [map()], [map()], String.t() | nil) :: [map()]
   def merge_list(before, after_list, current, key \\ nil) do
-    if Enum.any?([before, after_list, current], &repeated_keys?(&1, key)),
-      do: merge_list_alike(before, after_list, current, key),
-      else: after_list |> in_current_order(before, current, key) |> then(&merge_list_keyed(before, &1, current, key))
+    [had, mine, theirs] = for list <- [before, after_list, current], do: numbered(list, key)
+    [was, now] = for rows <- [had, theirs], do: Map.new(rows)
+
+    kept =
+      for {name, item} <- mine,
+          item <- kept_version(item, was[name], now[name], key),
+          do: {name, with_id_of(item, now[name])}
+
+    added = for {name, _item} = row <- theirs, not is_map_key(was, name), do: row
+    rows = Map.merge(Map.new(added), Map.new(kept))
+    [had, mine, theirs] = for rows <- [had, mine, theirs], do: Enum.map(rows, &elem(&1, 0))
+    both = mine |> Rows.common(theirs) |> Rows.common(had)
+    both = if both == Rows.common(had, both), do: Rows.common(theirs, both), else: both
+    [theirs, mine] = for names <- [theirs, mine], do: Enum.filter(names, &is_map_key(rows, &1))
+    for name <- both |> Rows.merge(theirs) |> Rows.merge(mine), do: rows[name]
   end
 
-  # The objects this editor had, in the places they have between them
-  defp in_current_order(after_list, before, current, "gallery_objects" = key) do
-    [had, has, now] = keys = for list <- [before, after_list, current], do: Enum.map(list, &row_key(&1, key))
-    common = MapSet.intersection(MapSet.new(had), MapSet.intersection(MapSet.new(has), MapSet.new(now)))
-    [had, has, now] = for list <- keys, do: Enum.filter(list, &(&1 in common))
-
-    if had == has, do: in_order(after_list, now, common, key), else: after_list
+  @doc "Whether the rows both lists have are in another order in one of them."
+  @spec moved?([map()], [map()], String.t()) :: boolean()
+  def moved?(rows, others, key) do
+    [rows, others] = for rows <- [rows, others], do: Enum.map(rows, &row_key(&1, key))
+    Rows.common(rows, others) != Rows.common(others, rows)
   end
 
-  defp in_current_order(after_list, _before, _current, _key), do: after_list
-
-  defp in_order(objects, order, common, key) do
-    by_key = first_by_key(objects, key)
-
-    {objects, []} =
-      Enum.map_reduce(objects, order, fn object, order ->
-        if row_key(object, key) in common, do: {by_key[hd(order)], tl(order)}, else: {object, order}
+  # Rows with their names. Of two with one name, and of those without, each has its number.
+  defp numbered(rows, key) do
+    {rows, _seen} =
+      Enum.map_reduce(rows, %{}, fn row, seen ->
+        name = row_key(row, key)
+        {{{name, seen[name]}, row}, Map.update(seen, name, 1, &(&1 + 1))}
       end)
 
-    objects
+    rows
   end
 
   # Editors who take a ref from the module at once each make a row of it. The
@@ -3207,31 +3218,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp one_ref_per_name(_before, _after_list, current, _key), do: current
-
-  # Identities once per item: a list of 200 rows is 40,000 comparisons
-  # otherwise, in the session and again in every editor.
-  defp merge_list_keyed(before, after_list, current, key) do
-    before_by = first_by_key(before, key)
-    current_keyed = Enum.map(current, &{row_key(&1, key), &1})
-    current_by = first_by_key(current, key)
-
-    kept =
-      Enum.flat_map(after_list, fn item ->
-        k = row_key(item, key)
-        now = lookup(current_by, k)
-        for kept <- kept_version(item, lookup(before_by, k), now, key), do: with_id_of(kept, now)
-      end)
-
-    kept_keys = kept |> Enum.map(&row_key(&1, key)) |> MapSet.new()
-
-    # Items others added, each after the nearest item before it in
-    # `current` that the result holds (one added before it included), or
-    # first; several after one item, the later first.
-    {after_anchor, _} = Enum.reduce(current_keyed, {%{}, :start}, &place_added(&1, &2, kept_keys, before_by))
-
-    with_inserted = &[&1 | inserted_after(after_anchor, row_key(&1, key), key)]
-    Enum.flat_map(Map.get(after_anchor, :start, []), with_inserted) ++ Enum.flat_map(kept, with_inserted)
-  end
 
   # A save can have stored it since, or it can be in a gallery that is a new one
   defp with_id_of(item, nil), do: item
@@ -3257,46 +3243,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     |> Enum.reduce(now, fn {_raw, path, value}, row -> put_path(row, path, value) end)
   end
 
-  defp place_added({:none, item}, {inserts, anchor}, _kept_keys, _before_by),
-    do: {Map.update(inserts, anchor, [item], &[item | &1]), anchor}
-
-  defp place_added({k, item}, {inserts, anchor}, kept_keys, before_by) do
-    cond do
-      MapSet.member?(kept_keys, k) -> {inserts, k}
-      Map.has_key?(before_by, k) -> {inserts, anchor}
-      true -> {Map.update(inserts, anchor, [item], &[item | &1]), k}
-    end
-  end
-
-  # The same merge, one comparison at a time, for lists with items named
-  # alike: an item goes after the first one named like the one before it.
-  defp merge_list_alike(before, after_list, current, key) do
-    same_row? = &(row_key(&1, key) != :none and row_key(&1, key) == row_key(&2, key))
-
-    kept =
-      Enum.flat_map(after_list, fn item ->
-        kept_version(item, Enum.find(before, &same_row?.(&1, item)), Enum.find(current, &same_row?.(&1, item)), key)
-      end)
-
-    current
-    |> Enum.with_index()
-    |> Enum.reject(fn {item, _} -> Enum.any?(before, &same_row?.(&1, item)) or Enum.any?(kept, &same_row?.(&1, item)) end)
-    |> Enum.reduce(kept, fn {item, index}, merged ->
-      preceding = current |> Enum.take(index) |> Enum.reverse()
-      at = Enum.find_value(preceding, 0, fn prev -> (i = Enum.find_index(merged, &same_row?.(&1, prev))) && i + 1 end)
-      List.insert_at(merged, at, item)
-    end)
-  end
-
   defp repeated_keys?(items, key) do
     keys = items |> Enum.map(&row_key(&1, key)) |> Enum.reject(&(&1 == :none))
     length(Enum.uniq(keys)) != length(keys)
-  end
-
-  defp inserted_after(_after_anchor, :none, _key), do: []
-
-  defp inserted_after(after_anchor, k, key) do
-    after_anchor |> Map.get(k, []) |> Enum.flat_map(&[&1 | inserted_after(after_anchor, row_key(&1, key), key)])
   end
 
   @doc "The `identity/2` of a row as a map key: its value is a string."

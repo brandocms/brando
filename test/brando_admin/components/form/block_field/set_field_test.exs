@@ -398,7 +398,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       theirs = %{"uid" => "theirs", "image_id" => 5, "config" => %{"caption" => "their copy"}}
 
       assert Ops.merge_list(before, before ++ [mine], before ++ [theirs], "gallery_objects") ==
-               before ++ [theirs, mine]
+               before ++ [mine, theirs]
     end
 
     test "two that aren't saved go as a change, which others can add to and take one out of" do
@@ -500,12 +500,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     before = [%{"id" => 1, "key" => "k"}]
     current = [%{"id" => 1, "key" => "k"}, %{"id" => 2, "key" => "k"}]
     assert Ops.merge_list(before, before, current) == current
+  end
 
-    # this editor's order wins over another editor's reorder when it adds
-    uids = &Enum.map(&1, fn item -> item["uid"] end)
-    abc = Enum.map(~w(a b c), &%{"uid" => &1})
-    reordered = Enum.map(~w(b a c), &%{"uid" => &1})
-    assert uids.(Ops.merge_list(abc, abc ++ [%{"uid" => "x"}], reordered)) == ~w(a b c x)
+  # Of a, b and c, and with new ones, x and y of this editor and t of the others
+  for {name, mine, theirs, merged} <- [
+        {"stays in the order others gave it", "abc", "cab", "cab"},
+        {"is in this editor's, who moved a row too", "bac", "cab", "bac"},
+        {"has a new row after its neighbour, which others moved", "abxc", "bca", "bxca"},
+        {"has others' new row after its neighbour, which this editor moved", "cab", "atbc", "catb"},
+        {"has a new row after the nearest that is left", "abxc", "ca", "cax"},
+        {"has a new row before the next one when none before it is left", "axbc", "cb", "cxb"},
+        {"has a new first row before the one it was put before", "xabc", "cab", "cxab"},
+        {"has a new row alone when nothing else is left", "abcx", "", "x"},
+        {"has two new rows in their order", "abxyc", "abct", "abxyct"},
+        {"has the later of two with one neighbour nearer to it", "abcx", "abct", "abcxt"},
+        {"has the later nearer, and where this editor moved a row too", "cabx", "abtc", "cabxt"},
+        {"is without what either took out, in the order of the other", "ac", "cba", "ca"}
+      ] do
+    @tag lists: {mine, theirs, merged}
+    test "a list #{name}", %{lists: {mine, theirs, merged}} do
+      [before, mine, theirs] =
+        for names <- ["abc", mine, theirs],
+            do: for(name <- String.graphemes(names), do: %{"sync_uid" => name, "id" => nil})
+
+      assert Ops.merge_list(before, mine, theirs, "table_rows") |> Enum.map_join(& &1["sync_uid"]) == merged
+    end
   end
 
   # A list that gained, lost or reordered items is not set whole; otherwise of
