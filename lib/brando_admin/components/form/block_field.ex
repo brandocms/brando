@@ -2312,7 +2312,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # What the page has of the blocks, also when a refresh of them is still to come
-  defp shown(%{assigns: %{remote_shown: shown, block_ops: ops}}), do: shown || ops
+  defp shown(%{assigns: assigns}), do: assigns[:remote_shown] || assigns.block_ops
 
   # A root that the page hasn't, with blocks in it that it `shown` elsewhere, is drawn by
   # the field itself, and at once. So it waits until those are let go of: what is sent now
