@@ -131,8 +131,8 @@ defmodule BrandoAdmin.Components.Form.Fields do
         form_cid={@form_cid}
         form_id={@id}
         status={@status_revisions}
-        working_copy={@working_copy}
-        copy_id={@copy_id}
+        copy={@copy}
+        copy_changed?={@copy_changed?}
         close={
           JS.push("toggle_revisions_drawer_status", target: @form_cid)
           |> toggle_drawer("##{@id}-revisions-drawer")

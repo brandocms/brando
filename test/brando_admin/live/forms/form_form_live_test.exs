@@ -212,6 +212,39 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
       end
     end
 
+    test "goes over what the page had sent of a label, and not over a colleague's", c do
+      user = Brando.Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+      page = Ecto.UUID.generate()
+      path = &["form", "fields", "0", "option_rows", &1, "label"]
+      {a, html} = open(c.conn, c.form.id)
+      {b, _html} = open(log_in_user(Phoenix.ConnTest.build_conn(), user), c.form.id)
+
+      type = fn view, index, label, extra ->
+        params = view |> render() |> form_params("#form_form_form") |> put_in(path.(index), label)
+        view |> element("#form_form_form") |> render_change(Map.merge(params, extra) |> Map.put("_target", path.(index)))
+      end
+
+      for {index, n} <- [{"0", 1}, {"1", 2}], do: type.(a, index, "Ann's", %{"__entry_operation" => "#{page}:#{n}"})
+      settle(a)
+      kill_live(a)
+      settle(b)
+      type.(b, "1", "By a colleague", %{})
+      save(b)
+      {a, _html} = open(c.conn, c.form.id)
+
+      typed =
+        for {index, was} <- [{0, "Website"}, {1, "App"}] do
+          sent = [{"#{page}:#{index + 1}", "Ann's"}]
+          typed_in_option(html, index, "label", "Ann's text", was: was, pushed: sent, stamp: "#{page}:#{index + 3}")
+        end
+
+      page_returns(a, html, "form_form", typed)
+      settle(a)
+      shown = a |> render() |> form_params("#form_form_form") |> get_in(["form", "fields", "0", "option_rows"])
+      assert %{"0" => %{"label" => "Ann's text"}, "1" => %{"label" => "By a colleague"}} = shown
+      assert has_element?(a, "[data-testid=typed-over]")
+    end
+
     test "is in the option it was in as its value is typed letter by letter", c do
       {view, _html} = open(c.conn, c.form.id)
 

@@ -594,6 +594,36 @@ test("rich text left before its echo is not put back over another editor's newer
   assert.deepEqual(newRichText.sent, [])
 })
 
+test('what was typed in a block of the entry is not carried to that block of a working copy', () => {
+  const { inputs } = setup()
+  const block = () => {
+    const name = textInput('child_block[vars][0][value]', 'Bob')
+    const el = blockElement([name])
+    inputs.came(el, 'uid')
+    return { el, name }
+  }
+  const [first, late] = [block(), block()]
+  for (const { name } of [first, late]) {
+    name.value = 'Bobby'
+    inputs.typed(name)
+  }
+
+  inputs.went(first.el, 'uid')
+  inputs.turned()
+  const { name, el } = block()
+  assert.equal(name.value, 'Bob')
+
+  // its hook is destroyed when the copy is there already
+  inputs.went(late.el, 'uid')
+  assert.equal(block().name.value, 'Bob')
+
+  // in the copy it is as before
+  name.value = 'Bobby'
+  inputs.typed(name)
+  inputs.went(el, 'uid')
+  assert.equal(block().name.value, 'Bobby')
+})
+
 test('a carry expires without a remount, and replacing it starts a new window', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { inputs } = setup()

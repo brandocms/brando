@@ -49,9 +49,6 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   @spec allowed?(t(), [String.t()], map(), [String.t()]) :: boolean()
   def allowed?(member, address, value, actions \\ [])
 
-  # Says which fields come back with the revision, and nothing they hold
-  def allowed?(_member, ["working_copy", "revision", "fields"], _value, _actions), do: true
-
   def allowed?(member, ["blocks", field, _uid], _value, _actions),
     do: is_nil(member.frontend) and Enum.any?(member.form.blocks, &(to_string(&1.name) == field))
 

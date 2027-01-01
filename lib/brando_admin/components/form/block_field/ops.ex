@@ -2656,14 +2656,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   @doc """
-  Whether `state` still holds a change by one of the operations in `authors`,
-  whose rows are named as in `rows`: nobody has saved it since, nor replaced it.
+  Whether `state`, built on `base`, still holds a change by one of the operations in
+  `authors`, whose rows are named as in `rows`: nobody has saved it since, nor replaced it.
   """
-  @spec pending?(t(), authors(), t()) :: boolean()
-  def pending?(%__MODULE__{} = state, authors, %__MODULE__{} = rows) do
+  @spec pending?(t(), authors(), t(), t()) :: boolean()
+  def pending?(%__MODULE__{} = state, authors, %__MODULE__{} = base, %__MODULE__{} = rows) do
     Enum.any?(authors, fn {uid, marks} ->
-      # the rows of a block that was moved are new ones there
-      lasting = state.rel_ids |> Map.get(uid, %{}) |> lasting_names()
+      # the rows of a block that was moved are new ones there, and those of one that is
+      # gone have the names they keep (`with_lasting_names/2`)
+      lasting = state |> known_ids(base, uid) |> lasting_names()
       here = state |> marks(uid) |> name_by(lasting) |> name_by_ids(Map.get(rows.rel_ids, uid, %{}))
       Enum.any?(marks, fn {part, [%{id: id} | _]} -> Enum.any?(Authors.operations(here, part), &(&1.id == id)) end)
     end)
@@ -2871,8 +2872,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     |> Enum.concat(Map.keys(state.authors))
     |> Enum.uniq()
     |> Enum.reduce(state, fn uid, state ->
-      ids = Map.merge(Map.get(rows.rel_ids, uid, %{}), Map.get(state.rel_ids, uid, %{}))
-      names = lasting_names(ids)
+      names = state |> known_ids(rows, uid) |> lasting_names()
       diff = Map.get(state.diffs, uid, %{})
 
       diff =
@@ -2883,6 +2883,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       put_marks(%{state | diffs: Map.put(state.diffs, uid, diff)}, uid, state |> marks(uid) |> name_by(names))
     end)
   end
+
+  defp known_ids(state, rows, uid), do: Map.merge(Map.get(rows.rel_ids, uid, %{}), Map.get(state.rel_ids, uid, %{}))
 
   # The names of `rel_ids` by the ids they are for
   defp lasting_names(ids) do

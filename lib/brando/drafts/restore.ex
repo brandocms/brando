@@ -71,7 +71,6 @@ defmodule Brando.Drafts.Restore do
   end
 
   defp available(%schema{} = entry, params, blocks, draft) do
-    params = if draft.payload["working_copy"], do: restore_translations(params, entry), else: params
     name = Map.get(draft, :form_name, "default")
     form = Enum.find(schema.__forms__(), &(to_string(&1.name) == name))
     transformers = if form, do: form.transformers, else: []
@@ -79,18 +78,6 @@ defmodule Brando.Drafts.Restore do
     {filtered, unavailable} = Media.filter(entry, Map.merge(params, fields), transformers)
     blocks = Map.new(blocks, fn {field, _rows} -> {field, filtered["entry_#{field}"]} end)
     {Map.drop(filtered, Map.keys(fields)), blocks, unavailable}
-  end
-
-  # A partially saved working copy holds only the translations its
-  # author still needs. Casting the sparse map alone clears the others.
-  defp restore_translations(params, %schema{} = entry) do
-    for key <- schema.__schema__(:fields),
-        schema.__schema__(:type, key) == Brando.Type.I18nString,
-        %{} = stored <- [Map.get(entry, key)],
-        %{} = pending <- [params[to_string(key)]],
-        reduce: params do
-      acc -> Map.put(acc, to_string(key), Map.merge(stored, pending))
-    end
   end
 
   defp build_changeset(params, entry, schema, user, blocks, opts) do

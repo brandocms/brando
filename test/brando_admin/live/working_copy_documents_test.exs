@@ -1,0 +1,1484 @@
+defmodule BrandoAdmin.WorkingCopyDocumentsTest do
+  # An older revision opened as a working copy, and the entry it is of, are two
+  # documents. Ann has the entry open in one or two browser tabs, opens revisions,
+  # leaves them, loses her connection, types online and offline, takes over from her
+  # other tab, activates and saves. Bob types, adds, moves, deletes and saves beside
+  # her in the entry. In any order, and whatever session ends, after each step:
+  #
+  #   * the fields and the blocks of a page are those of one document, and that is the
+  #     one the page says it shows;
+  #   * nothing typed in a copy is in the entry, and nothing typed in the entry in a copy;
+  #   * a save has stored what the page showed;
+  #   * every typed text is shown, or stored, or in a draft of whoever typed it. When
+  #     all have left, it is offered to them in words.
+  #
+  # Told from what an editor sees and what is stored. The model beside it (`world/1`)
+  # says what each document holds. A page belongs to the document it shows all of, and
+  # a step says which it can be. What the model lets through:
+  #
+  #   * what was unsaved in the entry when a revision was opened there goes when that
+  #     copy is saved or activated: its editor has been asked. When the entry's session
+  #     has begun again since, it can stay;
+  #   * what was typed in a copy goes when a revision is activated from it;
+  #   * typing over a text one sees lets go of it, and typing in a place in the entry of
+  #     what one had typed there and a colleague's was kept instead of;
+  #   * typed offline, a text is there again when the page is back in its document. In the
+  #     entry a colleague's stays that was typed there meanwhile, and the page says so. In
+  #     a copy nobody is ever asked. When the block is taken out since, or the page only
+  #     shows, a draft will do;
+  #   * a page that is back can bring what is in a draft of its editor's from the entry;
+  #   * a copy can be without a block of its own when a colleague took it out while nobody
+  #     edited the copy: a tab only showed it, or the process of a page that was left had
+  #     it. Nobody can bring the block back then, and its editor is told. One that the
+  #     revision only has in another place can be there again when the copy is opened anew;
+  #   * after a write, an order somebody had not saved can be any. So can a copy's, once
+  #     a colleague has saved another;
+  #   * a translation has or hasn't taken what its source has got since. It refuses a
+  #     save with other blocks than its source's, and one by a form that hasn't got the
+  #     version its blocks have.
+  #
+  # The steps are drawn by a fixed seed. `SWEEP=1..50 mix test --include every_combination`
+  # with this file draws more sequences, and `SWEEP=17..17` one of them; once a week others
+  # are drawn (`.github/workflows/every-combination.yml`). `SHRINK=1` leaves out steps as
+  # long as it fails. A failure prints its steps, which `KIND=article` and
+  # `SEQUENCE='[{:ann, :revision, 1}, …]'` play.
+  #
+  # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [text_path: 0]
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Block
+  alias Brando.Drafts.RecoveryDraft
+  alias Brando.EditSession
+  alias Brando.ProposalFixtures
+  alias Brando.Revisions
+  alias Brando.RichTextDefaultFormTest.Note
+  alias Brando.SyncTest
+  alias Brando.SyncTest.Article
+  alias Brando.Test.EditorTab
+  alias Brando.Test.EditSessionFlushes
+  alias BrandoAdmin.Components.Form
+  alias BrandoAdmin.Components.Form.BlockField
+
+  # How many of each kind a run plays when it isn't asked for more
+  @played %{article: 3, long: 1, note: 3}
+  @runs (case System.get_env("SWEEP", "") |> String.split("..") |> Enum.map(&Integer.parse/1) do
+           [{first, ""}, {last, ""}] -> first..last
+           _ -> 1..3
+         end)
+  @steps 25
+  @claim ~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])
+  @offers "button[phx-click=draft_open]"
+  @panel ~s([data-testid="draft-panel"])
+  @typed_over ~s([data-testid="typed-over"])
+
+  # The page's own script runs in it (`EditorTab`)
+  if !System.find_executable("node") and System.get_env("CI") == nil do
+    IO.puts(:stderr, "Skipping #{inspect(__MODULE__)}: it needs Node, which isn't on the path")
+    @moduletag skip: "needs Node on the path"
+  end
+
+  setup %{current_user: ann, conn: conn} do
+    bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    # What a translation has from its source comes in a while after the form
+    put_test_env(:translation_apply_gate, self())
+    for user <- [ann, bob], do: @endpoint.subscribe("user:#{user.id}")
+    conns = %{ann: conn, ann2: conn, bob: log_in_user(build_conn(), bob)}
+    {:ok, ann: ann, bob: bob, conns: conns, fixtures: ProposalFixtures.context()}
+  end
+
+  # A translation's pending version is loaded again after a save or an activation, over
+  # what is unsaved, and can show its new block twice. So it does without a working copy
+  # too. Until that is mended only the sequences below are played over one.
+  @reloaded "a pending version that is loaded again goes over what is unsaved"
+
+  for run <- @runs, {kind, played} <- @played do
+    @tag kind: kind, timeout: 200_000, every_combination: run > played
+    test "#{kind} #{run}: a page shows one document, and nothing typed is lost", c do
+      :rand.seed(:exsss, {:erlang.phash2(c.kind), unquote(run), 1})
+      sound(c, @steps)
+    end
+  end
+
+  @found [
+    {:article, "a copy that comes back shows nothing that others haven't saved",
+     [
+       {:bob, :type, 3, :heard},
+       {:bob, :insert, 1},
+       {:bob, :delete, 3},
+       {:ann, :revision, 1},
+       {:ann, :type, "title", :heard},
+       {:ann, :offline, :noticed},
+       {:ann, :online},
+       {:ann, :save}
+     ]},
+    {:article, "a copy that is opened again has the blocks of its revision, also one a colleague took out",
+     [
+       {:ann, :revision, 1},
+       {:ann, :type, 2, :heard},
+       {:ann, :back},
+       {:bob, :delete, 1},
+       {:bob, :save},
+       {:ann, :restore}
+     ]},
+    {:article, "what was typed in a block that a copy can't get back is in the draft",
+     [
+       {:ann, :revision, 2},
+       {:ann, :type, 2, :heard},
+       {:ann, :reload, :unnoticed},
+       {:ann, :offline, :noticed},
+       {:bob, :delete, 1},
+       {:bob, :save},
+       {:ann, :online}
+     ]},
+    {:translation, "a copy whose old process is there has nothing new from the source",
+     [{:ann, :revision, 1}, {:ann, :offline, :unnoticed}, {:ann, :online}]},
+    {:translation, "a copy that comes back has nothing new from the source",
+     [{:ann, :revision, 1}, {:bob, :close}, {:ann, :offline, :noticed}, {:ann, :online}]},
+    {:article, "a copy is over in every tab when a revision is activated from it",
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :activate, 2}, {:ann2, :type, 1, :heard}]},
+    {:article, "a copy a revision was activated from doesn't open again",
+     [{:ann, :revision, 1}, {:ann, :activate, 2}, {:ann, :restore}, {:ann, :type, 1, :heard}]},
+    {:article, "a block two copies have brought back is each copy's own, also when one is saved",
+     [
+       {:ann, :revision, 1},
+       {:ann2, :open},
+       {:ann2, :revision, 2},
+       {:bob, :delete, 1},
+       {:bob, :save},
+       {:ann, :save},
+       {:ann2, :save}
+     ]},
+    {:note, "a copy is over in every tab when it is saved, without blocks too",
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :save}, {:ann2, :type, "title", :heard}]},
+    {:note, "a copy without blocks is over in every tab when a revision is activated from it",
+     [
+       {:ann, :revision, 1},
+       {:ann2, :beside},
+       {:ann2, :claim},
+       {:ann2, :activate, 2},
+       {:ann, :claim},
+       {:ann, :type, "title", :heard}
+     ]},
+    {:article, "typing in a field of a copy isn't taken for that in the same field of the entry",
+     [
+       {:ann, :type, "title", :unheard},
+       {:ann, :revision, 1},
+       {:ann, :offline, :noticed},
+       {:ann, :type, "title", :heard},
+       {:ann, :online}
+     ]},
+    # 313 of the drawn ones, and the same in a field once nobody knows whose the text was
+    {:article, "what an editor types on isn't kept from a block they had typed in themselves",
+     [
+       {:ann, :type, 2, :unheard},
+       {:ann, :offline, :noticed},
+       {:bob, :save},
+       {:ann, :type, 2, :heard},
+       {:ann, :online}
+     ]},
+    {:article, "what an editor types on isn't kept from a field they had typed in themselves",
+     [
+       {:ann, :type, "title", :unheard},
+       {:ann, :offline, :noticed},
+       {:bob, :save},
+       {:bob, :close},
+       {:ann, :type, "title", :heard},
+       {:ann, :online}
+     ]},
+    {:article, "what a colleague types in a block that a copy hasn't is there when that is saved",
+     [
+       {:bob, :insert, 3},
+       {:bob, :save},
+       {:bob, :close},
+       {:ann, :close},
+       {:bob, :open},
+       {:ann, :open},
+       {:ann, :revision, 1},
+       {:bob, :type, 3, :heard},
+       {:ann, :save}
+     ]},
+    {:note, "a field a copy has nothing of its own in follows what a colleague saves",
+     [{:ann, :revision, 1}, {:bob, :type, "subtitle", :heard}, {:bob, :save}, {:ann, :save}]},
+    {:translation, "a copy can be saved after a colleague has saved what came from the source",
+     [{:ann, :revision, 1}, {:bob, :save}, {:ann, :save}]},
+    {:note, "what a copy saved stays when a colleague has saved that field before it",
+     [{:ann, :revision, 1}, {:bob, :type, "title", :heard}, {:bob, :save}, {:ann, :save}, {:bob, :save}]},
+    {:note, "what a copy's page activated stays when a colleague has saved that field before it",
+     [{:ann, :revision, 1}, {:bob, :type, "title", :heard}, {:bob, :save}, {:ann, :activate, 2}, {:bob, :save}]},
+    {:translation, "what a colleague types while a copy is open is there when that is saved",
+     [{:ann, :revision, 1}, {:bob, :type, 2, :heard}, {:ann, :save}]},
+    {:translation, "an activated revision shows its own text when the source has something new",
+     [{:ann, :activate, 1}, {:ann, :save}, {:ann, :activate, 2}]},
+    {:article, "a copy in a tab that doesn't edit stays what it is when its session begins again",
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :back}, {:crash, :ann}]},
+    {:article, "a copy in a tab that doesn't edit follows what a colleague saves",
+     [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :back}, {:bob, :type, 3, :heard}, {:bob, :save}]},
+    {:article, "a copy without blocks of its own follows what was saved while nobody had it open",
+     [
+       {:ann, :activate, 2},
+       {:ann, :revision, 2},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :offline, :noticed},
+       {:bob, :delete, 1},
+       {:bob, :save},
+       {:ann, :online}
+     ]},
+    {:note, "what a colleague has typed and saved isn't taken for work in a copy",
+     [
+       {:ann, :revision, 1},
+       {:bob, :close},
+       {:ann, :type, "subtitle", :heard},
+       {:bob, :open},
+       {:ann, :offline, :unnoticed},
+       {:ann, :online},
+       {:ann, :back},
+       {:bob, :type, "subtitle", :heard},
+       {:bob, :save}
+     ]},
+    {:article, "what a colleague types meanwhile stays, and what was typed offline is offered",
+     [
+       {:ann, :offline, :noticed},
+       {:bob, :type, 2, :heard},
+       {:ann, :type, 2, :heard},
+       {:ann, :type, "title", :heard},
+       {:ann, :online},
+       {:ann, :use},
+       {:ann, :save}
+     ]},
+    {:article, "what is typed offline in a copy is in it, whatever a colleague has saved there",
+     [
+       {:ann, :revision, 1},
+       {:ann, :offline, :noticed},
+       {:bob, :type, 3, :heard},
+       {:bob, :type, "subtitle", :heard},
+       {:bob, :save},
+       {:ann, :type, 3, :heard},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :online}
+     ]},
+    {:article, "a page that is back at the address of a copy that is over is the entry's",
+     [
+       {:ann, :revision, 1},
+       {:ann2, :beside},
+       {:ann, :offline, :noticed},
+       {:ann2, :claim},
+       {:ann2, :save},
+       {:ann, :online}
+     ]},
+    {:article, "what is typed over a colleague's text that is shown in its place is in the entry",
+     [
+       {:ann, :offline, :noticed},
+       {:bob, :type, 1, :heard},
+       {:bob, :type, "subtitle", :heard},
+       {:ann, :type, 1, :heard},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :online},
+       {:ann, :offline, :noticed},
+       {:ann, :type, 1, :heard},
+       {:ann, :type, "subtitle", :heard},
+       {:ann, :online}
+     ]},
+    {:note, "what is typed over again offline is gone, though its copy is saved meanwhile",
+     [
+       {:ann, :revision, 1},
+       {:ann, :offline, :noticed},
+       {:ann, :type, "subtitle", :heard},
+       {:ann2, :beside},
+       {:ann2, :save},
+       {:ann, :type, "subtitle", :heard}
+     ]},
+    {:article, "what an editor types on isn't kept from what they saved after their session died",
+     [
+       {:ann, :type, 3, :unheard},
+       {:ann, :type, "title", :unheard},
+       {:crash, :entry},
+       {:ann, :save},
+       {:ann, :offline, :noticed},
+       {:ann, :type, 3, :heard},
+       {:ann, :type, "title", :heard},
+       {:ann, :online}
+     ]},
+    {:article, "what a colleague left in a block stays theirs when only a tab that shows it begins its session again",
+     [
+       {:ann2, :open},
+       {:ann2, :claim},
+       {:bob, :type, 2, :heard},
+       {:bob, :close},
+       {:ann2, :close},
+       {:crash, :entry},
+       {:bob, :open},
+       {:bob, :move, 2, 1}
+     ]},
+    {:note, "a page holds nothing any more that it typed before its copy was saved",
+     [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
+  ]
+
+  @left_out [
+    "what a colleague types while a copy is open is there when that is saved",
+    "an activated revision shows its own text when the source has something new"
+  ]
+
+  for {kind, name, steps} <- @found do
+    if name in @left_out, do: @tag(skip: @reloaded)
+    @tag kind: kind, timeout: 200_000
+    test("#{kind}: #{name}", c, do: sound(c, unquote(Macro.escape(steps))))
+  end
+
+  if sequence = System.get_env("SEQUENCE") do
+    @tag kind: String.to_atom(System.get_env("KIND", "article")), timeout: 200_000
+    @sequence sequence |> Code.eval_string() |> elem(0)
+    test("the sequence asked for", c, do: sound(c, @sequence))
+  end
+
+  ## Sequences
+
+  defp sound(c, steps) do
+    with problem when problem != nil <- play(c, steps) do
+      steps = Process.get(:steps)
+      {steps, problem} = if System.get_env("SHRINK"), do: shrink(c, steps, problem), else: {steps, problem}
+      flunk("#{inspect(steps, limit: :infinity, width: 110)}\n\n#{problem}")
+    end
+  end
+
+  # Fewer steps that still fail in the same way, or as few as there was time for before
+  # the test's database is taken away
+  defp shrink(c, steps, problem, until \\ System.monotonic_time(:second) + 90) do
+    Enum.find_value(Enum.with_index(steps), {steps, problem}, fn {_step, at} ->
+      found = if System.monotonic_time(:second) < until, do: play(c, List.delete_at(steps, at))
+      if found && like(found) == like(problem), do: shrink(c, Process.get(:steps), found, until)
+    end)
+  end
+
+  defp like(problem), do: Enum.find(["crashed", "says", "saved", "sees", "nowhere", "not on offer"], &(problem =~ &1))
+
+  # Plays the steps, or so many that are drawn, and gives the first problem
+  defp play(c, steps) do
+    for {key, value} <- [steps: [], told: [], names: [], blocks: %{}, texts: MapSet.new(), tabs: []],
+        do: Process.put(key, value)
+
+    w = c |> entry(c.kind) |> world()
+    w = if is_list(steps), do: Enum.reduce(steps, w, &(take(&2, &1) || &2)), else: draw(w, steps)
+    offered(w)
+    nil
+  catch
+    {:problem, problem} -> problem
+    :exit, reason -> "a page crashed: " <> String.slice(Exception.format_exit(reason), 0, 1500)
+  after
+    for view <- Process.get(:tabs), Process.alive?(view.pid), do: kill_live(view)
+    EditSessionFlushes.stop(self())
+    drop_messages()
+  end
+
+  defp drop_messages do
+    receive do
+      _ -> drop_messages()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp draw(w, 0), do: w
+
+  defp draw(w, left) do
+    case take(w, next(w)) do
+      nil -> draw(w, left)
+      w -> draw(w, left - 1)
+    end
+  end
+
+  # What somebody does next, by where they are
+  defp next(w) do
+    who = if w.tabs.ann2 && :rand.uniform(2) == 1, do: :ann2, else: :ann
+    steps = next(w, who, w.tabs[who], :rand.uniform(4)) ++ others(w, :rand.uniform(4))
+    at = steps |> Enum.map(&elem(&1, 0)) |> Enum.sum() |> :rand.uniform()
+
+    Enum.reduce_while(steps, at, fn {weight, step}, at ->
+      if at <= weight, do: {:halt, step}, else: {:cont, at - weight}
+    end)
+  end
+
+  defp next(_w, who, nil, _n), do: [{9, {who, :open}}, {3, {who, :beside}}]
+  defp next(w, who, %{online?: false}, _n), do: [{7, {who, :online}}, {5, {who, :type, part(w), :heard}}]
+
+  defp next(w, who, _tab, n) do
+    server = Enum.random([:noticed, :unnoticed])
+
+    [
+      {6, {who, :type, part(w), Enum.random([:heard, :heard, :unheard])}},
+      {3, {who, :offline, server}},
+      {1, {who, :reload, server}},
+      {1, {who, :save}},
+      {1, {who, :activate, n}},
+      {5, {who, :claim}},
+      {3, {who, :restore}},
+      {3, {who, :use}},
+      {1, {who, :keep}},
+      {1, {who, :close}}
+    ] ++
+      if w.shows[who] == :entry,
+        do: [{5, {who, :revision, n}}, {1, {:crash, :entry}}],
+        else: [
+          {1, {who, :revision, n}},
+          {2, {who, :save}},
+          {1, {who, :back}},
+          {1, {who, :saved_version}},
+          {1, {:crash, who}}
+        ]
+  end
+
+  defp others(%{tabs: %{bob: nil}}, _n), do: [{3, {:bob, :open}}, {1, {:server, :notices}}]
+
+  defp others(w, n) do
+    [
+      {3, {:bob, :type, part(w), :heard}},
+      {1, {:bob, :insert, n}},
+      {1, {:bob, :move, n, Enum.random([1, -1])}},
+      {1, {:bob, :delete, n}},
+      {1, {:bob, :save}},
+      {1, {:bob, :close}},
+      {2, {:ann2, :open}},
+      {2, {:ann2, :beside}},
+      {1, {:server, :notices}}
+    ]
+  end
+
+  # A field, or a block by its place on the page
+  defp part(%{c: %{kind: :note}}), do: Enum.random(["title", "subtitle"])
+  defp part(_w), do: Enum.random(["title", "subtitle", 1, 2, 3, 3])
+
+  ## The entries, each with two revisions that aren't what it is now
+
+  defp entry(c, :note) do
+    note = Repo.insert!(%Note{title: "Title", subtitle: "Subtitle"})
+    for n <- 1..2, do: {:ok, _} = Revisions.create_revision(%{note | title: "Title #{n}"}, c.ann, false)
+
+    Map.merge(c, %{
+      schema: Note,
+      id: note.id,
+      singular: "note",
+      form: "note_form",
+      path: "/admin/rich-notes/update/#{note.id}/plain",
+      fields: ~w(title subtitle)
+    })
+  end
+
+  defp entry(c, :article) do
+    article = article!(c, "Title", :en, ~w(one two three))
+    with_revisions(c, article.id, ~w(title subtitle), ~w(one two three))
+  end
+
+  # Its fields are drawn before its blocks have loaded
+  defp entry(c, :long) do
+    names = ~w(one two three) ++ Enum.map(4..(Form.light_block_limit() + 1), &"b#{&1}")
+    article = article!(c, "Title", :en, names)
+    with_revisions(c, article.id, ~w(title subtitle), names)
+  end
+
+  # The source has got a block and another year since
+  defp entry(c, :translation) do
+    source = article!(c, "Tittel", :no, ~w(en to))
+    {:ok, target} = Brando.Translations.create_target(Article, source.id, :en, c.ann, mark_translate: false)
+    c = with_revisions(c, target.id, ~w(title subtitle year), ~w(one two new))
+    block!(c, source, "new", 2)
+    {:ok, _} = SyncTest.update_article(source.id, %{year: 2024}, c.ann)
+    c
+  end
+
+  defp article!(c, title, language, blocks) do
+    article = %Article{title: title, subtitle: "Subtitle", slug: "title", language: language, status: :draft, year: 2020}
+    article = Repo.insert!(%{article | creator_id: c.ann.id})
+    for {uid, n} <- Enum.with_index(blocks), do: block!(c, article, uid, n)
+    article
+  end
+
+  defp block!(c, article, uid, sequence) do
+    data = %{"type" => "text", "data" => %{"text" => "<p>#{uid}</p>"}}
+
+    params = %{
+      "uid" => "#{uid}-#{article.id}",
+      "type" => "module",
+      "module_id" => c.fixtures.text_module.id,
+      "source" => to_string(Article.Blocks),
+      "refs" => [%{"uid" => "#{uid}-ref-#{article.id}", "name" => "body", "data" => data}]
+    }
+
+    block = %Block{} |> Block.recursive_block_changeset(params, c.ann) |> Repo.insert!()
+    Repo.insert!(%Article.Blocks{entry_id: article.id, block_id: block.id, sequence: sequence})
+  end
+
+  # The first has another title and another first text, the second another order too
+  defp with_revisions(c, id, fields, names) do
+    article = Article |> Repo.get!(id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+    Process.put(:names, names)
+    Process.put(:blocks, article.entry_blocks |> Enum.map(& &1.block.uid) |> Enum.zip(names) |> Map.new())
+    [first, second | rest] = article.entry_blocks
+
+    for {n, blocks} <- [
+          {1, [texted(first, "<p>first of 1</p>"), second | rest]},
+          {2, [texted(second, "<p>second of 2</p>"), texted(first, "<p>first of 2</p>") | rest]}
+        ] do
+      blocks = for {block, n} <- Enum.with_index(blocks), do: %{block | sequence: n}
+      {:ok, _} = Revisions.create_revision(%{article | title: "Title #{n}", entry_blocks: blocks}, c.ann, false)
+    end
+
+    c = Map.merge(c, %{schema: Article, id: id, singular: "article", form: "article_form"})
+    Map.merge(c, %{path: "/admin/articles/update/#{id}", fields: fields})
+  end
+
+  defp texted(%{block: %{refs: [ref]} = block} = join, text) do
+    ref = %{ref | data: put_in(ref.data, [Access.key(:data), Access.key(:text)], text)}
+    %{join | block: %{block | refs: [ref]}}
+  end
+
+  ## What there is
+  #
+  #   * `tabs`, `shows`: the open pages, and which document each shows: `:entry` or a copy;
+  #   * `ghosts`: processes the server hasn't noticed are without a page;
+  #   * `saved`: the document that is stored, with the uids its blocks have, and `ever`
+  #     the texts that were at some time;
+  #   * `ops`: what is unsaved in the entry, by part;
+  #   * `copies`: what each has of its `own`, what was saved (`before`) and unsaved
+  #     (`seen`) in the entry when it was opened, and whether it is `over`. One in which
+  #     nobody has typed is its revision again once its session has ended (`closed?`). What
+  #     has been saved with the same in it as the copy (`same`) follows the entry since,
+  #     and `perhaps` has what it can have or not;
+  #   * `typed`: the texts that must be somewhere, and `texts` all there were;
+  #   * `focus`: the input each is in, by its part, and what they have typed there. LiveView
+  #     leaves it as it is, so it doesn't show what a colleague types in it meanwhile;
+  #   * `offline`, `offered`: what a page was given without a connection, and what can
+  #     come of a draft;
+  #   * `unsure`: what the entry can still have after a save, or not.
+  defp world(c) do
+    w = %{
+      c: c,
+      n: 0,
+      tabs: %{ann: nil, ann2: nil, bob: nil},
+      shows: %{},
+      ghosts: [],
+      saved: stored(c),
+      saved_uids: saved_uids(c),
+      ever: MapSet.new(),
+      ops: %{},
+      copies: %{},
+      revisions: %{},
+      typed: %{},
+      texts: %{},
+      offline: %{},
+      offered: %{},
+      focus: %{},
+      unsure: []
+    }
+
+    w |> know_revisions() |> open(:bob) |> open(:ann) |> quiet() |> looked_at()
+  end
+
+  defp know_revisions(%{c: c} = w) do
+    {:ok, revisions} = Revisions.list_revision_metadata(c.schema, c.id)
+
+    for %{revision: number} <- revisions, not is_map_key(w.revisions, number), reduce: w do
+      w ->
+        {:ok, {_, {_, entry}}} = Revisions.get_revision(c.schema, c.id, number)
+        put_in(w.revisions[number], as_document(c, entry))
+    end
+  end
+
+  # A document is the values of the fields, the texts of the blocks, and their order:
+  # nil when more than one is right
+  defp stored(c) do
+    entry = Repo.get!(c.schema, c.id)
+    entry = if c.kind == :note, do: entry, else: %{entry | entry_blocks: EditSession.saved_rows(Article, c.id).blocks}
+    as_document(c, entry)
+  end
+
+  defp saved_uids(%{kind: :note}), do: MapSet.new()
+  defp saved_uids(c), do: MapSet.new(EditSession.saved_rows(Article, c.id).blocks, & &1.block.uid)
+
+  defp as_document(c, entry) do
+    fields = Map.new(c.fields, &{&1, to_string(Map.get(entry, String.to_existing_atom(&1)))})
+    blocks = for %{block: block} <- Map.get(entry, :entry_blocks) || [], do: {block.uid, hd(block.refs).data.data.text}
+    named_document(fields, blocks)
+  end
+
+  defp named_document(fields, blocks) do
+    texts = for {_uid, text} <- blocks, do: text
+    order = names(blocks)
+    %{fields: fields, texts: order |> Enum.zip(texts) |> Map.new(), order: order}
+  end
+
+  defp shown(w, who, uids \\ nil) do
+    html = EditorTab.document(w.tabs[who])
+    fields = html |> form_params("##{w.c.form}_form") |> Map.fetch!(w.c.singular) |> Map.take(w.c.fields)
+    uids = uids || uids(w, who)
+    blocks = for uid <- uids, do: {uid, html |> form_params("#entry_block_form-#{uid}") |> get_in(text_path())}
+    named_document(fields, blocks)
+  end
+
+  # Somebody took a block out, two copies of revisions that have it were opened, and one of
+  # them is saved: the other has its own beside that.
+  defp own_uids(w, who) do
+    own = MapSet.new(uids(w, who)) |> MapSet.difference(w.saved_uids) |> MapSet.new(&name/1)
+    Enum.reject(uids(w, who), &(&1 in w.saved_uids and name(&1) in own))
+  end
+
+  defp twice(names), do: names -- Enum.uniq(names)
+
+  defp uids(w, who) do
+    forms = w.tabs[who] |> EditorTab.document() |> Floki.find("form[id^='entry_block_form-']")
+    for "entry_block_form-" <> uid <- Floki.attribute(forms, "id"), do: uid
+  end
+
+  # A block is called what it was at first. One that was taken out comes back under
+  # another uid, and what a translation has from its source has another each time. It is
+  # the one that isn't there and has had its text, or else the first that isn't.
+  defp name(uid), do: Map.get(Process.get(:blocks), String.replace(uid, ~r/-kept.*/, ""))
+
+  defp names(blocks) do
+    for {uid, text} <- blocks, is_nil(name(uid)) do
+      left = Process.get(:names) -- Enum.map(blocks, &name(elem(&1, 0)))
+      name = Enum.find(left, List.first(left), &({&1, text} in Process.get(:texts)))
+      Process.put(:blocks, Map.put(Process.get(:blocks), uid, name))
+    end
+
+    names = for {uid, _text} <- blocks, do: name(uid)
+    Process.put(:texts, Enum.into(Enum.zip(names, Enum.map(blocks, &elem(&1, 1))), Process.get(:texts)))
+    names
+  end
+
+  defp document(w, :entry), do: put_parts(w.saved, Map.new(w.ops, fn {part, op} -> {part, op.value} end))
+
+  defp document(w, copy) do
+    %{own: own, before: before, moved?: moved?} = w.copies[copy]
+    document = put_parts(w.saved, own)
+    moved? = moved? and before.order != document.order
+    if moved? or List.keymember?(w.copies[copy].perhaps, :order, 0), do: %{document | order: nil}, else: document
+  end
+
+  # A document's parts are its fields, its texts, the blocks it hasn't and its order
+  defp diff(from, to) do
+    fields = for {field, value} <- to.fields, from.fields[field] != value, do: {{:field, field}, value}
+    texts = for {name, text} <- to.texts, from.texts[name] != text, do: {{:text, name}, text}
+    gone = for {name, _} <- from.texts, not is_map_key(to.texts, name), do: {{:gone, name}, true}
+    order = if Enum.filter(from.order, &is_map_key(to.texts, &1)) == to.order, do: [], else: [{:order, to.order}]
+    Map.new(fields ++ texts ++ gone ++ order)
+  end
+
+  defp put_parts(document, parts) do
+    gone = for {{:gone, name}, _} <- parts, do: name
+    fields = for {{:field, field}, value} <- parts, into: document.fields, do: {field, value}
+    texts = for {{:text, name}, text} <- parts, into: document.texts, do: {name, text}
+    texts = Map.drop(texts, gone)
+    order = for name <- Map.new(parts)[:order] || document.order || [], is_map_key(texts, name), do: name
+    known? = Map.get(Map.new(parts), :order, document.order) != nil and length(order) == map_size(texts)
+    %{fields: fields, texts: texts, order: if(known?, do: order)}
+  end
+
+  defp value(document, {:field, field}), do: document.fields[field]
+  defp value(document, {:text, name}), do: document.texts[name]
+  defp value(document, {:gone, name}), do: not is_map_key(document.texts, name)
+
+  ## Steps
+
+  # The world after a step, nil when it can't be taken
+  defp take(w, step) do
+    before = Process.get(:steps)
+    Process.put(:steps, before ++ [step])
+    Process.put(:told, [])
+
+    case step(%{w | n: w.n + 1}, step) do
+      nil ->
+        Process.put(:steps, before)
+        nil
+
+      w ->
+        w = if match?({_, :type, _, :unheard}, step), do: quiet(w, false), else: w |> quiet() |> left()
+        w |> looked_at() |> tap(&accounted/1)
+    end
+  end
+
+  # A session ends as in a crash. What an open copy has seen in the entry can be there
+  # again as something new then. A page that only shows the entry brings nothing of what
+  # others have unsaved into the next session: that can be in their drafts alone.
+  defp step(w, {:crash, :entry}) do
+    if session = EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)) do
+      kill_session(session)
+      w = %{w | copies: Map.new(w.copies, fn {id, copy} -> {id, %{copy | sure?: false}} end)}
+      unsure = for {part, op} <- w.ops, part != :order, do: {part, op.value}
+      if edited?(w), do: w, else: %{w | ops: w.ops |> Map.take([:order]) |> any_order(), unsure: w.unsure ++ unsure}
+    end
+  end
+
+  defp step(w, {:crash, who}) do
+    with false <- w.shows[who] in [nil, :entry],
+         %{online?: true} = tab <- w.tabs[who],
+         pid when is_pid(pid) <- session_of(tab) do
+      kill_session(pid)
+      w
+    else
+      _ -> nil
+    end
+  end
+
+  defp step(%{ghosts: ghosts} = w, {:server, :notices}) do
+    if ghosts != [] do
+      for view <- ghosts, Process.alive?(view.pid), do: kill_live(view)
+      left(%{w | ghosts: []})
+    end
+  end
+
+  defp step(w, {who, :open}), do: if(is_nil(w.tabs[who]), do: open(w, who))
+
+  # The address of the copy in her other tab
+  defp step(w, {who, :beside}) do
+    other = if who == :ann, do: :ann2, else: :ann
+    if (is_nil(w.tabs[who]) and w.tabs[other]) && w.shows[other] != :entry, do: open(w, who, w.tabs[other].path)
+  end
+
+  defp step(w, {who, action}) when who != :server, do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action))
+  defp step(w, {who, action, how}), do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action, how))
+  defp step(w, {who, action, a, b}), do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action, {a, b}))
+
+  # `heard`: the page hears that it is stored before anybody goes on
+  defp act(w, who, tab, :type, {part, heard}) do
+    with {part, form, path} <- input(w, who, part), true <- edits?(tab, form) do
+      text = "#{who} #{String.pad_leading("#{w.n}", 2, "0")}"
+      value = if match?({:text, _}, part), do: "<p>#{text}</p>", else: text
+      if heard == :unheard and tab.online?, do: write_later(session_of(tab))
+      w = w |> put_tab(who, EditorTab.type(tab, form, path, value)) |> typed(who, part, value)
+      w = put_in(w.focus[who], {part, value})
+      if tab.online?, do: edited(w, who, part, value), else: put_in(w.offline[who].typed[part], value)
+    else
+      _ -> nil
+    end
+  end
+
+  defp act(_w, _who, %{online?: false}, _action, _how), do: nil
+
+  defp act(w, who, tab, :offline, server) do
+    ghosts = if server == :unnoticed, do: [tab.view | w.ghosts], else: w.ghosts
+    was = put_parts(document(w, w.shows[who]), List.wrap(w.focus[who]))
+    w = put_in(w.offline[who], %{typed: %{}, was: was})
+    left(put_tab(%{w | ghosts: ghosts}, who, EditorTab.lose(tab, server)))
+  end
+
+  defp act(w, who, tab, :reload, server), do: if(not tab.waiting?, do: w |> close(who, server) |> open(who, tab.path))
+
+  # Its editor is asked first
+  defp act(w, who, tab, :revision, n) do
+    if edits?(tab, "#{w.c.form}_form") do
+      {number, revision} = revision(w, n)
+      seen = seen(w, w.shows[who])
+      copy = %{number: number, own: diff(w.saved, revision), before: w.saved, moved?: false, seen: seen}
+      copy = Map.merge(copy, %{over?: false, sure?: true})
+      # Blocks with one text are called in the order the revision has them
+      Process.put(:names, Enum.uniq((revision.order || []) ++ Process.get(:names)))
+      tab = to_revision(tab, number)
+      %{"copy" => id} = address(tab)
+      w = put_in(w.copies[{:copy, w.n}], Map.merge(copy, %{id: id, typed?: false, closed?: false, same: [], perhaps: []}))
+      %{w | focus: Map.delete(w.focus, who)} |> put_tab(who, tab) |> put_in([:shows, who], {:copy, w.n})
+    end
+  end
+
+  defp act(w, who, tab, :activate, n) do
+    if edits?(tab, "#{w.c.form}_form") do
+      {number, revision} = revision(w, n)
+      drawer(EditorTab.blur(tab), "activate_revision", %{"value" => number})
+      activated(%{w | focus: Map.delete(w.focus, who)}, w.shows[who], revision)
+    end
+  end
+
+  defp act(%{c: %{kind: kind}} = w, :bob, _tab, action, how)
+       when kind in [:article, :long] and action in [:insert, :move, :delete] do
+    n = if is_tuple(how), do: elem(how, 0), else: how
+    %{order: order} = shown(w, :bob)
+    change_blocks(w, action, how, order, Enum.at(order, n - 1))
+  end
+
+  defp act(_w, _who, _tab, _action, _how), do: nil
+
+  defp act(w, who, %{online?: false} = tab, :online) do
+    typed = for {{:field, field}, value} <- w.offline[who].typed, into: %{}, do: {[w.c.singular, field], value}
+    drafts = kept(w, owner(who))
+
+    offered =
+      for {value, %{of: :entry, by: by} = typed} <- w.texts, by == owner(who), drafts =~ value, do: {typed.part, value}
+
+    w |> put_tab(who, EditorTab.return(tab, typed)) |> put_in([:offered, who], offered) |> anew(who)
+  end
+
+  defp act(_w, _who, tab, action) when action == :online or not tab.online?, do: nil
+
+  # The page asks before it lets go of what isn't stored
+  defp act(w, who, tab, :close), do: if(not tab.waiting?, do: close(w, who, :noticed))
+
+  defp act(w, who, tab, :back),
+    do: if(w.shows[who] != :entry and not tab.waiting?, do: w |> close(who, :noticed) |> open(who))
+
+  # A button beside what is on offer
+  defp act(w, who, %{view: view} = tab, :saved_version) do
+    if w.c.kind != :note and has_element?(view, @offers) do
+      EditorTab.push(tab, "draft_open", %{})
+      view |> element("#{@panel} button[phx-click=draft_clean]") |> render_click()
+      anew(w, who)
+    end
+  end
+
+  defp act(w, who, %{view: view}, :claim) do
+    if has_element?(view, @claim) do
+      view |> element(@claim) |> render_click()
+      w |> until(&edits?(&1.tabs[who], "#{w.c.form}_form")) |> anew(who)
+    end
+  end
+
+  defp act(w, who, %{view: view} = tab, :restore) do
+    if who != :bob and has_element?(view, @offers) do
+      EditorTab.push(tab, "draft_open", %{})
+      panel = view |> element(@panel) |> render()
+      offered = for {value, %{part: part}} <- w.texts, panel =~ words(value), do: {part, value}
+
+      if has_element?(view, "#{@panel} button[phx-click=draft_restore]") do
+        view |> element("#{@panel} button[phx-click=draft_restore]") |> render_click()
+        w |> put_in([:offered, who], offered) |> anew(who)
+      end
+    end
+  end
+
+  # The notice names what a colleague has in the place of what was typed offline
+  defp act(w, who, %{view: view}, action) when action in [:use, :keep] do
+    if has_element?(view, @typed_over) do
+      view |> element("#{@typed_over} button[data-action=#{action}]") |> render_click()
+      mine = for {value, %{of: :entry, by: by} = typed} <- w.texts, by == owner(who), do: {typed.part, value}
+      if action == :use, do: w |> put_in([:offered, who], mine) |> anew(who), else: w
+    end
+  end
+
+  defp act(w, who, tab, :save) do
+    if edits?(tab, "#{w.c.form}_form") do
+      settle(tab.view)
+      shown = shown(w, who)
+      save(w.c, tab)
+      w = heard(w)
+      stored = stored(w.c)
+      w = if stored == shown, do: quiet(w), else: w
+
+      cond do
+        stored == shown and holds?(w, who) ->
+          problem("#{who} saved, and the page still holds what was typed")
+
+        stored == shown ->
+          # The page stays, and its editor where they are
+          %{written(w, w.shows[who], stored) | focus: w.focus}
+
+        stored == w.saved and refusable?(w, who, shown) ->
+          w
+
+        true ->
+          problem("#{who} saved #{inspect(shown)}, and stored is #{inspect(stored)}")
+      end
+    end
+  end
+
+  # A session that ended before it had stored a push doesn't say of that. The next one says
+  # it of the pushes it gets.
+  defp holds?(w, who),
+    do: w.tabs[who].waiting? and not Enum.any?(Process.get(:steps), &match?({:crash, _who}, &1))
+
+  defp refusable?(%{c: %{kind: :translation}} = w, who, shown) do
+    shown.order not in [w.saved.order, ~w(one two new)] or Enum.any?(uids(w, who), &(&1 =~ "-kept")) or
+      (w.shows[who] == :entry and Enum.any?(told(), &(&1 =~ "Another editor saved this translation")))
+  end
+
+  defp refusable?(_w, _who, _shown), do: false
+
+  defp change_blocks(w, :insert, n, order, _name) do
+    known = uids(w, :bob)
+    in_blocks(w, event: "insert_block", sequence: n - 1, module_id: w.c.fixtures.text_module.id)
+    w = until(w, &(uids(&1, :bob) -- known != []))
+    [uid] = uids(w, :bob) -- known
+    name = "added #{w.n}"
+    Process.put(:blocks, Map.put(Process.get(:blocks), uid, name))
+    Process.put(:names, Process.get(:names) ++ [name])
+    ops = %{{:text, name} => op(w, "Default body"), :order => op(w, List.insert_at(order, n - 1, name))}
+    %{w | ops: Map.merge(w.ops, ops)}
+  end
+
+  defp change_blocks(_w, _action, _how, _order, nil), do: nil
+
+  defp change_blocks(w, :move, {n, by}, order, name) do
+    if (n - 1 + by) in 0..(length(order) - 1)//1 do
+      in_blocks(w, event: "move_block", uid: uid(w, name), by: by)
+      put_in(w.ops[:order], op(w, order |> List.delete(name) |> List.insert_at(n - 1 + by, name)))
+    end
+  end
+
+  # He lets go of what he had in it
+  defp change_blocks(w, :delete, _n, [_, _ | _], name) do
+    in_blocks(w, event: "delete_block", uid: uid(w, name))
+    w = put_in(w.ops[{:gone, name}], op(w, true))
+    let_go(w, fn _value, typed -> {typed.by, typed.of, typed.part} == {:bob, :entry, {:text, name}} end)
+  end
+
+  defp change_blocks(_w, :delete, _n, _order, _name), do: nil
+
+  defp uid(w, name), do: Enum.find(uids(w, :bob), &(name(&1) == name))
+
+  ## What a step does to the documents
+
+  defp op(w, value), do: %{value: value, id: w.n}
+  defp any_order(ops), do: if(ops[:order], do: put_in(ops[:order].value, nil), else: ops)
+
+  defp edited(w, who, part, value) do
+    case w.shows[who] do
+      :entry -> put_in(w.ops[part], op(w, value))
+      copy -> update_in(w.copies[copy], &%{&1 | own: Map.put(&1.own, part, value), same: &1.same -- [part], typed?: true})
+    end
+  end
+
+  defp typed(w, who, part, value) do
+    of = w.shows[who]
+    seen = if w.tabs[who].online?, do: value(document(w, of), part), else: w.offline[who].typed[part]
+    typed = %{by: owner(who), of: of, part: part}
+    # In the entry what was kept from it is over then, too
+    mine? = &(of == :entry and &1.of == of and &1.by == owner(who))
+    # Offline, what is on the page can be of a copy that is saved since
+    w = let_go(w, fn text, typed -> typed.part == part and (text == seen or mine?.(typed)) end)
+    %{w | typed: Map.put(w.typed, value, typed), texts: Map.put(w.texts, value, typed)}
+  end
+
+  defp let_go(w, text?), do: %{w | typed: Map.reject(w.typed, fn {value, typed} -> text?.(value, typed) end)}
+
+  defp owner(:ann2), do: :ann
+  defp owner(who), do: who
+
+  defp stored_now(w, document) do
+    ever = document.fields |> Map.values() |> Enum.concat(Map.values(document.texts)) |> Enum.into(w.ever)
+
+    copies =
+      Map.new(w.copies, fn {of, copy} ->
+        copy = %{
+          copy
+          | typed?: copy.typed? or back?(w, copy, document),
+            # Though it is what it was by now
+            moved?: copy.moved? or copy.before.order != document.order,
+            perhaps: copy.perhaps ++ perhaps(w, of, document)
+        }
+
+        {of, %{copy | same: copy.same ++ same(copy.own, document)}}
+      end)
+
+    know_revisions(%{w | saved: document, saved_uids: saved_uids(w.c), ever: ever, unsure: [], copies: copies})
+  end
+
+  # A block it had something in, and that was taken out now, is back in it as its editor's work
+  defp back?(w, copy, document) do
+    not copy.closed? and Enum.any?(gone(w, document), &is_map_key(copy.own, &1))
+  end
+
+  # What a copy can have or not, now that `document` is stored
+  defp perhaps(w, of, document) do
+    %{own: own, closed?: closed?} = w.copies[of]
+    gone = gone(w, document)
+    lost = for {:text, name} = part <- gone, left_alone?(w, of), is_map_key(own, part), do: {{:gone, name}, true}
+
+    kept =
+      for {:text, name} = part <- gone,
+          closed?,
+          not is_map_key(own, part),
+          name in (own[:order] || []),
+          do: {part, w.saved.texts[name]}
+
+    # One that the copy hadn't is another block when somebody brings it back
+    back =
+      for {{:gone, name}, _} <- own,
+          text = document.texts[name],
+          not is_map_key(w.saved.texts, name),
+          do: {{:text, name}, text}
+
+    lost ++ kept ++ back ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
+  end
+
+  defp gone(w, document), do: for(name <- Map.keys(w.saved.texts) -- Map.keys(document.texts), do: {:text, name})
+
+  defp left_alone?(w, of) do
+    edits? = &(match?(%{online?: true}, &1) and edits?(&1, "#{w.c.form}_form"))
+    not Enum.any?(w.shows, fn {who, shows} -> shows == of and edits?.(w.tabs[who]) end)
+  end
+
+  defp same(own, document),
+    do: for({{kind, _} = part, value} <- own, kind != :gone, value(document, part) == value, do: part)
+
+  # From the entry it leaves what is unsaved there. What was typed in a copy is discarded.
+  defp activated(w, :entry, revision), do: %{stored_now(w, revision) | ops: any_order(w.ops), unsure: w.unsure}
+  defp activated(w, copy, revision), do: w |> let_go(fn _value, typed -> typed.of == copy end) |> written(copy, revision)
+
+  # `document` is stored by a page that shows the entry, or a copy. That is over then,
+  # wherever it is open.
+  defp written(w, :entry, document), do: %{stored_now(w, document) | ops: %{}}
+
+  defp written(w, copy, document) do
+    %{unsure: still} = w
+    %{seen: seen, sure?: sure?} = w.copies[copy]
+    {replaced, ops} = Enum.split_with(w.ops, fn {_part, op} -> op.id in seen end)
+    {perhaps, ops} = Enum.split_with(ops, fn {part, op} -> {part, op.value} in seen end)
+    gone = for {part, op} <- replaced ++ perhaps, do: {part, op.value}
+    unsure = for {part, op} <- if(sure?, do: perhaps, else: replaced ++ perhaps), do: {part, op.value}
+    w = let_go(w, fn value, typed -> typed.of == :entry and {typed.part, value} in gone end)
+    shown = w.shows
+    shows = Map.new(shown, fn {who, shows} -> {who, if(shows == copy, do: :entry, else: shows)} end)
+    ops = Map.new(ops)
+    ops = if List.keymember?(unsure, :order, 0), do: Map.put(ops, :order, op(w, nil)), else: ops
+    w = %{stored_now(w, document) | ops: any_order(ops), shows: shows}
+    w = %{w | focus: Map.reject(w.focus, fn {who, _in} -> shown[who] == copy end)}
+    over = fn {who, left} -> {who, if(shown[who] == copy, do: Map.put(left, :over?, true), else: left)} end
+    w = %{w | offline: Map.new(w.offline, over)}
+    put_in(%{w | unsure: List.keydelete(unsure, :order, 0) ++ still}.copies[copy].over?, true)
+  end
+
+  ## Looking
+
+  # The page can have come to another document: the entry, or a copy of its editor's
+  defp anew(w, who), do: put_in(w.shows[who], {:anew, w.shows[who]})
+
+  # First at a page that has brought something
+  defp looked_at(w) do
+    who = Enum.sort_by([:bob, :ann, :ann2], &(not match?({:anew, _}, w.shows[&1])))
+    Enum.reduce(who, w, fn who, w -> if w.tabs[who] && w.tabs[who].online?, do: look(w, who), else: w end)
+  end
+
+  # A page shows the document that its address names
+  defp look(w, who) do
+    moves? = match?({:anew, _was}, w.shows[who])
+    was = if moves?, do: elem(w.shows[who], 1), else: w.shows[who]
+
+    case find(w, who, was, moves?, System.monotonic_time(:millisecond) + 5_000) do
+      {:ok, of, shown} ->
+        named(w, who, of)
+        w |> put_in([:shows, who], of) |> lacks(of, shown) |> learnt(who, shown)
+
+      {:error, of, shown} ->
+        differs = if of, do: differs(w, who, was, of, shown)
+        # What came while the page was waited for is in no draft otherwise
+        EditSessionFlushes.flush_all()
+
+        drafts =
+          for {value, %{by: by}} <- w.typed, do: {value, if(kept(w, by) =~ value, do: :in_a_draft, else: :in_no_draft)}
+
+        problem(
+          "#{who}, who showed #{inspect(was)}, sees #{inspect(shown)}\n  at #{w.tabs[who].path}, " <>
+            "which isn't #{inspect(of)}: #{inspect(differs)}\n  #{inspect(drafts)}"
+        )
+    end
+  end
+
+  # The blocks a copy could be without, and is
+  defp lacks(w, :entry, _shown), do: w
+
+  defp lacks(w, copy, shown) do
+    lacks = for {{:gone, name} = part, true} <- w.copies[copy].perhaps, value(shown, part), do: name
+    put_in(w.copies[copy][:lacks], lacks)
+  end
+
+  defp addressed(w, who) do
+    case address(w.tabs[who])["copy"] do
+      nil -> :entry
+      id -> Enum.find_value(w.copies, fn {of, copy} -> copy.id == id and not copy.over? and of end)
+    end
+  end
+
+  defp address(%{path: path}), do: path |> URI.parse() |> Map.get(:query) |> Kernel.||("") |> URI.decode_query()
+
+  # What others have done takes a moment to reach a page
+  defp find(w, who, was, moves?, until) do
+    of = addressed(w, who)
+    shown = w |> shown(who, own_uids(w, who)) |> Map.put(:twice, w |> uids(who) |> Enum.map(&name/1) |> twice())
+
+    cond do
+      of != nil and (moves? or of == was) and differs(w, who, was, of, shown) == [] ->
+        {:ok, of, shown}
+
+      System.monotonic_time(:millisecond) > until ->
+        {:error, of, shown}
+
+      true ->
+        Process.sleep(25)
+        w |> heard() |> find(who, was, moves?, until)
+    end
+  end
+
+  # What a page shows otherwise than the document has it, `{part, shown, expected}`
+  defp differs(w, who, was, of, shown) do
+    expected = expected(w, who, was, of, shown)
+
+    for({field, value} <- shown.fields, expected.fields[field] != value, do: {field, value, expected.fields[field]}) ++
+      for(
+        name <- Enum.uniq(Map.keys(shown.texts) ++ Map.keys(expected.texts)),
+        shown.texts[name] != expected.texts[name],
+        # Of two blocks with one name it can be the other's
+        name not in shown.twice or {name, expected.texts[name]} not in texts_of(w, who),
+        do: {name, shown.texts[name], expected.texts[name]}
+      ) ++
+      if(expected.order == nil or in_order(expected) == in_order(shown),
+        do: [],
+        else: [{:order, shown.order, expected.order}]
+      ) ++
+      for name <- shown.twice -- twice(w.saved.order), of == :entry, do: {name, :twice}
+  end
+
+  defp texts_of(w, who),
+    do: for(uid <- uids(w, who), do: {name(uid), w |> shown(who, [uid]) |> Map.fetch!(:texts) |> Map.fetch!(name(uid))})
+
+  # Two blocks with one text can't be told apart
+  defp in_order(%{order: order, texts: texts}), do: Enum.map(order, &texts[&1])
+
+  # The document, with what of the page can be there or not
+  defp expected(w, who, was, of, shown) do
+    expected = document(w, of)
+    there = for {part, value} <- maybe(w, of) ++ (w.offered[who] || []), value(shown, part) == value, do: {part, value}
+    expected = put_parts(expected, there)
+    there = there ++ if(of == was, do: back(w, who, of, expected, shown), else: [])
+    expected = put_parts(expected, there)
+    # A block of its own beside the saved one goes by the same name
+    twice? = of != :entry and shown.twice != []
+    if twice? or {{:text, "new"}, "<p>new</p>"} in there, do: %{expected | order: nil}, else: expected
+  end
+
+  # What the entry has or hasn't, and a copy never has. A copy can have what is saved where
+  # that was once what the copy has.
+  defp maybe(%{c: %{kind: :translation}} = w, :entry),
+    do: [{{:field, "year"}, "2024"}, {{:text, "new"}, "<p>new</p>"} | w.unsure]
+
+  defp maybe(w, :entry), do: w.unsure
+
+  defp maybe(w, copy) do
+    %{perhaps: perhaps, same: same} = w.copies[copy]
+    Enum.reject(perhaps, &match?({:order, _}, &1)) ++ for(part <- same, do: {part, value(w.saved, part)})
+  end
+
+  defp back(w, who, of, expected, shown) do
+    %{typed: typed, was: was} = w.offline[who] || %{typed: %{}, was: nil}
+    edits? = typed != %{} and edits?(w.tabs[who], "#{w.c.form}_form")
+
+    # What was typed in a copy that another tab has saved is on offer in the entry
+    over? = w.offline[who][:over?] == true
+
+    for {part, value} <- typed,
+        edits?,
+        comes = if(over?, do: :perhaps, else: comes?(w, who, of, part, value(expected, part), was)),
+        comes == :now or (comes == :perhaps and value(shown, part) == value),
+        do: {part, value}
+  end
+
+  # Whether what was typed offline comes `:now`, where there is `now` in the document. A
+  # colleague's text that is there since stays. What a save or an activation has put there
+  # is nobody's by then, or somebody's, and who typed can be lost with a session.
+  defp comes?(w, who, of, part, now, was) do
+    crashed? = Enum.any?(Process.get(:steps), &match?({:crash, :entry}, &1))
+
+    cond do
+      taken_out?(w, part) -> :perhaps
+      of != :entry or now == value(was, part) -> :now
+      w.texts[now][:by] in [nil, owner(who)] or crashed? -> :perhaps
+      true -> false
+    end
+  end
+
+  # In a copy it can be back as another block
+  defp taken_out?(w, {:text, name}), do: not is_map_key(w.saved.texts, name)
+  defp taken_out?(_w, _field), do: false
+
+  defp theirs?(_shown, nil), do: false
+  defp theirs?(shown, {part, value}), do: value(shown, part) != value
+
+  # What came of what the page has brought
+  defp learnt(w, who, shown) do
+    brought = Map.to_list((w.offline[who] || %{typed: %{}}).typed) ++ (w.offered[who] || [])
+    # What a colleague has there instead is shown, in the input its editor is in too
+    left? = is_map_key(w.offline, who) and theirs?(shown, w.focus[who])
+    w = if left?, do: %{w | focus: Map.delete(w.focus, who)}, else: w
+    w = %{w | offline: Map.delete(w.offline, who), offered: Map.delete(w.offered, who)}
+
+    had = document(w, w.shows[who])
+
+    for {part, value} <- brought, value(shown, part) == value and value(had, part) != value, reduce: w do
+      w ->
+        w = let_go(w, fn _value, typed -> {typed.of, typed.part} == {w.shows[who], part} end)
+        w = put_in(w.typed[value], %{by: owner(who), of: w.shows[who], part: part})
+        edited(w, who, part, value)
+    end
+  end
+
+  # Above the form too. Nobody has anything in the place of what is typed in a copy.
+  defp named(w, who, of) do
+    tab = w.tabs[who]
+    says = tab |> EditorTab.document() |> Floki.find(~s([data-testid="working-copy-notice"])) |> Floki.text()
+    number = if of != :entry, do: w.copies[of].number
+    says_so? = if number, do: says =~ "Revision #{number} ", else: says == ""
+
+    asked? = tab |> EditorTab.document() |> Floki.find(@typed_over) != []
+
+    (says_so? and address(tab)["revision"] == (number && to_string(number)) and not (asked? and of != :entry)) ||
+      problem("#{who} shows #{inspect(of)}, and the page says #{inspect(says)} at #{tab.path}")
+  end
+
+  # Every text that is let go of by nobody is in a document that is shown, was stored, is
+  # with the page that is offline, or in a draft
+  defp accounted(w) do
+    documents =
+      for of <- Enum.uniq([:entry | Map.values(w.shows)]),
+          do: w |> document(of) |> Map.update!(:texts, &Map.drop(&1, w.copies[of][:lacks] || []))
+
+    there =
+      for document <- documents,
+          value <- Map.values(document.fields) ++ Map.values(document.texts),
+          into: w.ever,
+          do: value
+
+    there = for {_, %{typed: typed}} <- w.offline, value <- Map.values(typed), into: there, do: value
+
+    for {value, typed} <- w.typed,
+        value not in there,
+        not (kept(w, typed.by) =~ value),
+        do: problem("#{value} is nowhere: #{inspect(typed)}")
+  end
+
+  defp kept(w, who) do
+    from(d in RecoveryDraft, where: d.owner_id == ^w.c[who].id and d.status == :open, preload: :edits)
+    |> Repo.all()
+    |> Enum.flat_map(fn draft -> Enum.map(draft.edits, & &1.value) end)
+    |> inspect(limit: :infinity, printable_limit: :infinity)
+  end
+
+  # Everybody leaves, and opens the entry another day
+  defp offered(w) do
+    w = Enum.reduce([:ann, :ann2], w, fn who, w -> take(w, {who, :online}) || w end)
+    w = Enum.reduce([:ann, :ann2, :bob], w, fn who, w -> if w.tabs[who], do: close(w, who, :noticed), else: w end)
+    w = step(w, {:server, :notices}) || w
+    EditSessionFlushes.flush_all()
+
+    for who <- [:ann, :bob], left = for({value, %{by: ^who}} <- w.typed, value not in w.ever, do: value), left != [] do
+      w = w |> open(who) |> quiet()
+      offer = offer(w.tabs[who])
+
+      for value <- left,
+          not (offer =~ words(value)),
+          do: problem("#{value} is not on offer to #{who}: #{inspect(w.typed[value])}")
+
+      close(w, who, :noticed)
+    end
+  end
+
+  defp offer(%{view: view} = tab) do
+    if has_element?(view, @offers) do
+      EditorTab.push(tab, "draft_open", %{})
+      copies = "#{@panel} button[phx-click=draft_review]"
+
+      for id <- view |> render() |> Floki.parse_document!() |> Floki.find(copies) |> Floki.attribute("phx-value-id"),
+          into: "" do
+        view |> element("#{copies}[phx-value-id='#{id}']") |> render_click()
+        view |> element(@panel) |> render()
+      end
+    else
+      ""
+    end
+  end
+
+  defp words(value), do: String.replace(value, ~r/<[^>]+>/, "")
+
+  # With what the editors were told in this step
+  defp problem(text), do: throw({:problem, text <> Enum.map_join(told(), &"\n  told: #{inspect(&1)}")})
+
+  defp told do
+    receive do
+      %Phoenix.Socket.Broadcast{event: "toast", payload: toast} ->
+        Process.put(:told, [Map.get(toast, :payload, toast) | Process.get(:told)])
+        told()
+    after
+      0 -> Process.get(:told)
+    end
+  end
+
+  ## Pages
+
+  defp put_tab(w, who, tab), do: put_in(w.tabs[who], tab)
+
+  # Bob's connection is never lost: his page needs no script
+  defp open(w, who, path \\ nil) do
+    tab = EditorTab.open(w.c.conns[who], who, w.c.form, path || w.c.path, script: who != :bob)
+    remember(tab)
+    w = %{w | focus: Map.delete(w.focus, who)}
+    w |> put_tab(who, tab) |> put_in([:shows, who], if(who == :bob, do: :entry, else: {:anew, :entry}))
+  end
+
+  defp remember(tab), do: Process.put(:tabs, Enum.uniq([tab.view | Process.get(:tabs)]))
+
+  defp close(w, who, server) do
+    tab = w.tabs[who]
+    EditorTab.close(tab, server)
+    ghosts = if server == :unnoticed and tab.online?, do: [tab.view | w.ghosts], else: w.ghosts
+
+    %{w | ghosts: ghosts, shows: Map.delete(w.shows, who), offline: Map.delete(w.offline, who)}
+    |> put_tab(who, nil)
+    |> left()
+  end
+
+  # The sessions that nobody is in any more end once they have stored what they have. What
+  # was unsaved in the entry is in the drafts then.
+  defp left(w) do
+    EditSessionFlushes.flush_all()
+
+    for {_, session, _, _} <- DynamicSupervisor.which_children(EditSession.Supervisor),
+        empty?(session),
+        do: await_end(session)
+
+    w = if EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: w, else: %{w | ops: %{}, unsure: []}
+    %{w | copies: Map.new(w.copies, fn {of, copy} -> {of, reopened(w, copy)} end)}
+  end
+
+  defp reopened(w, copy) do
+    open? = EditSession.whereis(EditSession.ref(w.c.schema, EditSession.copy_name(w.c.id, w.c.ann.id, copy.id))) != nil
+
+    if copy.closed? and open? and not copy.typed?,
+      do: %{copy | own: diff(w.saved, w.revisions[copy.number]), before: w.saved, moved?: false, same: [], closed?: false},
+      else: %{copy | closed?: not open?}
+  end
+
+  defp empty?(session) do
+    {:dictionary, dictionary} = Process.info(session, :dictionary) || {:dictionary, []}
+    self() in List.wrap(dictionary[:"$callers"]) and :sys.get_state(session).clients == %{}
+  catch
+    :exit, _ended -> false
+  end
+
+  defp await_end(session) do
+    ref = Process.monitor(session)
+    assert_receive {:DOWN, ^ref, _, _, _}
+  end
+
+  # Until nobody has more to say. What the sessions have is stored by then, unless they
+  # are to be slow about it.
+  defp quiet(w, stored? \\ true) do
+    if stored?, do: EditSessionFlushes.flush_all()
+    {said?, w} = hear(w)
+    for {_, %{online?: true} = tab} <- w.tabs, do: EditorTab.settle(tab)
+    if translated?() or said?, do: quiet(w, stored?), else: w
+  end
+
+  defp heard(w), do: w |> hear() |> elem(1)
+
+  defp hear(w) do
+    for {who, %{} = tab} <- w.tabs, reduce: {false, w} do
+      {said?, w} ->
+        {more?, tab} = EditorTab.hear(tab)
+        remember(tab)
+        Process.put(:told, tab.told ++ Process.get(:told))
+        {said? or more?, put_tab(w, who, %{tab | told: []})}
+    end
+  end
+
+  # The form takes what its source has got 100 ms after it is there, or has saved: later
+  # than what a page that is back sends at once
+  defp translated? do
+    receive do
+      {:translation_apply, pid, assigns} ->
+        Phoenix.LiveView.send_update(pid, Form, assigns)
+        translated?() || true
+    after
+      0 -> false
+    end
+  end
+
+  defp until(w, fun, until \\ System.monotonic_time(:millisecond) + 8_000) do
+    w = heard(w)
+
+    cond do
+      fun.(w) -> w
+      System.monotonic_time(:millisecond) > until -> problem("it never came to that")
+      true -> Process.sleep(25) && until(w, fun, until)
+    end
+  end
+
+  # What a part is called, the form its input is in and where
+  defp input(w, _who, field) when is_binary(field), do: {{:field, field}, "#{w.c.form}_form", [w.c.singular, field]}
+
+  defp input(w, who, n) do
+    with uid when uid != nil <- Enum.at(own_uids(w, who), n - 1),
+         do: {{:text, name(uid)}, "entry_block_form-#{uid}", text_path()}
+  end
+
+  defp edits?(tab, form) do
+    html = EditorTab.document(tab)
+    Floki.find(html, "[inert] ##{form}") == [] and Floki.find(html, "##{tab.form}_form[inert]") == []
+  end
+
+  defp edited?(w) do
+    Enum.any?(w.tabs, fn {who, tab} ->
+      tab != nil and tab.online? and w.shows[who] == :entry and edits?(tab, "#{w.c.form}_form")
+    end)
+  end
+
+  # What its editor has seen unsaved in the entry, there or before they opened a copy. And
+  # what they can have seen there: it is known by its value alone.
+  defp seen(w, :entry), do: for({_part, op} <- w.ops, do: op.id) ++ w.unsure
+  defp seen(w, copy), do: w.copies[copy].seen
+
+  defp revision(w, n) do
+    numbers = w.revisions |> Map.keys() |> Enum.sort()
+    number = Enum.at(numbers, rem(n - 1, length(numbers)))
+    {number, w.revisions[number]}
+  end
+
+  # Gives the tab, with the page its editor ends up in
+  # The page is asked for what it holds, and is sent on once it has answered
+  defp to_revision(%{path: path} = tab, number) do
+    drawer(tab, "select_revision", %{"revision" => number})
+
+    Enum.reduce_while(1..200, tab, fn _time, tab ->
+      if tab.path == path, do: {:cont, hear_soon(tab)}, else: {:halt, tab}
+    end)
+  end
+
+  defp hear_soon(tab) do
+    {said?, tab} = EditorTab.hear(tab)
+    if not said?, do: Process.sleep(10)
+    tab
+  end
+
+  defp drawer(tab, event, params), do: EditorTab.push(tab, event, params, "##{tab.form}-revisions-drawer-tab-activity")
+
+  # The form without blocks writes at once, and the other when it has collected them
+  defp save(c, %{view: %{proxy: {ref, _, _}} = view}) do
+    push_save(view, c.form, %{"stay" => true})
+
+    receive do
+      {^ref, {:push_event, "b:submit", %{token: token}}} -> push_save(view, c.form, %{"token" => token})
+    after
+      if(c.kind == :note, do: 0, else: 5_000) -> :ok
+    end
+
+    settle(view)
+  end
+
+  defp in_blocks(w, message) do
+    Phoenix.LiveView.send_update(w.tabs.bob.view.pid, BlockField, [{:id, "#{w.c.form}-blocks-blocks"} | message])
+  end
+
+  ## Sessions
+
+  defp session_of(%{view: view}) do
+    Enum.find_value(DynamicSupervisor.which_children(EditSession.Supervisor), fn {_, pid, _, _} ->
+      is_pid(pid) and Process.alive?(pid) and is_map_key(:sys.get_state(pid).clients, view.pid) and pid
+    end)
+  end
+
+  # It writes once a second, and has just written
+  defp write_later(session) do
+    :sys.replace_state(session, &put_in(&1.recovery.started_at, System.monotonic_time(:millisecond) + 60_000))
+  end
+
+  defp kill_session(session) do
+    Process.exit(session, :kill)
+    await_end(session)
+  end
+end

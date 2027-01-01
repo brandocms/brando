@@ -36,7 +36,6 @@ defmodule Brando.Drafts.Store do
   alias Brando.Drafts.Access
   alias Brando.Drafts.RecoveryDraft
   alias Brando.Drafts.RecoveryEdit
-  alias Brando.EditSession.Recovery
   alias Brando.Repo
   alias Brando.Tenant.Registry
   alias Brando.Users.User
@@ -769,10 +768,8 @@ defmodule Brando.Drafts.Store do
 
   defp write_end(draft, status) do
     hold_entry(User, draft.owner_id, :share, "public")
-    open = Repo.all(from(d in RecoveryDraft, where: ^of_copy(draft), where: d.status == :open, select: d.id), @no_log)
+    open = Repo.all(from(d in RecoveryDraft, where: ^copy_of(draft), where: d.status == :open, select: d.id), @no_log)
     lock_headers([draft.id | open])
-    # The revision's own fields are in the entry now
-    empty(from(e in RecoveryEdit, where: e.draft_id in ^open and e.address == ^Recovery.revised_address()))
     Repo.update_all(from(d in RecoveryDraft, where: d.id in ^open), [set: [copy_id: nil]], @no_log)
     Enum.each(open, if(status == :settled, do: &close_if_empty(&1, status), else: &close(&1, status)))
     insert_closed!(draft, status)
@@ -783,17 +780,31 @@ defmodule Brando.Drafts.Store do
   @spec copy_ended?(map(), Ecto.UUID.t()) :: boolean()
   def copy_ended?(identity, id), do: ended(Map.put(identity, :copy_id, id)) != nil
 
+  @doc """
+  The open drafts that have what was done in the working copy `id` of an entry, with
+  their `edits`, the last one last. A session that is interrupted as it goes on from
+  one leaves a part of it there.
+  """
+  @spec of_copy(map(), Ecto.UUID.t()) :: [RecoveryDraft.t()]
+  def of_copy(identity, id) do
+    from(d in RecoveryDraft, where: ^copy_of(Map.put(identity, :copy_id, id)), where: d.status == :open)
+    |> Repo.all(@no_log)
+    |> with_edits()
+    |> Enum.reject(&(&1.edits == []))
+    |> Enum.sort_by(&latest/1, DateTime)
+  end
+
   # How the working copy that `draft` is of has ended, by its receipt
   defp ended(%{copy_id: nil}), do: nil
 
   defp ended(draft),
     do:
       Repo.one(
-        from(d in RecoveryDraft, where: ^of_copy(draft), where: d.status != :open, select: d.status),
+        from(d in RecoveryDraft, where: ^copy_of(draft), where: d.status != :open, select: d.status),
         @no_log
       )
 
-  defp of_copy(draft), do: draft |> Map.take([:owner_id, :scope, :entry_type, :entry_id, :copy_id]) |> Map.to_list()
+  defp copy_of(draft), do: draft |> Map.take([:owner_id, :scope, :entry_type, :entry_id, :copy_id]) |> Map.to_list()
 
   defp refuse_replaced(changeset),
     do: Changeset.add_error(changeset, :id, "belongs to content that was replaced", validation: :content_replaced)

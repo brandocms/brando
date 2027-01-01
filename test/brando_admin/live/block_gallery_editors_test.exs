@@ -237,9 +237,8 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
         a = open(c.conn, c)
         assert shown(a, c) == [a: "0", b: "1", c: "Since", d: ""]
-        drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-        a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => number})
-        await(fn -> component(a, Form).working_copy == number and shown(a, c) == [a: "0", b: "1", c: "2"] end)
+        a = open_revision(a, number)
+        await(fn -> shown(a, c) == [a: "0", b: "1", c: "2"] end)
 
         change(a, c, c.change)
         assert shown(a, c) == c.shown

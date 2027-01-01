@@ -10,13 +10,14 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   import Brando.EditSessionRejoin, only: [await_joined: 2, kill_session: 1, let_in: 1, shut_out: 2]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.TwoArticleEditors
-  import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
   alias Brando.ProposalFixtures
   alias Brando.Revisions
   alias Brando.StoredVersions
   alias Brando.SyncTest.Article
+  alias Brando.Test.EditorTab
+  alias Brando.Test.QueryPause
   alias Brando.Test.Users
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.SharedText
@@ -38,16 +39,15 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     type_title(c.a, "Discarded by Ann")
     describe(c.b, "three", "By Bob, before")
     await(fn -> description(c.a, "three") == "By Bob, before" end)
-    load_revision(c.a, number)
-    await(fn -> shown_text(c.a, "one") == "<p>one</p>" end)
-    assert title(c.a) == "Blocks"
-    number
+    a = open_revision(c.a, number)
+    assert {title(a), shown_text(a, "one")} == {"Blocks", "<p>one</p>"}
+    Map.merge(c, %{a: a, number: number})
   end
 
   defp discarded?(article), do: inspect(state(article)) =~ "Discarded" or unsaved_title(article) == "Discarded by Ann"
 
   test "what is typed in a working copy stays out of the entry's session", c do
-    opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     type_title(c.a, "In the copy")
 
@@ -72,7 +72,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   for mode <- [:legacy, :groups] do
     @tag mode: mode
     test "stored as a revision, the copy leaves everybody's work as it was, #{mode}", c do
-      opened(c)
+      c = opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       describe(c.b, "two", "By Bob, meanwhile")
       await(fn -> unsaved(c.article, "two") == [c.bob.id] end)
@@ -90,14 +90,14 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       assert {shown_text(c.b, "two"), description(c.b, "two")} == {"<p>two</p>", "By Bob, meanwhile"}
       assert hd(stored(c.article)) == {"one", nil, "<p>Moved on</p>"}
       for view <- [c.a, c.b], do: await(fn -> render(view) =~ ~s(draft-save-state" data-state="dirty") end)
-      assert form_assigns(c.a).working_copy != nil
+      assert form_assigns(c.a).copy != nil
       assert unsaved(c.article, "two") == [c.bob.id]
     end
   end
 
   @tag :capture_log
   test "a refused save settles neither session, and the next one settles both", c do
-    opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     describe(c.b, "one", "By Bob, after")
     type_title(c.a, "")
@@ -105,7 +105,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     assert hd(stored(c.article)) == {"one", nil, "<p>Moved on</p>"}
     assert shown_text(c.a, "two") == "<p>In the copy</p>"
-    assert form_assigns(c.a).working_copy != nil
+    assert form_assigns(c.a).copy != nil
     assert discarded?(c.article)
     assert unsaved(c.article, "one") == Enum.sort([c.ann.id, c.bob.id])
 
@@ -137,7 +137,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   end
 
   test "what the site's code drops from a working copy is offered as a draft of its own", c do
-    number = opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>Kept</p>")
     describe(c.a, "three", "Dropped")
     type_title(c.a, "Kept")
@@ -159,18 +159,18 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert unsaved(c.article, "three") == []
 
     # Ann's form is the entry's again, with Bob's work in it
-    assert form_assigns(c.a).working_copy == nil
+    assert form_assigns(c.a).copy == nil
     await(fn -> description(c.a, "one") == "By Bob meanwhile" end)
     assert {title(c.a), description(c.a, "two"), description(c.a, "three")} == {"Kept", "By Bob, after", ""}
 
     assert [draft] = drafts(c.ann)
-    assert draft.payload["working_copy"]["revision"] == number
+    assert draft.payload["working_copy"]["revision"] == c.number
     assert [{["blocks", "blocks", "three"], value}] = Map.to_list(edits(draft))
     assert [%{"value" => "Dropped"}] = value["fields"]
   end
 
   test "a colleague's save while the copy is open leaves the copy's save its own", c do
-    opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     describe(c.b, "three", "Saved by Bob")
     save(c.b)
@@ -192,16 +192,13 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   # The entry's session has his title still, as saved
   for write <- [:save, :activate] do
     test "a title a colleague saved while the copy was open doesn't come back after the copy's #{write}", c do
-      number = opened(c)
+      c = opened(c)
       describe(c.b, "two", "By Bob")
       type_title(c.b, "By Bob")
       save(c.b)
       assert Repo.reload!(c.article).title == "By Bob"
 
-      if unquote(write) == :save,
-        do: save(c.a),
-        else: drawer(c.a, "activate_revision", %{"value" => number})
-
+      c = if unquote(write) == :save, do: tap(c, &save(&1.a)), else: activated(c, :a)
       await(fn -> Repo.reload!(c.article).title == "Blocks" end)
       for view <- [c.a, c.b], do: await(fn -> title(view) == "Blocks" and shown_text(view, "one") == "<p>one</p>" end)
       assert unsaved_title(c.article) == nil
@@ -220,7 +217,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     label = ~w(article items 0 label)
     shown = fn view -> view |> render() |> form_params("#article_form_form") |> get_in(label) end
 
-    opened(c)
+    c = opened(c)
     params = c.b |> render() |> form_params("#article_form_form") |> put_in(label, "By Bob") |> Map.put("_target", label)
     c.b |> element("#article_form_form") |> render_change(params)
     save(c.b)
@@ -235,9 +232,46 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert %{items: [%{label: "By Ann"}]} = Repo.preload(Repo.reload!(c.article), :items)
   end
 
+  # What an editor did in the copy is saved, and nobody's unsaved work in the entry
+  for typed? <- [true, false] do
+    test "a row that a copy's save added is gone with a revision that hasn't it, typed in the copy #{typed?}", c do
+      without = revision!(c.article, c.ann)
+      item = Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, label: "In the revision", sequence: 0})
+      number = revision!(c.article, c.ann)
+      Repo.delete!(item)
+      for view <- [c.a, c.b], do: kill_live(view)
+      b = open(c.bob_conn, c.article)
+      a = c.conn |> open(c.article) |> open_revision(number)
+      path = ~w(article items 0 label)
+      # Without a row the list is an empty text
+      label = fn view ->
+        with %{"0" => row} <- form_params(render(view), "#article_form_form")["article"]["items"], do: row["label"]
+      end
+
+      items = fn -> for %{label: label} <- Repo.preload(Repo.reload!(c.article), :items).items, do: label end
+
+      if unquote(typed?) do
+        params = a |> render() |> form_params("#article_form_form") |> put_in(path, "By Ann") |> Map.put("_target", path)
+        a |> element("#article_form_form") |> render_change(with_operation(params, a))
+      end
+
+      save(a)
+      shown = if unquote(typed?), do: "By Ann", else: "In the revision"
+      assert items.() == [shown]
+      for view <- [a, b], do: await(fn -> label.(view) == shown end)
+
+      drawer(a, "activate_revision", %{"value" => without})
+      await(fn -> items.() == [] end)
+      for view <- [a, b], do: await(fn -> label.(view) in [nil, ""] end)
+      type(a, "three", "<p>Since</p>")
+      save(a)
+      assert items.() == []
+    end
+  end
+
   # It is written, and its form's callback runs: nobody has heard of it yet
   test "nor one whose save isn't announced when the copy is saved", c do
-    opened(c)
+    c = opened(c)
     b = saved_unannounced(c, &type_title(&1, "Written after save, by Bob"))
     assert Repo.reload!(c.article).title == "Blocks"
     for view <- [c.a, b], do: await(fn -> title(view) == "Blocks" end)
@@ -259,7 +293,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     c = %{c | a: open(c.conn, c.article), b: open(c.bob_conn, c.article)}
     type_label.(c.a, "Moved on")
     save(c.a)
-    load_revision(c.a, number)
+    c = %{c | a: open_revision(c.a, number)}
     assert label.(c.a) == "In the revision"
 
     b =
@@ -299,40 +333,56 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     b
   end
 
+  # Activates the revision `who` shows a copy of, from there. The page goes to the entry.
+  defp activated(c, who) do
+    drawer(c[who], "activate_revision", %{"value" => c.number})
+    Map.put(c, who, follow(c[who]))
+  end
+
+  # Of the processes with one tab's ID, the newest is the tab
+  defp in_tab(c, tab, address \\ ""), do: c |> tab_conn(tab) |> open(c.article, address)
+
+  defp tab_conn(c, tab) do
+    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
+    Phoenix.LiveViewTest.put_connect_params(c.conn, params)
+  end
+
   # Two processes of Ann's page show the copy, and the first hears nothing of the other
   defp shown_twice(c) do
-    number = opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     drafts(c.ann)
     html = render(c.a)
-    topics = [EditSession.ref(Article, form_assigns(c.a).private_session).topic, Tabs.topic(Article, c.article.id)]
+    %{private_session: name, copy: copy} = form_assigns(c.a)
+    topics = [EditSession.ref(Article, name).topic, Tabs.topic(Article, c.article.id, copy.id)]
 
     :sys.replace_state(c.a.pid, fn state ->
       for topic <- topics, do: Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)
       state
     end)
 
-    a = in_tab(c)
-    page_returns(a, html, "article_form", [])
-    await(fn -> {form_assigns(a).working_copy, shown_text(a, "two")} == {number, "<p>In the copy</p>"} end)
-    {a, number}
+    again = in_tab(c, "ann", address(c.a))
+    page_returns(again, html, "article_form", [])
+    await(fn -> {form_assigns(again).copy, shown_text(again, "two")} == {copy, "<p>In the copy</p>"} end)
+    Map.put(c, :again, again)
   end
 
   describe "a working copy is written over the entry once" do
     setup c do
       kill_live(c.a)
-      {:ok, a: in_tab(c)}
+      {:ok, a: in_tab(c, "ann")}
     end
 
     test "and a second save shows the entry, with what was typed since on offer", c do
-      {a, _number} = shown_twice(c)
-      save(a)
+      c = shown_twice(c)
+      save(c.again)
       type_title(c.b, "By Bob, since")
       save(c.b)
 
       type(c.a, "three", "<p>Typed late</p>")
       save(c.a)
-      await(fn -> form_assigns(c.a).working_copy == nil end)
+      c = %{c | a: led_on(c.a)}
+      assert form_assigns(c.a).copy == nil
       assert Repo.reload!(c.article).title == "By Bob, since"
       assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the copy</p>", "<p>three</p>"]
       assert {title(c.a), shown_text(c.a, "three")} == {"By Bob, since", "<p>three</p>"}
@@ -344,22 +394,20 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       # They are work on the entry now
       c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
       await(fn -> shown_text(c.a, "three") == "<p>Typed late</p>" end)
-      assert form_assigns(c.a).working_copy == nil
+      assert form_assigns(c.a).copy == nil
       await(fn -> shown_text(c.b, "three") == "<p>Typed late</p>" end)
     end
 
     for second <- [:save, :activate] do
       test "also when a revision is activated from it, before the #{second} of another process", c do
-        {a, number} = shown_twice(c)
-        drawer(a, "activate_revision", %{"value" => number})
-        await(fn -> form_assigns(a).working_copy == nil end)
+        c = c |> shown_twice() |> activated(:again)
         assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>two</p>"}
         describe(c.b, "one", "By Bob, since")
         save(c.b)
 
         type(c.a, "three", "<p>Typed late</p>")
-        if unquote(second) == :save, do: save(c.a), else: drawer(c.a, "activate_revision", %{"value" => number})
-        await(fn -> form_assigns(c.a).working_copy == nil end)
+        if unquote(second) == :save, do: save(c.a), else: drawer(c.a, "activate_revision", %{"value" => c.number})
+        assert form_assigns(led_on(c.a)).copy == nil
 
         assert stored(c.article) == [
                  {"one", "By Bob, since", "<p>one</p>"},
@@ -373,33 +421,51 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
 
     test "as every process that shows it hears", c do
-      number = opened(c)
-      html = render(c.a)
-      a = in_tab(c)
-      page_returns(a, html, "article_form", [])
-      drawer(a, "activate_revision", %{"value" => number})
-      await(fn -> form_assigns(c.a).working_copy == nil end)
+      c = opened(c)
+      c = c |> Map.put(:again, in_tab(c, "ann-2", address(c.a))) |> activated(:again)
+      c = %{c | a: led_on(c.a)}
       type(c.b, "three", "<p>Since</p>")
-      for view <- [c.a, a], do: await(fn -> shown_text(view, "three") == "<p>Since</p>" end)
+      for view <- [c.a, c.again], do: await(fn -> shown_text(view, "three") == "<p>Since</p>" end)
+    end
+
+    test "and a page that opened it meanwhile hears so", c do
+      assigns = form_assigns(opened(c).a)
+      copy = SharedText.shown_copy(%{assigns: assigns})
+      test = self()
+
+      # Its address is read as it mounts, and the form joins the copy after that
+      :telemetry.attach(
+        copy.id,
+        [:phoenix, :live_view, :mount, :stop],
+        fn _event, _took, %{socket: socket}, _config ->
+          if Phoenix.LiveView.connected?(socket) and test in Process.get(:"$callers", []) do
+            :telemetry.detach(copy.id)
+            {:ok, :ok} = Repo.transaction(fn -> Brando.Drafts.end_copy(copy) end)
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(copy.id) end)
+      address = "?revision=#{assigns.copy.revision}&copy=#{copy.copy_id}"
+      a = c |> in_tab("ann-3", address) |> led_on()
+      assert form_assigns(a).copy == nil
     end
 
     test "also when there is nothing in it to write", c do
-      number = revision!(c.article, c.ann)
-      drawer(c.a, "select_revision", %{"revision" => to_string(number)})
-      await(fn -> form_assigns(c.a).working_copy != nil end)
-      settle(c.a)
-      %{copy_id: copy} = form_assigns(c.a)
+      c = %{c | a: open_revision(c.a, revision!(c.article, c.ann))}
+      %{copy: %{id: copy}} = form_assigns(c.a)
       save(c.a)
-      assert form_assigns(c.a).working_copy == nil
+      assert form_assigns(c.a).copy == nil
       assert %{status: :settled} = Repo.get_by!(Brando.Drafts.RecoveryDraft, copy_id: copy)
     end
 
     # The page's save went through, and it never heard
     test "and a page that is back after its save shows the entry", c do
-      opened(c)
+      c = opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       drafts(c.ann)
-      html = render(c.a)
+      {html, address} = {render(c.a), address(c.a)}
       monitor = Process.monitor(c.a.pid)
       Process.flag(:trap_exit, true)
       giving_back(c.a, fn _article -> Process.exit(self(), :kill) end)
@@ -409,9 +475,9 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       catch_exit(push_save(c.a, "article_form", %{"token" => token}))
       assert_receive {:DOWN, ^monitor, _, _, _}
 
-      a = in_tab(c)
+      a = in_tab(c, "ann", address)
       page_returns(a, html, "article_form", [])
-      assert form_assigns(a).working_copy == nil
+      assert form_assigns(a).copy == nil
       assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
       # What was stored of the copy is in the entry now
       assert drafts(c.ann) == []
@@ -431,7 +497,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     # What the entry has is something else than what the revision had
     test "and what is typed in it is its work also when the entry has the same", c do
-      opened(c)
+      c = opened(c)
       type(c.a, "one", "<p>Moved on</p>")
       assert hd(stored(c.article)) == {"one", nil, "<p>Moved on</p>"}
 
@@ -442,14 +508,16 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       end
 
       assert typed.() == ["<p>Moved on</p>"]
+      address = address(c.a)
       kill_live(c.a)
-      settle(in_tab(c))
+      a = in_tab(c, "ann", address)
+      assert shown_text(a, "one") == "<p>Moved on</p>"
       assert typed.() == ["<p>Moved on</p>"]
     end
 
     # The session was gone, or too busy to answer, when the form joined or saves
     test "also when nothing says what is in it", c do
-      {a, number} = shown_twice(c)
+      c = shown_twice(c)
 
       forget = fn view ->
         :sys.replace_state(view.pid, fn state ->
@@ -458,37 +526,36 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
         end)
       end
 
-      forget.(a)
-      save(a)
+      forget.(c.again)
+      save(c.again)
       forget.(c.a)
       type_title(c.b, "By Bob, since")
       save(c.b)
       save(c.a)
-      await(fn -> form_assigns(c.a).working_copy == nil end)
+      c = %{c | a: led_on(c.a)}
       assert Repo.reload!(c.article).title == "By Bob, since"
 
-      load_revision(c.a, number)
+      c = %{c | a: open_revision(c.a, c.number)}
       forget.(c.a)
-      %{copy_id: copy} = form_assigns(c.a)
-      drawer(c.a, "activate_revision", %{"value" => number})
-      await(fn -> form_assigns(c.a).working_copy == nil end)
+      %{copy: %{id: copy}} = form_assigns(c.a)
+      activated(c, :a)
       assert %{status: :discarded} = Repo.get_by!(Brando.Drafts.RecoveryDraft, copy_id: copy)
     end
 
-    # As only a made-up message can: the form of another entry names it
+    # Its address, and what its page holds, sent to another entry's
     test "and is never shown in the form of another entry", c do
-      opened(c)
+      c = opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       html = render(c.a)
       other = Repo.insert!(%Article{title: "Other", slug: "other", language: :en, status: :draft, creator_id: c.ann.id})
-      {view, _html} = live_form(c.conn, "/admin/articles/update/#{other.id}", "article_form")
+      {view, _html} = live_form(c.conn, "/admin/articles/update/#{other.id}#{address(c.a)}", "article_form")
       page_returns(view, html, "article_form", [])
 
-      assert %{working_copy: nil, private_session: nil} = form_assigns(view)
+      assert %{copy: nil, private_session: nil} = form_assigns(view)
       assert title(view) == "Other"
       save(view)
       assert %{title: "Other"} = Repo.reload!(other)
-      assert form_assigns(c.a).working_copy != nil
+      assert form_assigns(c.a).copy != nil
       save(c.a)
       assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
     end
@@ -501,69 +568,327 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     number = revision!(c.article, c.ann)
     type_title(a, "Discarded by Ann")
     await(fn -> title(c.b) == "Discarded by Ann" end)
-    load_revision(a, number)
+    a = open_revision(a, number)
     type_title(a, "Written after save, by Ann")
-    monitor = Process.monitor(a.pid)
-    Process.flag(:trap_exit, true)
-
-    :sys.replace_state(a.pid, fn state ->
-      Process.put({Brando.SyncTest, :after_save}, fn -> Process.exit(self(), :kill) end)
-      state
-    end)
-
-    push_save(a, "article_form", %{"stay" => true})
-    assert_push_event(a, "b:submit", %{token: token}, 5_000)
-    catch_exit(push_save(a, "article_form", %{"token" => token}))
-    assert_receive {:DOWN, ^monitor, _, _, _}
+    save_failing(a, fn -> Process.exit(self(), :kill) end)
 
     await(fn -> title(c.b) == "Written after save, by Ann" end)
     assert unsaved_title(c.article) == nil
   end
 
+  # In a site's callback, once the save is written
+  defp save_failing(view, callback) do
+    monitor = Process.monitor(view.pid)
+    Process.flag(:trap_exit, true)
+
+    :sys.replace_state(view.pid, fn state ->
+      Process.put({Brando.SyncTest, :after_save}, callback)
+      state
+    end)
+
+    push_save(view, "article_form", %{"stay" => true})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    catch_exit(push_save(view, "article_form", %{"token" => token}))
+    assert_receive {:DOWN, ^monitor, _, _, _}
+  end
+
+  @tag :capture_log
+  test "a copy is over in its other tab, and its session ends, though its form's callback fails", c do
+    put_test_env(EditSession, grace_period: 30_000)
+    kill_live(c.a)
+    path = "/admin/articles/update/#{c.article.id}/elsewhere"
+    {a, _html} = c |> tab_conn("ann") |> live_form(path, "article_form")
+    a = open_revision(a, revision!(c.article, c.ann))
+    {again, _html} = c |> tab_conn("ann-2") |> live_form(path <> address(a), "article_form")
+    ended = Article |> EditSession.ref(form_assigns(a).private_session) |> EditSession.whereis() |> Process.monitor()
+    type_title(a, "Written after save, in the copy")
+    await(fn -> title(again) == "Written after save, in the copy" end)
+    save_failing(a, fn -> raise "a site's own" end)
+
+    again = led_on(again)
+    assert {form_assigns(again).copy, title(again)} == {nil, "Written after save, in the copy"}
+    assert_receive {:DOWN, ^ended, _, _, :normal}
+  end
+
   # No answer isn't that it replaces nothing. Whoever settles it next has the note.
   test "what a copy replaced goes with the next settle when the entry's session was too busy to say", c do
-    opened(c)
-    %{copy_id: copy} = form_assigns(c.a)
+    c = opened(c)
+    %{copy: %{id: copy}} = form_assigns(c.a)
     session = c.article |> EditSession.ref_for() |> EditSession.whereis()
     :sys.suspend(session)
-    settling = Task.async(fn -> SharedText.settle_copy(c.article, copy) end)
+    settling = Task.async(fn -> SharedText.settle_copy(c.article, c.ann, copy) end)
 
     # It has given up the first question by the time it asks another
-    asked = fn ->
-      for {:"$gen_call", _from, request} <- elem(Process.info(session, :messages), 1), do: elem(request, 0)
-    end
-
-    await(fn -> :text in asked.() end, 400)
+    await(fn -> :text in asked(session) end, 400)
     :sys.resume(session)
     Task.await(settling, 10_000)
     assert discarded?(c.article)
 
-    SharedText.settle_copy(c.article, copy)
+    SharedText.settle_copy(c.article, c.ann, copy)
     refute discarded?(c.article)
+  end
+
+  # It answers again before the page is told that the copy is saved
+  test "a copy's save takes its blocks to the entry's session when the copy's was too busy to say what is left", c do
+    c = opened(c)
+    type(c.a, "two", "<p>In the copy</p>")
+    copy = Article |> EditSession.ref(form_assigns(c.a).private_session) |> EditSession.whereis()
+
+    busy =
+      Task.async(fn ->
+        receive do: (:busy -> :ok)
+        # It has given up the first question by the time it asks another
+        await(fn -> match?([:rebase, _next | _], Enum.drop_while(asked(copy), &(&1 != :rebase))) end, 800)
+        :sys.resume(copy)
+      end)
+
+    after_save(c.a, fn _entry, _user ->
+      :sys.suspend(copy)
+      send(busy.pid, :busy)
+    end)
+
+    save(c.a)
+    Task.await(busy)
+    assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
+
+    type(c.a, "three", "<p>And on</p>")
+    await(fn -> shown_text(c.b, "three") == "<p>And on</p>" end)
+    assert unsaved(c.article, "three") == [c.ann.id]
+    type(c.b, "two", "<p>By Bob</p>")
+    await(fn -> shown_text(c.a, "two") == "<p>By Bob</p>" end)
+  end
+
+  # What a session that is suspended is asked, the first first
+  defp asked(session) do
+    for {:"$gen_call", _from, request} <- elem(Process.info(session, :messages), 1), do: elem(request, 0)
+  end
+
+  # The address gives everybody a copy of their own, under the one ID
+  for write <- [:save, :activate] do
+    test "a colleague's copy at the address of another's replaces nothing the other had seen, #{write}", c do
+      c = opened(c)
+      cid = Users.insert_user(role: :superuser)
+      theirs = Phoenix.ConnTest.build_conn() |> log_in_user(cid) |> open(c.article, address(c.a))
+      type(theirs, "three", "<p>By Cid</p>")
+
+      if unquote(write) == :save,
+        do: save(theirs),
+        else: theirs |> tap(&drawer(&1, "activate_revision", %{"value" => c.number})) |> follow()
+
+      assert unsaved(c.article, "three") == [c.bob.id]
+      assert description(c.b, "three") == "By Bob, before"
+      assert discarded?(c.article)
+
+      # What it wrote is in the other's copy, whose save replaces what its editor had seen
+      if unquote(write) == :save, do: await(fn -> shown_text(c.a, "three") == "<p>By Cid</p>" end)
+      save(c.a)
+      refute discarded?(c.article)
+      assert unsaved(c.article, "three") == []
+    end
+  end
+
+  test "a block that two editors of one address have each changed is there from both when it was taken out", c do
+    c = opened(c)
+    cid = Users.insert_user(role: :superuser)
+    theirs = Phoenix.ConnTest.build_conn() |> log_in_user(cid) |> open(c.article, address(c.a))
+    type(c.a, "two", "<p>By Ann</p>")
+    type(theirs, "two", "<p>By Cid</p>")
+    changed(c, :deleted)
+    await(fn -> {brought_back(c.a), brought_back(theirs)} == {["<p>By Ann</p>"], ["<p>By Cid</p>"]} end)
+
+    save(c.a)
+    await(fn -> brought_back(theirs) == ["<p>By Ann</p>", "<p>By Cid</p>"] end)
+    save(theirs)
+    texts = for {"two-kept" <> _, _, text} <- stored(c.article), do: text
+    assert Enum.sort(texts) == ["<p>By Ann</p>", "<p>By Cid</p>"]
+  end
+
+  defp brought_back(view) do
+    forms = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^='entry_block_form-two-kept']", "id")
+    Enum.sort(for "entry_block_form-" <> uid <- forms, do: shown_text(view, uid))
+  end
+
+  # No draft gets markup that a rich text refuses: the page has it alone, and asks before
+  # it is left for good
+  test "a page takes what is stored nowhere along to a revision it opens, and leaves the rest where it is", c do
+    number = revision!(c.article, c.ann)
+    kill_live(c.a)
+    refused = ~s{<p><a href="javascript:alert(1)">link</a></p>}
+    tab = EditorTab.open(c.conn, "ann", "article_form", "/admin/articles/update/#{c.article.id}/notes")
+    tab = EditorTab.type(tab, "article_form_form", ["article", "subtitle"], refused)
+    tab = tab |> EditorTab.type("article_form_form", ["article", "title"], "Unsaved") |> quiet()
+    assert tab.waiting?
+
+    EditorTab.push(tab, "select_revision", %{"revision" => number}, "#article_form-revisions-drawer-tab-activity")
+    tab = quiet(tab)
+    assert tab.path =~ "/notes?revision=#{number}&copy="
+    assert {tab.waiting?, title(tab.view)} == {true, "Blocks"}
+    assert Enum.any?(tab.told, &(&1 =~ "keep this editor open"))
+    assert unsaved_title(c.article) == "Unsaved"
+    assert [%{edits: [%{address: ["title"]}]}] = drafts(c.ann)
+  end
+
+  test "what a page hasn't sent yet is in the entry when a revision is opened from it", c do
+    number = revision!(c.article, c.ann)
+    html = render(c.a)
+
+    typed = [
+      typed_input("article[title]", "Last words", was: "Blocks"),
+      typed_in_block(html, "one", "blocks", text_path(), "<p>Last words</p>", was: "<p>one</p>")
+    ]
+
+    in_drawer(c.a, "select_revision", %{"revision" => number})
+    a = led_on(c.a, typed)
+    assert {title(a), shown_text(a, "one"), form_assigns(a).copy.revision} == {"Blocks", "<p>one</p>", number}
+    await(fn -> {title(c.b), shown_text(c.b, "one")} == {"Last words", "<p>Last words</p>"} end)
+    assert unsaved(c.article, "one") == [c.ann.id]
+
+    # It was there when the copy was opened, so the copy replaces it
+    save(a)
+    for view <- [a, c.b], do: await(fn -> {title(view), shown_text(view, "one")} == {"Blocks", "<p>one</p>"} end)
+    assert {unsaved_title(c.article), unsaved(c.article, "one")} == {nil, []}
+  end
+
+  # A page lets go of its typing when it hears that it is stored, or is led on
+  test "what a page hasn't sent yet is stored before the page goes to a revision", c do
+    number = revision!(c.article, c.ann)
+    # Nothing else has it written for a minute
+    session = EditSession.whereis(EditSession.ref_for(c.article))
+    :sys.replace_state(session, &put_in(&1.recovery.started_at, System.monotonic_time(:millisecond) + 60_000))
+    {test, view} = {self(), c.a.pid}
+
+    :telemetry.attach(
+      {__MODULE__, view},
+      [:phoenix, :live_component, :handle_event, :stop],
+      fn _event, _took, %{event: event}, _config ->
+        if self() == view and event == "unstored",
+          do: send(test, {:stored, Enum.map(Repo.all(Brando.Drafts.RecoveryEdit), & &1.value)})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach({__MODULE__, view}) end)
+    in_drawer(c.a, "select_revision", %{"revision" => number})
+    led_on(c.a, [typed_input("article[title]", "Last words", was: "Blocks")])
+    assert_receive {:stored, [%{"title" => "Last words"}]}
+  end
+
+  # A page lets go of nothing that isn't stored. It takes it along, and sends it again as
+  # typing in the entry.
+  for why <- [:refused, :away] do
+    test "what can't be stored in the entry goes along to a revision, and is stored from there, #{why}", c do
+      number = revision!(c.article, c.ann)
+      kill_live(c.a)
+      tab = EditorTab.open(c.conn, "ann", "article_form", "/admin/articles/update/#{c.article.id}")
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+
+      # Of content that an environment copy has replaced since, or the database takes nothing
+      if unquote(why) == :refused,
+        do: :sys.replace_state(session, &put_in(&1.recovery.header.content_id, Ecto.UUID.generate())),
+        else: Repo.query!("SET ROLE pg_read_all_data")
+
+      tab = EditorTab.type(tab, "article_form_form", ["article", "title"], "Last words")
+      EditorTab.push(tab, "select_revision", %{"revision" => number}, "#article_form-revisions-drawer-tab-activity")
+      settle(tab.view)
+      {true, tab} = EditorTab.hear(tab)
+      Repo.query!("RESET ROLE")
+
+      tab = heard_until(tab, &(&1.path =~ "?revision=#{number}&copy="))
+      assert tab.waiting?
+      heard_until(tab, &(not &1.waiting?))
+      # Its session can store it too, once the database is back
+      drafts = Brando.Drafts.RecoveryDraft |> Repo.all() |> Repo.preload(:edits)
+      titles = for %{status: :open, edits: edits} <- drafts, %{value: %{"title" => title}} <- edits, do: title
+      assert Enum.uniq(titles) == ["Last words"]
+    end
+  end
+
+  # As long as a page waits for it
+  @tag :every_combination
+  test "what takes too long to store stays with the page when a revision is opened", c do
+    number = revision!(c.article, c.ann)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    in_drawer(c.a, "select_revision", %{"revision" => number})
+    assert_push_event(c.a, "b:recovery", %{release: true}, 5_000)
+    typed = [typed_input("article[title]", "Last words", was: "Blocks")]
+    page = Task.async(fn -> hand_typing(c.a, "article_form", typed) end)
+    writer = QueryPause.await(pause)
+    assert_push_event(c.a, "b:recovery", %{leads_to: "/admin/articles/update/" <> _} = told, 10_000)
+    QueryPause.resume(pause, writer)
+    Task.await(page)
+    refute is_map_key(told, :stored)
+  end
+
+  defp heard_until(tab, there?, tries \\ 500) do
+    {said?, tab} = EditorTab.hear(tab)
+
+    cond do
+      there?.(tab) -> tab
+      tries == 0 -> flunk("the page is at #{tab.path}, and #{if tab.waiting?, do: "holds", else: "doesn't hold"} typing")
+      true -> if(said?, do: :ok, else: Process.sleep(10)) && heard_until(tab, there?, tries - 1)
+    end
+  end
+
+  defp quiet(tab) do
+    Brando.Test.EditSessionFlushes.flush_all()
+    {said?, tab} = EditorTab.hear(tab)
+    EditorTab.settle(tab)
+    if said?, do: quiet(tab), else: tab
+  end
+
+  # Whether anything is stored of it or not
+  for stores? <- [true, false] do
+    test "an activation asks before it discards what is changed in a copy, stored #{stores?}", c do
+      asks? = &(render(&1) =~ "What you have changed in this working copy is discarded.")
+      opened = if unquote(stores?), do: & &1.(), else: &storing_nothing/1
+
+      # The address of the copy too, in another tab
+      a =
+        opened.(fn ->
+          kill_live(c.a)
+          c.conn |> open(c.article) |> open_revision(revision!(c.article, c.ann))
+        end)
+
+      b = opened.(fn -> in_tab(c, "ann-2", address(a)) end)
+
+      for view <- [a, b] do
+        view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("toggle_revisions_drawer_status", %{})
+        in_drawer(view, "tab", %{"tab" => "revisions"})
+        in_drawer(view, "fetch_revisions", %{})
+        await(fn -> render(view) =~ "This immediately replaces the saved entry." end)
+        refute asks?.(view)
+      end
+
+      type(a, "one", "<p>In the copy</p>")
+      await(fn -> asks?.(a) end)
+
+      take_over(b, a, [], render(a))
+      await(fn -> asks?.(b) end)
+    end
   end
 
   # An entry that many revisions are opened from is told of the latest ones, and of those
   # that are open
   test "what copies replace is forgotten once it is gone, and for all but the latest that were left", c do
-    opened(c)
+    c = opened(c)
     session = c.article |> EditSession.ref_for() |> EditSession.whereis()
     assert [_note] = :sys.get_state(session).copies
-    %{copy_id: copy} = form_assigns(c.a)
+    %{copy: %{id: copy}} = form_assigns(c.a)
 
     for _ <- 1..60 do
-      id = Ecto.UUID.generate()
-      EditSession.note_copy(session, id, EditSession.ref(Article, "copy-" <> id), %EditSession.Replaced{})
+      copy = EditSession.copy_ref(c.article, c.ann.id, Ecto.UUID.generate())
+      EditSession.note_copy(session, copy, %EditSession.Replaced{})
     end
 
     assert length(:sys.get_state(session).copies) == 51
     save(c.a)
     refute discarded?(c.article)
-    refute List.keymember?(:sys.get_state(session).copies, copy, 0)
+    refute List.keymember?(:sys.get_state(session).copies, EditSession.copy_ref(c.article, c.ann.id, copy).key, 0)
   end
 
   # Whose work it is can't be told from what was done since
   test "a copy replaces nothing in an entry whose session has died", c do
-    opened(c)
+    c = opened(c)
     kill_session(c.article)
     await_joined(c.b, c.article)
     await(fn -> shown_text(c.b, "one") == "<p>Discarded by Ann</p>" end)
@@ -583,22 +908,22 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       c.b |> element("#article_form_form") |> render_change(params)
     end
 
-    number = opened(c)
+    c = opened(c)
     c.b |> element("#article_items-table .add-entry-button") |> render_click()
     type_item.("By Bob")
     save(c.b)
     assert %{items: [%{label: "By Bob"}]} = Repo.preload(Repo.reload!(c.article), :items)
     type_item.("By Bob, since")
 
-    drawer(c.a, "activate_revision", %{"value" => number})
-    await(fn -> Repo.preload(Repo.reload!(c.article), :items).items == [] end)
+    c = activated(c, :a)
+    assert Repo.preload(Repo.reload!(c.article), :items).items == []
     await(fn -> has_element?(c.b, "[data-testid=loose-rows]", "By Bob, since") end)
     refute has_element?(c.a, "[data-testid=loose-rows]")
     assert inspect(c.bob |> drafts() |> Enum.map(&edits/1)) =~ "By Bob, since"
   end
 
   test "a colleague's save that collected before the copy's was stored writes the copy's rows", c do
-    opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     describe(c.b, "three", "By Bob, after")
     push_save(c.b, "article_form", %{"stay" => true})
@@ -620,37 +945,10 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert state(c.article).authors == %{}
   end
 
-  # Nobody else is there, and the entry's session waits for somebody
-  test "leaving the copy for what was unsaved before it finds that work in its session, and it stays stored", c do
-    opened(c)
-    session = c.article |> EditSession.ref_for() |> EditSession.whereis()
-    grace = fn ms -> :sys.replace_state(session, &%{&1 | grace_ms: ms}) end
-    grace.(30_000)
-    kill_live(c.b)
-    [draft] = Enum.reject(drafts(c.ann), & &1.payload["working_copy"])
-    before = edits(draft)
-    assert %{["title"] => _, ["blocks", "blocks", "one"] => _} = before
-
-    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form, id: "article_form", event: "recheck_reads")
-    settle(c.a)
-    c.a |> with_target(cid_of(c.a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})
-    await(fn -> title(c.a) == "Discarded by Ann" and shown_text(c.a, "one") == "<p>Discarded by Ann</p>" end)
-    grace.(0)
-    assert EditSession.whereis(EditSession.ref_for(c.article)) == session
-
-    type(c.a, "two", "<p>Since</p>")
-
-    now =
-      c.ann |> drafts() |> Enum.reject(& &1.payload["working_copy"]) |> Enum.map(&edits/1) |> Enum.reduce(&Map.merge/2)
-
-    assert Map.keys(now) == Enum.sort([["blocks", "blocks", "two"] | Map.keys(before)])
-    assert now[["title"]] == before[["title"]]
-  end
-
   # The boundary goes with the copy: opened again from its draft, it still
   # replaces what it did, and nothing done since.
   test "a working copy restored after a reload keeps what others have done since it was first opened", c do
-    opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     describe(c.b, "one", "By Bob, after")
     type_title(c.b, "By Bob, after")
@@ -660,8 +958,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert title(a) == "By Bob, after"
     copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
     a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
-    await(fn -> shown_text(a, "two") == "<p>In the copy</p>" end)
-    settle(a)
+    a = led_on(a)
+    assert shown_text(a, "two") == "<p>In the copy</p>"
     save(a)
 
     assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the copy</p>", "<p>three</p>"]
@@ -671,17 +969,81 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     for view <- [a, c.b], do: await(fn -> description(view, "one") == "By Bob, after" end)
   end
 
+  @main "#article_form_form"
+  @typed_places [
+    field: {@main, ~w(article title), "%"},
+    row: {@main, ~w(article quotes 0 text), "%"},
+    block: {"#entry_block_form-one", text_path(), "<p>%</p>"}
+  ]
+
+  # It is no change to the entry, and one to the revision
+  for {place, at} <- @typed_places, shared <- [false, true] do
+    @tag shared: shared, at: at
+    test "what the entry has is in a copy it was typed in after a reload, also when it is another by then, #{place}, shared #{shared}",
+         %{at: {form, path, text}} = c do
+      put_test_env(:collaborative_text, c.shared)
+      at = &(&1 |> render() |> form_params(form) |> get_in(path))
+      text = &String.replace(text, "%", &1)
+
+      put = fn view, value ->
+        params = view |> render() |> form_params(form) |> put_in(path, text.(value)) |> Map.put("_target", path)
+        view |> element(form) |> render_change(params)
+        await(fn -> at.(view) == text.(value) end)
+      end
+
+      c.article |> Ecto.Changeset.change(quotes: [%{text: "Revision"}]) |> Repo.update!() |> EditSession.sync_saved()
+      await(fn -> render(c.b) =~ "article[quotes][0][text]" end)
+      put.(c.b, "Revision")
+      save(c.b)
+      number = revision!(c.article, c.ann)
+      put.(c.b, "Entry")
+      save(c.b)
+
+      a = open_revision(c.a, number)
+      assert at.(a) == text.("Revision")
+      put.(a, "Entry")
+      address = address(a)
+      b = in_tab(c, "ann-2", address)
+      assert at.(b) == text.("Entry")
+      kill_live(b)
+
+      again = fn a ->
+        drafts(c.ann)
+        kill_live(a)
+        a = open(c.conn, c.article, address)
+        assert at.(a) == text.("Entry")
+        a
+      end
+
+      a = again.(a)
+      put.(c.b, "Later")
+      save(c.b)
+      settle(a)
+      assert at.(a) == text.("Entry")
+      a = again.(a)
+
+      # The same while no page has the copy
+      kill_live(a)
+      put.(c.b, "Last")
+      save(c.b)
+      a = open(c.conn, c.article, address)
+      assert at.(a) == text.("Entry")
+      save(a)
+      await(fn -> at.(c.b) == text.("Entry") end)
+    end
+  end
+
   # The copy's session can be there still when the page is back, or be gone
   for back <- [:reconnect, :restart] do
     test "what is typed offline in a copy is in the copy after a #{back}, and in nobody's entry", c do
-      number = opened(c)
+      c = opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       drafts(c.ann)
-      html = render(c.a)
+      {html, address} = {render(c.a), address(c.a)}
       copy = EditSession.whereis(EditSession.ref(Article, form_assigns(c.a).private_session))
       if unquote(back) == :reconnect, do: :sys.replace_state(copy, &%{&1 | grace_ms: 30_000})
       kill_live(c.a)
-      a = open(c.conn, c.article)
+      a = open(c.conn, c.article, address)
 
       typed = [
         typed_input("article[title]", "Copy, offline"),
@@ -692,7 +1054,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       page_returns(a, html, "article_form", typed)
       await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
       await(fn -> {title(a), shown_text(a, "two")} == {"Copy, offline", "<p>Two, offline</p>"} end)
-      assert form_assigns(a).working_copy == number
+      assert form_assigns(a).copy.revision == c.number
       assert shown_text(a, "one") == "<p>one</p>"
       refute inspect(state(c.article)) =~ "offline"
       refute unsaved_title(c.article) =~ "offline"
@@ -710,13 +1072,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     setup c do
       Repo.insert!(%Brando.SyncTest.ArticleItem{article_id: c.article.id, uid: "item", label: "Item", sequence: 0})
       for view <- [c.a, c.b], do: kill_live(view)
-      {:ok, a: in_tab(c), b: open(c.bob_conn, c.article)}
-    end
-
-    # Of the processes with one tab's ID, the newest is the tab
-    defp in_tab(c, tab \\ "ann") do
-      params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-      c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
+      {:ok, a: in_tab(c, "ann"), b: open(c.bob_conn, c.article)}
     end
 
     defp typed_offline(html) do
@@ -731,16 +1087,16 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     for copy <- [:edited, :untouched] do
       test "goes on in the copy that one shows, #{copy}", c do
-        number = opened(c)
+        c = opened(c)
         if unquote(copy) == :edited, do: type(c.a, "two", "<p>In the copy</p>")
         html = render(c.a)
         two = shown_text(c.a, "two")
 
-        a = in_tab(c)
+        a = in_tab(c, "ann", address(c.a))
         page_returns(a, html, "article_form", typed_offline(html))
         await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
         await(fn -> {title(a), item(a), shown_text(a, "two")} == {"Copy, offline", "Item, offline", two} end)
-        assert form_assigns(a).working_copy == number
+        assert form_assigns(a).copy == form_assigns(c.a).copy
         assert Process.alive?(c.a.pid)
         assert_nothing_in_the_entry(c)
 
@@ -758,14 +1114,14 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     # colleague left it. The copy was opened on the rows there were.
     for way <- [:page_back, :takeover], change <- [:added, :moved, :deleted] do
       test "goes on in the copy, #{way}, when a colleague has #{change} a block and saved", c do
-        number = opened(c)
+        c = opened(c)
         type(c.a, "two", "<p>In the copy</p>")
         html = render(c.a)
         changed(c, unquote(change))
 
         a = go_on(c, html, unquote(way))
         await(fn -> shown_text(a, "three") == "<p>Three, offline</p>" end)
-        assert {title(a), item(a), form_assigns(a).working_copy} == {"Copy, offline", "Item, offline", number}
+        assert {title(a), item(a), form_assigns(a).copy.revision} == {"Copy, offline", "Item, offline", c.number}
         assert_nothing_in_the_entry(c)
 
         save(a)
@@ -777,13 +1133,13 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
 
     defp go_on(c, html, :page_back) do
-      a = in_tab(c)
+      a = in_tab(c, "ann", address(c.a))
       page_returns(a, html, "article_form", typed_offline(html))
       a
     end
 
     defp go_on(c, html, :takeover) do
-      a = in_tab(c, "ann-2")
+      a = in_tab(c, "ann-2", address(c.a))
       take_over(a, c.a, typed_offline(html), html)
       a
     end
@@ -805,8 +1161,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     # A tab that doesn't edit any more still shows the copy it handed over
     test "shows the entry when another tab has saved the copy, as it is by then", c do
-      opened(c)
-      b = in_tab(c, "ann-2")
+      c = opened(c)
+      b = in_tab(c, "ann-2", address(c.a))
       take_over(b, c.a, [], render(c.a))
       assert form_assigns(b).private_session == form_assigns(c.a).private_session
       type(c.b, "three", "<p>By Bob</p>")
@@ -815,7 +1171,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       type_title(b, "Since")
       save(b)
 
-      assert {form_assigns(c.a).working_copy, shown_text(c.a, "three")} == {nil, "<p>By Bob</p>"}
+      c = %{c | a: led_on(c.a)}
+      assert {form_assigns(c.a).copy, shown_text(c.a, "three")} == {nil, "<p>By Bob</p>"}
       take_over(c.a, b, [], render(b))
       assert title(c.a) == "Since"
       save(c.a)
@@ -823,86 +1180,34 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
 
     test "shows the entry when another tab has saved the copy and closed", c do
-      opened(c)
-      b = in_tab(c, "ann-2")
+      c = opened(c)
+      b = in_tab(c, "ann-2", address(c.a))
       take_over(b, c.a, [], render(c.a))
       save(b, false)
-      await(fn -> form_assigns(c.a).working_copy == nil end)
-      assert shown_text(c.a, "one") == "<p>one</p>"
+      a = led_on(c.a)
+      assert {form_assigns(a).copy, shown_text(a, "one")} == {nil, "<p>one</p>"}
     end
 
-    test "leaves a copy that its old process saves meanwhile", c do
-      opened(c)
-      html = render(c.a)
-      a = in_tab(c)
-      page_returns(a, html, "article_form", [])
-      assert SharedText.copy_name(%{assigns: form_assigns(a)})
-      EditSession.copy_saved(EditSession.whereis(EditSession.ref(Article, form_assigns(a).private_session)))
-      settle(a)
-      settle(a)
-      assert form_assigns(a).working_copy == nil
-      type(a, "three", "<p>Since</p>")
-      await(fn -> shown_text(c.b, "three") == "<p>Since</p>" end)
-    end
-
-    # The session of the copy began again without its blocks
-    test "shows the entry as a whole when a block field can't get into the copy", c do
-      number = opened(c)
-      type(c.a, "two", "<p>In the copy</p>")
-      drafts(c.ann)
-      html = render(c.a)
-      ref = EditSession.ref(Article, form_assigns(c.a).private_session)
+    # Nobody had changed anything in the copy that was stored, and the revision is gone
+    test "is offered what it typed when there is nothing left of the copy", c do
+      c = opened(c)
+      {html, address} = {render(c.a), address(c.a)}
       kill_live(c.a)
+      {1, _} = Revisions.delete_revision(Article, c.article.id, c.number, c.ann)
 
-      {:ok, _, _, _} =
-        EditSession.join_text(ref,
-          user_id: c.ann.id,
-          copy: %{id: Ecto.UUID.generate(), revision: number, entry_id: c.article.id}
-        )
-
-      a = in_tab(c)
+      a = in_tab(c, "ann", address)
       typed = typed_offline(html)
       page_returns(a, html, "article_form", typed)
-      assert_push_event(a, "b:alert", %{title: "The revision could not be opened"})
-      assert form_assigns(a).working_copy == nil
-      assert {title(a), shown_text(a, "two")} == {"Discarded by Ann", "<p>two</p>"}
-      assert_kept_apart(a, typed, number)
+      assert_kept_apart(a, typed, c.number)
+      assert {form_assigns(a).copy, title(a)} == {nil, "Discarded by Ann"}
       assert_nothing_in_the_entry(c)
     end
 
-    # Nothing says any more what the copy was
-    test "is offered what it typed when the copy is gone and none of it was stored", c do
-      number = opened(c)
-      html = render(c.a)
-      kill_live(c.a)
-      Repo.delete_all(from(d in Brando.Drafts.RecoveryDraft, where: not is_nil(d.payload["working_copy"])))
-
-      a = in_tab(c)
-      typed = typed_offline(html)
-      page_returns(a, html, "article_form", typed)
-      assert_kept_apart(a, typed, number)
-      assert title(a) == "Discarded by Ann"
-      assert_nothing_in_the_entry(c)
-    end
-
-    test "is offered what it typed in the entry when the form shows a copy", c do
-      html = render(c.a)
-      number = opened(c)
-      typed = typed_offline(html)
-      hand_typing(c.a, "article_form", typed, html |> form_params("#article_form_form") |> Map.get("__entry_draft"))
-      settle(c.a)
-      assert_kept_apart(c.a, typed, nil)
-      assert form_assigns(c.a).working_copy == number
-      assert {title(c.a), item(c.a), shown_text(c.a, "three")} == {"Blocks", "Item", "<p>three</p>"}
-      assert_nothing_in_the_entry(c)
-    end
-
-    # The page can hold an input of the entry's still when a revision is opened
     test "puts in the copy what was typed in it, whatever else the page holds", c do
-      typed = fn name, value -> Map.put(typed_input("article[#{name}]", value), "draft", draft_name(c.a)) end
-      entry = typed.("title", "Title, offline")
-      opened(c)
-      hand_typing(c.a, "article_form", [entry, typed.("subtitle", "Copy, offline")])
+      typed = fn view, name, value -> Map.put(typed_input("article[#{name}]", value), "draft", draft_name(view)) end
+      entry = typed.(c.a, "title", "Title, offline")
+      c = opened(c)
+      hand_typing(c.a, "article_form", [entry, typed.(c.a, "subtitle", "Copy, offline")])
       settle(c.a)
 
       article = c.a |> render() |> form_params("#article_form_form") |> Map.get("article")
@@ -934,12 +1239,12 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   # of its editor's, and gives way to what was saved.
   for change <- [:added, :moved, :deleted] do
     test "a copy's save goes over the rows there are when a colleague has #{change} a block and saved", c do
-      opened(c)
+      c = opened(c)
       type(c.a, "two", "<p>In the copy</p>")
       changed(c, unquote(change))
       save(c.a)
       assert_saved_over(c, unquote(change), "<p>three</p>")
-      assert form_assigns(c.a).working_copy == nil
+      assert form_assigns(c.a).copy == nil
     end
   end
 
@@ -967,7 +1272,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       {:added, blocks} -> assert [^one, {_new, nil, "Default body"}, {"two", nil, ^two}, ^three] = blocks
       {:moved, blocks} -> assert blocks == [one, three, {"two", nil, two}]
       # Taken out by Bob with work of Ann's in it
-      {:deleted, blocks} -> assert blocks == [one, three, {"two-kept", nil, two}]
+      {:deleted, blocks} -> assert [^one, ^three, {"two-kept-" <> _copy, nil, ^two}] = blocks
     end
   end
 
@@ -977,21 +1282,23 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       number = revision!(c.article, c.ann)
       type_title(c.a, "Moved on")
       save(c.a)
-      load_revision(c.a, number)
+      c = %{c | a: open_revision(c.a, number)}
       type_title(c.a, "In the copy")
       [%{id: draft} = kept] = drafts(c.ann)
       assert Map.keys(edits(kept)) == [["title"]]
-      html = render(c.a)
+      {html, address} = {render(c.a), address(c.a)}
       kill_live(c.a)
 
-      a = open(c.conn, c.article)
+      a =
+        if unquote(restored) == :page_back do
+          c.conn |> open(c.article, address) |> tap(&page_returns(&1, html, "article_form", []))
+        else
+          a = open(c.conn, c.article)
+          a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft})
+          led_on(a)
+        end
 
-      if unquote(restored) == :page_back,
-        do: page_returns(a, html, "article_form", []),
-        else: a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => draft})
-
-      settle(a)
-      assert {form_assigns(a).working_copy, title(a)} == {number, "In the copy"}
+      assert {form_assigns(a).copy.revision, title(a)} == {number, "In the copy"}
       type(a, "three", "<p>In the copy</p>")
       settle(a)
       assert shown_text(c.b, "three") == "<p>three</p>"
@@ -1004,7 +1311,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   # The second is what the revision has otherwise than the entry as it is by then. The
   # form that showed the first knew the entry as it was before.
   test "a revision opened from another one puts back what was saved while that was open", c do
-    number = opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the first</p>")
     type(c.b, "three", "<p>By Bob</p>")
     params = c.b |> render() |> form_params("#article_form_form") |> put_in(~w(article subtitle), "By Bob")
@@ -1012,8 +1319,8 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     save(c.b)
     first = form_assigns(c.a).private_session
 
-    load_revision(c.a, number)
-    await(fn -> shown_text(c.a, "two") == "<p>two</p>" end)
+    c = %{c | a: open_revision(c.a, c.number)}
+    assert shown_text(c.a, "two") == "<p>two</p>"
     refute form_assigns(c.a).private_session == first
     assert shown_text(c.a, "three") == "<p>three</p>"
     type(c.a, "two", "<p>In the second</p>")
@@ -1026,38 +1333,25 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   end
 
   # The site's own code can give the form an entry it has written
-  test "an entry that is put in the form takes its working copy's place", c do
-    opened(c)
+  test "a copy goes on over an entry that is put in its form", c do
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
+    c.article |> Ecto.Changeset.change(subtitle: "Written by the site") |> Repo.update!()
     entry = Article |> Repo.get!(c.article.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
     message = [id: "article_form", action: :update_entry, updated_entry: entry]
     Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form, message)
-    await(fn -> form_assigns(c.a).working_copy == nil and has_element?(c.a, "#entry_block_form-two") end)
     settle(c.a)
-    assert shown_text(c.a, "two") == "<p>two</p>"
-    type(c.a, "three", "<p>In the entry</p>")
-    await(fn -> shown_text(c.b, "three") == "<p>In the entry</p>" end)
-  end
-
-  # They are for a moment after a revision is activated
-  test "a revision isn't opened while the block fields are away to be drawn again", c do
-    number = revision!(c.article, c.ann)
-    in_form(c.a, &%{&1 | block_map: []})
-    drawer(c.a, "select_revision", %{"revision" => number})
-    assert_push_event(c.a, "b:alert", %{title: "The revision could not be opened"})
-    assert {form_assigns(c.a).working_copy, form_assigns(c.a).entering_copy} == {nil, nil}
-
-    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form, id: "article_form", event: "set_block_map")
-    await(fn -> has_element?(c.a, "#entry_block_form-two") end)
-    type(c.a, "two", "<p>In the entry</p>")
-    await(fn -> shown_text(c.b, "two") == "<p>In the entry</p>" end)
+    assert form_assigns(c.a).copy
+    assert {title(c.a), shown_text(c.a, "two")} == {"Blocks", "<p>In the copy</p>"}
+    subtitle = fn view -> view |> render() |> form_params("#article_form_form") |> get_in(~w(article subtitle)) end
+    assert subtitle.(c.a) == "Written by the site"
   end
 
   # The session can't be started again, say
   describe "blocks without a session" do
     for shown <- [:entry, :copy] do
       test "take nothing, say so and are not saved, in #{shown}", c do
-        if unquote(shown) == :copy, do: opened(c)
+        c = if unquote(shown) == :copy, do: opened(c), else: c
         type(c.a, "two", "<p>Before</p>")
         drafts(c.ann)
         html = render(c.a)
@@ -1156,7 +1450,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
         Brando.EditSessionEditors.set(c.b, "slot", @alt, "By Bob")
         await(fn -> in_slot(c.a, @alt) == "By Bob" end)
 
-        load_revision(c.a, 0)
+        c = %{c | a: open_revision(c.a, 0)}
         assert in_slot(c.a, @kind) == unquote(kind)
         save(c.a)
         for view <- [c.a, c.b], do: await(fn -> in_slot(view, @kind) == unquote(kind) end)
@@ -1169,7 +1463,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     test "is empty again when the picture its editor picked is replaced by the revision", c do
       revision_with!(c.article, c.empty)
       pick_picture(c.a)
-      load_revision(c.a, 0)
+      c = %{c | a: open_revision(c.a, 0)}
       assert in_slot(c.a, @kind) == "media"
       save(c.a)
       settle(c.a)
@@ -1207,9 +1501,9 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       test "stays unsaved when an editor's copy is #{way}, #{mode}", c do
         over_bobs_markup(c)
         a = open_as_editor(c)
-        load_revision(a, 0)
+        a = open_revision(a, 0)
         assert in_slot(a, @markup) =~ "Stored"
-        if unquote(way) == :saved, do: save(a), else: drawer(a, "activate_revision", %{"value" => 0})
+        if unquote(way) == :saved, do: save(a), else: activated(%{a: a, number: 0}, :a)
         await(fn -> Repo.reload!(c.article).title == "Then" end)
         assert stored_slot(c.article).data.text == "<b>Stored</b>"
 
@@ -1223,7 +1517,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
     test "is replaced by a superuser's copy, which writes it", c do
       over_bobs_markup(c)
-      load_revision(c.a, 0)
+      c = %{c | a: open_revision(c.a, 0)}
       assert in_slot(c.a, @markup) =~ "Then"
       save(c.a)
       assert stored_slot(c.article).data.text == "<b>Then</b>"
@@ -1244,7 +1538,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
         await(fn -> unsaved(c.article, "slot") == [c.bob.id] end)
 
         a = open_as_editor(c)
-        load_revision(a, 0)
+        a = open_revision(a, 0)
         assert in_slot(a, @kind) == unquote(kind)
         save(a)
         for view <- [a, c.b], do: await(fn -> in_slot(view, @kind) == unquote(kind) end)
@@ -1253,103 +1547,11 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     end
   end
 
-  # A revision with the blocks the entry has now
-  defp moved_on(c) do
-    number = revision!(c.article, c.ann)
-    type_title(c.a, "Moved on")
-    save(c.a)
-    number
-  end
-
-  # Ann's changes to the order of the entry's blocks, one of them undone, and a
-  # new block she took out again
-  defp rearrange(view) do
-    before = roots(view)
-    in_field(view, "reposition", %{"uid" => "one", "old" => 0, "new" => 2})
-    assert roots(view) == ~w(two three one)
-    in_field(view, "undo_structure")
-    assert roots(view) == before
-
-    blocks(view, event: "duplicate_block", uid: "two")
-    await(fn -> length(roots(view)) == 4 end)
-    [new] = roots(view) -- before
-    blocks(view, event: "delete_block", uid: new)
-    await(fn -> has_element?(view, "[data-testid=block-bin]") end)
-
-    # Last, so that it can be made again
-    in_field(view, "reposition", %{"uid" => "one", "old" => 0, "new" => 2})
-    in_field(view, "undo_structure")
-    assert roots(view) == before
-  end
-
-  # None of it can be put in the copy
-  defp nothing_to_redo(view) do
-    refute has_element?(view, "[data-testid=block-bin]")
-
-    for event <- ~w(redo_structure undo_structure) do
-      in_field(view, event)
-      assert roots(view) == ~w(one two three)
-    end
-  end
-
-  defp in_field(view, event, params \\ %{}) do
-    view |> with_target(cid_of(view, "[data-undo]")) |> render_hook(event, params)
-    settle(view)
-  end
-
-  defp roots(view),
-    do: ~r/id="base-(?!block-)([^"]+)"/ |> Regex.scan(render(view), capture: :all_but_first) |> List.flatten()
-
-  test "what was undone and taken out in the entry can't be put in a copy that is restored", c do
-    number = moved_on(c)
-    load_revision(c.a, number)
-    type_title(c.a, "In the copy")
-    copy = Enum.find(drafts(c.ann), & &1.payload["working_copy"])
-    assert Map.keys(edits(copy)) == [["title"]]
-    kill_live(c.a)
-
-    a = open(c.conn, c.article)
-    rearrange(a)
-    a |> with_target(cid_of(a, "#article_form-el")) |> render_hook("draft_restore", %{"id" => copy.id})
-    await(fn -> title(a) == "In the copy" and shown_text(a, "one") == "<p>one</p>" end)
-    settle(a)
-    nothing_to_redo(a)
-  end
-
-  test "nor in one that another tab hands over", c do
-    number = moved_on(c)
-    kill_live(c.a)
-    a = open_tab(c, "tab-a")
-    rearrange(a)
-
-    b = open_tab(c, "tab-b")
-    take_over(b, a)
-    load_revision(b, number)
-    take_over(a, b)
-    await(fn -> title(a) == "Blocks" end)
-    nothing_to_redo(a)
-  end
-
-  defp open_tab(c, tab) do
-    params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    c.conn |> Phoenix.LiveViewTest.put_connect_params(params) |> open(c.article)
-  end
-
-  # `to` presses Edit here, and `from`'s browser answers with what it has typed
-  defp take_over(to, from) do
-    to |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
-    assert_push_event(from, "b:recovery", %{release: true}, 5_000)
-    hand_typing(from, "article_form", [])
-    await(fn -> not has_element?(to, ~s([data-testid="tab-notice"])) end)
-    settle(to)
-  end
-
   test "activating a revision that is open as a working copy drops what the copy replaced", c do
-    number = opened(c)
+    c = opened(c)
     describe(c.b, "two", "By Bob, after")
-    drawer(c.a, "activate_revision", %{"value" => number})
-
-    await(fn -> hd(stored(c.article)) == {"one", nil, "<p>one</p>"} end)
+    c = activated(c, :a)
+    assert hd(stored(c.article)) == {"one", nil, "<p>one</p>"}
     refute discarded?(c.article)
     assert unsaved(c.article, "two") == [c.bob.id]
     assert {unsaved(c.article, "one"), unsaved(c.article, "three")} == {[], []}
@@ -1362,7 +1564,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
 
   test "a pick in the second of two variables with one key stays there when the copy is saved", c do
     [image, _] = two_photos(c)
-    opened(c)
+    c = opened(c)
     pick_photo(c.b, "photos", 1, image)
     await(fn -> unsaved(c.article, "photos") == [c.bob.id] end)
     save(c.a)
@@ -1374,8 +1576,12 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert state(c.article).authors == %{}
   end
 
-  test "what is typed in the copy while it is saved is not lost", c do
-    opened(c)
+  # A session waits a while for its editors. That of a copy that is over has nobody to
+  # wait for, and what it has left is on offer once it is gone.
+  test "what is typed in the copy while it is saved is on offer in the entry at once", c do
+    put_test_env(EditSession, grace_period: 30_000)
+    c = opened(c)
+    copy = EditSession.ref(Article, form_assigns(c.a).private_session)
     type(c.a, "two", "<p>In the copy</p>")
     push_save(c.a, "article_form", %{"stay" => true})
     assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
@@ -1384,13 +1590,23 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     settle(c.a)
 
     assert Enum.at(stored(c.article), 1) == {"two", nil, "<p>In the copy</p>"}
+    await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
+    assert EditSession.whereis(copy) == nil
     assert [draft] = drafts(c.ann)
     assert inspect(edits(draft)) =~ "Typed while saving"
+
+    # One that isn't over is there for a page that is back
+    a = open_revision(c.a, c.number)
+    copy = EditSession.ref(Article, form_assigns(a).private_session)
+    kill_live(a)
+    settle(c.b)
+    assert %{clients: clients} = copy |> EditSession.whereis() |> :sys.get_state()
+    assert clients == %{}
   end
 
   # Handled once the save has written, before the blocks are read again
   test "a keystroke that waits behind the copy's save goes along to the entry's session", c do
-    opened(c)
+    c = opened(c)
     type(c.a, "two", "<p>In the copy</p>")
     save_before(c.a, "three", "<p>Behind the save</p>")
     assert List.last(stored(c.article)) == {"three", nil, "<p>three</p>"}

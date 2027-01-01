@@ -32,10 +32,11 @@ defmodule BrandoAdmin.SettingsSessionTest do
   defp params(e), do: form_params(render(e.view), e.form)
   defp value(e, field), do: params(e)[e.root][field]
 
-  defp type(e, field, value) do
+  defp type(e, field, value, stamp \\ nil) do
     path = [e.root | List.wrap(field)]
     # Settings that are cleared have no inputs until they are started again
     params = e |> params() |> put_in(Enum.map(path, &Access.key(&1, %{})), value)
+    params = if stamp, do: Map.put(params, "__entry_operation", stamp), else: params
     e.view |> element(e.form) |> render_change(Map.put(params, "_target", path))
   end
 
@@ -132,6 +133,36 @@ defmodule BrandoAdmin.SettingsSessionTest do
     assert %{"monday" => %{"opens" => "10:00"}, "sunday" => sunday} = stored_hours(english)
     assert %{"opens" => "12:00", "closes" => "14:00"} = sunday
     assert drafts(a.user) == []
+  end
+
+  test "hours typed on offline go over what the page had sent of them, and not over a colleague's" do
+    at = &["type_config", "opening_hours_specification", &1, "opens"]
+    name = &"identity[type_config][opening_hours_specification][#{&1}][opens]"
+    hours = for day <- ~w(monday friday), into: %{}, do: {day, %{"opens" => "10:00", "closes" => "16:00"}}
+    {english, a, b} = identity_with(%Identity.TypeConfig{opening_hours_specification: hours})
+    page = Ecto.UUID.generate()
+
+    for {day, n} <- [{"monday", 1}, {"friday", 2}], do: type(a, at.(day), "09:00", "#{page}:#{n}")
+    await(fn -> hours(b)["friday"]["opens"] == "09:00" end)
+    html = render(a.view)
+    kill_live(a.view)
+    type(b, at.("friday"), "11:00")
+    save(b)
+    kill_live(b.view)
+    await(fn -> english |> EditSession.ref_for() |> EditSession.whereis() == nil end)
+
+    a = open("identity", "identity", a.user)
+
+    typed =
+      for {day, n} <- [{"monday", 1}, {"friday", 2}] do
+        sent = [{"#{page}:#{n}", "09:00"}]
+        typed_input(name.(day), "09:30", was: "10:00", pushed: sent, stamp: "#{page}:#{n + 2}")
+      end
+
+    page_returns(a.view, html, "identity_form", typed)
+    settle(a.view)
+    assert %{"monday" => %{"opens" => "09:30"}, "friday" => %{"opens" => "11:00"}} = hours(a)
+    assert has_element?(a.view, "[data-testid=typed-over]")
   end
 
   test "a change to one of the identity's settings for its type leaves the others as they are" do

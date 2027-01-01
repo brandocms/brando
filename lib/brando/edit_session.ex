@@ -23,14 +23,15 @@ defmodule Brando.EditSession do
   * A new entry, and a revision opened as a working copy, have a session of
     their own, with one editor
     (`BrandoAdmin.Components.Form.SharedText.session_ref/1`). Their first save
-    takes what is left unsaved to the entry's.
+    takes what is left unsaved to the entry's. What a working copy is, the first
+    form in it puts there (`seed/3`).
   * Seeded from what that editor loaded. The session never reads the
     database; joiners bring their rows and the session checks they are the
     ones it was built on.
   * Monitors its editors. When the last one leaves it waits a grace period
     (`config :brando, Brando.EditSession, grace_period: 30_000`) so a
-    reconnecting editor finds its unsaved work, then stops. By then each
-    editor's own is stored.
+    reconnecting editor finds its unsaved work, then stops: that of a working
+    copy that is over at once (`copy_over/1`). By then each editor's own is stored.
   * Started with `restart: :temporary`. If it crashes, nothing restarts it
     empty: each replica notices (`:DOWN`), joins a new session seeded from
     its own state and casts again the ops the old one never confirmed.
@@ -183,6 +184,39 @@ defmodule Brando.EditSession do
   """
   @spec ref_for(struct()) :: ref()
   def ref_for(%schema{id: id}), do: ref(schema, id)
+
+  @doc """
+  What the session of `user_id`'s working copy `id` of an entry goes by in `ref/3`. The
+  address of a copy gives whoever follows it one of their own: the ID alone names nobody's.
+  """
+  @spec copy_name(term(), term(), Ecto.UUID.t()) :: String.t()
+  def copy_name(entry_id, user_id, id), do: "copy-#{entry_id}-#{user_id}-#{id}"
+
+  @doc "Whether what a session goes by, in `ref/3` or with the content it is of, is a working copy's."
+  @spec copy?(term()) :: boolean()
+  def copy?({name, _content}), do: copy?(name)
+  def copy?(name), do: match?("copy-" <> _, name)
+
+  @doc "The session of `user_id`'s working copy `id` of an entry."
+  @spec copy_ref(struct(), term(), Ecto.UUID.t()) :: ref()
+  def copy_ref(%schema{id: entry_id}, user_id, id), do: ref(schema, copy_name(entry_id, user_id, id))
+
+  # The sessions of the working copies of an entry, but for that of the copy `written`
+  defp copies(%schema{id: entry_id}, written) do
+    %{key: {prefix, _schema, name, language}} = ref(schema, "copy-#{entry_id}-")
+
+    {match, start} =
+      case name do
+        {start, content} -> {{:"$1", content}, start}
+        start -> {:"$1", start}
+      end
+
+    for {name, pid} <-
+          Registry.select(@registry, [{{{prefix, schema, match, language}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
+        is_binary(name) and String.starts_with?(name, start),
+        Process.alive?(pid) and pid != (written && whereis(written)),
+        do: pid
+  end
 
   @doc "The running session for `ref` or key, if any."
   @spec whereis(ref() | key()) :: pid() | nil
@@ -402,34 +436,58 @@ defmodule Brando.EditSession do
     :exit, _ -> nil
   end
 
-  @doc """
-  Which working copy somebody has open in this session: its ID, the `:revision` it is of
-  and the `:entry_id`. Nil when nobody has it open, and once it is saved.
-  """
-  @spec working_copy(pid()) :: map() | nil
-  def working_copy(session) do
-    GenServer.call(session, :working_copy)
+  @doc "Whether anybody has changed something in `session` since it began, or since the draft it goes on from did."
+  @spec worked_on?(pid()) :: boolean()
+  def worked_on?(session) do
+    GenServer.call(session, :worked_on?)
   catch
-    :exit, _ -> nil
+    :exit, _ -> false
   end
 
   @doc """
-  Keeps in the entry's own `session` what the working copy `id` of that entry, edited in
-  the session with `ref`, `replaces` there (`Brando.EditSession.Replaced`), until the
-  copy is written over the entry (`sync_saved/2`). Of copies that nobody has open it
-  keeps the latest #{@copies}.
+  Has `fun` put a working copy's `part` in the session `ref`, which it joins, when it
+  isn't there yet: the entry's own fields (`:form`) or a block field. The first form to
+  ask does, and whoever asks meanwhile waits for it, to do it when `fun` gives an
+  `:error`. Returns what `fun` does, or `:seeded`.
   """
-  @spec note_copy(pid() | nil, Ecto.UUID.t(), ref(), Replaced.t()) :: :ok
-  def note_copy(session, id, %{key: key}, %Replaced{} = replaces),
-    do: if(session, do: GenServer.cast(session, {:copy, id, key, replaces}), else: :ok)
+  @spec seed(ref(), term(), (-> {:ok | :error, result})) :: result | :seeded | {:error, term()} when result: term()
+  def seed(ref, part, fun) do
+    with {:ok, session} <- ensure_started(ref),
+         :seed <- ask_to_seed(session, part) do
+      {done, result} = fun.()
+      if done == :ok, do: seeded(session, part), else: GenServer.cast(session, {:not_seeded, self(), part})
+      result
+    end
+  end
 
-  @doc "What the working copy `id` replaces in the entry's `session`: nothing when that isn't the one that noted it."
-  @spec replaces(pid() | nil, Ecto.UUID.t()) :: Replaced.t()
-  def replaces(session, id), do: (session && noted(session, id)) || %Replaced{}
+  defp ask_to_seed(session, part) do
+    GenServer.call(session, {:seed, part}, 30_000)
+  catch
+    :exit, _ ->
+      GenServer.cast(session, {:not_seeded, self(), part})
+      {:error, :no_session}
+  end
+
+  @doc "`part` is there: the caller has brought it, as it was in a session that died."
+  @spec seeded(pid(), term()) :: :ok
+  def seeded(session, part), do: GenServer.cast(session, {:seeded, part})
+
+  @doc """
+  Keeps in the entry's own `session` what a working copy of that entry (`copy_ref/3`)
+  `replaces` there (`Brando.EditSession.Replaced`), until the copy is written over the
+  entry (`sync_saved/2`). Of copies that nobody has open it keeps the latest #{@copies}.
+  """
+  @spec note_copy(pid() | nil, ref(), Replaced.t()) :: :ok
+  def note_copy(session, %{key: copy}, %Replaced{} = replaces),
+    do: if(session, do: GenServer.cast(session, {:copy, copy, replaces}), else: :ok)
+
+  @doc "What a working copy replaces in the entry's `session`: nothing when that isn't the one that noted it."
+  @spec replaces(pid() | nil, ref()) :: Replaced.t()
+  def replaces(session, copy), do: (session && noted(session, copy)) || %Replaced{}
 
   # Nil is no answer, and not that there is no note
-  defp noted(session, id) do
-    GenServer.call(session, {:copy, id}) || %Replaced{}
+  defp noted(session, %{key: copy}) do
+    GenServer.call(session, {:copy, copy}) || %Replaced{}
   catch
     :exit, _ -> nil
   end
@@ -471,10 +529,6 @@ defmodule Brando.EditSession do
   """
   @spec restored(pid(), Ecto.UUID.t(), [Brando.EditSession.Recovery.moved()]) :: :ok
   def restored(session, source, addresses), do: GenServer.cast(session, {:restored, self(), source, addresses})
-
-  @doc "The caller's working copy has `fields` from its revision that aren't in the session (`Flush.revised/3`)."
-  @spec revised(pid(), [String.t()]) :: :ok
-  def revised(session, fields), do: GenServer.cast(session, {:revised, self(), fields})
 
   @doc "Stores what the session holds now. `:ok` when it is stored, `:error` when it can't be, or takes longer."
   @spec flush(pid(), timeout()) :: :ok | :error
@@ -566,7 +620,7 @@ defmodule Brando.EditSession do
   What it replaces is dropped then instead of carried: what the function gives for the
   copy's note in the session (`replaces/2`), which goes with it.
   """
-  @spec sync_saved(struct(), nil | {Ecto.UUID.t(), (Replaced.t() -> Replaced.t())}) :: :ok
+  @spec sync_saved(struct(), nil | {ref(), (Replaced.t() -> Replaced.t())}) :: :ok
   def sync_saved(%_{} = entry, copy \\ nil),
     do: Brando.Repo.after_commit(Tenant.capture_context(fn -> rebase_all(entry, {:carry, copy}) end))
 
@@ -579,7 +633,7 @@ defmodule Brando.EditSession do
     # The other forms hear of it as of any outside write
     sync_outside_text(pid, entry, :outside)
     settled = [dropped | drop_replaced(pid, schema, id, blocks)]
-    if note && :error not in settled, do: GenServer.cast(pid, {:forget_copy, copy})
+    if note && :error not in settled, do: GenServer.cast(pid, {:forget_copy, copy.key})
   end
 
   # The operations in the blocks go, by id (`Ops.operation_ids/1`), and what editors have
@@ -670,24 +724,32 @@ defmodule Brando.EditSession do
   def rescued(session, field, group), do: GenServer.cast(session, {:rescued, self(), field, group})
 
   @doc """
-  Somebody has saved `entry` while a working copy of it is edited in `session`. The
-  entry's own session hears of it from the one who saved. A copy's goes on over the
-  rows there are now when one of its forms says so, or its save would write to rows
-  that are gone.
+  `entry` is written. The working copies that are open of it go on over the rows there
+  are now, or their saves would write to rows that are gone. Whoever writes it tells
+  them, as `sync_saved/2` does: a copy whose page is away for a moment has nobody else.
+  The copy `written` is what was.
   """
-  @spec saved_elsewhere(pid(), struct()) :: :ok
-  def saved_elsewhere(session, %schema{id: id}) do
-    rebase_fields(session, schema, id, :carry, %{})
+  @spec tell_copies(struct(), ref() | nil) :: :ok
+  def tell_copies(%schema{id: id} = entry, written \\ nil) do
+    for pid <- copies(entry, written) do
+      sync_outside_text(pid, entry, :outside)
+      rebase_fields(pid, schema, id, :carry, %{})
+    end
+
     :ok
   end
 
   @doc """
-  The caller has saved the working copy that is edited in `session`: it is the
-  entry now. The other forms that show it hear so, `{:edit_session_copy_saved, id}`,
-  and nobody goes on in it (`working_copy/1`).
+  The caller has saved the working copy that is edited in the session with `ref`, or
+  activated a revision from it. The other forms that show it hear so,
+  `:edit_session_copy_over`, and the session ends as they leave: nobody comes back to it,
+  and what it had left is on offer in the entry once it is gone.
   """
-  @spec copy_saved(pid()) :: :ok
-  def copy_saved(session), do: GenServer.cast(session, {:copy_saved, self()})
+  @spec copy_over(ref()) :: :ok | {:error, term()}
+  def copy_over(ref) do
+    if session = whereis(ref), do: GenServer.cast(session, :copy_over)
+    PubSub.broadcast_from(Brando.pubsub(), self(), ref.topic, :edit_session_copy_over)
+  end
 
   @doc """
   This process's save, from the state it fetched with `purpose: :save`,
@@ -718,6 +780,7 @@ defmodule Brando.EditSession do
       end
     end
 
+    with {:carry, copy} <- mode, do: tell_copies(entry, if(copy, do: elem(copy, 0)))
     :ok
   rescue
     error ->
@@ -816,13 +879,14 @@ defmodule Brando.EditSession do
        # blocks with unsaved work a write removed, waiting for the editor
        # asked to bring them back (`assign_rescues/6`)
        rescues: %{},
-       grace_ms: grace_period(key, settings),
+       grace_ms: settings.grace_period,
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
        idle?: false,
-       # the working copy that is edited here, `:saved` once it is
-       copy: nil,
-       # what the working copies of the entry replace here, `{id, session's key, replaces}`,
+       # the parts of a working copy that are there, or that a form is putting in:
+       # `:done`, or who does and who waits for it (`seed/3`)
+       seeds: %{},
+       # what the working copies of the entry replace here, `{their session's key, replaces}`,
        # the latest first
        copies: [],
        recovery: recovery
@@ -837,7 +901,6 @@ defmodule Brando.EditSession do
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
     session = %{session | rich: Enum.uniq(session.rich ++ editor.rich)}
     session = update_in(session.clients[pid], &Map.merge(&1, editor))
-    session = if session.copy == :saved, do: session, else: %{session | copy: opts[:copy] || session.copy}
     Process.put(:"$callers", opts[:callers] || [])
     session = Flush.open(session, Map.put(session.clients[pid], :recovery, opts[:recovery]))
     session = restore_entries(session, opts[:held] || %{}, pid)
@@ -928,6 +991,8 @@ defmodule Brando.EditSession do
       else: {:reply, :ok, put_version(session, Data.release_version(session.data, version), pid)}
   end
 
+  def handle_call(:worked_on?, _from, session), do: {:reply, session.recovery.worked_on?, session}
+
   def handle_call({:draft, pid}, _from, session) do
     case session.clients do
       %{^pid => %{user_id: user_id} = client} when session.recovery.header != nil ->
@@ -939,11 +1004,17 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_call(:working_copy, _from, session),
-    do: {:reply, if(session.clients != %{} and session.copy != :saved, do: session.copy), session}
+  def handle_call({:seed, part}, {pid, _tag} = from, session) do
+    case session.seeds[part] do
+      :done -> {:reply, :seeded, session}
+      {^pid, _waiting} -> {:reply, :seed, session}
+      {seeding, waiting} -> {:noreply, put_in(session.seeds[part], {seeding, waiting ++ [from]})}
+      nil -> {:reply, :seed, seeds(session, pid, part)}
+    end
+  end
 
-  def handle_call({:copy, id}, _from, session),
-    do: {:reply, with({_id, _key, replaces} <- List.keyfind(session.copies, id, 0), do: replaces), session}
+  def handle_call({:copy, copy}, _from, session),
+    do: {:reply, with({_copy, replaces} <- List.keyfind(session.copies, copy, 0), do: replaces), session}
 
   def handle_call({:writes?, draft}, _from, session),
     do: {:reply, session.clients != %{} and Flush.writes?(session, Map.take(draft, [:id, :writer])), session}
@@ -966,12 +1037,12 @@ defmodule Brando.EditSession do
 
   def handle_cast({:saved_parts, field, parts}, session), do: {:noreply, Flush.saved_parts(session, field, parts)}
 
-  def handle_cast({:revised, pid, fields}, session) do
-    case session.clients do
-      %{^pid => client} -> {:noreply, Flush.revised(session, client, fields)}
-      _ -> {:noreply, session}
-    end
+  def handle_cast({:seeded, part}, session) do
+    with {_pid, waiting} <- session.seeds[part], do: Enum.each(waiting, &GenServer.reply(&1, :seeded))
+    {:noreply, put_in(session.seeds[part], :done)}
   end
+
+  def handle_cast({:not_seeded, pid, part}, session), do: {:noreply, reassign_seed(session, part, pid)}
 
   def handle_cast({:received, pid, number}, session), do: {:noreply, Flush.received(session, pid, number)}
 
@@ -1001,6 +1072,7 @@ defmodule Brando.EditSession do
     case result do
       {:ok, data} ->
         session = Flush.stamp(%{session | data: data}, field, op, client, stamp)
+        session = worked_on(session, pid)
 
         broadcast(session, field, %{
           kind: :op,
@@ -1046,21 +1118,17 @@ defmodule Brando.EditSession do
     {:noreply, if(match?(%{request: ^request}, session.turn), do: end_turn(session, pid), else: session)}
   end
 
-  def handle_cast({:copy, id, key, replaces}, session) do
-    copies = [{id, key, replaces} | List.keydelete(session.copies, id, 0)]
-    {open, left} = Enum.split_with(copies, fn {_id, key, _replaces} -> whereis(key) != nil end)
+  def handle_cast({:copy, copy, replaces}, session) do
+    copies = [{copy, replaces} | List.keydelete(session.copies, copy, 0)]
+    {open, left} = Enum.split_with(copies, fn {copy, _replaces} -> whereis(copy) != nil end)
     {:noreply, %{session | copies: open ++ Enum.take(left, @copies)}}
   end
 
-  def handle_cast({:forget_copy, id}, session),
-    do: {:noreply, %{session | copies: List.keydelete(session.copies, id, 0)}}
+  def handle_cast({:forget_copy, copy}, session),
+    do: {:noreply, %{session | copies: List.keydelete(session.copies, copy, 0)}}
 
-  def handle_cast({:copy_saved, pid}, session) do
-    {_prefix, _schema, id, _language} = session.key
-    id = with {id, _content} <- id, do: id
-    PubSub.broadcast_from(Brando.pubsub(), pid, session.topic, {:edit_session_copy_saved, id})
-    {:noreply, %{session | copy: :saved}}
-  end
+  def handle_cast(:copy_over, session),
+    do: {:noreply, %{cancel_stop(session) | grace_ms: 0} |> maybe_schedule_stop()}
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
 
@@ -1346,20 +1414,32 @@ defmodule Brando.EditSession do
   # or `<group>-kept-2` and on when that is taken (an earlier copy of the
   # group, still there after the group came back, or one a rescue still
   # waits for). The blocks under the group take the same suffix, so none of
-  # theirs is taken either.
+  # theirs is taken either. In a working copy the suffix is made of its name, with the
+  # editor in it as well as the ID: two copies can each bring the same block back, also
+  # at one address, and one is saved before the other.
   defp kept_uid(session, field, old, new, group) do
     claimed = for {{^field, _group}, %{kept: kept}} <- session.rescues, into: MapSet.new(), do: kept
     uids = [group | if(match?(%Ops{}, old), do: Ops.descendants(old, group), else: [])]
     taken? = fn uid -> uid in claimed or (match?(%Ops{}, new) and Ops.known?(new, uid)) end
 
+    kept = "-kept" <> copy_suffix(session.key)
+
     1
     |> Stream.iterate(&(&1 + 1))
     |> Stream.map(fn
-      1 -> "-kept"
-      n -> "-kept-#{n}"
+      1 -> kept
+      n -> "#{kept}-#{n}"
     end)
     |> Enum.find(fn suffix -> not Enum.any?(uids, &taken?.(&1 <> suffix)) end)
     |> then(&(group <> &1))
+  end
+
+  defp copy_suffix({_prefix, _schema, id, _language}) do
+    name = with {name, _content} <- id, do: name
+
+    if copy?(name),
+      do: "-" <> (:sha256 |> :crypto.hash(name) |> Base.encode16(case: :lower) |> binary_part(0, 8)),
+      else: ""
   end
 
   # The top-most block above `uid` (or `uid`) that the write removed.
@@ -1537,8 +1617,8 @@ defmodule Brando.EditSession do
   defp text_request(session, pid, :release_collection), do: {:reply, :ok, release_collection(session, pid)}
 
   defp text_request(session, pid, request) do
-    with %{read_only: false, fields: fields} <- session.clients[pid],
-         true <- MapSet.member?(fields, :shared_text) do
+    with %{fields: fields} <- session.clients[pid],
+         true <- MapSet.member?(fields, :shared_text) and not read_only?(session, pid) do
       write_text(session, pid, request)
     else
       _ -> {:reply, :error, session}
@@ -1655,7 +1735,7 @@ defmodule Brando.EditSession do
     session = %{observe(session, unloaded) | text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
     session = replace_text(session, names, text)
-    Flush.now(if(match?({:outside, _}, mode), do: session, else: Flush.saved(session)))
+    Flush.now(session)
   end
 
   defp write_text(session, pid, {:fields, edits}) do
@@ -1663,7 +1743,7 @@ defmodule Brando.EditSession do
     {changes, names, text} = Entry.edit(session.text, edits, session.clients[pid], session.data.epoch)
     session = replace_text(session, names, text)
     if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
-    {:reply, {:ok, changes}, session}
+    {:reply, {:ok, changes}, if(changes == %{}, do: session, else: worked_on(session, pid))}
   end
 
   defp write_text(session, pid, :collect_for_save), do: write_text(session, pid, {:collect_for_save, %{}, []})
@@ -1976,9 +2056,12 @@ defmodule Brando.EditSession do
     end
   end
 
-  defp read_only?(session, pid) do
-    match?(%{^pid => %{read_only: true}}, session.clients)
-  end
+  # Whoever puts a working copy in its session may do that, whatever they may do with
+  # the entry (`seed/3`)
+  defp read_only?(session, pid), do: match?(%{^pid => %{read_only: true}}, session.clients) and not seeding?(session, pid)
+
+  defp worked_on(session, pid), do: if(seeding?(session, pid), do: session, else: Flush.worked_on(session))
+  defp seeding?(session, pid), do: Enum.any?(session.seeds, &match?({_part, {^pid, _waiting}}, &1))
 
   defp track(session, pid, field, opts) do
     session = cancel_stop(session)
@@ -1996,7 +2079,8 @@ defmodule Brando.EditSession do
           form: opts[:form],
           read_only: read_only,
           fields: MapSet.new([field]),
-          streams: %{}
+          streams: %{},
+          copy?: copy?(elem(session.key, 2))
         }
 
         put_in(session.clients[pid], stream(client, field, opts))
@@ -2077,9 +2161,12 @@ defmodule Brando.EditSession do
   end
 
   # Everybody's work is for a field nobody has begun on, on the rows it was made
-  # on: a session that went on without the joiner can have newer from the others.
-  defp late?(data, field, opts),
-    do: opts[:late] != nil and opts[:read_only] != true and (opts[:late].saved? or Data.begun?(data, field))
+  # on: a session that went on without the joiner can have newer from the others. A
+  # working copy goes on over what they have saved.
+  defp late?(data, field, opts) do
+    opts[:late] != nil and opts[:read_only] != true and
+      (Data.begun?(data, field) or (opts[:late].saved? and opts[:private] != true))
+  end
 
   # Someone who may not change the entry brings nothing into the session,
   # not even through a rejoin with work it holds.
@@ -2087,7 +2174,9 @@ defmodule Brando.EditSession do
     held_base = opts[:held_base] || base
 
     cond do
-      opts[:read_only] -> {base, base}
+      # A working copy is its editor's alone, and a tab that only shows it can be the
+      # one that has it
+      opts[:read_only] == true and (opts[:private] != true or Data.begun?(data, field)) -> {base, base}
       not late? -> {held, held_base}
       Data.begun?(data, field) and Data.version(data) != :unset -> {held_base, held_base}
       true -> {opts[:late].version, held_base}
@@ -2099,13 +2188,42 @@ defmodule Brando.EditSession do
 
     case Map.pop(session.clients, pid) do
       {nil, _} ->
-        session
+        reassign_seeds_of(session, pid)
 
       {client, clients} ->
         Process.demonitor(client.ref, [:flush])
         session = %{session | clients: clients, data: Data.drop_client(session.data, pid)}
-        session |> reassign_rescues_of(pid) |> Flush.left(pid)
+        session |> reassign_rescues_of(pid) |> reassign_seeds_of(pid) |> Flush.left(pid)
     end
+  end
+
+  # It joins next, and can be gone before that
+  defp seeds(session, pid, part) do
+    if not is_map_key(session.clients, pid), do: Process.monitor(pid)
+    put_in(session.seeds[part], {pid, []})
+  end
+
+  # It left before it was done
+  defp reassign_seeds_of(session, pid),
+    do: Enum.reduce(session.seeds, session, fn {part, _seed}, session -> reassign_seed(session, part, pid) end)
+
+  # Whoever waits may have gone, or no longer ask
+  defp reassign_seed(session, part, pid) do
+    case session.seeds[part] do
+      {seeding, waiting} ->
+        waiting = Enum.filter(waiting, fn {waiting, _tag} -> waiting != pid and Process.alive?(waiting) end)
+        if seeding == pid, do: seed_next(session, part, waiting), else: put_in(session.seeds[part], {seeding, waiting})
+
+      _done_or_nobody ->
+        session
+    end
+  end
+
+  defp seed_next(session, part, []), do: put_in(session.seeds[part], nil)
+
+  defp seed_next(session, part, [{next, _tag} = from | waiting]) do
+    GenServer.reply(from, :seed)
+    put_in(seeds(session, next, part).seeds[part], {next, waiting})
   end
 
   defp maybe_schedule_stop(%{clients: clients, stop_timer: nil} = session) when map_size(clients) == 0 do
@@ -2139,14 +2257,6 @@ defmodule Brando.EditSession do
   defp broadcast(session, field, message) do
     PubSub.broadcast(Brando.pubsub(), session.topic, {:edit_session, field, message})
   end
-
-  # Nobody comes back to the session of a working copy: a page that does names
-  # its draft, and goes on in another
-  defp grace_period({prefix, schema, {id, _content}, language}, settings),
-    do: grace_period({prefix, schema, id, language}, settings)
-
-  defp grace_period({_, _, "copy-" <> _, _}, _settings), do: 0
-  defp grace_period(_key, settings), do: settings.grace_period
 
   defp now, do: System.monotonic_time(:millisecond)
 end

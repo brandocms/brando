@@ -1,7 +1,7 @@
 /* A form another of the editor's tabs edits (`Form.TabNotice`): a notice
    where the tab opened while the other one edited, a banner where it edited
    until the other one took over. Laid out like the recovery notice above
-   which it sits. */
+   which it sits. The line above a working copy (`Form.WorkingCopy`) is a banner too. */
 .tab-notice {
   display: flex;
   align-items: center;

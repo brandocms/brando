@@ -60,9 +60,10 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
   defp params(view), do: view |> render() |> form_params("#article_form_form")
 
   # A keystroke as the browser sends it: the whole form, one field changed
-  defp type(view, field, value) do
+  defp type(view, field, value, stamp \\ nil) do
     path = ["article" | List.wrap(field)]
     params = view |> params() |> put_in(path, value) |> Map.put("_target", path)
+    params = if stamp, do: Map.put(params, "__entry_operation", stamp), else: params
     view |> element("#article_form_form") |> render_change(params)
   end
 
@@ -254,6 +255,25 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
       assert subtitle(b) == "<p>From B</p>"
     end
 
+    # What was refused went nowhere, so what is there is what the editor began with
+    test "is typed on offline when the page never heard that it was refused", %{conn: conn, article: article} = c do
+      a = open(conn, article, "notes")
+      b = open(c.other_conn, article, "notes")
+      type(b, "subtitle", "<p>From B</p>")
+      leave(b, "article[subtitle]")
+      await(fn -> subtitle(a) == "<p>From B</p>" end)
+
+      page = Ecto.UUID.generate()
+      type(a, "subtitle", @unsafe, page <> ":1")
+      html = render(a)
+      kill_live(a)
+      a = open(conn, article, "notes")
+      opts = [was: "<p>From B</p>", pushed: [{page <> ":1", @unsafe}], stamp: page <> ":2"]
+      page_returns(a, html, "article_form", [typed_input("article[subtitle]", "<p>From A</p>", opts)])
+      settle_both(a, b)
+      for view <- [a, b], do: assert(subtitle(view) == "<p>From A</p>")
+    end
+
     # A late notice about the version the form already saw before it
     # recovered must not erase the editor's error.
     test "typed offline stays when a reply older than the recovery comes after it",
@@ -345,11 +365,9 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
 
       {:ok, revision} = Brando.Revisions.create_revision(entry, c.current_user)
       a = open_tab(conn, article, "notes", "tab-a")
-      b = open_tab(conn, article, "notes", "tab-b")
-
-      drawer = cid_of(a, "#article_form-revisions-drawer-tab-activity")
-      a |> with_target(drawer) |> render_hook("select_revision", %{"revision" => revision.revision})
-      settle(a)
+      a = open_revision(a, revision.revision)
+      [_, copy] = String.split(opened_at(a), "?")
+      b = open_tab(conn, article, "notes?#{copy}", "tab-b")
       type(a, "title", "Safe edit")
       type(a, "subtitle", @unsafe)
       assert [_ | _] = shown_errors(a, "article_subtitle")

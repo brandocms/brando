@@ -196,7 +196,15 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             </div>
             <div :if={@state.selected.review_only?} class="draft-error" role="status" data-testid="draft-review-only">
               <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
-              <div>
+              <div :if={@state.selected.made_in}>
+                <h3>{gettext("Made in revision %{number}", number: @state.selected.made_in)}</h3>
+                <p>
+                  {gettext(
+                    "Brando was updated while that revision was open as a working copy, and this can't be restored. Open the revision again, and copy or download what you need from here."
+                  )}
+                </p>
+              </div>
+              <div :if={!@state.selected.made_in}>
                 <h3>{gettext("This environment's content has been replaced")}</h3>
                 <p>
                   {gettext(
