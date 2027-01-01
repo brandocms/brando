@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { caretTo, syncLV, workStored } from '../../utils'
+import { caretTo, syncLV, withRealMotion, workStored } from '../../utils'
 import { editorOf, quoteRows } from '../../test-support/richTextRows'
 
 // One who writes keeps their place when a colleague changes the list around them: the
@@ -163,6 +163,36 @@ test.describe('While a colleague changes the list around it', () => {
     const quote = ann.locator(`[id="${await quoteRows(ann).nth(1).getAttribute('id')}"]`)
     await writeThrough(ann, editorOf(quote), () => quoteRows(bo).first().locator('.subform-insert').click(), () => expect(quoteRows(ann)).toHaveCount(3))
     for (const page of [ann, bo]) await expect(editorOf(quoteRows(page).nth(2))).toHaveText(sentence.trim())
+  })
+
+  test('a row’s text stays in its place while a colleague’s row opens above it', async ({ page: ann, secondUserPage: bo }) => {
+    await ann.emulateMedia({ reducedMotion: 'no-preference' })
+    await withRealMotion(ann)
+    await open(ann, bo, 1, [])
+    const rows = page => page.locator('.subform--vars .vars-row')
+    for (const page of [ann, bo]) await page.locator('[data-form-tab="Advanced"]').click()
+    for (const count of [1, 2]) {
+      await bo.locator('.subform--vars .add-entry-button').click()
+      await expect(rows(ann)).toHaveCount(count)
+    }
+    await rows(ann).nth(1).getByRole('button', { name: 'Label' }).click()
+    await rows(ann).nth(1).locator('input[type=text]').filter({ visible: true }).first().click()
+    // Where the text is each time the page has been painted
+    await ann.evaluate(() => {
+      const el = document.activeElement
+      const painted = new MessageChannel()
+      window.places = []
+      painted.port1.onmessage = () => {
+        window.places.push(Math.round(el.getBoundingClientRect().top))
+        requestAnimationFrame(() => painted.port2.postMessage(0))
+      }
+      painted.port2.postMessage(0)
+    })
+    await rows(bo).first().locator('.subform-insert').click()
+    await expect(rows(ann)).toHaveCount(3)
+    await expect.poll(() => ann.evaluate(() => document.getAnimations().filter(({ effect }) => effect.target.matches('.vars-row')).length)).toBe(0)
+    const places = await ann.evaluate(() => window.places)
+    expect(Math.max(...places) - Math.min(...places)).toBeLessThanOrEqual(1)
   })
 
   // What is typed on has nowhere to go: "g" and "s" are the way to Search, and a space

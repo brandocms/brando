@@ -129,3 +129,7 @@ function scrollBack(field, top, around) {
     if (position === 'fixed') return
   }
 }
+
+// What comes in above it is there at once, at its full height (`rowMotion.js`)
+export const isAboveWriting = el =>
+  writesIn(document.activeElement) && !!(el.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING)

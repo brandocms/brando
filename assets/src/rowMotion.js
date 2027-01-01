@@ -1,7 +1,10 @@
+import { isAboveWriting } from './keepPlaces'
 import { motionDuration, prefersReducedMotion } from './motion'
 
 export default function revealRow(row, removing = false) {
   if (prefersReducedMotion() || !row.getBoundingClientRect().height) return
+  // A colleague's, above what somebody writes in, which stays where it is
+  if (!removing && isAboveWriting(row)) return
   const style = getComputedStyle(row)
   const duration = motionDuration(row, removing ? '--motion-leave' : '--motion-enter')
   const options = { duration, easing: style.getPropertyValue('--motion-ease').trim(), ...(removing ? { fill: 'forwards' } : {}) }
