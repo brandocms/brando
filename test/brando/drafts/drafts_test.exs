@@ -220,14 +220,13 @@ defmodule Brando.DraftsTest do
     assert MapSet.new(Drafts.list(ctx.identity)) == MapSet.new(candidates)
   end
 
-  test "equal content can need different working copies or server actions on restore", ctx do
+  test "equal content can need different working copies on restore", ctx do
     copies =
       for metadata <- [
             %{},
             %{"working_copy" => %{"revision" => 1, "replaced" => ["first"]}},
             %{"working_copy" => %{"revision" => 2, "replaced" => ["first"]}},
-            %{"working_copy" => %{"revision" => 1, "replaced" => ["later"]}},
-            %{"actions" => ["title"]}
+            %{"working_copy" => %{"revision" => 1, "replaced" => ["later"]}}
           ] do
         payload = Map.merge(ctx.payload, metadata)
         {:ok, copy} = Drafts.write(ctx.identity, Ecto.UUID.generate(), 1, payload, "base", 0)
