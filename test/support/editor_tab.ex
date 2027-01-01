@@ -33,6 +33,9 @@ defmodule Brando.Test.EditorTab do
   """
   @spec open(Plug.Conn.t(), String.t(), String.t(), term(), keyword()) :: t()
   def open(conn, name, form, path, opts \\ []) do
+    # A page's process that ends, as when it is sent on, takes the client it has in this
+    # test with it, and that takes the test
+    Process.flag(:trap_exit, true)
     tab = visit(%__MODULE__{conn: conn, name: name, form: form, path: path})
     if Keyword.get(opts, :script, true), do: tab |> run() |> script(:open, path: tab.path, page: page(tab)), else: tab
   end

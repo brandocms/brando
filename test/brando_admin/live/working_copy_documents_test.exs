@@ -82,8 +82,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   setup %{current_user: ann, conn: conn} do
     bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-    # A page's process that ends takes the client it has in this test with it
-    Process.flag(:trap_exit, true)
     # What a translation has from its source comes in a while after the form
     put_test_env(:translation_apply_gate, self())
     for user <- [ann, bob], do: @endpoint.subscribe("user:#{user.id}")
