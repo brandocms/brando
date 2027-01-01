@@ -49,7 +49,7 @@ export function keepPlaces(list, to) {
 }
 
 // Puts `nodes` in this order, first in `list`
-export function arrange(list, nodes) {
+function arrange(list, nodes) {
   const stay = staying(list, nodes)
   let last = null
   for (let node of nodes) {
@@ -59,6 +59,13 @@ export function arrange(list, nodes) {
     if (node !== next && !stay.has(node)) move(list, node, next)
     last = node
   }
+}
+
+// Puts these children of `list` in this order, in the places they have between them
+export function putInOrder(list, children) {
+  const wanted = children.filter(el => el.parentNode === list)
+  let placed = 0
+  arrange(list, [...list.childNodes].map(node => (wanted.includes(node) ? wanted[placed++] : node)))
 }
 
 const longest = runs => runs.reduce((most, run) => (run.length > most.length ? run : most), [])

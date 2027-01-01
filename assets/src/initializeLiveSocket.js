@@ -1,6 +1,7 @@
 import { LiveSocket } from 'phoenix_live_view'
 import AdminSocket from './adminSocket'
 import { keepDropped } from './hooks/SortableBlocks'
+import { afterPatch, beforePatch, rowDropped, rowHeld } from './hooks/shared/heldRow'
 import { holdPlace, keepPlaces, placeAdded } from './keepPlaces'
 import pending from './Presence/pending'
 
@@ -26,6 +27,10 @@ const SORTABLE_RUNTIME_CLASSES = [
   'sortable-fallback', // fallbackClass
   'sortable-drag',
 ]
+
+// Every list sends these from its own element (Sortable), before its hook has them
+document.addEventListener('start', rowHeld, true)
+document.addEventListener('end', rowDropped, true)
 
 // Block inputs while another editor's changes arrive (field presence,
 // #2992): see `Presence/pendingInputs.js`.
@@ -197,9 +202,15 @@ export default (hooks) => {
     }),
     timeout: 70000,
     dom: {
-      onPatchStart: holdPlace,
+      onPatchStart(container) {
+        holdPlace()
+        beforePatch(container)
+      },
       onNodeAdded: placeAdded,
-      onPatchEnd: placeAdded,
+      onPatchEnd() {
+        placeAdded()
+        afterPatch()
+      },
       onBeforeElUpdated(from, to) {
         keepDropped(from, to)
         keepPlaces(from, to)
