@@ -8063,6 +8063,9 @@ defmodule BrandoAdmin.Components.Form do
       for(inputs <- in_lists(socket, main), do: Enum.map(inputs, &with_theirs(socket, &1, streams)))
       |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
 
+    left = for {input, _edits} <- apart, %{"key" => key} <- input.sent, do: key
+    socket = answer(socket, TypedInput.answers(main, &there(socket, &1), &(&1 in left)))
+
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
     by_field = Enum.group_by(known, & &1.field)
@@ -8077,6 +8080,26 @@ defmodule BrandoAdmin.Components.Form do
 
     typed = %{fields: map_size(by_field), number: number, apart: apart ++ apart(socket, gone)}
     socket |> add_typed(:typed_in_blocks, typed) |> typing_taken()
+  end
+
+  defp answer(socket, []), do: socket
+  defp answer(socket, answers), do: push_event(socket, "b:recovery", %{id: socket.assigns.id, answers: answers})
+
+  # What an input of the page has now, when that is something else than it sent
+  defp there(_socket, %{list: list}) when list != nil, do: nil
+
+  defp there(socket, input) do
+    placed = placed(socket, input)
+
+    if placed.named? and placed.column? and not typed_in?(socket, placed) do
+      case placed.address do
+        ["rows" | _] = address ->
+          with {:ok, value} <- EntryRows.there(socket, address), do: TypedInput.another(placed, value), else: (_ -> nil)
+
+        address ->
+          TypedInput.another(placed, SharedText.value(socket, address))
+      end
+    end
   end
 
   # With what a colleague has in its part of a value with several, as hours or the labels

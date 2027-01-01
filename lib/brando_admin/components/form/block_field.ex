@@ -664,6 +664,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       apart: apart |> Enum.reverse() |> Enum.map(&with_item(socket, &1))
     )
 
+    left = for {%{key: key}, _edits} <- apart, do: key
+    answers = TypedInput.answers(inputs, &there(socket, &1), &(&1 in left))
+    socket = push_event(socket, "b:recovery", %{id: socket.assigns.form_id, answers: answers})
+
     # Once each: a container is shown with all that was typed in it
     roots = Ops.changed_roots(shown, socket.assigns.block_ops, Enum.map(inputs, & &1.uid))
     {:ok, refresh_roots(socket, roots, :force)}
@@ -2732,6 +2736,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
     else
       _ -> {[], :gone}
+    end
+  end
+
+  # What an input of the page has now, when that is something else than it sent
+  defp there(_socket, %{list: {_list, _drawn}}), do: nil
+
+  defp there(socket, %{uid: uid} = input) do
+    with {:ok, params} <- block_params(socket, uid),
+         {:ok, address, _path} <- PageInput.input_path(input.path, input.rows, params) do
+      value = with {:ok, value} <- Ops.fetch_part(params, address), do: value
+      TypedInput.another(input, if(value != :error, do: value))
+    else
+      _gone -> nil
     end
   end
 

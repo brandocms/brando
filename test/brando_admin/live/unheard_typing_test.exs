@@ -114,6 +114,39 @@ defmodule BrandoAdmin.UnheardTypingTest do
     describe "in a #{at}" do
       @describetag at: at
 
+      test "a page that is back is told what a colleague has made since of what it had sent", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        await(fn -> shown(c.b, c.place) == "Ann" end)
+        html = gone(c.a)
+        type(c.b, c.place, "Bob's")
+
+        a = back(c, html, {1, "Ann"}, [{1, "Ann"}])
+        stamp = stamp(c, 1)
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, "Bob's", false]]})
+        both_show(c, a, "Bob's")
+        refute told?(a)
+      end
+
+      test "and that there is nothing else there than what it sends", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        await(fn -> shown(c.b, c.place) == "Ann" end)
+
+        a = back(c, gone(c.a), {2, "Ann's text"}, [{1, "Ann"}])
+        stamp = stamp(c, 2)
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, nil, false]]})
+      end
+
+      test "what stays there over what it sends, which is kept apart", c do
+        type(c.b, c.place, "Bob's")
+        await(fn -> shown(c.a, c.place) == "Bob's" end)
+
+        a = back(c, gone(c.a), {1, "Ann"}, [])
+        stamp = stamp(c, 1)
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, "Bob's", true]]})
+        both_show(c, a, "Bob's")
+        await(fn -> told?(a) end)
+      end
+
       for over? <- [false, true] do
         test "what the editor typed on goes over what they had sent and a colleague saved, session over #{over?}", c do
           type(c.a, c.place, "Ann", stamp(c, 1))
