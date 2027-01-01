@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { draw, write } from '../../assets/src/Presence/drawn.js'
+import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
 import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
@@ -8,12 +9,12 @@ import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/P
 // of the DOM the module reads.
 
 function form({ block, entry = 'page' } = {}) {
+  const id = block ? `entry_block_form-${block}` : 'page_form_form'
   const el = {
+    id,
     elements: [],
     dataset: { entry },
-    getAttribute: name => ({
-      id: block ? `entry_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
-    })[name],
+    getAttribute: name => ({ id, 'phx-change': block ? 'validate_block' : 'validate' })[name],
   }
   el.elements.namedItem = name => {
     const found = el.elements.filter(input => input.name === name)
@@ -822,4 +823,117 @@ test('a form drawn from the start goes on with what the one before it held, unti
   assert.equal(unstoredOn('page/1', () => second).waiting, false)
   forget('page/1')
   forget('page/2')
+})
+
+// A page that is back from a server that stopped. LiveView draws it with what was saved,
+// and then with what the new session has.
+test('what is typed stays in every control until the server that is back has answered', async t => {
+  const controls = {
+    'a rich text of the entry': { name: 'page[intro]', type: 'hidden', rich: true },
+    'a field of the entry': { name: 'page[title]' },
+    'a rich text in a block': { name: 'entry_block[block][refs][0][data][text]', type: 'hidden', rich: true, block: 'b1' },
+    'a field in a block': { name: 'entry_block[block][vars][0][value]', block: 'b1' },
+  }
+  for (const [control, { name, block, rich, type }] of Object.entries(controls)) {
+    for (const focus of [true, false]) {
+      await t.test(`${control}, ${focus ? 'with' : 'without'} the focus`, () => {
+        let active = null
+        const main = form()
+        const buffer = unstored(() => main)
+        const inputs = pendingInputs({
+          activeElement: () => active, unheard: (from, to) => buffer.unheard(from, to), holds: buffer.holds,
+        })
+        const control = (owner, value) => {
+          const el = input(owner, name, value, { type })
+          const closest = el.closest
+          el.tagName = 'INPUT'
+          el.dataset = {}
+          el.setAttribute = (_name, value) => { el.attribute = value }
+          el.classList = { contains: is => rich && is === 'tiptap-text' }
+          const editor = { contains: el => el === active && el === editor.text, dataset: { tiptapType: block ? 'block' : 'rich_text' }, text: {}, dispatchEvent() {} }
+          el.editor = editor
+          el.closest = selector => selector === '[phx-hook="Brando.TipTap"]' ? (rich ? editor : null) : selector === '[data-block-uid]' ? (block ? {} : null) : closest(selector)
+          return el
+        }
+        const owner = block ? form({ block }) : main
+        const el = control(owner, 'Saved')
+        const type_ = value => {
+          el.value = value
+          inputs.typed(el)
+          buffer.typed(el, `s:${value}`)
+        }
+        // What the control has once LiveView has drawn `value` in it. It leaves a focused
+        // input that isn't hidden alone by itself.
+        const drawn = value => {
+          const to = control(block ? form({ block }) : form(), value)
+          inputs.patching(el, to)
+          return to.value
+        }
+
+        if (focus) active = rich ? el.editor.text : el
+        type_('Saved, before')
+        const push = buffer.number()
+        buffer.sent(push, { input: el })
+        buffer.stored(push)
+        inputs.answered(el)
+
+        // The server stops, and it is typed on
+        buffer.lost()
+        type_('Saved, before, in the gap')
+        assert.equal(drawn('Saved'), 'Saved, before, in the gap', 'what was saved')
+        const { number } = buffer.again()
+        assert.equal(drawn('Saved'), 'Saved, before, in the gap', 'once more, before the answer')
+        assert.equal(drawn('Saved, before'), 'Saved, before, in the gap', 'what the draft had')
+        assert.equal(drawn("A colleague's"), 'Saved, before, in the gap', "the answer says whose stays")
+
+        // The answer: it is stored, and what is drawn from here on is newer
+        buffer.stored(number)
+        inputs.answered(el)
+        assert.equal(drawn("A colleague's"), "A colleague's")
+      })
+    }
+  }
+})
+
+test('what a colleague has there instead is drawn once the server has said so', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const title = input(main, 'page[title]', 'Saved')
+  buffer.lost()
+  title.value = 'Hers'
+  buffer.typed(title, 's:1')
+  const [{ key }] = buffer.again().inputs
+  const drawn = input(form(), 'page[title]', "A colleague's")
+  assert.equal(buffer.unheard(title, drawn), true)
+  assert.deepEqual(buffer.unheardInputs, [title])
+  buffer.release([key], ['s:1'], ["A colleague's"], (input, value) => { input.value = value })
+  assert.equal(buffer.unheard(title, drawn), false)
+  assert.equal(title.value, "A colleague's")
+})
+
+test('another row drawn in the element of one is not taken for it', () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const rowIn = (owner, uid, value) => {
+    input(owner, 'entry_block[block][table_rows][0][sync_uid]', uid, { type: 'hidden' })
+    return input(owner, 'entry_block[block][table_rows][0][vars][0][value]', value)
+  }
+  const cell = rowIn(block, 'one', 'Saved')
+  buffer.lost()
+  cell.value = 'Hers'
+  buffer.typed(cell, 's:1')
+  assert.equal(buffer.unheard(cell, rowIn(form({ block: 'b1' }), 'one', 'Saved')), true)
+  assert.equal(buffer.unheard(cell, rowIn(form({ block: 'b1' }), 'two', 'Another')), false)
+})
+
+test('what was typed in a block is found again after the block has moved, and has no ids', () => {
+  const buffer = unstored(() => form())
+  const variable = (owner, ids) => {
+    for (const [name, value] of Object.entries(ids)) input(owner, `entry_block[block][vars][0][${name}]`, value, { type: 'hidden' })
+    return input(owner, 'entry_block[block][vars][0][value]', 'Hers')
+  }
+  buffer.typed(variable(form({ block: 'b1' }), { id: '7', key: 'name' }), 's:1')
+  assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'name' })), true)
+  assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'role' })), false)
+  assert.equal(buffer.holds(variable(form({ block: 'b2' }), { key: 'name' })), false)
 })

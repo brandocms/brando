@@ -105,6 +105,7 @@ function form(name, block) {
 const input = (owner, name, block) => ({
   name, value: '', type: 'text', form: owner, dataset: {},
   hasAttribute: () => false,
+  dispatchEvent() {},
   closest: selector => (block && selector !== '[data-row-key]' ? { dataset: { blockField: 'page[blocks]' } } : null),
 })
 

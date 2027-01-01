@@ -317,7 +317,10 @@ its changes reach the session as registers or block ops.
    named `transformer_item[…]`, go by the list and the row the card is of
    (`data-list`, `data-card`). Any other input isn't held. Each push has a
    number (`__entry_push`); `b:recovery` says up to which one everything is
-   stored. After a change that a push brought, send the form `push_received` with
+   stored. A page that is back is drawn with what was saved first, so until the server
+   has answered about an input the page keeps what it has in it, whatever is drawn
+   (`unheard`, asked by `pendingInputs.js`). Don't decide by the time that has gone since the typing.
+   After a change that a push brought, send the form `push_received` with
    its number, after the messages the change itself goes by, or the page holds it
    forever, or lets go of it before the session has it: a hook that sends typing in an event of its own
    takes the number from `brandoPush` on the form's element, as

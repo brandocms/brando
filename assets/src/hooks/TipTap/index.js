@@ -321,7 +321,7 @@ export default app => ({
   disconnected() {
     // LiveView drops outstanding refs on rejoin without resolving their
     // promises. The recovered form takes over from the interrupted change.
-    pending.releaseRichChange(this._input)
+    pending.answered(this._input)
     this._committed?.()
     clearTimeout(this._holdTimer)
     if (!this._held) { this._heldValue = null; this._heldPatches = 0 }
@@ -540,7 +540,13 @@ export default app => ({
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
     form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
-    this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, onCommitted)
+    const answer = new Promise(resolve => {
+      this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, reply => {
+        resolve()
+        onCommitted(reply)
+      })
+    })
+    pending.sent(input, answer)
   },
 
   destroyed() {

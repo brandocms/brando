@@ -9,7 +9,6 @@ import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
 import visitBlock, { expectVisit, visitField } from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
-import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
 import { holdPlace } from '../../keepPlaces'
 import notes from '../../Notes'
@@ -46,10 +45,7 @@ export default (app) => ({
       if (type === 'input') inputSeen.add(target)
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
-      if (stream && operation && target.form === this.$form) {
-        operation.value = this.stamp()
-        if (this.offline) pending.offline(target, this.$form.brandoInputRevision)
-      }
+      if (stream && operation && target.form === this.$form) operation.value = this.stamp()
       // The browser's word that LiveView has sent a widget's own change isn't
       // typing (`PublishInput`)
       if (stream && !target.form?.hasAttribute('phx-value-_publish_input')) typed(target)
@@ -396,13 +392,11 @@ export default (app) => ({
     document.querySelectorAll('.field-presence-user').forEach(el => { el.dataset.unheard = '' })
     this.textSession(null)
     this.presence.disconnected()
-    this.offline = true
     this.draftRecovery?.disconnected()
   },
   reconnected() {
     this.releaseField('[data-unheard]')
     this.textSession()
-    this.offline = false
     this.draftRecovery?.reconnected()
   },
 

@@ -4073,6 +4073,16 @@ defmodule E2EFixtureController do
     json(conn, %{ok: true})
   end
 
+  # The entry's edit session stops, as with a server that stops: what it has goes to the
+  # drafts, and a page that is back joins a new one
+  def drafts(conn, %{"action" => "stop-session", "schema" => type, "id" => id}) do
+    schema = Module.safe_concat([type])
+    pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(Repo.get!(schema, id)))
+    # It can be on its way out, as nobody is there
+    stopped = pid && catch_exit_of(fn -> GenServer.stop(pid, :shutdown) end)
+    json(conn, %{stopped: stopped})
+  end
+
   # A saved page of `count` headings, each with its number, and then a block of each of
   # the modules in `modules`
   def drafts(conn, %{"action" => "long-page", "count" => count} = params) do
@@ -4096,6 +4106,12 @@ defmodule E2EFixtureController do
 
     {:ok, page} = Brando.Content.Seed.add_blocks(page, blocks, user)
     json(conn, %{id: page.id})
+  end
+
+  defp catch_exit_of(stop) do
+    stop.()
+  catch
+    :exit, _ -> :ok
   end
 
   # What a release before 0.55 kept of a page's form

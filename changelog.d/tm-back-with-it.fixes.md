@@ -1,0 +1,1 @@
+- When the server restarts while somebody writes, as with a deploy, their page goes on showing what they wrote, also when two write in the same entry.

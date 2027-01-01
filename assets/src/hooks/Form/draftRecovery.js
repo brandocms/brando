@@ -19,7 +19,7 @@ export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPaylo
 export const showIn = (input, value) => {
   if (input.brandoText) return
   if (input.classList?.contains('tiptap-text')) {
-    pendingInputs.releaseRichChange(input)
+    pendingInputs.answered(input)
     draw(input, value)
     input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
     return
@@ -127,13 +127,9 @@ export default function draftRecovery(hook) {
 
   // `part`: the page holds more than this
   const send = ({ number, inputs, part } = buffer.again()) => {
-    const sequence = hook.$form.brandoInputRevision
     // Pushed from an empty element: a push locks its element until the reply,
     // and a lock around the block fields drops blocks LiveView adds meanwhile
     const source = hook.el.querySelector(':scope > [data-draft-capture]')
-    source?.addEventListener('phx:push', ({ detail }) => {
-      detail.loadingComplete?.then(() => pendingInputs.recovered(hook.$form, sequence))
-    }, { once: true })
     if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, part } })
   }
 
@@ -227,6 +223,7 @@ export default function draftRecovery(hook) {
   window.addEventListener('phx:update', onPatch)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
+    const unheard = buffer.unheardInputs
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget, event.stamps, event.shows, showIn)
     if (event.hold) buffer.hold(event.hold)
@@ -243,6 +240,8 @@ export default function draftRecovery(hook) {
     if (event.release || event.forget) asked = !!event.release
     tryAgain()
     showPending()
+    // No reply to a change will come for these
+    unheard.filter(input => !buffer.unheard(input)).forEach(pendingInputs.answered)
   })
   // The form before this one went as LiveView drew the page again, with typing
   // in it that isn't stored

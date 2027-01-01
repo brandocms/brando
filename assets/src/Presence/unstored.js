@@ -31,6 +31,11 @@ const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name]
   NAMES.some(name => a[name] && a[name] === b[name])
 const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
 
+const withoutPlaces = name => name.replace(/\[\d+\]/g, '[]')
+
+// A block that has moved, or a row that is saved, has other ids than it had
+const sameInBlock = (a, b) => !!a.items && !!b.items && withoutPlaces(a.name) === withoutPlaces(b.name) && sameItems(a.items, b.items)
+
 // The keys of the rows an input is in, from the outside in, but for the `own`
 // innermost ones. Null when one of them has no key (`data-row-key`).
 export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
@@ -198,6 +203,8 @@ export default function unstored(main, number = counter()) {
   const places = new WeakMap()
   // The last push the server said is stored
   let last = 0
+  // From a lost connection until everything held is sent again
+  let away = false
 
   // What every input of the row that `input` takes out had shown: a colleague can have
   // typed in one since. A hidden one that isn't held has what the server drew, and one
@@ -244,6 +251,12 @@ export default function unstored(main, number = counter()) {
     return at
   }
 
+  const heldOf = input => {
+    const at = entries.size && input.form ? placeOf(input) : null
+    return at && (entries.get(at.key) ?? [...entries.values()].find(({ form, list, name, rows }) =>
+      form === at.form && !list && sameInBlock({ name, items: rows }, at)))
+  }
+
   const drop = condition => {
     for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
   }
@@ -260,7 +273,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      const { input, sent, refused, inForm, pushed, ...typed } = entry
+      const { input, sent, refused, inForm, pushed, unheard, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
       goes(entry, push)
       return its
@@ -296,7 +309,7 @@ export default function unstored(main, number = counter()) {
         ...(change === 'drop' && takesOut && { holds: was?.holds ?? rowOf(input) }),
       }
       const pushed = (list ? was : sentSince(was, before))?.pushed ?? []
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed })
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed, unheard: away || was?.unheard })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -331,13 +344,14 @@ export default function unstored(main, number = counter()) {
         if (input?.form && !list && placeOf(input)?.key === key && same(valueOf(input), value)) agree(input, value)
         return true
       })
-      for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
+      for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true, unheard: false })
     },
 
     // Everything typed, for a page that is back: the numbers so far were a
     // process's that is gone
     again() {
       last = 0
+      away = false
       return carry([...entries])
     },
 
@@ -356,10 +370,29 @@ export default function unstored(main, number = counter()) {
       return { ...carry([...entries].filter(([, { refused }]) => refused)), part: true }
     },
 
-    // Without a connection nothing is on its way
+    // Without a connection nothing is on its way, and a server that is back has heard
+    // of none of it
     lost() {
-      for (const entry of entries.values()) entry.sent = null
+      away = true
+      for (const entry of entries.values()) Object.assign(entry, { sent: null, unheard: true })
     },
+
+    // The server hasn't answered about what is held of `input` since the connection was
+    // lost. With `to`, LiveView is about to draw that in it, made without what was typed:
+    // not when it is another row's, or the input has something else by now.
+    unheard(input, to) {
+      const held = heldOf(input)
+      if (!held?.unheard || held.list) return false
+      if (!to) return true
+      if (!same(valueOf(input), held.value)) return false
+      const at = placeOf(input)
+      const next = place(to, to.form?.id === main()?.id ? to.form : main())
+      return !!next && (JSON.stringify(next.key) === at.key || sameInBlock({ ...next, name: to.name }, at))
+    },
+
+    holds: input => !!heldOf(input),
+
+    get unheardInputs() { return [...entries.values()].filter(({ input, unheard }) => input && unheard).map(({ input }) => input) },
 
     // These could go nowhere, this page's or what another tab handed over. The
     // server stores none of it: it is sent again after a while, and when the page
@@ -418,6 +451,10 @@ export function unstoredOn(page, main) {
   pages.set(page, entry)
   return entry.buffer
 }
+
+const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
+export const holds = input => some(buffer => buffer.holds(input))
+export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
 
 // The same form is at another address from here on
 export function moved(from, to) {
