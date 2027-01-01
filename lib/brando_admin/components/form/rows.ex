@@ -78,7 +78,10 @@ defmodule BrandoAdmin.Components.Form.Rows do
   newer than the entry.
   """
   def context(entry, registers, grants, %__MODULE__{} = state) do
-    registers = state.layer |> Map.merge(registers) |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
+    # What was saved since somebody changed it is in the stored rows, which the layer goes over
+    over = fn _key, made, held -> if held[:pending?] == false, do: made, else: held end
+    registers = Map.merge(state.layer, registers, over)
+    registers = registers |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
 
     ctx = %Context{
       entry: entry,

@@ -1785,6 +1785,25 @@ defmodule BrandoAdmin.TranslationFormTest do
       %{c | source: source, target: target}
     end
 
+    # The copy has the quote as it is stored. Nobody has translated it, so it follows the source.
+    test "a quote that a saved copy takes back is the source's, where nobody has translated it", %{conn: conn} = c do
+      c = with_quotes(c, ["En"], [])
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(load(c.target.id), c.current_user, false)
+      [%{id: id}] = load(c.source.id).quotes
+      {:ok, _} = SyncTest.update_article(c.source.id, %{quotes: [%{id: id, text: "Ett"}]}, c.current_user)
+      version = Translations.get_pending_version(Article, c.target.id)
+      view = open_version(conn, c.target.id, version)
+      {_other, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, version)
+      assert shown_quotes(other) == ["Ett"]
+
+      type_quote(view, 0, "One")
+      await(fn -> shown_quotes(other) == ["One"] end)
+      copy = open_revision(view, number)
+      save_and_stay(copy)
+      await(fn -> shown_quotes(other) == ["Ett"] end)
+    end
+
     defp add_source_quote(c, text) do
       source = load(c.source.id)
       quotes = Enum.map(source.quotes, &%{id: &1.id, text: &1.text}) ++ [%{text: text}]

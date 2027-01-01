@@ -371,6 +371,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     values = Map.merge(values, replica_values(member, member.operations))
     socket = socket |> assign(:text_session, if(member.bound?, do: epoch)) |> EntryRows.joined()
     socket = if member.bound?, do: read_only_inputs(socket, member), else: socket
+    values = over_stored(socket, values)
     {socket, Enum.reject(changes(socket, member, values), &unchanged?(socket.assigns.form.source, &1))}
   end
 
@@ -1087,6 +1088,20 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp path({field, language}), do: [to_string(field), language]
   defp path(field), do: [to_string(field)]
 
+  # What was saved since somebody changed it is in the stored entry, which a pending version
+  # goes over (`Form.Translation`)
+  defp over_stored(%{assigns: %{translation: %{applied_version_id: id, payload: version}, entry: entry}} = socket, values)
+       when id != nil do
+    %{operations: operations} = membership(socket)
+
+    Map.new(values, fn {key, value} ->
+      stored? = match?(%{pending?: false}, operations[key]) and Text.stored(entry, key) == value
+      {key, if(stored?, do: Text.stored(version, key), else: value)}
+    end)
+  end
+
+  defp over_stored(_socket, values), do: values
+
   # `rows`: the fields whose rows have changed
   defp changes(socket, member, values, rows \\ :all),
     do: field_changes(socket, member, values) ++ EntryRows.changes(socket, rows)
@@ -1472,6 +1487,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       member = %{member | operations: visible(member, operations)}
       remember(member)
       source = socket.assigns.form.source
+      values = over_stored(socket, values)
       values = if fields == :all, do: values, else: Map.filter(values, &(Entry.parent(elem(&1, 0)) in fields))
       Enum.reject(changes(socket, member, values, fields), &unchanged?(source, &1))
     else
@@ -1579,7 +1595,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp deliver(socket, member, {:fields, keys}) when is_list(keys) do
-    values = receive_fields(member, keys)
+    values = over_stored(socket, receive_fields(member, keys))
     rows = for key when is_row_key(key) <- keys, uniq: true, do: Registers.field(key)
 
     {socket,

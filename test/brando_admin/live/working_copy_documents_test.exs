@@ -394,7 +394,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {"what was typed in a block the source takes out before the session began again is in the draft",
      [{:source, :takes, :unheard}, {:bob, :type, 3, :unheard}, {:crash, :entry}]},
     {"what was typed in a row the source takes out before the session began again is in the draft",
-     [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]}
+     [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]},
+    {"a title that a saved copy takes back is the source's, where nobody has translated it",
+     [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]}
   ]
 
   for {name, steps} <- @translated do
