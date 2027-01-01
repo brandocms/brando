@@ -84,7 +84,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.HtmlParams do
   """
   def values_form(assigns) do
     data = data(assigns.block_data)
-    values = Map.get(data, :values) || %{}
+    values = HtmlBlock.normalize_values(Map.get(data, :values))
     params = Enum.filter(Map.get(data, :params) || [], &(is_binary(&1.key) and &1.key != ""))
     declared = MapSet.new(params, & &1.key)
 

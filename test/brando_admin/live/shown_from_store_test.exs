@@ -288,6 +288,17 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       save(view)
     end
 
+    # The page says of an input nobody has been in that it is unused, in a name beside it
+    test "says why of a value in its HTML to who types it, after another change in the block", c do
+      roots!(c, [html(c, "root")])
+      view = open(c)
+      values = ~w(entry_block block refs 0 data data values)
+      set(view, "root", values, %{"price" => "1", "_unused_price" => ""})
+      assert shown(view, "root", values) == %{"price" => "1"}
+      set(view, "root", values ++ ["price"], "abc")
+      assert errors(view) == ["root"]
+    end
+
     test "says why of a value in its HTML", c do
       roots!(c, [container("box", [html(c, "one")]), html(c, "root")])
       view = open(c)

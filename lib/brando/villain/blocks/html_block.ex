@@ -260,12 +260,17 @@ defmodule Brando.Villain.Blocks.HtmlBlock do
 
   @doc """
   Values as stored: string keys, and each value a string. A number is
-  stored as the text it was typed as; anything else is dropped.
+  stored as the text it was typed as; anything else is dropped, and so is what
+  LiveView says beside an input nobody has been in (`_unused_price`).
   """
   def normalize_values(values) when is_map(values) do
-    for {key, value} <- values, value = normalize_value(value), value != :drop, into: %{} do
-      {to_string(key), value}
-    end
+    for {key, value} <- values,
+        key = to_string(key),
+        not String.starts_with?(key, "_unused_"),
+        value = normalize_value(value),
+        value != :drop,
+        into: %{},
+        do: {key, value}
   end
 
   def normalize_values(_), do: %{}
