@@ -806,18 +806,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # What `tell_deleted/3` told of
-  def update(%{event: "put_back"}, %{assigns: %{deleted_here: %{uids: [uid | _]} = snapshot}} = socket) do
-    case restore_from_snapshot(assign(socket, :deleted_here, nil), snapshot) do
-      {:ok, socket} ->
-        {:ok, push_event(socket, "b:visit_block", %{uid: uid})}
+  def update(%{event: "put_back", uid: uid}, socket) do
+    {here, rest} = Enum.split_with(socket.assigns.deleted_here, &(hd(&1.uids) == uid))
+    socket = assign(socket, :deleted_here, rest)
 
-      {:error, reason} ->
+    with [snapshot] <- here, {:ok, socket} <- restore_from_snapshot(socket, snapshot) do
+      {:ok, push_event(socket, "b:visit_block", %{uid: uid})}
+    else
+      {:error, reason} when elem(reason, 0) != :duplicate_uid ->
         send(self(), {:toast, restore_failed(reason)})
+        {:ok, socket}
+
+      # Somebody else has put it back
+      _there ->
         {:ok, socket}
     end
   end
-
-  def update(%{event: "put_back"}, socket), do: {:ok, socket}
 
   # The Form has read the entry again: a revision was activated, or the site's own code
   # wrote the entry. The field starts over on the rows in its place, and its blocks take
@@ -915,7 +919,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
     |> assign(:local_block, nil)
-    |> assign(:deleted_here, nil)
+    |> assign(:deleted_here, [])
     |> assign(:form_numbers, %{})
     |> assign(:refused_blocks, [])
     |> assign(:deferred_roots, %{})
@@ -1583,33 +1587,33 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp handle_session_message(socket, _message), do: socket
 
-  # A colleague has deleted a block that this editor is in, or has unsaved work in. They are
-  # told (`DraftRecovery`), and can put it back as they had it (`"put_back"`).
+  # A colleague has deleted a block that this editor is in, or has written in since it was
+  # saved. They are told (`DraftRecovery`), and can put it back as they had it (`"put_back"`).
   defp tell_deleted(%{assigns: %{current_user: %{id: me}} = assigns} = socket, %{op: {:delete, uid}, by: by}, before) do
     uids = [uid | Ops.descendants(before, uid)]
-    mine? = Enum.any?(uids, &(me in Authors.accounts(before.authors[&1] || %{})))
-    in? = left_with?(socket, uids)
+    mine? = Enum.any?(uids, &wrote?(Ops.marks(before, &1), me))
+    in? = left_with?(socket, uids) or assigns.focus[:target] in uids
 
     if Ops.known?(before, uid) and by[:author_id] != me and (mine? or in?) do
-      deleted = %{field: assigns.block_field, by: by[:author_id], text?: mine?}
-      send_update(BrandoAdmin.Components.Form, id: assigns.form_id, event: "block_deleted", deleted: deleted)
-      assign(socket, :deleted_here, Ops.bin_snapshot(before, uid))
+      say_deleted(socket, %{field: assigns.block_field, uids: uids, by: by[:author_id], text?: mine?})
+      assign(socket, :deleted_here, [Ops.bin_snapshot(before, uid) | assigns.deleted_here])
     else
       socket
     end
   end
 
   # It is back already
-  defp tell_deleted(%{assigns: %{deleted_here: %{uids: [uid | _]}, block_ops: ops}} = socket, _message, _before) do
-    if Ops.known?(ops, uid) do
-      send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "block_deleted", deleted: nil)
-      assign(socket, :deleted_here, nil)
-    else
-      socket
-    end
+  defp tell_deleted(%{assigns: %{deleted_here: deleted, block_ops: ops}} = socket, _message, _before) do
+    {back, deleted} = Enum.split_with(deleted, &Ops.known?(ops, hd(&1.uids)))
+    for %{uids: [uid | _]} <- back, do: say_deleted(socket, {:back, uid})
+    assign(socket, :deleted_here, deleted)
   end
 
-  defp tell_deleted(socket, _message, _before), do: socket
+  defp say_deleted(%{assigns: %{form_id: id}}, deleted),
+    do: send_update(BrandoAdmin.Components.Form, id: id, event: "block_deleted", deleted: deleted)
+
+  # To move a block is not to write in it
+  defp wrote?(marks, user_id), do: marks |> Map.drop([:place, :removed]) |> Authors.accounts() |> MapSet.member?(user_id)
 
   # Whether this editor was in one of them. The element that had the focus is gone with it,
   # and says nothing: it is told here that they aren't any more.
@@ -2002,7 +2006,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # This editor's restore of a deleted block, which went back on screen at
   # once: it goes back in the bin, as when it fails here (`keep_in_bin/3`).
-  # Nothing older depended on it, so the history stays.
+  # Nothing older depended on it, so the history stays. One that somebody else
+  # has put back at the same moment is there.
+  defp rejected(socket, _direction, {:restore, _snapshot}, {:duplicate_uid, _uid}), do: socket
   defp rejected(socket, _direction, {:restore, snapshot}, reason), do: keep_in_bin(socket, snapshot, reason)
 
   # A tab that lost the editing to another of the editor's tabs says so itself
@@ -3988,12 +3994,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp clear_undo(socket), do: socket |> assign(:block_bin, []) |> drop_history() |> let_deleted_go()
 
   # Saved away, it can't be put back (`tell_deleted/3`)
-  defp let_deleted_go(%{assigns: %{deleted_here: %{}}} = socket) do
-    send_update(BrandoAdmin.Components.Form, id: socket.assigns.form_id, event: "block_deleted", deleted: :saved)
-    assign(socket, :deleted_here, nil)
-  end
+  defp let_deleted_go(%{assigns: %{deleted_here: []}} = socket), do: socket
 
-  defp let_deleted_go(socket), do: socket
+  defp let_deleted_go(socket) do
+    say_deleted(socket, {:saved, socket.assigns.block_field})
+    assign(socket, :deleted_here, [])
+  end
 
   defp drop_history(socket), do: assign(socket, undo_stack: [], redo_stack: [], move_notice: nil)
 

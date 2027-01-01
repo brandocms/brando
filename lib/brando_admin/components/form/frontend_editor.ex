@@ -138,6 +138,15 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   @doc "Tells the editor's LiveView the save failed with `reason`. Returns the socket."
   def save_failed(socket, reason), do: tap(socket, fn _ -> notify({:save_failed, reason}) end)
 
+  @doc """
+  A colleague has deleted blocks the sidebar can be about, or one is back. What its editor
+  had written is kept where the edit session stores drafts.
+  """
+  def deleted(socket, %{text?: text?} = block),
+    do: tap(socket, &notify({:deleted, %{block | text?: text? and SharedText.stores?(&1)}}))
+
+  def deleted(socket, deleted), do: tap(socket, fn _ -> notify({:deleted, deleted}) end)
+
   defp notify(message), do: send(self(), {:frontend_edit, message})
 
   @doc """
@@ -295,8 +304,9 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
                 <span class="frontend-edit-status-dot is-dirty" aria-hidden="true"></span>{gettext("Unsaved changes")}
               <% @frontend_status[:saved?] -> %>
                 <.icon name="circle-check" />{gettext("Saved")}
-              <% true -> %>
+              <% !@frontend_status[:gone?] -> %>
                 {gettext("Changes show on the page as you type")}
+              <% true -> %>
             <% end %>
           </p>
           <Primitives.submit_button

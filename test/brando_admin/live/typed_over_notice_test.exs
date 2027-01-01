@@ -5,7 +5,7 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
   # `BrandoAdmin.EmbeddedRowSequencesTest`.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
   import Brando.EditSessionRejoin
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
@@ -96,6 +96,18 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     # What she types there herself is over it
     type_title(a, "Ann's, now")
     await(fn -> notice(c, a) == [] end)
+  end
+
+  test "stays when a block is deleted under the editor's hands too, and they discard that", c do
+    a = offline(c, [{"title", "Ann's", "Blocks"}], fn -> type_title(c.b, "Bob's") end)
+    type(a, "one", "<p>Ann's one</p>")
+    await(fn -> shown_text(c.b, "one") == "<p>Ann's one</p>" end)
+    blocks(c.b, event: "delete_block", uid: "one")
+    await(fn -> has_element?(a, "[data-testid=draft-notice][data-deleted]") end)
+    assert [_, _] = notice(c, a)
+    a |> element("[data-testid=draft-notice] button", "Discard") |> render_click()
+    refute has_element?(a, "[data-testid=draft-notice]")
+    assert ["Bob changed Title while you were away", _] = notice(c, a)
   end
 
   # Bob's was in both when she left, and he changes it once more

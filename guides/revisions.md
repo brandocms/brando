@@ -316,7 +316,7 @@ makes your changes in the editor again and leaves everything else as it is now.
 For changes you made in a [working copy](#working-copies) it opens the page of that
 copy. Text you typed in a revision that was open as a working copy, and that isn't any
 more, says which version it was typed in: restoring puts it in the entry itself.
-**Continue without** closes the prompt; the copies stay under
+**Continue without it** closes the prompt; the copies stay under
 **Recovery copies** until you save, restore or discard them. Work that is open in
 another tab or for a colleague isn't offered: it is in that form already. A new
 entry you have started on is offered when you create another: **Continue** puts it right
@@ -324,7 +324,8 @@ in the form, and **Start over** leaves you an empty one.
 
 **When a colleague deletes the block you are writing in**, a line over the form says who
 did it. **Put it back** brings the block back with what you had written, for everybody,
-until the deletion is saved. After that **Have a look** shows your text. The form says so
+until the deletion is saved. After that **Have a look** shows your text. **Discard**
+answers for that block alone, and it is not asked about again. The form says so
 too when a colleague saves without a row you had changes in, once you have nothing else
 unsaved.
 

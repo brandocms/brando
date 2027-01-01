@@ -35,6 +35,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   alias BrandoAdmin.Components.Form.DraftOffer
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.EntryRows
+  alias BrandoAdmin.Components.Form.FrontendEditor
   alias BrandoAdmin.Components.Form.RecoveryAccess
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TypedInput
@@ -52,11 +53,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # (`Recovery.kept?/2`), and what of it the editor has put away in this form
     kept?: false,
     put_away: [],
-    # a block that a colleague has deleted under this editor's hands, until they have
-    # answered: who did it, and whether unsaved work went with it. It can be put back
-    # (`:here`) until the deletion is `:saved`, and is then on offer as what else somebody
-    # took out. While it is on its way `:back` the session still has it as taken out.
-    deleted: nil,
+    # the blocks that a colleague has deleted under this editor's hands, newest first,
+    # until they have answered: who did it, and whether unsaved text went with it. One can
+    # be put back (`:here`) until the deletion is `:saved`, and is then on offer as what else
+    # somebody took out. While it is on its way `:back` the session still has it as that.
+    deleted: [],
     open?: false,
     selected: nil,
     preview: [],
@@ -139,9 +140,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           offers: offered(draft),
           notice: notice(socket, draft),
           in_review: in_review(draft),
-          new_type: new_type(socket.assigns)
+          new_type: new_type(socket.assigns),
+          taken_out: taken_out(draft)
         }),
-      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false, deleted: nil}
+      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false}
   end
 
   defp shown(_socket, nil), do: nil
@@ -428,20 +430,64 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def stored(socket, _event), do: socket
 
-  @doc "A colleague has deleted the block this editor was in, or it is back."
-  def deleted(%{assigns: %{draft: %{} = draft}} = socket, nil), do: put_draft(socket, %{draft | deleted: nil})
+  @doc """
+  What a block field says of the blocks a colleague has deleted under this editor's hands:
+  that there is one, that it is back, or that the deletions are saved.
+  """
+  def deleted(%{assigns: %{draft: nil}} = socket, deleted),
+    do: if(FrontendEditor.frontend?(socket), do: FrontendEditor.deleted(socket, deleted), else: socket)
 
-  def deleted(%{assigns: %{draft: %{deleted: %{} = deleted} = draft}} = socket, :saved),
-    do: put_draft(socket, %{draft | deleted: if(deleted.text?, do: %{deleted | state: :saved})})
+  def deleted(%{assigns: %{draft: draft}} = socket, {:back, uid}),
+    do: put_draft(socket, %{draft | deleted: Enum.reject(draft.deleted, &(hd(&1.uids) == uid))})
 
-  def deleted(%{assigns: %{draft: %{} = draft}} = socket, %{by: by} = deleted),
-    do: put_draft(socket, %{draft | deleted: Map.merge(deleted, %{name: name(socket, by), state: :here})})
+  def deleted(%{assigns: %{draft: draft}} = socket, {:saved, field}) do
+    deleted =
+      for block <- draft.deleted, block.field != field or block.text? do
+        if match?(%{field: ^field, state: :here}, block), do: %{block | state: :saved}, else: block
+      end
 
-  def deleted(socket, _deleted), do: socket
+    put_draft(socket, %{draft | deleted: deleted})
+  end
 
-  @doc "The block is on its way back, and so is what this editor had in it: it needs no offer."
-  def put_back(%{assigns: %{draft: %{deleted: deleted, kept?: kept?} = draft}} = socket),
-    do: put_draft(socket, %{draft | deleted: if(kept?, do: %{deleted | state: :back})})
+  def deleted(%{assigns: %{draft: draft}} = socket, %{by: by} = block) do
+    deleted = [Map.merge(block, %{name: name(socket, by), state: :here}) | draft.deleted]
+    put_draft(socket, %{draft | deleted: deleted, put_away: draft.put_away -- addresses(block)})
+  end
+
+  defp addresses(%{field: field, uids: uids}), do: for(uid <- uids, do: ["blocks", to_string(field), uid])
+
+  # What the notice of something taken out is about: the block that was deleted last, or,
+  # with the `:offer` of it, what this editor's own draft still has of it
+  defp taken_out(%{deleted: deleted} = draft) do
+    at = fn state -> Enum.find(deleted, &(&1.state == state)) end
+    offer = at.(:back) == nil && Enum.find(draft.offers, &(&1.id == draft.held and is_nil(&1.dismissed_at)))
+
+    cond do
+      block = at.(:here) -> block
+      offer -> Map.put(at.(:saved) || %{text?: true}, :offer, offer.id)
+      true -> nil
+    end
+  end
+
+  @doc "The block `uid` is on its way back, and so is what this editor had in it: it needs no offer."
+  def put_back(%{assigns: %{draft: %{deleted: deleted, kept?: kept?} = draft}} = socket, uid) do
+    {[block], rest} = Enum.split_with(deleted, &(hd(&1.uids) == uid))
+    put_draft(socket, %{draft | deleted: if(kept?, do: [%{block | state: :back}], else: []) ++ rest})
+  end
+
+  @doc """
+  This editor lets go of the block `uid` a colleague has deleted, or of what their own draft
+  has of what somebody took out. It is not asked about again, also when it is on offer first
+  after a save, and nothing else that they can come back to is put away.
+  """
+  def leave_out(%{assigns: %{draft: draft}} = socket, uid) do
+    {answered, deleted} =
+      Enum.split_with(draft.deleted, &if(uid, do: hd(&1.uids) == uid, else: &1.state == :saved))
+
+    own = for %{id: id, edits: edits} <- draft.offers, is_nil(uid), id == draft.held, edit <- edits, do: put_away(edit)
+    put_away = Enum.flat_map(answered, &addresses/1) ++ own ++ draft.put_away
+    socket |> put_draft(%{draft | deleted: deleted, put_away: put_away}) |> refresh()
+  end
 
   # What a colleague took out is on offer once it is saved away, and not while its
   # author's draft has other work too
@@ -450,7 +496,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp offer_kept(%{assigns: %{draft: draft}} = socket, kept?),
     do:
       socket
-      |> put_draft(%{draft | kept?: kept?, deleted: if(draft.deleted[:state] != :back, do: draft.deleted)})
+      |> put_draft(%{draft | kept?: kept?, deleted: Enum.reject(draft.deleted, &(&1.state == :back))})
       |> refresh()
 
   @doc "A part of what was made again from the draft `source` is this session's (`taken/3`)."
@@ -680,7 +726,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     (Enum.map(drafts, &settle_saved(socket, &1, saved?)) ++ Enum.map(copies, &{&1, []}))
     |> Enum.reject(fn {original, _same} -> is_map_key(draft.taken, original.id) end)
     |> Enum.flat_map(fn {original, same} -> DraftOffer.new(socket, original, same) end)
-    |> Enum.map(&asked(&1, mine, draft.put_away))
+    |> Enum.map(&asked(socket, &1, mine, draft.put_away))
     |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
   rescue
     error ->
@@ -695,13 +741,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # The session's own draft is written on in this form. What it goes on having is
   # asked about once here.
-  defp asked(%{id: id, edits: edits} = offer, %{id: id}, put_away) do
-    if Enum.all?(edits, &(put_away(&1) in put_away)),
-      do: %{offer | dismissed_at: offer.dismissed_at || DateTime.utc_now()},
+  defp asked(socket, %{id: id, edits: edits, dismissed_at: nil} = offer, %{id: id}, put_away) do
+    if Enum.all?(edits, &(put_away(&1) in put_away or &1.address in put_away)),
+      do: dismiss_one(socket, offer),
       else: offer
   end
 
-  defp asked(offer, _mine, _put_away), do: offer
+  defp asked(_socket, offer, _mine, _put_away), do: offer
 
   defp put_away(edit), do: {edit.address, :erlang.phash2(edit.value)}
 
@@ -803,7 +849,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def dismiss(%{assigns: %{draft: %{selected: %{over?: true}}}} = socket), do: close(socket)
 
   def dismiss(%{assigns: %{draft: draft}} = socket),
-    do: socket |> put_draft(%{draft | issues: [], unavailable: [], deleted: nil}) |> dismiss_all() |> close() |> refresh()
+    do: socket |> put_draft(%{draft | issues: [], unavailable: []}) |> dismiss_all() |> close() |> refresh()
 
   defp dismiss_all(%{assigns: %{draft: draft}} = socket) do
     offered = offered(draft)

@@ -4,7 +4,10 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
   import Brando.TwoArticleEditors
+
+  alias Brando.EditSession
 
   @notice "[data-testid=draft-notice][data-deleted]"
 
@@ -68,13 +71,106 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert shown_text(c.b, "one") == "<p>Bob writes</p>"
   end
 
-  test "its editor discards it", c do
-    type(c.b, "one", "<p>Bob writes</p>")
-    await(fn -> shown_text(c.a, "one") == "<p>Bob writes</p>" end)
+  # What is discarded is no news when the deletion is saved, nor the next time
+  test "its editor discards it, and is asked no more", c do
+    both_see(c, "one")
     blocks(c.a, event: "delete_block", uid: "one")
     await(fn -> has_element?(c.b, @notice) end)
-    c.b |> element("#{@notice} button", "Discard") |> render_click()
+    # There is nothing of it to see before it is saved away
+    refute has_element?(c.b, "#{@notice} button", "Have a look")
+    discard(c.b)
     refute has_element?(c.b, "[data-testid=draft-notice]")
     refute there?(c.b, "one")
+
+    save(c.a)
+    flush_all()
+    settle(c.b)
+    refute has_element?(c.b, "[data-testid=draft-notice]")
+    assert [%{dismissed_at: %DateTime{}}] = drafts(c.bob)
+
+    for view <- [c.b, c.a], do: kill_live(view)
+    await(fn -> is_nil(EditSession.whereis(EditSession.ref_for(c.article))) end)
+    b = open(c.bob_conn, c.article)
+    settle(b)
+    refute has_element?(b, "[data-testid=draft-notice]")
   end
+
+  test "what they had begun on before is still on offer when they have discarded it", c do
+    type(c.b, "three", "<p>Begun by Bob</p>")
+    flush_all()
+    for view <- [c.b, c.a], do: kill_live(view)
+    await(fn -> is_nil(EditSession.whereis(EditSession.ref_for(c.article))) end)
+    c = %{c | a: open(c.conn, c.article), b: open(c.bob_conn, c.article)}
+    before = "Pick up where you left off"
+    await(fn -> has_element?(c.b, "[data-testid=draft-notice]", before) end)
+
+    for saved? <- [false, true] do
+      uid = if saved?, do: "two", else: "one"
+      both_see(c, uid)
+      blocks(c.a, event: "delete_block", uid: uid)
+      await(fn -> has_element?(c.b, @notice) end)
+
+      if saved? do
+        save(c.a)
+        await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+      end
+
+      discard(c.b)
+      await(fn -> has_element?(c.b, "[data-testid=draft-notice]", before) end)
+    end
+  end
+
+  test "several are told of one by one, and all can come back", c do
+    for uid <- ~w(one two), do: both_see(c, uid)
+    for uid <- ~w(one two), do: blocks(c.a, event: "delete_block", uid: uid)
+    await(fn -> not there?(c.b, "one") and not there?(c.b, "two") end)
+
+    for uid <- ~w(two one) do
+      c.b |> element("#{@notice} button", "Put it back") |> render_click()
+      for view <- [c.b, c.a], do: await(fn -> there?(view, uid) end)
+    end
+
+    refute has_element?(c.b, "[data-testid=draft-notice]")
+    for uid <- ~w(one two), do: assert(shown_text(c.b, uid) == "<p>Bob in #{uid}</p>")
+    assert state(c.article).order == ~w(one two three)
+  end
+
+  test "to have moved it is not to have written in it", c do
+    blocks(c.b, event: "move_block", uid: "one", by: 1)
+    await(fn -> state(c.article).order == ~w(two one three) end)
+    settle(c.a)
+    blocks(c.a, event: "delete_block", uid: "one")
+    await(fn -> not there?(c.b, "one") end)
+    refute has_element?(c.b, @notice)
+  end
+
+  # The session gets both before either page has heard of the other
+  test "it is there, and nobody is told otherwise, when two put it back at once", c do
+    both_see(c, "one")
+    blocks(c.a, event: "delete_block", uid: "one")
+    await(fn -> has_element?(c.b, @notice) end)
+    Brando.endpoint().subscribe("user:#{c.bob.id}")
+
+    session = EditSession.whereis(EditSession.ref_for(c.article))
+    :sys.suspend(session)
+    c.a |> with_target(cid_of(c.a, "#block-field-blocks")) |> render_hook("restore_block", %{})
+    c.b |> element("#{@notice} button", "Put it back") |> render_click()
+    :sys.resume(session)
+
+    for view <- [c.a, c.b] do
+      settle(view)
+      await(fn -> there?(view, "one") and shown_text(view, "one") == "<p>Bob in one</p>" end)
+      refute has_element?(view, "[data-testid=draft-notice], [data-testid=block-bin]")
+    end
+
+    refute_received %Phoenix.Socket.Broadcast{event: "toast"}
+    assert state(c.article).order == ~w(one two three)
+  end
+
+  defp both_see(c, uid) do
+    type(c.b, uid, "<p>Bob in #{uid}</p>")
+    await(fn -> shown_text(c.a, uid) == "<p>Bob in #{uid}</p>" end)
+  end
+
+  defp discard(view), do: view |> element("#{@notice} button", "Discard") |> render_click()
 end

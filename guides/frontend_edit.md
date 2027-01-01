@@ -78,6 +78,7 @@ The sidebar also says:
   script) after the sidebar opened it. It will not save over those changes;
   **Reload** opens the block again with them. What a colleague changes in the
   admin or on the website comes in as they work, and both can save;
+- who deleted the block or the page it has open;
 - that a block belongs to a shared fragment, and how many pages embed it;
 - when a revision of the entry is scheduled to be published, which will
   replace changes made now.

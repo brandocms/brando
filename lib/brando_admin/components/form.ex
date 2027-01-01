@@ -5333,12 +5333,19 @@ defmodule BrandoAdmin.Components.Form do
   # else. TODO: remove in 0.56
   def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
 
-  def handle_event("put_back", _, %{assigns: %{id: id, draft: %{deleted: %{field: field}}}} = socket) do
-    send_update(BlockField, id: "#{id}-blocks-#{field}", event: "put_back")
-    {:noreply, Drafts.put_back(socket)}
+  # What a colleague took out from under this editor's hands (`DraftRecovery`)
+  def handle_event("put_back", %{"uid" => uid}, %{assigns: %{id: id, draft: %{deleted: deleted}}} = socket) do
+    case Enum.find(deleted, &(hd(&1.uids) == uid)) do
+      %{field: field, state: :here} ->
+        send_update(BlockField, id: "#{id}-blocks-#{field}", event: "put_back", uid: uid)
+        {:noreply, Drafts.put_back(socket, uid)}
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
-  def handle_event("put_back", _, socket), do: {:noreply, socket}
+  def handle_event("leave_out", params, socket), do: {:noreply, Drafts.leave_out(socket, params["uid"])}
 
   def handle_event("draft_open", _, socket) do
     case Drafts.offered(socket.assigns.draft) do
@@ -6757,11 +6764,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, :review_guard, nil)
     fence = Blocks.render_fence(new_changeset)
 
-    tell_saving()
-
     {rendered_changeset, render_failures} = render_blocks_for_save(block_map, new_changeset)
-
-    tell_saving()
 
     socket = Translation.put_acknowledged(socket, params)
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
@@ -7613,15 +7616,14 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # The box goes away a moment after it is last told (`progressPopup`, assets/src/Toast)
-  defp tell_saving, do: send(self(), {:progress_popup, gettext("Saving…")})
-
   defp collect_for_save(socket) do
     socket = if SharedText.joined?(socket), do: socket, else: join_text(socket)
     socket = collect_review_guard(socket)
     tell_transformers(socket, event: "saving")
     socket = EntryRows.use_rows(socket, for({name, _, _} <- socket.assigns.form_blueprint.transformers, do: name))
-    tell_saving()
+    # Told before the blocks have answered, and so before the save. The box goes away by itself
+    # (`progressPopup`, assets/src/Toast).
+    send(self(), {:progress_popup, gettext("Saving…")})
 
     socket =
       socket

@@ -52,7 +52,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
       <.typed_over :if={@state && !@state.open? && @state[:notice]} notice={@state.notice} target={@target} />
 
-      <.notice :if={@state && !@state.open?} state={@state} offer={offer(@state)} target={@target} />
+      <.taken_out :if={@state && !@state.open? && @state[:taken_out]} out={@state.taken_out} target={@target} />
+
+      <.notice :if={@state && !over?(@state) && !@state.open?} state={@state} offer={offer(@state)} target={@target} />
 
       <div :if={@state && @state.open?} class="draft-recovery-panel" data-testid="draft-panel">
         <header class="draft-panel-header">
@@ -303,30 +305,23 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   end
 
   # A notice that comes while its editor works stands over the page, under the form's bar
-  defp over?(state), do: state != nil and not state.open? and (state[:notice] != nil or taken_out?(state))
+  defp over?(state), do: state != nil and not state.open? and (state[:notice] || state[:taken_out]) != nil
 
-  defp taken_out?(%{deleted: %{state: :here}}), do: true
-  defp taken_out?(%{deleted: %{state: :back}}), do: false
-  defp taken_out?(state), do: state[:kept?] == true and offer(state) != nil
-
-  # The latest that its editor hasn't put away
-  defp offer(state), do: Enum.find(state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?]))
+  # The latest that its editor hasn't put away. What this form's own draft has on offer is
+  # what somebody took out (`taken_out/1`).
+  defp offer(state), do: Enum.find(state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?] and &1.id != state[:held]))
 
   attr :state, :map, required: true
   attr :offer, :map, required: true
   attr :target, :any, required: true
 
-  # It is on its way back
-  defp notice(%{state: %{deleted: %{state: :back}}} = assigns), do: ~H""
-
-  defp notice(%{state: %{deleted: %{state: :here}}} = assigns), do: taken_out(assigns)
-  defp notice(%{state: %{kept?: true}, offer: %{}} = assigns), do: taken_out(assigns)
   defp notice(%{offer: nil} = assigns), do: ~H""
 
   # From last time. What was begun on of a new entry has nothing to be compared with, and
   # can go right in.
   defp notice(assigns) do
-    assigns = assign(assigns, :one?, length(Enum.filter(assigns.state.offers, &is_nil(&1.dismissed_at))) == 1)
+    one? = match?([_], Enum.filter(assigns.state.offers, &is_nil(&1.dismissed_at)))
+    assigns = assign(assigns, :go_on?, one? and assigns.state[:new_type] != nil and !assigns.offer.review_only?)
 
     ~H"""
     <div class="draft-recovery-notice" data-testid="draft-notice">
@@ -343,7 +338,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       </div>
       <div class="draft-actions">
         <button
-          :if={@state[:new_type] && @one?}
+          :if={@go_on?}
           type="button"
           class="btn btn--primary"
           phx-click="draft_restore"
@@ -352,16 +347,19 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         >
           {pgettext("offer of unsaved work", "Continue")}
         </button>
-        <.look_at target={@target} class={if @state[:new_type] && @one?, do: "btn", else: "btn btn--primary"}>
+        <button type="button" class={["btn", !@go_on? && "btn--primary"]} phx-click="draft_open" phx-target={@target}>
           {gettext("Have a look")}
-        </.look_at>
-        <.let_go target={@target}>
-          {if @state[:new_type], do: gettext("Start over"), else: gettext("Continue without")}
-        </.let_go>
+        </button>
+        <button type="button" class="btn" phx-click="draft_dismiss" phx-target={@target}>
+          {if @state[:new_type], do: gettext("Start over"), else: gettext("Continue without it")}
+        </button>
       </div>
     </div>
     """
   end
+
+  attr :out, :map, required: true
+  attr :target, :any, required: true
 
   # What a colleague has done to what this editor was writing in: who did it, and then what
   # there is to do
@@ -371,57 +369,56 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       class="draft-recovery-notice draft-typed-over"
       role="status"
       data-testid="draft-notice"
-      data-deleted={@state.deleted != nil}
+      data-deleted={@out[:uids] != nil}
     >
       <div class="draft-notice-content">
         <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="users" class="draft-icon" /></span>
         <div>
-          <h2>{taken_out_by(@state.deleted)}</h2>
-          <p :if={is_nil(@state.deleted) or @state.deleted.text?}>{gettext("Your text is kept.")}</p>
+          <h2>{taken_out_by(@out)}</h2>
+          <p :if={@out.text?}>{gettext("Your text is kept.")}</p>
         </div>
       </div>
       <div class="draft-actions">
         <button
-          :if={@state.deleted && @state.deleted.state == :here}
+          :if={@out[:state] == :here}
           type="button"
           class="btn btn--primary"
           phx-click="put_back"
+          phx-value-uid={hd(@out.uids)}
           phx-target={@target}
         >
           {gettext("Put it back")}
         </button>
-        <.look_at :if={@offer} target={@target} class="btn">{gettext("Have a look")}</.look_at>
-        <.let_go target={@target}>{gettext("Discard")}</.let_go>
+        <button
+          :if={@out[:offer]}
+          type="button"
+          class="btn btn--primary"
+          phx-click="draft_review"
+          phx-value-id={@out.offer}
+          phx-target={@target}
+        >
+          {gettext("Have a look")}
+        </button>
+        <button
+          type="button"
+          class="btn"
+          phx-click="leave_out"
+          phx-value-uid={@out[:state] == :here && hd(@out.uids)}
+          phx-target={@target}
+        >
+          {gettext("Discard")}
+        </button>
       </div>
     </div>
     """
   end
 
-  defp taken_out_by(nil), do: gettext("Somebody else took out what you were writing in")
   defp taken_out_by(%{name: nil}), do: gettext("The block you were writing in was deleted")
   defp taken_out_by(%{name: name}), do: gettext("%{name} deleted the block you were writing in", name: name)
+  defp taken_out_by(_rows), do: gettext("Somebody else took out what you were writing in")
 
   defp begun(type, nil), do: gettext("You’ve started a new %{type}", type: type)
   defp begun(type, title), do: gettext("You’ve started a new %{type}: “%{title}”", type: type, title: title)
-
-  attr :target, :any, required: true
-  attr :class, :string, default: "btn btn--primary"
-  slot :inner_block, required: true
-
-  defp look_at(assigns) do
-    ~H"""
-    <button type="button" class={@class} phx-click="draft_open" phx-target={@target}>{render_slot(@inner_block)}</button>
-    """
-  end
-
-  attr :target, :any, required: true
-  slot :inner_block, required: true
-
-  defp let_go(assigns) do
-    ~H"""
-    <button type="button" class="btn" phx-click="draft_dismiss" phx-target={@target}>{render_slot(@inner_block)}</button>
-    """
-  end
 
   attr :notice, :map, required: true
   attr :target, :any, required: true

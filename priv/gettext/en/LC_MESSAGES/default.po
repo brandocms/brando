@@ -1108,6 +1108,11 @@ msgstr ""
 
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
+msgid "%{name} deleted this block."
+msgstr ""
+
+#: lib/brando_admin/live/frontend_edit/editor_live.ex
+#, elixir-autogen, elixir-format
 msgid "%{name} deleted this page."
 msgstr ""
 
@@ -6376,7 +6381,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
-msgid "Continue without"
+msgid "Continue without it"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -27639,6 +27644,7 @@ msgid "Your recovery codes stop working too. Enter your password or a code from 
 msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
+#: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your text is kept."
 msgstr ""

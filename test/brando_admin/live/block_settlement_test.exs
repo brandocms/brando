@@ -443,7 +443,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert length(stored(c.article)) == if(unquote(saved?), do: 2, else: 3)
 
       a = open(c.conn, c.article)
-      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
       assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
 
@@ -468,7 +468,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     flush_all()
 
     a = open(c.conn, c.article)
-    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
     assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
     assert a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
 
@@ -514,7 +514,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     ended(c, [c.a, c.b])
 
     a = open(c.conn, c.article)
-    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
     a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
     await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
     assert shown_text(a, uid) == "<p>Written by Ann</p>"
@@ -544,7 +544,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       refute has_element?(a, "#entry_block_form-#{uid}")
 
       # It is there when she asks for it
-      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
       a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
       await(fn -> has_element?(a, "#entry_block_form-#{uid}") end)
       assert shown_text(a, uid) == "<p>Written by Ann</p>"
@@ -562,7 +562,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       flush_all()
 
       a = open(c.conn, c.article)
-      a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
       a |> element("[data-testid=draft-panel] button[phx-click=#{unquote(answer)}]") |> render_click()
       settle(a)
       type(a, "one", "<p>Since then</p>")
@@ -571,7 +571,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
       ended(c, [a, c.b])
 
       again = open(c.conn, c.article)
-      again |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      again |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
       assert again |> element("[data-testid=draft-panel]") |> render() =~ "Since then"
     end
   end
@@ -608,7 +608,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
 
     defp offered(view) do
-      view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      view |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
       view |> element("[data-testid=draft-panel]") |> render()
     end
 
@@ -704,7 +704,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
         assert has_element?(c.a, "[data-testid=draft-notice]") == (unquote(what) == :block)
 
         save(c.b)
-        await(fn -> has_element?(c.a, "[data-testid=draft-notice] button[phx-click=draft_open]") end)
+        await(fn -> has_element?(c.a, "[data-testid=draft-notice] button", "Have a look") end)
         refute has_element?(c.a, put_back)
 
         told =
@@ -721,7 +721,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
         await(fn -> not has_element?(c.a, "[data-testid=draft-notice], [data-testid=draft-panel]") end)
         save(c.a)
         await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
-        c.a |> element("[data-testid=draft-notice] button[phx-click=draft_dismiss]") |> render_click()
+        c.a |> element("[data-testid=draft-notice] button", "Discard") |> render_click()
         type(c.a, "one", "<p>One, on</p>")
         save(c.a)
         flush_all()
