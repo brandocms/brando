@@ -6,6 +6,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   import BrandoAdmin.Utils, only: [send_to_ref: 2]
   alias Brando.Content.Blocks
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Block.GalleryPictures
+  alias BrandoAdmin.Components.Form.Block.PostedList
   alias BrandoAdmin.Components.Form.Block.TableRows
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -853,9 +855,65 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   defp settle_rows(params, target, socket) do
+    block = block_changeset(socket)
+    {params, target} = params |> keep_unseen(socket) |> settle_selection(target, block) |> settle_galleries(target, block)
+    TableRows.settle(params, target, block)
+  end
+
+  defp settle_galleries(%{"refs" => %{} = posted} = params, target, block) do
+    refs = block |> Changeset.apply_changes() |> Map.get(:refs) |> loaded() |> Enum.with_index()
+
+    for {key, %{"gallery" => _} = ref_params} <- posted,
+        {ref, _index} <- [Enum.find(refs, fn {ref, index} -> posted_ref?({key, ref_params}, ref, index) end)],
+        reduce: {params, target} do
+      {params, target} ->
+        {above, in_ref} =
+          case Enum.split_while(List.wrap(target), &(&1 != "refs")) do
+            {above, ["refs", ^key | in_ref]} -> {above ++ ["refs", key], in_ref}
+            _ -> {target, nil}
+          end
+
+        {ref_params, in_ref} = GalleryPictures.settle(ref_params, in_ref, ref)
+        {put_in(params, ["refs", key], ref_params), if(in_ref, do: above ++ in_ref, else: above)}
+    end
+  end
+
+  defp settle_galleries(params, target, _block), do: {params, target}
+
+  # The entries of a selection, as a table's rows (`TableRows.settle/3`)
+  defp settle_selection(%{"drop_block_identifier_ids" => drop} = params, target, block) do
+    there =
+      for %{action: action} = row when action != :replace <- get_assoc_list(block, :block_identifiers) do
+        row = Map.new([:id, :identifier_id], &{"#{&1}", Changeset.get_field(row, &1)})
+        {"#{row["identifier_id"]}", row}
+      end
+
+    now = Enum.map(there, &elem(&1, 0))
+    shown = for {index, row} <- PostedList.rows(params, "block_identifiers"), do: {index, "#{row["identifier_id"]}"}
+    order = PostedList.order(shown, params["sort_block_identifier_ids"], drop, now)
+    there = Map.new(there)
+    rows = for {name, index} <- Enum.with_index(order), into: %{}, do: {"#{index}", there[name]}
+    params = if Enum.map(shown, &elem(&1, 1)) == now, do: params, else: keep_metas(params, target, block)
+
     params
-    |> keep_unseen(socket)
-    |> TableRows.settle(target, block_changeset(socket))
+    |> Map.drop(~w(drop_block_identifier_ids sort_block_identifier_ids))
+    |> Map.put("block_identifiers", rows)
+  end
+
+  defp settle_selection(params, _target, _block), do: params
+
+  # Each entry has its metas posted with it. Those of one the page hasn't seen stay, and
+  # none come back for one that is gone.
+  defp keep_metas(params, target, block) do
+    metas = Changeset.get_field(block, :identifier_metas) || %{}
+
+    set =
+      with [_ | _] <- target,
+           [_, entry | _] <- Enum.drop_while(target, &(&1 != "identifier_metas")),
+           do: [entry],
+           else: (_ -> [])
+
+    Map.update(params, "identifier_metas", metas, &Map.merge(metas, Map.take(&1, set ++ Map.keys(metas))))
   end
 
   # A variable that was added after the browser drew the form isn't in what it
@@ -1051,7 +1109,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         do: ref |> unposted_fields(params) |> Map.merge(params) |> Map.put("id", ref.id && to_string(ref.id)),
         else: params
 
-    restore_gallery(params, ref.gallery)
+    # The id a save has given its gallery since
+    if is_map(params["gallery"]) and blank?(params["gallery"]["id"]) and match?(%{gallery: %{id: id}} when id != nil, ref),
+      do: params |> put_in(["gallery", "id"], to_string(ref.gallery.id)) |> Map.delete("gallery_id"),
+      else: params
   end
 
   # Its content is posted whole, or not at all
@@ -1066,29 +1127,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     key = to_string(index)
     if is_map_key(posted, key), do: unused_index(posted, index + 1), else: key
   end
-
-  # Nor does the page post an unsaved gallery object's own settings, or the ids a
-  # save has given a gallery since
-  defp restore_gallery(%{"gallery" => %{"gallery_objects" => %{} = posted}} = params, %{gallery_objects: held} = gallery)
-       when is_list(held) do
-    objects =
-      for {object, index} <- Enum.with_index(held),
-          row = posted[to_string(index)],
-          is_map(row) and Enum.all?([:image_id, :video_id], &(row[to_string(&1)] == to_string(Map.get(object, &1)))),
-          into: %{},
-          do: {to_string(index), restore_object(row, object)}
-
-    params = put_in(params, ["gallery", "gallery_objects"], Map.merge(posted, objects))
-
-    if gallery.id && blank?(params["gallery"]["id"]),
-      do: params |> put_in(["gallery", "id"], to_string(gallery.id)) |> Map.delete("gallery_id"),
-      else: params
-  end
-
-  defp restore_gallery(params, _gallery), do: params
-
-  defp restore_object(row, %{id: nil, config: config}), do: Map.put_new(row, "config", config)
-  defp restore_object(row, %{id: id}), do: if(blank?(row["id"]), do: Map.put(row, "id", to_string(id)), else: row)
 
   defp blank?(value), do: value in [nil, ""]
 

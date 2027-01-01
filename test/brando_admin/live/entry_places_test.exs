@@ -140,8 +140,6 @@ defmodule BrandoAdmin.EntryPlacesTest do
     defp change(%{change: :add} = c, view, place), do: add(c, view, place, "new")
     defp change(%{change: :take_out}, view, place), do: take_out(view, place, 0)
 
-    # Known: a gallery in a block takes the pictures an event has for all there are, in
-    # their order. A table goes by `Block.TableRows`.
     test "takes out or drags the thing it was, and leaves the change", c do
       {a, b} = views = editors(c)
 
@@ -150,7 +148,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         late(views, place, fn -> take_out(a, place, 1) end, &move(b, place, 1, 0, &1))
       end
 
-      agree([a, b], but(everywhere(["three"]), %{block_picture: ["three", "two"]}))
+      agree([a, b], everywhere(["three"]))
     end
 
     # What `b` does with the page as it was before `change`
@@ -215,17 +213,15 @@ defmodule BrandoAdmin.EntryPlacesTest do
         if c.saved, do: save(b)
         ended(c, [b])
 
-        # Known: a title is saved for the picture that is gone, and nobody is told. The
-        # next change in the block takes it out of there.
-        assert not_kept(c, :ann, by("Ann")) == if(c.saved, do: [:block_picture], else: [])
-        if c.saved, do: assert(titles_of_nothing(c) == ["block_picture by Ann"])
+        assert not_kept(c, :ann, by("Ann")) == []
+        assert titles_of_nothing(c) == []
         a = restore(open(c, :ann))
 
         if c.saved,
           do: agree([a], everywhere(["one", "three"])),
           else: agree([a], everywhere(["one", by("Ann"), "three"]))
 
-        assert not_kept(c, :ann, by("Ann")) == if(c.saved, do: [:block_picture], else: [])
+        assert not_kept(c, :ann, by("Ann")) == []
       end
 
       # A colleague's row takes nothing of theirs along
@@ -239,8 +235,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         for place <- lists(), do: take_out(a, place, 3)
         if c.saved, do: save(a)
         ended(c, [a])
-        # Known: as above
-        assert not_kept(c, :bob, by("Bob")) == if(c.saved, do: [:block_picture], else: [])
+        assert not_kept(c, :bob, by("Bob")) == []
         assert not_kept(c, :ann, by("Bob")) == lists()
       end
     end
@@ -366,8 +361,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
   # The next session goes on from the drafts of the one that died, and hears what its
   # editors had done since.
   #
-  # Known: a block that its editor had put in and takes out is offered. A title is still
-  # saved for a picture that is gone, as above.
+  # Known: a block that its editor had put in and takes out is offered
   test "what an editor takes back as the session dies is not offered again", c do
     a = open(c, :ann)
     for place <- lists(), do: type(a, place, 0, by("Ann", place))
@@ -391,7 +385,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
           edit <- draft.edits,
           do: Enum.take(edit.address, 2) ++ [is_map_key(edit.value, "inserted")]
 
-    assert Enum.sort(known) == [["blocks", "blocks", false], ["blocks", "blocks", true]]
+    assert known == [["blocks", "blocks", true]]
   end
 
   describe "what an editor's offered work puts back" do

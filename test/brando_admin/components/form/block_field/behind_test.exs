@@ -31,7 +31,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.BehindTest do
 
     now = List.last(shown)
     behind = noted(shown)
-    assert Behind.catch_up(hd(shown), now, behind, nil) == now
+    caught_up = Behind.catch_up(hd(shown), now, behind, nil)
+    assert Enum.sort_by(caught_up["table_rows"], & &1["id"]) == Enum.sort_by(now["table_rows"], & &1["id"])
 
     {_prints, inside} = Behind.note(behind, now, block([row("b", "b", 2)]))
     assert {_orders, rows} = inside["table_rows"]
@@ -53,14 +54,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.BehindTest do
     assert Behind.catch_up(removed, now, behind, ["drop_table_row_ids"]) == removed
   end
 
-  # Dragged and dragged back: the page shows an order it had before
-  test "takes a former order for the page's unless the event is about it" do
-    [one, two] = for names <- [~w(a b), ~w(b a)], do: block(Enum.map(names, &row(&1, &1)))
+  # A table's rows come as they are in the form (`Block.PostedList`). The parameters of an
+  # HTML block can't: a page that is behind shows what was there before.
+  test "takes a former order of rows without a lasting name for the page's unless the event is about it" do
+    [one, two] = for keys <- [~w(a b), ~w(b a)], do: %{"params" => for(key <- keys, do: %{"key" => key, "label" => key})}
     behind = noted([one, two])
-    typed = put_in(one, ["table_rows", Access.at(0), "vars", Access.at(0), "value"], "typed")
+    typed = put_in(one, ["params", Access.at(0), "label"], "typed")
+    labels = fn %{"params" => params} -> for %{"key" => key, "label" => label} <- params, do: {key, label} end
 
-    assert texts(Behind.catch_up(typed, two, behind, ~w(table_rows 0 vars 0 value))) == [{"b", "b"}, {"a", "typed"}]
-    assert texts(Behind.catch_up(typed, two, behind, ["sort_table_row_ids"])) == [{"a", "typed"}, {"b", "b"}]
+    assert labels.(Behind.catch_up(typed, two, behind, ~w(params 0 label))) == [{"b", "b"}, {"a", "typed"}]
+    assert labels.(Behind.catch_up(typed, two, behind, ["sort_param_ids"])) == [{"a", "typed"}, {"b", "b"}]
   end
 
   # A parameter of an HTML block has no name but the one that is typed in it
@@ -71,24 +74,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.BehindTest do
     assert Behind.catch_up(one, two, behind, ~w(description)) == two
   end
 
-  # The texts of an image's uses are numbered by the order of the pictures
-  test "takes the numbers of a gallery's texts with the order that its editor gives it, and nothing else of them" do
-    gallery = fn numbers ->
-      texts = for {uid, number, title} <- numbers, do: %{"uid" => uid, "placement" => number, "title" => title}
-      %{"refs" => [%{"uid" => "r", "data" => %{"data" => %{"gallery_object_overrides" => texts}}}]}
-    end
-
+  # A former one too: it follows from the order of the pictures, and no input says it
+  test "takes the number that the form has given a gallery's text" do
     [one, two] =
-      for {numbers, title} <- [{[0, 1], "old"}, {[1, 0], "new"}],
-          do: gallery.(Enum.zip(~w(a b), numbers) |> Enum.map(&Tuple.insert_at(&1, 2, title)))
+      for {number, title} <- [{0, "old"}, {1, "new"}],
+          do: %{"gallery_object_overrides" => [%{"uid" => "a", "placement" => number, "title" => title}]}
 
     behind = noted([one, two])
-    numbered = gallery.([{"a", 0, "new"}, {"b", 1, "new"}])
-
-    for named <- ~w(sort_gallery_object_ids drop_gallery_object_ids),
-        do: assert(Behind.catch_up(one, two, behind, ["refs", "0", "gallery", named]) == numbered)
-
-    assert Behind.catch_up(one, two, behind, ~w(refs 0 description)) == two
+    assert [%{"placement" => 0, "title" => "new"}] = Behind.catch_up(one, two, behind, nil)["gallery_object_overrides"]
   end
 
   test "takes an event in one input for the editor's, in a list that has no names too" do

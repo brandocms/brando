@@ -20,6 +20,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   What is kept is a print of each value, by the names of the rows (`Ops.identity/2`). It is the
   latest 100 for each input: a page that is further behind has what it shows taken for
   an edit. The prints of a row go when the row does, and a block's with its form.
+
+  The rows of a block's own lists, a gallery's pictures and its captions come here as if
+  the page had seen the ones there are (`Block.PostedList`): which row is which is told by
+  a name that lasts. The order that is kept here (`{:order, names}`) is for the rows that
+  have none but what is typed in them, such as the parameters of an HTML block: a page
+  that is behind in one's key shows a row that was never there.
   """
 
   alias BrandoAdmin.Components.Form.BlockField.Ops
@@ -27,7 +33,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   @kept 100
   @metas "identifier_metas"
   @none {[], %{}}
-  @orders_gallery ~w(sort_gallery_object_ids drop_gallery_object_ids)
+  @settled ~w(refs vars table_rows block_identifiers gallery_objects gallery_object_overrides)
 
   @typedoc "The prints of a value, the newest first, and what is kept for the values in it"
   @type t :: {[term()], %{optional(term()) => t()}}
@@ -48,7 +54,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
         {prints, note_parts(inside, before, now, Map.keys(Map.merge(before, now)), at)}
 
       {{:rows, had, before}, {:rows, has, now}} ->
-        prints = if had == has, do: prints, else: remember(prints, {:order, had})
+        prints = if had == has or at in @settled, do: prints, else: remember(prints, {:order, had})
         {prints, inside |> Map.take(has) |> note_parts(before, now, had -- (had -- has), :rows)}
 
       _ ->
@@ -87,15 +93,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   defp caught_up(now, before, {prints, inside}, target, at) do
     case {parts(now, at), parts(before, at)} do
       {{:map, posted}, {:map, known}} ->
-        {:ok, now |> elem(1) |> caught_up_map({posted, known}, inside, target, at) |> follow_selection(posted, known)}
+        {:ok, caught_up_map(elem(now, 1), {posted, known}, inside, target, at)}
 
       {{:rows, has, _}, {:rows, had, known}} ->
-        rows = caught_up_rows(Enum.zip(has, elem(now, 1)), known, inside, target)
-        behind? = has != had and not orders?(target, has) and print({:order, has}) in prints
-        {:ok, if(behind?, do: in_place(rows, had, known), else: Enum.map(rows, &elem(&1, 1)))}
+        rows = has |> Enum.zip(elem(now, 1)) |> caught_up_rows(known, inside, target) |> Map.new()
+        {:ok, for(name <- in_order(has, had, prints, target), do: rows[name] || known[name])}
 
       _ ->
-        if target in [nil, :placed] and print(value(now, at)) in prints, do: before, else: now
+        if target == nil and print(value(now, at)) in prints, do: before, else: now
     end
   end
 
@@ -116,34 +121,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
     end
   end
 
+  # The rows there are, when the page has the ones there were
+  defp in_order(has, had, prints, target),
+    do: if(print({:order, has}) in prints and not orders?(target, has), do: had, else: has)
+
   # Whether the event is about the rows there are: it moves them, takes some out, or names
   # the input that has a row's name
   defp orders?(target, _names) when target in [:moved, []], do: true
   defp orders?([_row, input], names), do: List.keymember?(names, input, 0)
   defp orders?(_target, _names), do: false
-
-  # The rows there are, with what the page has in them
-  defp in_place(rows, names, known) do
-    rows = Map.new(rows)
-
-    for name <- names do
-      case {rows[name], known[name]} do
-        {nil, row} -> row
-        {row, %{"sequence" => sequence}} -> Map.put(row, "sequence", sequence)
-        {row, _known} -> row
-      end
-    end
-  end
-
-  # An entry's metas are posted with it. Those of one the page didn't have are not gone,
-  # and those of one that was taken out are.
-  defp follow_selection(%{"block_identifiers" => selection} = block, posted, %{@metas => there})
-       when selection != :erlang.map_get("block_identifiers", posted) do
-    metas = block[@metas] || %{}
-    Map.put(block, @metas, there && Map.new(there, fn {entry, values} -> {entry, Map.get(metas, entry, values)} end))
-  end
-
-  defp follow_selection(block, _posted, _known), do: block
 
   # `at` is the key a value is under, or `:row`. A row's number says what its place does.
   defp parts({:ok, %{} = map}, at) when not is_struct(map),
@@ -161,19 +147,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   defp within(_at, name), do: name
 
   # What the cast of the named input makes of another is its editor's too: a link that is
-  # switched to a URL lets go of its entry (`Brando.Content.Block`), the caption of a
-  # picture says whether it is used, and which use of an image it is of goes by the order
-  # of the pictures (`GalleryObjectOverride`).
+  # switched to a URL lets go of its entry (`Brando.Content.Block`), and the caption of a
+  # picture says whether it is used. Which use of an image it is of is the form's to say.
   defp made?("identifier_id", ["link_type" | _], %{"link_type" => type}), do: to_string(type) == "url"
   defp made?("use_default_" <> field, [named | _], _posted), do: named == field
-  defp made?("placement", :placed, _posted), do: true
+  defp made?("placement", _target, _posted), do: true
   defp made?(_name, _target, _posted), do: false
 
   # What is left of the way to the input the event names, once in `name`. The inputs that
-  # move the rows of a list and take them out are beside it, and a gallery's captions too.
+  # move the rows of a list and take them out are beside it.
   defp step([name | rest], name), do: rest
-  defp step(["gallery", input], "data") when input in @orders_gallery, do: :placed
-  defp step(:placed, _name), do: :placed
 
   defp step([input | _rest], name) when is_binary(name) do
     row = String.trim_trailing(name, "s")

@@ -987,44 +987,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert saved_metas(c.work) == %{@one => %{"rendered_at" => "new", "rendered_html" => "new"}}
     end
 
-    # B adds an entry to the selection and fills a value for it, or takes one out. A's
-    # next event comes from the form A had before.
-    test "the values of an entry come and go with it in another editor's selection", c do
-      [intro | _] = put_metas(c.work, nil)
-
-      form = fn entries, metas ->
-        chosen = for {_, id} <- entries, do: %Brando.Content.BlockIdentifier{identifier_id: id}
-
-        block = %{
-          intro.block
-          | block_identifiers: chosen,
-            identifier_metas: Map.take(metas, Enum.map(entries, &elem(&1, 0)))
-        }
-
-        Changeset.change(%{intro | block: block})
-      end
-
-      [first, second] = [{@one, 1}, {@two, 2}]
-      by_a = put_in(@metas, [@one, "day"], "by A")
-
-      for {shown, now} <- [{[first], [first, second]}, {[first, second], [first]}] do
-        behind = Ops.note_behind(nil, form.(shown, @metas), form.(now, @metas))
-
-        assert {:behind, {:set_field, _, [_, {:merge, _}, @one, "day"], "by A", nil}, _now} =
-                 Ops.field_op(form.(now, @metas), form.(shown, by_a), "b", behind, ["entry_block", "block", "description"])
-
-        # The editor takes it out themselves
-        assert {:ok, {:set_fields, _, [_, _], nil}} =
-                 Ops.field_op(
-                   form.([first, second], @metas),
-                   form.([first], @metas),
-                   "b",
-                   behind,
-                   ~w(entry_block block drop_block_identifier_ids)
-                 )
-      end
-    end
-
     # A recovery copy, a revision's working copy, or a form that cannot be
     # compared sends the block whole: its metas replace the stored ones, and
     # a value changed after it is set in them.

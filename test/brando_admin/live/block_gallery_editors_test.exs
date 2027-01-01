@@ -359,10 +359,9 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     for view <- [a, b], do: await(fn -> shown(view, c) == [b: "1", c: ""] end)
   end
 
-  # Known: what the page posts is stored. An entry's gallery takes no word for it
-  # (`BrandoAdmin.GalleryPlacementsTest`).
+  # As in an entry's gallery (`BrandoAdmin.GalleryPlacementsTest`)
   @tag album: "ab"
-  test "who put a picture in is what the browser says", c do
+  test "who put a picture in is not the browser's to say", c do
     {a, _b} = editors(c)
     other = Factory.insert(:random_user)
     path = ~w(gallery_objects 0 creator_id)
@@ -370,7 +369,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     submit(a)
     assert_redirect(a)
     [%{block: %{refs: [%{gallery: %{gallery_objects: objects}}]}}] = EditSession.saved_rows(Page, c.page.id).blocks
-    assert Enum.map(objects, & &1.creator_id) == [other.id, c.current_user.id]
+    assert Enum.map(objects, & &1.creator_id) == [c.current_user.id, c.current_user.id]
   end
 
   # Whoever has the page open and does nothing

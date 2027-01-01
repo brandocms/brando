@@ -23,6 +23,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     datasources do
       datasource :pages do
         type :selection
+        meta :note, :text, label: "Note"
         list fn _, language, _ -> Brando.Content.list_identifiers([Brando.Pages.Page], %{language: language}) end
         get fn identifiers -> {:ok, Enum.map(identifiers, &Brando.Repo.get!(Brando.Pages.Page, &1.entry_id))} end
       end
@@ -379,6 +380,72 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     save(b)
     assert saved_picks(page) == [one.id]
   end
+
+  # Its page has the entries and their notes as they were
+  test "who drags an entry of a selection, or takes one out, leaves what a colleague did to the others", c do
+    page = Factory.insert(:page, creator: c.user, title: "Multiuser Drag", uri: "multiuser-drag")
+    [one, two, three, four, five] = for n <- 1..5, do: identifier!(c.user, "Entry #{n}")
+
+    module =
+      Fixtures.module!(c.user, "Entries", "{% for e in entries %}{{ e.title }}{% endfor %}",
+        datasource: true,
+        datasource_module: inspect(Datasources),
+        datasource_type: :selection,
+        datasource_query: "pages"
+      )
+
+    %{uid: uid} = insert_row!(c, page, module, nil)
+    [a, b] = views = for conn <- [c.conn, c.other_conn], do: open(conn, page)
+    # With the picker open, which has the entries
+    for view <- views,
+        do:
+          view
+          |> with_target(cid_of(view, "#entry_block_form-#{uid}"))
+          |> render_click("assign_available_identifiers", %{})
+
+    for entry <- [one, two, three, four], do: pick(a, uid, entry)
+    shows = fn entries -> for view <- views, do: await(fn -> picked(view, uid) == Enum.map(entries, & &1.id) end) end
+    shows.([one, two, three, four])
+
+    html = render(b)
+    drop_entry(a, uid, 1)
+    pick(a, uid, five)
+    set(a, uid, note(five), "Of five")
+    shows.([one, three, four, five])
+    # four before all that the page has
+    post(b, html, uid, ~w(entry_block block sort_block_identifier_ids), ~w(3 0 1 2))
+    shows.([four, five, one, three])
+
+    html = render(b)
+    a |> element("#entry_block_form-#{uid}") |> render_change(dragged(a, uid, ~w(3 2 1 0)))
+    shows.([three, one, five, four])
+    post(b, html, uid, ~w(entry_block block drop_block_identifier_ids), ["", "2"])
+    shows.([three, five, four])
+
+    html = render(b)
+    drop_entry(a, uid, 2)
+    shows.([three, five])
+    post(b, html, uid, note(three), "Of three")
+    shows.([three, five])
+
+    save(b)
+    assert saved_picks(page) == [three.id, five.id]
+    [%{block: %{identifier_metas: metas}}] = rows(page)
+    notes = for entry <- [two, three, five], do: get_in(metas, [List.last(Enum.drop(note(entry), -1)), "note"])
+    assert notes == [nil, "Of three", "Of five"]
+  end
+
+  defp note(entry), do: ["entry_block", "block", "identifier_metas", "#{inspect(Page)}_#{entry.entry_id}", "note"]
+  defp dragged(view, uid, order), do: posted(render(view), uid, ~w(entry_block block sort_block_identifier_ids), order)
+
+  defp drop_entry(view, uid, index),
+    do: post(view, render(view), uid, ~w(entry_block block drop_block_identifier_ids), ["", "#{index}"])
+
+  defp post(view, html, uid, path, value),
+    do: view |> element("#entry_block_form-#{uid}") |> render_change(posted(html, uid, path, value))
+
+  defp posted(html, uid, path, value),
+    do: html |> form_params("#entry_block_form-#{uid}") |> put_in(path, value) |> Map.put("_target", path)
 
   defp identifier!(user, title) do
     uri = "entry-#{System.unique_integer([:positive])}"
