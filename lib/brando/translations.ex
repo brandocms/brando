@@ -1553,7 +1553,7 @@ defmodule Brando.Translations do
           )
 
         result = %{result | payload: keep_new_uids(result.payload, previous, member)}
-        result = Map.put(result, :unseen, unseen(previous, fn -> rows_by_path(target, schema, uids) end))
+        result = Map.put(result, :unseen, unseen(previous, fn -> rows_by_path(result.payload, schema, uids) end))
         record_pending(member, result, previous, generation, schema)
 
         member
@@ -1571,8 +1571,9 @@ defmodule Brando.Translations do
     end
   end
 
-  # The shared values and links the translation has by now, that nobody has gone through: a
-  # save stored them that came before its editor saw them
+  # The shared values and links that the new version has as the one before, and that nobody has
+  # gone through. What the translation hasn't yet is found again. The rest is in it by now: a
+  # save stored it before its editor saw it
   defp unseen(nil, _rows), do: []
 
   defp unseen(%PendingVersion{work_items: items}, rows) do
@@ -1949,9 +1950,11 @@ defmodule Brando.Translations do
         # exists. But for those the translation has by now (`unseen/2`).
         %PendingVersion{work_items: items} ->
           for item <- items,
-              item.kind in [:review, :translate] or item in Map.get(result, :unseen, []),
               is_nil(item.resolved_at),
-              MapSet.member?(result.paths, item.path),
+              if(item.kind in [:review, :translate],
+                do: MapSet.member?(result.paths, item.path),
+                else: item in Map.get(result, :unseen, [])
+              ),
               not MapSet.member?(new_paths, item.path),
               do: Map.take(item, @item_fields)
       end

@@ -157,6 +157,22 @@ defmodule Brando.Translations.TextLinksTest do
       assert pending(target) == nil
     end
 
+    test "that a save stored before its editor saw it stays on the list while the text has it", c do
+      en_id = english_version(c.other, "/en/other", c)
+      %{source: source, path: path} = source_with("<p>Les #{link(c.other_id, "/no/annen", "mer")}</p>", c)
+      target = translated(c, source, "<p>Read #{link(c.other_id, "/no/annen")}</p>")
+      sync(source)
+      set_text(hd(load(target.id).entry_blocks).block, text(Translations.decode_payload(pending(target))))
+
+      # Nothing else has changed, and the page of who saved had no version yet
+      sync(source)
+      assert items(pending(target)) == [{:relinked, "#{path}/identifiers/#{en_id}"}]
+
+      set_text(hd(load(target.id).entry_blocks).block, "<p>Read more</p>")
+      sync(source)
+      assert pending(target) == nil
+    end
+
     test "reaches the translation through save_work, with the item among what it resolved", c do
       en_id = english_version(c.other, "/en/other", c)
       %{source: source, path: path} = source_with("<p>Les #{link(c.other_id, "/no/annen", "mer")}</p>", c)
