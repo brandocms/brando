@@ -79,7 +79,8 @@ defmodule BrandoAdmin.Components.Form.Rows do
   newer than the entry.
   """
   def context(entry, registers, grants, %__MODULE__{} = state) do
-    over = fn _key, made, held -> if newer?(state, held), do: held, else: made end
+    # An edit there is compared with what the session has, whatever that says (`Entry.compared/3`)
+    over = fn _key, made, held -> if newer?(state, held), do: held, else: %{made | order: held.order} end
     registers = state.layer |> Map.merge(registers, over) |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
 
     ctx = %Context{
