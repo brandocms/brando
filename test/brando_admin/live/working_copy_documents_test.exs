@@ -35,6 +35,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     edited the copy: a tab only showed it, or the process of a page that was left had
   #     it. Nobody can bring the block back then, and its editor is told. One that the
   #     revision only has in another place can be there again when the copy is opened anew;
+  #   * of a gallery's titles a copy has all of its own once one is typed there, also where a
+  #     colleague saves another in the entry;
   #   * a block of its own that a copy brings back to a translation, where the source's was
   #     stored anew meanwhile, isn't the source's: the next version is without it;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
@@ -1322,8 +1324,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp edited(w, who, part, value) do
     case w.shows[who] do
       :entry -> put_in(w.ops[part], op(w, value))
-      copy -> update_in(w.copies[copy], &%{&1 | own: Map.put(&1.own, part, value), same: &1.same -- [part], typed?: true})
+      copy -> update_in(w.copies[copy], &in_copy(&1, document(w, copy), part, value))
     end
+  end
+
+  # The titles in a gallery are one there
+  defp in_copy(copy, document, part, value) do
+    shots = if match?({:field, shot} when shot in @shots, part), do: for(shot <- @shots, do: {:field, shot}), else: []
+    own = for shot <- shots, into: copy.own, do: {shot, value(document, shot)}
+    %{copy | own: Map.put(own, part, value), same: copy.same -- [part | shots], typed?: true}
   end
 
   defp typed(w, who, part, value) do
