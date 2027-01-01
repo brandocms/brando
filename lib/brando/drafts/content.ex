@@ -7,23 +7,17 @@ defmodule Brando.Drafts.Content do
   @override_keys ["uid", "object_id", "object_type", "placement"] ++
                    @override_fields ++ @flagless_override_fields ++ Enum.map(@override_fields, &("use_default_" <> &1))
 
-  @restore_keys ~w(working_copy actions)
-
   def checksum(payload), do: payload |> normalize_payload() |> Brando.Drafts.checksum()
 
-  # Two copies of the same edits can restore differently. Keep the saved
-  # baseline content-only, including when a working copy has no edits.
-  def restore_checksum(payload, baseline \\ nil) do
-    content = checksum(payload)
-    metadata = Map.take(payload, @restore_keys)
-    if content == baseline or metadata == %{}, do: content, else: Brando.Drafts.checksum([content, metadata])
-  end
+  # Two copies of the same edits can restore differently.
+  def restore_checksum(%{"working_copy" => copy} = payload), do: Brando.Drafts.checksum([checksum(payload), copy])
+  def restore_checksum(payload), do: checksum(payload)
 
   # Which revision a copy is a working copy of says how to restore it, not
   # what it holds: a working copy that holds the saved entry is no change.
   defp normalize_payload(%{"main" => _, "blocks" => blocks} = payload) when is_map(blocks) do
     payload
-    |> Map.drop(@restore_keys)
+    |> Map.delete("working_copy")
     |> Map.new(fn
       {"blocks", fields} -> {"blocks", Map.new(fields, fn {name, rows} -> {name, ordered(rows, &entry_block/1)} end)}
       {key, value} -> {key, normalize(value)}

@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
         held.operation.source != :default,
         Grants.access(ctx.grants, key) != :private,
         not shown?(ctx, list, row),
-        not removed_by?(ctx, list, row, user_id),
+        not Registers.removed_by?(ctx.registers, list, row, user_id),
         do: {key, held}
   end
 
@@ -224,13 +224,5 @@ defmodule BrandoAdmin.Components.Form.Rows.Recovery do
         {[], _} -> true
         {outer, [owner, _]} -> shown?(ctx, outer, owner)
       end
-  end
-
-  defp removed_by?(ctx, list, row, user_id) do
-    case {ctx.registers[Registers.member(list, row)], Enum.split(list, -2)} do
-      {%{value: :absent, operation: %{author_id: ^user_id}}, _} -> true
-      {_, {[], _}} -> false
-      {_, {outer, [owner, _]}} -> removed_by?(ctx, outer, owner, user_id)
-    end
   end
 end

@@ -1338,8 +1338,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     %{
       "main" => Map.drop(main, transformers),
       "blocks" => blocks,
-      "transformers" => Map.take(main, transformers),
-      "modules" => Modules.manifest(blocks)
+      "transformers" => Map.take(main, transformers)
     }
   end
 

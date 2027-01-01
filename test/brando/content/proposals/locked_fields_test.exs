@@ -28,7 +28,10 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
 
   defp editor(:groups) do
     user = Factory.insert(:random_user, role: :user, config: %Brando.Users.UserConfig{})
-    scope = Scope.standalone(Repo.one!(from u in Brando.Users.User, where: u.role == :superuser, limit: 1))
+
+    scope =
+      Scope.standalone(Repo.one!(from u in Brando.Users.User, where: u.role == :superuser, order_by: u.id, limit: 1))
+
     join_group!(scope, user, @group, "Note editors")
     user
   end

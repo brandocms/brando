@@ -403,6 +403,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:deleted, Changeset.get_field(changeset, :marked_as_deleted))
     |> assign(:form_has_changes, changeset.changes !== %{})
     |> assign(:form_is_new, !changeset.data.id)
+    # The one it is drawn with is made now (`BlockField`, `number_forms/2`)
+    |> assign_new(:form_number, fn -> System.unique_integer([:monotonic]) end)
     |> assign_new(:uid, fn -> Changeset.get_field(block_cs, :uid) end)
     |> assign_new(:path, fn %{uid: uid} -> assigns.parent_path ++ List.wrap(uid) end)
     |> assign_new(:type, fn -> Changeset.get_field(block_cs, :type) end)

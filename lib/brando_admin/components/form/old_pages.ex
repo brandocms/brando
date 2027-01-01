@@ -19,7 +19,7 @@ defmodule BrandoAdmin.Components.Form.OldPages do
   have no `id`, without which LiveView doesn't send them. What was typed in it and
   not saved goes with the upgrade.
 
-  TODO: remove in 0.56, with `Brando.Drafts.write/7`.
+  TODO: remove in 0.56, with `Brando.Drafts.write/6`.
   """
 
   import Phoenix.Component, only: [assign: 3]

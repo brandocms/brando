@@ -1702,15 +1702,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          {:ok, member} <- authorized(socket, member),
          true <- can_edit?(member) do
       member = track_literals(member, source, fields)
-      edits = Inputs.replacements(member, socket.assigns.form.source, source, fields, mode)
-      submit(member, edits ++ restored_actions(socket, member, source, mode))
+      submit(member, Inputs.replacements(member, socket.assigns.form.source, source, fields, mode))
     end
 
     socket
   end
-
-  defp restored_actions(%{assigns: %{draft: %{selected: %{payload: %{"actions" => names}}}}}, member, source, :restore),
-    do: Inputs.restored_actions(member, source, names)
-
-  defp restored_actions(_, _, _, _), do: []
 end
