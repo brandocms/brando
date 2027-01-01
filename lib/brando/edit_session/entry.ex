@@ -304,7 +304,8 @@ defmodule Brando.EditSession.Entry do
       author_id: client.user_id,
       form: client[:form],
       creation_id: client[:creation_id],
-      source: source
+      source: source,
+      version: if(source != :restore, do: client[:version])
     }
 
     if client[:copy?], do: Map.put(operation, :copy?, true), else: operation

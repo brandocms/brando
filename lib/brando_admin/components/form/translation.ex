@@ -36,6 +36,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   alias BrandoAdmin.Components.Form.DraftRecovery
   alias BrandoAdmin.Components.Form.FrontendEditor
   alias BrandoAdmin.Components.Form.TranslationFill
+  alias BrandoAdmin.Components.Form.TypedOn
   alias Phoenix.LiveView.JS
 
   @doc """
@@ -93,7 +94,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
       shown: entry,
       told: [],
       moved?: false,
-      before: %{},
       ai?: false
     }
   end
@@ -102,7 +102,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
     previous = if assigned?(%{translation: assigns[:translation], entry: entry}), do: assigns.translation
     holds? = is_nil(assigns[:copy]) and not FrontendEditor.frontend?(socket)
     state = build(schema, entry, state, previous, {user, holds?})
-    state = if previous && holds?, do: since(socket, state, previous), else: state
+    state = if previous && holds?, do: since(state, previous, assigns.singular), else: state
     if state.acknowledged == [], do: %{state | acknowledged: assigns[:translation_acknowledged] || []}, else: state
   end
 
@@ -140,8 +140,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
       # through, and whether blocks or rows have moved
       told: [],
       moved?: false,
-      # The texts there were as an item came in, by path
-      before: %{},
       # Translate with AI (`Form.TranslationFill`), where AI is configured
       ai?: ai?(member)
     }
@@ -149,19 +147,12 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   # What came in while the form was open: the items of the work list that are new, each place
   # once
-  defp since(%{assigns: %{singular: form_name}} = socket, state, previous) do
+  defp since(state, previous, form_name) do
     [then, now] = for version <- [previous.pending, state.pending], do: item_digests(version)
     fresh = for item <- state.items, then[item.path] != now[item.path], do: item
     [was, is] = for %{shown: shown} <- [previous, state], do: structure(shown, state.schema)
-    texts = for %{kind: kind, path: path} <- fresh, kind in [:translate, :review], do: path
-    {before, _block_fields} = TranslationFill.texts(socket, state, texts, {:before, now})
-
-    %{
-      state
-      | told: Enum.uniq_by(previous.told ++ Enum.map(fresh, &place(&1, form_name)), & &1.to),
-        moved?: previous.moved? or was != is,
-        before: previous.before |> Map.filter(fn {path, _} -> then[path] == now[path] end) |> Map.merge(before)
-    }
+    told = Enum.uniq_by(previous.told ++ Enum.map(fresh, &place(&1, form_name)), & &1.to)
+    %{state | told: told, moved?: previous.moved? or was != is}
   end
 
   # As the other notices name one (`Form.TypedOver`)
@@ -170,18 +161,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   defp place(%{base_label: label, target: target}, form_name),
     do: %{label: label, place: nil, to: %{name: field_name(target, form_name), row: nil}}
-
-  @doc """
-  The texts a block field had as the work items with these `digests` came in, by path. Who
-  wrote one hadn't seen what the source has there now.
-  """
-  def put_before(%{assigns: %{translation: %{} = state}} = socket, digests, texts) do
-    now = item_digests(state.pending)
-    texts = Map.filter(texts, fn {path, _text} -> now[path] == digests[path] end)
-    assign(socket, :translation, %{state | before: Map.merge(state.before, texts)})
-  end
-
-  def put_before(socket, _digests, _texts), do: socket
 
   @doc "The editor has come to `place`, a block by its uid or an input by its name: they have seen what is told of it."
   def seen(%{assigns: %{translation: %{told: [_ | _] = told} = state}} = socket, place),
@@ -213,7 +192,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   def saved(%{assigns: %{translation: %{} = state} = assigns} = socket) do
     drawn? = match?(%{version_id: id} when id == state.applied_version_id, assigns[:translation_review])
     state = if drawn?, do: %{state | told: [], moved?: false}, else: state
-    assign(socket, :translation, %{state | acknowledged: [], before: %{}})
+    assign(socket, :translation, %{state | acknowledged: []})
   end
 
   def saved(socket), do: socket
@@ -389,7 +368,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   Keeps what the save reports to `Brando.Translations.target_saved/3`, from the `params`
   that the page sent: the version it was drawn with, and the paths ticked there. The save
   can have content of the version the form has too, of an earlier one in the field its
-  editor is in, and of the ones its blocks were on.
+  editor is in, and of the ones its blocks were on. And on which version each text was typed.
   """
   def put_review(%{assigns: assigns} = socket, params) do
     review = params["translation_review"] || %{}
@@ -399,7 +378,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       version_id: sent_version(review["version_id"]),
       acknowledged: for(path when is_binary(path) <- List.wrap(review["acknowledged"]), do: path),
       held: Enum.filter([version_id(assigns) | (assigns[:earlier_versions] || []) ++ of_blocks], &is_integer/1),
-      before: (assigns[:translation] || %{before: %{}}).before
+      typed: TypedOn.versions(socket, (assigns[:translation] || %{items: []}).items)
     }
 
     socket |> put_acknowledged(params) |> assign(:translation_review, review)

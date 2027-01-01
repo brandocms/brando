@@ -308,13 +308,13 @@ defmodule Brando.Translations.Sync do
     |> Enum.uniq()
   end
 
-  @doc "A gallery ref's text for one of its pictures, by the path of its work item below the block."
-  def gallery_text(ref, path) do
-    case List.keyfind(flatten_ref(ref, "block"), Enum.join(["block" | path], "/"), 0) do
-      {_path, :text, text} -> {:ok, text}
-      _ -> :error
-    end
-  end
+  @doc "What the path of a gallery's text calls the picture that `override` is of."
+  def media_path(override),
+    do:
+      with(
+        {_, _} = key <- GalleryObjectOverride.media_key(override),
+        do: media_key_string(key, GalleryObjectOverride.placement(override))
+      )
 
   @doc "A short, stable digest of any term."
   def digest(term) do
@@ -526,10 +526,8 @@ defmodule Brando.Translations.Sync do
   defp flatten_gallery(ref, data, prefix) do
     overrides =
       for override <- data.gallery_object_overrides || [],
-          key = GalleryObjectOverride.media_key(override),
-          key != nil,
+          path = media_path(override),
           field <- [:title, :credits, :alt, :caption] do
-        path = media_key_string(key, GalleryObjectOverride.placement(override))
         {"#{prefix}/gallery/#{path}/#{field}", :text, Map.get(override, field)}
       end
 

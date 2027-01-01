@@ -212,7 +212,7 @@ defmodule Brando.Translations.PendingPayloadTest do
       {:ok, _} = Pages.update_page(changeset, c.user, editor_review: true)
 
       assert {:ok, %{open: open}} =
-               Translations.target_saved(Page, target.id, %{version_id: version.id, acknowledged: []})
+               Translations.target_saved(Page, target.id, %{version_id: version.id, typed: %{"title" => version.id}})
 
       assert %{title: "About us", css_classes: "wide"} = saved(c)
       assert open == length(open_work(version)) - 2

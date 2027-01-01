@@ -265,8 +265,15 @@ area in [the section map](form-map.md) and grep for the names it lists.
   - What came in is told in one line (`Translation.source_changes/1`): the new items of the work
     list by name, and in words that blocks or rows have moved. Nothing waits for a click.
   - A save resolves only what its page was drawn with (`translation_review[version_id]`), not
-    what the form has. `:held` and `:before` (`Translation.put_review/2`) say which texts are a
-    version's, or from before the work item, and so nobody's answer to it.
+    what the form has. A text is a translation of what the source had in the version its
+    author's form stood on: the edit session keeps that with the operation
+    (`EditSession.stands_on/2`, `Form.TypedOn`), so it makes no difference who saves. Work that
+    comes back, from a draft or a page that was away, is from an unknown one, and is to review.
+  - What a form stands on, the entry and the version's fields and rows, is read in one go
+    (`take_ground/2`), for a save too. A register that a save settled says nothing once it is
+    read again: ask `EntryRows.newer?/2`, and don't compare values.
+  - A version's move of the session is no save (`EditSession.rebase/5`, `:version`), and a form
+    that saves leaves the session alone until it is over.
   - A row the source has added is named by its `uid`, so that it is the same row in the next
     version.
   Coverage lives in the "pending version" describe of

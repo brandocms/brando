@@ -1190,9 +1190,6 @@ defmodule BrandoAdmin.Components.Form do
 
   # A BlockField's block texts as they are when a run starts, and one that
   # did not answer with them.
-  def update(%{event: "translation_fill_read", run: {:before, digests}, texts: texts}, socket),
-    do: {:ok, Translation.put_before(socket, digests, texts)}
-
   def update(%{event: "translation_fill_read", run: run, field: field, texts: texts}, socket),
     do: {:ok, TranslationFill.block_texts_read(socket, run, field, texts)}
 
@@ -3280,7 +3277,16 @@ defmodule BrandoAdmin.Components.Form do
     |> Drafts.joined()
     |> assign(:draft_token, Drafts.token(socket))
     |> assign(:holds_typing?, socket.assigns[:holds_typing?] || SharedText.joined?(socket))
+    |> stand_on(:version)
     |> take_waiting()
+  end
+
+  # What is typed here is from a page with this version, or from before (`nil`)
+  # (`EditSession.stands_on/2`)
+  defp stand_on(socket, version) do
+    version = if version == :version, do: Translation.version_id(socket.assigns)
+    with %{pid: pid} <- SharedText.member(socket), do: EditSession.stands_on(pid, version)
+    socket
   end
 
   @doc """
@@ -4167,6 +4173,7 @@ defmodule BrandoAdmin.Components.Form do
     |> then(&apply_remote(&1, SharedText.after_save(&1)))
     |> Drafts.saved_elsewhere()
     |> broadcast_dirty_fields()
+    |> stand_on(:version)
   end
 
   # A translation that follows its source no more keeps what the form `before` had from that
@@ -8266,9 +8273,13 @@ defmodule BrandoAdmin.Components.Form do
 
     {main, blocks} = Enum.split_with(inputs, &(&1.form == :main))
 
+    socket = stand_on(socket, nil)
+
     {socket, apart} =
       for(inputs <- in_lists(socket, main), do: Enum.map(inputs, &with_theirs(socket, &1, streams)))
       |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
+
+    socket = stand_on(socket, :version)
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
@@ -9579,7 +9590,7 @@ defmodule BrandoAdmin.Components.Form do
           %{changeset | params: drop_param(changeset.params, field)}
       end
 
-    socket |> put_form(to_form(put_row_lists(socket, changeset), [])) |> rebuild_preview_relations()
+    socket |> put_form(to_form(put_row_lists(socket, changeset), [])) |> rebuild_preview_relations() |> stand_on(:version)
   end
 
   @doc """

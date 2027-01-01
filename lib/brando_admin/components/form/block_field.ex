@@ -462,8 +462,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A run starts: the block texts it would translate as they are now
   # (`{key, uid, path}`), for the Form to choose what to send, and kept to
   # tell when the reply comes whether one changed meanwhile, by this editor
-  # or another. The Form asks for the texts there are as a work item comes in, too
-  # (`Translation.put_before/3`).
+  # or another.
   def update(%{event: "translation_fill_start", run: run, field: field, targets: targets}, socket) do
     baseline = current_texts(socket, targets)
 
@@ -475,7 +474,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       texts: baseline
     )
 
-    {:ok, if(is_integer(run), do: assign(socket, :translation_fill, %{run: run, baseline: baseline}), else: socket)}
+    {:ok, assign(socket, :translation_fill, %{run: run, baseline: baseline})}
   end
 
   # The reply: each text that is still what it was at the start is set as a

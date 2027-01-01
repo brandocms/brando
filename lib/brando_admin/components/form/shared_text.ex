@@ -1249,6 +1249,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     end
   end
 
+  @doc "The operation that an unsaved value of the entry's `field`, by name, is from."
+  def operation(socket, field) do
+    Enum.find_value((membership(socket) || %{operations: %{}}).operations, fn {key, held} ->
+      (not is_row_key(key) and to_string(Entry.parent(key)) == field and held[:pending?] == true) && held.operation
+    end)
+  end
+
   @doc """
   Makes edits of this editor's again in the entry's fields, as theirs:
   `{address, field, language, value}` (`Brando.EditSession.Recovery.given/2`).

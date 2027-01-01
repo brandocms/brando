@@ -172,7 +172,7 @@ defmodule Brando.Translations.WorkTest do
       body = "entry_blocks/#{c.block.uid}/refs/body/text"
 
       set_body(target.id, "<p>First paragraph</p>")
-      {:ok, _} = Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: []})
+      {:ok, _} = Translations.target_saved(Article, target.id, %{version_id: version.id, typed: %{body => version.id}})
       refute Map.has_key?(by_key(units(target)), body)
 
       set_body(c.source.id, "<p>Første avsnitt, endret</p>")
@@ -190,7 +190,7 @@ defmodule Brando.Translations.WorkTest do
       refute Map.has_key?(by_key(units(target))[body], :source_previous)
 
       set_body(target.id, "<p>First paragraph</p>")
-      {:ok, _} = Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: []})
+      {:ok, _} = Translations.target_saved(Article, target.id, %{version_id: version.id, typed: %{body => version.id}})
       set_body(c.source.id, "<p>Første avsnitt, endret</p>")
       Translations.source_saved(load(c.source.id))
 

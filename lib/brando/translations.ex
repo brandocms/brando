@@ -1023,16 +1023,14 @@ defmodule Brando.Translations do
       that is resolved, matched by path and the source text it was raised against, so
       what has come since stays open: they can't have seen it;
     * `:acknowledged` — the paths whose text they marked as reviewed without changing;
-    * `:held` — every version the save can have content of. The form can have a newer one
-      than the page, and its blocks another again. Their texts are the source's, which
-      nobody has translated by saving them;
-    * `:before` — the texts there were already when an item came in, by path. They were
-      written without having seen it.
+    * `:typed` — the texts that somebody has typed, by path, with the version their form
+      stood on then, `nil` when that isn't known.
 
   Work is resolved so:
 
-    * `:translate` and `:review` — when the path was acknowledged, or the saved text is
-      the editor's: none of a version's, and none of `:before`. Not when the save left the
+    * `:translate` and `:review` — when the path was acknowledged, or the text was typed when
+      the source had the text it has now. One typed on an earlier text of the source's is to
+      review. Not when the save left the
       structure, media or shared values of the block, ref, var or row it is
       in as they were (a form without that field)
     * `:shared_update` and `:relinked` — when the saved value is the pending one
@@ -1348,23 +1346,13 @@ defmodule Brando.Translations do
     {:ok, saved} = load_entry(schema, member.entry_id, with_deleted: true)
     payload = pending_content(reviewed, saved)
     module_uids = module_uids([saved, payload], schema)
-    others = List.wrap(review[:held]) -- [reviewed.id]
 
     work = %{
-      work: MapSet.new(reviewed.work_items, &{&1.path, &1.source_digest}),
-      translate: for(%{kind: :translate} = item <- reviewed.work_items, into: %{}, do: {item.path, item.source_digest}),
-      paths: MapSet.new(reviewed.work_items, & &1.path),
+      drawn: digests(reviewed),
+      typed: typed_texts(schema, member, saved, review[:typed] || %{}),
       acknowledged: List.wrap(review[:acknowledged]),
       left: unapplied(saved, payload, schema, module_uids),
-      # Whose text a saved one is: a version's, or there since before the item
-      texts: %{
-        saved: rows_by_path(saved, schema, module_uids),
-        versions:
-          for %PendingVersion{} = version <- [reviewed | held_versions(schema, member, others)] do
-            version |> pending_content(saved) |> rows_by_path(schema, module_uids)
-          end,
-        before: review[:before] || %{}
-      }
+      saved: rows_by_path(saved, schema, module_uids)
     }
 
     timestamp = now()
@@ -1376,17 +1364,44 @@ defmodule Brando.Translations do
     |> Map.put(:work_items, items)
   end
 
-  defp go_through(%{resolved_at: nil} = item, reviewed, %{texts: texts} = work, timestamp) do
+  # What the version that each text was typed on had there: the digest of the source's text, and
+  # the text itself. Who typed that again has changed nothing.
+  defp typed_texts(schema, member, saved, typed) do
+    versions =
+      for id <- typed |> Map.values() |> Enum.uniq(),
+          %PendingVersion{} = version <- [held_version(schema, member, id)],
+          into: %{} do
+        content = pending_content(version, saved)
+        {id, {digests(version), rows_by_path(content, schema, module_uids([content], schema))}}
+      end
+
+    Map.new(typed, fn {path, id} ->
+      {digests, texts} = Map.get(versions, id, {%{}, %{}})
+      {path, {digests[path], texts[path]}}
+    end)
+  end
+
+  defp digests(%PendingVersion{work_items: items}), do: Map.new(items, &{&1.path, &1.source_digest})
+
+  defp go_through(%{resolved_at: nil, path: path, source_digest: digest} = item, reviewed, work, timestamp) do
+    {typed_on, text} = work.typed[path] || {nil, work.saved[path]}
+    typed? = item.kind in [:translate, :review] and not blank?(work.saved[path]) and work.saved[path] != text
+    drawn? = is_map_key(work.drawn, path) and work.drawn[path] == digest
+
     cond do
-      within?(item.path, work.left) ->
+      within?(path, work.left) ->
         item
 
-      done?(item, texts) or (item.kind in [:translate, :review] and item.path in work.acknowledged) ->
-        resolve_completed(item, reviewed, work, timestamp)
+      (typed? and typed_on == digest) or (drawn? and done?(item, work)) ->
+        item
+        |> Changeset.change(resolved_at: timestamp, resolved_generation: reviewed.source_generation)
+        |> Repo.update!()
 
-      # It is a translation, of an earlier text
-      item.kind == :translate and translated?(item.path, %{texts | before: %{}}) ->
-        to_review(item)
+      # It is a translation of an earlier text of the source's. What the source had before the
+      # change isn't what it was written from either, when another version came between.
+      typed? ->
+        previous = if typed_on, do: nil, else: item.source_previous
+        item |> Changeset.change(kind: :review, source_previous: previous) |> Repo.update!()
 
       true ->
         item
@@ -1394,33 +1409,6 @@ defmodule Brando.Translations do
   end
 
   defp go_through(item, _reviewed, _work, _timestamp), do: item
-
-  # A work item the save completed
-  defp resolve_completed(item, reviewed, reviewed_work, timestamp) do
-    cond do
-      MapSet.member?(reviewed_work.work, {item.path, item.source_digest}) ->
-        item
-        |> Changeset.change(resolved_at: timestamp, resolved_generation: reviewed.source_generation)
-        |> Repo.update!()
-
-      # Translated from an older source text: the source changed it while
-      # the editor worked, so the translation is to review now.
-      item.kind == :translate and Map.has_key?(reviewed_work.translate, item.path) and
-          translated?(item.path, reviewed_work.texts) ->
-        to_review(item)
-
-      # Answered from the source's text the loaded version was computed
-      # against, which Brando does not keep: the source's text before the
-      # change is no longer what the translation was written from
-      item.kind == :review and is_binary(item.source_previous) and MapSet.member?(reviewed_work.paths, item.path) ->
-        item |> Changeset.change(source_previous: nil) |> Repo.update!()
-
-      true ->
-        item
-    end
-  end
-
-  defp to_review(item), do: item |> Changeset.change(kind: :review) |> Repo.update!()
 
   # The blocks, refs, vars and rows whose structure or shared values the save
   # left as they were, not the reviewed version's: a form without their field
@@ -1465,15 +1453,9 @@ defmodule Brando.Translations do
     |> Enum.any?(&MapSet.member?(parts, &1))
   end
 
-  defp done?(%WorkItem{kind: kind, path: path}, texts) when kind in [:translate, :review], do: translated?(path, texts)
-  defp done?(%WorkItem{kind: kind} = item, texts) when kind in [:shared_update, :relinked], do: there?(item, texts.saved)
-  defp done?(_item, _texts), do: false
-
-  # Whether the saved text is the editor's: no version's, and none from `before` they saw
-  # what the source has now
-  defp translated?(path, %{saved: saved, versions: versions, before: before}) do
-    not blank?(saved[path]) and not Enum.any?([before | versions], &(&1[path] == saved[path]))
-  end
+  defp done?(%WorkItem{kind: kind, path: path}, work) when kind in [:translate, :review], do: path in work.acknowledged
+  defp done?(%WorkItem{kind: kind} = item, work) when kind in [:shared_update, :relinked], do: there?(item, work.saved)
+  defp done?(_item, _work), do: false
 
   # Whether the translation has the shared value or the link by now
   defp there?(%WorkItem{path: path, source_digest: digest} = item, saved) do

@@ -11,7 +11,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
   (`BlockField.Ops.snapshot_params/1`), whose lists are in the struct's
   order, so the BlockField can cast them and send the change as a field op.
 
-  A gallery's per-image texts are read, and not written here: they are
+  A gallery's per-image texts are not read or written here: they are
   translated in the block.
   """
   alias Brando.Content.Block
@@ -19,6 +19,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
   alias Brando.Villain.Blocks.HtmlBlock
   alias Brando.Villain.Blocks.PictureBlock
   alias Brando.Villain.Blocks.VideoBlock
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   @doc "The block with `uid` in a block tree (its children at any depth), or nil."
   def find_block(%Block{uid: uid} = block, uid), do: block
@@ -37,16 +38,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
   def update_block_params(params, _uid, _fun), do: params
 
   @doc "The text at `path` in `block`: `{:ok, text}`, or `:error` for a path it has no text at."
-  def read(%Block{} = block, ["refs", name, "gallery" | _] = path) do
-    with {:ok, _index, ref} <- find(block.refs, &(&1.name == name)), do: Sync.gallery_text(ref, path)
-  end
-
   def read(%Block{} = block, path) do
     case locate(block, path) do
       {:ok, _params_path, value} -> {:ok, value}
       :error -> :error
     end
   end
+
+  @doc "Where the text at `path` is for whoever changed it (`Authors.address/1`). Also a gallery's for one of its pictures."
+  def address(%Block{} = block, ["refs", name, "gallery", media, field]) do
+    with {:ok, index, %{data: %{data: data}}} <- find(block.refs, &(&1.name == name)),
+         {:ok, text, _} <- find(data.gallery_object_overrides, &(Sync.media_path(&1) == media)),
+         do: {:ok, named(["refs", index, "data", "data", "gallery_object_overrides", text, field], block)}
+  end
+
+  def address(%Block{} = block, path) do
+    with {:ok, params_path, _value} <- locate(block, path), do: {:ok, named(params_path, block)}
+  end
+
+  # A row by what names it, in place of its index
+  defp named([key, index | path], owner) when is_integer(index) do
+    row = owner |> Map.get(String.to_existing_atom(key)) |> Enum.at(index)
+    {name, value} = Ops.identity(Map.new(Map.from_struct(row), fn {name, value} -> {to_string(name), value} end), key)
+    [{key, {name, to_string(value)}} | named(path, row)]
+  end
+
+  defp named([key | path], %{} = owner), do: [key | named(path, Map.get(owner, String.to_existing_atom(key)))]
+  defp named(path, _owner), do: path
 
   @doc """
   Puts `text` at `path` into `params`, the full params of `block`.

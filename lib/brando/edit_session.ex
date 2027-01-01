@@ -550,8 +550,16 @@ defmodule Brando.EditSession do
   (`BlockField.Authors`).
   """
   @spec operation(map(), non_neg_integer()) :: Authors.operation()
-  def operation(%{author_id: author_id, form: form, stream: stream}, seq),
-    do: Authors.operation(author_id, form, "#{stream}:#{seq}")
+  def operation(%{author_id: author_id, form: form, stream: stream} = by, seq),
+    do: author_id |> Authors.operation(form, "#{stream}:#{seq}") |> Map.put(:version, by[:version])
+
+  @doc """
+  The caller's form stands on the pending `version` of a translation from now on. What is
+  typed in it is a translation of what the source had then, and the operation says so, for
+  the save (`Form.TypedOn`). Typing that comes back is from before, nobody knows when.
+  """
+  @spec stands_on(pid(), integer() | nil) :: :ok
+  def stands_on(session, version), do: GenServer.cast(session, {:stands_on, self(), version})
 
   @doc """
   The current state of `field`: `{:ok, %{epoch, rev, state, version}}`.
@@ -996,11 +1004,15 @@ defmodule Brando.EditSession do
         {:reply, {:stale, state_message(session, field, nil, reason)}, session}
 
       true ->
-        {:reply, :ok,
-         Enum.reduce(ops, session, fn {op, seq}, session ->
-           {:noreply, session} = handle_cast({:op, pid, field, op, seq, stamp}, session)
-           session
-         end)}
+        version = session.clients[pid][:version]
+
+        session =
+          Enum.reduce(ops, stand_on(session, pid, nil), fn {op, seq}, session ->
+            {:noreply, session} = handle_cast({:op, pid, field, op, seq, stamp}, session)
+            session
+          end)
+
+        {:reply, :ok, stand_on(session, pid, version)}
     end
   end
 
@@ -1072,6 +1084,7 @@ defmodule Brando.EditSession do
 
   def handle_cast({:not_seeded, pid, part}, session), do: {:noreply, reassign_seed(session, part, pid)}
 
+  def handle_cast({:stands_on, pid, version}, session), do: {:noreply, stand_on(session, pid, version)}
   def handle_cast({:received, pid, number}, session), do: {:noreply, Flush.received(session, pid, number)}
 
   def handle_cast({:restored, pid, source, addresses}, session) do
@@ -2051,7 +2064,7 @@ defmodule Brando.EditSession do
     by =
       with {pid, identity} <- author,
            %{user_id: user_id} = client <- session.clients[pid],
-           do: {:merged, Authors.operation(user_id, client[:form], identity)}
+           do: {:merged, user_id |> Authors.operation(client[:form], identity) |> Map.put(:version, client[:version])}
 
     with {:ok, data} <- Data.apply_op(session.data, field, op, nil, by) do
       # Every replica (including the sender) consumes the merged value.
@@ -2138,8 +2151,13 @@ defmodule Brando.EditSession do
 
   defp by(session, field, pid) do
     with %{user_id: user_id, form: form, streams: %{^field => stream}} <- session.clients[pid],
-         do: %{author_id: user_id, form: form, stream: stream}
+         do: %{author_id: user_id, form: form, stream: stream, version: session.clients[pid][:version]}
   end
+
+  defp stand_on(%{clients: clients} = session, pid, version) when is_map_key(clients, pid),
+    do: put_in(session.clients[pid][:version], version)
+
+  defp stand_on(session, _pid, _version), do: session
 
   defp do_join(session, pid, field, base, held, opts) do
     late? = late?(session.data, field, opts)

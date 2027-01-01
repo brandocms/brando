@@ -326,7 +326,7 @@ defmodule Brando.TranslationsTest do
     end
 
     test "resolves the work the editor completed and applies the version", c do
-      %{target: target, version: version} = reviewed_change(c)
+      %{target: target, version: version, review_path: path} = reviewed_change(c)
 
       # The editor rewrote block 1 and saved the pending year.
       [first, _] = Enum.map(load(target.id).entry_blocks, & &1.block)
@@ -334,7 +334,7 @@ defmodule Brando.TranslationsTest do
       {:ok, _} = editor_save(target.id, %{year: 2024}, c.user)
 
       assert {:ok, %{open: 0}} =
-               Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: []})
+               Translations.target_saved(Article, target.id, %{version_id: version.id, typed: %{path => version.id}})
 
       assert Repo.get!(PendingVersion, version.id).status == :applied
       assert open_items(target) == []
@@ -609,7 +609,8 @@ defmodule Brando.TranslationsTest do
       en_block = hd(load(en.id).entry_blocks).block
       set_text(en_block, "First paragraph, revised")
       version = Translations.get_pending_version(Article, en.id)
-      Translations.target_saved(Article, en.id, %{version_id: version.id})
+      typed = for %{kind: :review, path: path} <- version.work_items, into: %{}, do: {path, version.id}
+      Translations.target_saved(Article, en.id, %{version_id: version.id, typed: typed})
       assert [_, %{counts: %{translate: 1} = counts}] = Translations.listing_status(Article, [c.source])[c.source.id]
       refute Map.has_key?(counts, :review)
 

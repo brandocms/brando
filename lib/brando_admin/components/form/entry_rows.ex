@@ -701,6 +701,27 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc "`SharedText.value/2` for a row's input."
   def value(socket, address), do: with({_key, _spec, _leaf, held} <- held(socket, address), do: held[:value])
 
+  @doc """
+  The operation that an unsaved value in a row is from. The row goes by what
+  `Brando.Translations.Sync` names it: its uid, or a variable's key.
+  """
+  def operation(socket, list, name, column) do
+    ctx = context(socket)
+    list = [String.to_existing_atom(list)]
+    spec = Rows.spec(ctx, list)
+
+    {named_by, column} =
+      if spec.schema == Var, do: {:key, if(column == "url", do: "value", else: column)}, else: {:uid, column}
+
+    with {row, _stored} <- Enum.find(Rows.rows(ctx, list), &(to_string(Rows.value(ctx, list, &1, named_by)) == name)),
+         %{pending?: true, operation: operation} <-
+           ctx.registers[Registers.leaf(list, row, String.to_existing_atom(column))] do
+      operation
+    else
+      _ -> nil
+    end
+  end
+
   @doc "The register of the input at `address`, a row's. Nil when it has none."
   def register(socket, address), do: with({key, _spec, _leaf, _held} <- held(socket, address), do: key)
 

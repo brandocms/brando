@@ -296,9 +296,26 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
   defp read(socket, work, units, keys) do
     %{id: form_id, entry: entry, translation: state} = socket.assigns
     run = System.unique_integer([:positive])
+    targets = targets(state)
     previous = socket.assigns[:translation_fill]
     candidates = Enum.map(units, & &1.key)
-    {field_texts, block_fields} = texts(socket, state, candidates, run)
+
+    field_texts =
+      for key <- candidates, form_target?(targets[key]), into: %{} do
+        {key, field_value(socket.assigns.form.source, targets[key])}
+      end
+
+    by_field = block_targets(candidates, targets)
+
+    for {field, block_targets} <- by_field do
+      send_update(BlockField,
+        id: "#{form_id}-blocks-#{field}",
+        event: "translation_fill_start",
+        run: run,
+        field: field,
+        targets: block_targets
+      )
+    end
 
     fill = %{
       run: run,
@@ -316,14 +333,14 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
         units: units,
         all?: keys == :all,
         texts: field_texts,
-        waiting: MapSet.new(block_fields),
+        waiting: MapSet.new(Map.keys(by_field)),
         previous: previous
       }
     }
 
     socket = assign(socket, :translation_fill, fill)
 
-    if block_fields == [] do
+    if by_field == %{} do
       begin(socket)
     else
       Phoenix.LiveView.send_update_after(
@@ -334,28 +351,6 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
 
       socket
     end
-  end
-
-  @doc """
-  The texts that `keys` of the work list `state` point at, as the form has them: its own, by
-  key, and the block fields that answer with theirs (`"translation_fill_read"`, for `run`).
-  """
-  def texts(%{assigns: %{id: form_id, form: %{source: changeset}}}, state, keys, run) do
-    targets = targets(state)
-    own = for key <- keys, form_target?(targets[key]), into: %{}, do: {key, field_value(changeset, targets[key])}
-    by_field = block_targets(keys, targets)
-
-    for {field, block_targets} <- by_field do
-      send_update(BlockField,
-        id: "#{form_id}-blocks-#{field}",
-        event: "translation_fill_start",
-        run: run,
-        field: field,
-        targets: block_targets
-      )
-    end
-
-    {own, Map.keys(by_field)}
   end
 
   @doc "A BlockField's block texts for run `run`, by key (`:error` for one it has not)."

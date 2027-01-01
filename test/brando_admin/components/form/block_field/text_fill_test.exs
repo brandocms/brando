@@ -67,7 +67,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFillTest do
     assert TextFill.read(block, ["identifier_metas", "7", "title"]) == {:ok, "Lenke"}
     assert TextFill.read(block, ["refs", "photo", "gallery", "image:1", "alt"]) == :error
     assert TextFill.read(block, ["refs", "missing", "text"]) == :error
-    assert TextFill.read(block, ["refs", "missing", "gallery", "image:1", "alt"]) == :error
   end
 
   test "puts a text where a cast of the params gives it to the block" do

@@ -40,6 +40,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     |> Component.assign(:save_redirect_target, :self)
     |> Component.assign(:live_preview_active?, false)
     |> Component.assign(:fields_demanding_live_preview_reassign, [])
+    |> Component.assign(:blocks_wanting_entry, %{})
     |> then(fn socket ->
       Enum.reduce(overrides, socket, fn {k, v}, acc -> Component.assign(acc, k, v) end)
     end)
