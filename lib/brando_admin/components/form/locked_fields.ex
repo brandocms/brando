@@ -291,7 +291,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   # The fields that the params of rows have: each with its type, or with the fields in it
-  # for a gallery, a record or a list of them
+  # for a gallery, a record or a list of them. The order of a list tells, and not its numbers.
   defp fields_in(rows, related) do
     # A record that isn't there is an empty text
     rows = Enum.filter(rows, &is_map/1)
@@ -302,10 +302,12 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       case row_key(related, key) != key && (related.__schema__(:association, key) || related.__schema__(:embed, key)) do
         false -> {name, key, related.__schema__(:type, key)}
         %Ecto.Association.ManyToMany{} -> {name, key, :ids}
-        inner -> {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related)}
+        inner -> {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related) |> unnumbered()}
       end
     end
   end
+
+  defp unnumbered(fields), do: List.keydelete(fields, :sequence, 1)
 
   # What the params of a row, or a stored one, have in `fields`: as a term that is the
   # same for the same, and the values whose type says itself what is
