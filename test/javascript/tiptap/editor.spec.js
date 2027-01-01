@@ -65,6 +65,22 @@ test('dormant replacements, patches and configuration changes reach the eventual
   await expect(page.getByRole('button', { name: 'Italic', exact: true })).toHaveCount(0)
 })
 
+test('an editor that is drawn again with its own text keeps the space at the end, and takes another text', async ({ page }) => {
+  await setup(page, { content: '<p>Harbour</p>' })
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
+  await page.keyboard.type(' at ')
+  await page.evaluate(() => harness.current.hook.remount())
+  await page.keyboard.type('night')
+  await expect(page.locator('.tiptap-text')).toHaveValue('<p>Harbour at night</p>')
+
+  await page.evaluate(() => {
+    harness.current.input.value = '<p>Quay</p>'
+    harness.current.hook.remount()
+  })
+  await expect(page.locator('.ProseMirror')).toHaveText('Quay')
+})
+
 test('dormant previews respect locks, can clear without mounting and clean up', async ({ page }) => {
   await setup(page, { activate: false })
   await page.evaluate(() => harness.current.form.classList.add('field-locked'))

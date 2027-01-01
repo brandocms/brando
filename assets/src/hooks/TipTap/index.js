@@ -144,6 +144,7 @@ export default app => ({
     this._unsupported = !!unsupported
     this._configuration = this.configuration()
     this._input = this.el.querySelector('.tiptap-text')
+    this._shown = this._input.value
     this._field = this.el.dataset.tiptapType === 'rich_text' ? this._input.name : this.el.closest('.blocks-wrapper')?.dataset.blockField
     const onToggle = markType => (_href, _target, _identifier) => {
       const editor = this._editor
@@ -519,6 +520,9 @@ export default app => ({
       if (this.entryRichText() && pending.keepsRichText(this._input, { value: html })) return
       this._input.value = html
     }
+    // Drawn again with what this editor has written there. Starting over from that would
+    // take a space at the end of the text with it, which is none in HTML.
+    if (this._editor && this._input.value === this._shown) return
     this._shown = this._input.value
     if (!this._editor) {
       this.renderPreview()
