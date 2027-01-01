@@ -294,6 +294,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> then(&{:ok, &1})
   end
 
+  def update(%{event: "typed_in_gone_row"} = message, socket),
+    do: {:ok, send_to_block_field(socket, %{event: message.event, uid: socket.assigns.uid, typed: message.typed})}
+
   def update(%{event: "update_ref_data", ref_name: ref_name} = params, socket) do
     ref_data = Map.get(params, :ref_data)
     media_ref? = media_ref_change?(params)
@@ -2942,6 +2945,16 @@ defmodule BrandoAdmin.Components.Form.Block do
       Keyword.merge([id: id, event: "update_ref_data", ref_name: ref_name], opts)
     )
 
+    socket
+  end
+
+  @doc """
+  Says what was typed for something in the block that is gone, from a component in it: its
+  address and the value of each (`Ops.set_in_gone_rows/3`).
+  """
+  def typed_in_gone_row(socket, typed) do
+    {module, id} = socket.assigns.target_ref
+    Phoenix.LiveView.send_update(module, id: id, event: "typed_in_gone_row", typed: typed)
     socket
   end
 

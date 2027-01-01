@@ -352,7 +352,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
 
   # Sent before the browser drew the change
   @tag album: "abaa"
-  test "a caption whose picture a colleague took out is refused, and says so", c do
+  test "a caption whose picture a colleague took out is refused, says so, and is its author's to copy", c do
     {a, b} = editors(c)
     save = popover(a, c, 0)
     change(b, c, {:drop, 0})
@@ -360,6 +360,9 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     save.("<p>Typed</p>")
     assert_push_event(a, "b:toast", %{message: "The text was not saved." <> _})
     for view <- [a, b], do: assert(shown(view, c) == [b: "1", a: "2", a: "3"])
+    a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+    assert a |> element("[data-testid=draft-panel]") |> render() =~ "Typed"
+    refute has_element?(b, "[data-testid=draft-notice]")
   end
 
   # Its first save gives a new picture an id

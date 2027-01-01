@@ -162,6 +162,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
      |> assign(:gallery_objects, gallery_objects)
      |> assign(:placements, placements)
      |> assign(:named, named)
+     # Of those that are gone since too
+     |> assign(
+       :kinds,
+       Map.merge(socket.assigns[:kinds] || %{}, Map.new(named, fn {uid, {type, _, _}} -> {uid, type} end))
+     )
      |> assign(:text_editor, follow_text_editor(socket.assigns[:text_editor], named))
      |> assign(:upload_formats, upload_formats)
      |> assign(:display, Changeset.get_field(block_data_cs, :display))
@@ -481,8 +486,13 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
         %{^uid => _} ->
           socket
 
+        # It is theirs to have back, as what is typed in the dialog then
         _ ->
-          BrandoAdmin.Toast.picture_gone(socket)
+          type = if kind == "caption", do: socket.assigns.kinds[uid]
+          caption = {"gallery_object_overrides", {"uid", uid}}
+          field = to_string(override_text_field(type || :image, kind))
+          address = [{"refs", {"uid", socket.assigns.uid}}, "data", "data", caption, field]
+          socket |> Block.typed_in_gone_row([{address, override_text(kind, value)}]) |> BrandoAdmin.Toast.picture_gone()
       end
 
     {:noreply, assign(socket, :text_editor, nil)}
