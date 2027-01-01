@@ -76,7 +76,7 @@ defmodule BrandoAdmin.IdentityServicesLiveTest do
     assert has_element?(view, "#identity_services_0-entry .subform-summary strong", "Brand strategy")
     assert has_element?(view, "#identity_services_0-entry .subform-summary .badge", "Consulting")
     assert has_element?(view, "#identity_services_0-entry .subform-summary small", "https://acme.test/brand")
-    assert has_element?(view, "#{@field} .subform-table-count", "1 entry")
+    assert has_element?(view, "#{@field} .subform-table-count", "1 row")
 
     save(view)
     assert [%Service{name: "Brand strategy", service_type: "Consulting", url: "https://acme.test/brand"}] = services()
