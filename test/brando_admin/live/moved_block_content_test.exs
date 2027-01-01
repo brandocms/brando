@@ -707,7 +707,8 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     Repo.all(from(o in objects, select: type(o.image_id, :string)))
   end
 
-  defp rows(rows) when is_map(rows), do: rows |> Enum.sort_by(&String.to_integer(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
+  # A caption has its name for an index
+  defp rows(rows) when is_map(rows), do: rows |> Enum.sort_by(&Integer.parse(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
   defp rows(_none), do: []
 
   defp filled(%{} = map),

@@ -5,11 +5,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   (`BlockField.Recovery`) when it can't go there.
   """
 
+  alias Brando.Content.IdentifierMetas
+  alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.TypedInput
+
+  @captions "gallery_object_overrides"
 
   # What a page can name, but nobody types: a block's identity, its kind and
   # whose it is
@@ -19,21 +23,72 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   @doc """
   Where the input of a page is in a block: `path` from its name, whose indexes
   are told by `rows`, every name the page has for each row it is in. `params`
-  is the block as it is now. Returns its address and the path of an op.
+  is the block as it is now. Returns its address and the path of an op (`change/4`).
   """
   @spec input_path([String.t()], [map()], Ops.params()) :: {:ok, [Authors.step()], Ops.field_path()} | :error
   def input_path(path, rows, params) do
     with [first | _] = path when first not in @not_typed <- block_path(path),
          false <- first in Ops.not_input(),
-         address when address != :error <- named(path, List.wrap(rows), params, []),
-         {:ok, op_path} <- Settlement.path(address, params) do
+         address when address != :error <- named(path, List.wrap(rows), with_empty_captions(params), []),
+         true <- picked?(address, params),
+         {:ok, op_path} <- address |> in_caption(params) |> Settlement.path(params) do
       {:ok, address, op_path}
     else
       _ -> :error
     end
   end
 
+  # A note is in no row, but of an entry that the block has
+  defp picked?(["identifier_metas", entry | _], params),
+    do: IdentifierMetas.picked?(entry, List.wrap(params["block_identifiers"]))
+
+  defp picked?(_address, _params), do: true
+
+  @doc "`value` at the address and path of `input_path/3`, as a change of an op."
+  @spec change([Authors.step()], Ops.field_path(), term(), Ops.params()) :: {Ops.field_path(), term()}
+  def change(address, path, value, params) do
+    if List.last(path) == @captions do
+      {row, [field]} = Enum.split(address, 4)
+      {:ok, empty} = params |> with_empty_captions() |> Ops.fetch_part(row)
+      captions = rows_at(params, in_caption(address, params))
+      {path, {:list, captions, captions ++ [empty |> GalleryObjectOverride.of() |> Map.put(field, value)]}}
+    else
+      {path, value}
+    end
+  end
+
+  # The page has inputs for the caption of a picture without one (`Block.GalleryPictures`)
+  defp with_empty_captions(params) do
+    refs =
+      for ref <- List.wrap(params["refs"]) do
+        with %{"gallery" => %{"gallery_objects" => [_ | _] = pictures}, "data" => %{"data" => %{} = data}} <- ref do
+          places = pictures |> Enum.map(&GalleryObjectOverride.object_key/1) |> GalleryObjectOverride.placements()
+          {_stored, made} = GalleryObjectOverride.for_objects(data[@captions], pictures, places)
+          put_in(ref, ["data", "data", @captions], List.wrap(data[@captions]) ++ Enum.map(made, &Ops.row_params/1))
+        end
+      end
+
+    Map.put(params, "refs", refs)
+  end
+
+  # What is typed in one is a new row of the list
+  defp in_caption([ref, "data", "data", {@captions, _name}, _field] = address, params) do
+    if Ops.fetch_part(params, Enum.take(address, 4)) == :error,
+      do: [ref, "data", "data", @captions],
+      else: address
+  end
+
+  defp in_caption(address, _params), do: address
+
   defp named([], [], _params, address), do: Enum.reverse(address)
+
+  # A caption's input has the caption's name for an index, and no row that says what it is
+  defp named([@captions = key, uid | rest], [], params, address) do
+    case one_row(List.wrap(params[key]), {"uid", uid}) do
+      nil -> :error
+      caption -> named(rest, [], caption, [{key, {"uid", uid}} | address])
+    end
+  end
 
   defp named([key, index | rest], [names | rows], params, address) do
     if match?({_, ""}, Integer.parse(index)) do
@@ -65,34 +120,89 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   defp step(_params, _key), do: nil
 
   @doc """
-  What a page did to the rows of a block's table, as an edit of a draft
-  (`TypedInput.rows_left/1`): it took some out, or put them in another order.
-  `params` is the block as it is now.
+  Where the list is that a page has changed the rows of: a block's table or selection, or
+  the gallery of one of its refs. As `input_path/3`.
   """
-  @spec rows_left({String.t(), [String.t()], [String.t()]}, Ops.params()) :: map()
-  def rows_left({list, left, drawn}, params) do
-    names = Map.new(drawn, &{&1, row_name(&1, List.wrap(params[list]), list)})
-    %{"at" => [list], "value" => Enum.map(left, &names[&1]), "was" => Enum.map(drawn, &names[&1]), "base" => nil}
+  @spec list_path(map(), Ops.params()) :: {:ok, [Authors.step()], Ops.field_path()} | :error
+  def list_path(%{path: path, rows: rows, list: {list, _drawn}}, params) do
+    with above when above != :error <- path |> block_path() |> Enum.drop(-1) |> named(List.wrap(rows), params, []),
+         {:ok, op_path} <- Settlement.path(above ++ [list], params),
+         do: {:ok, above ++ [list], op_path},
+         else: (_ -> :error)
   end
 
-  @doc "The same as the value of an op, on the rows the block has now: what others did to them stays."
-  @spec rows_change(map(), Ops.params()) :: {:list, [map()], [map()]}
-  def rows_change(%{"at" => [list], "value" => left, "was" => drawn}, params) do
-    now = for row <- List.wrap(params[list]), do: Ops.identity_only(row, list)
+  # What a page did to the rows of a list, as an edit of a draft (`TypedInput.rows_left/1`):
+  # it took some out, or put them in another order
+  defp rows_left(input, address, params) do
+    {list, left, drawn} = TypedInput.rows_left(input)
+    names = Map.new(drawn, &{&1, row_name(&1, rows_at(params, address), list)})
+    [left, drawn] = for keys <- [left, drawn], do: Enum.map(keys, &names[&1])
+    %{"at" => Recovery.dump_address(address), "value" => left, "was" => drawn, "base" => nil}
+  end
 
-    case drawn -- left do
-      [] -> {:list, now, Ops.merge_list(drawn, left, now, list)}
-      taken -> {:list, now, Enum.reject(now, fn row -> Enum.any?(taken, &Ops.same_row?(&1, row, list)) end)}
+  defp rows_at(params, address) do
+    case Ops.fetch_part(params, address) do
+      {:ok, rows} -> List.wrap(rows)
+      :error -> []
     end
   end
 
-  # A row's key (`TableRows.keys/1`), and its names if it is still there
+  @doc """
+  The same as the changes of an op, on the rows the block has now: what others did to them
+  stays. The captions of a gallery go with its pictures.
+  """
+  @spec rows_changes(map(), Ops.params()) :: [{Ops.field_path(), {:list, [map()], [map()]}}]
+  def rows_changes(%{list: {list, _drawn}} = input, params) do
+    {:ok, address, path} = list_path(input, params)
+    %{"value" => left, "was" => drawn} = rows_left(input, address, params)
+    there = rows_at(params, address)
+    now = Enum.map(there, &Ops.identity_only(&1, list))
+
+    rows =
+      case drawn -- left do
+        [] -> Ops.merge_list(drawn, left, now, list)
+        taken -> Enum.reject(now, fn row -> Enum.any?(taken, &Ops.same_row?(&1, row, list)) end)
+      end
+
+    [{path, {:list, now, rows}} | metas(address, path, now -- rows, params) ++ captions(address, there, rows, params)]
+  end
+
+  # An entry's go with it
+  defp metas(["block_identifiers"], path, taken, %{"identifier_metas" => %{} = metas}) do
+    for entry <- IdentifierMetas.keys(for(row <- taken, do: row["identifier_id"])),
+        is_map_key(metas, entry),
+        do: {List.replace_at(path, -1, {:merge, "identifier_metas"}) ++ [entry], IdentifierMetas.removed()}
+  end
+
+  defp metas(_address, _path, _taken, _params), do: []
+
+  defp captions([{"refs", _name} = ref, "gallery", list], there, rows, params) do
+    address = [ref, "data", "data", @captions]
+    named = &Ops.row_key(&1, list)
+    media = Map.new(there, &{named.(&1), GalleryObjectOverride.object_key(&1)})
+    [before, after_it] = for rows <- [there, rows], do: Enum.map(rows, &{named.(&1), media[named.(&1)]})
+    captions = rows_at(params, address)
+    moved = GalleryObjectOverride.follow_objects(captions, before, after_it)
+
+    with true <- moved != captions, {:ok, path} <- Settlement.path(address, params) do
+      [{path, {:list, captions, moved}}]
+    else
+      _ -> []
+    end
+  end
+
+  defp captions(_address, _there, _rows, _params), do: []
+
+  # A row's key in the page (for a table's `TableRows.keys/1`), and its names if it is
+  # still there
   defp row_name(key, rows, list) do
     {name, value} =
-      case key do
-        "id-" <> id -> {"id", id}
-        "row-" <> uid -> {"sync_uid", uid}
-        _ -> {"sync_uid", key}
+      case {list, key} do
+        {"block_identifiers", entry} -> {"identifier_id", entry}
+        {"gallery_objects", uid} -> {"uid", uid}
+        {_list, "id-" <> id} -> {"id", id}
+        {_list, "row-" <> uid} -> {"sync_uid", uid}
+        {_list, uid} -> {"sync_uid", uid}
       end
 
     row = Enum.find(rows, &Ops.same_item?(&1, {name, value}))
@@ -100,10 +210,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   end
 
   @doc "The same input as an edit of a draft, for what can't go into the live block: `{address, value, streams}`."
-  def apart(field, uid, address, %{list: {list, _drawn}} = input, params) do
+  def apart(field, uid, address, %{list: {_list, _drawn}} = input, params) do
     {_typed, module} = Recovery.typed_field(address, nil, params)
-    value = %{"fields" => [input |> TypedInput.rows_left() |> rows_left(params)], "module" => module}
-    {["blocks", to_string(field), uid], value, %{Recovery.stream(input.stamp.stream, [list]) => input.stamp.sequence}}
+    value = %{"fields" => [rows_left(input, address, params)], "module" => module}
+    {["blocks", to_string(field), uid], value, %{Recovery.stream(input.stamp.stream, address) => input.stamp.sequence}}
   end
 
   def apart(field, uid, address, input, params) do
@@ -114,8 +224,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
   @doc "The same for an input of a block that isn't there, by the names the page has for its rows."
   def apart(field, uid, %{list: {list, _drawn}} = input) do
-    value = %{"fields" => [input |> TypedInput.rows_left() |> rows_left(%{})], "module" => %{}}
-    {["blocks", to_string(field), uid], value, %{Recovery.stream(input.stamp.stream, [list]) => input.stamp.sequence}}
+    address = (input.path |> block_path() |> Enum.drop(-1) |> page_address(List.wrap(input.rows))) ++ [list]
+    value = %{"fields" => [rows_left(input, address, %{})], "module" => %{}}
+    {["blocks", to_string(field), uid], value, %{Recovery.stream(input.stamp.stream, address) => input.stamp.sequence}}
   end
 
   def apart(field, uid, input) do
@@ -145,5 +256,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     end
   end
 
-  defp page_address(path, _rows), do: path
+  defp page_address([@captions, uid | rest], []), do: [{@captions, {"uid", uid}} | rest]
+  defp page_address([key | rest], rows), do: [key | page_address(rest, rows)]
+  defp page_address([], _rows), do: []
 end

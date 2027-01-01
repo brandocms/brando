@@ -285,12 +285,30 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   gives the row an id. Read the rows with `entries/1`, never as
   `form[:table_rows].value`: with no change in any row that is what the browser
   posted, a map by index.
-- `TableRows.settle/3` runs on `validate_block` params before the cast. The browser
-  posts every row it shows, so what differs from the form's rows happened since it
-  was rendered: a row it leaves out is put back, a saved row that is gone is
-  dropped, the rows keep the order they have now. An editor's own change has a
-  mark: the drop param for a removal, indexes out of order for a drag. The rows
-  and the event's `_target` get new indexes.
+- Three lists are settled in `validate_block` params before the cast: a table's rows
+  (`TableRows.settle/3`), a gallery's pictures with their captions
+  (`GalleryPictures.settle/3`) and a selection (`settle_selection/3` in `Block.Events`).
+  The browser posts every row it shows, so what differs from the form's rows happened
+  since it was rendered. What its editor did is the difference from the order the server
+  numbered the rows in, and is done to the rows the form has (`Block.PostedList`, with
+  `Ops.merge_list/4`). The rows and the event's `_target` get new indexes. What a picture
+  is, and who put it in, comes from the form: the page has no say in it.
+- A gallery's form has inputs for a caption of every picture. A caption is stored once
+  somebody writes something in one: the empty ones that are made to be shown
+  (`GalleryObjectOverride.for_objects/3`) are in no op. The inputs have the caption's name
+  where other lists have an index, so they stay the same ones when another is stored.
+- What is typed in a row, for a picture or for a picked entry that is gone by then has no
+  place. Its author gets it as a draft, on offer with the text to copy
+  (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row
+  is gone (`keep_typed/3` in `Block.Events`), else when the op comes back from the session
+  (`Ops.set_in_gone_rows/2`). It is set nowhere. Typed again, it takes the place of the offer
+  before (`Drafts.typed_again/3`).
+- A page posts the inputs for a list's order and for a removal with everything else. They say
+  what its editor does when the event names them (`PostedList.order/5`).
+- The notes of a picked entry (`identifier_metas`) go with it, and one that is picked starts
+  without any (`follow_picks/3` in `Block.Events`). They are named by the entry and not by its
+  row, so a draft has what was in one that is gone as something in that row
+  (`Ops.in_row_of/2`): it has a place as long as the entry is picked.
 - In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
   the name of a removed row, so a cell edit, a move or a browser's old list
   that still has it changes nothing, in either arrival order, after a save and
@@ -320,7 +338,7 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
 params alone, where a saved one keeps what was not posted. So what the page has no field
 for has to come from somewhere else: a hidden variable posts all it holds (`carried_var/1`),
 and the server puts back a ref's from the block's form (`restore_unposted_refs/2`: a ref in
-an `{% if %}`, a gallery object's `config`). So it does when the page sent the block before
+an `{% if %}`). So it does when the page sent the block before
 it heard of the save that gave the refs their ids: they are found by name and get them. The
 form says which refs there are. One posted by an id the form does not have was reset, here or
 by another editor, and stays away.
@@ -832,8 +850,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   rollback — never sync from uncommitted rows. A rebase that reloads the Form's rows while a
   save has collected its blocks but not written them makes the Form collect again
   (`recollect_blocks/2`): blocks collected from the old rows would delete what the other
-  write added. A block's lists of rows (refs, vars, table rows) merge by row in such a
-  carry, and a field op made before it takes the saved rows as its list, not the names its
+  write added. A block's lists of rows (refs, vars, table rows, picked entries, and the
+  pictures of a gallery) merge by row in such a carry, and a field op made before it takes the saved rows as its list, not the names its
   editor saw: either way a row the write added stays. If the session
   dies, each replica rejoins with what it holds. The session takes all of it for a field
   nobody has begun on (`Data.begun?/2`): a page that only follows, or was opened just then,
@@ -946,10 +964,12 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   to a different field survives. List items are named by `uid`/`key`/`sync_uid`
   (never by index). A list that gained, lost or reordered items goes as `{:list, before,
   after}`, which the reducer merges by identity with the list as it is now
-  (`Ops.merge_list/3`), so two editors each adding an item both keep it; a list whose
-  items have no identity, or two items named alike, is set whole, last arrival wins. A select
-  var's option, which is no row, goes by its `value`. In a gallery, an editor who put in or took
-  out pictures and moved none takes the order others gave them, and the first picture goes into
+  (`Ops.merge_list/4`), so two editors each adding an item both keep it; a list whose
+  items have no identity, or two items named alike, is set whole, last arrival wins. Its doc has
+  the rule for the order, which is that of an entry's lists: who moved none of the rows takes the
+  order others gave them, and a new row stands beside its neighbour. A rejoin, a write from
+  outside and a restored draft use it too. A select
+  var's option, which is no row, goes by its `value`. In a gallery, the first picture goes into
   the gallery there is by then (`key_changes/6` for `"gallery"`). Two who pick one image at once
   get two pictures. Its texts (`gallery_object_overrides`) are merged field by
   field. What waits for an answer about an unsaved picture (a copy in the image editor, an open
@@ -957,8 +977,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   saved whole) go by leaf too: the diff holds `{:merge, changes}`, each
   changed value under its entry, and an entry or field that left the
   selection as `Brando.Content.IdentifierMetas.removed/0` (never nil: the
-  JSON type cannot dump a nil entry). A value set in a removed entry makes
-  it `{:replace, fields}` (`IdentifierMetas.put/3`): it holds what was set
+  JSON type cannot dump a nil entry). A value set in a removed entry is set nowhere. One that is
+  picked again is `{:replace, fields}` (`IdentifierMetas.put/3`): it holds what was set
   since, never the stored values the editor no longer saw. The block's cast puts them over the
   stored map (`IdentifierMetas.cast_param/2` in `Block.cast_block`), so a
   save, a materialized form, preview and a recovery copy all get a whole,

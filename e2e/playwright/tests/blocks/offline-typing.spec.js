@@ -130,6 +130,46 @@ test('a row taken out while offline stays out, and typing in another is in that 
   await expect.poll(() => values(titles)).toEqual(['C, offline', 'B'])
 })
 
+test("a picture dragged in a block's gallery while offline, or taken out of it, is so afterwards", async ({ page }) => {
+  await page.request.post('/e2e/setup_fixtures/gallery-repeated-image')
+  await routeLiveSocket(page)
+  await page.goto('/admin/pages')
+  await syncLV(page)
+  await page.getByRole('link', { name: 'Repeated gallery', exact: true }).click()
+  await syncLV(page)
+  const gallery = page.locator('.gallery-block')
+  const pictures = gallery.locator('.gallery-object')
+  const titles = gallery.locator('.gallery-block-list-title')
+  // The block is drawn as a grid each time it is mounted
+  const shows = async order => {
+    const list = gallery.getByRole('button', { name: 'List', exact: true })
+    if ((await list.getAttribute('aria-pressed')) !== 'true') await list.click()
+    await expect(titles).toHaveText(order)
+  }
+  await shows(['First placement', 'Second placement'])
+
+  await dropConnection(page)
+  const [from, to] = [await pictures.last().boundingBox(), await pictures.first().boundingBox()]
+  await page.mouse.move(from.x + 30, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 30, to.y + to.height / 2, { steps: 12 })
+  await page.mouse.move(to.x + 30, to.y + 2, { steps: 4 })
+  await page.mouse.up()
+  await expect(titles).toHaveText(['Second placement', 'First placement'])
+  await restoreConnection(page)
+  await workStored(page)
+  await shows(['Second placement', 'First placement'])
+
+  await dropConnection(page)
+  await pictures.first().getByRole('button', { name: 'Delete' }).click()
+  await restoreConnection(page)
+  await workStored(page)
+  await shows(['First placement'])
+  await save(page)
+  await syncLV(page)
+  await shows(['First placement'])
+})
+
 test('typing while offline is in the row its input was in then, not the one that was there before', async ({ page }) => {
   test.setTimeout(90000)
   const response = await page.request.post('/__e2e/db/factory', {
@@ -308,7 +348,8 @@ test('what is typed on a slow connection in a block that a colleague has deleted
   await typedIn.focus()
   await syncLV(page)
   server.hold()
-  const deleted = server.received(message => message.includes('data-root-order'))
+  // LiveView's word for a list with two left, in other places
+  const deleted = server.received(message => message.includes('"km":true,"kc":2'))
   const actions = peer.locator('.entry-block').first().locator('.block-action-dropdown').first()
   await actions.getByRole('button', { name: 'More actions', exact: true }).click()
   await actions.locator('.block-action-dropdown-content').getByRole('button', { name: 'Delete', exact: true }).click()

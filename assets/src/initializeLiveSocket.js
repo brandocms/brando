@@ -1,5 +1,7 @@
 import { LiveSocket } from 'phoenix_live_view'
 import AdminSocket from './adminSocket'
+import { keepDropped } from './hooks/SortableBlocks'
+import { holdPlace, keepPlaces, placeAdded } from './keepPlaces'
 import pending from './Presence/pending'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
@@ -195,7 +197,12 @@ export default (hooks) => {
     }),
     timeout: 70000,
     dom: {
+      onPatchStart: holdPlace,
+      onNodeAdded: placeAdded,
+      onPatchEnd: placeAdded,
       onBeforeElUpdated(from, to) {
+        keepDropped(from, to)
+        keepPlaces(from, to)
         for (const className of SORTABLE_RUNTIME_CLASSES) {
           if (from.classList.contains(className)) to.classList.add(className)
         }

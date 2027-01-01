@@ -398,7 +398,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       theirs = %{"uid" => "theirs", "image_id" => 5, "config" => %{"caption" => "their copy"}}
 
       assert Ops.merge_list(before, before ++ [mine], before ++ [theirs], "gallery_objects") ==
-               before ++ [theirs, mine]
+               before ++ [mine, theirs]
     end
 
     test "two that aren't saved go as a change, which others can add to and take one out of" do
@@ -500,12 +500,31 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     before = [%{"id" => 1, "key" => "k"}]
     current = [%{"id" => 1, "key" => "k"}, %{"id" => 2, "key" => "k"}]
     assert Ops.merge_list(before, before, current) == current
+  end
 
-    # this editor's order wins over another editor's reorder when it adds
-    uids = &Enum.map(&1, fn item -> item["uid"] end)
-    abc = Enum.map(~w(a b c), &%{"uid" => &1})
-    reordered = Enum.map(~w(b a c), &%{"uid" => &1})
-    assert uids.(Ops.merge_list(abc, abc ++ [%{"uid" => "x"}], reordered)) == ~w(a b c x)
+  # Of a, b and c, and with new ones, x and y of this editor and t of the others
+  for {name, mine, theirs, merged} <- [
+        {"stays in the order others gave it", "abc", "cab", "cab"},
+        {"is in this editor's, who moved a row too", "bac", "cab", "bac"},
+        {"has a new row after its neighbour, which others moved", "abxc", "bca", "bxca"},
+        {"has others' new row after its neighbour, which this editor moved", "cab", "atbc", "catb"},
+        {"has a new row after the nearest that is left", "abxc", "ca", "cax"},
+        {"has a new row before the next one when none before it is left", "axbc", "cb", "cxb"},
+        {"has a new first row before the one it was put before", "xabc", "cab", "cxab"},
+        {"has a new row alone when nothing else is left", "abcx", "", "x"},
+        {"has two new rows in their order", "abxyc", "abct", "abxyct"},
+        {"has the later of two with one neighbour nearer to it", "abcx", "abct", "abcxt"},
+        {"has the later nearer, and where this editor moved a row too", "cabx", "abtc", "cabxt"},
+        {"is without what either took out, in the order of the other", "ac", "cba", "ca"}
+      ] do
+    @tag lists: {mine, theirs, merged}
+    test "a list #{name}", %{lists: {mine, theirs, merged}} do
+      [before, mine, theirs] =
+        for names <- ["abc", mine, theirs],
+            do: for(name <- String.graphemes(names), do: %{"sync_uid" => name, "id" => nil})
+
+      assert Ops.merge_list(before, mine, theirs, "table_rows") |> Enum.map_join(& &1["sync_uid"]) == merged
+    end
   end
 
   # A list that gained, lost or reordered items is not set whole; otherwise of
@@ -764,9 +783,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       end
     end
 
-    # A removal and another editor's value for the entry it removed: the
-    # later one wins, and neither order fails to save or to show.
-    test "a value set for an entry another editor removed: the order of the two decides", c do
+    # A removal and another editor's value for the entry it removed: the value is nowhere,
+    # in either order. It is its author's to have back (`Ops.set_in_gone_rows/2`).
+    test "a value set for an entry another editor removed stays away", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
       left = metas_keystroke(intro, Map.delete(@metas, @one), c.user)
@@ -786,24 +805,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       {:ok, params} = Ops.materialize_root(set_last, intro.block.uid)
       assert Changeset.apply_changes(Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)).block
 
-      # the entry holds only what was set after the removal
       BlockFixtures.save_from_ops!(c.work, rows, set_last, c.user)
-      assert saved_metas(c.work) == %{@one => %{"day" => "by B"}, @two => @metas[@two]}
+      assert saved_metas(c.work) == Map.take(@metas, [@two])
+
+      assert [{["identifier_metas", @one, "day"], "by B"}] =
+               rows |> Ops.from_entry_blocks() |> apply!(left) |> Ops.set_in_gone_rows(by_b)
     end
 
-    # An editor takes an entry out and puts it back: its inputs are blank,
-    # so nothing is sent until a value is typed. The stored values the
-    # editor no longer saw do not come back with it.
+    # An editor takes an entry out and picks it again: its inputs are blank. The stored
+    # values the editor no longer saw do not come back with it.
     test "an entry put back in the selection holds only the values set since", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
       left = metas_keystroke(intro, Map.delete(@metas, @one), c.user)
-      back = showing(intro, Map.delete(@metas, @one))
+      out = showing(intro, Map.delete(@metas, @one))
+      picked = metas_keystroke(out, Map.put(@metas, @one, %{}), c.user)
+      back = showing(intro, Map.put(@metas, @one, %{}))
       day = metas_keystroke(back, Map.put(@metas, @one, %{"day" => "again", "starts_at" => ""}), c.user)
       starts = metas_keystroke(back, Map.put(@metas, @one, %{"day" => "", "starts_at" => "11:00"}), c.user)
 
       base = Ops.from_entry_blocks(rows)
-      state = base |> apply!(left) |> apply!(day)
+      state = base |> apply!(left) |> apply!(picked) |> apply!(day)
       {:ok, params} = Ops.materialize_root(state, intro.block.uid)
       cast = Brando.Pages.Page.Blocks.changeset(intro, params, c.user.id, true)
       assert Changeset.apply_changes(cast).block.identifier_metas == %{@one => %{"day" => "again"}, @two => @metas[@two]}
@@ -966,44 +988,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
 
       BlockFixtures.save_from_ops!(c.work, rows, apply!(Ops.from_entry_blocks(rows), op), c.user)
       assert saved_metas(c.work) == %{@one => %{"rendered_at" => "new", "rendered_html" => "new"}}
-    end
-
-    # B adds an entry to the selection and fills a value for it, or takes one out. A's
-    # next event comes from the form A had before.
-    test "the values of an entry come and go with it in another editor's selection", c do
-      [intro | _] = put_metas(c.work, nil)
-
-      form = fn entries, metas ->
-        chosen = for {_, id} <- entries, do: %Brando.Content.BlockIdentifier{identifier_id: id}
-
-        block = %{
-          intro.block
-          | block_identifiers: chosen,
-            identifier_metas: Map.take(metas, Enum.map(entries, &elem(&1, 0)))
-        }
-
-        Changeset.change(%{intro | block: block})
-      end
-
-      [first, second] = [{@one, 1}, {@two, 2}]
-      by_a = put_in(@metas, [@one, "day"], "by A")
-
-      for {shown, now} <- [{[first], [first, second]}, {[first, second], [first]}] do
-        behind = Ops.note_behind(nil, form.(shown, @metas), form.(now, @metas))
-
-        assert {:behind, {:set_field, _, [_, {:merge, _}, @one, "day"], "by A", nil}, _now} =
-                 Ops.field_op(form.(now, @metas), form.(shown, by_a), "b", behind, ["entry_block", "block", "description"])
-
-        # The editor takes it out themselves
-        assert {:ok, {:set_fields, _, [_, _], nil}} =
-                 Ops.field_op(
-                   form.([first, second], @metas),
-                   form.([first], @metas),
-                   "b",
-                   behind,
-                   ~w(entry_block block drop_block_identifier_ids)
-                 )
-      end
     end
 
     # A recovery copy, a revision's working copy, or a form that cannot be

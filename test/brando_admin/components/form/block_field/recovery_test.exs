@@ -383,6 +383,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {named(state, "a", 1), named(state, "a", 2)} == {nil, "Ann"}
     end
 
+    # One of two has its name for itself once the other is gone
+    for {name, left} <- [{"a third is taken out", [1, 2]}, {"the first is taken out", [2, 3]}, {"the second is", [1, 3]}] do
+      @tag left: left
+      test "two variables with one key are there once in a restored draft when #{name}", %{left: left} do
+        loaded = &Ecto.put_meta(&1, state: :loaded)
+        vars = [{"it", "one"}, {"it", "two"}, {"other", "three"}] |> vars() |> Enum.map(loaded)
+        block = loaded.(block("a", 10, vars: vars))
+        rows = [loaded.(%Page.Blocks{id: 1, block: block})]
+
+        form = fn vars ->
+          block = block |> Ecto.Changeset.change(anchor: "x") |> Ecto.Changeset.put_assoc(:vars, vars)
+          rows |> hd() |> Ecto.Changeset.change() |> Ecto.Changeset.put_assoc(:block, block)
+        end
+
+        {:ok, op} = Ops.field_op(form.(vars), form.(Enum.filter(vars, &(&1.id in left))), "a")
+        state = state(rows, [{op, by(@ann)}])
+        {back, []} = rows |> stored(state, @ann) |> again(rows)
+
+        for state <- [state, back] do
+          {:ok, params} = Ops.materialize_root(state, "a")
+          cast = Ops.with_saved_ids(params["block"], block)["vars"]
+          assert Enum.map(cast, & &1["id"]) == left
+        end
+      end
+    end
+
     test "typing in one of two variables with one key is never put in the other" do
       params = Ops.snapshot(%{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]})
       path = ~w(block vars 1 value)
@@ -398,6 +424,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {["blocks", "blocks", "a"], value, _streams} = PageInput.apart("blocks", "a", input)
       rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
       assert {_state, ["a"]} = again(%{"a" => value}, rows)
+    end
+
+    # One from a page of an older version by the row it was in
+    test "a caption goes by the name that its input has" do
+      captions = for uid <- ~w(g1 g2), do: %{"uid" => uid, "title" => uid}
+      data = %{"data" => %{"gallery_object_overrides" => captions}}
+      params = %{"refs" => [%{"uid" => "r", "data" => data}]}
+      at = [{"refs", {"uid", "r"}}, "data", "data", {"gallery_object_overrides", {"uid", "g2"}}, "title"]
+
+      for {name, rows} <- [{"g2", []}, {"1", [%{"uid" => "g2"}]}] do
+        path = ~w(refs 0 data data gallery_object_overrides) ++ [name, "title"]
+        rows = [%{"uid" => "r"} | rows]
+        assert {:ok, ^at, _path} = PageInput.input_path(path, rows, params)
+        assert PageInput.input_path(path, rows, %{"refs" => [%{"uid" => "r", "data" => %{"data" => %{}}}]}) == :error
+        input = %{path: path, rows: rows, value: "Typed", stamp: %{stream: "s", sequence: 1}}
+        assert {_address, %{"fields" => [%{"at" => offered}]}, _streams} = PageInput.apart("blocks", "a", input)
+        assert Recovery.load_address(offered) == at
+      end
     end
 
     test "a selection's metas, a removal among them" do

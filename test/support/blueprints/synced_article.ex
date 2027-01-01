@@ -91,6 +91,14 @@ defmodule Brando.SyncTest.Article do
         Brando.SyncTest.list_articles(%{cache: true, preload: [clip: :thumbnail], filter: %{title: "Interview"}})
       end
     end
+
+    # Pages, each with a note (Brando.Test.EntryPlaces)
+    datasource :picked do
+      type :selection
+      meta :note, :text, label: "Note"
+      list fn _, _, _ -> Brando.Content.list_identifiers([Brando.Pages.Page], %{}) end
+      get fn identifiers -> {:ok, identifiers} end
+    end
   end
 
   listings do

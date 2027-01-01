@@ -17,6 +17,11 @@ defmodule Brando.Content.IdentifierMetas do
   reaches `Brando.Type.Json`, which cannot dump an entry that is not a map.
   """
 
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Identifier
+  alias Brando.Repo
+
   @removed :removed
 
   @typedoc "What the block editor's diff holds for the field"
@@ -26,6 +31,28 @@ defmodule Brando.Content.IdentifierMetas do
   @doc "What an entry, or a field of one, that left the selection is in the diff"
   @spec removed() :: :removed
   def removed, do: @removed
+
+  @doc "What the metadata of each of the identifiers `ids` is under: the entry's schema and ID"
+  @spec keys([pos_integer() | String.t()]) :: [String.t()]
+  def keys([]), do: []
+
+  def keys(ids) do
+    entries = from i in Identifier, where: i.id in ^ids, select: {i.schema, i.entry_id}
+    for {schema, id} <- Repo.all(entries), do: "#{inspect(schema)}_#{id}"
+  end
+
+  @doc "Whether what is under `entry` is the metadata of one of `picks`, a block's `block_identifiers` as params"
+  @spec picked?(String.t(), [map()]) :: boolean()
+  def picked?(entry, picks), do: entry in keys(for(pick <- picks, do: pick["identifier_id"]))
+
+  @doc "The ID of the identifier that the metadata at `entry` is of, nil when there is none any more"
+  @spec identifier_id(String.t()) :: pos_integer() | nil
+  def identifier_id(entry) do
+    with [schema, id] <- Regex.run(~r/^(.+)_(\d+)$/, entry, capture: :all_but_first),
+         identifiers = Repo.all(from i in Identifier, where: i.entry_id == ^id, select: {i.id, i.schema}),
+         {id, _schema} <- Enum.find(identifiers, fn {_id, of} -> inspect(of) == schema end),
+         do: id
+  end
 
   @doc """
   What an entry is in the diff after it left the selection and had `fields`

@@ -1493,10 +1493,13 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     defp gallery(c), do: Enum.find(load(c.id).entry_blocks, &(hd(&1.block.refs).name == "photos")).block
 
-    defp type_second_title(view, uid, title) do
+    defp type_title_of(view, image, uid, title) do
       await_selector(view, "#block-#{uid} .gallery-object")
-      path = ~w(entry_block block refs 0 data data gallery_object_overrides 1 title)
-      Brando.EditSessionEditors.set(view, uid, path, title)
+      captions = ~w(entry_block block refs 0 data data gallery_object_overrides)
+      image = to_string(image)
+      posted = view |> render() |> form_params("#entry_block_form-#{uid}") |> get_in(captions)
+      [caption] = for {name, %{"object_id" => ^image}} <- posted, do: name
+      Brando.EditSessionEditors.set(view, uid, captions ++ [caption, "title"], title)
     end
 
     # The pictures and texts are from before they had names
@@ -1515,7 +1518,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       forget_names()
 
       view = open_version(conn, c.target.id, change_source_again(c, 2030))
-      type_second_title(view, gallery(c.target).uid, "Coast")
+      type_title_of(view, List.last(images), gallery(c.target).uid, "Coast")
       save(view)
 
       assert [%{data: %{data: %{gallery_object_overrides: texts}}}] = gallery(c.target).refs
@@ -1553,7 +1556,7 @@ defmodule BrandoAdmin.TranslationFormTest do
          %{conn: conn} = c do
       [_, image] = with_gallery(c)
       view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
-      type_second_title(view, gallery(c.target).uid, "Coast")
+      type_title_of(view, image, gallery(c.target).uid, "Coast")
 
       [%{data: %{data: data} = wrapper} = ref] = gallery(c.source).refs
       texts = List.update_at(data.gallery_object_overrides, 1, &%{&1 | title: "Kysten"})

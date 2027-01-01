@@ -573,35 +573,21 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert Regex.scan(~r/name="[^"]*\[placement\]"[^>]*value="(\d)"/, html, capture: :all_but_first) == [["0"], ["1"]]
     end
 
-    test "each placement posts just its stored override, with the persistent id of its inputs", ctx do
+    test "each placement posts just its stored override, in inputs that go by its name", ctx do
       overrides = [placed(ctx.repeated_image, 1, "Second"), placed(ctx.repeated_image, 0, "First")]
       socket = update_gallery_block(ctx.repeated, overrides)
+      names = Map.new(held_overrides(socket), &{&1.title, &1.uid})
 
-      # The first stored override kept its persistent id after a deletion.
-      # The new one needs its own id even though its index is now 1.
-      [second, first] = held_overrides(socket)
-      rows = [Changeset.cast(second, %{"_persistent_id" => "1"}, []), Changeset.change(first)]
-      data = Changeset.put_embed(Changeset.change(%GalleryBlockData.Data{}), :gallery_object_overrides, rows)
-
-      block =
-        %GalleryBlockData{}
-        |> Changeset.change()
-        |> Changeset.put_embed(:data, data)
-        |> to_form(as: "data")
-
-      assigns = %{socket.assigns | block: block}
-      doc = render_component(&render_objects/1, assigns) |> Floki.parse_fragment!()
+      doc = render_component(&render_objects/1, socket.assigns) |> Floki.parse_fragment!()
       [first, second] = Floki.find(doc, ".gallery-object")
 
-      for {object, index, persistent_id, title} <- [{first, 1, "2", "First"}, {second, 0, "1", "Second"}] do
-        prefix = "data[data][gallery_object_overrides][#{index}]"
-        [hidden] = Floki.find(object, "input[name*='[gallery_object_overrides]'][name$='[_persistent_id]']")
-        assert Floki.attribute(hidden, "name") == ["#{prefix}[_persistent_id]"]
-        assert Floki.attribute(hidden, "value") == [persistent_id]
-        assert Floki.attribute(object, "input[name='#{prefix}[title]']", "value") == [title]
-
-        assert Floki.attribute(object, "input[name='#{prefix}[object_id]']", "id") ==
-                 ["data_data_0_gallery_object_overrides_#{persistent_id}_object_id"]
+      for {object, title} <- [{first, "First"}, {second, "Second"}] do
+        captions = Floki.attribute(object, "input[name*='[gallery_object_overrides]'][name$='[title]']", "name")
+        assert [name] = captions
+        assert String.ends_with?(name, "[gallery_object_overrides][#{names[title]}][title]")
+        assert Floki.attribute(object, "input[name='#{name}']", "value") == [title]
+        assert [id] = Floki.attribute(object, "input[name='#{String.replace(name, "[title]", "[object_id]")}']", "id")
+        assert String.ends_with?(id, "gallery_object_overrides_#{names[title]}_object_id")
       end
     end
 
@@ -779,7 +765,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert resulting_overrides(socket) == [{{:image, to_string(ctx.shared_id)}, "Image caption"}]
     end
 
-    test "adding a video next to an image with the same id gives it its own override", ctx do
+    test "adding a video next to an image with the same id leaves the image's override to the image", ctx do
       entry_block = drop_video_override(ctx.entry_block)
       socket = block_socket(entry_block, ctx.user)
       id = to_string(ctx.shared_id)
@@ -787,7 +773,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       {:ok, socket} =
         Block.update(%{event: "update_ref_data", ref_name: "gallery", add_gallery_video_id: ctx.shared_id}, socket)
 
-      assert resulting_overrides(socket) == [{{:image, id}, "Image caption"}, {{:video, id}, nil}]
+      assert resulting_overrides(socket) == [{{:image, id}, "Image caption"}]
     end
 
     test "adding an image the gallery already holds leaves the gallery as it was", ctx do

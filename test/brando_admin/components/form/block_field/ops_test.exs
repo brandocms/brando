@@ -748,9 +748,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
     # One gallery, whose pictures `a` and `b` are saved
     for {name, mine, theirs, merged} <- [
-          {"each adds a picture", ~w(a b c), ~w(a b d), ~w(a b d c)},
-          {"one is taken out too", ~w(b c), ~w(a b d), ~w(b d c)},
-          {"the colleague takes one out", ~w(a b c), ~w(b d), ~w(b d c)}
+          {"each adds a picture", ~w(a b c), ~w(a b d), ~w(a b c d)},
+          {"one is taken out too", ~w(b c), ~w(a b d), ~w(b c d)},
+          {"the colleague takes one out", ~w(a b c), ~w(b d), ~w(b c d)}
         ] do
       @tag lists: [mine, theirs, merged]
       test "a rejoin keeps the pictures of both, and their captions, when #{name}", %{lists: [mine, theirs, merged]} do

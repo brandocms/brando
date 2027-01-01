@@ -3,6 +3,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
+  alias Brando.Galleries.GalleryObject
   alias Brando.Images
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Content
@@ -37,6 +38,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       id={"gallery-object-#{row.uid}-#{row.object_key}"}
       class="gallery-object preview sort-handle-gallery-object draggable"
       data-id={row.index}
+      data-list-row-key={row.name}
     >
       <input :for={{id, name, value} <- fields} type="hidden" name={name} id={id} value={value} />
       <input
@@ -81,10 +83,16 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
     """
   end
 
+  # The inputs of an override go by its name and not by its place: one that is written first
+  # is stored before those of the pictures above it, while somebody types in it.
   defp override_forms(block_data) do
-    for form <- Brando.Utils.forms_from_field(block_data[:gallery_object_overrides]),
+    field = block_data[:gallery_object_overrides]
+
+    for form <- Brando.Utils.forms_from_field(field),
         {type, id} <- [GalleryObjectOverride.media_key(form.source)],
         into: %{} do
+      uid = GalleryObjectOverride.uid(form.source)
+      form = %{form | name: "#{field.name}[#{uid}]", id: "#{field.id}_#{uid}", hidden: []}
       {{type, id, GalleryObjectOverride.placement(form.source)}, form}
     end
   end
@@ -115,6 +123,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       index: form.index,
       image_id: form[:image_id].value,
       object_key: gallery_object_key(form),
+      name: GalleryObject.name(%{uid: form[:uid].value, id: form[:id].value}),
       object_modal_id: "gallery-object-modal-#{assigns.uid}-#{form.index}",
       object_type: type,
       placement_key: key,

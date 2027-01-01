@@ -853,8 +853,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
     shots =
       for {_uid, %{"entry_block" => %{"block" => %{"refs" => %{"1" => photos}}}}} <- blocks,
-          {_n, shot} <- Enum.sort(get_in(photos, ["data", "data", "gallery_object_overrides"])),
-          do: shot["title"]
+          titles = get_in(photos, ["data", "data", "gallery_object_overrides"]),
+          image <- w.c.fixtures.images,
+          do: titles |> title_of(image) |> elem(1) |> Map.fetch!("title")
 
     quotes = for row <- FormRows.rows(entry, "quotes"), do: row["text"]
 
@@ -1933,13 +1934,14 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   defp input(w, who, shot) when shot in @shots do
-    n = to_string(Enum.find_index(@shots, &(&1 == shot)))
-    path = ["entry_block", "block", "refs", "1", "data", "data", "gallery_object_overrides", n, "title"]
+    image = Enum.at(w.c.fixtures.images, Enum.find_index(@shots, &(&1 == shot)))
+    path = ["entry_block", "block", "refs", "1", "data", "data", "gallery_object_overrides"]
     html = EditorTab.document(w.tabs[who])
 
     Enum.find_value(own_uids(w, who), fn uid ->
       form = "entry_block_form-#{uid}"
-      if html |> form_params("##{form}") |> get_in(path), do: {{:field, shot}, form, path}
+      titles = html |> form_params("##{form}") |> get_in(path)
+      if titles, do: {{:field, shot}, form, path ++ [titles |> title_of(image) |> elem(0), "title"]}
     end)
   end
 
@@ -1955,6 +1957,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     with uid when uid != nil <- Enum.at(own_uids(w, who), n - 1),
          do: {{:text, name(uid)}, "entry_block_form-#{uid}", text_path()}
   end
+
+  # The title of a picture, and what its inputs are named by
+  defp title_of(titles, image), do: Enum.find(titles, fn {_name, title} -> title["object_id"] == to_string(image) end)
 
   defp edits?(tab, form) do
     html = EditorTab.document(tab)

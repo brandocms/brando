@@ -70,6 +70,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
   end
 
   defp offered?(view), do: has_element?(view, "[data-testid=draft-notice]")
+
   defp loose(view), do: view |> element("[data-testid=loose-rows]") |> render()
 
   defp restore(view) do
@@ -140,8 +141,6 @@ defmodule BrandoAdmin.EntryPlacesTest do
     defp change(%{change: :add} = c, view, place), do: add(c, view, place, "new")
     defp change(%{change: :take_out}, view, place), do: take_out(view, place, 0)
 
-    # Known: a gallery in a block takes the pictures an event has for all there are, in
-    # their order. A table goes by `Block.TableRows`.
     test "takes out or drags the thing it was, and leaves the change", c do
       {a, b} = views = editors(c)
 
@@ -150,7 +149,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         late(views, place, fn -> take_out(a, place, 1) end, &move(b, place, 1, 0, &1))
       end
 
-      agree([a, b], but(everywhere(["three"]), %{block_picture: ["three", "two"]}))
+      agree([a, b], everywhere(["three"]))
     end
 
     # What `b` does with the page as it was before `change`
@@ -201,6 +200,108 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
       agree([a, b], everywhere(["three", "last by Ann"]))
     end
+
+    test "drags one and then back before the page has drawn the first drag, and it is back", c do
+      {a, b} = editors(c)
+
+      # Known: an entry's rows stay where the first drag put them. What the page says it was
+      # drawn with is the order that it has again.
+      for place <- lists() -- [:item, :quote, :block] do
+        html = render(a)
+        move(a, place, 2, 0, html)
+        move(a, place, 0, 0, html)
+        agree([a, b], %{place => ~w(one two three)})
+      end
+    end
+
+    # So does the page of an older version, and a site's own list without an input for its order
+    test "drags a thing also when the event names the form's first input", c do
+      {a, b} = editors(c)
+
+      for place <- [:cell, :block_picture, :picked] do
+        html = render(a)
+        add(c, b, place, "by Bob")
+        drag_by_form(a, place, [2, 0, 1], html)
+        agree([a, b], %{place => ["three", "by Bob", "one", "two"]})
+        # Nothing else that is told of so is one
+        drag_by_form(a, place, [0, 1, 2], html)
+        agree([a, b], %{place => ["three", "by Bob", "one", "two"]})
+      end
+    end
+
+    test "leaves the order a colleague has given the things when it types after a drag of its own", c do
+      {a, b} = editors(c)
+
+      for place <- [:cell, :block_picture, :picked] do
+        html = render(a)
+        move(a, place, 2, 0, html)
+        agree([b], %{place => ~w(three one two)})
+        move(b, place, 0, 2)
+        move(b, place, 1, 0)
+        agree([b], %{place => ~w(two one three)})
+        type_dragged(a, place, [2, 0, 1], {0, "by Ann"}, html)
+        agree([a, b], %{place => ["two", "by Ann", "three"]})
+      end
+    end
+
+    # Known: an alt text for an entry's picture that is gone is nowhere. What is typed in a
+    # block that is gone its page is asked for, which has no script here
+    # (`gone_block_typing_test.exs`).
+    for behind <- [:page, :form] do
+      @tag behind: behind
+      test "has what they type in a thing that is gone (behind: the #{behind})", c do
+        {a, b} = editors(c)
+        places = if c.behind == :page, do: lists() -- [:block], else: lists()
+        for place <- places, do: type_in_gone(c, {a, b}, place, [by("Bob", place)])
+        agree([a, b], Map.take(everywhere(["one", "three"]), places))
+        ended(c, [a, b])
+        assert not_kept(c, :bob, by("Bob")) == if(c.behind == :page, do: [:picture, :block], else: [:block])
+      end
+    end
+
+    for behind <- [:page, :form, :form_then_page] do
+      for place <- [:cell, :block_picture, :picked] do
+        @tag behind: behind, place: place
+        test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
+          {a, b} = editors(c)
+          type_in_gone(c, {a, b}, c.place, ["begun", by("Bob", c.place)])
+          settle(b)
+          b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          panel = b |> element("[data-testid=draft-panel]") |> render()
+          assert panel =~ by("Bob", c.place)
+          # Once, as it was in the end
+          refute panel =~ "begun"
+
+          assert [_offer] =
+                   b
+                   |> render()
+                   |> LazyHTML.from_document()
+                   |> LazyHTML.query("button[phx-click=draft_review]")
+                   |> Enum.to_list()
+
+          refute offered?(a)
+        end
+      end
+    end
+
+    defp type_in_gone(%{behind: :page}, {a, b} = views, place, texts) do
+      late(views, place, fn -> take_out(a, place, 1) end, fn html ->
+        for text <- texts, do: type(b, place, 1, text, html)
+      end)
+    end
+
+    defp type_in_gone(%{behind: :form_then_page} = c, {_a, b} = views, place, [first | texts]) do
+      html = render(b)
+      type_in_gone(%{c | behind: :form}, views, place, [first])
+      await(fn -> length(shown(b, [place])[place]) == 2 end)
+      for text <- texts, do: type(b, place, 1, text, html)
+    end
+
+    defp type_in_gone(%{behind: :form} = c, {a, b}, place, texts) do
+      html = render(b)
+      typed = for text <- texts, do: fn -> type(b, place, 1, text, html) end
+      in_order(c.article, [fn -> take_out(a, place, 1) end | typed])
+    end
   end
 
   describe "what an editor who has left had typed in a thing that a colleague takes out" do
@@ -215,17 +316,15 @@ defmodule BrandoAdmin.EntryPlacesTest do
         if c.saved, do: save(b)
         ended(c, [b])
 
-        # Known: a title is saved for the picture that is gone, and nobody is told. The
-        # next change in the block takes it out of there.
-        assert not_kept(c, :ann, by("Ann")) == if(c.saved, do: [:block_picture], else: [])
-        if c.saved, do: assert(titles_of_nothing(c) == ["block_picture by Ann"])
+        assert not_kept(c, :ann, by("Ann")) == []
+        assert titles_of_nothing(c) == []
         a = restore(open(c, :ann))
 
         if c.saved,
           do: agree([a], everywhere(["one", "three"])),
           else: agree([a], everywhere(["one", by("Ann"), "three"]))
 
-        assert not_kept(c, :ann, by("Ann")) == if(c.saved, do: [:block_picture], else: [])
+        assert not_kept(c, :ann, by("Ann")) == []
       end
 
       # A colleague's row takes nothing of theirs along
@@ -239,20 +338,20 @@ defmodule BrandoAdmin.EntryPlacesTest do
         for place <- lists(), do: take_out(a, place, 3)
         if c.saved, do: save(a)
         ended(c, [a])
-        # Known: as above
-        assert not_kept(c, :bob, by("Bob")) == if(c.saved, do: [:block_picture], else: [])
+        assert not_kept(c, :bob, by("Bob")) == []
         assert not_kept(c, :ann, by("Bob")) == lists()
       end
     end
 
     test "is theirs when the block that the thing was in goes later", c do
       {a, b} = editors(c)
-      for place <- [:cell, :block_picture], do: type(a, place, 1, by("Ann", place))
+      places = [:cell, :block_picture, :picked]
+      for place <- places, do: type(a, place, 1, by("Ann", place))
       leave(a)
-      agree([b], Map.take(everywhere(["one", by("Ann"), "three"]), [:cell, :block_picture]))
-      for place <- [:cell, :block_picture], do: take_out(b, place, 1)
-      for uid <- ~w(table album), do: blocks(b, event: "delete_block", uid: uid)
-      await(fn -> shown(b, [:cell, :block_picture]) == %{cell: [], block_picture: []} end)
+      agree([b], Map.take(everywhere(["one", by("Ann"), "three"]), places))
+      for place <- places, do: take_out(b, place, 1)
+      for uid <- ~w(table album picks), do: blocks(b, event: "delete_block", uid: uid)
+      agree([b], Map.take(everywhere([]), places))
       flush_all()
       assert not_kept(c, :ann, by("Ann")) == [:item, :quote, :picture, :block]
     end
@@ -296,7 +395,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
       restore(a)
       to_copy?.()
-      in_blocks = Map.new([:cell, :block_picture, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
+
+      in_blocks =
+        Map.new([:cell, :block_picture, :picked, :block], &{&1, [by("Ann", &1), "two", "three", "new #{&1} by Ann"]})
+
       agree([a], Map.merge(everywhere([by("Ann"), "two", "three"]), in_blocks))
       # Nobody types who has put a picture in
       refute loose(a) =~ "Creator"
@@ -319,9 +421,6 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
-    # Known: a row that is taken out of a block's list is back, with its removal on
-    # offer, once somebody else has put back their row in that list. Of a picture the
-    # text is gone all the same.
     for first <- [:ann, :bob] do
       @tag first: first
       test "has everybody's, whoever is first (#{first})", c do
@@ -335,13 +434,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         html = %{ann: settle(a), bob: settle(b)}
         ended(c, [a, b])
         views = for who <- [c.first | [:ann, :bob] -- [c.first]], do: back(c, who, html[who])
-
-        known = %{
-          cell: ["new", "cell by Ann", "two", "three"],
-          block_picture: ["new", "block_picture by Ann", nil, "three"]
-        }
-
-        agree(views, but(expected, if(c.first == :ann, do: known, else: %{})))
+        agree(views, expected)
       end
     end
 
@@ -366,8 +459,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
   # The next session goes on from the drafts of the one that died, and hears what its
   # editors had done since.
   #
-  # Known: a block that its editor had put in and takes out is offered. A title is still
-  # saved for a picture that is gone, as above.
+  # Known: a block that its editor had put in and takes out is offered
   test "what an editor takes back as the session dies is not offered again", c do
     a = open(c, :ann)
     for place <- lists(), do: type(a, place, 0, by("Ann", place))
@@ -391,12 +483,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
           edit <- draft.edits,
           do: Enum.take(edit.address, 2) ++ [is_map_key(edit.value, "inserted")]
 
-    assert Enum.sort(known) == [["blocks", "blocks", false], ["blocks", "blocks", true]]
+    assert known == [["blocks", "blocks", true]]
   end
 
   describe "what an editor's offered work puts back" do
-    # Known: the rows of a table are put in the order they had when the draft was written,
-    # as when somebody adds to it while another drags
     test "is where they put it, among what a colleague has done to the others", c do
       a = open(c, :ann)
 
@@ -410,7 +500,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       for place <- lists(), do: move(b, place, 2, 0)
       save(b)
       a = restore(open(c, :ann))
-      agree([a, b], but(everywhere(["three", "one", "new", "two"]), %{cell: ["one", "new", "two", "three"]}))
+      agree([a, b], everywhere(["three", "one", "new", "two"]))
       refute offered?(a)
     end
 
@@ -578,13 +668,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
       saved(c, everywhere([by("Ann"), by("Bob")]))
     end
 
-    # Known: a table has its rows in the order of whoever adds to it or takes one out
-    # last (`Ops.in_current_order/4` is for a gallery alone)
-    for {change, things, known} <- [
-          {:add, ~w(three one two), ~w(one two three)},
-          {:take_out, ~w(three one), ~w(one three)}
-        ] do
-      @tag change: change, things: things, known: known, every_combination: change == :take_out
+    for {change, things} <- [add: ~w(three one two), take_out: ~w(three one)] do
+      @tag change: change, things: things, every_combination: change == :take_out
       test "drag one thing and #{change} another, and both are done", c do
         {a, b} = editors(c)
 
@@ -592,9 +677,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
           html = render(b)
           other = if c.change == :add, do: &add_only(c, a, &1, 3), else: &take_out(a, &1, 1)
           in_order(c.article, [fn -> move(b, place, 2, 0, html) end, fn -> other.(place) end])
-          expected = if place == :cell, do: c.known, else: c.things
           old = &Enum.filter(shown(&1, [place])[place], fn thing -> thing in ~w(one two three) end)
-          for view <- [a, b], do: await(fn -> old.(view) == expected end)
+          for view <- [a, b], do: await(fn -> old.(view) == c.things end)
         end
       end
     end
@@ -633,20 +717,18 @@ defmodule BrandoAdmin.EntryPlacesTest do
   end
 
   describe "things that are gone" do
-    # Known: a picture comes back in a block's gallery that somebody adds one to
     test "from the stored entry stay away, whatever an editor had done to them", c do
       a = open(c, :ann)
       for place <- lists(), do: type(a, place, 1, by("Ann", place))
       for place <- lists(), do: add(c, a, place, "new")
       take_out_elsewhere(c.article)
       expected = everywhere(~w(one three new))
-      known = %{block_picture: ["one", by("Ann", :block_picture), "three", "new"]}
       # A block with work in it comes back as a copy
-      agree([a], expected |> but(known) |> Map.delete(:block))
+      agree([a], Map.delete(expected, :block))
       assert Enum.sort(shown(a, [:block]).block) == Enum.sort(["one", "three", "new", "block by Ann"])
       assert not_kept(c, :ann, by("Ann")) == []
       save(a)
-      saved(c, expected |> but(known) |> Map.delete(:block))
+      saved(c, Map.delete(expected, :block))
     end
 
     defp take_out_elsewhere(%{id: id} = article) do
@@ -659,16 +741,15 @@ defmodule BrandoAdmin.EntryPlacesTest do
       Repo.delete!(blocks["two"])
       Repo.delete!(second.(blocks["table"].table_rows))
       Repo.delete!(second.(hd(blocks["album"].refs).gallery.gallery_objects))
+      Repo.delete!(second.(Repo.preload(blocks["picks"], :block_identifiers).block_identifiers))
       EditSession.sync_saved(article)
     end
 
-    # Known: the order of a list in a block is its editor's once they have added to it
     test "from their places are where the stored entry has them, and what is new beside its neighbour", c do
       {a, b} = editors(c)
       for place <- lists(), do: add(c, a, place, "new")
       turn_round_elsewhere(c.article)
-      known = ~w(one two three new)
-      expected = but(everywhere(~w(three new two one)), %{cell: known, block_picture: known})
+      expected = everywhere(~w(three new two one))
       agree([a, b], expected)
       save(a)
       saved(c, expected)
@@ -678,19 +759,45 @@ defmodule BrandoAdmin.EntryPlacesTest do
       stored = Article |> Repo.get!(id) |> Repo.preload([:items, photos: :gallery_objects])
       stored |> Ecto.Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
       entry_blocks = EditSession.saved_rows(Article, id).blocks
-      [table, album] = for uid <- ~w(table album), %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
-      blocks = Enum.reject(entry_blocks, &(&1.block.uid in ~w(table album)))
+      apart = ~w(table album picks)
+      [table, album, picks] = for uid <- apart, %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
+      blocks = Enum.reject(entry_blocks, &(&1.block.uid in apart))
 
       for rows <- [
             stored.items,
             stored.photos.gallery_objects,
             blocks,
             table.table_rows,
-            hd(album.refs).gallery.gallery_objects
+            hd(album.refs).gallery.gallery_objects,
+            Repo.preload(picks, :block_identifiers).block_identifiers
           ],
           {row, n} <- rows |> Enum.sort_by(& &1.sequence, :desc) |> Enum.with_index(),
           do: row |> Ecto.Changeset.change(sequence: n) |> Repo.update!()
 
+      EditSession.sync_saved(article)
+    end
+
+    test "are not those that were added to the stored entry as its editor dragged the others", c do
+      a = open(c, :ann)
+      drag_during(a, [:cell, :block_picture, :picked], fn -> add_elsewhere(c) end)
+      expected = %{cell: ["three", "new", "one", "two"], block_picture: ["three", nil, "one", "two"]}
+      expected = Map.put(expected, :picked, ["three", "", "one", "two"])
+      agree([a], expected)
+      save(a)
+      saved(c, expected)
+    end
+
+    defp add_elsewhere(%{article: %{id: id} = article} = c) do
+      blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
+      [%{vars: [cell]} = row | _] = blocks["table"].table_rows
+      new = [id: nil, sequence: 3]
+      row = Repo.insert!(struct!(row, [sync_uid: "row-new", vars: []] ++ new) |> Ecto.put_meta(state: :built))
+      Repo.insert!(struct!(cell, id: nil, value: "new", table_row_id: row.id) |> Ecto.put_meta(state: :built))
+      [%{gallery: %{id: gallery}}] = blocks["album"].refs
+      picture = %Brando.Galleries.GalleryObject{gallery_id: gallery, image_id: Enum.at(c.images, 3).id, sequence: 3}
+      Repo.insert!(%{picture | creator_id: c.bob.id})
+      pick = %Brando.Content.BlockIdentifier{block_id: blocks["picks"].id, sequence: 3}
+      Repo.insert!(%{pick | identifier_id: Enum.at(c.entries, 3).id})
       EditSession.sync_saved(article)
     end
 
@@ -712,6 +819,58 @@ defmodule BrandoAdmin.EntryPlacesTest do
       saved(c, everywhere(["one", "two", "three", by("Bob")]))
     end
 
+    # The lists of an entry itself: embedded_row_sequences_test.exs
+    test "or have moved are where a page drags them, or takes them out, offline", c do
+      {a, b} = editors(c)
+      places = [:cell, :block_picture, :picked]
+      html = leave(a)
+      for place <- places, do: add(c, b, place, "new")
+      for place <- places, do: type(b, place, 2, by("Bob", place))
+      # two first, and then without one
+      typed = for place <- places, change <- [{"sort", [1, 0, 2]}, {"drop", [0]}], do: listed_offline(html, place, change)
+      a = back(c, :ann, html, typed)
+      expected = Map.take(everywhere(["two", by("Bob"), "new"]), places)
+      agree([a, b], expected)
+      # and once more, when the page did not hear that it was taken
+      hand_typing(a, "article_form", typed)
+      settle(a)
+      agree([a, b], expected)
+      save(b)
+      saved(c, expected)
+      assert titles_of_nothing(c) == []
+    end
+
+    test "stay when a colleague has typed in them since, and the page took them out offline", c do
+      {a, b} = editors(c)
+      places = [:cell, :block_picture, :picked]
+      html = leave(a)
+      for place <- places, do: type(b, place, 1, by("Bob", place))
+
+      typed =
+        for place <- places do
+          held = html |> typed_offline(place, 1, "two") |> Map.take(~w(name rows)) |> Map.put("was", "two")
+          html |> listed_offline(place, {"drop", [1]}) |> Map.put("holds", [held])
+        end
+
+      a = back(c, :ann, html, typed)
+      agree([a, b], Map.take(everywhere(["one", by("Bob"), "three"]), places))
+      a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      agree([a, b], Map.take(everywhere(~w(one three)), places))
+    end
+
+    for ended? <- [false, true] do
+      @tag titles: false, ended: ended?
+      test "have what a page typed offline for a picture without a title (session ended: #{ended?})", c do
+        {a, b} = editors(c)
+        html = leave(a)
+        if c.ended, do: ended(c, [b]), else: move(b, :block_picture, 2, 0)
+        typed = for {index, text} <- [{0, ""}, {1, "by Ann"}], do: typed_offline(html, :block_picture, index, text)
+        a = back(c, :ann, html, typed)
+        agree([a], %{block_picture: if(c.ended, do: [nil, "by Ann", nil], else: [nil, nil, "by Ann"])})
+        refute offered?(a)
+      end
+    end
+
     # An entry's picture has no input that a page could send again: its texts are sent by
     # an event of their own
     test "or have moved are where a page finds what it typed offline, or not", c do
@@ -731,7 +890,23 @@ defmodule BrandoAdmin.EntryPlacesTest do
       for place <- [:item, :quote], do: assert(loose =~ "#{place} 1 by Ann")
       a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
       offer = a |> element("[data-testid=draft-panel]") |> render()
-      for place <- [:cell, :block_picture, :block], do: assert(offer =~ "#{place} 1 by Ann")
+      for place <- [:cell, :block_picture, :picked, :block], do: assert(offer =~ "#{place} 1 by Ann")
+    end
+
+    # A session that has just begun has the block as it is stored
+    for place <- [:cell, :block_picture, :picked] do
+      @tag place: place
+      test "are so for a page that typed in a #{place} offline also once the session is gone", c do
+        {a, b} = editors(c)
+        html = leave(a)
+        take_out(b, c.place, 1)
+        save(b)
+        ended(c, [b])
+        a = back(c, :ann, html, [typed_offline(html, c.place, 1, "#{c.place} by Ann")])
+        agree([a], %{c.place => ~w(one three)})
+        a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+        assert a |> element("[data-testid=draft-panel]") |> render() =~ "#{c.place} by Ann"
+      end
     end
   end
 end
