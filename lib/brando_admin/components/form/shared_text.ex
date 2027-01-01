@@ -1063,10 +1063,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp position?(_), do: false
 
-  defp resolve(%{assigns: %{block_field: field, uid: uid, form: form}}, member, [root | path], _)
+  defp resolve(%{assigns: %{block_field: field, uid: uid, form: form}}, member, [root | path], rows)
        when root == form.name do
     with true <- Enum.any?(member.form.blocks, &(&1.name == field)),
-         {:ok, stable, kind, value, target} <- Ops.text_field(form.source, path) do
+         {:ok, stable, kind, value, target} <- Ops.text_field(form.source, path, rows) do
       {:ok, {:block, field, uid, stable}, kind, value, target}
     end
   end

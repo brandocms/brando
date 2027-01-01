@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { caretTo, entrySaved, syncLV } from '../../utils'
+import { replies } from '../../test-support/latency'
 
 // What one types in a row is stored in that row, and they go on typing in it, whatever a
 // colleague does to the rows around it.
@@ -76,36 +77,83 @@ test.describe('What is typed in a row stays in it', () => {
     await expect.poll(() => shown(bo)).toEqual(expected)
   }
 
-  for (const before of ['', ' soon']) {
-    test(`when a new one is dragged past it${before && ', also when it was typed in before'}`, async ({ page: ann, secondUserPage: bo }) => {
-      await open(ann, bo, ['one', 'two'])
-      const input = cell(rows(ann).nth(1), 'Role')
-      if (before) {
-        await input.click()
-        await ann.keyboard.press(caretTo.lineEnd)
-        await ann.keyboard.type(before)
-        await syncLV(ann)
-      }
-      await addRow(bo, 'three', 'new')
-      await expect.poll(names(ann)).toEqual(['one', 'two', 'three'])
-      await typeThrough(ann, input, () => dragFirst(rows(bo), '.sort-handle'), () => expect.poll(names(ann)).toEqual(['three', 'one', 'two']))
-      await stored(ann, bo, [['three', 'new'], ['one', "one's role"], ['two', `two's role${before}${text}`]])
-    })
-  }
+  const shareTyping = async (page, mode) =>
+    expect((await page.request.post(`/e2e/collaborative-text/${mode}`)).ok()).toBe(true)
 
-  test('when it is dragged itself', async ({ page: ann, secondUserPage: bo }) => {
-    await open(ann, bo, ['one', 'two'])
-    await typeThrough(ann, cell(rows(ann).nth(1), 'Role'), () => dragFirst(rows(bo), '.sort-handle'), () => expect.poll(names(ann)).toEqual(['two', 'one']))
-    await stored(ann, bo, [['two', `two's role${text}`], ['one', "one's role"]])
+  for (const shared of ['off', 'on']) test.describe(`with shared typing ${shared}`, () => {
+    test.beforeEach(({ page }) => shareTyping(page, shared))
+    test.afterEach(({ page }) => shareTyping(page, 'off'))
+
+    for (const before of ['', ' soon']) {
+      test(`when a new one is dragged past it${before && ', also when it was typed in before'}`, async ({ page: ann, secondUserPage: bo }) => {
+        await open(ann, bo, ['one', 'two'])
+        const input = cell(rows(ann).nth(1), 'Role')
+        if (before) {
+          await input.click()
+          await ann.keyboard.press(caretTo.lineEnd)
+          await ann.keyboard.type(before)
+          await syncLV(ann)
+        }
+        await addRow(bo, 'three', 'new')
+        await expect.poll(names(ann)).toEqual(['one', 'two', 'three'])
+        await typeThrough(ann, input, () => dragFirst(rows(bo), '.sort-handle'), () => expect.poll(names(ann)).toEqual(['three', 'one', 'two']))
+        await stored(ann, bo, [['three', 'new'], ['one', "one's role"], ['two', `two's role${before}${text}`]])
+      })
+    }
+
+    test('when it is dragged itself', async ({ page: ann, secondUserPage: bo }) => {
+      await open(ann, bo, ['one', 'two'])
+      await typeThrough(ann, cell(rows(ann).nth(1), 'Role'), () => dragFirst(rows(bo), '.sort-handle'), () => expect.poll(names(ann)).toEqual(['two', 'one']))
+      await stored(ann, bo, [['two', `two's role${text}`], ['one', "one's role"]])
+    })
+
+    test('when one is put in above it, and taken out', async ({ page: ann, secondUserPage: bo }) => {
+      await open(ann, bo, ['one', 'two', 'three'])
+      await rows(bo).nth(1).hover()
+      const input = cell(rows(ann).nth(1), 'Role')
+      await typeThrough(ann, input, () => rows(bo).nth(1).locator('.subform-insert').click(), () => expect(rows(ann)).toHaveCount(4))
+      await typeThrough(ann, cell(rows(ann).nth(2), 'Role'), () => rows(bo).first().locator('.subform-delete').click(), () => expect(rows(ann)).toHaveCount(3))
+      await stored(ann, bo, [['', ''], ['two', `two's role${text}${text}`], ['three', "three's role"]])
+    })
   })
 
-  test('when one is put in above it, and taken out', async ({ page: ann, secondUserPage: bo }) => {
-    await open(ann, bo, ['one', 'two', 'three'])
-    await rows(bo).nth(1).hover()
-    const input = cell(rows(ann).nth(1), 'Role')
-    await typeThrough(ann, input, () => rows(bo).nth(1).locator('.subform-insert').click(), () => expect(rows(ann)).toHaveCount(4))
-    await typeThrough(ann, cell(rows(ann).nth(2), 'Role'), () => rows(bo).first().locator('.subform-delete').click(), () => expect(rows(ann)).toHaveCount(3))
-    await stored(ann, bo, [['', ''], ['two', `two's role${text}${text}`], ['three', "three's role"]])
+  // What Bo did is on its way to Ann's page, and what she types goes from the place her row
+  // had
+  test.describe('with shared typing, before the page hears', () => {
+    test.beforeEach(({ page }) => shareTyping(page, 'on'))
+    test.afterEach(({ page }) => shareTyping(page, 'off'))
+
+    for (const [what, change, left] of [
+      ['its row is dragged', bo => dragFirst(rows(bo), '.sort-handle'), ['two', 'one']],
+      ['the row before it is taken out', bo => rows(bo).first().locator('.subform-delete').click(), ['two']],
+    ]) test(`that ${what}`, async ({ page: ann, secondUserPage: bo }) => {
+      const answers = await replies(ann)
+      await open(ann, bo, ['one', 'two'])
+      const input = cell(rows(ann).nth(1), 'Role')
+      await input.click()
+      await expect.poll(() => input.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+      await ann.keyboard.press(caretTo.lineEnd)
+      answers.hold()
+      await change(bo)
+      await expect.poll(names(bo)).toEqual(left)
+      await ann.keyboard.type(text)
+      await expect(cell(rows(bo).first(), 'Role')).toHaveValue(`two's role${text}`)
+
+      // She is out of the input as her page is drawn with the change, and not yet with what
+      // she typed since
+      await ann.getByLabel('Title', { exact: true }).focus()
+      await expect.poll(() => {
+        answers.releaseThrough(() => true)
+        return names(ann)()
+      }, { intervals: [20] }).toEqual(left)
+      const moved = cell(rows(ann).first(), 'Role')
+      await expect(moved).toHaveValue(`two's role${text}`)
+      await moved.focus()
+      await ann.keyboard.press(caretTo.lineEnd)
+      await ann.keyboard.type(' and on')
+      answers.release()
+      await stored(ann, bo, [['two', `two's role${text} and on`], ['one', "one's role"]].slice(0, left.length))
+    })
   })
 
   // The other lists: three things, of which Ann types in the second as Bo drags the last

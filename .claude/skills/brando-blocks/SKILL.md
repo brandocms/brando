@@ -301,6 +301,9 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   cells (`inputs_for`'s `id`), and none its place. LiveView goes on with an element by its
   ID and leaves the text in the one with the focus alone: with a place in the ID, a row that
   a colleague drags past the one somebody types in gets the input, and their text.
+- With `:collaborative_text` a page sends what is typed as a change of a shared text, with the
+  names it has for the rows the text is in (`Ops.text_field/3`): another can have moved them
+  since it was drawn.
 - What is typed in a row, for a picture or for a picked entry that is gone by then has no
   place. Its author gets it as a draft, on offer with the text to copy
   (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row

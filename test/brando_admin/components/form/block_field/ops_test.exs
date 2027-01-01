@@ -1326,6 +1326,29 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     end
   end
 
+  test "text_field/3: a page's input is in the row that it has the names of, whatever its number is now" do
+    vars = for key <- ~w(intro lead), do: %Var{key: key, type: :text, value: "The #{key}"}
+
+    body = %Ref{
+      id: 7,
+      uid: "body",
+      name: "body",
+      data: %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "<p>A</p>"}}
+    }
+
+    block = Changeset.change(%Block{vars: vars, refs: [body], table_rows: []})
+
+    # There was one before them when the page was drawn
+    assert {:ok, [{"vars", "lead"}, "value"], :plain, "The lead", _path} =
+             Ops.text_field(block, ~w(vars 2 value), [%{"key" => "lead"}])
+
+    assert {:ok, [{"refs", "body"}, "text"], :rich, "<p>A</p>", _path} =
+             Ops.text_field(block, ~w(refs 1 data data text), [%{"id" => "7"}])
+
+    assert Ops.text_field(block, ~w(vars 0 value), [%{"key" => "title"}]) == :error
+    assert {:ok, [{"vars", "intro"}, "value"], :plain, "The intro", _path} = Ops.text_field(block, ~w(vars 0 value))
+  end
+
   describe "with_saved_ids/2" do
     test "gives rows the ids of the saved ones of their names, and leaves out one that is gone" do
       vars = for {id, key} <- [{1, "one"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}

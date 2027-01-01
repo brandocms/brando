@@ -1932,13 +1932,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   Resolve a text input on the server's form to its field op and its stable
-  name. The index only looks up the current row. The name survives a save
-  giving new rows database ids and a move changing all their indices.
+  name. The name survives a save giving new rows database ids and a move
+  changing all their indices.
+
+  `rows` has the names the page has for each row the input is in
+  (`page_names/1`), by which the row is found: others can have moved it since
+  the page was drawn. Without them it is the one at the index.
   """
-  def text_field(changeset, raw) do
+  def text_field(changeset, raw, rows \\ []) do
     snapshot = fields_snapshot(changeset)
-    text_path(snapshot, raw, [], [])
+    text_path(snapshot, by_names(raw, List.wrap(rows)), [], [])
   end
+
+  # Each index as the names of its row
+  defp by_names([key, _index | rest], [%{} = names | rows]) when key in ~w(refs vars table_rows),
+    do: [key, names | by_names(rest, rows)]
+
+  defp by_names([step | rest], rows), do: [step | by_names(rest, rows)]
+  defp by_names([], _rows), do: []
 
   defp text_path(%{"block" => block}, ["block" | rest], [], []) do
     text_path(block, rest, ["block"], [])
@@ -1948,10 +1959,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {:ok, [key], :plain, block[key], path ++ [key]}
   end
 
-  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) and is_binary(index) do
+  defp text_path(map, [key, at | rest], path, stable) when key in ~w(refs vars table_rows) do
     with rows when is_list(rows) <- map[key],
-         {i, ""} when i >= 0 <- Integer.parse(index),
-         %{} = row <- Enum.at(rows, i),
+         %{} = row <- row_at(rows, at),
          false <- row["placement"] in [:hidden, "hidden"],
          {_, field} <- List.keyfind(@row_lists, key, 0),
          name when name not in [nil, ""] <- row[to_string(field)],
@@ -1981,6 +1991,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp text_path(_, _, _, _), do: :error
+
+  defp row_at(rows, %{} = names), do: named_by_page(rows, names)
+  defp row_at(rows, index), do: with({i, ""} when i >= 0 <- Integer.parse(index), do: Enum.at(rows, i))
 
   # Only rendered, editable leaves. In particular, HTML templates and
   # Markdown are code fields, even though the stored attribute is :text.
@@ -3476,6 +3489,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc "The first of the rows `named/2`, nil when there is none."
   @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
   def find_item(rows, identity), do: rows |> named(identity) |> List.first()
+
+  @doc "What a page has for a row (`blockItems` in `unstored.js`), the names that are never another's first."
+  @spec page_names(map()) :: [{String.t(), term()}]
+  def page_names(names), do: for(name <- ~w(uid sync_uid id key), value = names[name], do: {name, value})
+
+  @doc "The one of `rows` that a page has `names` for; nil when it is gone."
+  @spec named_by_page([term()], map()) :: map() | nil
+  def named_by_page(rows, names), do: Enum.find_value(page_names(names), &only_one(named(rows, &1)))
+
+  defp only_one([row]), do: row
+  defp only_one(_none_or_more), do: nil
 
   @doc "Where in `rows` that is."
   @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil

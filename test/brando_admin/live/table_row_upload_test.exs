@@ -209,11 +209,14 @@ defmodule BrandoAdmin.TableRowUploadTest do
     {a, b, share_name(b, c, 0)}
   end
 
-  # Binds the name in a row as shared text; returns what types in front of it
-  defp share_name(b, c, index) do
+  # Binds the name in a row as shared text; returns what types in front of it, as a page
+  # does that hasn't drawn anything since
+  defp share_name(b, c, index, answer \\ %{ok: true}) do
     target = with_target(b, cid_of(b, block_form(c)))
     path = name_path(index)
-    render_hook(target, "shared_text", %{path: path, bind: true})
+    row = b |> posted_rows(c) |> Enum.at(index)
+    rows = for item <- [row, row["vars"]["0"]], do: Map.take(item, ~w(id uid key sync_uid))
+    render_hook(target, "shared_text", %{path: path, rows: rows, bind: true})
     assert_reply(b, %{name: name, snapshot: snapshot})
     doc = Yex.Doc.new()
     :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
@@ -221,10 +224,39 @@ defmodule BrandoAdmin.TableRowUploadTest do
     fn prefix ->
       Yex.Text.insert(Yex.Doc.get_text(doc, name), 0, prefix)
       update = Base.encode64(Yex.encode_state_as_update!(doc))
-      render_hook(target, "shared_text", %{path: path, name: name, update: update})
-      assert_reply(b, %{ok: true})
+      render_hook(target, "shared_text", %{path: path, rows: rows, name: name, update: update})
+      assert_reply(b, ^answer)
     end
   end
+
+  for {name, change, left} <- [
+        {"is dragged", :move, [{"Late Bob", ""}, {"Alice", ""}]},
+        {"has one less before it", {:take_out, 0}, [{"Late Bob", ""}]}
+      ] do
+    test "what is typed in a shared cell is in it when its row #{name} before the page hears", c do
+      {a, b} = two_editors(c, true)
+      edit = share_name(b, c, 1)
+      change(a, c, unquote(change))
+      shows(b, c, for({name, _} <- unquote(left), do: String.replace(name, "Late ", "")))
+      edit.("Late ")
+      for view <- [a, b], do: await(fn -> shown_rows(view, c) == unquote(left) end)
+      save_and_stay(b)
+      assert saved_portraits(c) == for({name, _} <- unquote(left), do: {name, nil})
+    end
+  end
+
+  test "what is typed in a shared cell whose row is taken out is in no other", c do
+    {a, b} = two_editors(c, true)
+    edit = share_name(b, c, 0, %{error: true})
+    change(a, c, {:take_out, 0})
+    shows(b, c, ["Bob"])
+    edit.("Late ")
+    save_and_stay(b)
+    assert saved_portraits(c) == [{"Bob", nil}]
+  end
+
+  defp change(view, c, :move), do: move_rows(view, c, ["1", "0"])
+  defp change(view, c, {:take_out, index}), do: remove_row(view, c, index)
 
   test "removing another editor's just-picked portrait saves the removal", c do
     {a, b, _edit} = shared_editors(c)

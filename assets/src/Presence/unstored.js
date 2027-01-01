@@ -56,7 +56,7 @@ const control = (form, name) => {
 }
 
 // The list items a block's input is in, each by every name it has
-function blockItems(input) {
+export function blockItems(input) {
   const items = []
   const [root, ...path] = segments(input.name)
   let name = root
