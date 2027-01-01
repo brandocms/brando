@@ -74,7 +74,7 @@ The sidebar also says:
 
 - who else has the entry open, in the admin or on the website. The admin form
   shows a website editor among its presences with a small globe;
-- when the entry was saved by something other than its editors (the listing, a
+- when the entry was changed past its editors (an activated revision, a
   script) after the sidebar opened it. It will not save over those changes;
   **Reload** opens the block again with them. What a colleague changes in the
   admin or on the website comes in as they work, and both can save;

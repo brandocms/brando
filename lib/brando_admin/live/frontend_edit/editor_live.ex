@@ -245,8 +245,8 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
     defp saved_elsewhere_ms, do: 1_000
   end
 
-  # A save of this entry that the edit session has no part in (a script, the listing, an
-  # import) makes this editor's copy stale. The context tells of every save, and a form
+  # A save of this entry that the edit session has no part in (a script, an activated
+  # revision) makes this editor's copy stale. The context tells of every save, and a form
   # that saved says so a moment later (`:entry_saved`): this one then has what it saved.
   # Our own save broadcasts too; the form says one is coming first.
   # The form's own listeners can subscribe to the same topic, so one save may

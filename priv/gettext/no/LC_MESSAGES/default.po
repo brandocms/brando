@@ -19738,7 +19738,7 @@ msgstr "Lagre i oppføringen og lukk"
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "Save to the entry and continue editing"
-msgstr "Lagre i oppføringen og fortsett å redigere"
+msgstr "Lagre i oppføringen og redigér videre"
 
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
