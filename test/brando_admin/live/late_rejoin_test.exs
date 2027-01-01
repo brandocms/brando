@@ -5,7 +5,8 @@ defmodule BrandoAdmin.LateRejoinTest do
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
   import Brando.EditSessionRejoin
-  import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
+  import Brando.Test.EditSessionFlushes, only: [edits: 1, flush_all: 0, stored_drafts: 1]
+  import Brando.TransformerForms, only: [form_assigns: 2]
   import Brando.TwoArticleEditors
   import Ecto.Query, only: [from: 2]
 
@@ -230,6 +231,31 @@ defmodule BrandoAdmin.LateRejoinTest do
   end
 
   defp offered?(view), do: has_element?(view, "[data-testid=typed-over]")
+
+  # It is asked about only where a colleague's is in its place
+  test "what was in a block that is gone is no question when it is stored at the second try", c do
+    edits = [{["blocks", "blocks", "gone"], %{"fields" => []}, %{}}]
+    Repo.query!("SET ROLE pg_read_all_data")
+
+    Phoenix.LiveView.send_update(c.a.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      event: "late_work",
+      edits: edits,
+      titles: %{},
+      over?: false
+    )
+
+    settle(c.a)
+    Repo.query!("RESET ROLE")
+    assert form_assigns(c.a, "article_form").draft.status == :error
+
+    type(c.a, "one", "<p>Ann's</p>")
+    flush_all()
+    await(fn -> form_assigns(c.a, "article_form").draft.late == [] end)
+    drafts = for draft <- stored_drafts(c.ann), is_map_key(edits(draft), ["blocks", "blocks", "gone"]), do: draft
+    assert [%{payload: %{"apart" => true} = payload}] = drafts
+    refute payload["over"]
+  end
 
   describe "what a colleague has done since and not saved" do
     test "in an editor's own text stays, and theirs is on offer", c do
