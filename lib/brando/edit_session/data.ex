@@ -532,9 +532,12 @@ defmodule Brando.EditSession.Data do
       {state, conflicts}
   end
 
-  # What its author has done over since is the later operation's to keep
+  # What its author has done over since is the later operation's to keep. A copy of a block
+  # that was brought back has the operations that were in it.
   defp replay({_rev, op, by}, was, {state, conflicts}) do
-    {state, gone} = Settlement.make_again(state, [{op, Ops.authors_by(was, by)}], was, by)
+    authors = Ops.authors_by(was, by)
+    authors = if elem(op, 0) == :carry, do: authors, else: Map.take(authors, Ops.op_uids(op))
+    {state, gone} = Settlement.make_again(state, [{op, authors}], was, by)
     {state, gone ++ conflicts}
   end
 

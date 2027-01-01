@@ -855,6 +855,71 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {rows(made), rows_out(made)} == {[{1, nil}, {"new", "New"}], [{:ann, "By Ann", ["a"]}]}
     end
 
+    # The row of the table stays, and the other variable in it
+    test "keeps what was in a row that is in another one" do
+      cells = fn names -> [%TableRow{id: 2, sync_uid: "r2", vars: for(name <- names, do: cell_var(name))}] end
+      base = [entry_block("a", 1, table_rows: cells.(~w(name other)))]
+
+      path = [
+        "block",
+        {:at, "table_rows", {"sync_uid", "r2"}, []},
+        {:at, "vars", {"key", "other"}, [%{"key" => "other"}]}
+      ]
+
+      state =
+        base |> Ops.from_entry_blocks() |> apply_all([{{:set_field, "a", path ++ ["value"], "By Ann", nil}, by(:ann)}])
+
+      ground = Ground.stored([entry_block("a", 1, table_rows: cells.(~w(name)))])
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), ground)
+      assert [{block, %{"a" => marks}, _by, _row}] = Ops.rows_out(made)
+      assert [[{"table_rows", _}, {"vars", _}, "value"]] = Map.keys(marks)
+      assert inspect(block.diffs) =~ "By Ann"
+    end
+
+    # Each has a caption of its own, by its place
+    test "keeps the caption of a picture that a gallery has twice" do
+      album = fn placements ->
+        overrides =
+          for n <- placements, do: %GalleryObjectOverride{object_id: "10", object_type: "image", uid: n, title: n}
+
+        data = %GalleryBlock{data: %GalleryBlock.Data{gallery_object_overrides: overrides}}
+        objects = for n <- placements, do: %GalleryObject{id: String.length(n), uid: n, image_id: 10}
+
+        [
+          %Ref{
+            id: 5,
+            uid: "r",
+            name: "album",
+            data: data,
+            gallery_id: 9,
+            gallery: %Gallery{id: 9, gallery_objects: objects}
+          }
+        ]
+      end
+
+      base = [entry_block("a", 1, refs: album.(~w(one three)))]
+      [%{"data" => data}] = Ops.block_params(hd(base).block)["refs"]
+      overrides = data["data"]["gallery_object_overrides"]
+      name = Ops.identity(List.last(overrides), "gallery_object_overrides")
+
+      path = [
+        "block",
+        {:at, "refs", {"uid", "r"}, [%{"id" => 5, "uid" => "r"}]},
+        {:map, "data", data},
+        "data",
+        {:at, "gallery_object_overrides", name, Enum.map(overrides, &Ops.identity_only(&1, "gallery_object_overrides"))},
+        "title"
+      ]
+
+      state = base |> Ops.from_entry_blocks() |> apply_all([{{:set_field, "a", path, "By Ann", nil}, by(:ann)}])
+      ground = Ground.stored([entry_block("a", 1, refs: album.(~w(one)))])
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), ground)
+      assert [{block, %{"a" => _marks}, _by, _row}] = Ops.rows_out(made)
+      assert inspect(block.diffs) =~ "By Ann"
+    end
+
+    defp cell_var(name), do: %Var{id: 200 + String.length(name), key: name, type: :string, value: name}
+
     test "keeps the work of several operations in it" do
       two = fn name, value ->
         %Var{id: value && 200 + String.length(name), key: name, type: :string, value: value}
@@ -875,6 +940,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert [{block, %{"a" => marks}, _by, _row}] = Ops.rows_out(made)
       assert marks |> Map.values() |> Enum.map(fn [%{id: id}] -> id end) |> Enum.sort() == ["ann:1", "ann:2"]
       assert inspect(block.diffs) =~ "Ann 1" and inspect(block.diffs) =~ "Ann 2"
+    end
+  end
+
+  describe "an operation that is refused" do
+    defp refused(op) do
+      state = Ops.from_entry_blocks([entry_block("a", 1), entry_block("b", 2)])
+      {^state, gone} = Settlement.make_again(state, [{op, %{"a" => %{["block", "description"] => [by(:ann)]}}}], state)
+      gone
+    end
+
+    @tag :capture_log
+    test "gives its blocks back, whatever it is refused for" do
+      assert refused({:set_field, "gone", ["block", "description"], "By Ann", nil}) == ["a"]
+      assert refused({:set_field, "a", :no_path, "By Ann", nil}) == ["a"]
+      assert refused({:remap_slot, "a", "gone", %{}}) == ["a"]
+    end
+
+    test "says nothing where the rows have it as it was meant, or there is nothing but a place" do
+      assert refused({:insert, "a", :end, %{}}) == []
+      assert refused({:delete, "gone"}) == []
+      assert refused({:move_to_parent, "a", "a", :end}) == []
     end
   end
 

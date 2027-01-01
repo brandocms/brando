@@ -2452,24 +2452,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   @doc """
-  `state` with what `authors` have in rows that aren't there any more, as the rows
-  somebody has taken out (`rows_out/1`). `was` is what they changed, and has the rows.
+  `state` with what `authors` have in rows of a block's lists that aren't there any more, as
+  the rows somebody has taken out (`rows_out/1`). `was` is what they changed, and has the
+  rows.
   """
   @spec keep_gone_rows(t(), t(), authors()) :: t()
   def keep_gone_rows(%__MODULE__{} = state, %__MODULE__{} = was, authors) do
     for {uid, marks} <- authors, known?(state, uid), known?(was, uid), reduce: state do
       state ->
         had = Map.reject(marks, fn {part, operations} -> pending?(state, %{uid => %{part => operations}}) end)
-        diff = own_diff(was, uid)
-        gone = if had != %{}, do: taken_rows(diff, row_lists(state, uid)), else: []
-        bin_gone_rows(state, uid, diff, Authors.from_block(had), gone)
+        gone = if had != %{}, do: was |> own_diff(uid) |> taken_rows(row_lists(state, uid)), else: []
+        put_rows_out(state, was, uid, for({address, _new?} <- gone, do: address), had)
     end
   end
 
-  defp bin_gone_rows(state, uid, was, had, gone) do
+  @doc "The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them."
+  @spec put_rows_out(t(), t(), uid(), [[Authors.step()]], Authors.marks()) :: t()
+  def put_rows_out(state, was, uid, gone, marks) do
+    had = Authors.from_block(marks)
     before = Map.get(state.row_bins, uid, %{})
-    gone = for {address, _new?} <- gone, had_in(had, address, false) != %{}, do: {address, false}
-    bins = Enum.reduce(gone, before, &bin_row(&2, &1, was, had, %{author_id: nil}))
+    gone = for address <- gone, had_in(had, address, false) != %{}, do: {address, false}
+    bins = Enum.reduce(gone, before, &bin_row(&2, &1, own_diff(was, uid), had, %{author_id: nil}))
     # What another operation of theirs had in the same row
     had = fn {key, bin} ->
       {key, if(old = before[key], do: %{bin | marks: Map.merge(old.marks, bin.marks)}, else: bin)}

@@ -766,6 +766,35 @@ defmodule Brando.EditSessionTest do
       assert {%{}, []} = rejoin.(ref, false)
     end
 
+    # The copy that somebody has brought back has his operation too, and is there
+    test "what somebody did during a save in a block that another write took out is told of once" do
+      without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+      {:seeded, data} = Data.join(Data.new(1), @field, rows(), rows())
+      data = Data.mark_save(data, @field, :saver, 0)
+      bob = Authors.operation(:bob, :default, "bob:1")
+      {:ok, data} = Data.apply_op(data, @field, anchor("b", "typed"), {:bob, 1}, bob)
+      {:ok, data, ["b"]} = Data.rebase(data, @field, without_b, :carry)
+
+      kept =
+        {:insert, "b-kept", :end, %{"block" => %{"uid" => "b-kept", "anchor" => "typed"}},
+         %{"b-kept" => %{inserted: [bob]}}}
+
+      {:ok, data} = Data.apply_op(data, @field, kept, {:bob, 2}, Authors.operation(:bob, :default, "bob:2"))
+      assert {:ok, data, []} = Data.rebase(data, @field, without_b, {:client, :saver})
+      assert Data.state(data, @field).order == ["a", "b-kept"]
+    end
+
+    # A recovery copy that is restored is one operation
+    test "what somebody restores during a save in a block that is gone after it is told" do
+      without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+      {:seeded, data} = Data.join(Data.new(1), @field, rows(), rows())
+      data = Data.mark_save(data, @field, :saver, 0)
+      bob = Authors.operation(:bob, :default, "bob:1")
+      {:ok, copy} = Ops.apply_op(rows(), anchor("b", "restored"), bob)
+      {:ok, data} = Data.apply_op(data, @field, {:carry, copy, rows()}, {:bob, 1}, bob)
+      assert {:ok, _data, ["b"]} = Data.rebase(data, @field, without_b, {:client, :saver})
+    end
+
     test "what a joiner has in a block that is gone is told, also when nobody was there" do
       without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
       {:ok, held} = Ops.apply_op(rows(), anchor("b", "Ann's"), Authors.operation(:ann, :default, "ann:1"))

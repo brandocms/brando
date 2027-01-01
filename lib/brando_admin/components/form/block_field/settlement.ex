@@ -43,7 +43,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # In the process: whether a copy that is being made has all of the work
   @complete {__MODULE__, :complete}
 
-  @type left :: [{Ops.op(), Ops.authors()}]
+  @type left :: [{Ops.op() | {:rows_out, Ops.uid(), [[Authors.step()]]}, Ops.authors()}]
   @type save :: %{
           required(:before) => [struct()] | term(),
           required(:changesets) => [Changeset.t()],
@@ -183,21 +183,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   @spec make_again(Ops.t(), left(), Ops.t(), Authors.by()) :: {Ops.t(), [Ops.uid()]}
   def make_again(state, work, was, by \\ nil), do: Enum.reduce(work, {state, []}, &make(&1, &2, was, by))
 
+  defp make({{:rows_out, uid, rows}, authors}, {state, gone}, was, _by),
+    do: {Ops.put_rows_out(state, was, uid, rows, authors[uid]), gone}
+
   defp make({op, authors}, {state, gone}, was, by) do
     case apply_op(state, op, by) do
-      {:ok, state} ->
-        state = if by, do: state, else: Ops.put_authors(state, authors)
-        {Ops.keep_gone_rows(state, was, authors), gone}
-
-      # A block somebody deleted is gone as they wanted
-      {:error, {:unknown_uid, _uid}} when elem(op, 0) != :delete ->
-        {state, Map.keys(authors) ++ gone}
-
-      # A block that the rows have already
-      {:error, _reason} ->
-        {state, gone}
+      {:ok, state} when by == nil -> {Ops.put_authors(state, authors), gone}
+      {:ok, state} -> {Ops.keep_gone_rows(state, was, authors), lost(op, authors, state) ++ gone}
+      {:error, reason} -> {state, if(as_meant?(op, reason), do: [], else: Map.keys(authors)) ++ gone}
     end
   end
+
+  # A recovery copy goes in without what it has no block for
+  defp lost({:carry, _copy, _base}, authors, state), do: authors |> Map.keys() |> Enum.reject(&Ops.known?(state, &1))
+  defp lost(_op, _authors, _state), do: []
+
+  # A block they deleted is gone, and one they added is there. Without the place it was
+  # given, a block stays where it is.
+  defp as_meant?({:delete, _uid}, {:unknown_uid, _gone}), do: true
+  defp as_meant?(_op, {reason, _what}) when reason in [:duplicate_uid, :bad_position, :cyclic_move], do: true
+  defp as_meant?(_op, reason), do: reason == :conflict
 
   @doc """
   `state`, built on `base`, made again on `ground`: what editors have unsaved in it. With
@@ -445,9 +450,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     marks |> Map.filter(fn {part, _operations} -> pending?.(part) end) |> Map.merge(dropped(state, uid, marks, trees))
   end
 
-  # A block or a row that is gone has no field to put anything in. The block is named
-  # without a change, and its work is brought back as any is that another write
-  # removed the block or the row of (`make_again/4`).
+  # A block or a row that is gone has no field to put anything in. They are named, and the
+  # work in them is brought back as any is that another write removed the block or the
+  # row of (`make_again/4`).
   defp field_ops(_state, _before, _uid, _trees, left) when left == %{}, do: []
 
   defp field_ops(state, before, uid, trees, left) do
@@ -458,16 +463,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       diff = if root?, do: diff["block"] || %{}, else: diff
       marks = state |> Ops.marks(uid) |> Authors.from_block()
       diff = without_settled_rows(diff, marks, left, stored)
-      changes = changes(left, diff, known_rows(before, trees, uid), stored)
-      nowhere = Map.drop(left, Enum.flat_map(changes, fn {_path, _value, authors} -> Map.keys(authors) end))
-      set_fields(changes, uid, root?) ++ if(nowhere == %{}, do: [], else: [named(uid, nowhere, root?)])
+      changes = left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
+      gone = for {part, _by} <- left, row = gone_row(part, stored), not is_map_key(left, row), uniq: true, do: row
+      if gone == [], do: changes, else: changes ++ [named({:rows_out, uid, gone}, uid, left, root?)]
     else
-      [named(uid, left, root?)]
+      [named({:set_fields, uid, [], nil}, uid, left, root?)]
     end
   end
 
-  defp named(uid, left, root?),
-    do: {{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}
+  defp named(op, uid, left, root?), do: {op, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}
+
+  # The first row on the way to a part that `stored` hasn't
+  defp gone_row(part, stored) do
+    Enum.find_value(1..length(part), fn n ->
+      row = Enum.take(part, n)
+      if is_tuple(List.last(row)) and Ops.fetch_part(stored, row) == :error, do: row
+    end)
+  end
 
   defp set_fields(changes, uid, root?) do
     for {path, value, authors} <- changes do
