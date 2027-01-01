@@ -647,12 +647,14 @@ defmodule Brando.EditSession do
   @spec on_version(pid(), struct(), [atom()] | :all) :: :ok | {:error, term()}
   def on_version(session, %schema{id: id}, fields \\ :all) do
     # A session without a version gets none, and one that doesn't answer can't be told from it
-    if version(session) == :busy do
-      {:error, :busy}
-    else
-      session
-      |> rebase_fields(schema, id, :version, %{}, fields)
-      |> Enum.find(:ok, &(match?({:error, _reason}, &1) and &1 != {:error, :unknown_field}))
+    case version(session) do
+      :busy ->
+        {:error, :busy}
+
+      version ->
+        session
+        |> rebase_fields(schema, id, :version, %{}, fields, version)
+        |> Enum.find(:ok, &(match?({:error, _reason}, &1) and &1 != {:error, :unknown_field}))
     end
   end
 
@@ -724,7 +726,7 @@ defmodule Brando.EditSession do
   # The operations in the blocks go, by id (`Ops.operation_ids/1`), and what editors have
   # done since stays, on what there is now.
   defp drop_replaced(pid, schema, id, operations) do
-    for {field, ground} <- grounds(pid, schema, id) do
+    for {field, ground} <- grounds(schema, id, :all, version(pid)) do
       case settle(pid, field, ground, operations, outside: true) do
         {:ok, _info} -> :ok
         # Nobody has begun on it
@@ -736,10 +738,8 @@ defmodule Brando.EditSession do
 
   # What is stored in the block fields, with the pending version when the session of a
   # translation has one. Any other entry has none to read.
-  defp grounds(pid, schema, id, fields \\ :all) do
-    if schema.has_trait(Brando.Trait.Blocks),
-      do: Ground.read(schema, id, fields, version(pid) != :unset),
-      else: %{}
+  defp grounds(schema, id, fields, version) do
+    if schema.has_trait(Brando.Trait.Blocks), do: Ground.read(schema, id, fields, version != :unset), else: %{}
   end
 
   @doc """
@@ -881,9 +881,11 @@ defmodule Brando.EditSession do
     Enum.map(associations, &Map.get(declared, &1, &1))
   end
 
+  defp rebase_fields(pid, schema, id, mode, left), do: rebase_fields(pid, schema, id, mode, left, :all, version(pid))
+
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)
-  defp rebase_fields(pid, schema, id, mode, left, fields \\ :all) do
-    for {field, ground} <- grounds(pid, schema, id, fields), do: rebase(pid, field, ground, mode, left: left[field])
+  defp rebase_fields(pid, schema, id, mode, left, fields, version) do
+    for {field, ground} <- grounds(schema, id, fields, version), do: rebase(pid, field, ground, mode, left: left[field])
   end
 
   @doc "The entry blocks of each block field, or of `fields`, as they are in the database."

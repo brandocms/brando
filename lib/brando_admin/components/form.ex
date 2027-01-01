@@ -1214,10 +1214,14 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "session_version", version: version}, socket) do
     here = if Translation.locked?(socket.assigns[:translation]), do: Translation.version_id(socket.assigns), else: :unset
 
-    if version == here or FrontendEditor.frontend?(socket),
-      do: {:ok, socket},
-      else: {:ok, take_version(socket)}
+    cond do
+      FrontendEditor.frontend?(socket) -> {:ok, socket}
+      version == here -> {:ok, put_session_on_version(socket, 0)}
+      true -> {:ok, take_version(socket)}
+    end
   end
+
+  def update(%{event: "session_version", tries: tries}, socket), do: {:ok, put_session_on_version(socket, tries)}
 
   def update(%{event: "take_along", fields: fields}, socket), do: {:ok, take_along(socket, socket.assigns.entry, fields)}
 
@@ -1395,17 +1399,21 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # The session too: the job that computed the version has told the one on its own node.
-  # A form that saves takes it when the save is over, and leaves the session alone until then.
-  defp take_version(%{assigns: %{processing: true}} = socket), do: take_saved_entry(socket, %{})
+  defp take_version(socket), do: socket |> take_saved_entry(%{}) |> put_session_on_version(0)
 
-  defp take_version(socket) do
-    %{assigns: %{entry: entry} = assigns} = socket = take_saved_entry(socket, %{})
+  # The session too: the job that computed the version has told the one on its own node. One
+  # that can't be put on it now is asked again in a while. A form that saves takes the version
+  # when the save is over, and leaves the session alone until then.
+  defp put_session_on_version(%{assigns: %{processing: true}} = socket, _tries), do: socket
 
+  defp put_session_on_version(%{assigns: %{entry: entry} = assigns} = socket, tries) do
     with true <- on_version?(assigns),
          session when is_pid(session) <- EditSession.whereis(EditSession.ref_for(entry)),
-         false <- EditSession.version(session) in [:unset, Translation.version_id(assigns)],
-         do: EditSession.on_version(session, entry)
+         version = EditSession.version(session),
+         false <- version in [:unset, Translation.version_id(assigns)],
+         true <- version == :busy or EditSession.on_version(session, entry) != :ok,
+         true <- tries < 3,
+         do: send_update_after(__MODULE__, [id: assigns.id, event: "session_version", tries: tries + 1], 1_000)
 
     socket
   end

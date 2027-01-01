@@ -2787,6 +2787,29 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert session_version(c) == second.id
     end
 
+    test "a form asks a session that doesn't answer again, and looks at it whenever it hears of its version",
+         %{conn: conn} = c do
+      view = open_version(conn, c.target.id, change_source(c))
+      %{topic: topic} = ref = Brando.EditSession.ref_for(c.target)
+      session = Brando.EditSession.whereis(ref)
+      second = change_year_unheard(c, 2030)
+
+      :sys.suspend(session)
+
+      Brando.EditSessionEditors.with_call_timeout(50, fn ->
+        Phoenix.PubSub.broadcast(Brando.pubsub(), topic, {:edit_session_version, second.id})
+        await(fn -> shown_year(view) == "2030" end)
+      end)
+
+      :sys.resume(session)
+      await(fn -> session_version(c) == second.id end)
+
+      # Another node's session is on an older one still, and the form here isn't
+      :sys.replace_state(session, &put_in(&1.data.version, nil))
+      Phoenix.PubSub.broadcast(Brando.pubsub(), topic, {:edit_session_version, second.id})
+      await(fn -> session_version(c) == second.id end)
+    end
+
     # 12. Someone who may not change the entry shows the version without
     # taking it: their block fields send nothing, so the session's blocks
     # are not built on it. The editor who opens next loads it.
