@@ -714,9 +714,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   or a variable's key. Nil when the form has no such row, and for a variable's media.
   """
   def leaf(socket, list, name, column) do
-    with {list, row, column} when column != nil <- named(socket, list, name, column),
-         do: Registers.leaf(list, row, column),
-         else: (_ -> nil)
+    case named(socket, list, name, column) do
+      {list, row, column} when column != nil -> Registers.leaf(list, row, column)
+      _ -> nil
+    end
   end
 
   @doc """

@@ -874,25 +874,25 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp as_document(c, entry) do
     fields = Map.new(c.fields, &{&1, to_string(Map.get(entry, String.to_existing_atom(&1)))})
-    blocks = for %{block: block} <- Map.get(entry, :entry_blocks) || [], do: {block.uid, hd(block.refs).data.data.text}
+    blocks = for %{block: block} <- Map.get(entry, :entry_blocks) || [], do: block
+    quotes = for row <- Map.get(entry, :quotes) || [], do: row.text
+    texts = for block <- blocks, do: {block.uid, hd(block.refs).data.data.text}
+    fields |> with_places(c, in_blocks(c, blocks) ++ [quotes]) |> named_document(texts)
+  end
 
+  defp in_blocks(c, blocks) do
     cells =
-      for %{block: %{table_rows: [_ | _] = rows}} <- Map.get(entry, :entry_blocks) || [],
-          %{vars: [cell]} <- Enum.sort_by(rows, & &1.sequence),
-          do: cell.value
+      for %{table_rows: [_ | _] = rows} <- blocks, %{vars: [cell]} <- Enum.sort_by(rows, & &1.sequence), do: cell.value
 
     shots =
-      for %{block: %{refs: [_body, photos, _embed]}} <- Map.get(entry, :entry_blocks) || [],
-          shot <- photos.data.data.gallery_object_overrides,
-          do: shot.title
+      for %{refs: [_body, photos, _embed]} <- blocks, shot <- photos.data.data.gallery_object_overrides, do: shot.title
 
     named =
-      for %{block: %{refs: [_body, _photos, embed], identifier_metas: metas}} <- Map.get(entry, :entry_blocks) || [],
+      for %{refs: [_body, _photos, embed], identifier_metas: metas} <- blocks,
           text <- [embed.data.data.values["ingress_77"], metas[note_key(c)]["note"]],
           do: text
 
-    quotes = for row <- Map.get(entry, :quotes) || [], do: row.text
-    fields |> with_places(c, [cells, shots, named, quotes]) |> named_document(blocks)
+    [cells, shots, named]
   end
 
   # Nil for a row that is gone
@@ -1348,9 +1348,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     if edits?(tab, "#{w.c.form}_form") do
       settle(tab.view)
       shown = shown(w, who)
-      # The version there is, also one that nobody has heard of
-      version = if w.c.kind == :translation and w.shows[who] == :entry, do: version(w.c) || w.saved
-      had = {Map.keys(w.ops), version}
+      had = {Map.keys(w.ops), newest(w, who)}
       w = w |> save(tab, meanwhile) |> hear_late() |> heard()
       stored = stored(w.c)
       shown = update_in(shown.fields, &Map.merge(&1, typed_meanwhile(w)))
@@ -1370,6 +1368,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       end
     end
   end
+
+  # What the source has by now, also where nobody has heard of that
+  defp newest(%{c: %{kind: :translation}} = w, who), do: if(w.shows[who] == :entry, do: version(w.c) || w.saved)
+  defp newest(_w, _who), do: nil
 
   defp with_came(shown, _stored, []), do: shown
 
@@ -1413,7 +1415,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp change_blocks(w, :insert, n, order, _name) do
     known = uids(w, :bob)
-    in_blocks(w, event: "insert_block", sequence: n - 1, module_id: w.c.fixtures.text_module.id)
+    send_blocks(w, event: "insert_block", sequence: n - 1, module_id: w.c.fixtures.text_module.id)
     w = until(w, &(uids(&1, :bob) -- known != []))
     [uid] = uids(w, :bob) -- known
     name = "added #{w.n}"
@@ -1427,14 +1429,14 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp change_blocks(w, :move, {n, by}, order, name) do
     if (n - 1 + by) in 0..(length(order) - 1)//1 do
-      in_blocks(w, event: "move_block", uid: uid(w, name), by: by)
+      send_blocks(w, event: "move_block", uid: uid(w, name), by: by)
       put_in(w.ops[:order], op(w, order |> List.delete(name) |> List.insert_at(n - 1 + by, name)))
     end
   end
 
   # He lets go of what he had in it
   defp change_blocks(w, :delete, _n, [_, _ | _], name) do
-    in_blocks(w, event: "delete_block", uid: uid(w, name))
+    send_blocks(w, event: "delete_block", uid: uid(w, name))
     w = put_in(w.ops[{:gone, name}], op(w, true))
     let_go(w, fn _value, typed -> {typed.by, typed.of, typed.part} == {:bob, :entry, {:text, name}} end)
   end
@@ -2199,7 +2201,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     Enum.any?(components, fn {_cid, {module, _id, assigns, _, _}} -> module == Form and assigns[:processing] == true end)
   end
 
-  defp in_blocks(w, message) do
+  defp send_blocks(w, message) do
     Phoenix.LiveView.send_update(w.tabs.bob.view.pid, BlockField, [{:id, "#{w.c.form}-blocks-blocks"} | message])
   end
 
