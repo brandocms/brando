@@ -4,8 +4,9 @@ defmodule Brando.Content.Transfer.Catalog do
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.Boundary
+  alias Brando.Blueprint.Sensitive
   alias Brando.Content.{BlockPreloads, Identifier}
-  alias Brando.Content.Transfer.{Error, Labels}
+  alias Brando.Content.Transfer.{EntryCodec, Error, Labels}
   alias Brando.Repo
 
   def schemas do
@@ -207,9 +208,24 @@ defmodule Brando.Content.Transfer.Catalog do
     }
   end
 
+  @doc "The title of `identifier`, unless it is made of something that the Blueprint redacts: a bundle has it too."
+  def identifier_title(nil), do: nil
+
+  def identifier_title(%{schema: schema} = identifier) do
+    if not made_of_redacted?(schema), do: Identifier.title_text(identifier)
+  end
+
+  defp made_of_redacted?(schema) do
+    Code.ensure_loaded?(schema) and function_exported?(schema, :__identifier_fields__, 0) and
+      Enum.any?(EntryCodec.redacted(schema), &(to_string(&1) in schema.__identifier_fields__()))
+  end
+
+  @doc "What `record` has in `field` to call it by, unless the Blueprint redacts that."
+  def shown(%schema{} = record, field), do: if(not Sensitive.field?(schema, field), do: Map.get(record, field))
+
   defp describe_title(entry, identifier) do
     title =
-      Identifier.title_text(identifier) || Map.get(entry, :title) || Map.get(entry, :name) ||
+      identifier_title(identifier) || shown(entry, :title) || shown(entry, :name) ||
         "#{Brando.Blueprint.get_singular(entry.__struct__)} ##{entry.id}"
 
     if is_map(title),

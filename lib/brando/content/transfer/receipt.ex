@@ -1,5 +1,8 @@
 defmodule Brando.Content.Transfer.Receipt do
   @moduledoc false
+  # `before` is what a recovery puts back: whole entries, with what their Blueprints
+  # redact. Only a recovery reads it, so a receipt is loaded without it and does not
+  # show it.
   use Ecto.Schema
 
   @primary_key {:id, :binary_id, autogenerate: false}
@@ -9,7 +12,7 @@ defmodule Brando.Content.Transfer.Receipt do
     field :fingerprint, :string
     field :scope, :string
     field :actor_id, :integer
-    field :before, :map
+    field :before, :map, redact: true, load_in_query: false
     field :after, :map
     field :mappings, :map
     field :refresh, {:array, :map}, default: []

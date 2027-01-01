@@ -2,7 +2,7 @@ defmodule Brando.Content.Transfer.EntryCodec do
   use Gettext, backend: Brando.Gettext
   @moduledoc false
   import Ecto.Query, only: [from: 2]
-  alias Brando.Blueprint.{Attributes, Relations}
+  alias Brando.Blueprint.{Attributes, Relations, Sensitive}
   alias Brando.Content.Definition.Value
   alias Brando.Content.Transfer.{Catalog, Dependencies, Error, Portable}
   alias Brando.Drafts.Params
@@ -182,6 +182,141 @@ defmodule Brando.Content.Transfer.EntryCodec do
     )
   end
 
+  @doc "The `attributes/2` that the Blueprint redacts, or that are named as a password: a bundle has none of them."
+  def redacted(schema), do: schema |> attributes() |> Enum.filter(&Sensitive.field?(schema, &1))
+
+  @doc """
+  What `entry` and the rows it owns have in what a bundle leaves out: what is `redacted/1`,
+  and what is named as a password in a map. Of each: what `Labels.field/1` calls it, where
+  it is, and the value. Not for anybody to see.
+
+  Where it is has its schema, the id of its record and its name. A record without an id,
+  and an item of a list in a map, can only be told by what they have: with the value.
+  """
+  @spec redacted_values(struct()) :: [{term(), {module(), [term()], [term()], term()}, term()}]
+  def redacted_values(%schema{} = entry) do
+    id = Enum.map(schema.__schema__(:primary_key), &Map.get(entry, &1))
+    redacted = redacted(schema)
+
+    own =
+      for field <- redacted,
+          do: {field, {schema, id, [field], if(id == [], do: entry |> Map.get(field))}, Map.get(entry, field)}
+
+    in_maps =
+      for field <- attributes(schema) -- redacted, {keys, value} <- passwords(Map.get(entry, field), []) do
+        told = if id == [] or :item in keys, do: value
+        {called([field | keys]), {schema, id, [field | keys], told}, value}
+      end
+
+    in_rows =
+      for {name, _related, _key} <- owned(schema),
+          rows = rows(entry, name),
+          {row, number} <- rows |> List.wrap() |> Enum.with_index(1),
+          {field, place, value} <- redacted_values(row),
+          do: {{name, if(is_list(rows), do: number), field}, place, value}
+
+    own ++ in_maps ++ in_rows
+  end
+
+  # What is named as a password in a map, with the keys that lead to it
+  defp passwords(map, keys) when is_map(map) and not is_struct(map) do
+    Enum.flat_map(map, fn {key, value} ->
+      if Sensitive.password?(key),
+        do: [{keys ++ [to_string(key)], value}],
+        else: passwords(value, keys ++ [to_string(key)])
+    end)
+  end
+
+  defp passwords(list, keys) when is_list(list), do: Enum.flat_map(list, &passwords(&1, keys ++ [:item]))
+  defp passwords(_value, _keys), do: []
+
+  defp called([name]), do: name
+  defp called([:item | keys]), do: called(keys)
+  defp called([name | keys]), do: {name, nil, called(keys)}
+
+  @doc "`value`, an attribute's, without what is named as a password in the maps in it."
+  def without_passwords(map) when is_map(map) and not is_struct(map),
+    do: for({key, value} <- map, not Sensitive.password?(key), into: %{}, do: {key, without_passwords(value)})
+
+  def without_passwords(list) when is_list(list), do: Enum.map(list, &without_passwords/1)
+  def without_passwords(value), do: value
+
+  @doc """
+  `params` of `entry`, or of a row, that a bundle has, with the passwords that the maps in
+  it have. An item of a list in one is the stored item when it has the same but for those.
+  """
+  @spec keep_passwords(map(), struct()) :: map()
+  def keep_passwords(params, %schema{} = entry) do
+    for field <- attributes(schema), key = to_string(field), is_map_key(params, key), reduce: params do
+      params -> Map.update!(params, key, &with_passwords(&1, entry |> Map.get(field) |> data()))
+    end
+  end
+
+  defp with_passwords(new, stored) when is_map(new) and is_map(stored) do
+    passwords = Map.filter(stored, fn {key, _value} -> Sensitive.password?(key) end)
+    Map.merge(passwords, Map.new(new, fn {key, value} -> {key, with_passwords(value, stored[key])} end))
+  end
+
+  defp with_passwords(new, stored) when is_list(new) and is_list(stored) do
+    {items, _left} =
+      Enum.map_reduce(new, stored, fn item, left ->
+        alike = Enum.find(left, &(without_passwords(&1) == item))
+        {with_passwords(item, alike), List.delete(left, alike)}
+      end)
+
+    items
+  end
+
+  defp with_passwords(new, _stored), do: new
+
+  # An attribute with all that is in its maps, whatever that is called
+  defp data(map) when is_map(map) and not is_struct(map),
+    do: Map.new(map, fn {key, value} -> {to_string(key), data(value)} end)
+
+  defp data(list) when is_list(list), do: Enum.map(list, &data/1)
+  defp data(value), do: Params.snapshot(value)
+
+  @doc "What was left out of `node`, an entry's data in a bundle, and of its rows, as `Labels.field/1` names it."
+  @spec left_out(map()) :: [String.t() | {String.t(), nil, term()}]
+  def left_out(node) do
+    own = for name <- Map.get(node, "left_out", []), do: name |> List.wrap() |> called()
+
+    in_rows =
+      for {name, rows} <- Enum.sort(node["owned"]), row <- List.wrap(rows), left_out <- left_out(row), uniq: true do
+        {name, nil, left_out}
+      end
+
+    own ++ in_rows
+  end
+
+  @doc """
+  `node`, an entry's data in a bundle, without what is left out of one. A bundle from
+  before this has such values. They are in `left_out/1` then.
+  """
+  @spec leave_out(map(), module()) :: map()
+  def leave_out(node, schema) do
+    owned =
+      for {name, related, _key} <- owned(schema), key = to_string(name), into: %{} do
+        rows = node["owned"][key]
+        {key, if(is_list(rows), do: Enum.map(rows, &leave_out(&1, related)), else: rows && leave_out(rows, related))}
+      end
+
+    Map.merge(node, %{"owned" => owned}) |> leave_out_own(schema)
+  end
+
+  # Of a name in a map, the keys that lead to it
+  defp leave_out_own(node, schema) do
+    {redacted, attributes} = Map.split(node["attributes"], Enum.map(redacted(schema), &to_string/1))
+    in_maps = for {keys, value} <- passwords(attributes, []), do: {Enum.reject(keys, &(&1 == :item)), value}
+    had = for {name, value} <- Enum.to_list(redacted) ++ in_maps, value not in [nil, ""], do: name
+    node = Map.put(node, "attributes", without_passwords(attributes))
+
+    case Enum.uniq(Map.get(node, "left_out", []) ++ had) do
+      [] -> node
+      names -> Map.put(node, "left_out", names)
+    end
+  end
+
   def owned(schema) do
     declarations = if function_exported?(schema, :__naming__, 0), do: Relations.__relations__(schema), else: []
 
@@ -246,6 +381,10 @@ defmodule Brando.Content.Transfer.EntryCodec do
     end)
   end
 
+  @doc """
+  The data of `entry` in a bundle, without what is `redacted/1`, of which it has the names.
+  With `redacted: true` in `state` it has the values, for what an import is undone with.
+  """
   def encode(entry, state, owner_key \\ nil, depth \\ 0)
 
   def encode(_, _, _, depth) when depth > 20,
@@ -253,9 +392,9 @@ defmodule Brando.Content.Transfer.EntryCodec do
 
   def encode(entry, state, owner_key, depth) do
     schema = entry.__struct__
-
-    {attrs, state} =
-      entry |> Map.take(attributes(schema, owner_key)) |> Params.snapshot() |> authored(&Portable.encode_values/2, state)
+    own = %{"attributes" => Map.new(attributes(schema, owner_key), &{to_string(&1), entry |> Map.get(&1) |> data()})}
+    own = if state.redacted, do: own, else: leave_out_own(own, schema)
+    {attrs, state} = authored(own["attributes"], &Portable.encode_values/2, state)
 
     {refs, state} = Enum.map_reduce(references(schema, owner_key), state, &encode_reference(entry, &1, &2))
 
@@ -278,8 +417,12 @@ defmodule Brando.Content.Transfer.EntryCodec do
         {{field.name, blocks}, acc}
       end)
 
-    {%{"attributes" => attrs, "references" => Map.new(refs), "owned" => Map.new(children), "blocks" => Map.new(blocks)},
-     state}
+    {Map.merge(own, %{
+       "attributes" => attrs,
+       "references" => Map.new(refs),
+       "owned" => Map.new(children),
+       "blocks" => Map.new(blocks)
+     }), state}
   end
 
   defp encode_reference(entry, {name, related, _key, :many}, acc) do
@@ -309,7 +452,8 @@ defmodule Brando.Content.Transfer.EntryCodec do
     do: Error.fail!(dgettext("content_transfer", "Owned entry content exceeds 20 nested levels."))
 
   def validate!(node, schema, dependencies, owner_key, depth) do
-    Value.keys!(node, ~w(attributes references owned blocks), "entry content")
+    Value.keys!(node, ~w(attributes references owned blocks left_out), "entry content")
+    validate_left_out!(node["left_out"] || [], schema)
     Value.keys!(node["attributes"], Enum.map(attributes(schema, owner_key), &to_string/1), "entry attributes")
     refs = references(schema, owner_key)
     Value.keys!(node["references"], Enum.map(refs, &to_string(elem(&1, 0))), "entry relationships")
@@ -344,6 +488,18 @@ defmodule Brando.Content.Transfer.EntryCodec do
 
     :ok
   end
+
+  defp validate_left_out!(names, schema) do
+    unless is_list(names) && Enum.all?(names, &left_out?(&1, schema)),
+      do: Error.fail!(dgettext("content_transfer", "The bundle leaves out a field that it has to have."))
+  end
+
+  defp left_out?([name | [_ | _] = keys], schema) do
+    attributes = Enum.map(attributes(schema) -- redacted(schema), &to_string/1)
+    name in attributes && Enum.all?(keys, &is_binary/1) && Sensitive.password?(List.last(keys))
+  end
+
+  defp left_out?(name, schema), do: name in Enum.map(redacted(schema), &to_string/1)
 
   defp validate_reference!(node, dependencies, {name, related, _, cardinality}) do
     value = node["references"][to_string(name)]
@@ -385,7 +541,10 @@ defmodule Brando.Content.Transfer.EntryCodec do
   end
 
   defp complete_entry?(node, schema, owner_key, refs, owned) do
-    Enum.sort(Map.keys(node["attributes"])) == Enum.sort(Enum.map(attributes(schema, owner_key), &to_string/1)) &&
+    redacted = Enum.map(redacted(schema), &to_string/1)
+    attributes = Enum.map(attributes(schema, owner_key), &to_string/1)
+
+    Enum.sort(Map.keys(node["attributes"]) -- redacted) == Enum.sort(attributes -- redacted) &&
       Enum.sort(Map.keys(node["references"])) == Enum.sort(Enum.map(refs, &to_string(elem(&1, 0)))) &&
       Enum.sort(Map.keys(node["owned"])) == Enum.sort(Enum.map(owned, &to_string(elem(&1, 0)))) &&
       Enum.sort(Map.keys(node["blocks"])) == Enum.sort(Enum.map(Catalog.fields(schema), & &1.name))
