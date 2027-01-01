@@ -347,7 +347,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         >
           {pgettext("offer of unsaved work", "Continue")}
         </button>
-        <button type="button" class={["btn", !@go_on? && "btn--primary"]} phx-click="draft_open" phx-target={@target}>
+        <button
+          type="button"
+          class={["btn", !@go_on? && "btn--primary"]}
+          phx-click="draft_open"
+          phx-value-id={@offer.id}
+          phx-target={@target}
+        >
           {gettext("Have a look")}
         </button>
         <button type="button" class="btn" phx-click="draft_dismiss" phx-target={@target}>
@@ -388,7 +394,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           :if={@out[:offer]}
           type="button"
           class="btn btn--primary"
-          phx-click="draft_review"
+          phx-click="draft_open"
           phx-value-id={@out.offer}
           phx-target={@target}
         >

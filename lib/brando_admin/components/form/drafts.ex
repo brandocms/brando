@@ -851,8 +851,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def dismiss(%{assigns: %{draft: draft}} = socket),
     do: socket |> put_draft(%{draft | issues: [], unavailable: []}) |> dismiss_all() |> close() |> refresh()
 
-  defp dismiss_all(%{assigns: %{draft: draft}} = socket) do
-    offered = offered(draft)
+  # The notice above the form answers for what it stands for. What a colleague has done to
+  # this editor's work is asked about by itself, unless they have all of it open.
+  defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket) do
+    offered = for offer <- offered(draft), open? or not (offer.over? or offer.id == draft.held), do: offer
 
     offers =
       for offer <- draft.offers do
@@ -861,7 +863,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           else: offer
       end
 
-    own = for %{id: id, edits: edits} <- draft.offers, id == draft.held, edit <- edits, do: put_away(edit)
+    own = for %{id: id, edits: edits} <- draft.offers, open?, id == draft.held, edit <- edits, do: put_away(edit)
     put_draft(socket, %{draft | offers: offers, put_away: own ++ draft.put_away})
   end
 

@@ -121,6 +121,17 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       refute has_element?(c.b, @notice)
       assert has_element?(c.b, "[data-testid=draft-notice]", before)
     end
+
+    # Each notice answers for its own, also the other way round
+    both_see(c, "three")
+    blocks(c.a, event: "delete_block", uid: "three")
+    await(fn -> has_element?(c.b, @notice) end)
+    save(c.a)
+    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+    c.b |> element("[data-testid=draft-notice] button", "Continue without it") |> render_click()
+    refute has_element?(c.b, "[data-testid=draft-notice]")
+    c.b |> element("#{@notice} button", "Have a look") |> render_click()
+    assert c.b |> element("[data-testid=draft-panel]") |> render() =~ "Bob in three"
   end
 
   test "several are told of one by one, and all can come back", c do

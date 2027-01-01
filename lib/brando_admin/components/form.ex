@@ -5347,6 +5347,8 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event("leave_out", params, socket), do: {:noreply, Drafts.leave_out(socket, params["uid"])}
 
+  def handle_event("draft_open", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
+
   def handle_event("draft_open", _, socket) do
     case Drafts.offered(socket.assigns.draft) do
       [offer | _] -> {:noreply, Drafts.review(socket, offer.id)}
