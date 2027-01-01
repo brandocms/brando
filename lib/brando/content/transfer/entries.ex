@@ -127,7 +127,7 @@ defmodule Brando.Content.Transfer.Entries do
         "bundle" => bundle,
         "targets" => targets,
         "supplied" => supplied,
-        "entries" => Enum.map(entries, &Map.take(&1, [:mode, :before, :issue, :status])),
+        "entries" => Enum.map(entries, &Map.take(&1, [:mode, :before, :held, :issue, :status])),
         "dependencies" => Enum.map(dependencies, &Map.take(&1, [:token, :id, :fingerprint, :action, :issue]))
       })
 
@@ -224,6 +224,20 @@ defmodule Brando.Content.Transfer.Entries do
       destination: Catalog.describe(stub),
       before: if(mode == "update", do: EntryCodec.fingerprint(entry))
     })
+    |> Map.merge(if(mode == "update", do: held(entry), else: %{}))
+  end
+
+  # A fingerprint is of what may be shown. What a form locks and may not be shown is
+  # somebody's too, so it is compared by a keyed digest, which can't be guessed from
+  defp held(%schema{id: id} = entry) do
+    case LockedFields.secrets(entry) do
+      [] ->
+        %{}
+
+      secrets ->
+        said = :erlang.term_to_binary({schema, id, secrets}, [:deterministic])
+        %{held: said |> Brando.Crypto.hmac("content transfer") |> Base.encode16(case: :lower)}
+    end
   end
 
   defp load_target_entry!(schema, target, mode, actor) do
@@ -773,6 +787,7 @@ defmodule Brando.Content.Transfer.Entries do
       "title" => Catalog.describe(entry).title,
       "fingerprint" => EntryCodec.fingerprint(entry)
     }
+    |> Map.merge(Map.new(held(entry), fn {:held, digest} -> {"held", digest} end))
   end
 
   defp persist!(plan, bindings, actor) do
@@ -895,7 +910,7 @@ defmodule Brando.Content.Transfer.Entries do
         Transfer.lock_records!(%{fields: [%{entry: entry}], bindings: %{}})
         entry = EntryCodec.load!(expected["schema"], expected["id"], actor)
 
-        unless EntryCodec.fingerprint?(entry, expected["fingerprint"]),
+        unless EntryCodec.fingerprint?(entry, expected["fingerprint"]) and expected["held"] in [nil, held(entry)[:held]],
           do:
             Error.fail!(
               dgettext(

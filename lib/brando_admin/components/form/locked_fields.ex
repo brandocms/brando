@@ -363,6 +363,24 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         do: {{name, if(kind == :many, do: number), input}, lost_value(value, input, key, related)}
   end
 
+  @doc """
+  What `entry` has in the fields that `hold/3` and `hold_rows/5` hold and that may not be
+  shown (`Brando.Blueprint.Sensitive`), its rows' in their order. Not for anybody to see.
+  """
+  @spec secrets(struct()) :: [{term(), term()}]
+  def secrets(%schema{} = entry) do
+    own = for key <- held_keys(schema, nil), Sensitive.field?(schema, key), do: {key, Map.get(entry, key)}
+
+    in_rows =
+      for %{subform: %{name: name}, related: related, locked: inputs} <- held_subforms(schema, nil),
+          %{name: input} <- inputs,
+          key = row_key(related, input) || input,
+          Sensitive.field?(related, key),
+          do: {{name, key}, entry |> Map.get(name) |> List.wrap() |> Enum.map(&Map.get(&1, key))}
+
+    Enum.sort(own ++ in_rows)
+  end
+
   defp lost_value(value, input, key, related) do
     cond do
       Sensitive.field?(related, key) -> :secret

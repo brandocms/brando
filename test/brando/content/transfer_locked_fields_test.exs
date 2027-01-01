@@ -372,6 +372,34 @@ defmodule Brando.Content.TransferLockedFieldsTest do
         assert quotes(note) == [{"One", "Bob", nil}]
       end
 
+      # What may not be shown is in no fingerprint of an entry
+      test "an import, or a recovery, is refused once somebody has set a locked value that isn't shown" do
+        user = user(:editor, unquote(mode))
+        %{items: [item]} = sheet = sheet([%Item{label: "One", sequence: 0}])
+        {archive, key} = rows_bundle(sheet, user, "items", [{0, %{"label" => "Another"}}])
+        target = %{key => %{"mode" => "update", "id" => sheet.id}}
+        plan = plan(archive, target, user)
+        assert lost(plan) == []
+        item |> Ecto.Changeset.change(minutes: 20) |> Repo.update!()
+        assert {:error, message} = Transfer.apply(plan, user)
+        assert message =~ "changed after preview"
+        assert [%{label: "One", minutes: 20}] = items(sheet)
+
+        assert {:ok, receipt} = archive |> plan(target, user) |> Transfer.apply(user)
+        [item] = items(sheet)
+        item = item |> Ecto.Changeset.change(minutes: 30) |> Repo.update!()
+        assert {:error, message} = Transfer.restore(receipt.id, user)
+        assert message =~ "changed after this import"
+        assert [%{label: "Another", minutes: 30}] = items(sheet)
+
+        # Nor can it be told from what is stored
+        item |> Ecto.Changeset.change(minutes: 5) |> Repo.update!()
+        %{"held" => held} = receipt.after[key]
+        refute held in for(n <- 0..60, value <- [n, [n], "#{n}"], do: Brando.Content.Definition.Value.digest(value))
+        assert {:ok, _} = Transfer.restore(receipt.id, user)
+        assert [%{label: "One", minutes: 20}] = items(sheet)
+      end
+
       test "a superuser's new image still takes the bundle's path", %{superuser: user} do
         {archive, key} = bundle(image(), user, %{"path" => @repointed})
 
