@@ -272,28 +272,32 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     held = for {relation, input} <- held_in_rows(schema), relation == to_string(name), do: input
 
     inputs =
-      for form <- forms(schema),
-          %{name: ^name, sub_fields: inputs} <- inputs(form),
-          %{name: input} <- inputs,
-          do: names(related, input)
+      with [] <- shown_in_rows(schema, name, related),
+           do: for(name <- EntryCodec.attributes(related) -- [:sequence], do: [name])
 
-    inputs = if inputs == [], do: for(name <- EntryCodec.attributes(related) -- [:sequence], do: [name]), else: inputs
-
-    records =
-      for name <- related.__schema__(:associations), assoc = related.__schema__(:association, name) do
-        case assoc do
-          %Ecto.Association.BelongsTo{owner_key: key} -> [name, key]
-          %Ecto.Association.ManyToMany{} -> [name]
-          _rows -> []
-        end
-      end
-
-    for names <- inputs ++ records,
+    for names <- inputs ++ records_in(related),
         names = Enum.map(names, &to_string/1),
         not Enum.any?(names, &(&1 in held)),
         name <- names,
         uniq: true,
         do: name
+  end
+
+  defp shown_in_rows(schema, name, related) do
+    for form <- forms(schema),
+        %{name: ^name, sub_fields: inputs} <- inputs(form),
+        %{name: input} <- inputs,
+        do: names(related, input)
+  end
+
+  defp records_in(related) do
+    for name <- related.__schema__(:associations) do
+      case related.__schema__(:association, name) do
+        %Ecto.Association.BelongsTo{owner_key: key} -> [name, key]
+        %Ecto.Association.ManyToMany{} -> [name]
+        _rows -> []
+      end
+    end
   end
 
   # The fields that the params of rows have: each with its type, or with the fields in it
