@@ -462,6 +462,22 @@ defmodule Brando.EditSessionTest do
       {shown, state} = settled(a, ref)
       assert shown == state
     end
+
+    # Its field shows the entry's own blocks, and nothing of what was taken out
+    test "a page that begins a session anew brings what a colleague had in a block it took out" do
+      [ann, bob] = for id <- [1, 2], do: Authors.operation(id, :default, "#{id}:1")
+      insert = {:insert, "n", :end, %{"block" => %{"uid" => "n", "anchor" => "Ann's"}}}
+      {:ok, state} = Ops.apply_op(rows(), insert, ann)
+      {:ok, held} = Ops.apply_op(state, {:delete, "n"}, bob)
+
+      # Also when somebody who has just opened the entry is there first
+      for fresh <- [[], [{rows(), rows()}]] do
+        ref = new_ref()
+        for views <- fresh, do: {:ok, _info} = EditSession.join(ref, @field, views)
+        assert {:ok, %{state: state}} = EditSession.join(ref, @field, {rows(), held})
+        assert [{%Ops{diffs: %{"n" => %{"block" => %{"anchor" => "Ann's"}}}}, _authors, 2}] = Ops.taken_out(state)
+      end
+    end
   end
 
   describe "saves" do

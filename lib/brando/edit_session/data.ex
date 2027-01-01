@@ -224,8 +224,10 @@ defmodule Brando.EditSession.Data do
     end
   end
 
-  # A pending version's changes are in both
-  defp nothing?(held, clean), do: held == clean or Ops.pristine?(held, clean)
+  # A pending version's changes are in both. What was in a block or a row that somebody
+  # took out is its author's still, though the field shows nothing of it
+  defp nothing?(held, clean),
+    do: held == clean or (Ops.pristine?(held, clean) and held.bins == %{} and held.row_bins == %{})
 
   # What a mark's rebase replays: kept only while a save is in flight.
   defp log(%{marks: marks}, _rev, _op) when marks == %{}, do: []
