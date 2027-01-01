@@ -314,9 +314,6 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
-    # Known: a row that is taken out of a block's list is back, with its removal on
-    # offer, once somebody else has put back their row in that list. Of a picture the
-    # text is gone all the same.
     for first <- [:ann, :bob] do
       @tag first: first
       test "has everybody's, whoever is first (#{first})", c do
@@ -330,13 +327,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         html = %{ann: settle(a), bob: settle(b)}
         ended(c, [a, b])
         views = for who <- [c.first | [:ann, :bob] -- [c.first]], do: back(c, who, html[who])
-
-        known = %{
-          cell: ["new", "cell by Ann", "two", "three"],
-          block_picture: ["new", "block_picture by Ann", nil, "three"]
-        }
-
-        agree(views, but(expected, if(c.first == :ann, do: known, else: %{})))
+        agree(views, expected)
       end
     end
 

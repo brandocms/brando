@@ -874,7 +874,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         for {_field, parts} <- fields |> Enum.reject(out?) |> placed(shown),
             part <- parts || [],
             part <- pieces(part, saved, shown),
-            not overtaken?(part, stored, marks, ctx),
+            not overtaken?(part, {stored, shown}, marks, ctx),
             do: part
 
       set(parts, uid, now, shown)
@@ -1066,12 +1066,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp overtaken?(_part, _stored, _marks, %{unasked?: false}), do: false
 
-  defp overtaken?(%{"at" => at} = part, stored, marks, ctx) do
+  # Rows that were put in or taken out meanwhile are merged with these (`Ops.merge_list/4`).
+  # What can be another's too is the order, and what is in a row that goes.
+  defp overtaken?(%{"at" => at, "was" => was, "value" => rows} = part, {_stored, shown}, marks, ctx) do
+    key = List.last(at)
+    there = shown |> saved_part(at) |> List.wrap()
+
+    (Ops.moved?(was, rows, key) and Ops.moved?(was, there, key)) or
+      others_in?(Map.filter(marks, fn {address, _} -> in_taken_out?(address, part) end), ctx)
+  end
+
+  defp overtaken?(%{"at" => at} = part, {stored, _shown}, marks, ctx) do
     found = find(at, stored)
     saved = if match?({:there, _at}, found), do: saved_part(stored, elem(found, 1))
     # A row that is there isn't moved, and one that isn't has nothing saved
     changed? = if is_tuple(List.last(at)), do: part["new"] != true, else: part["base"] != checksum(at, saved)
-    changed? or others_in?(Map.filter(marks, fn {address, _} -> address == at or in_taken_out?(address, part) end), ctx)
+    changed? or others_in?(Map.take(marks, [at]), ctx)
   end
 
   # What somebody has in a row the list is without
