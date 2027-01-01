@@ -1499,9 +1499,8 @@ defmodule BrandoAdmin.TranslationFormTest do
       Brando.EditSessionEditors.set(view, uid, path, title)
     end
 
-    # The translation has pictures and texts from before they had names
-    test "a picture's text that is typed over it is saved", %{conn: conn} = c do
-      images = with_gallery(c)
+    # The pictures and texts are from before they had names
+    defp forget_names do
       Repo.update_all(GalleryObject, set: [uid: nil])
 
       BrandoIntegration.Repo.query!("""
@@ -1509,6 +1508,11 @@ defmodule BrandoAdmin.TranslationFormTest do
         (SELECT jsonb_agg(text - 'uid') FROM jsonb_array_elements(data->'data'->'gallery_object_overrides') text))
       WHERE block_id IS NOT NULL AND name = 'photos'
       """)
+    end
+
+    test "a picture's text from before they had names that is typed over is saved", %{conn: conn} = c do
+      images = with_gallery(c)
+      forget_names()
 
       view = open_version(conn, c.target.id, change_source_again(c, 2030))
       type_second_title(view, gallery(c.target).uid, "Coast")
@@ -1516,6 +1520,15 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       assert [%{data: %{data: %{gallery_object_overrides: texts}}}] = gallery(c.target).refs
       assert Enum.map(texts, &{&1.object_id, &1.title}) == Enum.zip(Enum.map(images, &to_string/1), ["Kyst", "Coast"])
+    end
+
+    test "one that nobody has typed in is to translate after a save", %{conn: conn} = c do
+      [image, _] = with_gallery(c)
+      forget_names()
+      conn |> open_version(c.target.id, change_source_again(c, 2030)) |> save()
+      assert load(c.target.id).year == 2030
+      path = "entry_blocks/#{gallery(c.source).uid}/refs/photos/gallery/image:#{image}/title"
+      assert work(c, path) == {:translate, nil}
     end
 
     # Nobody has typed it here, so it is in no block's form as an edit

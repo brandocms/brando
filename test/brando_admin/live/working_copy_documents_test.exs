@@ -662,11 +662,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp rows(_uid), do: []
 
   defp photos("en", %{fixtures: %{images: images}}) do
-    titles =
-      for id <- images,
-          do: %{"object_id" => to_string(id), "object_type" => "image", "title" => "Bilde", "use_default_title" => false}
-
-    gallery = %{"config_target" => "default", "gallery_objects" => Enum.map(images, &%{"image_id" => &1})}
+    shots = for id <- images, do: %{"uid" => "shot-#{id}", "image_id" => id}
+    title = %{"object_type" => "image", "title" => "Bilde", "use_default_title" => false}
+    titles = for %{"uid" => uid, "image_id" => id} <- shots, do: Map.merge(title, %{"uid" => uid, "object_id" => "#{id}"})
+    gallery = %{"config_target" => "default", "gallery_objects" => shots}
     data = %{"type" => "gallery", "data" => %{"gallery_object_overrides" => titles}}
     [%{"uid" => Brando.Utils.generate_uid(), "name" => "photos", "data" => data, "gallery" => gallery}]
   end
@@ -1368,7 +1367,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         # in the draft.
         cut? = fn {part, _} -> match?({:field, cell} when cell in @cells, part) and value(w.saved, part) != nil end
         own = Map.reject(copy.own, &(cut?.(&1) and is_nil(value(document, elem(&1, 0)))))
-        {of, %{copy | own: own, same: copy.same ++ same(own, document)}}
+        follows = for {part, _text} <- back(w, own, document, gone), do: part
+        {of, %{copy | own: own, same: copy.same ++ same(own, document) ++ follows}}
       end)
 
     w = %{w | saved: document, saved_uids: uids, ever: ever, unsure: [], copies: copies, ops: Map.drop(w.ops, gone)}
@@ -1421,14 +1421,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           name in (own[:order] || []),
           do: {part, w.saved.texts[name]}
 
-    # One that the copy hadn't is another block when somebody brings it back
-    back =
-      for {{:gone, name}, _} <- own,
-          text = document.texts[name],
-          not is_map_key(w.saved.texts, name) or {:text, name} in others,
-          do: {{:text, name}, text}
+    lost ++ kept ++ back(w, own, document, others) ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
+  end
 
-    lost ++ kept ++ back ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
+  # One that the copy hadn't is another block when somebody brings it back, and the entry's
+  defp back(w, own, document, others) do
+    for {{:gone, name}, _} <- own,
+        text = document.texts[name],
+        not is_map_key(w.saved.texts, name) or {:text, name} in others,
+        do: {{:text, name}, text}
   end
 
   defp gone(w, document), do: for(name <- Map.keys(w.saved.texts) -- Map.keys(document.texts), do: {:text, name})
@@ -1580,7 +1581,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     expected = document(w, of)
     there = for {part, value} <- maybe(w, of) ++ (w.offered[who] || []), value(shown, part) == value, do: {part, value}
     expected = put_parts(expected, there)
-    there = there ++ if(of == was, do: back(w, who, of, expected, shown), else: [])
+    there = there ++ if(of == was, do: from_offline(w, who, of, expected, shown), else: [])
     expected = put_parts(expected, there)
     # A block of its own beside the saved one goes by the same name
     twice? = of != :entry and shown.twice != []
@@ -1597,7 +1598,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     Enum.reject(perhaps, &match?({:order, _}, &1)) ++ for(part <- same, do: {part, value(w.saved, part)})
   end
 
-  defp back(w, who, of, expected, shown) do
+  defp from_offline(w, who, of, expected, shown) do
     %{typed: typed, was: was} = w.offline[who] || %{typed: %{}, was: nil}
     edits? = typed != %{} and edits?(w.tabs[who], "#{w.c.form}_form")
 
