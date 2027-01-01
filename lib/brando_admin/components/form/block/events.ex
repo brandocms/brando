@@ -887,11 +887,11 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp typed_address(params, ["refs", key | in_ref], block) do
     {ref, _index} = form_ref(block, {key, params["refs"][key]})
-    [{"refs", {"uid", ref.uid}} | PostedList.address(params["refs"][key], in_ref)]
+    [{"refs", {"uid", ref.uid}} | PostedList.address(params["refs"][key], in_ref, %{})]
   end
 
   defp typed_address(_params, ["identifier_metas" | _] = target, _block), do: target
-  defp typed_address(params, target, _block), do: PostedList.address(params, target)
+  defp typed_address(params, target, block), do: PostedList.address(params, target, Ops.block_params(block.data))
 
   # Root params nest the block one level down, as in `restore_media/4`.
   defp settle_rows(%{"block" => nested} = params, target, socket) when is_map(nested) do

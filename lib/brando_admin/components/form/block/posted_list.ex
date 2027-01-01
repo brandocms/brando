@@ -67,21 +67,23 @@ defmodule BrandoAdmin.Components.Form.Block.PostedList do
   end
 
   @doc """
-  Where the input at `steps` is in `params`, by the names its rows are posted with, as a
-  draft has it (`Authors.address/1`): for what is typed in a row that the form doesn't
-  have any more.
+  Where the input at `steps` is in `params`, by the names of its rows, as a draft has it
+  (`Authors.address/1`): for what is typed in a row that the form doesn't have any more.
+  A page doesn't post every name of a row, and `saved`, the same as it is stored, can have it.
   """
-  @spec address(map(), [String.t()]) :: [Authors.step()]
-  def address(params, steps)
-  def address(_params, []), do: []
+  @spec address(map(), [String.t()], map()) :: [Authors.step()]
+  def address(params, steps, saved)
+  def address(_params, [], _saved), do: []
 
-  def address(params, [key | below]) do
+  def address(params, [key | below], saved) do
     with [index | in_row] <- below,
          %{^index => %{} = row} <- params[key],
-         {_field, _name} = name <- row |> names(key) |> Ops.row_key(key) do
-      [{key, name} | address(row, in_row)]
+         posted = names(row, key),
+         row_there = Enum.find(List.wrap(saved[key]), posted, &Ops.same_row?(posted, &1, key)),
+         {_field, _name} = name <- Ops.row_key(row_there, key) do
+      [{key, name} | address(row, in_row, row_there)]
     else
-      _ -> [key | address(params[key], below)]
+      _ -> [key | address(params[key], below, %{})]
     end
   end
 

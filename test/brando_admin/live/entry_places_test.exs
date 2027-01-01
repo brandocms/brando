@@ -257,7 +257,9 @@ defmodule BrandoAdmin.EntryPlacesTest do
         ended(c, [a, b])
         assert not_kept(c, :bob, by("Bob")) == if(c.behind == :page, do: [:picture, :block], else: [:block])
       end
+    end
 
+    for behind <- [:page, :form, :form_then_page] do
       for place <- [:cell, :block_picture, :picked] do
         @tag behind: behind, place: place
         test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
@@ -286,6 +288,13 @@ defmodule BrandoAdmin.EntryPlacesTest do
       late(views, place, fn -> take_out(a, place, 1) end, fn html ->
         for text <- texts, do: type(b, place, 1, text, html)
       end)
+    end
+
+    defp type_in_gone(%{behind: :form_then_page} = c, {_a, b} = views, place, [first | texts]) do
+      html = render(b)
+      type_in_gone(%{c | behind: :form}, views, place, [first])
+      await(fn -> length(shown(b, [place])[place]) == 2 end)
+      for text <- texts, do: type(b, place, 1, text, html)
     end
 
     defp type_in_gone(%{behind: :form} = c, {a, b}, place, texts) do
