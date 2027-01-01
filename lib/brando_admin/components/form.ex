@@ -1240,6 +1240,11 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
+  def update(%{event: "take_along", fields: fields}, %{assigns: %{entry: entry}} = socket) do
+    if session = EditSession.whereis(EditSession.ref_for(entry)), do: EditSession.on_version(session, entry, fields)
+    {:ok, socket}
+  end
+
   # The edit session has another pending version: after a save, or any other write
   # to the entry, and when it began again (`Brando.EditSession.version/1`, routed by
   # the LiveView's hooks). A form left behind catches up by itself when this editor
@@ -7304,7 +7309,19 @@ defmodule BrandoAdmin.Components.Form do
     |> leave_saved_copy()
     |> join_text()
     |> reload_all_blocks(:changed, left_in_session(save))
+    |> take_others_along()
     |> refresh_translation(stale?)
+  end
+
+  # The save has given a translation another pending version. The block fields go on over it
+  # as they are reloaded, and the ones this form hasn't after them.
+  defp take_others_along(%{assigns: %{schema: schema, form_blueprint: %{blocks: blocks}} = assigns} = socket) do
+    others = Enum.map(schema.__blocks_fields__(), & &1.name) -- Enum.map(blocks, & &1.name)
+
+    if others != [] and Translation.locked?(assigns[:translation]),
+      do: send_update(__MODULE__, id: assigns.id, event: "take_along", fields: others)
+
+    socket
   end
 
   # A saved working copy is the entry now: the form and its blocks join the others in

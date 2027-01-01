@@ -1670,6 +1670,34 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert assert_follows_source(c, second).year == 2030
     end
 
+    # Ann's form has the blocks, and Bob's the notes too
+    test "a form that saves takes a block field it hasn't along to the new version", %{conn: conn} = c do
+      note = add_note(c)
+      first = source_saved(c)
+      ann = open_version(conn, c.target.id, first)
+      {_other, other_conn} = other_conn()
+      {bob, _html} = live_form(other_conn, "/admin/articles/update/#{c.target.id}/notes", "article_form")
+      await_selector(bob, "input[name='translation_review[version_id]'][value='#{first.id}']")
+      assert length(shown_blocks(bob)) == 2
+
+      drop_block(note)
+      change_year(c, 2030)
+      save_and_stay(ann)
+      await_selector(ann, "input[name='article[year]'][value='2030']")
+      await(fn -> length(shown_blocks(bob)) == 1 end)
+
+      save(bob)
+      assert Brando.EditSession.saved_rows(Article, c.target.id).notes == []
+    end
+
+    defp add_note(c) do
+      block = TranslationFixtures.add_block(c.source, c.module, c.current_user, "Et notat", 5)
+      Repo.delete!(Repo.get_by!(Article.Blocks, block_id: block.id))
+
+      Repo.insert!(struct!(Article.Notes, entry_id: c.source.id, block_id: block.id, sequence: 0))
+      |> Map.put(:block, block)
+    end
+
     # Typing in a focused field arrives just after the session moves
     # on. The form stays behind and refuses to submit. The panel's button loads the
     # session's version, which replaces the typing in the entry fields and

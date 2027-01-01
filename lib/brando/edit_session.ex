@@ -625,18 +625,13 @@ defmodule Brando.EditSession do
   end
 
   @doc """
-  Puts every block field of a translation's session on the pending version there is now,
-  with what editors have unsaved over it. One that follows its source no more keeps what
-  it had from that.
+  Puts the block `fields` of a translation's session on the pending version there is now,
+  with what editors have unsaved over it: a session has one version. A translation that
+  follows its source no more keeps what it had from that.
   """
-  @spec on_version(pid(), struct()) :: :ok
-  def on_version(session, %schema{id: id}) do
-    for {field, ground} <- Ground.read(schema, id, :all, true) do
-      if ground.version == :unset,
-        do: rebase(session, field, ground, :carry),
-        else: settle(session, field, ground, [], [])
-    end
-
+  @spec on_version(pid(), struct(), [atom()] | :all) :: :ok
+  def on_version(session, %schema{id: id}, fields \\ :all) do
+    rebase_fields(session, schema, id, :own_save, %{}, fields)
     :ok
   end
 
@@ -698,9 +693,9 @@ defmodule Brando.EditSession do
 
   # What is stored in the block fields, with the pending version when the session of a
   # translation has one. Any other entry has none to read.
-  defp grounds(pid, schema, id) do
+  defp grounds(pid, schema, id, fields \\ :all) do
     if schema.has_trait(Brando.Trait.Blocks),
-      do: Ground.read(schema, id, :all, version(pid) != :unset),
+      do: Ground.read(schema, id, fields, version(pid) != :unset),
       else: %{}
   end
 
@@ -842,8 +837,8 @@ defmodule Brando.EditSession do
   end
 
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)
-  defp rebase_fields(pid, schema, id, mode, left) do
-    for {field, ground} <- grounds(pid, schema, id), do: rebase(pid, field, ground, mode, left: left[field])
+  defp rebase_fields(pid, schema, id, mode, left, fields \\ :all) do
+    for {field, ground} <- grounds(pid, schema, id, fields), do: rebase(pid, field, ground, mode, left: left[field])
   end
 
   @doc "The entry blocks of each block field, or of `fields`, as they are in the database."
