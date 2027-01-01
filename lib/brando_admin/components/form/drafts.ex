@@ -67,7 +67,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # the last push of the page that has been taken
     received: nil,
     left: %{},
-    # what is still to be stored of `keep_late/2`
+    # what is still to be stored of `keep_late/4`, each with its `over?`
     late: [],
     # by offer, what a colleague has in the place of it (`TypedOver`): the entry's
     # `:fields`, and each block field's. The edits it is asked of are `watched`, but for
@@ -1035,11 +1035,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       is_nil(draft) ->
         socket
 
-      store_draft(socket, draft.late ++ edits, nil, %{"apart" => true, "over" => over?}) == :ok ->
-        socket |> put_draft(%{draft | late: []}) |> refresh()
-
       true ->
-        put_draft(socket, %{draft | late: draft.late ++ edits, status: :error})
+        late = draft.late ++ for(edit <- edits, do: {over?, edit})
+
+        left =
+          for {over?, edits} <- Enum.group_by(late, &elem(&1, 0), &elem(&1, 1)),
+              store_draft(socket, edits, nil, %{"apart" => true, "over" => over?}) != :ok,
+              edit <- edits,
+              do: {over?, edit}
+
+        if left == [],
+          do: socket |> put_draft(%{draft | late: []}) |> refresh(),
+          else: put_draft(socket, %{draft | late: left, status: :error})
     end
   end
 
