@@ -237,6 +237,19 @@ test.describe('a row of a table that is held', () => {
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Theirs')
   }
 
+  test('is dropped below one that a colleague has added meanwhile', async ({ page, secondUserPage: other }) => {
+    await open(page, other)
+    await hold(page, list, 3, 2)
+    await other.getByTestId('add-table-row').click()
+    await expect(list.rows(other)).toHaveCount(5)
+    await heard(page, other)
+    const end = await list.rows(page).and(page.locator(':not(.sortable-fallback)')).last().boundingBox()
+    await page.mouse.move(end.x + 20, end.y + end.height - 4, { steps: 20 })
+    await expect.poll(() => names(page)).toEqual(['one', 'two', 'three', '', 'four'])
+    await page.mouse.up()
+    for (const view of [page, other]) await expect.poll(() => names(view)).toEqual(['one', 'two', 'three', '', 'four'])
+  })
+
   test('is held no more when a colleague takes it out', async ({ page, secondUserPage: other }) => {
     await open(page, other)
     const errors = []

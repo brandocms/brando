@@ -87,7 +87,7 @@ export default app => ({
     const letGo = () => {
       if (drops.get(this.el) !== dropped) return
       drops.delete(this.el)
-      if (dropped.sent) drawnAs(this.el, byId(this.el, dropped.sent))
+      if (dropped.sent) drawnAs(this.el, dropped.sent)
     }
     answer.then(letGo, letGo)
   },

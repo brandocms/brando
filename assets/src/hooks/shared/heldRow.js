@@ -8,8 +8,11 @@ import { putInOrder } from '../../keepPlaces'
 // give the others another order under the pointer, and take the copy that follows the
 // pointer, which has the row's id, for the row. So while one is held, each patch gets the
 // lists as the one before it drew them (`beforePatch`), and the editor has the order they
-// saw again right after it (`afterPatch`). The drop is done to the order the server has
-// (`rowDropped`): the row goes beside the one it was dropped by.
+// saw again right after it (`afterPatch`).
+//
+// What the server has is what LiveView drew last, in every list the row has been in
+// (`drawn`). The drop is told against that (`rowDropped`): the row goes beside the one it
+// was dropped by.
 let held = null
 
 // What can be dragged in a list. It can have a row's hidden inputs beside it, which go by
@@ -18,17 +21,15 @@ const rows = list => {
   const draggable = Sortable.get(list)?.option('draggable') ?? '>*'
   return [...list.children].filter(el => el !== Sortable.ghost && (draggable.startsWith('>') || el.matches(draggable)))
 }
-const common = (some, others) => some.filter(el => others.includes(el))
-const same = (some, others) => some.length === others.length && some.every((el, i) => el === others[i])
 
 // Sortable's `start`
 export function rowHeld({ item, from }) {
-  if (item && from) held = { item, from, first: rows(from), drawn: new Map([[from, rows(from)]]) }
+  if (item && from) held = { item, from, home: from, first: rows(from), drawn: new Map([[from, rows(from)]]) }
 }
 
 export function beforePatch(container) {
   if (!held) return
-  const { item, from, drawn, home } = held
+  const { item, from, drawn } = held
   // Its list was taken down (`destroySortable`)
   if (Sortable.dragged !== item) {
     held = null
@@ -36,14 +37,14 @@ export function beforePatch(container) {
   }
 
   const at = item.parentElement
-  const lists = [...new Set([from, at])].filter(list => list?.isConnected)
+  if (!drawn.has(at)) drawn.set(at, rows(at).filter(el => el !== item))
+  const lists = [...drawn.keys()]
   if (!lists.some(list => container.contains(list))) return
 
   const copy = Sortable.ghost?.parentElement === from ? Sortable.ghost : null
   copy?.remove()
   held.patch = { at, copy, seen: new Map(lists.map(list => [list, rows(list)])) }
-  for (const list of lists) if (!drawn.has(list)) drawn.set(list, rows(list).filter(el => el !== item))
-  asDrawn(held, home === undefined ? from : home)
+  asDrawn(held)
 }
 
 export function afterPatch() {
@@ -62,12 +63,12 @@ export function afterPatch() {
   held.redrawn = true
   // Another list when somebody has moved it there
   held.home = item.parentElement
-  for (const list of new Set([...seen.keys(), held.home])) drawn.set(list, rows(list))
-
-  if (held.home === from) {
-    if (at !== from && at.isConnected) at.append(item)
-    putBeside(item, item.parentElement, seen.get(item.parentElement))
+  for (const list of new Set([...drawn.keys(), held.home])) {
+    if (list.isConnected) drawn.set(list, rows(list))
+    else drawn.delete(list)
   }
+
+  if (held.home === from && at.isConnected) putBeside(item, at, seen.get(at))
   for (const [list, order] of seen) putInOrder(list, order)
   if (copy) from.append(copy)
 }
@@ -76,37 +77,42 @@ export function afterPatch() {
 // where the row was and is from the event.
 export function rowDropped(event) {
   if (!held || event.item !== held.item) return
-  const { item, from, first, home, redrawn } = held
-  const to = item.parentElement
   const drag = held
   held = null
-  if (!redrawn || !to) return
+  const { item, from, home } = drag
+  const to = item.parentElement
+  if (!drag.redrawn || !to) return
 
   const seen = rows(to)
-  const stood = to === from && same(common(seen, first), common(first, seen))
-  asDrawn(drag, home)
+  const stays = to === from && stood(drag, seen)
+  asDrawn(drag)
+  const index = () => [...item.parentElement.children].indexOf(item)
+  event.oldIndex = index()
   // One that somebody has taken elsewhere is theirs
-  const list = home === from ? to : home
-  const index = () => [...list.children].indexOf(item)
-  event.from = home === from ? from : list
-  event.to = list
-  event.oldIndex = home === from ? [...from.children].indexOf(item) : index()
-  if (home === from && !stood) putBeside(item, to, seen)
+  if (home === from && !stays) putBeside(item, to, seen)
   event.newIndex = index()
+  event.from = home
+  event.to = item.parentElement
 }
 
-// The order a list has on the server, which LiveView hasn't drawn: under a drag that is for
-// its drop to take
-export function drawnAs(list, order) {
-  if (held?.drawn.has(list)) held.drawn.set(list, order)
-  else putInOrder(list, order)
+// Whether the row was put down where it was: each of the others is on the side of it that
+// it was on when the row was picked up, or that it was drawn on when it came in since
+function stood({ item, home, first, drawn }, seen) {
+  const above = (order, row) => order.indexOf(row) < order.indexOf(item)
+  return seen.every(row => above(seen, row) === above(first.includes(row) ? first : drawn.get(home), row))
 }
 
-// The lists as they were drawn last, with the row in `home`
-function asDrawn({ item, drawn }, home) {
-  if (item.parentElement !== home) home.append(item)
-  const order = drawn.get(home)
-  if (order) putBeside(item, home, order)
+// The order a list has on the server, by the ids of its rows, which LiveView hasn't drawn:
+// under a drag that is for its drop to take
+export function drawnAs(list, ids) {
+  const its = held?.drawn.get(list)
+  const order = ids.map(id => (its ?? [...list.children]).find(el => el.id === id)).filter(Boolean)
+  its ? held.drawn.set(list, order) : putInOrder(list, order)
+}
+
+// The lists as they were drawn last, with the row in the one that it was drawn in
+function asDrawn({ item, home, drawn }) {
+  putBeside(item, home, drawn.get(home))
   for (const [list, order] of drawn) putInOrder(list, order)
 }
 

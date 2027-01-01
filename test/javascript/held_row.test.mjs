@@ -95,7 +95,7 @@ async function held(t, letters, row) {
       afterPatch(page)
       return seen
     },
-    answered: (list, order) => drawnAs(list, [...order].map(name => all.get(name))),
+    answered: (list, order) => drawnAs(list, [...order]),
     drop() {
       const event = { item, from, to: item.parentElement ?? from, oldIndex: NaN, newIndex: NaN }
       rowDropped(event)
@@ -138,6 +138,66 @@ test('a new row and one that is gone are so while another is held', async t => {
   assert.equal(names(list), 'cade')
   page.drop()
   assert.equal(names(list), 'cade')
+})
+
+test('a drop past a row that came in meanwhile is one', async t => {
+  const page = await held(t, ['abcd'], 'd')
+  const [list] = page.lists
+  page.draws('abcdn')
+  page.over(list, 4)
+  const { oldIndex, newIndex } = page.drop()
+  assert.equal(names(list), 'abcnd')
+  assert.deepEqual([oldIndex, newIndex], [3, 4])
+})
+
+test('a row that is put down where it was is there also beside one that came in', async t => {
+  for (const [drawn, place] of [['abcdn', 3], ['nabcd', 4], ['abcnd', 4]]) {
+    const page = await held(t, ['abcd'], 'd')
+    const [list] = page.lists
+    page.over(list, 0)
+    page.draws(drawn)
+    page.over(list, place)
+    const { oldIndex, newIndex } = page.drop()
+    assert.equal(names(list), drawn)
+    assert.equal(oldIndex, newIndex)
+  }
+})
+
+test('a list that the row has left is as it was drawn last', async t => {
+  const page = await held(t, ['ab', 'xyz'], 'b')
+  const [first, second] = page.lists
+  page.over(second, 1)
+  page.draws('ab', 'xyz')
+  page.over(first, 0)
+  // It was given to LiveView as it had drawn it, each time
+  assert.deepEqual(page.draws('ab', 'zxy'), ['ab', 'xyz'])
+  assert.deepEqual(page.draws('ab', 'zyx'), ['ab', 'zxy'])
+  page.over(first, 1)
+  page.drop()
+  assert.deepEqual([names(first), names(second)], ['ab', 'zyx'])
+})
+
+test('a drop in a list that the row had left and was drawn since is told by its order', async t => {
+  const page = await held(t, ['ab', 'xyz'], 'b')
+  const [first, second] = page.lists
+  page.over(second, 1)
+  page.draws('ab', 'xyz')
+  page.over(first, 0)
+  page.draws('ab', 'zxy')
+  page.over(second, second.children.findIndex(el => el.name === 'x') + 1)
+  const { newIndex } = page.drop()
+  assert.deepEqual([names(first), names(second), newIndex], ['a', 'zxby', 2])
+})
+
+test('a row whose list under the pointer goes away is where it was drawn', async t => {
+  const page = await held(t, ['abcd', 'xy'], 'd')
+  const [first, second] = page.lists
+  page.over(second, 1)
+  page.draws('abcd')
+  assert.equal(names(first), 'abcd')
+  const { from, to, oldIndex, newIndex } = page.drop()
+  assert.equal(names(first), 'abcd')
+  assert.deepEqual([from === first, to === first, oldIndex, newIndex], [true, true, 3, 3])
 })
 
 test('a row of a list that was taken down is where it was drawn', async t => {
@@ -215,6 +275,18 @@ test('an order that is heard of during a drag waits for the drop', async t => {
   assert.equal(names(list), 'cabd')
   page.drop()
   assert.equal(names(list), 'cbad')
+})
+
+test('one that is heard of as the row is over another list has the row', async t => {
+  const page = await held(t, ['abcd', 'x'], 'd')
+  const [first, second] = page.lists
+  page.over(second, 0)
+  page.draws('abcd', 'x')
+  page.answered(first, 'badc')
+  page.over(first, 3)
+  const { oldIndex, newIndex } = page.drop()
+  assert.equal(names(first), 'badc')
+  assert.deepEqual([oldIndex, newIndex], [2, 2])
 })
 
 test('nothing is done without a drag, nor to a drag whose lists were not drawn', async t => {
