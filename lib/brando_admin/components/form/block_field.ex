@@ -462,7 +462,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A run starts: the block texts it would translate as they are now
   # (`{key, uid, path}`), for the Form to choose what to send, and kept to
   # tell when the reply comes whether one changed meanwhile, by this editor
-  # or another.
+  # or another. The Form asks for the texts there are as a work item comes in, too
+  # (`Translation.put_before/3`).
   def update(%{event: "translation_fill_start", run: run, field: field, targets: targets}, socket) do
     baseline = current_texts(socket, targets)
 
@@ -474,7 +475,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       texts: baseline
     )
 
-    {:ok, assign(socket, :translation_fill, %{run: run, baseline: baseline})}
+    {:ok, if(is_integer(run), do: assign(socket, :translation_fill, %{run: run, baseline: baseline}), else: socket)}
   end
 
   # The reply: each text that is still what it was at the start is set as a
@@ -1945,8 +1946,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp session_ops(socket), do: socket.assigns.block_ops
 
   # What a save collects, for the Form to tell what it stored of it
-  # (`Settlement.after_save/3`). A guard puts back what this account may not
-  # write (`Brando.Content.RefGuard`), and somebody else may have changed it.
+  # (`Settlement.after_save/3`), and the pending version that is beneath it. A
+  # guard puts back what this account may not write (`Brando.Content.RefGuard`),
+  # and somebody else may have changed it.
   defp collected(socket, %Ops{} = ops, identities) do
     changed =
       ops.authors |> Map.keys() |> Enum.filter(&Ops.known?(ops, &1)) |> Enum.map(&Ops.root_of(ops, &1)) |> Enum.uniq()
@@ -1955,7 +1957,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       if changed != [] and not Brando.Authorization.Boundary.superuser?(socket.assigns.current_user),
         do: Enum.map(changed, &root_changeset(socket, ops, &1, identities, :system))
 
-    %{ops: ops, unguarded: unguarded}
+    %{ops: ops, unguarded: unguarded, version: socket.assigns[:save_version]}
   end
 
   defp save_tag?({:save, _}), do: true
@@ -1965,8 +1967,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp session_ops_for(%{assigns: %{edit_session: %Replica{session: session}}} = socket, :save) do
     case EditSession.fetch(session, socket.assigns.block_field, purpose: :save) do
-      {:ok, %{state: %Ops{} = state, rev: rev}} -> {state, assign(socket, :save_rev, rev)}
-      _ -> {socket.assigns.block_ops, assign(socket, :save_rev, nil)}
+      {:ok, %{state: %Ops{} = state, rev: rev, version: version}} ->
+        {state, assign(socket, save_rev: rev, save_version: version)}
+
+      _ ->
+        {socket.assigns.block_ops, assign(socket, save_rev: nil, save_version: nil)}
     end
   end
 

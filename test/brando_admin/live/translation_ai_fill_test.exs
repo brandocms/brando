@@ -393,13 +393,9 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       render_async(view, 5_000)
       assert has_element?(view, "#translation-panel [data-ai-status='dropped']")
 
-      # The LiveView renders the form again (another editor joins, say): the
-      # form keeps the version it holds, and says a newer one waits
-      held = held_version(view)
+      # Another editor joins, say
       Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "article_form")
-      await_selector(view, "#translation-panel [data-translation-waiting]")
-
-      assert held_version(view) == held
+      render(view)
       assert has_element?(view, "#translation-panel [data-ai-status='dropped']")
     end
 
@@ -470,7 +466,7 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       refute Map.has_key?(left, :skip_focused)
     end
 
-    test "the marks go when the form takes a newer pending version after its save", %{conn: conn} = c do
+    test "the marks go when the form takes a newer pending version, and what was filled in stays", %{conn: conn} = c do
       answer(&("EN " <> &1["source"]))
       view = open(conn, c.target.id)
 
@@ -480,22 +476,10 @@ defmodule BrandoAdmin.TranslationAIFillTest do
       assert has_element?(view, "#{item("title")}[data-ai='filled']")
       assert has_element?(view, "#translation-panel [data-ai-status='done']")
 
-      # The source changes, and the LiveView renders the form again: the form
-      # keeps the version it holds, and the filled title, until its save,
-      # which writes them and takes the translation's new pending version.
       held = held_version(view)
       {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.current_user)
-      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "article_form")
-      await_selector(view, "#translation-panel [data-translation-waiting]")
-      assert held_version(view) == held
+      await(fn -> held_version(view) != held end)
       assert title(view) == "EN Tittel"
-      assert has_element?(view, "#{item("title")}[data-ai='filled']")
-
-      push_save(view, "article_form", %{"stay" => true})
-      assert_push_event(view, "b:submit", %{token: token})
-      push_save(view, "article_form", %{"token" => token})
-      await(fn -> held_version(view) not in [nil, held] end)
-
       refute has_element?(view, "#translation-panel [data-ai]")
       refute has_element?(view, "#translation-panel [data-ai-status]")
     end

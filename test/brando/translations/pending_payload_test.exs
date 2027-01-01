@@ -211,7 +211,7 @@ defmodule Brando.Translations.PendingPayloadTest do
       assert {:ok, changeset} = Translations.check_target_save(Page, target.id, changeset, version.id)
       {:ok, _} = Pages.update_page(changeset, c.user, editor_review: true)
 
-      assert {:ok, %{open: open, stale: false}} =
+      assert {:ok, %{open: open}} =
                Translations.target_saved(Page, target.id, %{version_id: version.id, acknowledged: []})
 
       assert %{title: "About us", css_classes: "wide"} = saved(c)

@@ -191,64 +191,6 @@ defmodule Brando.EditSession.RowsTest do
     end
   end
 
-  describe "going back to what is stored" do
-    @seen ["id-1", "id-2", "id-3"]
-
-    # As a form asks for it, from what it holds of the editor's own
-    defp discard(text, held, client, stored) do
-      read = Text.reading(held, stored)
-
-      edits =
-        for {key, %{pending?: true, order: order} = register} <- Entry.project(held),
-            Entry.takes_back?(register, client.user_id),
-            value = Text.stored(read, key),
-            do: %{key: key, value: value, initial: value, source: :discard, identity: nil, order: order}
-
-      edit(text, edits, client)
-    end
-
-    setup do: %{stored: entry([{"1", "One"}, {"2", "Two"}, {"3", "Three"}])}
-
-    test "undoes an editor's own removal, and leaves a colleague's", %{stored: stored} do
-      text = nil |> edit(remove("id-1")) |> edit(remove("id-2"), @bob)
-      text = discard(text, text, @alice, stored)
-      assert shown(text, stored) == [{"id-1", "One"}, {"id-3", "Three"}]
-      assert pending(text) == [Rows.member(@quotes, "id-2")]
-    end
-
-    test "leaves a colleague's moves, made before the editor's or since", %{stored: stored} do
-      mine = edit(nil, move("id-3", nil, @seen))
-      later = edit(mine, move("id-1", "id-2", ["id-3", "id-1", "id-2"]), @bob)
-      assert later |> discard(mine, @alice, stored) |> shown(stored) == shown(later, stored)
-
-      both = nil |> edit(move("id-3", nil, @seen), @bob) |> edit(move("id-1", "id-2", ["id-3", "id-1", "id-2"]))
-      text = discard(both, both, @alice, stored)
-      assert shown(text, stored) == [{"id-3", "Three"}, {"id-1", "One"}, {"id-2", "Two"}]
-      assert %{pending?: true, moved: %{"id-3" => 21}} = order(text)
-      refute Entry.authored?(order(text), @alice.user_id)
-    end
-
-    test "takes back the editor's own move after a colleague's later one", %{stored: stored} do
-      both = nil |> edit(move("id-1", "id-3", @seen)) |> edit(move("id-3", nil, ["id-2", "id-3", "id-1"]), @bob)
-      assert shown(both, stored) == [{"id-3", "Three"}, {"id-2", "Two"}, {"id-1", "One"}]
-      assert Entry.authored?(order(both), @alice.user_id)
-
-      text = discard(both, both, @alice, stored)
-      assert shown(text, stored) == [{"id-3", "Three"}, {"id-1", "One"}, {"id-2", "Two"}]
-      assert %{pending?: true, moved: %{"id-3" => 21} = moved, operation: %{author_id: 21}} = order(text)
-      assert map_size(moved) == 1
-      refute Entry.authored?(order(text), @alice.user_id)
-    end
-
-    test "keeps the place of a colleague's unsaved row", %{stored: stored} do
-      text =
-        nil |> edit(insert("new-b", "id-1", @seen), @bob) |> edit(move("id-3", nil, ["id-1", "new-b", "id-2", "id-3"]))
-
-      text = discard(text, text, @alice, stored)
-      assert shown(text, stored) == [{"id-1", "One"}, {"new-b", nil}, {"id-2", "Two"}, {"id-3", "Three"}]
-    end
-  end
-
   # Every order in which the answers of the session can reach a returning
   # editor's new session, and twice, leaves the same rows.
   test "observations delivered in any order, and again, end the same" do

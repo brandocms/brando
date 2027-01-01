@@ -473,13 +473,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp membership(%{assigns: %{id: id}}), do: Process.get({__MODULE__, id})
   defp membership(_socket), do: nil
 
-  defp operations(socket) do
-    case membership(socket) do
-      nil -> %{}
-      member -> member.operations
-    end
-  end
-
   # A private change is never collected. Include only the identity of the
   # public edit it displaced, even if a later edit has since arrived.
   def displaced(socket) do
@@ -618,14 +611,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         do: {key, {:private, op}}
   end
 
-  def authored(socket) do
-    for {key, held} <- operations(socket),
-        Entry.authored?(held, socket.assigns.current_user.id),
-        uniq: true,
-        do: Entry.parent(key)
-  end
-
-  # Loading a partial copy or translation leaves an omitted input alone.
+  # Loading a partial copy leaves an omitted input alone.
   # This includes a second language of the same localized input.
   defp missing(member, changeset, source) do
     for {key, %{pending?: true} = held} <- visible(member, member.operations),
@@ -636,7 +622,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp kept_value(:action, changeset, key, value), do: Inputs.picker_value(changeset, key, value)
-  defp kept_value(:translation, _, _, value), do: {:ok, value}
   defp kept_value(_, changeset, key, value), do: if(omitted?(changeset.params || %{}, key), do: {:ok, value})
 
   defp omitted?(params, {field, locale}), do: not Map.has_key?(params[to_string(field)] || %{}, locale)
@@ -648,30 +633,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       member -> scalar_changes(changeset, missing(member, changeset, source))
     end
   end
-
-  def discard(socket, entry) do
-    with %{} = member <- membership(socket),
-         {:ok, member} <- authorized(socket, member),
-         true <- can_edit?(member) do
-      read = EntryRows.read(socket, entry)
-
-      edits =
-        for {key, %{pending?: true, order: order} = held} <- visible(member, member.operations),
-            Entry.takes_back?(held, member.user.id),
-            value <- [discarded(Text.stored(read, key), key, held)],
-            value != :unloaded,
-            is_row_key(key) or Inputs.shareable?(member, key, value),
-            do: %{key: key, value: value, initial: value, source: :discard, identity: nil, order: order}
-
-      submit(member, edits)
-    end
-
-    socket
-  end
-
-  # Nothing is stored of an input in a row that isn't
-  defp discarded(:unloaded, key, held) when is_row_key(key), do: held.initial
-  defp discarded(stored, _, _), do: stored
 
   defp authorized(socket, member), do: authorized(socket, member, socket.assigns[:entry] || member.entry)
 
@@ -1705,11 +1666,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     with %{} = member <- membership(socket),
          {:ok, member} <- authorized(socket, member),
          true <- can_edit?(member) do
-      if mode != :translation do
-        member = track_literals(member, source, fields)
-        edits = Inputs.replacements(member, socket.assigns.form.source, source, fields, mode)
-        submit(member, edits ++ restored_actions(socket, member, source, mode))
-      end
+      member = track_literals(member, source, fields)
+      edits = Inputs.replacements(member, socket.assigns.form.source, source, fields, mode)
+      submit(member, edits ++ restored_actions(socket, member, source, mode))
     end
 
     socket

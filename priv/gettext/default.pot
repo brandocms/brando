@@ -3419,26 +3419,6 @@ msgstr ""
 msgid "Another editor removed the block you were changing."
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation, and its blocks now have newer changes from the source. Load them in the translation panel to save. Your unsaved changes to the other fields are replaced; your block changes are kept."
-msgstr ""
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation, and its blocks now have newer changes from the source. Load them to save. Your unsaved changes to the other fields are replaced; your block changes are kept."
-msgstr ""
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation, and newer changes from the source were loaded into the form. They are not saved yet."
-msgstr ""
-
-#: lib/brando_admin/components/form/translation_fill.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation. Load the newer changes in the translation panel, then translate with AI."
-msgstr ""
-
 #: lib/brando_admin/live_view/listing/hooks.ex
 #, elixir-autogen, elixir-format
 msgid "Another entry has its address now."
@@ -4306,6 +4286,11 @@ msgstr ""
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
 msgid "Blocks on this page"
+msgstr ""
+
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Blocks or rows have been added, moved or removed."
 msgstr ""
 
 #: lib/brando_admin/components/form/translation.ex
@@ -11616,6 +11601,11 @@ msgstr[1] ""
 msgid "It is from before these fields, which keep what the entry has now: %{fields}."
 msgstr ""
 
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "It is in the form, and is saved with the translation."
+msgstr ""
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "It is kept, but not shown on the page."
@@ -12586,11 +12576,6 @@ msgstr ""
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Load older events"
-msgstr ""
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "Load the newer changes"
 msgstr ""
 
 #: lib/brando_admin/components/form/entry_skeleton.ex
@@ -23635,14 +23620,9 @@ msgstr ""
 msgid "The site’s saved target, %{target}, is not allowed here or in config: its next deploy will be refused."
 msgstr ""
 
-#: lib/brando_admin/components/form/translation.ex
+#: lib/brando_admin/components/form/translation_fill.ex
 #, elixir-autogen, elixir-format
-msgid "The source changed again while you were editing. Its newer changes are loaded below and are not saved yet."
-msgstr ""
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "The source changed again. Its changes are loaded when you save the translation."
+msgid "The source changed just now. Try again."
 msgstr ""
 
 #: lib/brando_admin/components/form/translation.ex
@@ -23652,12 +23632,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
-msgid "The source changed while AI was translating, so nothing was filled in. Save, then try again."
-msgstr ""
-
-#: lib/brando_admin/components/form/translation_fill.ex
-#, elixir-autogen, elixir-format
-msgid "The source changed. Save the translation, then translate with AI."
+msgid "The source changed while AI was translating, so nothing was filled in. Try again."
 msgstr ""
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
@@ -23668,6 +23643,16 @@ msgstr ""
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "The source form decides which fields there are and how they are laid out. Translate their text here."
+msgstr ""
+
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "The source has changed"
+msgstr ""
+
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "The source has changed: %{places}"
 msgstr ""
 
 #: lib/brando_admin/components/form/translation.ex
@@ -24058,11 +24043,6 @@ msgstr ""
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen, elixir-format
 msgid "They are moved to the trash, and come back if the page is restored."
-msgstr ""
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "They can be loaded once the revision you have open is closed, or the save in progress is done."
 msgstr ""
 
 #: lib/brando_admin/components/release_changes.ex

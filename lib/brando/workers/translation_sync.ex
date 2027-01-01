@@ -5,15 +5,21 @@ defmodule Brando.Worker.TranslationSync do
   for one target after it was saved (`Brando.Translations.resync_target/2`).
   After an independent translation is saved, it copies the galleries it
   shares with another version (`Brando.Translations.split_member_shared_galleries/1`).
+
+  Whoever has one of the translations open gets the new version at once
+  (`Brando.EditSession.version_computed/2`). That takes a while in a long translation, and
+  here nobody waits for it.
   """
   use Oban.Worker, queue: :default, max_attempts: 3
 
+  alias Brando.EditSession
   alias Brando.Tenant.Job, as: TenantJob
+  alias Brando.Translations
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"split_galleries" => member_id}} = job) do
     TenantJob.run(job, fn ->
-      case Brando.Translations.split_member_shared_galleries(member_id) do
+      case Translations.split_member_shared_galleries(member_id) do
         {:ok, _copies} -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -22,8 +28,8 @@ defmodule Brando.Worker.TranslationSync do
 
   def perform(%Oban.Job{args: %{"group_id" => group_id, "member_id" => member_id}} = job) do
     TenantJob.run(job, fn ->
-      case Brando.Translations.resync_target(group_id, member_id) do
-        {:ok, _} -> refresh_listing(group_id)
+      case Translations.resync_target(group_id, member_id) do
+        {:ok, _} -> tell(group_id, &(&1.id == member_id))
         # The source was deleted since the save, and its group with it
         {:error, :group_not_found} -> :ok
         {:error, reason} -> {:error, reason}
@@ -33,8 +39,8 @@ defmodule Brando.Worker.TranslationSync do
 
   def perform(%Oban.Job{args: %{"group_id" => group_id} = args} = job) do
     TenantJob.run(job, fn ->
-      case Brando.Translations.sync_group(group_id, minor: Map.get(args, "minor", false)) do
-        {:ok, _} -> refresh_listing(group_id)
+      case Translations.sync_group(group_id, minor: Map.get(args, "minor", false)) do
+        {:ok, _} -> tell(group_id)
         # The source was deleted since the save; there is nothing to sync from.
         {:error, :source_not_found} -> {:cancel, :source_not_found}
         # The group is gone since the save; its entries have nothing to follow.
@@ -45,9 +51,16 @@ defmodule Brando.Worker.TranslationSync do
   end
 
   # Listings show each language's open work (`Brando.Translations.listing_status/2`).
-  defp refresh_listing(group_id) do
-    if schema = Brando.Translations.group_schema(group_id),
-      do: BrandoAdmin.LiveView.Listing.update_list_entries(schema)
+  defp tell(group_id, computed? \\ fn _member -> true end) do
+    if schema = Translations.group_schema(group_id) do
+      for %{role: :target, synchronized: true, entry_id: id} = member <- Translations.list_members(group_id),
+          computed?.(member) do
+        version = Translations.current_pending_for_member(member.id)
+        EditSession.version_computed(struct(schema, id: id), version && version.id)
+      end
+
+      BrandoAdmin.LiveView.Listing.update_list_entries(schema)
+    end
 
     :ok
   end

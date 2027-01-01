@@ -12,6 +12,7 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   """
 
   alias Brando.Assets.ConfigTarget
+  alias Brando.Content.Var
   alias Brando.EditSession.Rows, as: Registers
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
@@ -608,10 +609,18 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
     cond do
       pick = picked(ctx, spec, list, spec.pick && Rows.values(row, [spec.pick])) -> pick
       # Every form that opens with these rows calls them the same
-      prefix = opts[:names] -> "new-#{prefix}-#{index}"
+      names = opts[:names] -> "new-#{opened_name(names, row, index)}"
       true -> SubformHelpers.generate_row_key()
     end
   end
+
+  # A row that a translation gets from its source is the same one in the next version
+  # (`Translations.Sync`), with what is typed in it
+  defp opened_name({:version, id}, row, index), do: source_name(row) || "v#{id}-#{index}"
+  defp opened_name(name, _row, index), do: "#{name}-#{index}"
+
+  defp source_name(%{data: %Var{}} = row), do: Ecto.Changeset.get_field(row, :key)
+  defp source_name(row), do: Ecto.Changeset.get_field(row, :uid)
 
   @doc """
   The key of a pick: the stored row that points to the same, or a name made of

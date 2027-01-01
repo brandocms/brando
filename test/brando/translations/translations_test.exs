@@ -333,7 +333,7 @@ defmodule Brando.TranslationsTest do
       set_text(first, "First paragraph, revised")
       {:ok, _} = editor_save(target.id, %{year: 2024}, c.user)
 
-      assert {:ok, %{open: 0, stale: false}} =
+      assert {:ok, %{open: 0}} =
                Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: []})
 
       assert Repo.get!(PendingVersion, version.id).status == :applied
@@ -365,7 +365,7 @@ defmodule Brando.TranslationsTest do
       assert Translations.decode_payload(pending(target)).subtitle == "Unrelated"
     end
 
-    test "work raised by a newer source save stays open, and the save is reported as stale", c do
+    test "work raised by a newer source save stays open", c do
       %{target: target, version: version, review_path: path} = reviewed_change(c)
 
       # The source changes block 1 again while the editor works on the version.
@@ -377,8 +377,7 @@ defmodule Brando.TranslationsTest do
       set_text(block, "First paragraph, revised")
       {:ok, _} = editor_save(target.id, %{year: 2024}, c.user)
 
-      assert {:ok, %{stale: true}} =
-               Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: [path]})
+      Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: [path]})
 
       # The review of the first change is done; the second is not.
       assert open_items(target) == [{:review, path}]

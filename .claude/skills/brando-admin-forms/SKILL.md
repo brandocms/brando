@@ -252,34 +252,26 @@ area in [the section map](form-map.md) and grep for the names it lists.
   save reaches the others only this way. Coverage
   lives in `test/brando_admin/live/entry_saved_elsewhere_test.exs` and
   `transformer_saved_elsewhere_test.exs`.
-- A synchronized translation's pending version belongs to the entry's edit
-  session (`Brando.EditSession.version/1`), so the entry fields and the shared
-  block fields load the same one. The block fields bring it with their join
-  (the `brando-blocks` skill), and the Form loads it into the entry fields
-  alone. It decides only at mount (a reconnect too), after its own save and
-  after an activation (`Form.Translation.decide/2`, from
-  `action: :apply_translation`): it takes the session's.
-  A parent update rebuilds the state on the held version and only notes a
-  newer one (`waiting?`); never load a version there. Another form moving
-  the session (`{:edit_session_version, …}`, routed by the hooks) makes this
-  one take a version without changes or be `behind?`, which refuses the
-  save. A form behind catches up in place (`catch_up_translation`,
-  `Translation.catch_up/2`): it rebuilds on the saved entry without the
-  editor's own unsaved entry fields (`discard_entry_edits` checks that a
-  later change has not superseded each edit) and decides again as at mount. It does
-  so by itself when the editor has none (`own_entry_edits`: `unsaved_edits`
-  less received values, the held version's own and the last-editor stamp)
-  and is in no entry field (`maybe_catch_up`, asked again on `"blur"`: a
-  rich text commits after a pause), otherwise from the panel's button
-  (`"load_session_version"`); never while the form saves or holds a
-  working copy. Any version load keeps the values received from other
-  editors (`SharedText.keep_missing/3`) and
-  records the replaced input values as the AI fill does, against a
-  `validate` sent before the load reached the browser. After a session crash
-  the first block field back brings the version that is current, and the forms
-  follow. A form without block fields decides alone. Coverage
-  lives in the "one pending version" describe of
-  `test/brando_admin/live/translation_form_test.exs`.
+- A synchronized translation's form is made of the stored entry, the changes of the pending
+  version there is now, and what somebody has unsaved, in that order (`rebuild/2`, `unedited/1`),
+  as its blocks are (the `brando-blocks` skill). The version's changes are nobody's: never
+  submit them to the edit session, or keep one from an earlier version. The form is made again at
+  mount, when the entry is written and on `{:edit_session_version, …}`, which the job that
+  computed the version sends to every node (`EditSession.version_computed/2`) and the session
+  when it moves; never on a parent update. A session that didn't hear of a version is on it with
+  the next join, save or write.
+  - A field its editor is in waits until `"blur"` (`leave_in_hand/3`), and `:earlier_versions`
+    says whose text it can have.
+  - What came in is told in one line (`Translation.source_changes/1`): the new items of the work
+    list by name, and in words that blocks or rows have moved. Nothing waits for a click.
+  - A save resolves only what its page was drawn with (`translation_review[version_id]`), not
+    what the form has. `:held` and `:before` (`Translation.put_review/2`) say which texts are a
+    version's, or from before the work item, and so nobody's answer to it.
+  - A row the source has added is named by its `uid`, so that it is the same row in the next
+    version.
+  Coverage lives in the "pending version" describe of
+  `test/brando_admin/live/translation_form_test.exs`, and in the sequences with `{:source, _}` of
+  `working_copy_documents_test.exs`.
 - Read pending subform associations through the helpers in
   `lib/brando_admin/components/form/input/subform_helpers.ex`. Applying child
   changesets before rewriting the association loses pending edits. Use the

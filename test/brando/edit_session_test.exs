@@ -1621,10 +1621,12 @@ defmodule Brando.EditSessionTest do
       end
     end
 
-    test "a page that comes later has the session's version, whichever it brings" do
+    # It puts the session on the version there is now, and tries again (`on_version/3`)
+    test "a page that comes with another version than the session's can't join" do
       ref = version_ref()
       {:ok, _info} = join_over(ref, over(7))
-      assert {:ok, %{state: state}} = join_over(ref, over(9))
+      assert join_over(ref, over(9)) == {:error, :base_mismatch}
+      assert {:ok, %{state: state}} = join_over(ref, over(7))
       assert {description(state, "b"), EditSession.version(ref)} == {"Version 7", 7}
     end
 
@@ -1632,8 +1634,7 @@ defmodule Brando.EditSessionTest do
       ref = version_ref()
       {:ok, _info} = join_over(ref, {nil, rows()})
       assert EditSession.version(ref) == nil
-      assert {:ok, %{state: state}} = join_over(ref, over(9))
-      assert {description(state, "b"), EditSession.version(ref)} == {nil, nil}
+      assert join_over(ref, over(9)) == {:error, :base_mismatch}
     end
 
     test "a field that is without a version is put on it first" do

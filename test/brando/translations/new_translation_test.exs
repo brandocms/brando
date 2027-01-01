@@ -283,7 +283,7 @@ defmodule Brando.Translations.NewTranslationTest do
       Translations.source_saved(load(c.source.id))
       set_text(target.id, "First paragraph")
 
-      assert {:ok, %{stale: true}} = Translations.target_saved(Article, target.id, %{version_id: loaded.id})
+      Translations.target_saved(Article, target.id, %{version_id: loaded.id})
 
       assert {:review, body_path(c)} in open_items(target)
       refute {:translate, body_path(c)} in open_items(target)

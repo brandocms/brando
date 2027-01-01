@@ -420,9 +420,6 @@ defmodule Brando.EditSession.Rows do
     if common(value, stored) == common(stored, value), do: value, else: merge(stored, value)
   end
 
-  @doc "The order `value` with `rows` back where `stored` has them."
-  def put_back(value, stored, rows), do: merge(value -- Enum.filter(rows, &(&1 in stored)), stored)
-
   @doc "The keys of `order` that `other` holds too."
   def common(order, other) do
     other = MapSet.new(other)

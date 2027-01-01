@@ -11,7 +11,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
   (`BlockField.Ops.snapshot_params/1`), whose lists are in the struct's
   order, so the BlockField can cast them and send the change as a field op.
 
-  A gallery's per-image texts are not read or written here: they are
+  A gallery's per-image texts are read, and not written here: they are
   translated in the block.
   """
   alias Brando.Content.Block
@@ -37,6 +37,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
   def update_block_params(params, _uid, _fun), do: params
 
   @doc "The text at `path` in `block`: `{:ok, text}`, or `:error` for a path it has no text at."
+  def read(%Block{} = block, ["refs", name, "gallery" | _] = path) do
+    with {:ok, _index, ref} <- find(block.refs, &(&1.name == name)), do: Sync.gallery_text(ref, path)
+  end
+
   def read(%Block{} = block, path) do
     case locate(block, path) do
       {:ok, _params_path, value} -> {:ok, value}

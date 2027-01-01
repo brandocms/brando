@@ -1369,6 +1369,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     if {old_uid, old_field} != {uid, field},
       do: send_to_block_fields(socket, event: "local_focus", uid: uid, field: field)
 
+    if old_uid != uid, do: send_to_form(socket, event: "block_focused", uid: uid)
+
     {:halt,
      socket
      |> assign(:current_focused_block_uid, uid)
@@ -1470,22 +1472,13 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   # The edit session's pending version moved (`Brando.EditSession.version/1`):
   # the Form decides whether it still holds what the block fields do.
   defp handle_hooks_block_sync_info({:edit_session_version, version}, socket) do
-    if schema = socket.assigns[:schema] do
-      send_update(BrandoAdmin.Components.Form,
-        id: "#{schema.__naming__().singular}_form",
-        event: "session_version",
-        version: version
-      )
-    end
-
+    send_to_form(socket, event: "session_version", version: version)
     {:halt, socket}
   end
 
   # Another tab of this editor's saved the working copy, or activated a revision from it
   defp handle_hooks_block_sync_info(:edit_session_copy_over, socket) do
-    if schema = socket.assigns[:schema],
-      do: send_update(BrandoAdmin.Components.Form, id: "#{schema.__naming__().singular}_form", event: "copy_over")
-
+    send_to_form(socket, event: "copy_over")
     {:halt, socket}
   end
 
@@ -1580,6 +1573,11 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   end
 
   defp handle_hooks_block_sync_info(_, socket), do: {:cont, socket}
+
+  defp send_to_form(socket, opts) do
+    if schema = socket.assigns[:schema],
+      do: send_update(BrandoAdmin.Components.Form, [id: "#{schema.__naming__().singular}_form"] ++ opts)
+  end
 
   defp send_to_block_fields(socket, opts) do
     schema = socket.assigns[:schema]

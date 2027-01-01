@@ -1008,22 +1008,29 @@ defmodule Brando.Translations do
   @doc """
   Called by the editor after it saved a synchronized target.
 
-  `review` describes what the editor worked from: `%{version_id: id,
-  acknowledged: [path]}`, the pending version it loaded and the paths whose
-  text it marked as reviewed without changing. Only work of that version is
-  resolved, matched by path and the source text it was raised against, so
-  work raised by a newer source save stays open:
+  `review` describes what the editor worked from:
 
-    * `:translate` and `:review` — when the saved text differs from the
-      pending text, or the path was acknowledged, unless the save left the
+    * `:version_id` — the pending version their page was last drawn with. Only work of
+      that is resolved, matched by path and the source text it was raised against, so
+      what has come since stays open: they can't have seen it;
+    * `:acknowledged` — the paths whose text they marked as reviewed without changing;
+    * `:held` — every version the save can have content of. The form can have a newer one
+      than the page, and its blocks another again. Their texts are the source's, which
+      nobody has translated by saving them;
+    * `:before` — the texts there were already when an item came in, by path. They were
+      written without having seen it.
+
+  Work is resolved so:
+
+    * `:translate` and `:review` — when the path was acknowledged, or the saved text is
+      the editor's: none of a version's, and none of `:before`. Not when the save left the
       structure, media or shared values of the block, ref, var or row it is
       in as they were (a form without that field)
     * `:shared_update` and `:relinked` — when the saved value is the pending one
     * `:awaiting_translation` — never; it resolves when the link can be made
 
   The pending version is then recomputed against the saved content, carrying
-  unresolved work. Returns `{:ok, %{open: count, stale: boolean}}`; `stale`
-  means the source was saved again after the loaded version was computed.
+  unresolved work. Returns `{:ok, %{open: count}}`.
   """
   @decorate span("brando.translations.target_saved", schema: :schema, entry_id: :entry_id)
   def target_saved(schema, entry_id, review \\ nil) do
@@ -1031,7 +1038,7 @@ defmodule Brando.Translations do
          %Member{role: :target, synchronized: true} = member <- get_member(schema, entry_id) do
       Repo.transaction(fn -> save_target(schema, member, review) end)
     else
-      _ -> {:ok, %{open: 0, stale: false}}
+      _ -> {:ok, %{open: 0}}
     end
   end
 
@@ -1059,7 +1066,7 @@ defmodule Brando.Translations do
         :ok
     end
 
-    %{open: open_count(member.id), stale: reviewed != nil and reviewed.source_generation < group.source_generation}
+    %{open: open_count(member.id)}
   end
 
   @doc """
@@ -1069,13 +1076,14 @@ defmodule Brando.Translations do
   Structure, media, links and source-controlled values of a synchronized
   translation follow its source. Whatever path changed them — a disabled
   control, a forged event, a replayed parameter — the save is compared with
-  the version the editor worked from: the pending version `version_id`, or
-  the saved translation when none was loaded. A field may also keep its
+  the pending `versions` it can have content of, by id, each field with any of them: a
+  version that comes in just then can be in the blocks and not in the other fields yet. A
+  field may also keep its
   saved content whole: a form without a block field, or without an input for
   a shared value, can't hold the pending version's, and what the save leaves
   stays pending. Any other difference refuses the save with the paths that
-  differ: `{:error, {:source_controlled, paths}}`. When the version the editor
-  worked from cannot be read, being stored by a newer release, there is nothing
+  differ: `{:error, {:source_controlled, paths}}`. When a version cannot be read,
+  being stored by a newer release, there is nothing
   to compare with: the save is refused with an error on the changeset.
 
   New blocks and table rows keep the sync identity the pending version gave
@@ -1084,32 +1092,33 @@ defmodule Brando.Translations do
   Entries outside a group, sources and independent translations pass through.
   """
   @decorate span("brando.translations.check_target_save", schema: :schema, entry_id: :entry_id)
-  def check_target_save(schema, entry_id, %Changeset{} = changeset, version_id \\ nil) do
+  def check_target_save(schema, entry_id, %Changeset{} = changeset, versions \\ []) do
     with true <- synchronized?(schema),
          %Member{role: :target, synchronized: true} = member <- get_member(schema, entry_id) do
-      case held_version(schema, member, version_id) do
-        {:error, _} -> {:error, Changeset.add_error(changeset, :base, unreadable_message())}
-        version -> check_against(version, schema, entry_id, changeset)
-      end
+      versions = held_versions(schema, member, List.wrap(versions))
+
+      if Enum.any?(versions, &match?({:error, _}, &1)),
+        do: {:error, Changeset.add_error(changeset, :base, unreadable_message())},
+        else: check_against(versions, schema, entry_id, changeset)
     else
       _ -> {:ok, changeset}
     end
   end
 
-  defp check_against(version, schema, entry_id, changeset) do
+  defp check_against(versions, schema, entry_id, changeset) do
     # A translation in the trash opens and saves in the form like any other
     {:ok, saved} = load_entry(schema, entry_id, with_deleted: true)
-    reference = if version, do: pending_content(version, saved), else: saved
+    allowed = Enum.map(versions, &pending_content(&1, saved)) ++ [saved]
 
-    changeset = restore_sync_identities(changeset, schema, reference)
+    changeset = allowed |> Enum.reverse() |> Enum.reduce(changeset, &restore_sync_identities(&2, schema, &1))
     submitted = Changeset.apply_changes(changeset)
-    module_uids = module_uids([reference, saved, submitted], schema)
-    [expected, kept, actual] = Enum.map([reference, saved, submitted], &owned_by_field(&1, schema, module_uids))
+    module_uids = module_uids([submitted | allowed], schema)
+    [actual | allowed] = Enum.map([submitted | allowed], &owned_by_field(&1, schema, module_uids))
 
     differing =
-      for field <- Enum.uniq(Map.keys(expected) ++ Map.keys(actual)),
-          [rows, wanted] = [Map.get(actual, field, []), Map.get(expected, field, [])],
-          rows not in [wanted, Map.get(kept, field, [])],
+      for field <- Enum.uniq(Map.keys(hd(allowed)) ++ Map.keys(actual)),
+          [rows | [wanted | _] = all] = Enum.map([actual | allowed], &Map.get(&1, field, [])),
+          rows not in all,
           row <- (wanted -- rows) ++ (rows -- wanted),
           do: row
 
@@ -1309,6 +1318,9 @@ defmodule Brando.Translations do
     end
   end
 
+  defp held_versions(schema, member, ids),
+    do: for(id <- Enum.uniq(ids), version = held_version(schema, member, id), do: version)
+
   # The member's pending version, when it comes from the same source as the
   # one held. Their generation is not enough: only a sync moves it on, and a
   # version computed before the sync of a source save has the new content
@@ -1327,33 +1339,52 @@ defmodule Brando.Translations do
     {:ok, saved} = load_entry(schema, member.entry_id, with_deleted: true)
     payload = pending_content(reviewed, saved)
     module_uids = module_uids([saved, payload], schema)
-    saved_rows = rows_by_path(saved, schema, module_uids)
-    reviewed_rows = rows_by_path(payload, schema, module_uids)
+    others = List.wrap(review[:held]) -- [reviewed.id]
 
-    reviewed_work = %{
+    work = %{
       work: MapSet.new(reviewed.work_items, &{&1.path, &1.source_digest}),
       translate: for(%{kind: :translate} = item <- reviewed.work_items, into: %{}, do: {item.path, item.source_digest}),
-      paths: MapSet.new(reviewed.work_items, & &1.path)
+      paths: MapSet.new(reviewed.work_items, & &1.path),
+      acknowledged: List.wrap(review[:acknowledged]),
+      left: unapplied(saved, payload, schema, module_uids),
+      # Whose text a saved one is: a version's, or there since before the item
+      texts: %{
+        saved: rows_by_path(saved, schema, module_uids),
+        versions:
+          for %PendingVersion{} = version <- [reviewed | held_versions(schema, member, others)] do
+            version |> pending_content(saved) |> rows_by_path(schema, module_uids)
+          end,
+        before: review[:before] || %{}
+      }
     }
 
-    acknowledged = MapSet.new(List.wrap(review[:acknowledged]))
-    left = unapplied(saved, payload, schema, module_uids)
     timestamp = now()
-
-    items =
-      Enum.map(current.work_items, fn item ->
-        completed? =
-          is_nil(item.resolved_at) and not within?(item.path, left) and
-            done?(item, saved_rows, reviewed_rows, acknowledged)
-
-        if completed?, do: resolve_completed(item, reviewed, reviewed_work, timestamp), else: item
-      end)
+    items = Enum.map(current.work_items, &go_through(&1, reviewed, work, timestamp))
 
     current
     |> Changeset.change(status: :applied, applied_at: timestamp)
     |> Repo.update!()
     |> Map.put(:work_items, items)
   end
+
+  defp go_through(%{resolved_at: nil} = item, reviewed, %{texts: texts} = work, timestamp) do
+    cond do
+      within?(item.path, work.left) ->
+        item
+
+      done?(item, texts) or (item.kind in [:translate, :review] and item.path in work.acknowledged) ->
+        resolve_completed(item, reviewed, work, timestamp)
+
+      # It is a translation, of an earlier text
+      item.kind == :translate and translated?(item.path, %{texts | before: %{}}) ->
+        to_review(item)
+
+      true ->
+        item
+    end
+  end
+
+  defp go_through(item, _reviewed, _work, _timestamp), do: item
 
   # A work item the save completed
   defp resolve_completed(item, reviewed, reviewed_work, timestamp) do
@@ -1365,8 +1396,9 @@ defmodule Brando.Translations do
 
       # Translated from an older source text: the source changed it while
       # the editor worked, so the translation is to review now.
-      item.kind == :translate and Map.has_key?(reviewed_work.translate, item.path) ->
-        item |> Changeset.change(kind: :review) |> Repo.update!()
+      item.kind == :translate and Map.has_key?(reviewed_work.translate, item.path) and
+          translated?(item.path, reviewed_work.texts) ->
+        to_review(item)
 
       # Answered from the source's text the loaded version was computed
       # against, which Brando does not keep: the source's text before the
@@ -1378,6 +1410,8 @@ defmodule Brando.Translations do
         item
     end
   end
+
+  defp to_review(item), do: item |> Changeset.change(kind: :review) |> Repo.update!()
 
   # The blocks, refs, vars and rows whose structure or shared values the save
   # left as they were, not the reviewed version's: a form without their field
@@ -1422,21 +1456,24 @@ defmodule Brando.Translations do
     |> Enum.any?(&MapSet.member?(parts, &1))
   end
 
-  defp done?(%WorkItem{kind: kind, path: path}, saved, reviewed, acknowledged) when kind in [:translate, :review] do
-    MapSet.member?(acknowledged, path) or
-      (Map.has_key?(saved, path) and not blank?(saved[path]) and saved[path] != reviewed[path])
+  defp done?(%WorkItem{kind: kind, path: path}, texts) when kind in [:translate, :review], do: translated?(path, texts)
+  defp done?(%WorkItem{kind: kind} = item, texts) when kind in [:shared_update, :relinked], do: there?(item, texts.saved)
+  defp done?(_item, _texts), do: false
+
+  # Whether the saved text is the editor's: no version's, and none from `before` they saw
+  # what the source has now
+  defp translated?(path, %{saved: saved, versions: versions, before: before}) do
+    not blank?(saved[path]) and not Enum.any?([before | versions], &(&1[path] == saved[path]))
   end
 
-  defp done?(%WorkItem{kind: kind, path: path, source_digest: digest} = item, saved, _reviewed, _acknowledged)
-       when kind in [:shared_update, :relinked] do
+  # Whether the translation has the shared value or the link by now
+  defp there?(%WorkItem{path: path, source_digest: digest} = item, saved) do
     case Sync.relinked_text_link(item) do
       # A link in rich text: the saved text links to this language's version
       {text_path, id} -> id in IdentifierLinks.ids(saved[text_path])
       nil -> Map.has_key?(saved, path) and Sync.digest(saved[path]) == digest
     end
   end
-
-  defp done?(_item, _saved, _reviewed, _acknowledged), do: false
 
   defp rows_by_path(entry, schema, module_uids),
     do: Map.new(Sync.flatten_entry(entry, schema, nil, module_uids), fn {path, _, value} -> {path, value} end)
@@ -1525,6 +1562,7 @@ defmodule Brando.Translations do
           )
 
         result = %{result | payload: keep_new_uids(result.payload, previous, member)}
+        result = Map.put(result, :unseen, unseen(previous, fn -> rows_by_path(target, schema, uids) end))
         record_pending(member, result, previous, generation, schema)
 
         member
@@ -1539,6 +1577,17 @@ defmodule Brando.Translations do
 
       _ ->
         {member.id, :target_not_found}
+    end
+  end
+
+  # The shared values and links the translation has by now, that nobody has gone through: a
+  # save stored them that came before its editor saw them
+  defp unseen(nil, _rows), do: []
+
+  defp unseen(%PendingVersion{work_items: items}, rows) do
+    case Enum.filter(items, &(&1.kind in [:shared_update, :relinked] and is_nil(&1.resolved_at))) do
+      [] -> []
+      open -> rows.() |> then(fn rows -> Enum.filter(open, &there?(&1, rows)) end)
     end
   end
 
@@ -1906,10 +1955,10 @@ defmodule Brando.Translations do
         # text once the version is saved, so neither would be found again.
         # Shared updates and waiting links are recomputed from the current
         # values each time; a carried one could claim a change that no longer
-        # exists.
+        # exists. But for those the translation has by now (`unseen/2`).
         %PendingVersion{work_items: items} ->
           for item <- items,
-              item.kind in [:review, :translate],
+              item.kind in [:review, :translate] or item in Map.get(result, :unseen, []),
               is_nil(item.resolved_at),
               MapSet.member?(result.paths, item.path),
               not MapSet.member?(new_paths, item.path),

@@ -82,21 +82,10 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
          [_ | _] = units <- units(work.units, keys, targets(assigns.translation), fillable(assigns)) do
       read(socket, work, units, keys)
     else
-      {:error, :stale} -> toast(socket, stale_message(assigns))
+      {:error, :stale} -> toast(socket, gettext("The source changed just now. Try again."))
       [] -> toast(socket, gettext("Nothing here needs translating."))
       _ -> socket
     end
-  end
-
-  # A form behind its edit session cannot save until it loads the newer
-  # version (`Translation.behind?/1`): it says so, rather than to save.
-  defp stale_message(assigns) do
-    if Translation.behind?(assigns),
-      do:
-        gettext(
-          "Another editor saved this translation. Load the newer changes in the translation panel, then translate with AI."
-        ),
-      else: gettext("The source changed. Save the translation, then translate with AI.")
   end
 
   # The editor may change the entry: the check a clicked run (a `:write`
@@ -307,26 +296,9 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
   defp read(socket, work, units, keys) do
     %{id: form_id, entry: entry, translation: state} = socket.assigns
     run = System.unique_integer([:positive])
-    targets = targets(state)
     previous = socket.assigns[:translation_fill]
     candidates = Enum.map(units, & &1.key)
-
-    field_texts =
-      for key <- candidates, form_target?(targets[key]), into: %{} do
-        {key, field_value(socket.assigns.form.source, targets[key])}
-      end
-
-    by_field = block_targets(candidates, targets)
-
-    for {field, block_targets} <- by_field do
-      send_update(BlockField,
-        id: "#{form_id}-blocks-#{field}",
-        event: "translation_fill_start",
-        run: run,
-        field: field,
-        targets: block_targets
-      )
-    end
+    {field_texts, block_fields} = texts(socket, state, candidates, run)
 
     fill = %{
       run: run,
@@ -344,14 +316,14 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
         units: units,
         all?: keys == :all,
         texts: field_texts,
-        waiting: MapSet.new(Map.keys(by_field)),
+        waiting: MapSet.new(block_fields),
         previous: previous
       }
     }
 
     socket = assign(socket, :translation_fill, fill)
 
-    if by_field == %{} do
+    if block_fields == [] do
       begin(socket)
     else
       Phoenix.LiveView.send_update_after(
@@ -362,6 +334,28 @@ defmodule BrandoAdmin.Components.Form.TranslationFill do
 
       socket
     end
+  end
+
+  @doc """
+  The texts that `keys` of the work list `state` point at, as the form has them: its own, by
+  key, and the block fields that answer with theirs (`"translation_fill_read"`, for `run`).
+  """
+  def texts(%{assigns: %{id: form_id, form: %{source: changeset}}}, state, keys, run) do
+    targets = targets(state)
+    own = for key <- keys, form_target?(targets[key]), into: %{}, do: {key, field_value(changeset, targets[key])}
+    by_field = block_targets(keys, targets)
+
+    for {field, block_targets} <- by_field do
+      send_update(BlockField,
+        id: "#{form_id}-blocks-#{field}",
+        event: "translation_fill_start",
+        run: run,
+        field: field,
+        targets: block_targets
+      )
+    end
+
+    {own, Map.keys(by_field)}
   end
 
   @doc "A BlockField's block texts for run `run`, by key (`:error` for one it has not)."

@@ -178,7 +178,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   The rows a form opens with beside the stored ones: a new entry's default
   rows, a pending version of a translation. No editor made them, so they are
-  in nobody's session. `names` is the same for every form that loads them.
+  in nobody's session. `names` is the same for every form that loads them:
+  `{:version, id}` for a pending version's.
   """
   def open_with(socket, %Changeset{} = changeset, names) do
     if lists(socket) == %{} do

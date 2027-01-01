@@ -286,9 +286,9 @@ defmodule Brando.EditSession do
       is their own (`BlockField.LateWork`).
     * `:over` — the pending version of a synchronized translation, with the rows
       it has changed (`BlockField.Ground.over/1`). A field begins with them, also
-      for a caller who may only look. One that is without the version answers
+      for a caller who may only look. A session with another version, or none, answers
       `{:error, :base_mismatch}` too: the caller puts it on that first
-      (`rebase/5`).
+      (`rebase/5`, `on_version/2`).
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rows/2`).
   """
@@ -554,7 +554,7 @@ defmodule Brando.EditSession do
     do: Authors.operation(author_id, form, "#{stream}:#{seq}")
 
   @doc """
-  The current state of `field`: `{:ok, %{epoch, rev, state}}`.
+  The current state of `field`: `{:ok, %{epoch, rev, state, version}}`.
 
   `purpose: :save` keeps the ops that arrive from now on until this caller
   rebases (or leaves), so the rebase can replay them onto the saved rows.
@@ -633,6 +633,23 @@ defmodule Brando.EditSession do
   def on_version(session, %schema{id: id}, fields \\ :all) do
     rebase_fields(session, schema, id, :own_save, %{}, fields)
     :ok
+  end
+
+  @doc """
+  The translation `entry` has another pending `version`. Its session goes on over that, and
+  every form in the entry hears so, on every node. A session on another node than the
+  caller's is put on it by a form there, or else by what moves it next: a save, any other
+  write or a page that opens.
+  """
+  @spec version_computed(struct(), nil | integer()) :: :ok
+  def version_computed(entry, version) do
+    ref = ref_for(entry)
+    if pid = whereis(ref), do: on_version(pid, entry)
+    PubSub.broadcast(Brando.pubsub(), ref.topic, {:edit_session_version, version})
+  rescue
+    error ->
+      Logger.error("[EditSession] a pending version could not be put in: " <> Exception.message(error))
+      :ok
   end
 
   @doc """
@@ -719,8 +736,8 @@ defmodule Brando.EditSession do
   @doc """
   The pending version of a synchronized translation that the block fields hold in the
   session with `ref`: its id, `nil` for none, and `:unset` when there is no session or
-  nobody has brought one. Every form loads this one into its entry fields. A change is
-  broadcast on the session's topic as `{:edit_session_version, version}`.
+  nobody has brought one. A change is broadcast on the session's topic as
+  `{:edit_session_version, version}`, for the forms to load it into the entry's fields.
   """
   @spec version(ref() | pid()) :: Ground.version()
   def version(pid) when is_pid(pid) do
@@ -1539,6 +1556,7 @@ defmodule Brando.EditSession do
       seq: Data.seq(session.data, field, pid),
       by: by(session, field, pid),
       began: Data.began(session.data, field).seen,
+      version: Data.version(session.data),
       seeded?: seeded?
     }
   end

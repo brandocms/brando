@@ -308,6 +308,14 @@ defmodule Brando.Translations.Sync do
     |> Enum.uniq()
   end
 
+  @doc "A gallery ref's text for one of its pictures, by the path of its work item below the block."
+  def gallery_text(ref, path) do
+    case List.keyfind(flatten_ref(ref, "block"), Enum.join(["block" | path], "/"), 0) do
+      {_path, :text, text} -> {:ok, text}
+      _ -> :error
+    end
+  end
+
   @doc "A short, stable digest of any term."
   def digest(term) do
     :sha256
