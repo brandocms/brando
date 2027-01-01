@@ -1984,19 +1984,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # can be saved.
   defp written_elsewhere_problems(c, state) do
     blocks = BlockIdentity.index(c.rows)
-    who = random(state.accounts)
     move = move(c, state)
     uid = if move && blocks[elem(move, 1)], do: elem(move, 1), else: random(Map.keys(state.ops.diffs)) || "none"
-
-    %{ops: ops} =
-      state =
-      for n <- 0..3, reduce: state do
-        state ->
-          op = if n == 0, do: move, else: Ops.known?(state.ops, uid) && edit(c, state, uid, "elsewhere #{n}")
-          made = op && Ops.apply_op(state.ops, op, Authors.operation(who, :default, "elsewhere:#{n}"))
-          if match?({:ok, _}, made), do: %{state | ops: elem(made, 1)}, else: state
-      end
-
+    %{ops: ops} = state = moved_and_typed_in(c, state, uid, move)
     block = blocks[uid] || random(Map.values(blocks))
 
     {:error, problems} =
@@ -2011,21 +2001,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         before = work(c, state, ops)
         after_it = work(there, %{state | base: base}, carried)
 
-        lost =
-          for who <- state.accounts,
-              has = after_it |> stored(who) |> draft_leaves(),
-              {{uid, address} = part, value} <- before |> stored(who) |> draft_leaves(),
-              uid not in gone,
-              has[part] != value and not no_data?(address, value),
-              do: "written elsewhere, #{who}'s #{inspect(part)} is #{inspect(has[part])}, not #{inspect(value)}"
-
         entry = Map.put(Repo.get!(Page, c.page.id), :entry_blocks, there.rows)
         changeset = entry |> Changeset.change() |> Changeset.put_assoc(:entry_blocks, changesets(there, carried))
         if changeset.valid?, do: Repo.update!(changeset)
-        Repo.rollback(lost)
+        Repo.rollback(for who <- state.accounts, lost <- lost_elsewhere(before, after_it, who, gone), do: lost)
       end)
 
     problems
+  end
+
+  defp moved_and_typed_in(c, state, uid, move) do
+    who = random(state.accounts)
+
+    for n <- 0..3, reduce: state do
+      state ->
+        op = if n == 0, do: move, else: Ops.known?(state.ops, uid) && edit(c, state, uid, "elsewhere #{n}")
+        made = op && Ops.apply_op(state.ops, op, Authors.operation(who, :default, "elsewhere:#{n}"))
+        if match?({:ok, _}, made), do: %{state | ops: elem(made, 1)}, else: state
+    end
+  end
+
+  defp lost_elsewhere(before, after_it, who, gone) do
+    has = after_it |> stored(who) |> draft_leaves()
+
+    for {{uid, address} = part, value} <- before |> stored(who) |> draft_leaves(),
+        uid not in gone,
+        has[part] != value and not no_data?(address, value),
+        do: "written elsewhere, #{who}'s #{inspect(part)} is #{inspect(has[part])}, not #{inspect(value)}"
   end
 
   defp rewrite(%Brando.Content.Ref{} = ref) do

@@ -941,14 +941,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   def with_saved_ids(params, block) do
     Enum.reduce(@row_lists, params, fn {key, _field}, params ->
-      with [_ | _] = rows <- params[key], [_ | _] = saved <- Map.get(block, String.to_existing_atom(key)) do
-        rows =
-          for {row, saved} <- Enum.zip(rows, saved_rows(rows, saved, key)), row <- saved_under(row, saved, key), do: row
-
-        Map.put(params, key, rows)
-      else
-        _ -> params
-      end
+      with [_ | _] = rows <- params[key],
+           [_ | _] = saved <- Map.get(block, String.to_existing_atom(key)),
+           do: %{params | key => rows |> Enum.zip(saved_rows(rows, saved, key)) |> Enum.flat_map(&saved_under(&1, key))},
+           else: (_ -> params)
     end)
   end
 
@@ -1001,8 +997,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   # One that says nothing but which it is, and isn't there, is gone
-  defp saved_under(row, nil, key), do: if(Map.keys(row) -- Map.keys(identity_only(row, key)) == [], do: [], else: [row])
-  defp saved_under(row, saved, _key), do: [row |> Map.put("id", saved.id) |> with_saved_ids(saved)]
+  defp saved_under({row, nil}, key), do: if(Map.keys(row) -- Map.keys(identity_only(row, key)) == [], do: [], else: [row])
+  defp saved_under({row, saved}, _key), do: [row |> Map.put("id", saved.id) |> with_saved_ids(saved)]
 
   # ALWAYS emit "children" — the tree is authoritative, including emptiness
   # (`from_entry_blocks`/insert registration know every child). Dropping the

@@ -46,7 +46,7 @@ defmodule Brando.Content.VarGuard do
     restore? = Keyword.get(opts, :restore, false)
     copy? = Keyword.get(opts, :copy, false)
     saved = loaded(block, :vars)
-    new_vars? = new_var?(params["vars"], saved) or reset?(params["vars"], saved)
+    new_vars? = defined_anew?(params["vars"], saved)
     saved_cells = block |> loaded(:table_rows) |> Enum.flat_map(&loaded(&1, :vars))
     new_cells? = params["table_rows"] |> rows() |> Enum.any?(&new_var?(param(&1, "vars"), saved_cells))
     module = if new_vars? or new_cells?, do: module(changeset)
@@ -342,13 +342,11 @@ defmodule Brando.Content.VarGuard do
   defp saved?(%{id: id}), do: not is_nil(id)
   defp saved?(_var), do: false
 
-  defp reset?(vars, saved) do
-    saved = Map.new(saved, &{to_string(&1.id), &1})
-
-    Enum.any?(
-      rows(vars),
-      &with(%{} = var <- saved[to_string(param(&1, "id"))], do: other_type?(&1, var), else: (_ -> false))
-    )
+  # A new var, or one that is reset
+  defp defined_anew?(vars, saved) do
+    by_id = Map.new(saved, &{to_string(&1.id), &1})
+    reset? = &(by_id[&1] != nil and other_type?(&2, by_id[&1]))
+    new_var?(vars, saved) or Enum.any?(rows(vars), &reset?.(to_string(param(&1, "id")), &1))
   end
 
   # An id the owner does not have (a restored revision's row, since deleted)
