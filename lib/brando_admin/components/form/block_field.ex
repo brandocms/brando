@@ -995,10 +995,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp join_on(%{assigns: %{block_field: field}}, ref, %Ground{version: :unset, base: rows}, {base, held}, opts),
     do: EditSession.join(ref, field, {rows, held}, [held_base: base] ++ opts)
 
-  defp join_on(%{assigns: %{block_field: field}}, ref, ground, {base, held}, opts) do
+  defp join_on(%{assigns: %{block_field: field}}, ref, ground, {base, was}, opts) do
     {rebase?, opts} = Keyword.pop(opts, :rebase)
+    {held, gone} = Settlement.again(was, base, ground)
+    opts = if opts[:late], do: put_in(opts, [:late, :gone], Map.take(was.authors, gone)), else: opts
     opts = [held_base: ground.ops, over: Ground.over(ground)] ++ opts
-    join = fn -> EditSession.join(ref, field, {ground.base, Settlement.again(held, base, ground)}, opts) end
+    join = fn -> EditSession.join(ref, field, {ground.base, held}, opts) end
 
     with {:error, :base_mismatch} when rebase? <- join.(),
          pid when is_pid(pid) <- EditSession.whereis(ref),
@@ -1061,6 +1063,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # This editor's work, for a session that went on without them. What somebody has
   # done over since stays, and the form keeps the editor's, for them to look at.
   defp bring_own(%{assigns: assigns} = socket, %{late: %{seen: seen, began: began}, rescues: rescues}, loaded, opts) do
+    gone = Enum.flat_map(rescues, & &1.uids)
+
     joiner = %{
       account: account(assigns),
       held: opts[:held],
@@ -1068,7 +1072,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       confirmed: opts[:confirmed],
       pending: opts[:pending],
       seen: opts[:seen],
-      apart: Enum.flat_map(rescues, & &1.uids)
+      # In a translation they don't come back (`rescue_payloads/4`)
+      apart: if(assigns.source_locked, do: [], else: gone)
     }
 
     {socket, left} =
@@ -1080,11 +1085,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end)
 
     field = to_string(assigns.block_field)
-    edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
 
-    if edits != [] do
-      update = [id: assigns.form_id, event: "late_work", edits: edits, titles: items(socket, left)]
-      send_update(BrandoAdmin.Components.Form, update)
+    for {left, over?} <- [{Map.drop(left, gone), true}, {Map.take(left, gone), false}], left != %{} do
+      edits = for {uid, value} <- left, do: {["blocks", field, uid], value, %{}}
+      update = [event: "late_work", edits: edits, titles: items(socket, left), over?: over?]
+      send_update(BrandoAdmin.Components.Form, [id: assigns.form_id] ++ update)
     end
 
     socket

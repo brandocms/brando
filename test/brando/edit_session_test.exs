@@ -764,6 +764,14 @@ defmodule Brando.EditSessionTest do
       assert {%{}, []} = rejoin.(ref, false)
     end
 
+    test "what a joiner has in a block that is gone is told, also when nobody was there" do
+      without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+      {:ok, held} = Ops.apply_op(rows(), anchor("b", "Ann's"), Authors.operation(:ann, :default, "ann:1"))
+
+      assert {{:merged, ["b"]}, data} = Data.join(Data.new(1), @field, without_b, held, rows())
+      assert Data.state(data, @field).order == ["a"]
+    end
+
     # Work in a block another write has removed comes back, if this session hasn't had it
     test "a late rejoiner is asked for its work in a block that is gone, once" do
       without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
@@ -1623,6 +1631,22 @@ defmodule Brando.EditSessionTest do
       assert {:ok, %{state: state}} = EditSession.rebase(info.session, @field, rows(), :own_save, over: over(9))
       assert {description(state, "b"), get_in(state.diffs, ["a", "block", "anchor"])} == {"Version 9", "typed"}
       assert_receive {:edit_session_version, %{version: 9}}
+    end
+
+    # The version after the save can be without the block, whatever is stored
+    test "what somebody does during a save in a block that is gone after it is told" do
+      without_b = fn version ->
+        {:ok, ops} = Ops.apply_op(rows(), {:delete, "b"}, Authors.operation(nil, nil, "version"))
+        {version, ops}
+      end
+
+      ref = version_ref()
+      {:ok, info} = join_over(ref, over(7), user_id: :ann)
+      {:ok, _} = EditSession.fetch(info.session, @field, purpose: :save)
+      EditSession.submit(info.session, @field, anchor("b", "typed"), 1)
+      {:ok, _} = EditSession.rebase(info.session, @field, rows(), :own_save, over: without_b.(9))
+      assert_receive {:edit_session, @field, %{kind: :rebase, conflicts: ["b"], state: state}}
+      refute Ops.known?(state, "b")
     end
 
     test "without a record of what the save read, the saver has to say what is unsaved" do

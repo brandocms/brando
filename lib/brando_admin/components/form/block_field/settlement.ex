@@ -171,25 +171,43 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp marked(state, uid, part), do: %{uid => Map.take(Ops.marks(state, uid), [part])}
 
-  @doc "`ground` with what is left unsaved made again on it."
-  @spec state(Ground.t(), left()) :: Ops.t()
-  def state(%Ground{ops: ops}, left) do
-    Enum.reduce(left, ops, fn {op, authors}, state ->
-      case apply_op(state, op) do
-        {:ok, state} -> Ops.put_authors(state, authors)
-        {:error, _} -> state
+  @doc """
+  Makes `work` that was done in `was` again in `state`, all of it by one operation when
+  `by` says which.
+
+  What has no place there is no less its authors'. A row that is gone is kept with what
+  they had in it, as one that a colleague has taken out (`Ops.rows_out/1`). Blocks that
+  are gone are given back, for whoever calls to tell of them as of blocks that a colleague
+  has deleted.
+  """
+  @spec make_again(Ops.t(), left(), Ops.t(), Authors.by()) :: {Ops.t(), [Ops.uid()]}
+  def make_again(state, work, was, by \\ nil) do
+    Enum.reduce(work, {state, []}, fn {op, authors}, {state, gone} ->
+      case apply_op(state, op, by) do
+        {:ok, state} ->
+          state = if by, do: state, else: Ops.put_authors(state, authors)
+          {Ops.keep_gone_rows(state, was, authors), gone}
+
+        # A block somebody deleted is gone as they wanted
+        {:error, {:unknown_uid, _uid}} when elem(op, 0) != :delete ->
+          {state, Map.keys(authors) ++ gone}
+
+        # A block that the rows have already
+        {:error, _reason} ->
+          {state, gone}
       end
     end)
   end
 
   @doc """
-  `state`, built on `base`, made again on `ground`: what editors have unsaved in it.
+  `state`, built on `base`, made again on `ground`: what editors have unsaved in it. With
+  the blocks that are gone (`make_again/4`).
   """
-  @spec again(Ops.t(), Ops.t(), Ground.t()) :: Ops.t()
-  def again(%Ops{authors: authors}, _base, %Ground{ops: ops}) when authors == %{}, do: ops
+  @spec again(Ops.t(), Ops.t(), Ground.t()) :: {Ops.t(), [Ops.uid()]}
+  def again(%Ops{authors: authors}, _base, %Ground{ops: ops}) when authors == %{}, do: {ops, []}
 
   def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground),
-    do: state(%{ground | ops: written(ground.ops, state, base)}, unsaved(state, [], base, ground))
+    do: ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
 
   @doc "`ops`, of rows that were just written, with what `state`, built on `base`, knows and they do not say."
   @spec written(Ops.t(), Ops.t(), Ops.t()) :: Ops.t()
@@ -198,14 +216,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   # `state` with `op`, or as it is when `op` has no place in it
   defp put(op, state) do
-    case apply_op(state, op) do
+    case apply_op(state, op, nil) do
       {:ok, state} -> state
       {:error, _} -> state
     end
   end
 
-  defp apply_op(state, op),
-    do: attempt("an op, #{elem(op, 0)},", {:error, :invalid_op}, fn -> Ops.apply_op(state, op) end)
+  defp apply_op(state, op, by),
+    do: attempt("an op, #{elem(op, 0)},", {:error, :invalid_op}, fn -> Ops.apply_op(state, op, by) end)
 
   @doc """
   What `fun` gives, or `otherwise` when it raises. Work that can't be copied must
@@ -427,9 +445,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     marks |> Map.filter(fn {part, _operations} -> pending?.(part) end) |> Map.merge(dropped(state, uid, marks, trees))
   end
 
-  # A block that is gone has no field to put anything in. Naming it without a
-  # change is refused, and its work is brought back as any is that another
-  # write removed the block of.
+  # A block or a row that is gone has no field to put anything in. The block is named
+  # without a change, and its work is brought back as any is that another write
+  # removed the block or the row of (`make_again/4`).
   defp field_ops(_state, _before, _uid, _trees, left) when left == %{}, do: []
 
   defp field_ops(state, before, uid, trees, left) do
@@ -440,11 +458,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       diff = if root?, do: diff["block"] || %{}, else: diff
       marks = state |> Ops.marks(uid) |> Authors.from_block()
       diff = without_settled_rows(diff, marks, left, stored)
-      left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
+      changes = changes(left, diff, known_rows(before, trees, uid), stored)
+      nowhere = Map.drop(left, Enum.flat_map(changes, fn {_path, _value, authors} -> Map.keys(authors) end))
+      set_fields(changes, uid, root?) ++ if(nowhere == %{}, do: [], else: [named(uid, nowhere, root?)])
     else
-      [{{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}]
+      [named(uid, left, root?)]
     end
   end
+
+  defp named(uid, left, root?),
+    do: {{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}
 
   defp set_fields(changes, uid, root?) do
     for {path, value, authors} <- changes do

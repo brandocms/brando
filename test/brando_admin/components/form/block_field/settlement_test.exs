@@ -56,7 +56,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     save = %{before: before, changesets: Enum.map(asked, &%Changeset{data: &1, action: :update}), returned: returned}
     ground = Ground.stored(stored)
     left = Settlement.after_save(collected, save, ground)
-    {left, Settlement.state(ground, left)}
+    {left, ground.ops |> Settlement.make_again(left, collected) |> elem(0)}
   end
 
   defp who(state, uid), do: state |> Ops.marks(uid) |> Authors.accounts() |> Enum.sort()
@@ -712,7 +712,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   describe "after the save of a working copy" do
     defp after_copy(ops, replaced, base, rows) do
       [base, ground] = [Ops.from_entry_blocks(base), Ground.stored(rows)]
-      Settlement.state(ground, base |> apply_all(ops) |> Settlement.unsaved(replaced, base, ground))
+      state = apply_all(base, ops)
+      ground.ops |> Settlement.make_again(Settlement.unsaved(state, replaced, base, ground), state) |> elem(0)
     end
 
     defp anchor(uid, value), do: {:set_field, uid, ["block", "anchor"], value, nil}
@@ -756,7 +757,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
 
     defp again(ops, loaded, ground) do
       base = Ops.from_entry_blocks(loaded)
-      base |> apply_all(ops) |> Settlement.again(base, ground)
+      base |> apply_all(ops) |> Settlement.again(base, ground) |> elem(0)
     end
 
     defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
@@ -819,6 +820,61 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
 
       now = ground(table([@ann]), table([@ann, {nil, "new", nil}]), [added])
       assert rows(again(ops, table([@ann]), now)) == [{1, "By Bob"}, {"new", "By Ann"}]
+    end
+  end
+
+  # It is kept as what is in a row that a colleague takes out
+  describe "a row that is gone" do
+    defp rows_out(state) do
+      for {block, marks, _by, %{account: {who, _form}, written?: true}} <- Ops.rows_out(state) do
+        %{"table_rows" => [%{"vars" => [%{"value" => value}]}]} = block.diffs["a"]["block"]
+        {who, value, Map.keys(marks)}
+      end
+    end
+
+    test "keeps what somebody has changed in it" do
+      ops = [
+        {cell({"sync_uid", "r2"}, "By Ann"), by(:ann)},
+        {cell({"sync_uid", "r1"}, "By Bob"), by(:bob)}
+      ]
+
+      base = table([@ann, @bob])
+      state = base |> Ops.from_entry_blocks() |> apply_all(ops)
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), Ground.stored(table([@ann])))
+      assert {rows(made), rows_out(made)} == {[{1, "By Bob"}], [{:ann, "By Ann", ["a"]}]}
+    end
+
+    test "keeps it beside a row that was added to the list" do
+      ops = [
+        {cell({"sync_uid", "r2"}, "By Ann"), by(:ann, 1)},
+        {list([@ann, @bob], [@ann, @bob, @new]), by(:ann, 2)}
+      ]
+
+      base = Ops.from_entry_blocks(table([@ann, @bob]))
+      {made, []} = base |> apply_all(ops) |> Settlement.again(base, Ground.stored(table([@ann])))
+      assert {rows(made), rows_out(made)} == {[{1, nil}, {"new", "New"}], [{:ann, "By Ann", ["a"]}]}
+    end
+
+    test "keeps the work of several operations in it" do
+      two = fn name, value ->
+        %Var{id: value && 200 + String.length(name), key: name, type: :string, value: value}
+      end
+
+      base = [
+        entry_block("a", 1, table_rows: [%TableRow{id: 2, sync_uid: "r2", vars: [two.("name", "x"), two.("other", "y")]}])
+      ]
+
+      at = fn key ->
+        ["block", {:at, "table_rows", {"sync_uid", "r2"}, []}, {:at, "vars", {"key", key}, [%{"key" => key}]}, "value"]
+      end
+
+      ops = for {key, n} <- [{"name", 1}, {"other", 2}], do: {{:set_field, "a", at.(key), "Ann #{n}", nil}, by(:ann, n)}
+
+      state = base |> Ops.from_entry_blocks() |> apply_all(ops)
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), Ground.stored([entry_block("a", 1)]))
+      assert [{block, %{"a" => marks}, _by, _row}] = Ops.rows_out(made)
+      assert marks |> Map.values() |> Enum.map(fn [%{id: id}] -> id end) |> Enum.sort() == ["ann:1", "ann:2"]
+      assert inspect(block.diffs) =~ "Ann 1" and inspect(block.diffs) =~ "Ann 2"
     end
   end
 

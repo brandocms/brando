@@ -280,7 +280,8 @@ defmodule Brando.EditSession do
     * `:late` — `%{base: rows, saved?: boolean}`, for a caller that comes back
       with other editors' work too, built on `base`. A session in which somebody
       has begun on the field can have newer from all of them, and takes nothing of
-      `state`. Nor does any when the entry has been saved since (`:saved?`). The
+      `state`. Nor does any when the entry has been saved since (`:saved?`), or when the
+      pending version hasn't the blocks some of the work was in (`:gone`, whose it was). The
       reply has `late: %{seen: _, began: _}` then, by which the caller brings what
       is their own (`BlockField.LateWork`).
     * `:over` — the pending version of a synchronized translation, with the rows
@@ -2136,7 +2137,7 @@ defmodule Brando.EditSession do
         session,
         field,
         session.clients[pid].user_id,
-        held,
+        Map.merge(opts[:late][:gone] || %{}, saved_authors(held)),
         if(Replica.covers?(seen, opts[:seen]), do: opts[:confirmed], else: [])
       )
 
@@ -2144,15 +2145,16 @@ defmodule Brando.EditSession do
     Map.put(info, :late, %{seen: seen, began: Data.began(session.data, field)})
   end
 
+  defp saved_authors(state), do: Map.filter(state.authors, fn {uid, _marks} -> state.statuses[uid] == :persisted end)
+
   defp seen(data, field), do: [{data.epoch, Data.rev(data, field)} | Data.began(data, field).seen]
 
   # The blocks another write has removed with work of the joiner's in them, beside the
   # operations this session `had`: it has dealt with those.
-  defp gone(session, field, user_id, held, had) do
+  defp gone(session, field, user_id, authors, had) do
     [now, base] = [Data.state(session.data, field), Data.base(session.data, field)]
 
-    for {uid, marks} <- held.authors,
-        held.statuses[uid] == :persisted,
+    for {uid, marks} <- authors,
         not Ops.known?(now, uid) and not Ops.known?(base, uid),
         Enum.any?(marks, fn {_part, by} -> Enum.any?(by, &(&1.author_id == user_id and &1.id not in had)) end),
         do: uid
@@ -2163,7 +2165,8 @@ defmodule Brando.EditSession do
   # working copy goes on over what they have saved.
   defp late?(data, field, opts) do
     opts[:late] != nil and opts[:read_only] != true and
-      (Data.begun?(data, field) or (opts[:late].saved? and opts[:private] != true))
+      (Data.begun?(data, field) or Map.get(opts[:late], :gone, %{}) != %{} or
+         (opts[:late].saved? and opts[:private] != true))
   end
 
   # Someone who may not change the entry brings nothing into the session,

@@ -122,7 +122,7 @@ defmodule Brando.EditSession.Data do
         end
 
       _ ->
-        {:seeded, seed(data, field, base, {held, held_base}, opts)}
+        seed(data, field, base, {held, held_base}, opts)
     end
   end
 
@@ -150,15 +150,16 @@ defmodule Brando.EditSession.Data do
   defp seed(data, field, base, {held, held_base}, opts) do
     {version, clean} = opts[:over] || {:unset, base}
 
-    state =
+    {state, conflicts} =
       cond do
-        nothing?(held, held_base) -> clean
-        held_base in [base, clean] -> held
-        true -> held |> Ops.carry(held_base, base) |> elem(0)
+        nothing?(held, held_base) -> {clean, []}
+        held_base in [base, clean] -> {held, []}
+        true -> Ops.carry(held, held_base, base)
       end
 
     entry = %{new_field(base, Ops.keep_rows(state, opts[:wrote] || [])) | begun?: not nothing?(held, held_base)}
-    data |> put_field(field, begin_with(entry, opts)) |> put_version(field, version)
+    data = data |> put_field(field, begin_with(entry, opts)) |> put_version(field, version)
+    {if(conflicts == [], do: :seeded, else: {:merged, conflicts}), data}
   end
 
   defp put_version(data, _field, :unset), do: data
@@ -487,16 +488,16 @@ defmodule Brando.EditSession.Data do
   defp rebased_state(entry, rows, {:after, rev, client}, now, left) do
     case Map.get(entry.marks, client) do
       {^rev, _at} ->
-        {state, conflicts} =
-          left
-          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors) end)
-          |> Enum.reduce({Settlement.written(rows, entry.state, entry.base), []}, &make_again/2)
+        # Work in a block the save removed has nowhere to go: it is a conflict, as
+        # when another writer removed it
+        left = Enum.filter(left, fn {_op, authors} -> Ops.pending?(entry.state, authors) end)
+        written = Settlement.written(rows, entry.state, entry.base)
 
-        state =
+        {state, conflicts} =
           entry.log
           |> Enum.filter(fn {op_rev, _op, _by} -> op_rev > rev end)
           |> Enum.reverse()
-          |> Enum.reduce(state, &replay/2)
+          |> Enum.reduce(Settlement.make_again(written, left, entry.state), &replay(&1, entry.state, &2))
 
         {state, Enum.uniq(conflicts), entry.marks |> Map.delete(client) |> expire_marks(now)}
 
@@ -513,31 +514,19 @@ defmodule Brando.EditSession.Data do
     {state, conflicts, expire_marks(entry.marks, now)}
   end
 
-  # Work in a block the save removed has nowhere to go: it is a conflict, as
-  # when another writer removed it
-  defp make_again({op, authors}, {state, conflicts}) do
-    case safe_apply(state, op, nil) do
-      {:ok, state} -> {Ops.put_authors(state, authors), conflicts}
-      {:error, {:unknown_uid, _}} when elem(op, 0) != :delete -> {state, Map.keys(authors) ++ conflicts}
-      {:error, _} -> {state, conflicts}
-    end
-  end
-
-  # An op that no longer applies is an insert the save already made or a
-  # delete of a row it already removed: its effect is in the rows.
-  defp replay({_rev, {:merge_held, held, held_base}, _by}, state) do
-    held |> Ops.carry(held_base, state, lists: :merge) |> elem(0)
+  defp replay({_rev, {:merge_held, held, held_base}, _by}, _was, {state, conflicts}) do
+    {state, gone} = Ops.carry(held, held_base, state, lists: :merge)
+    {state, gone ++ conflicts}
   rescue
     error ->
       Logger.error("[EditSession] replaying a rejoin raised: " <> Exception.message(error))
-      state
+      {state, conflicts}
   end
 
-  defp replay({_rev, op, by}, state) do
-    case safe_apply(state, op, by) do
-      {:ok, state} -> state
-      {:error, _} -> state
-    end
+  # What its author has done over since is the later operation's to keep
+  defp replay({_rev, op, by}, was, {state, conflicts}) do
+    {state, gone} = Settlement.make_again(state, [{op, Ops.authors_by(was, by)}], was, by)
+    {state, gone ++ conflicts}
   end
 
   @mark_check_ms 30_000

@@ -680,10 +680,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   @shape ~w(type name label key module_id container_id fragment_id multi slot_kind slot_name slot_module_set
             object_id object_type placement)
 
+  defp made_again(rows, left, was), do: rows |> Ops.from_entry_blocks() |> Settlement.make_again(left, was) |> elem(0)
+
   # Every way `state` is wrong, with the changes that led to it
   defp problems(c, state, run) do
     left = Settlement.unsaved(state.ops, [], state.base, Ground.stored(c.rows))
-    again = Settlement.state(Ground.stored(c.rows), left)
+    again = made_again(c.rows, left, state.ops)
 
     found = [
       differ("the session's work made again", leaves(c, again), state.was),
@@ -1947,7 +1949,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       left =
         Settlement.after_save(state.ops, %{before: c.rows, changesets: asked, returned: stored}, Ground.stored(stored))
 
-      again = leaves(%{c | rows: stored}, Settlement.state(Ground.stored(stored), left))
+      again = leaves(%{c | rows: stored}, made_again(stored, left, state.ops))
       [again, was] = for leaves <- [again, state.was], do: Map.drop(leaves, not_told_apart(c, stored, leaves))
       left = if what == :all, do: Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}"), else: []
 
@@ -2108,7 +2110,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     there = %{c | rows: rows}
 
     [stored, now] =
-      for ops <- [Ops.from_entry_blocks(rows), Settlement.state(Ground.stored(rows), left)], do: leaves(there, ops)
+      for ops <- [Ops.from_entry_blocks(rows), made_again(rows, left, state.ops)], do: leaves(there, ops)
 
     parts = [state.was, stored, state.last] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
