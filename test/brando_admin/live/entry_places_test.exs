@@ -753,6 +753,30 @@ defmodule BrandoAdmin.EntryPlacesTest do
       EditSession.sync_saved(article)
     end
 
+    test "are not those that were added to the stored entry as its editor dragged the others", c do
+      a = open(c, :ann)
+      drag_during(a, [:cell, :block_picture, :picked], fn -> add_elsewhere(c) end)
+      expected = %{cell: ["three", "new", "one", "two"], block_picture: ["three", nil, "one", "two"]}
+      expected = Map.put(expected, :picked, ["three", "", "one", "two"])
+      agree([a], expected)
+      save(a)
+      saved(c, expected)
+    end
+
+    defp add_elsewhere(%{article: %{id: id} = article} = c) do
+      blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
+      [%{vars: [cell]} = row | _] = blocks["table"].table_rows
+      new = [id: nil, sequence: 3]
+      row = Repo.insert!(struct!(row, [sync_uid: "row-new", vars: []] ++ new) |> Ecto.put_meta(state: :built))
+      Repo.insert!(struct!(cell, id: nil, value: "new", table_row_id: row.id) |> Ecto.put_meta(state: :built))
+      [%{gallery: %{id: gallery}}] = blocks["album"].refs
+      picture = %Brando.Galleries.GalleryObject{gallery_id: gallery, image_id: Enum.at(c.images, 3).id, sequence: 3}
+      Repo.insert!(%{picture | creator_id: c.bob.id})
+      pick = %Brando.Content.BlockIdentifier{block_id: blocks["picks"].id, sequence: 3}
+      Repo.insert!(%{pick | identifier_id: Enum.at(c.entries, 3).id})
+      EditSession.sync_saved(article)
+    end
+
     # The entry's session goes on beside the revision's page, and has what was done since
     test "with a revision that is put back stay when a colleague has typed in them since it was opened", c do
       number = revision!(c.article, c.ann)

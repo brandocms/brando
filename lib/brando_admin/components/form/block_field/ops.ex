@@ -290,10 +290,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     do: for(%{id: id} = row when not is_nil(id) <- rows, do: Map.put(saved_name(row, key), "id", id))
 
   # With the pictures in its gallery, and what each is
-  defp saved_name(%{uid: uid, gallery: %{gallery_objects: objects}}, "refs") when is_list(objects) do
+  defp saved_name(%{uid: uid, gallery: %{id: id, gallery_objects: objects}}, "refs") when is_list(objects) do
     media = for object <- objects, do: Map.new(~w(image_id video_id)a, &{to_string(&1), Map.get(object, &1)})
     names = Enum.zip_with(stored_names(objects, "gallery_objects"), media, &Map.merge/2)
-    %{"uid" => uid, "gallery" => %{"gallery_objects" => names}}
+    %{"uid" => uid, "gallery" => %{"id" => id, "gallery_objects" => names}}
   end
 
   defp saved_name(%{uid: uid}, "refs"), do: %{"uid" => uid}
@@ -2415,13 +2415,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # The write took a row that is not among them, and the change goes with it.
   defp row_change(["block" | path]), do: row_change(path)
   defp row_change([{:at, key, _identity, _names} = step | _path]) when key in ~w(refs vars), do: {key, step}
-  defp row_change([key]) when key in ~w(refs vars), do: {key, nil}
+  defp row_change([key]) when key in ~w(refs vars block_identifiers), do: {key, nil}
   defp row_change(_path), do: nil
 
   defp put_row_change(diff, _root?, _row, nil, path, value), do: put_path(diff, path, value)
 
   defp put_row_change(diff, root?, {key, step}, saved, path, value) do
     rows = row_list(diff, key, root?)
+    path = Enum.map(path, &in_saved(&1, step && find_item(saved, elem(step, 2))))
     there? = &(step == nil or find_item(&1, elem(step, 2)) != nil)
 
     cond do
@@ -2431,6 +2432,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       true -> diff |> put_row_list(key, root?, Enum.map(saved, &identity_only(&1, key))) |> put_path(path, value)
     end
   end
+
+  # So it is with the pictures of a gallery that the diff lacks
+  defp in_saved({:map, "gallery", %{"id" => id, "gallery_objects" => was} = gallery}, %{
+         "gallery" => %{"id" => id} = there
+       }) do
+    pictures =
+      for one <- there["gallery_objects"], do: Map.merge(Enum.find(was, %{}, &same_row?(&1, one, "gallery_objects")), one)
+
+    {:map, "gallery", %{gallery | "gallery_objects" => pictures}}
+  end
+
+  defp in_saved(step, _saved), do: step
 
   ## Rows that were taken out
 

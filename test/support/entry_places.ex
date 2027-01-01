@@ -443,6 +443,22 @@ defmodule Brando.Test.EntryPlaces do
     |> render_hook("reposition", %{"uid" => block_uid(html, from), "old" => from, "new" => to})
   end
 
+  @doc "Drags the last thing of each of `places` first, as `elsewhere` writes the entry, which the form hears after."
+  def drag_during(view, places, elsewhere) do
+    html = render(view)
+
+    events =
+      for place <- places, {uid, path} = @sorts[place] do
+        order = order(Enum.to_list(0..(length(shown(html, [place])[place]) - 1)), -1, 0)
+        {cid_of(view, "#entry_block_form-#{uid}"), posted(uid, path, Enum.map(order, &to_string/1), html)}
+      end
+
+    queue_events(view, fn push ->
+      for {cid, params} <- events, do: push.(cid, "form", "validate_block", Plug.Conn.Query.encode(params))
+      elsewhere.()
+    end)
+  end
+
   @doc "Adds a thing with `text` last in `place`. A picture or a picked entry is the one `n` of the setup's, counted from 0."
   def add(c, view, place, text, n \\ 3) do
     length = length(shown(view, [place])[place])
@@ -493,11 +509,12 @@ defmodule Brando.Test.EntryPlaces do
     view |> with_target(cid_of(view, "#article_form-el")) |> render_hook("validate", params)
   end
 
-  defp post(view, uid, path, value, html) do
-    selector = "#entry_block_form-#{uid}"
+  defp post(view, uid, path, value, html),
+    do: view |> element("#entry_block_form-#{uid}") |> render_change(posted(uid, path, value, html))
+
+  defp posted(uid, path, value, html) do
     path = ["entry_block", "block" | path]
-    params = html |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
-    view |> element(selector) |> render_change(params)
+    html |> form_params("#entry_block_form-#{uid}") |> put_in(path, value) |> Map.put("_target", path)
   end
 
   # Their keys
