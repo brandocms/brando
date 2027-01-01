@@ -3749,7 +3749,7 @@ defmodule BrandoAdmin.Components.Form do
     if entry && entry.id && (dirty_fields == [] or BrandoAdmin.Authorization.allowed?(:update, entry)) do
       Phoenix.PubSub.broadcast(
         Brando.pubsub(),
-        Brando.Tenant.Topic.entry("dirty_fields", socket.assigns.schema, entry.id),
+        WorkingCopy.topic("dirty_fields", socket.assigns.schema, entry.id),
         {:dirty_fields, dirty_fields, socket.assigns.current_user.id}
       )
     end

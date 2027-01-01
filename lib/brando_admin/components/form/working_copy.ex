@@ -23,9 +23,12 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
   import Phoenix.LiveView, only: [attach_hook: 4, push_navigate: 2, push_patch: 2]
 
   alias Brando.Drafts
+  alias Brando.EditSession
   alias Brando.Revisions
+  alias Brando.Tenant.Topic
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.LiveView.Form.Tabs
+  alias Phoenix.PubSub
 
   @found {__MODULE__, :found}
   @uri {__MODULE__, :uri}
@@ -38,6 +41,7 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
   """
   @type found :: %{
           optional(:copy) => t(),
+          optional(:place) => String.t(),
           optional(:revision) => struct() | nil,
           optional(:cleared) => list(),
           optional(:drafts) => [struct()],
@@ -83,7 +87,8 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
           %{}
 
         revision || drafts != [] ->
-          %{copy: copy, revision: revision, cleared: cleared, drafts: drafts}
+          place = EditSession.copy_name(entry_id, user.id, id)
+          %{copy: copy, place: place, revision: revision, cleared: cleared, drafts: drafts}
 
         true ->
           tell(user, unreadable(found))
@@ -164,6 +169,26 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
     end
   end
 
+  @doc """
+  Where the page of an entry is, in all that it tells others of itself and hears of them: who
+  is there, the field and the block they are in, and what only they have. That is the entry,
+  or the copy the page shows, which is its editor's own.
+  """
+  @spec place(module(), term()) :: term()
+  def place(schema, entry_id), do: found(schema, entry_id)[:place] || entry_id
+
+  @doc "The topic for `event` where the page of the entry is."
+  @spec topic(String.t(), module(), term()) :: String.t()
+  def topic(event, schema, entry_id), do: Topic.entry(event, schema, place(schema, entry_id))
+
+  @doc "Hears of the others where the page of the entry is."
+  def listen(schema, entry_id) do
+    for event <- ~w(dirty_fields active_field block_presence),
+        do: PubSub.subscribe(Brando.pubsub(), topic(event, schema, entry_id))
+
+    :ok
+  end
+
   @doc "The working copy the page shows is saved, and is the entry from here on."
   def saved, do: Process.delete(@found)
 
@@ -189,7 +214,13 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
     end
   end
 
-  # A copy that is saved is the entry: its tab edits that from here on
-  defp follow_tabs(%{assigns: %{tab_access: %{copy: tab}}} = socket, nil) when tab != nil, do: Tabs.move(socket)
+  # A copy that is saved is the entry: its tab edits that from here on, and is there with the
+  # others, who are told where in it, as somebody who comes is
+  defp follow_tabs(%{assigns: %{tab_access: %{copy: tab} = access}} = socket, nil) when tab != nil do
+    listen(access.schema, access.entry_id)
+    for part <- [:fields, :blocks], do: send(self(), {:editor_joined, %{tab: nil, part: part}})
+    Tabs.move(socket)
+  end
+
   defp follow_tabs(socket, _copy), do: socket
 end
