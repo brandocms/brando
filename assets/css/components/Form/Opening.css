@@ -261,7 +261,7 @@
 
 /* One that comes fades in. Until then it is nothing, but for the last two: the frame of a
    block each, faint and still, where the next ones come. Those begin as faint, so the
-   frame stays and only gets clearer. */
+   frame stays and only gets clearer. Footnotes have no place on the page, and no frames. */
 .entry-block > div {
   transition: opacity var(--motion-enter) var(--motion-ease);
 }
@@ -270,7 +270,7 @@
   opacity: 0.4;
 }
 
-.entry-block:nth-last-child(-n + 2) > [data-block-waits] {
+.blocks-wrapper:not(.footnote-storage) .entry-block:nth-last-child(-n + 2) > [data-block-waits] {
   height: 120px;
   /* Room for the row with a plus between two blocks */
   margin-top: 70px;

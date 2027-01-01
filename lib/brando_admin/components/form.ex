@@ -1725,7 +1725,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp open_copy(socket, _copy, _note), do: socket
 
-  # What reading the entry takes, without the socket: an async load gets it.
+  # What reading the entry takes
   defp entry_source(%{assigns: assigns}) do
     Map.take(assigns, [:schema, :form_blueprint, :entry_id, :singular, :context])
   end

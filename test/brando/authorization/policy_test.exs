@@ -86,8 +86,8 @@ defmodule Brando.Authorization.PolicyTest do
     end)
   end
 
-  # Audit F32: a heavy entry's form loads in a start_async task wrapped by
-  # capture_context, which ran the read with no scope and so no policy.
+  # Audit F32: a task wrapped by capture_context ran the read with no scope and
+  # so no policy.
   test "work captured for another process keeps the caller's scope and query action", c do
     read = fn -> Repo.all(Boundary.query(Page, Page)) end
     in_task = fn fun -> fun |> Brando.Tenant.capture_context() |> Task.async() |> Task.await() end

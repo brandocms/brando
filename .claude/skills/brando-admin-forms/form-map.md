@@ -112,8 +112,8 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 
 ## Unsaved work that comes back
 
-`handle_event("recover_form"`, `"unstored"`, `take_waiting` (both have to be
-there, and the blocks), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
+`handle_event("recover_form"`, `"unstored"`, `take_waiting` (takes either
+as it comes), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
 in one list is cast once), `take_input`, `change_rows`, `apart`, `typing_taken`,
 `keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
 `make_again`, `available_fields`; another tab: `hand_over_tab`, `take_handed`. The rest is in `Form.Drafts`,

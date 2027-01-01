@@ -1,6 +1,6 @@
 // "Open in the full editor" from frontend edit mode links to the entry's
 // form with `?block=<uid>` or `?field=<name>`: go there and mark it for a
-// moment. A heavy entry's blocks are drawn after its form. The class goes
+// moment. A long entry's later blocks are drawn after its first. The class goes
 // through `hook.js()` so a patch does not strip it.
 import visitBlock, { visitField } from './visitBlock'
 

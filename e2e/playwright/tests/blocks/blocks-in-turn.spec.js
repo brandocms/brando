@@ -62,6 +62,29 @@ test.describe('A long entry', () => {
     expect(await roots.evaluateAll(all => all.map(el => el.dataset.uid))).toEqual(uids)
   })
 
+  test('takes no room for footnotes that wait', async ({ page }) => {
+    const make = async (schema, attributes) => {
+      const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      return (await response.json()).id
+    }
+    const client_id = await make('E2eProject.Projects.Client', { name: 'Notes', slug: 'notes', status: 'published', language: 'en' })
+    const entry_id = await make('E2eProject.Projects.Project', {
+      title: 'Notes', slug: 'notes', introduction: '<p>A text.</p>', client_id, status: 'draft', language: 'en',
+    })
+    expect((await page.request.post('/e2e/setup_fixtures/many-field-footnotes')).ok()).toBeTruthy()
+    const { held, letGo } = await holdQuestions(page)
+    await page.goto(`/admin/projects/projects/update/${entry_id}`)
+    await expect.poll(() => held.length).toBe(1)
+    const notes = page.locator('.footnote-storage')
+    await expect(notes.locator('[data-block-waits]')).toHaveCount(4)
+    const height = () => notes.evaluate(el => el.scrollHeight)
+    const before = await height()
+    letGo()
+    await expect(waiting(page)).toHaveCount(0)
+    expect(before).toBe(await height())
+  })
+
   test('can be sorted while the rest comes', async ({ page }) => {
     const { letGo } = await open(page)
     const roots = page.locator('.entry-block')
