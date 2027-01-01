@@ -27,12 +27,6 @@
 .ui-surface-away { opacity: 0; transform: translateY(6px); }
 .ui-surface-rest { opacity: 1; transform: translateY(0) scale(1); }
 
-/* Keep the hover already painted under a stationary pointer when a removed,
-   index-keyed row is patched into its neighbour. Only held for two frames. */
-[data-rows-settling] :is(.subform-entry, .table-row, .identifier, .subform-insert, .subform-delete, .identifier-remove button) {
-  transition-duration: 0s !important;
-}
-
 @keyframes ui-content-in {
   from { opacity: 0.65; }
   to { opacity: 1; }

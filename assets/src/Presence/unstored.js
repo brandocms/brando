@@ -23,14 +23,6 @@ const NAMES = ['id', 'uid', 'key', 'sync_uid']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 
-// Rows are drawn by position, so an element can be another row's from one patch
-// to the next, under the same name. Whether it is still in the row it was in: a
-// block's row is told by every name it has, and gets more when it is saved.
-const LASTING = ['id', 'uid', 'sync_uid']
-const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
-  NAMES.some(name => a[name] && a[name] === b[name])
-const sameItems = (a, b) => a.length === b.length && a.every((item, i) => sameItem(item, b[i]))
-
 // The keys of the rows an input is in, from the outside in, but for the `own`
 // innermost ones. Null when one of them has no key (`data-row-key`).
 export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
@@ -238,8 +230,8 @@ export default function unstored(main, number = counter()) {
     const found = input.name ? place(input, main()) : null
     if (!found) return null
     const known = places.get(input)
-    const same = known?.items && found.items && known.name === input.name && sameItems(known.items, found.items)
-    const at = { name: input.name, ...found, key: same ? known.key : JSON.stringify(found.key) }
+    // An input of a block stays in its row, which gets more names when it is saved
+    const at = { name: input.name, ...found, key: known?.items && found.items ? known.key : JSON.stringify(found.key) }
     places.set(input, at)
     return at
   }
