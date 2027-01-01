@@ -373,9 +373,10 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   end
 
   defp step(w, step) do
-    w = there(w, step)
-    [who | action] = Tuple.to_list(step)
-    action = List.to_tuple(action)
+    w |> there(step) |> acts(elem(step, 0), Tuple.delete_at(step, 0))
+  end
+
+  defp acts(w, who, action) do
     w = act(w, who, w.tabs[who], action)
     if w && not stays?(action), do: leaves_input(w, who), else: w
   end
@@ -547,7 +548,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     html = tab.html
 
     with true <- w.tabs[colleague].online?,
-         %{} = w <- act(w, colleague, w.tabs[colleague], change |> Tuple.delete_at(0)) do
+         %{} = w <- acts(w, colleague, Tuple.delete_at(change, 0)) do
       wait(fn -> EntryPlaces.same?(EntryPlaces.shown(tab.view, places()), texts(w.doc)) end, fn -> seen(w, who) end)
       %{w | n: w.n + 100} |> behind(who, tab, html, was, own) |> then(&(&1 && %{&1 | n: w.n}))
     else
@@ -556,7 +557,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   end
 
   defp type_late(%{doc: was} = w, who, tab, {colleague, change}, {place, n}) do
-    with %{} = w <- act(w, colleague, w.tabs[colleague], Tuple.delete_at(change, 0)) do
+    with %{} = w <- acts(w, colleague, Tuple.delete_at(change, 0)) do
       EditorTab.settle(w.tabs[colleague])
       :sys.get_state(EntryPlaces.session(w.c))
       %{type(%{w | n: w.n + 100}, who, tab, was, place, n, behind: true) | n: w.n}
