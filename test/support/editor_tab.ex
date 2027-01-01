@@ -12,7 +12,7 @@ defmodule Brando.Test.EditorTab do
   Without `script: false`, it takes Node on the path.
   """
 
-  import Brando.LiveCase, only: [cid_of: 2, form_params: 2, kill_live: 1, live_form: 3, recovery_params: 2]
+  import Brando.LiveCase, only: [cid_of: 2, form_params: 2, kill_live: 1, live_form: 4, recovery_params: 2]
   import Phoenix.ConnTest, only: [get: 2]
   import Phoenix.LiveViewTest, except: [form: 2, form: 3]
 
@@ -24,20 +24,24 @@ defmodule Brando.Test.EditorTab do
   @script Path.expand("editor_tab.mjs", __DIR__)
 
   # `told`: the alerts its editor has got
-  defstruct [:conn, :name, :form, :path, :view, :port, :html, online?: true, waiting?: false, sent: [], told: []]
+  defstruct [:conn, :name, :form, :path, :view, :port, :html] ++
+              [online?: true, waiting?: false, draw?: true, sent: [], told: []]
 
   @type t :: %__MODULE__{}
 
   @doc """
   Opens the page at `path`, with the form `form`, in the browser tab `name`. Of the
   processes with one name, the newest is the tab.
+
+  With `draw: false` the blocks that the entry doesn't open with wait until they are
+  asked for (`reach/2`), or the page is read (`document/1`).
   """
   @spec open(Plug.Conn.t(), String.t(), String.t(), term(), keyword()) :: t()
   def open(conn, name, form, path, opts \\ []) do
     # A page's process that ends, as when it is sent on, takes the client it has in this
     # test with it, and that takes the test
     Process.flag(:trap_exit, true)
-    tab = visit(%__MODULE__{conn: conn, name: name, form: form, path: path})
+    tab = visit(%__MODULE__{conn: conn, name: name, form: form, path: path, draw?: Keyword.get(opts, :draw, true)})
     if Keyword.get(opts, :script, true), do: tab |> run() |> script(:open, path: tab.path, page: page(tab)), else: tab
   end
 
@@ -49,7 +53,7 @@ defmodule Brando.Test.EditorTab do
 
   defp visit(tab) do
     params = %{"brando_tab" => to_string(tab.name), "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    {view, html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form)
+    {view, html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form, draw: tab.draw?)
     %{tab | view: view, html: html, online?: true, path: address(view) || tab.path}
   end
 
@@ -98,8 +102,26 @@ defmodule Brando.Test.EditorTab do
     if tab.path == path, do: tab, else: patched(tab, tab.path)
   end
 
-  @doc "The HTML of the page, parsed. Offline it is as it was drawn last."
-  def document(%{view: view} = tab) do
+  @doc "Its editor goes to the block `uid`: those before it that wait are drawn with it."
+  @spec reach(t(), String.t()) :: t()
+  def reach(%{online?: true, draw?: false, view: view} = tab, uid) do
+    if has_element?(view, "[data-uid='#{uid}'] > [data-block-waits]") do
+      view |> with_target("[phx-hook='Brando.BlockField']") |> render_hook("more_blocks", %{"to" => uid})
+      draw(tab)
+    else
+      tab
+    end
+  end
+
+  def reach(tab, _uid), do: tab
+
+  @doc "The HTML of the page, parsed, with every block. Offline it is as it was drawn last."
+  def document(tab) do
+    if tab.online? and not tab.draw?, do: all_drawn(tab)
+    parsed(tab)
+  end
+
+  defp parsed(%{view: view} = tab) do
     html = html(tab)
 
     case Process.get({__MODULE__, view.pid}) do
@@ -111,6 +133,13 @@ defmodule Brando.Test.EditorTab do
         Process.put({__MODULE__, view.pid}, {html, document})
         document
     end
+  end
+
+  # Not one that has been sent on
+  defp all_drawn(%{view: view} = tab) do
+    if not sent_on?(tab) and Process.alive?(view.pid), do: Brando.Test.draw_blocks(view)
+  catch
+    :exit, reason -> if not sent_on?(tab), do: exit(reason)
   end
 
   @doc "Waits until the page has done what it was sent."
@@ -153,7 +182,7 @@ defmodule Brando.Test.EditorTab do
   def type(tab, form, path, value, opts \\ []) do
     input = [form: form, name: name(path)]
     tab = if tab.port && tab.online? && !opts[:behind], do: draw(tab), else: tab
-    document = if tab.online? && !opts[:behind], do: document(tab), else: tab.html
+    document = if tab.online? && !opts[:behind], do: parsed(tab), else: tab.html
     typed(tab, input, path, value, document, opts[:behind])
   end
 
@@ -292,7 +321,7 @@ defmodule Brando.Test.EditorTab do
 
   # What the script reads of the DOM: the form's element, and the forms with their inputs
   defp page(tab) do
-    document = document(tab)
+    document = parsed(tab)
     [{_, attrs, _}] = Floki.find(document, "##{tab.form}-el")
 
     blocks =

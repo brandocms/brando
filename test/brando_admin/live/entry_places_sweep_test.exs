@@ -13,6 +13,10 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   #
   # When both have left, whoever typed what isn't saved is offered it in words.
   #
+  # Every other sequence is played with one block drawn at first (`BlockField`, "Drawn in
+  # turn"): the others come when an editor goes to one, or now and then, and are as they
+  # should be by then.
+  #
   # The pages run their own script (`Brando.Test.EditorTab`). What every step makes of the
   # entry is known here apart from the code: a list of things for each place, each with
   # its text.
@@ -20,7 +24,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # The steps are drawn by a fixed seed. `SWEEP=1..50 mix test --include every_combination`
   # with this file draws more sequences, and `SWEEP=17..17` one of them; once a week others
   # are drawn (`.github/workflows/every-combination.yml`). `SHRINK=1` leaves out steps as
-  # long as it fails. A failure prints its steps, which `SEQUENCE='[{:ann, :save}, …]'` plays.
+  # long as it fails. A failure prints its steps, which `SEQUENCE='[{:ann, :save}, …]'` plays,
+  # and with `IN_TURN=1` as an even run has them.
   #
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
@@ -63,7 +68,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     @tag every_combination: run > @played
     test "#{run}: both pages show what was done, and nothing typed is lost", context do
       :rand.seed(:exsss, {unquote(run), 2, 4})
-      sound(context, @steps)
+      context |> Map.put(:in_turn?, unquote(rem(run, 2) == 0)) |> sound(@steps)
     end
   end
 
@@ -125,7 +130,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     @tag sequence: sequence
     test "the sequence that is asked for", context do
       {steps, _} = Code.eval_string(context.sequence)
-      sound(context, steps)
+      context |> Map.put(:in_turn?, System.get_env("IN_TURN") == "1") |> sound(steps)
     end
   end
 
@@ -135,11 +140,12 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # Plays the steps, or so many that are drawn, and gives the first problem
   defp play(context, steps) do
     Process.put(:steps, [])
+    if context[:in_turn?], do: put_test_env(:blocks_in_turn, {1, 1})
     # Those of the article that was played in before have the same uids
     Repo.delete_all(Brando.Content.Block)
-    w = context |> article_with_places() |> world()
+    w = context |> article_with_places() |> Map.put(:in_turn?, context[:in_turn?]) |> world()
     w = if is_list(steps), do: Enum.reduce(steps, w, &(take(&2, &1) || &2)), else: draw(w, steps)
-    offered(w)
+    w |> all_drawn() |> offered()
     nil
   catch
     {:problem, problem} ->
@@ -158,7 +164,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp draw(w, left) do
     step = next(w)
 
-    case if(not waiting?(step), do: take(w, step)) do
+    case if(not waiting?(step) and (near?(w, step) or :rand.uniform(4) == 1), do: take(w, step)) do
       nil -> draw(w, left)
       w -> draw(w, left - 1)
     end
@@ -168,6 +174,51 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp waiting?({_, :late, {_, :take_out, place, _}, {:type, place, _}}), do: place == :cell
   defp waiting?({_, :late, {_, :take_out, place, _}, {:take_out, place, _}}), do: place == :block_picture
   defp waiting?(_step), do: false
+
+  # Editors begin with what they see: most of what they do is in blocks that are drawn
+  defp near?(w, {who, _, _, _, _} = step), do: near?(w, who, step)
+  defp near?(w, {who, _, _, _} = step), do: near?(w, who, step)
+  defp near?(w, {who, _, _} = step), do: near?(w, who, step)
+  defp near?(_w, _step), do: true
+
+  defp near?(w, who, step) do
+    shown = EntryPlaces.shown(w.tabs[who].html, EntryPlaces.places() ++ card())
+    Enum.all?(places_of(w, who, step), fn {_who, place, n} -> shown_at(shown[place], n) != :waits end)
+  end
+
+  defp shown_at(:waits, _n), do: :waits
+  defp shown_at([], _n), do: nil
+  defp shown_at(things, n), do: Enum.at(things, rem(n, length(things)))
+
+  # Where somebody does something in a step: `{who, place, n}`
+  defp places_of(w, who, {who, :late, change, own}) do
+    places_of(w, elem(change, 0), change) ++ places_of(w, who, Tuple.insert_at(own, 0, who))
+  end
+
+  defp places_of(_w, who, step) when elem(step, 1) in [:type, :take_out, :move], do: [{who, elem(step, 2), elem(step, 3)}]
+  defp places_of(_w, who, {who, event, place}) when event in [:pick, :add] and place != :block, do: [{who, place, 0}]
+  defp places_of(_w, _who, _step), do: []
+
+  # They go to the block that it is in
+  defp there(w, step) do
+    for {who, place, n} <- places_of(w, elem(step, 0), step), reduce: w do
+      w -> if thing = thing(w.doc, place, n), do: reach(w, who, place, index(w.doc, place, elem(thing, 0))), else: w
+    end
+  end
+
+  defp reach(w, who, place, index) do
+    tab = w.tabs[who]
+    uid = if tab.online?, do: EntryPlaces.block_of(tab.html, place, index)
+    if uid, do: put_tab(w, who, EditorTab.reach(tab, uid)), else: w
+  end
+
+  # Whether a page that is offline has it
+  defp has?(tab, place, index), do: tab.html |> EntryPlaces.shown([place]) |> Map.get(place) |> shown_at(index) != :waits
+
+  defp all_drawn(w) do
+    for {_who, %{online?: true} = tab} <- w.tabs, do: EditorTab.document(tab)
+    looked_at(w)
+  end
 
   ## What somebody does next
 
@@ -194,6 +245,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
       {1, {who, :late, {other, :type, Enum.random(@typed), place(), :heard}, {:move, list, place(), place()}}},
       {3, {who, :offline, Enum.random([:noticed, :unnoticed])}},
       {1, {who, :reload}},
+      {2, {who, :more}},
       {2, {who, :save}},
       {2, {who, :use}},
       {1, {who, :keep}},
@@ -225,7 +277,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     w = Enum.reduce([:ann, :bob], w, &open(&2, &1))
 
     doc =
-      for {place, texts} <- EntryPlaces.shown(w.tabs.ann.view, places()), into: %{} do
+      for {place, texts} <- EntryPlaces.stored(c), into: %{} do
         {place, for({text, n} <- Enum.with_index(texts), do: {n, text, if(place in [:picture, :block_picture], do: n)})}
       end
 
@@ -285,6 +337,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   end
 
   defp step(w, step) do
+    w = there(w, step)
     [who | action] = Tuple.to_list(step)
     act(w, who, w.tabs[who], List.to_tuple(action))
   end
@@ -292,11 +345,13 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp act(w, who, %{online?: false} = tab, {:type, place, n, _heard}) do
     %{doc: doc, typed: typed} = w.offline[who]
 
-    with {id, _, _} <- thing(doc, place, n) do
+    with {id, _, _} <- thing(doc, place, n), true <- has?(tab, place, index(doc, place, id)) do
       text = a_text(w, who, place)
       {form, path} = EntryPlaces.input(tab.html, place, index(doc, place, id))
       w = put_in(w.offline[who].typed, Map.put(typed, {place, id}, {text, path, form}))
       w |> let_go(who, {place, id}) |> put_tab(who, EditorTab.type(tab, form, path, text))
+    else
+      _ -> nil
     end
   end
 
@@ -320,6 +375,13 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   defp act(_w, _who, %{online?: false}, _action), do: nil
   defp act(_w, _who, _tab, {:online}), do: nil
+
+  # The page has painted what it got
+  defp act(w, who, tab, {:more}) do
+    roots = tab.html |> Floki.parse_document!() |> Floki.find(".entry-block")
+    waiting = Enum.find(roots, &(Floki.find(&1, "[data-block-waits]") != []))
+    if waiting, do: put_tab(w, who, EditorTab.reach(tab, waiting |> Floki.attribute("data-uid") |> hd()))
+  end
 
   defp act(w, who, tab, {:type, place, n, heard}) do
     with {_, _, _} <- thing(w.doc, place, n) do
@@ -427,7 +489,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
     with true <- w.tabs[colleague].online?,
          %{} = w <- act(w, colleague, w.tabs[colleague], change |> Tuple.delete_at(0)) do
-      wait(fn -> EntryPlaces.shown(tab.view, places()) == texts(w.doc) end, fn -> seen(w, who) end)
+      wait(fn -> EntryPlaces.same?(EntryPlaces.shown(tab.view, places()), texts(w.doc)) end, fn -> seen(w, who) end)
       %{w | n: w.n + 100} |> behind(who, tab, html, was, own) |> then(&(&1 && %{&1 | n: w.n}))
     else
       _ -> nil
@@ -513,7 +575,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   defp looked_at(w) do
     for {who, %{online?: true} = tab} <- w.tabs,
-        do: wait(fn -> EntryPlaces.shown(tab.view, places()) == texts(w.doc) end, fn -> seen(w, who) end)
+        do: wait(fn -> EntryPlaces.same?(EntryPlaces.shown(tab.view, places()), texts(w.doc)) end, fn -> seen(w, who) end)
 
     w
   end
@@ -601,7 +663,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp put_tab(w, who, tab), do: put_in(w.tabs[who], tab)
 
   defp open(w, who) do
-    tab = EditorTab.open(w.c.conns[who], who, "article_form", "/admin/articles/update/#{w.c.article.id}/places")
+    path = "/admin/articles/update/#{w.c.article.id}/places"
+    tab = EditorTab.open(w.c.conns[who], who, "article_form", path, draw: !w.c[:in_turn?])
     Process.put(:tabs, [tab | Process.get(:tabs, [])])
     Brando.Test.await_selector(tab.view, "[data-block-uid]")
     w |> put_tab(who, tab) |> quiet(true)

@@ -45,7 +45,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # with this file draws more sequences, and `SWEEP=17..17` one of them; once a week others
   # are drawn (`.github/workflows/every-combination.yml`). `SHRINK=1` leaves out steps as
   # long as it fails. A failure prints its steps, which `KIND=article` and
-  # `SEQUENCE='[{:ann, :revision, 1}, …]'` play, and with `SITE=1` as an even run has them.
+  # `SEQUENCE='[{:ann, :revision, 1}, …]'` play, with `SITE=1` as an even run has them, and
+  # with `IN_TURN=1` as every third.
   #
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
@@ -72,6 +73,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # those, where the tests have neither.
   @site [grace_period: 30_000, flush_interval: 1_000]
 
+  # In every third run a page opens with one block (`BlockField`, "Drawn in turn"). The
+  # others are drawn when it is looked at, and have waited until then.
+
   # How many of each kind a run plays when it isn't asked for more
   @played %{article: 3, long: 1, note: 3, translation: 3}
   @runs Sequences.runs(1..3)
@@ -90,6 +94,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   setup %{current_user: ann, conn: conn} = c do
     if c[:site?], do: put_test_env(EditSession, @site)
+    if c[:in_turn?], do: put_test_env(:blocks_in_turn, {1, 1})
     bob = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     # What a translation has from its source comes in a while after the form
     put_test_env(:translation_apply_gate, self())
@@ -99,7 +104,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   for run <- @runs, {kind, played} <- @played do
-    @tag kind: kind, site?: rem(run, 2) == 0, timeout: 200_000, every_combination: run > played
+    @tag kind: kind, site?: rem(run, 2) == 0, in_turn?: rem(run, 3) == 0
+    @tag timeout: 200_000, every_combination: run > played
     test "#{kind} #{run}: a page shows one document, and nothing typed is lost", c do
       :rand.seed(:exsss, {:erlang.phash2(c.kind), unquote(run), 1})
       sound(c, @steps)
@@ -400,7 +406,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   if sequence = System.get_env("SEQUENCE") do
-    @tag kind: String.to_atom(System.get_env("KIND", "article")), site?: System.get_env("SITE") == "1", timeout: 200_000
+    @tag kind: String.to_atom(System.get_env("KIND", "article")), timeout: 200_000
+    @tag site?: System.get_env("SITE") == "1", in_turn?: System.get_env("IN_TURN") == "1"
     @sequence sequence |> Code.eval_string() |> elem(0)
     test("the sequence asked for", c, do: sound(c, @sequence))
   end
@@ -529,9 +536,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     with_revisions(c, article.id, ~w(title subtitle), ~w(one two three))
   end
 
-  # Its fields are drawn before its blocks have loaded
+  # It opens with its first blocks, and the others follow
   defp entry(c, :long) do
-    names = ~w(one two three) ++ Enum.map(4..(Form.light_block_limit() + 1), &"b#{&1}")
+    names = ~w(one two three) ++ Enum.map(4..21, &"b#{&1}")
     article = article!(c, "Title", :en, names)
     with_revisions(c, article.id, ~w(title subtitle), names)
   end
@@ -1545,7 +1552,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # Bob's connection is never lost: his page needs no script
   defp open(w, who, path \\ nil) do
-    tab = EditorTab.open(w.c.conns[who], who, w.c.form, path || w.c.path, script: who != :bob)
+    tab = EditorTab.open(w.c.conns[who], who, w.c.form, path || w.c.path, script: who != :bob, draw: !w.c[:in_turn?])
     remember(tab)
     w = %{w | focus: Map.delete(w.focus, who)}
     w |> put_tab(who, tab) |> put_in([:shows, who], if(who == :bob, do: :entry, else: {:anew, :entry}))
