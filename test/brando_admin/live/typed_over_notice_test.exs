@@ -832,7 +832,9 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     describe(c.b, "one", "Bob's")
     release(c.a)
     await(fn -> has_element?(c.a, "[data-testid=late-text] p", "Ann's") end)
-    assert {description(c.a, "one"), notice(c, c.a)} == {"Bob's", []}
+    # The block is shown anew after the notice
+    await(fn -> description(c.a, "one") == "Bob's" end)
+    assert notice(c, c.a) == []
     assert c.a |> element("[data-testid=late-text] h3") |> render() =~ ~r/Block 1 › .+ › Description</
     c.a |> element("[data-testid=late-text] button") |> render_click()
     refute has_element?(c.a, "[data-testid=late-text]")
