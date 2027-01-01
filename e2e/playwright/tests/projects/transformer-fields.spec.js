@@ -492,3 +492,31 @@ test('a transformer string list row inserted above a value keeps every value thr
   await saveAndReload(page, url)
   await expect.poll(aliasValues).toEqual(['First one', 'First between', 'First two', ''])
 })
+
+// A card's texts aren't locked while a colleague is in them: who comes last is stored
+for (const [name, was] of [['title', 'First'], ['label][en', 'First label']]) {
+  test(`two in the ${name.split(']')[0]} of one card both see what is stored when they have left it`, async ({ page: ann, secondUserPage: bo }) => {
+    const socket = await replies(ann)
+    const url = await createClient(ann)
+    await bo.goto(url)
+    await syncLV(bo)
+    const [anns, bos] = [ann, bo].map(page => field(rows(page).first(), name))
+    for (const input of [anns, bos]) await input.click()
+    await anns.press(caretTo.lineEnd)
+    await ann.keyboard.type(' by Ann')
+    await expect(ann.locator('[phx-hook="Brando.Form"]')).not.toHaveClass(/draft-pending/)
+    const told = socket.received(message => message.includes(`${was} by Bo`))
+    await bos.fill(`${was} by Bo`)
+    await told
+    await syncLV(ann)
+    await expect(anns).toBeFocused()
+    await expect(anns).toHaveValue(`${was} by Ann`)
+
+    for (const input of [anns, bos]) await input.blur()
+    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Bo`)
+    await saveAndReload(bo, url)
+    await ann.reload()
+    await syncLV(ann)
+    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Bo`)
+  })
+}
